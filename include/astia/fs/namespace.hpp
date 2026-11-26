@@ -3,6 +3,7 @@
 #include <astia/common.hpp>
 #include <astia/mm/shptr.hpp>
 
+#include "device_node.hpp"
 #include "open_file.hpp"
 #include "types.hpp"
 
@@ -18,11 +19,10 @@ namespace astia::fs {
     u32  default_tmpfs_nodes();
     void set_default_tmpfs_nodes(u32 nodes);
 
-    /// Register one exact path as a device node.  Path traversal and
-    /// directories are intentionally deferred; the first useful VFS
-    /// shape is enough for /dev/tts0 and future block nodes.
-    long register_device(const char* path, const mm::shptr<file>& entry);
-    long unregister_device(const char* path, const mm::shptr<file>& entry = {});
+    /// Close the boot-time window in which a filesystem module may publish a
+    /// mount before the root filesystem exists.  Later mounts resolve through
+    /// the normal namespace.
+    void seal_boot_mounts();
 
     /// Resolve a path through the mounted filesystem namespace.  On failure
     /// `error` (when given) receives the filesystem's reason, such as

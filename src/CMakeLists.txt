@@ -139,8 +139,10 @@ target_compile_definitions(astiakrn_module_runtime PRIVATE
 
 add_executable(astiakrn_acpi ${ASTIA_KERNEL_SOURCE_DIR}/tests/acpi_kmain.cpp)
 astia_configure_kernel(astiakrn_acpi)
+astia_generate_module_symbols(astiakrn_acpi)
 
 add_executable(astiakrn_acpi_reject
         ${ASTIA_KERNEL_SOURCE_DIR}/tests/acpi_kmain.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/tests/acpi_test_fixtures.cpp)
 astia_configure_kernel(astiakrn_acpi_reject)
+astia_generate_module_symbols(astiakrn_acpi_reject)

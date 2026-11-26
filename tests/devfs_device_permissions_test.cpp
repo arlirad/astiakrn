@@ -7,6 +7,7 @@
 #include <astia/mm/heap.hpp>
 #include <astia/mm/share.hpp>
 
+#include "../../modules/devfs/devfs.hpp"
 #include "arena.hpp"
 #include "test.hpp"
 
@@ -48,6 +49,9 @@ namespace {
                                           astia::fs::file_permissions{0640},
                                           astia::uid_t{7}, astia::gid_t{8}};
 
+    astia::fs::filesystems::devfs       devfs_type;
+    astia::fs::filesystems::devfs_mount devfs_mount;
+
     void initialize_runtime() {
         static bool initialized = false;
         if (initialized)
@@ -64,6 +68,10 @@ namespace {
                                    sizeof devfs_permissions_heap_storage, no_mapping);
         ASTIA_CHECK(astia::mm::heap::init());
         ASTIA_CHECK(astia::fs::init());
+        devfs_type.attach(&devfs_mount);
+        ASTIA_CHECK(astia::fs::register_type(&devfs_type) == 0);
+        ASTIA_CHECK(astia::fs::mount_type("devfs", "/dev") == 0);
+        ASTIA_CHECK(astia::fs::activate_device_namespace() == 0);
 
         initialized = true;
     }
@@ -73,12 +81,25 @@ namespace {
         if (registered)
             return;
 
-        ASTIA_CHECK(astia::fs::register_device(
-                        default_block_path,
-                        astia::mm::shptr<astia::fs::file>::borrowed(&default_file)) == 0);
-        ASTIA_CHECK(astia::fs::register_device(
-                        explicit_block_path, astia::mm::shptr<astia::fs::file>::borrowed(
-                                                 &explicit_file)) == 0);
+        astia::fs::device_node_handle handle{};
+
+        astia::fs::device_node_descriptor descriptor{};
+
+        descriptor.node = astia::mm::shptr<astia::fs::file>::borrowed(&default_file);
+        descriptor.type = astia::fs::file_type::block;
+        descriptor.permissions = astia::fs::default_block_device_permissions;
+
+        descriptor.name = default_block_path + 5;
+
+        ASTIA_CHECK(astia::fs::register_device_node(descriptor, handle) == 0);
+
+        descriptor.name = explicit_block_path + 5;
+        descriptor.node = astia::mm::shptr<astia::fs::file>::borrowed(&explicit_file);
+        descriptor.permissions = astia::fs::file_permissions{0640};
+        descriptor.uid         = astia::uid_t{7};
+        descriptor.gid         = astia::gid_t{8};
+
+        ASTIA_CHECK(astia::fs::register_device_node(descriptor, handle) == 0);
 
         registered = true;
     }
