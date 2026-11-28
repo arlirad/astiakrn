@@ -191,7 +191,8 @@ namespace {
     }
 
     void test_invalid_used_element() {
-        const unsigned frees = dma_frees;
+        const unsigned frees     = dma_frees;
+        const unsigned abandoned = abandoned_count;
 
         controller  value{};
         fake_device fake{};
@@ -211,11 +212,17 @@ namespace {
 
         request.device_state(&value);
 
+        const unsigned head = value.pending.head;
+
         post_used(value, 1, 512 + 1);
 
         assert(value.resume_async(request) == -5);
         assert(value._requestqueue.used_index == 1);
-        assert(dma_frees == frees + 1);
+        assert(dma_frees == frees);
+        assert(abandoned_count == abandoned + 1);
+        assert(value._requestqueue.descriptor_in_use[head]);
+        assert(value._requestqueue.descriptor_in_use[head + 1]);
+        assert(value._requestqueue.descriptor_in_use[head + 2]);
 
         assert_completed_once(value, request, wakes);
 
@@ -294,7 +301,8 @@ namespace {
     }
 
     void test_timeout_without_reset() {
-        const unsigned frees = dma_frees;
+        const unsigned frees     = dma_frees;
+        const unsigned abandoned = abandoned_count;
 
         controller  value{};
         fake_device fake{};
@@ -313,15 +321,236 @@ namespace {
         assert(value.submit_async(request) == 0);
 
         request.device_state(&value);
+
+        const unsigned head = value.pending.head;
+
         request.timeout_expired(true);
 
         assert(value.resume_async(request) == -110);
         assert(request.device_state() == nullptr);
         assert(value.failed);
         assert(dma_frees == frees);
-        assert(abandoned_count == 1);
+        assert(abandoned_count == abandoned + 1);
+        assert(value._requestqueue.descriptor_in_use[head]);
+        assert(value._requestqueue.descriptor_in_use[head + 1]);
+        assert(value._requestqueue.descriptor_in_use[head + 2]);
 
         assert_completed_once(value, request, wakes);
+
+        value.release();
+    }
+
+    void test_sync_timeout_without_reset_quarantines() {
+        const unsigned frees     = dma_frees;
+        const unsigned abandoned = abandoned_count;
+
+        controller  value{};
+        fake_device fake{};
+
+        configure(value, fake);
+
+        alignas(8) unsigned char buffer[512]{};
+
+        dma request;
+
+        assert(value.begin_sync(request, buffer, sizeof buffer, 0, false) == 0);
+
+        const unsigned head = value.sync.head;
+
+        assert(value.timeout_sync() == -110);
+        assert(value.failed);
+        assert(!value.sync.hardware_done);
+        assert(!value.sync.quarantined);
+        assert(dma_frees == frees);
+
+        value.finish_sync(request);
+
+        assert(!value.sync.active);
+        assert(abandoned_count == abandoned + 1);
+        assert(dma_frees == frees);
+        assert(value._requestqueue.descriptor_in_use[head]);
+        assert(value._requestqueue.descriptor_in_use[head + 1]);
+        assert(value._requestqueue.descriptor_in_use[head + 2]);
+
+        assert(value.transfer(buffer, sizeof buffer, 0, false) < 0);
+        assert(dma_frees == frees);
+
+        value.release();
+    }
+
+    void test_sync_timeout_with_confirmed_reset_reuses_slot() {
+        const unsigned frees = dma_frees;
+
+        controller  value{};
+        fake_device fake{};
+
+        configure(value, fake);
+
+        value.ring_reset            = true;
+        value._requestqueue.enabled = false;
+
+        alignas(8) unsigned char buffer[512]{};
+
+        dma request;
+
+        assert(value.begin_sync(request, buffer, sizeof buffer, 0, false) == 0);
+
+        const unsigned head = value.sync.head;
+
+        assert(value.timeout_sync() == -110);
+        assert(!value.failed);
+        assert(value.sync.hardware_done);
+
+        value.finish_sync(request);
+
+        assert(dma_frees == frees + 1);
+        assert(value._requestqueue.descriptors_available());
+
+        dma second;
+
+        assert(value.begin_sync(second, buffer, sizeof buffer, 0, false) == 0);
+        assert(value.sync.head == head);
+
+        static_cast<unsigned char*>(second.data())[value.sync.status_offset] = status_ok;
+
+        post_used(value, value.sync.head, sizeof buffer + 1);
+
+        assert(value.wait_sync(second, buffer) == static_cast<long>(sizeof buffer));
+
+        value.finish_sync(second);
+
+        assert(dma_frees == frees + 2);
+        assert(value._requestqueue.descriptors_available());
+
+        value._requestqueue.enabled = false;
+        value.ring_reset            = false;
+
+        value.release();
+    }
+
+    void test_sync_timeout_late_completion_no_double_free() {
+        const unsigned frees     = dma_frees;
+        const unsigned abandoned = abandoned_count;
+
+        controller  value{};
+        fake_device fake{};
+
+        configure(value, fake);
+
+        alignas(8) unsigned char buffer[512]{};
+
+        dma request;
+
+        assert(value.begin_sync(request, buffer, sizeof buffer, 0, false) == 0);
+
+        const unsigned head = value.sync.head;
+
+        assert(value.timeout_sync() == -110);
+
+        post_used(value, head, sizeof buffer + 1);
+        value.reap_used();
+
+        assert(!value.sync.hardware_done);
+
+        value.finish_sync(request);
+
+        assert(abandoned_count == abandoned + 1);
+        assert(dma_frees == frees);
+        assert(value._requestqueue.descriptor_in_use[head]);
+
+        value.release();
+    }
+
+    void test_async_timeout_late_completion_no_double_free() {
+        const unsigned frees     = dma_frees;
+        const unsigned abandoned = abandoned_count;
+
+        controller  value{};
+        fake_device fake{};
+
+        configure(value, fake);
+
+        alignas(8) unsigned char buffer[512]{};
+
+        astia::io::request request(buffer, sizeof buffer, 0, 0,
+                                   astia::io::direction::input);
+
+        unsigned wakes = 0;
+
+        wake_counting(request, wakes);
+
+        assert(value.submit_async(request) == 0);
+
+        request.device_state(&value);
+
+        const unsigned head = value.pending.head;
+
+        request.timeout_expired(true);
+
+        assert(value.poll_async(request) == 0);
+        assert(value.failed);
+        assert(value.pending.quarantined);
+        assert(abandoned_count == abandoned + 1);
+        assert(dma_frees == frees);
+
+        post_used(value, head, sizeof buffer + 1);
+
+        assert(value.poll_async(request) == 0);
+        assert(wakes == 1);
+
+        long result = 0;
+
+        assert(value.complete_async(request, result));
+        assert(result == -110);
+        assert(!value.pending.active);
+        assert(abandoned_count == abandoned + 1);
+        assert(dma_frees == frees);
+        assert(value._requestqueue.descriptor_in_use[head]);
+
+        value.release();
+    }
+
+    void test_repeated_timeouts_reuse_pool() {
+        const unsigned frees = dma_frees;
+
+        controller  value{};
+        fake_device fake{};
+
+        configure(value, fake);
+
+        value.ring_reset = true;
+
+        alignas(8) unsigned char buffer[512]{};
+
+        astia::io::request request(buffer, sizeof buffer, 0, 0,
+                                   astia::io::direction::input);
+
+        unsigned wakes = 0;
+
+        wake_counting(request, wakes);
+
+        for (unsigned attempt = 0; attempt < 4; ++attempt) {
+            value._requestqueue.enabled = false;
+
+            request.timeout_expired(false);
+            request.device_state(nullptr);
+
+            assert(value.submit_async(request) == 0);
+
+            request.device_state(&value);
+            request.timeout_expired(true);
+
+            assert(value.resume_async(request) == -110);
+            assert(!value.failed);
+            assert(value._requestqueue.descriptors_available());
+        }
+
+        assert(wakes == 4);
+        assert(dma_frees == frees + 4);
+        assert(value._requestqueue.descriptors_available());
+
+        value._requestqueue.enabled = false;
+        value.ring_reset            = false;
 
         value.release();
     }
@@ -544,12 +773,17 @@ int main() {
     test_write_error();
     test_reset_mid_flight();
     test_timeout_without_reset();
+    test_sync_timeout_without_reset_quarantines();
+    test_sync_timeout_with_confirmed_reset_reuses_slot();
+    test_sync_timeout_late_completion_no_double_free();
+    test_async_timeout_late_completion_no_double_free();
+    test_repeated_timeouts_reuse_pool();
     test_sync_async_interleave();
     test_async_after_sync();
     test_sync_rejected_without_space();
 
     assert(dma_allocations == dma_frees + abandoned_count);
-    assert(used_slots == 11);
+    assert(used_slots == 14);
 
     for (unsigned i = 0; i < abandoned_count; ++i) {
         std::free(abandoned[i]);
