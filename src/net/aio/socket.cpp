@@ -16,17 +16,6 @@ namespace astia::io::aio::operations {
                 co_return -ESRCH;
 
             const u16 family = static_cast<u16>(sqe.fd);
-            if (family == AF_UNIX) {
-                mm::shptr<fs::open_file> handle;
-
-                const long rc = fs::create_unix_socket(handle, sqe.op_flags);
-                if (rc < 0)
-                    co_return static_cast<i32>(rc);
-
-                const auto installed = current->allocate_descriptor(handle);
-
-                co_return installed ? installed.value.value : -EMFILE;
-            }
 
             fs::socketer* factory = fs::find_socketer(family, sqe.op_flags);
             if (factory == nullptr)

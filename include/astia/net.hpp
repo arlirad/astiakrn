@@ -17,6 +17,10 @@ namespace astia::net {
     class link;
 
     enum link_flags : u32 {
+        /// Carrier is present and the device is ready to transmit.
         link_up = 1u << 0,
+        /// Administrative state.  A device starts enabled; netctl may clear
+        /// this without touching the driver's carrier state.
+        link_admin_up = 1u << 1,
     };
 } // namespace astia::net

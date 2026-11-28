@@ -1647,6 +1647,37 @@ namespace astia::fs {
 
         return 0;
     }
+
+    /// The AIO socket path no longer special-cases AF_UNIX; host tests that
+    /// exercise OP_SOCKET register this fake factory instead of linking the
+    /// production unix_socket.cpp implementation.
+    class fake_unix_socketer final : public socketer {
+        public:
+        u16 family() const override {
+            return AF_UNIX;
+        }
+
+        u32 type() const override {
+            return SOCK_STREAM;
+        }
+
+        core::task<mm::shptr<file>> create(core::cltoken) override {
+            auto value = ::astia::io::aio::test_support::detail::socket_value;
+
+            if (!value)
+                co_return error_t::einval;
+
+            co_return value->parent();
+        }
+    };
+
+    fake_unix_socketer fake_unix_socketer_value;
+
+    struct fake_unix_registration {
+        fake_unix_registration() {
+            (void) register_socketer(fake_unix_socketer_value);
+        }
+    } fake_unix_registration_value;
 #endif
 } // namespace astia::fs
 

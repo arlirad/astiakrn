@@ -5,6 +5,7 @@
 #include <astia/core/completion.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/fs/socket.hpp>
+#include <astia/init.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/mm/shweak.hpp>
 #include <astia/resource_limits.hpp>
@@ -1687,4 +1688,47 @@ namespace astia::fs {
 
         return -ENOMEM;
     }
-}
+} // namespace astia::fs
+
+namespace astia::fs {
+    namespace {
+        /// Kernel-owned AF_UNIX factory.  Registering it in the generic
+        /// socketer table makes socket() family-agnostic: the AIO layer no
+        /// longer special-cases local sockets.
+        template <u32 Type>
+        class unix_socketer final : public socketer {
+            public:
+            u16 family() const override {
+                return AF_UNIX;
+            }
+
+            u32 type() const override {
+                return Type;
+            }
+
+            core::task<mm::shptr<file>> create(core::cltoken) override {
+                auto value = mm::share<unix_file>();
+
+                if (!value)
+                    co_return error_t::enomem;
+
+                value->set_self(value);
+
+                if (Type == SOCK_DGRAM)
+                    value->make_dgram();
+
+                co_return value;
+            }
+        };
+
+        constinit unix_socketer<SOCK_STREAM> unix_stream_socketer;
+        constinit unix_socketer<SOCK_DGRAM>  unix_dgram_socketer;
+
+        bool step_unix_socketers(astia::init::context&) {
+            return register_socketer(unix_stream_socketer) &&
+                   register_socketer(unix_dgram_socketer);
+        }
+    } // namespace
+} // namespace astia::fs
+
+ASTIA_INIT_STEP(subsystems, unix_socketer, astia::fs::step_unix_socketers, "fs")

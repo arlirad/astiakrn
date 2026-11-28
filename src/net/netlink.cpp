@@ -1,0 +1,504 @@
+#include <astia/api/errno.h>
+#include <astia/api/netlink.h>
+#include <astia/core/spinlock.hpp>
+#include <astia/error.hpp>
+#include <astia/fs/socket.hpp>
+#include <astia/fs/socketer.hpp>
+#include <astia/init.hpp>
+#include <astia/mm/share.hpp>
+#include <astia/net/control.hpp>
+#include <astia/net/link.hpp>
+#include <astia/net/registry.hpp>
+
+#include "../proc/proc.hpp"
+
+namespace astia::net {
+    namespace {
+        constexpr u32 reply_depth    = 8;
+        constexpr u32 reply_capacity = 128;
+
+        struct queued_reply {
+            u32 length = 0;
+            u8  data[reply_capacity]{};
+        };
+
+        enum class dump_kind : u8 { none, links, addresses };
+
+        void copy_bounded(char (&destination)[ASTIA_NL_IFNAME_MAX], const char* source) {
+            u32 index = 0;
+
+            while (index < sizeof(destination) - 1 && source != nullptr &&
+                   source[index] != '\0') {
+                destination[index] = source[index];
+
+                ++index;
+            }
+
+            destination[index] = '\0';
+        }
+
+        u8 wire_kind(link_kind kind) {
+            switch (kind) {
+            case link_kind::ethernet:
+                return ASTIA_NL_KIND_ETHERNET;
+            case link_kind::loopback:
+                return ASTIA_NL_KIND_LOOPBACK;
+            case link_kind::point_to_point:
+                return ASTIA_NL_KIND_POINT_TO_POINT;
+            case link_kind::tunnel:
+                return ASTIA_NL_KIND_TUNNEL;
+            default:
+                return ASTIA_NL_KIND_UNSPECIFIED;
+            }
+        }
+
+        u16 wire_family(protocol_id protocol) {
+            switch (protocol) {
+            case protocol_id::ipv4:
+                return static_cast<u16>(address_family::inet);
+            case protocol_id::ipv6:
+                return static_cast<u16>(address_family::inet6);
+            default:
+                return static_cast<u16>(address_family::unspecified);
+            }
+        }
+
+        bool wire_protocol(u16 family, u8 length, protocol_id& protocol) {
+            if (family == static_cast<u16>(address_family::inet) && length == 4) {
+                protocol = protocol_id::ipv4;
+
+                return true;
+            }
+
+            if (family == static_cast<u16>(address_family::inet6) && length == 16) {
+                protocol = protocol_id::ipv6;
+
+                return true;
+            }
+
+            return false;
+        }
+
+        void fill_link(const netdev& device, u32 index, astia_nl_link& row) {
+            row                = {};
+            row.index          = index;
+            row.flags          = 0;
+            row.mtu            = device.mtu();
+            row.kind           = wire_kind(device.kind());
+            row.address_length = device.address().length;
+
+            if ((device.link_flags() & link_up) != 0)
+                row.flags |= ASTIA_NL_LINK_UP;
+
+            if ((device.link_flags() & link_admin_up) != 0)
+                row.flags |= ASTIA_NL_LINK_ADMIN_UP;
+
+            copy_bounded(row.name, device.name());
+
+            while (row.name[row.name_length] != '\0') {
+                ++row.name_length;
+            }
+
+            for (u32 index = 0; index < row.address_length; ++index) {
+                row.address[index] = device.address().bytes[index];
+            }
+        }
+
+        void fill_address(const netdev& device, u32 index,
+                          const protocol_address& address, astia_nl_address& row) {
+            row        = {};
+            row.index  = index;
+            row.family = wire_family(address.protocol);
+            row.prefix = address.prefix;
+            row.length = address.length;
+
+            for (u32 index = 0; index < address.length; ++index) {
+                row.bytes[index] = address.bytes[index];
+            }
+
+            copy_bounded(row.name, device.name());
+        }
+
+        u32 write_message(span<u8> out, u16 type, const void* body, u32 body_length,
+                          u32 seq) {
+            const u32 full = static_cast<u32>(sizeof(astia_nlmsghdr)) + body_length;
+
+            astia_nlmsghdr header{};
+
+            header.length = full;
+            header.type   = type;
+            header.seq    = seq;
+
+            if (out.size() >= sizeof(header))
+                __builtin_memcpy(out.data(), &header, sizeof header);
+
+            if (body != nullptr && body_length != 0 && out.size() > sizeof(header)) {
+                const usz capacity = out.size() - sizeof(header);
+                const usz moved    = capacity < body_length ? capacity : body_length;
+
+                __builtin_memcpy(out.data() + sizeof(header), body, moved);
+            }
+
+            return full;
+        }
+
+        class netlink_socket final : public fs::dgram_sock {
+            public:
+            u16 family() const override {
+                return static_cast<u16>(address_family::netlink);
+            }
+
+            u32 socket_type() const override {
+                return SOCK_DGRAM;
+            }
+
+            long getsockopt(u32, u32, u32*) override {
+                return -ENOPROTOOPT;
+            }
+
+            long bind(const astia_sockaddr& address, const char*) override {
+                return address.family == static_cast<u32>(address_family::netlink)
+                           ? 0
+                           : -EAFNOSUPPORT;
+            }
+
+            long connect(const astia_sockaddr& address, const char*) override {
+                return bind(address, nullptr);
+            }
+
+            core::task<i64> sendto(span<const u8> data, const astia_sockaddr& destination,
+                                   core::cltoken token, bool) override {
+                if (token.canceled())
+                    co_return -ECANCELED;
+
+                if (destination.family != static_cast<u32>(address_family::netlink))
+                    co_return -EAFNOSUPPORT;
+
+                core::spinlock_guard guard(_lock);
+
+                const long rc = handle(data);
+
+                co_return rc < 0 ? rc : static_cast<i64>(data.size());
+            }
+
+            core::task<fs::message> recvfrom(span<u8>      data,
+                                             core::cltoken token) override {
+                fs::message result{};
+                result.source.family = static_cast<u32>(address_family::netlink);
+                result.source.len    = 2;
+
+                if (token.canceled()) {
+                    result.length = -ECANCELED;
+
+                    co_return result;
+                }
+
+                core::spinlock_guard guard(_lock);
+
+                if (_dump != dump_kind::none) {
+                    result.length = static_cast<i64>(next_dump(data));
+
+                    co_return result;
+                }
+
+                if (_count != 0) {
+                    queued_reply& entry = _queue[_head];
+
+                    const usz moved =
+                        data.size() < entry.length ? data.size() : entry.length;
+
+                    for (usz index = 0; index < moved; ++index) {
+                        data[index] = entry.data[index];
+                    }
+
+                    result.length = static_cast<i64>(entry.length);
+
+                    _head  = (_head + 1) % reply_depth;
+                    _count = _count - 1;
+
+                    co_return result;
+                }
+
+                result.length = -EAGAIN;
+
+                co_return result;
+            }
+
+            core::task<i64> sendmsg(span<const u8>                     data,
+                                    const astia_sockaddr*              destination,
+                                    const mm::shptr<fs::unix_control>& control,
+                                    core::cltoken token, bool nonblock) override {
+                if (control)
+                    co_return -EOPNOTSUPP;
+
+                astia_sockaddr kernel{};
+                kernel.family = static_cast<u32>(address_family::netlink);
+
+                const auto sent =
+                    co_await sendto(data, destination != nullptr ? *destination : kernel,
+                                    token, nonblock);
+
+                co_return sent ? sent.value : error_errno(sent.error);
+            }
+
+            core::task<fs::message> recvmsg(span<u8> data, core::cltoken token) override {
+                const auto received = co_await recvfrom(data, token);
+
+                if (!received)
+                    co_return fs::message{error_errno(received.error), {}, {}, 0};
+
+                co_return received.value;
+            }
+
+            private:
+            long handle(span<const u8> payload) {
+                if (payload.size() < sizeof(astia_nlmsghdr))
+                    return -EINVAL;
+
+                astia_nlmsghdr header{};
+
+                __builtin_memcpy(&header, payload.data(), sizeof header);
+
+                if (header.length < sizeof(header) || header.length > payload.size())
+                    return -EINVAL;
+
+                const usz body_length = header.length - sizeof(header);
+
+                const span<const u8> body(payload.data() + sizeof(header), body_length);
+
+                switch (header.type) {
+                case ASTIA_NL_GETLINK:
+                    _dump        = dump_kind::links;
+                    _dump_device = 0;
+                    _dump_seq    = header.seq;
+
+                    return 0;
+                case ASTIA_NL_GETADDR:
+                    _dump         = dump_kind::addresses;
+                    _dump_device  = 0;
+                    _dump_address = 0;
+                    _dump_seq     = header.seq;
+
+                    return 0;
+                case ASTIA_NL_SETLINK:
+                case ASTIA_NL_SETADDR:
+                case ASTIA_NL_DELADDR:
+                    return mutate(header.type, header.seq, body, header.length);
+                default:
+                    return queue_error(header.seq, -EOPNOTSUPP, header.length);
+                }
+            }
+
+            long mutate(u16 type, u32 seq, span<const u8> body, u32 original_length) {
+                proc::process* current = proc::current_process();
+
+                if (current == nullptr || current->euid() != 0)
+                    return queue_error(seq, -EPERM, original_length);
+
+                long rc = -EINVAL;
+
+                if (type == ASTIA_NL_SETLINK) {
+                    if (body.size() != sizeof(astia_nl_link))
+                        return queue_error(seq, -EINVAL, original_length);
+
+                    astia_nl_link request{};
+
+                    __builtin_memcpy(&request, body.data(), sizeof request);
+
+                    netdev* device = resolve(request);
+                    if (device == nullptr)
+                        return queue_error(seq, -ENODEV, original_length);
+
+                    if ((request.change & ASTIA_NL_LINK_CHANGE_ADMIN) != 0) {
+                        rc = set_admin_up(*device,
+                                          (request.flags & ASTIA_NL_LINK_ADMIN_UP) != 0);
+                        if (rc < 0)
+                            return queue_error(seq, static_cast<i32>(rc),
+                                               original_length);
+                    }
+
+                    if ((request.change & ASTIA_NL_LINK_CHANGE_MTU) != 0 &&
+                        request.mtu != 0) {
+                        rc = set_mtu(*device, request.mtu);
+                        if (rc < 0)
+                            return queue_error(seq, static_cast<i32>(rc),
+                                               original_length);
+                    }
+
+                    rc = 0;
+                }
+                else {
+                    if (body.size() != sizeof(astia_nl_address))
+                        return queue_error(seq, -EINVAL, original_length);
+
+                    astia_nl_address request{};
+
+                    __builtin_memcpy(&request, body.data(), sizeof request);
+
+                    netdev* device = resolve(request);
+                    if (device == nullptr)
+                        return queue_error(seq, -ENODEV, original_length);
+
+                    protocol_id protocol = protocol_id::none;
+
+                    if (!wire_protocol(request.family, request.length, protocol))
+                        return queue_error(seq, -EAFNOSUPPORT, original_length);
+
+                    const span<const u8> address(request.bytes, request.length);
+
+                    rc = type == ASTIA_NL_SETADDR
+                             ? set_address(*device, protocol, address, request.prefix)
+                             : clear_address(*device, protocol, address);
+
+                    if (rc < 0)
+                        return queue_error(seq, static_cast<i32>(rc), original_length);
+
+                    rc = 0;
+                }
+
+                return queue_error(seq, static_cast<i32>(rc), original_length);
+            }
+
+            u32 next_dump(span<u8> out) {
+                if (_dump == dump_kind::links) {
+                    while (_dump_device < interface_count()) {
+                        const u32 index = _dump_device + 1;
+
+                        netdev* device = devices().at(_dump_device++);
+
+                        if (device == nullptr)
+                            continue;
+
+                        astia_nl_link row{};
+
+                        fill_link(*device, index, row);
+
+                        return write_message(out, ASTIA_NL_GETLINK, &row, sizeof row,
+                                             _dump_seq);
+                    }
+                }
+                else if (_dump == dump_kind::addresses) {
+                    while (_dump_device < interface_count()) {
+                        netdev* device = devices().at(_dump_device);
+                        if (device == nullptr) {
+                            ++_dump_device;
+
+                            _dump_address = 0;
+
+                            continue;
+                        }
+
+                        const link* value = device->attached();
+
+                        if (value == nullptr || _dump_address >= value->address_count()) {
+                            ++_dump_device;
+
+                            _dump_address = 0;
+
+                            continue;
+                        }
+
+                        const protocol_address* address =
+                            value->address_at(_dump_address++);
+                        if (address == nullptr)
+                            continue;
+
+                        astia_nl_address row{};
+
+                        fill_address(*device, _dump_device + 1, *address, row);
+
+                        return write_message(out, ASTIA_NL_GETADDR, &row, sizeof row,
+                                             _dump_seq);
+                    }
+                }
+
+                const u32 seq = _dump_seq;
+
+                _dump = dump_kind::none;
+
+                return write_message(out, ASTIA_NLMSG_DONE, nullptr, 0, seq);
+            }
+
+            netdev* resolve(const astia_nl_link& request) {
+                if (request.index != 0)
+                    return find_device(request.index);
+
+                char name[ASTIA_NL_IFNAME_MAX]{};
+
+                copy_bounded(name, request.name);
+
+                return find_device(name);
+            }
+
+            netdev* resolve(const astia_nl_address& request) {
+                if (request.index != 0)
+                    return find_device(request.index);
+
+                char name[ASTIA_NL_IFNAME_MAX]{};
+
+                copy_bounded(name, request.name);
+
+                return find_device(name);
+            }
+
+            long queue_error(u32 seq, i32 error, u32 original_length) {
+                if (_count == reply_depth)
+                    return -ENOMEM;
+
+                astia_nlmsgerr body{};
+
+                body.error           = error;
+                body.original_length = original_length;
+
+                queued_reply& entry = _queue[_tail];
+
+                entry.length = write_message(span<u8>(entry.data, sizeof entry.data),
+                                             ASTIA_NLMSG_ERROR, &body, sizeof body, seq);
+
+                _tail  = (_tail + 1) % reply_depth;
+                _count = _count + 1;
+
+                return 0;
+            }
+
+            core::spinlock _lock;
+            queued_reply   _queue[reply_depth]{};
+            u32            _head  = 0;
+            u32            _tail  = 0;
+            u32            _count = 0;
+
+            dump_kind _dump         = dump_kind::none;
+            u32       _dump_device  = 0;
+            u32       _dump_address = 0;
+            u32       _dump_seq     = 0;
+        };
+
+        class netlink_socketer final : public fs::socketer {
+            public:
+            u16 family() const override {
+                return static_cast<u16>(address_family::netlink);
+            }
+
+            u32 type() const override {
+                return SOCK_DGRAM;
+            }
+
+            core::task<mm::shptr<fs::file>> create(core::cltoken) override {
+                auto value = mm::share<netlink_socket>();
+
+                if (!value)
+                    co_return error_t::enomem;
+
+                co_return value;
+            }
+        };
+
+        constinit netlink_socketer factory;
+
+        bool step_netlink(astia::init::context&) {
+            return astia::fs::register_socketer(factory);
+        }
+    } // namespace
+} // namespace astia::net
+
+ASTIA_INIT_STEP(subsystems, netlink, astia::net::step_netlink, "fs")
