@@ -40,7 +40,8 @@ namespace astia::net {
     /// `eagain`, so the caller retries until `learn()` fills the entry.
     /// `enodev` means no discoverer supports this link and protocol.
     core::task<link_address> discover(link& egress, protocol_id protocol,
-                                      span<const u8> address, core::cltoken token = {});
+                                      span<const u8> address, core::cltoken token = {},
+                                      bool nonblock = false);
 
     /// Records a resolution seen on the wire (ARP reply, gratuitous ARP, ...).
     void learn(link& egress, protocol_id protocol, span<const u8> address,
