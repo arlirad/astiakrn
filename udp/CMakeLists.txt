@@ -3,10 +3,12 @@
 set(ASTIA_UDP_SOURCES
         udp.cpp
         socket.cpp
+        socketer.cpp
         proto/udp.cpp)
 
 set(ASTIA_UDP_LOCAL_HEADERS
         ${CMAKE_CURRENT_SOURCE_DIR}/socket.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/socketer.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/proto/udp.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/headers/udp.hpp)
 
@@ -23,7 +25,11 @@ set(ASTIA_UDP_ABI_HEADERS
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/address.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/builder.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/fs/socketer.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/fs/socket.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/checksum.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/neighbour.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/registry.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/header.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/link.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/packet_view.hpp
