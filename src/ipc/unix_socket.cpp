@@ -276,6 +276,7 @@ namespace astia::fs {
                         return 0;
 
                     count = h - t < n ? h - t : n;
+                    count = stream_control_read_limit(*channel, peer, t, count);
 
                     u8* out = static_cast<u8*>(b);
 
@@ -392,6 +393,37 @@ namespace astia::fs {
                 _send_control = control;
 
                 return 0;
+            }
+
+            u32 stream_control_read_limit(const channel& c, u32 peer, u32 begin,
+                                          u32 capacity) const {
+                bool at_anchor = false;
+
+                for (u32 i = 0; i < c.control_count[peer]; ++i) {
+                    const u32 index =
+                        (c.control_head[peer] + i) % socket_control_queue_capacity;
+
+                    const auto& slot = c.control[peer][index];
+
+                    if (!slot || static_cast<i32>(slot->offset - begin) < 0)
+                        continue;
+
+                    const u32 gap = slot->offset - begin;
+
+                    if (!at_anchor) {
+                        if (gap != 0)
+                            return gap < capacity ? gap : capacity;
+
+                        at_anchor = true;
+
+                        continue;
+                    }
+
+                    if (gap != 0)
+                        return gap < capacity ? gap : capacity;
+                }
+
+                return capacity;
             }
 
             mm::shptr<unix_control> take_recv_control() {
