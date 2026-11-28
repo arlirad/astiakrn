@@ -67,5 +67,19 @@ namespace astia_test {
     static ::astia_test::registrar name##_registrar{#name, &name}; \
     static void                    name()
 
-#define ASTIA_CHECK(expr) \
-    ::astia_test::check(static_cast<bool>(expr), #expr, __FILE__, __LINE__)
+#ifdef __clang_analyzer__
+#define ASTIA_TEST_ANALYZER_ASSUME(condition) \
+    do {                                      \
+        if (!(condition))                     \
+            __builtin_abort();                \
+    } while (false)
+#else
+#define ASTIA_TEST_ANALYZER_ASSUME(condition) ((void) 0)
+#endif
+
+#define ASTIA_CHECK(expr)                                                      \
+    do {                                                                       \
+        const bool astia_check_condition = static_cast<bool>(expr);            \
+        ::astia_test::check(astia_check_condition, #expr, __FILE__, __LINE__); \
+        ASTIA_TEST_ANALYZER_ASSUME(astia_check_condition);                     \
+    } while (false)
