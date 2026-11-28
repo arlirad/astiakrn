@@ -1105,83 +1105,17 @@ namespace astia::proc {
                 ++spare_count;
             }
 
-            i32  status        = 0;
             bool valid_surgery = true;
             bool retry         = false;
+            bool success       = false;
 
-            // Change page-table permissions one bounded batch at a time.
-            // VMA surgery is deferred: a failed PTE walk returns without
-            // touching the region list, preserving the original behaviour.
-            for_each_mmap_chunk(first / page_bytes, pages, [&](const mmap_chunk& chunk) {
-                if (status != 0)
-                    return;
-
-                const u64 chunk_first = chunk.first * page_bytes;
-                const u64 chunk_last  = chunk.end() * page_bytes;
-
-                arch::interrupt_spinlock_guard guard(_mmap_lock);
-
-                u64 cursor = chunk_first;
-
-                mmap_region* it = _mmap_regions;
-
-                while (cursor < chunk_last) {
-                    while (it != nullptr && it->end() <= cursor) {
-                        it = it->next;
-                    }
-
-                    if (it == nullptr || it->pending || it->base > cursor) {
-                        status = -EINVAL;
-
-                        return;
-                    }
-
-                    const u64 end = it->end() < chunk_last ? it->end() : chunk_last;
-                    if (end <= cursor) {
-                        status = -EINVAL;
-
-                        return;
-                    }
-
-                    const u64 middle = cursor > it->base ? cursor : it->base;
-                    const usz page   = static_cast<usz>((middle - it->base) / page_bytes +
-                                                        it->region_page);
-                    const usz count  = static_cast<usz>((end - middle) / page_bytes);
-
-                    for (usz offset = 0; offset < count; ++offset) {
-                        const u64 virt = middle + offset * page_bytes;
-
-                        if (_address_space.translate(virt) == mm::address_space::invalid)
-                            continue;
-
-                        auto flags = pte_flags(prot);
-
-                        if (!it->shared && has(prot, map_protection::write) &&
-                            !it->backing->uniquely_held(page + offset))
-                            flags = static_cast<mm::mapping_flags>(
-                                static_cast<u64>(flags) &
-                                ~static_cast<u64>(mm::mapping_flags::writable));
-
-                        if (!_address_space.protect_4k(virt, flags)) {
-                            status = -ENOMEM;
-
-                            return;
-                        }
-                    }
-
-                    cursor = end;
-                    it     = it->next;
-                }
-            });
-
-            if (status != 0) {
-                release_nodes(spare);
-
-                return status;
-            }
-
-            bool success = false;
-
+            // Record the new protection in the VMA list before touching any
+            // PTE.  The PTE pass below drops _mmap_lock between bounded
+            // batches, so a write fault can land after its page was made
+            // read-only but before the region list is updated.  Updating the
+            // regions first makes cow_fault's `has(vma->prot, write)` check
+            // re-validate against the new protection instead of the old
+            // writable one, so it refuses to re-install a writable PTE.
             {
                 arch::interrupt_spinlock_guard guard(_mmap_lock);
 
@@ -1302,15 +1236,91 @@ namespace astia::proc {
                 }
             }
 
+            if (!success) {
+                release_nodes(spare);
+
+                if (retry)
+                    continue;
+
+                return -EINVAL;
+            }
+
+            i32 status = 0;
+
+            // Change page-table permissions one bounded batch at a time now
+            // that every affected region already carries `prot`.
+            for_each_mmap_chunk(first / page_bytes, pages, [&](const mmap_chunk& chunk) {
+                if (status != 0)
+                    return;
+
+                const u64 chunk_first = chunk.first * page_bytes;
+                const u64 chunk_last  = chunk.end() * page_bytes;
+
+                arch::interrupt_spinlock_guard guard(_mmap_lock);
+
+                u64 cursor = chunk_first;
+
+                mmap_region* it = _mmap_regions;
+
+                while (cursor < chunk_last) {
+                    while (it != nullptr && it->end() <= cursor) {
+                        it = it->next;
+                    }
+
+                    if (it == nullptr || it->pending || it->base > cursor) {
+                        status = -EINVAL;
+
+                        return;
+                    }
+
+                    const u64 end = it->end() < chunk_last ? it->end() : chunk_last;
+                    if (end <= cursor) {
+                        status = -EINVAL;
+
+                        return;
+                    }
+
+                    const u64 middle = cursor > it->base ? cursor : it->base;
+                    const usz page   = static_cast<usz>((middle - it->base) / page_bytes +
+                                                        it->region_page);
+                    const usz count  = static_cast<usz>((end - middle) / page_bytes);
+
+                    for (usz offset = 0; offset < count; ++offset) {
+                        const u64 virt = middle + offset * page_bytes;
+
+                        if (_address_space.translate(virt) == mm::address_space::invalid)
+                            continue;
+
+                        auto flags = pte_flags(it->prot);
+
+                        if (!it->shared && has(it->prot, map_protection::write) &&
+                            !it->backing->uniquely_held(page + offset))
+                            flags = static_cast<mm::mapping_flags>(
+                                static_cast<u64>(flags) &
+                                ~static_cast<u64>(mm::mapping_flags::writable));
+
+                        if (!_address_space.protect_4k(virt, flags)) {
+                            status = -ENOMEM;
+
+                            return;
+                        }
+                    }
+
+                    cursor = end;
+                    it     = it->next;
+                }
+            });
+
             release_nodes(spare);
 
-            if (retry)
-                continue;
-
-            if (!success)
-                return -EINVAL;
-
-            return 0;
+            // Fail-safe: the region list already records the new, tighter
+            // protection, so a PTE write that fails part-way (out of memory,
+            // or a racing munmap reserving a node) leaves some pages with
+            // their old permissions.  A stale writable page still cannot
+            // fault its write bit back — cow_fault sees the updated region —
+            // and re-issuing mprotect finishes the walk.  Linux's
+            // change_protection behaves the same way.
+            return status;
         }
     }
 
