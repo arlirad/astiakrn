@@ -1526,6 +1526,171 @@ ASTIA_TEST(unix_stream_blocking_read_parks_and_wakes) {
     ASTIA_CHECK(value == payload);
 }
 
+ASTIA_TEST(unix_stream_shutdown_shut_rd_completes_parked_read_with_eof) {
+    using namespace astia::io::aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    mm::shptr<fs::open_file> left;
+    mm::shptr<fs::open_file> right;
+
+    if (!make_stream_pair(left, right))
+        return;
+
+    auto left_sock = left->parent()->as_stream_sock();
+
+    ASTIA_CHECK(left_sock.has_value);
+
+    if (!left_sock)
+        return;
+
+    u8 value = 0;
+
+    auto blocked = left->read(span<u8>(&value, 1));
+
+    ASTIA_CHECK(blocked.resume());
+    ASTIA_CHECK(!blocked.done());
+
+    ASTIA_CHECK(left_sock->shutdown(SHUT_RD) == 0);
+
+    for (u32 attempt = 0; attempt < 4 && !blocked.done(); ++attempt) {
+        left->parent()->pending().service();
+    }
+
+    ASTIA_CHECK(blocked.done());
+    ASTIA_CHECK(!blocked.failed());
+    ASTIA_CHECK(*blocked.value() == 0);
+
+    auto eof = left->read(span<u8>(&value, 1));
+
+    ASTIA_CHECK(eof.resume());
+    ASTIA_CHECK(eof.done());
+    ASTIA_CHECK(!eof.failed());
+    ASTIA_CHECK(*eof.value() == 0);
+}
+
+ASTIA_TEST(unix_stream_peer_shutdown_shut_wr_completes_parked_read_with_eof) {
+    using namespace astia::io::aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    mm::shptr<fs::open_file> left;
+    mm::shptr<fs::open_file> right;
+
+    if (!make_stream_pair(left, right))
+        return;
+
+    auto left_sock  = left->parent()->as_stream_sock();
+    auto right_sock = right->parent()->as_stream_sock();
+
+    ASTIA_CHECK(left_sock.has_value);
+    ASTIA_CHECK(right_sock.has_value);
+
+    if (!left_sock || !right_sock)
+        return;
+
+    u8 value = 0;
+
+    auto blocked = left->read(span<u8>(&value, 1));
+
+    ASTIA_CHECK(blocked.resume());
+    ASTIA_CHECK(!blocked.done());
+
+    ASTIA_CHECK(right_sock->shutdown(SHUT_WR) == 0);
+
+    for (u32 attempt = 0; attempt < 4 && !blocked.done(); ++attempt) {
+        left->parent()->pending().service();
+    }
+
+    ASTIA_CHECK(blocked.done());
+    ASTIA_CHECK(!blocked.failed());
+    ASTIA_CHECK(*blocked.value() == 0);
+}
+
+ASTIA_TEST(unix_stream_peer_shutdown_shut_rd_fails_write_with_epipe) {
+    using namespace astia::io::aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    mm::shptr<fs::open_file> left;
+    mm::shptr<fs::open_file> right;
+
+    if (!make_stream_pair(left, right))
+        return;
+
+    auto left_sock = left->parent()->as_stream_sock();
+
+    ASTIA_CHECK(left_sock.has_value);
+
+    if (!left_sock)
+        return;
+
+    ASTIA_CHECK(left_sock->shutdown(SHUT_RD) == 0);
+
+    const u8 payload = 0x33;
+
+    auto write = right->write(span<const u8>(&payload, 1));
+
+    ASTIA_CHECK(write.resume());
+    ASTIA_CHECK(write.done());
+    ASTIA_CHECK(write.failed());
+    ASTIA_CHECK(write.error() == astia::error_t::epipe);
+}
+
+ASTIA_TEST(unix_stream_shutdown_both_directions_wakes_readers_and_writers) {
+    using namespace astia::io::aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    mm::shptr<fs::open_file> left;
+    mm::shptr<fs::open_file> right;
+
+    if (!make_stream_pair(left, right))
+        return;
+
+    auto left_sock = left->parent()->as_stream_sock();
+
+    ASTIA_CHECK(left_sock.has_value);
+
+    if (!left_sock)
+        return;
+
+    ASTIA_CHECK(fill_stream(*left) == stream_capacity_bytes);
+
+    const u8 overflow = 0x44;
+
+    auto blocked_write = left->write(span<const u8>(&overflow, 1));
+
+    ASTIA_CHECK(blocked_write.resume());
+    ASTIA_CHECK(!blocked_write.done());
+
+    u8 value = 0;
+
+    auto blocked_read = left->read(span<u8>(&value, 1));
+
+    ASTIA_CHECK(blocked_read.resume());
+    ASTIA_CHECK(!blocked_read.done());
+
+    ASTIA_CHECK(left_sock->shutdown(SHUT_RDWR) == 0);
+
+    for (u32 attempt = 0; attempt < 4 && (!blocked_read.done() || !blocked_write.done());
+         ++attempt) {
+        left->parent()->pending().service();
+    }
+
+    ASTIA_CHECK(blocked_read.done());
+    ASTIA_CHECK(!blocked_read.failed());
+    ASTIA_CHECK(*blocked_read.value() == 0);
+
+    ASTIA_CHECK(blocked_write.done());
+    ASTIA_CHECK(blocked_write.failed());
+    ASTIA_CHECK(blocked_write.error() == astia::error_t::epipe);
+}
+
 ASTIA_TEST(unix_stream_blocking_full_write_parks_and_wakes) {
     using namespace astia::io::aio::test_support;
 
