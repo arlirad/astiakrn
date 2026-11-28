@@ -13,6 +13,7 @@
 #endif
 
 #include <astia/api/aio.h>
+#include <astia/fs/socketer.hpp>
 
 #include <io/aio/registry.hpp>
 #include <io/aio/ring.hpp>
@@ -241,4 +242,47 @@ ASTIA_TEST(aio_socket_recvfrom_zero_length_completes_zero) {
 
     ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
     ASTIA_CHECK(capture.result(0) == 0);
+}
+
+namespace {
+    struct registered_socketer final : astia::fs::socketer {
+        u16 family() const override {
+            return AF_INET;
+        }
+
+        u32 type() const override {
+            return SOCK_STREAM;
+        }
+
+        astia::core::task<astia::mm::shptr<astia::fs::file>>
+        create(astia::core::cltoken) override {
+            auto handle = aio_test::make_open_file(new aio_test::fake_file);
+
+            co_return handle->parent();
+        }
+    };
+} // namespace
+
+ASTIA_TEST(aio_socket_uses_registered_socketer) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    registered_socketer factory;
+
+    ASTIA_CHECK(astia::fs::register_socketer(factory));
+
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+    astia_sqe            sqe = sqe_for(OP_SOCKET, AF_INET);
+
+    sqe.op_flags = SOCK_STREAM;
+    sqe.aux      = 0;
+
+    ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
+    ASTIA_CHECK(capture.result(0) >= 0);
+    ASTIA_CHECK(descriptor_present(capture.result(0)));
+
+    astia::fs::unregister_socketer(factory);
 }

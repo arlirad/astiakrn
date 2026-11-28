@@ -257,7 +257,8 @@ namespace astia::net {
     }
 
     core::task<link_address> discover(link& egress, protocol_id protocol,
-                                      span<const u8> address, core::cltoken token) {
+                                      span<const u8> address, core::cltoken token,
+                                      bool nonblock) {
         if (token.canceled())
             co_return error_t::ecanceled;
 
@@ -277,6 +278,9 @@ namespace astia::net {
                     co_return entry.resolved;
             }
         }
+
+        if (nonblock)
+            co_return error_t::eagain;
 
         const u64 ticks = retry_ticks();
 

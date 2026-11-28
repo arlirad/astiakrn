@@ -24,7 +24,23 @@ namespace astia::io::aio::operations {
             if (!result)
                 co_return static_cast<i32>(error_errno(result.error));
 
-            const fs::accepted accepted = result.value;
+            fs::accepted accepted = result.value;
+
+            if (accepted.handle) {
+                auto* current = proc::current_process();
+                if (current == nullptr)
+                    co_return -ESRCH;
+
+                auto accepted_handle = mm::share<fs::open_file>(accepted.handle, 0);
+                if (!accepted_handle)
+                    co_return -ENOMEM;
+
+                const auto installed = current->allocate_descriptor(accepted_handle);
+                if (!installed)
+                    co_return -EMFILE;
+
+                accepted.fd = installed.value.value;
+            }
 
             if (accepted.fd < 0)
                 co_return static_cast<i32>(accepted.fd);
