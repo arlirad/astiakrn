@@ -1277,7 +1277,11 @@ set(ASTIA_ARENA_ASLR_TEST_NAMES
         astia_tmpfs_ownership_test
         astia_tmpfs_create_test
         astia_tmpfs_sparse_test
-        astia_tmpfs_shared_memory_test)
+        astia_tmpfs_shared_memory_test
+        astia_devfs_tty_test
+        astia_devfs_device_permissions_test
+        astia_device_registry_test
+        astia_pty_vfs_test)
 
 function(astia_add_arena_test name)
     if (name IN_LIST ASTIA_ARENA_ASLR_TEST_NAMES)
