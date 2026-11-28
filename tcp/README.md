@@ -5,11 +5,18 @@ Loadable `protocol_id::tcp` implementation on the async IPv4 path.
 - `headers/tcp.hpp` owns the RFC 9293 header, flag helpers, the IPv4
   pseudo-header and the checksum (via `net::acc_checksum`).
 - `proto/tcp.cpp` keeps a fixed TCB table plus listeners and implements:
-  - passive/active open (SYN, SYN-ACK, ACK),
+  - passive/active open (SYN, SYN-ACK, ACK) with a listener backlog
+    (`listen(..., backlog)`); an accepted child is handed out once and a
+    full backlog drops new SYNs,
   - in-order receive ring with out-of-order reassembly,
   - peer window tracking and blocking async send,
-  - retransmission queue with a 1 s RTO and exponential backoff,
-  - graceful FIN_WAIT_1/2, CLOSE_WAIT, LAST_ACK and TIME_WAIT,
+  - RFC 5681 slow start, congestion avoidance, and fast retransmit/fast
+    recovery on three duplicate ACKs,
+  - RFC 6298 SRTT/RTTVAR estimation with Karn's algorithm, a 1 s floor,
+    60 s ceiling, and exponential backoff on timeout,
+  - retransmission queue capped by both `cwnd` and the peer window,
+  - graceful FIN_WAIT_1/2, CLOSE_WAIT, LAST_ACK, and a TIME_WAIT linger of
+    2xMSL (60 s, MSL taken as 30 s); a duplicate segment restarts the timer,
   - RST for unknown segments and hard abort.
 - MSS is negotiated in SYN/SYN-ACK and caps outgoing segments.
 

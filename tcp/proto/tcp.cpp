@@ -1,5 +1,6 @@
 #include "tcp.hpp"
 
+#include <astia/arch/timer.hpp>
 #include <astia/core/timer.hpp>
 #include <astia/net/builder.hpp>
 
@@ -13,6 +14,25 @@ namespace astia::tcp {
 
         bool after(u32 left, u32 right) {
             return static_cast<i32>(left - right) > 0;
+        }
+
+        u32 min_u32(u32 left, u32 right) {
+            return left < right ? left : right;
+        }
+
+        u32 max_u32(u32 left, u32 right) {
+            return left > right ? left : right;
+        }
+
+        /// RFC 5681 initial window guidelines.
+        u32 initial_window(u16 smss) {
+            if (smss > 2190)
+                return 2u * smss;
+
+            if (smss > 1095)
+                return 3u * smss;
+
+            return 4u * smss;
         }
 
         void drive(core::task<void> operation) {
@@ -95,11 +115,13 @@ namespace astia::tcp {
 
             new (&value) connection();
 
-            value.used   = true;
-            value.window = 4096;
-            value.state  = connection_state::closed;
-            value.parent = 0xffff;
-            value.owner  = this;
+            value.used     = true;
+            value.window   = 4096;
+            value.state    = connection_state::closed;
+            value.parent   = 0xffff;
+            value.owner    = this;
+            value.cwnd     = initial_window(mss);
+            value.ssthresh = 65535;
 
             return &value;
         }
@@ -107,26 +129,36 @@ namespace astia::tcp {
         return nullptr;
     }
 
-    connection* tcp_protocol::listen(endpoint local) {
+    connection* tcp_protocol::listen(endpoint local, u32 backlog) {
         if (!local.valid())
             return nullptr;
+
+        if (backlog == 0)
+            backlog = 1;
+
+        if (backlog > max_connections - 1)
+            backlog = max_connections - 1;
 
         for (connection& value : _connections) {
             if (!value.used || value.state != connection_state::listen)
                 continue;
 
             if (value.local.port.value() == local.port.value() &&
-                value.local.host == local.host)
+                value.local.host == local.host) {
+                value.backlog = static_cast<u8>(backlog);
+
                 return &value;
+            }
         }
 
         connection* value = allocate();
         if (value == nullptr)
             return nullptr;
 
-        value->state  = connection_state::listen;
-        value->local  = local;
-        value->window = 4096;
+        value->state   = connection_state::listen;
+        value->local   = local;
+        value->window  = 4096;
+        value->backlog = static_cast<u8>(backlog);
 
         return value;
     }
@@ -168,15 +200,34 @@ namespace astia::tcp {
         const u16 parent = static_cast<u16>(&listener - _connections);
 
         for (connection& value : _connections) {
-            if (!value.used || value.parent != parent ||
+            if (!value.used || value.parent != parent || value.accepted ||
                 value.state == connection_state::listen ||
                 value.state == connection_state::closed)
                 continue;
+
+            value.accepted = true;
 
             return &value;
         }
 
         return nullptr;
+    }
+
+    u32 tcp_protocol::unaccepted_children(const connection& listener) const {
+        const u16 parent = static_cast<u16>(&listener - _connections);
+
+        u32 count = 0;
+
+        for (const connection& value : _connections) {
+            if (!value.used || value.parent != parent || value.accepted ||
+                value.state == connection_state::listen ||
+                value.state == connection_state::closed)
+                continue;
+
+            ++count;
+        }
+
+        return count;
     }
 
     u32 tcp_protocol::connection_count() const {
@@ -272,6 +323,11 @@ namespace astia::tcp {
             return;
         }
 
+        // RFC 9293 treats a full backlog as "no room to queue the request";
+        // dropping the SYN lets the peer retry instead of burning a TCB.
+        if (unaccepted_children(*listener) >= listener->backlog)
+            return;
+
         value = allocate();
         if (value == nullptr)
             return;
@@ -287,6 +343,9 @@ namespace astia::tcp {
         value->snd_nxt          = _next_sequence;
         value->rcv_nxt          = static_cast<u32>(header.sequence) + 1;
         value->peer_mss         = negotiated_mss(packet.payload, header);
+        value->peer_window      = header.window;
+        value->last_peer_window = header.window;
+        value->cwnd             = initial_window(value->peer_mss);
         value->parent           = static_cast<u16>(listener - _connections);
 
         notify(*listener, event_child);
@@ -348,54 +407,107 @@ namespace astia::tcp {
             return;
         }
 
+        const u32  data_offset = header.data_offset();
+        const bool has_payload = payload.length > data_offset;
+
         if (flags & flag_ack) {
-            if (after(ack, value.snd_una))
-                value.snd_una = ack;
+            // An ACK beyond SND.NXT is not acceptable (RFC 9293, 3.10.7.4):
+            // drop the segment and reassert our sequence view.
+            if (after(ack, value.snd_nxt)) {
+                drive(send_segment(value, flag_ack, value.snd_nxt, value.rcv_nxt, {}));
 
-            value.peer_window = header.window;
-
-            notify(value, event_window);
-
-            bool removed = false;
-
-            for (connection::unacked_segment& segment : value.unacked) {
-                if (!segment.used)
-                    continue;
-
-                const u32 end = segment.seq + segment_advance(segment);
-
-                if (!after(end, ack)) {
-                    segment.used = false;
-                    removed      = true;
-                }
+                return;
             }
 
-            if (removed) {
-                core::detail::disarm_timer(&value);
+            const bool new_ack = after(ack, value.snd_una);
 
-                value.timer_armed = false;
-                value.retries     = 0;
-                value.rto_ticks   = 1000;
+            // RFC 5681, section 2: duplicate means no new data, no SYN/FIN,
+            // outstanding data, and an unchanged advertised window.
+            const bool duplicate = !new_ack && ack == value.snd_una &&
+                                   value.snd_una != value.snd_nxt && !has_payload &&
+                                   (flags & (flag_syn | flag_fin)) == 0 &&
+                                   header.window == value.last_peer_window;
 
-                for (const connection::unacked_segment& segment : value.unacked) {
+            value.last_peer_window = header.window;
+            value.peer_window      = header.window;
+
+            if (new_ack) {
+                const u32 acknowledged = ack - value.snd_una;
+
+                value.snd_una = ack;
+
+                value.dup_acks = 0;
+                value.retries  = 0;
+
+                for (connection::unacked_segment& segment : value.unacked) {
                     if (!segment.used)
                         continue;
 
-                    if (core::detail::arm_timer_callback(&value, retransmit_trampoline,
-                                                         value.rto_ticks))
-                        value.timer_armed = true;
+                    const u32 end = segment.seq + segment_advance(segment);
 
-                    break;
+                    if (after(end, ack))
+                        continue;
+
+                    if (value.rtt_pending && end == value.rtt_seq &&
+                        !segment.retransmitted) {
+                        const u64 now = arch::timer_ticks();
+
+                        sample_rtt(value,
+                                   now > segment.sent_at ? now - segment.sent_at : 0);
+                    }
+
+                    segment.used = false;
                 }
+
+                // RFC 5681, section 3.2: leave fast recovery once the ACK
+                // covers everything that was in flight when it started.
+                if (value.in_recovery && !after(value.recovery_point, ack)) {
+                    value.in_recovery = false;
+                    value.cwnd        = value.ssthresh;
+                }
+                else if (!value.in_recovery && acknowledged != 0) {
+                    if (value.cwnd < value.ssthresh) {
+                        // Slow start: at most one SMSS per ACK.
+                        value.cwnd += min_u32(acknowledged, value.peer_mss);
+                    }
+                    else {
+                        // Congestion avoidance: roughly one SMSS per RTT.
+                        const u32 increment = static_cast<u32>(value.peer_mss) *
+                                              value.peer_mss /
+                                              (value.cwnd == 0 ? 1 : value.cwnd);
+
+                        value.cwnd += increment == 0 ? 1 : increment;
+                    }
+                }
+
+                restart_timer(value);
             }
+            else if (duplicate) {
+                ++value.dup_acks;
+
+                if (value.dup_acks == 3)
+                    fast_retransmit(value);
+                else if (value.dup_acks > 3 && value.in_recovery)
+                    value.cwnd += value.peer_mss;
+            }
+
+            notify(value, event_window);
         }
 
         if (value.state == connection_state::syn_sent) {
             if ((flags & (flag_syn | flag_ack)) == (flag_syn | flag_ack) &&
                 ack == value.snd_nxt) {
-                value.rcv_nxt  = seq + 1;
-                value.peer_mss = negotiated_mss(packet.payload, header);
-                value.state    = connection_state::established;
+                value.rcv_nxt          = seq + 1;
+                value.peer_mss         = negotiated_mss(packet.payload, header);
+                value.peer_window      = header.window;
+                value.last_peer_window = header.window;
+                value.cwnd             = initial_window(value.peer_mss);
+                value.state            = connection_state::established;
+
+                // RFC 6298, 5.7: once a SYN timeout has backed the RTO off,
+                // data transmission starts with at least 3 s.
+                if (value.syn_retransmitted && value.rto_ticks < 3000)
+                    value.rto_ticks = 3000;
 
                 notify(value, event_established);
 
@@ -407,7 +519,13 @@ namespace astia::tcp {
 
         if (value.state == connection_state::syn_received) {
             if ((flags & flag_ack) && ack == value.snd_nxt) {
-                value.state = connection_state::established;
+                value.peer_window      = header.window;
+                value.last_peer_window = header.window;
+                value.cwnd             = initial_window(value.peer_mss);
+                value.state            = connection_state::established;
+
+                if (value.syn_retransmitted && value.rto_ticks < 3000)
+                    value.rto_ticks = 3000;
 
                 notify(value, event_established);
             }
@@ -421,11 +539,12 @@ namespace astia::tcp {
 
             if ((flags & flag_fin) && seq == value.rcv_nxt) {
                 value.rcv_nxt += 1;
-                value.state = connection_state::time_wait;
 
                 notify(value, event_closed);
 
                 drive(send_segment(value, flag_ack, value.snd_nxt, value.rcv_nxt, {}));
+
+                enter_time_wait(value);
             }
 
             return;
@@ -434,11 +553,12 @@ namespace astia::tcp {
         if (value.state == connection_state::fin_wait_2) {
             if ((flags & flag_fin) && seq == value.rcv_nxt) {
                 value.rcv_nxt += 1;
-                value.state = connection_state::time_wait;
 
                 notify(value, event_closed);
 
                 drive(send_segment(value, flag_ack, value.snd_nxt, value.rcv_nxt, {}));
+
+                enter_time_wait(value);
             }
 
             return;
@@ -452,8 +572,20 @@ namespace astia::tcp {
         }
 
         if (value.state == connection_state::time_wait) {
-            if (flags & flag_ack)
+            // RFC 9293, 3.10.7.4: restart the 2MSL timer on any segment and
+            // acknowledge a retransmitted FIN so the peer can close.
+            value.timer_armed = false;
+
+            core::detail::disarm_timer(&value);
+
+            if (core::detail::arm_timer_callback(&value, time_wait_trampoline,
+                                                 connection::time_wait_ticks))
+                value.timer_armed = true;
+            else
                 abort(value);
+
+            if (flags & (flag_syn | flag_fin))
+                drive(send_segment(value, flag_ack, value.snd_nxt, value.rcv_nxt, {}));
 
             return;
         }
@@ -461,8 +593,6 @@ namespace astia::tcp {
         if (value.state != connection_state::established &&
             value.state != connection_state::close_wait)
             return;
-
-        const u32 data_offset = header.data_offset();
 
         const auto data = payload.slice(data_offset, payload.length - data_offset);
 
@@ -492,6 +622,133 @@ namespace astia::tcp {
                 drive(send_segment(value, flag_ack, value.snd_nxt, value.rcv_nxt, {}));
             }
         }
+    }
+
+    u32 tcp_protocol::flight_size(const connection& value) const {
+        return value.snd_nxt - value.snd_una;
+    }
+
+    void tcp_protocol::restart_timer(connection& value) {
+        core::detail::disarm_timer(&value);
+
+        value.timer_armed = false;
+
+        bool outstanding = false;
+
+        for (const connection::unacked_segment& segment : value.unacked) {
+            if (segment.used) {
+                outstanding = true;
+
+                break;
+            }
+        }
+
+        if (!outstanding)
+            return;
+
+        if (core::detail::arm_timer_callback(&value, retransmit_trampoline,
+                                             value.rto_ticks))
+            value.timer_armed = true;
+    }
+
+    void tcp_protocol::sample_rtt(connection& value, u64 sample) {
+        value.rtt_pending = false;
+
+        if (sample == 0)
+            return;
+
+        if (!value.rtt_valid) {
+            value.srtt_ticks   = sample;
+            value.rttvar_ticks = sample / 2;
+            value.rtt_valid    = true;
+        }
+        else {
+            const u64 delta = value.srtt_ticks > sample ? value.srtt_ticks - sample
+                                                        : sample - value.srtt_ticks;
+
+            value.rttvar_ticks = (3 * value.rttvar_ticks + delta) / 4;
+            value.srtt_ticks   = (7 * value.srtt_ticks + sample) / 8;
+        }
+
+        // RFC 6298, 2.3-2.4: RTO = SRTT + max(G, 4*RTTVAR), floored at 1 s.
+        const u64 variance = value.rttvar_ticks < 1 ? 1 : 4 * value.rttvar_ticks;
+
+        u64 rto = value.srtt_ticks + variance;
+
+        if (rto < connection::min_rto_ticks)
+            rto = connection::min_rto_ticks;
+
+        if (rto > connection::max_rto_ticks)
+            rto = connection::max_rto_ticks;
+
+        value.rto_ticks = rto;
+    }
+
+    void tcp_protocol::fast_retransmit(connection& value) {
+        connection::unacked_segment* lost = nullptr;
+
+        for (connection::unacked_segment& segment : value.unacked) {
+            if (!segment.used || segment.seq != value.snd_una)
+                continue;
+
+            lost = &segment;
+
+            break;
+        }
+
+        const u32 flight = flight_size(value);
+
+        value.ssthresh       = max_u32(flight / 2, static_cast<u32>(2) * value.peer_mss);
+        value.cwnd           = value.ssthresh + static_cast<u32>(3) * value.peer_mss;
+        value.recovery_point = value.snd_nxt;
+        value.in_recovery    = true;
+        value.rtt_pending    = false;
+
+        if (lost == nullptr)
+            return;
+
+        lost->retransmitted = true;
+
+        drive(send_segment(value, lost->flags, lost->seq, value.rcv_nxt,
+                           span<const u8>(lost->data, lost->length), false));
+
+        restart_timer(value);
+    }
+
+    void tcp_protocol::enter_time_wait(connection& value) {
+        value.state       = connection_state::time_wait;
+        value.retries     = 0;
+        value.dup_acks    = 0;
+        value.in_recovery = false;
+        value.rtt_pending = false;
+
+        for (connection::unacked_segment& segment : value.unacked) {
+            segment.used = false;
+        }
+
+        core::detail::disarm_timer(&value);
+
+        value.timer_armed = false;
+
+        // If no timer source exists we cannot honour the 2MSL quiet period;
+        // releasing the TCB beats keeping a stale endpoint forever.
+        if (core::detail::arm_timer_callback(&value, time_wait_trampoline,
+                                             connection::time_wait_ticks))
+            value.timer_armed = true;
+        else
+            abort(value);
+    }
+
+    void tcp_protocol::expire_time_wait(connection& value) {
+        if (value.used && value.state == connection_state::time_wait)
+            abort(value);
+    }
+
+    void tcp_protocol::time_wait_trampoline(void* context) {
+        auto* value = static_cast<connection*>(context);
+
+        if (value != nullptr && value->owner != nullptr)
+            value->owner->expire_time_wait(*value);
     }
 
     u32 tcp_protocol::queue(connection& value, net::packet_view payload) {
@@ -595,8 +852,9 @@ namespace astia::tcp {
 
         while (offset < data.size()) {
             const u32 in_flight = value.snd_nxt - value.snd_una;
-            const u32 available =
-                value.peer_window > in_flight ? value.peer_window - in_flight : 0;
+            const u32 limit =
+                value.cwnd < value.peer_window ? value.cwnd : value.peer_window;
+            const u32 available = limit > in_flight ? limit - in_flight : 0;
 
             if (available == 0)
                 break;
@@ -676,7 +934,8 @@ namespace astia::tcp {
     }
 
     void tcp_protocol::retransmit(connection& value) {
-        if (!value.used || value.state == connection_state::closed)
+        if (!value.used || value.state == connection_state::closed ||
+            value.state == connection_state::time_wait)
             return;
 
         connection::unacked_segment* oldest = nullptr;
@@ -704,14 +963,32 @@ namespace astia::tcp {
 
         ++value.retries;
 
+        if ((oldest->flags & flag_syn) != 0)
+            value.syn_retransmitted = true;
+
+        // RFC 5681, 3.1: a timeout collapses the congestion window to the
+        // loss window and marks the current flight as lost.
+        const u32 flight = flight_size(value);
+
+        value.ssthresh    = max_u32(flight / 2, static_cast<u32>(2) * value.peer_mss);
+        value.cwnd        = value.peer_mss;
+        value.in_recovery = false;
+        value.dup_acks    = 0;
+
+        // Karn's algorithm: a retransmitted segment invalidates the pending
+        // RTT measurement.
+        value.rtt_pending = false;
+
+        oldest->retransmitted = true;
+
         drive(send_segment(value, oldest->flags, oldest->seq, value.rcv_nxt,
                            span<const u8>(oldest->data, oldest->length), false));
 
-        value.rto_ticks = value.rto_ticks < 8000 ? value.rto_ticks * 2 : 8000;
+        value.rto_ticks = value.rto_ticks < connection::max_rto_ticks / 2
+                              ? value.rto_ticks * 2
+                              : connection::max_rto_ticks;
 
-        if (core::detail::arm_timer_callback(&value, retransmit_trampoline,
-                                             value.rto_ticks))
-            value.timer_armed = true;
+        restart_timer(value);
     }
 
     connection::waiter* tcp_protocol::acquire_waiter(connection& value) {
@@ -1002,20 +1279,32 @@ namespace astia::tcp {
         co_await net::tx(net::protocol_id::ipv4, request);
 
         if (track && ((flags & (flag_syn | flag_fin)) != 0 || !payload.empty())) {
+            const u64 now = arch::timer_ticks();
+
             for (connection::unacked_segment& segment : value.unacked) {
                 if (segment.used)
                     continue;
 
-                segment.used   = true;
-                segment.seq    = seq;
-                segment.flags  = flags;
-                segment.length = static_cast<u16>(payload.size());
+                segment.used          = true;
+                segment.seq           = seq;
+                segment.flags         = flags;
+                segment.length        = static_cast<u16>(payload.size());
+                segment.sent_at       = now;
+                segment.retransmitted = false;
 
                 for (usz index = 0; index < payload.size(); ++index) {
                     segment.data[index] = payload.data()[index];
                 }
 
                 break;
+            }
+
+            // RFC 6298, section 3: one RTT measurement is outstanding at a
+            // time; Karn's algorithm discards it after a retransmission.
+            if (!payload.empty() && !value.rtt_pending) {
+                value.rtt_pending = true;
+                value.rtt_seq     = seq + static_cast<u32>(payload.size());
+                value.rtt_sent_at = now;
             }
 
             if (!value.timer_armed && core::detail::arm_timer_callback(

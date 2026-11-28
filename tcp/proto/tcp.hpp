@@ -52,6 +52,14 @@ namespace astia::tcp {
     struct connection {
         static constexpr u32 rx_capacity = 4096;
 
+        /// MSL is taken as 30 s (RFC 9293 allows an engineering choice), so an
+        /// active closer lingers for 2xMSL = 60 s in TIME-WAIT.
+        static constexpr u64 time_wait_ticks   = 60 * 1000;
+        static constexpr u64 initial_rto_ticks = 1000;
+        static constexpr u64 min_rto_ticks     = 1000;
+        static constexpr u64 max_rto_ticks     = 60 * 1000;
+        static constexpr u8  default_backlog   = 8;
+
         connection_state state = connection_state::closed;
         endpoint         local{};
         endpoint         remote{};
@@ -67,6 +75,30 @@ namespace astia::tcp {
         u16 window      = 4096;
         u16 peer_window = 4096;
         u16 peer_mss    = 536;
+
+        /// Congestion state (RFC 5681).  `cwnd` and `ssthresh` are byte
+        /// counts; `dup_acks` counts consecutive duplicate ACKs and
+        /// `recovery_point` is SND.NXT when fast recovery started.
+        u32  cwnd             = 0;
+        u32  ssthresh         = 65535;
+        u16  dup_acks         = 0;
+        u16  last_peer_window = 4096;
+        bool in_recovery      = false;
+        u32  recovery_point   = 0;
+
+        /// RTT estimator (RFC 6298) and one outstanding measurement at a time
+        /// (Karn's algorithm: retransmitted segments are never sampled).
+        u64  srtt_ticks        = 0;
+        u64  rttvar_ticks      = 0;
+        u64  rtt_sent_at       = 0;
+        u32  rtt_seq           = 0;
+        bool rtt_valid         = false;
+        bool rtt_pending       = false;
+        bool syn_retransmitted = false;
+
+        /// Passive-open backlog: unaccepted children allowed on a listener.
+        u8   backlog  = default_backlog;
+        bool accepted = false;
 
         bool                   used   = false;
         u16                    parent = 0xffff;
@@ -96,10 +128,12 @@ namespace astia::tcp {
         static constexpr u32 pending_limit       = 4;
 
         struct unacked_segment {
-            bool used   = false;
-            u32  seq    = 0;
-            u16  length = 0;
-            u16  flags  = 0;
+            bool used          = false;
+            u32  seq           = 0;
+            u16  length        = 0;
+            u16  flags         = 0;
+            u64  sent_at       = 0;
+            bool retransmitted = false;
             u8   data[retransmit_capacity]{};
         };
 
@@ -116,7 +150,7 @@ namespace astia::tcp {
         static constexpr u8 max_retries = 5;
 
         u8   retries     = 0;
-        u64  rto_ticks   = 1000;
+        u64  rto_ticks   = initial_rto_ticks;
         bool timer_armed = false;
 
         u32 buffered() const {
@@ -162,7 +196,8 @@ namespace astia::tcp {
         void receive(const net::protocol_packet& packet) override;
 
         /// Register a passive opener on `local` (port must be non-zero).
-        connection* listen(endpoint local);
+        /// `backlog` caps unaccepted children; zero is rounded up to one.
+        connection* listen(endpoint local, u32 backlog = connection::default_backlog);
 
         /// Allocate a TCB and send SYN.  The caller supplies the resolved
         /// egress path because routing/ARP live outside TCP.
@@ -209,6 +244,14 @@ namespace astia::tcp {
         bool store_pending(connection& value, u32 seq, net::packet_view payload);
         void drain_pending(connection& value);
 
+        u32  unaccepted_children(const connection& listener) const;
+        void enter_time_wait(connection& value);
+        void expire_time_wait(connection& value);
+        void restart_timer(connection& value);
+        void sample_rtt(connection& value, u64 sample);
+        void fast_retransmit(connection& value);
+        u32  flight_size(const connection& value) const;
+
         core::task<void> send_segment(connection& value, u16 flags, u32 seq, u32 ack,
                                       span<const u8> payload, bool track = true);
 
@@ -216,6 +259,7 @@ namespace astia::tcp {
         void                release_waiter(connection& value, connection::waiter* waiter);
 
         static void retransmit_trampoline(void* context);
+        static void time_wait_trampoline(void* context);
 
         connection _connections[max_connections]{};
         u32        _next_sequence = 0x1000;

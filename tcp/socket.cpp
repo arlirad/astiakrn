@@ -134,12 +134,10 @@ namespace astia::tcp {
             }
 
             long listen(u32 backlog) override {
-                (void) backlog;
-
                 if (!_bound)
                     return -EINVAL;
 
-                _connection = _owner.listen(_local);
+                _connection = _owner.listen(_local, backlog);
 
                 return _connection == nullptr ? -EADDRINUSE : 0;
             }
