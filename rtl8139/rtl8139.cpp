@@ -3,6 +3,7 @@
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/arch/timer.hpp>
 #include <astia/atomic.hpp>
+#include <astia/core/name.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/core/task.hpp>
 #include <astia/core/timer.hpp>
@@ -446,7 +447,7 @@ namespace {
             _net_device.set_kind(astia::net::link_kind::ethernet);
             _net_device.set_mac(mac);
             _net_device.set_mtu(1500);
-            _net_device.set_link_flags(astia::net::link_up);
+            _net_device.add_link_flags(astia::net::link_up);
             _net_device.set_generation(_generation);
             _net_device.tx().set_quiesce(&rtl8139_controller::quiesce_tx, this);
             _net_device.tx().set_kick(&rtl8139_controller::kick_tx, this);
@@ -714,6 +715,14 @@ class rtl8139_driver final : public astia::hw::driver {
         auto* stable = astia::hw::pci_devices().find(pci->device().bdf);
         if (stable == nullptr || controller.probe(stable) != 0)
             co_return -ENODEV;
+
+        char name[16]{};
+
+        if (!astia::core::name_number_increment(name, sizeof name, "eth%"))
+            co_return -ENOMEM;
+
+        controller.device()->set_name(name);
+
         if (!astia::net::devices().register_device(*controller.device())) {
             controller.detach_process();
 
