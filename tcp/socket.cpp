@@ -1,0 +1,267 @@
+#include "socket.hpp"
+
+#include <astia/api/errno.h>
+#include <astia/mm/share.hpp>
+#include <astia/net/neighbour.hpp>
+#include <astia/net/registry.hpp>
+
+#include <new>
+
+namespace astia::tcp {
+    namespace {
+        struct storage_guard {
+            u8* data = nullptr;
+
+            ~storage_guard() {
+                delete[] data;
+            }
+        };
+
+        template <typename T>
+        T drive_value(core::task<T> operation) {
+            while (!operation.done()) {
+                if (!operation.resume())
+                    break;
+            }
+
+            return operation.value() ? *operation.value() : T{};
+        }
+
+        bool to_endpoint(const astia_sockaddr& address, endpoint& out) {
+            if (address.family != AF_INET || address.len < 8)
+                return false;
+
+            const u8 host[4] = {address.data[2], address.data[3], address.data[4],
+                                address.data[5]};
+
+            out.host =
+                net::link_address::from_address(net::address_family::inet, host, 4);
+            out.port = static_cast<u16>((static_cast<u16>(address.data[0]) << 8) |
+                                        address.data[1]);
+
+            return out.host.valid() && out.port.value() != 0;
+        }
+
+        void to_sockaddr(const endpoint& endpoint, astia_sockaddr& out) {
+            out         = {};
+            out.family  = AF_INET;
+            out.len     = 8;
+            out.data[0] = static_cast<u8>(endpoint.port.value() >> 8);
+            out.data[1] = static_cast<u8>(endpoint.port.value() & 0xff);
+
+            for (u32 index = 0; index < 4; ++index) {
+                out.data[2 + index] = endpoint.host.bytes[index];
+            }
+        }
+
+        core::task<i64> resolve(const endpoint& destination, route& out,
+                                core::cltoken token) {
+            net::link*                   link  = nullptr;
+            const net::protocol_address* local = nullptr;
+
+            for (u32 device = 0; device < net::devices().count(); ++device) {
+                net::link* candidate = net::devices().at(device)->attached();
+                if (candidate == nullptr)
+                    continue;
+
+                for (u32 index = 0; index < candidate->address_count(); ++index) {
+                    const net::protocol_address* address = candidate->address_at(index);
+
+                    if (address == nullptr ||
+                        address->protocol != net::protocol_id::ipv4 ||
+                        address->length != 4)
+                        continue;
+
+                    link  = candidate;
+                    local = address;
+
+                    break;
+                }
+
+                if (link != nullptr)
+                    break;
+            }
+
+            if (link == nullptr || local == nullptr)
+                co_return -ENETUNREACH;
+
+            const auto resolved =
+                co_await net::discover(*link, net::protocol_id::ipv4,
+                                       span<const u8>(destination.host.bytes, 4), token);
+            if (!resolved)
+                co_return error_errno(resolved.error);
+
+            out.egress           = link;
+            out.link_destination = resolved.value;
+            out.source      = net::link_address::from_address(net::address_family::inet,
+                                                              local->bytes, 4);
+            out.destination = destination.host;
+
+            co_return 0;
+        }
+
+        class tcp_socket final : public fs::stream_sock {
+            public:
+            explicit tcp_socket(tcp_protocol& owner) : _owner(owner) {}
+
+            ~tcp_socket() override {
+                if (_connection != nullptr)
+                    _owner.close(*_connection);
+            }
+
+            tcp_socket(tcp_protocol& owner, connection& child)
+                : _owner(owner), _connection(&child) {}
+
+            u16 family() const override {
+                return AF_INET;
+            }
+
+            u32 socket_type() const override {
+                return SOCK_STREAM;
+            }
+
+            long getsockopt(u32, u32, u32*) override {
+                return -ENOPROTOOPT;
+            }
+
+            long bind(const astia_sockaddr& address, const char*) override {
+                if (!to_endpoint(address, _local))
+                    return -EINVAL;
+
+                _bound = true;
+
+                return 0;
+            }
+
+            long listen(u32 backlog) override {
+                (void) backlog;
+
+                if (!_bound)
+                    return -EINVAL;
+
+                _connection = _owner.listen(_local);
+
+                return _connection == nullptr ? -EADDRINUSE : 0;
+            }
+
+            core::task<fs::accepted> accept(core::cltoken token) override {
+                fs::accepted result{};
+
+                if (_connection == nullptr ||
+                    _connection->state != connection_state::listen) {
+                    result.fd = -EINVAL;
+
+                    co_return result;
+                }
+
+                const auto accepted_child = co_await _connection->accept(token);
+
+                if (!accepted_child || accepted_child.value == nullptr) {
+                    result.fd = -ECANCELED;
+
+                    co_return result;
+                }
+
+                connection* child = accepted_child.value;
+
+                result.handle = mm::share<tcp_socket>(_owner, *child);
+                result.peer   = to_sockaddr_value(child->remote);
+
+                co_return result;
+            }
+
+            long connect(const astia_sockaddr& address, const char*) override {
+                endpoint remote{};
+
+                if (!to_endpoint(address, remote))
+                    return -EINVAL;
+
+                route path{};
+
+                if (drive_value(resolve(remote, path, {})) < 0)
+                    return -ENETUNREACH;
+
+                if (!_bound) {
+                    _local.host = path.source;
+                    _local.port = _next_port++;
+                    _bound      = true;
+                }
+
+                _connection = _owner.connect(_local, remote, path);
+
+                if (_connection == nullptr)
+                    return -EADDRINUSE;
+
+                return drive_value(_connection->wait_established());
+            }
+
+            long shutdown(u32 how) override {
+                (void) how;
+
+                if (_connection != nullptr)
+                    _owner.close(*_connection);
+
+                return 0;
+            }
+
+            core::task<i64> sendmsg(span<const u8>                     data,
+                                    const mm::shptr<fs::unix_control>& control,
+                                    core::cltoken                      token) override {
+                if (control)
+                    co_return -EOPNOTSUPP;
+
+                if (_connection == nullptr)
+                    co_return -ENOTCONN;
+
+                const auto sent = co_await _connection->send(data, token);
+
+                co_return sent ? sent.value : error_errno(sent.error);
+            }
+
+            core::task<fs::message> recvmsg(span<u8> data, core::cltoken token) override {
+                fs::message result{};
+
+                if (_connection == nullptr) {
+                    result.length = -ENOTCONN;
+
+                    co_return result;
+                }
+
+                const auto received = co_await _connection->receive(data, token);
+
+                if (!received) {
+                    result.length = error_errno(received.error);
+
+                    co_return result;
+                }
+
+                result.length = received.value;
+
+                if (result.length >= 0)
+                    to_sockaddr(_connection->remote, result.source);
+
+                co_return result;
+            }
+
+            private:
+            static astia_sockaddr to_sockaddr_value(const endpoint& value) {
+                astia_sockaddr result{};
+
+                to_sockaddr(value, result);
+
+                return result;
+            }
+
+            tcp_protocol& _owner;
+            connection*   _connection = nullptr;
+            endpoint      _local{};
+            bool          _bound = false;
+
+            static inline u16 _next_port = 40000;
+        };
+    } // namespace
+
+    mm::shptr<fs::file> make_socket(tcp_protocol& owner) {
+        return mm::share<tcp_socket>(owner);
+    }
+} // namespace astia::tcp
