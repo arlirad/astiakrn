@@ -55,4 +55,19 @@ namespace astia::io::aio::operations {
     inline u32 handle_nlink(const fs::open_file& handle) {
         return handle.parent() ? handle.parent()->nlink() : 1u;
     }
+
+    /// Device identity reported as st_rdev for a character or block node.
+    /// The VFS has no major/minor registry yet, so the node's stable
+    /// filesystem identity is the number; every other file type reports 0.
+    inline u64 node_rdev(const char* path) {
+        if (path == nullptr)
+            return 0;
+
+        const fs::file_mode mode = fs::node_mode(path);
+
+        if (!mode.is_character_device() && !mode.is_block_device())
+            return 0;
+
+        return fs::node_inode(path);
+    }
 } // namespace astia::io::aio::operations
