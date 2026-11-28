@@ -53,4 +53,28 @@ namespace astia::proc {
     /// so a wake detached on another CPU cannot use a freed raw pointer.
     void futex_remove_process(process* owner);
     void futex_tick();
+
+#if defined(ASTIA_FUTEX_HOST_TEST)
+    namespace detail {
+        struct futex_test_registration {
+            u64 ticket  = 0;
+            u32 slot    = ~u32{0};
+            u64 address = 0;
+        };
+
+        core::task<i64> futex_test_wait(thread* self, u32* word, u32 expected,
+                                        u64 address, u64 deadline,
+                                        bool cancellation_point = false);
+        bool futex_test_park(futex_test_registration& registration, thread* self,
+                             i64* result, u64 address, u32 expected, u64 deadline,
+                             bool cancellation_point = false);
+        bool futex_test_complete(const futex_test_registration& registration,
+                                 thread*                        self);
+        bool futex_test_detach(thread* target);
+        u32  futex_test_wake(u64 address, u32 count);
+        void futex_test_expire(u64 now);
+        void futex_test_reset();
+        u32  futex_test_waiter_count();
+    } // namespace detail
+#endif
 } // namespace astia::proc

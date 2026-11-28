@@ -313,6 +313,16 @@ astia_add_host_test(astia_pipe_test
 target_compile_options(astia_pipe_test PRIVATE -fno-sanitize=vptr)
 target_link_options(astia_pipe_test PRIVATE -fno-sanitize=vptr)
 astia_add_test_label(astia_pipe_test "deterministic;ipc")
+astia_add_host_test(astia_futex_test
+        futex_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/ipc/futex.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/thread.cpp
+)
+target_compile_definitions(astia_futex_test PRIVATE ASTIA_FUTEX_HOST_TEST=1)
+target_compile_options(astia_futex_test PRIVATE
+        -ffunction-sections -fdata-sections)
+target_link_options(astia_futex_test PRIVATE -Wl,--gc-sections)
+astia_add_test_label(astia_futex_test "deterministic;ipc")
 astia_add_host_test(astia_mapping_test mapping_test.cpp)
 astia_add_host_test(astia_mmap_chunk_test mmap_chunk_test.cpp)
 astia_add_host_test(astia_user_layout_test user_layout_test.cpp)
