@@ -1,11 +1,12 @@
 #include "../../io/aio/handler.hpp"
+#include "../../io/aio/runner.hpp"
 #include "common.hpp"
 
 namespace astia::io::aio::operations {
     struct accept : handler<accept, opcode::accept> {
-        static core::task<aio_result> invoke([[maybe_unused]] ring::ring_slot& slot,
-                                             [[maybe_unused]] astia_rings*     ring,
-                                             astia_sqe                         sqe,
+        static core::task<aio_result> invoke(ring::ring_slot&              slot,
+                                             [[maybe_unused]] astia_rings* ring,
+                                             astia_sqe                     sqe,
                                              core::cltoken token) noexcept {
             auto handle = file_for(sqe.fd);
             if (!handle)
@@ -19,6 +20,8 @@ namespace astia::io::aio::operations {
 
             if (sqe.address != 0 && !address)
                 co_return -EFAULT;
+
+            astia::atomic<bool>* seal = runner::result_seal(slot, token);
 
             const auto result = co_await stream->accept(token);
             if (!result)
@@ -48,6 +51,9 @@ namespace astia::io::aio::operations {
             if (address && !memory::copy_out_for(proc::current_process(),
                                                  address.value.bytes(), &accepted.peer))
                 co_return -EFAULT;
+
+            if (seal != nullptr)
+                seal->store(true, astia::memory_order::release);
 
             co_return static_cast<i32>(accepted.fd);
         }

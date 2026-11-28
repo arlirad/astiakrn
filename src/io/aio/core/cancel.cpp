@@ -64,7 +64,9 @@ namespace astia::io::aio::operations {
                 if (!has_capacity(1))
                     co_return aio_result::retry;
 
-                entry->cancel->cancel(astia::core::cancel_reason::request);
+                const auto source = entry->cancel;
+
+                source->cancel(astia::core::cancel_reason::request);
 
                 co_return cq_post(ring, sqe.user_data, 0) ? aio_result::pending
                                                           : aio_result::retry;

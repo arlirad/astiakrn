@@ -57,6 +57,16 @@ namespace astia::io::aio::runner {
         return {};
     }
 
+    astia::atomic<bool>* result_seal(ring::ring_slot& slot, const core::cltoken& token) {
+        for (detached_state* entry = slot.detached_head; entry != nullptr;
+             entry                 = entry->next) {
+            if (entry->cancel.get() == token.source())
+                return &entry->result_sealed;
+        }
+
+        return nullptr;
+    }
+
     bool launch(core::task<aio_result> operation, mm::shptr<detached_state> state,
                 ring::ring_slot& slot, astia_rings* ring, const astia_sqe& sqe) {
         if (!operation.valid() || !state)
@@ -76,7 +86,8 @@ namespace astia::io::aio::runner {
                     completed ? completed.value : aio_result(completed.error);
                 const core::cltoken token = state->cancel->token();
 
-                if (token.canceled())
+                if (token.canceled() &&
+                    !state->result_sealed.load(astia::memory_order::acquire))
                     result = aio_result(-ECANCELED);
 
                 bool consumed = true;

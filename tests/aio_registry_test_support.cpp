@@ -268,6 +268,17 @@ namespace astia::io::aio::test_support {
             return entry;
         }
 
+        struct deferred_resume {
+            std::coroutine_handle<> handle{};
+            u64                     generation = 0;
+            bool                    used       = false;
+        };
+
+        constexpr u32 deferred_resume_capacity = 32;
+
+        deferred_resume deferred_resumes[deferred_resume_capacity];
+        bool            defer_resumes_value = false;
+
         u64 timer_hz_value        = 1000;
         u64 timer_ticks_value     = 0;
         u64 generation_value      = 0;
@@ -439,7 +450,12 @@ namespace astia::io::aio::test_support {
         timer_ticks_value      = 0;
         generation_value       = 0;
         directory_entry_inode  = 0;
+        defer_resumes_value    = false;
         current                = nullptr;
+
+        for (auto& entry : deferred_resumes) {
+            entry = {};
+        }
 
         copy_text(process_root_value, fs::path_max, "/");
         copy_text(process_cwd_value, fs::path_max, "/");
@@ -634,6 +650,29 @@ namespace astia::io::aio::test_support {
         timer_ticks_value += ticks;
     }
 
+    void set_defer_resumes(bool defer) {
+        defer_resumes_value = defer;
+    }
+
+    u32 drain_deferred_resumes() {
+        u32 drained = 0;
+
+        for (auto& entry : deferred_resumes) {
+            if (!entry.used)
+                continue;
+
+            const auto handle = entry.handle;
+
+            entry = {};
+
+            handle.resume();
+
+            ++drained;
+        }
+
+        return drained;
+    }
+
     void release_parked(ring::ring_slot& slot) {
         for (u32 i = 0; i < ring::parked_operation_slots; ++i) {
             ring::parked_op& op = slot.park[i];
@@ -774,11 +813,36 @@ namespace astia::arch {
 } // namespace astia::arch
 
 namespace astia::core {
-    bool schedule_resume(std::coroutine_handle<>, u64) {
+    bool schedule_resume(std::coroutine_handle<> continuation, u64 generation) {
+        using namespace ::astia::io::aio::test_support::detail;
+
+        if (!defer_resumes_value)
+            return false;
+
+        for (auto& entry : deferred_resumes) {
+            if (entry.used)
+                continue;
+
+            entry = {continuation, generation, true};
+
+            return true;
+        }
+
         return false;
     }
 
-    void cancel_resume(std::coroutine_handle<>, u64) {}
+    void cancel_resume(std::coroutine_handle<> continuation, u64 generation) {
+        using namespace ::astia::io::aio::test_support::detail;
+
+        for (auto& entry : deferred_resumes) {
+            if (entry.used && entry.handle == continuation &&
+                entry.generation == generation) {
+                entry = {};
+
+                return;
+            }
+        }
+    }
 } // namespace astia::core
 
 namespace astia::mm::heap {

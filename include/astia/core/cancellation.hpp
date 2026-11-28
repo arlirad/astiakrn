@@ -2,6 +2,7 @@
 
 #include <astia/atomic.hpp>
 #include <astia/common.hpp>
+#include <astia/core/completion.hpp>
 
 namespace astia::core {
     enum class cancel_reason : u8 {
@@ -71,6 +72,7 @@ namespace astia::core {
         atomic<u64>     _generation{1};
         const clsource* _parent            = nullptr;
         u64             _parent_generation = 0;
+        completion<u8>* _wake              = nullptr;
 
         friend class cltoken;
 
@@ -95,11 +97,26 @@ namespace astia::core {
             return _parent;
         }
 
+        void attach_wake(completion<u8>* signal) {
+            _wake = signal;
+        }
+
+        completion<u8>* wake_signal() const {
+            return _wake;
+        }
+
         bool cancel(cancel_reason reason = cancel_reason::request) {
             u32       expected = 0;
             const u32 value    = 1u | (static_cast<u32>(reason) << 1);
 
-            return _state.compare_exchange_strong(expected, value);
+            if (!_state.compare_exchange_strong(expected, value))
+                return false;
+
+            completion<u8>* signal = _wake;
+            if (signal != nullptr)
+                signal->complete_deferred(1);
+
+            return true;
         }
 
         bool request(cancel_reason reason = cancel_reason::request) {
@@ -152,7 +169,8 @@ namespace astia::core {
         : _source(&unrestricted_source), _generation(unrestricted_source.generation()) {}
 
     inline bool cltoken::stale() const {
-        return !_source->_current(_generation) || !_source->_chain_current();
+        return _source == nullptr || !_source->_current(_generation) ||
+               !_source->_chain_current();
     }
 
     inline bool cltoken::canceled() const {

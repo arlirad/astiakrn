@@ -345,7 +345,11 @@ astia_add_host_test(astia_regs_test regs_test.cpp)
 astia_add_host_test(astia_capabilities_test capabilities_test.cpp)
 astia_add_host_test(astia_capabilities_header_test capabilities_header_test.cpp)
 astia_add_host_test(astia_io_header_test io_header_test.cpp)
-astia_add_host_test(astia_io_request_test io_request_test.cpp)
+astia_add_host_test(astia_io_request_test
+        io_request_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/placement_new.cpp
+        support/resume_queue_host.cpp)
 astia_add_host_test(astia_irq_header_test irq_header_test.cpp)
 astia_add_host_test(astia_interrupts_guard_test interrupts_guard_test.cpp)
 astia_add_test_label(astia_interrupts_guard_test "kernel;deterministic")

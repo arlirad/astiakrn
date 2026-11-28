@@ -331,6 +331,25 @@ namespace {
         return capture.result(index);
     }
 
+    bool connect_client(mm::shptr<fs::open_file>& client) {
+        if (fs::create_unix_socket(client, SOCK_STREAM) != 0 || !client)
+            return false;
+
+        auto operations = client->parent()->as_stream_sock();
+
+        return operations && operations->connect(socket_address(), "/") == 0;
+    }
+
+    i32 capture_result_for(const astia::io::aio::test_support::cq_capture& capture,
+                           u64                                             user_data) {
+        for (u32 i = 0; i < capture.count(); ++i) {
+            if (capture.user_data(i) == user_data)
+                return capture.result(i);
+        }
+
+        return -EINVAL;
+    }
+
     mm::shptr<fs::open_file> make_connect_listener(const char* path) {
         mm::shptr<fs::open_file> listener;
 
@@ -1436,4 +1455,163 @@ ASTIA_TEST(unix_stream_poll_tracks_readiness) {
     ASTIA_CHECK(!read.failed());
 
     ASTIA_CHECK(left->poll(POLLOUT) == POLLOUT);
+}
+
+ASTIA_TEST(aio_accept_cancel_completes_e_canceled_and_listener_survives) {
+    using namespace astia::io::aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    fs::reset_unix_registrations();
+
+    accept_pair pair;
+
+    ASTIA_CHECK(prepare_accept(pair, nullptr));
+
+    if (pair.listener_fd < 0)
+        return;
+
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+    astia_sockaddr       peer{};
+
+    const i32 first = dispatch_accept(pair, &peer, capture, slot, 0);
+
+    ASTIA_CHECK(first >= 4);
+    ASTIA_CHECK(descriptor_present(first));
+
+    capture.consume(capture.count());
+    clear_descriptor(first);
+
+    astia_sqe accept_sqe =
+        socket_sqe(OP_ACCEPT, pair.listener_fd, reinterpret_cast<u64>(&peer));
+
+    accept_sqe.user_data = 0x987;
+
+    ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, accept_sqe));
+    ASTIA_CHECK(capture.count() == 0);
+    ASTIA_CHECK(slot.detached_ops.load() == 1);
+
+    astia_sqe cancel_sqe = socket_sqe(OP_CANCEL, -1);
+
+    cancel_sqe.offset    = 0x987;
+    cancel_sqe.user_data = 0x988;
+
+    ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, cancel_sqe));
+    ASTIA_CHECK(capture.count() == 2);
+    ASTIA_CHECK(capture_result_for(capture, 0x987) == -ECANCELED);
+    ASTIA_CHECK(capture_result_for(capture, 0x988) == 0);
+    ASTIA_CHECK(slot.detached_ops.load() == 0);
+
+    mm::shptr<fs::open_file> extra;
+
+    ASTIA_CHECK(connect_client(extra));
+    ASTIA_CHECK(pair.listener->poll(POLLIN) == POLLIN);
+
+    const i32 accepted = dispatch_accept(pair, &peer, capture, slot, capture.count());
+
+    ASTIA_CHECK(accepted >= 4);
+    ASTIA_CHECK(descriptor_present(accepted));
+}
+
+ASTIA_TEST(aio_accept_cancel_race_keeps_queued_connection) {
+    using namespace astia::io::aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    fs::reset_unix_registrations();
+
+    accept_pair pair;
+
+    ASTIA_CHECK(prepare_accept(pair, nullptr));
+
+    if (pair.listener_fd < 0)
+        return;
+
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+    astia_sockaddr       peer{};
+
+    const i32 first = dispatch_accept(pair, &peer, capture, slot, 0);
+
+    ASTIA_CHECK(first >= 4);
+
+    capture.consume(capture.count());
+    clear_descriptor(first);
+
+    set_defer_resumes(true);
+
+    astia_sqe accept_sqe =
+        socket_sqe(OP_ACCEPT, pair.listener_fd, reinterpret_cast<u64>(&peer));
+
+    accept_sqe.user_data = 0xa1;
+
+    ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, accept_sqe));
+    ASTIA_CHECK(slot.detached_ops.load() == 1);
+
+    mm::shptr<fs::open_file> extra;
+
+    ASTIA_CHECK(connect_client(extra));
+    ASTIA_CHECK(capture.count() == 0);
+
+    astia_sqe cancel_sqe = socket_sqe(OP_CANCEL, -1);
+
+    cancel_sqe.offset    = 0xa1;
+    cancel_sqe.user_data = 0xa2;
+
+    ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, cancel_sqe));
+    ASTIA_CHECK(capture_result_for(capture, 0xa2) == 0);
+
+    ASTIA_CHECK(drain_deferred_resumes() >= 1);
+
+    set_defer_resumes(false);
+
+    ASTIA_CHECK(capture_result_for(capture, 0xa1) == -ECANCELED);
+    ASTIA_CHECK(slot.detached_ops.load() == 0);
+    ASTIA_CHECK(pair.listener->poll(POLLIN) == POLLIN);
+
+    const i32 accepted = dispatch_accept(pair, &peer, capture, slot, capture.count());
+
+    ASTIA_CHECK(accepted >= 4);
+    ASTIA_CHECK(descriptor_present(accepted));
+}
+
+ASTIA_TEST(aio_accept_with_queued_connection_survives_late_cancel) {
+    using namespace astia::io::aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    fs::reset_unix_registrations();
+
+    accept_pair pair;
+
+    ASTIA_CHECK(prepare_accept(pair, nullptr));
+
+    if (pair.listener_fd < 0)
+        return;
+
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+    astia_sockaddr       peer{};
+    astia_sqe            accept_sqe =
+        socket_sqe(OP_ACCEPT, pair.listener_fd, reinterpret_cast<u64>(&peer));
+
+    accept_sqe.user_data = 0xb1;
+
+    ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, accept_sqe));
+
+    const i32 accepted = capture_result_for(capture, 0xb1);
+
+    ASTIA_CHECK(accepted >= 4);
+    ASTIA_CHECK(descriptor_present(accepted));
+    ASTIA_CHECK(slot.detached_ops.load() == 0);
+
+    astia_sqe cancel_sqe = socket_sqe(OP_CANCEL, -1);
+
+    cancel_sqe.offset    = 0xb1;
+    cancel_sqe.user_data = 0xb2;
+
+    ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, cancel_sqe));
+    ASTIA_CHECK(capture_result_for(capture, 0xb2) == -ENOENT);
+    ASTIA_CHECK(capture_result_for(capture, 0xb1) == accepted);
 }

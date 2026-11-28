@@ -98,6 +98,8 @@ namespace astia::io::aio::test_support {
     void set_timer(u64 hz, u64 ticks);
     void add_timer_ticks(u64 ticks);
     void release_parked(ring::ring_slot& slot);
+    void set_defer_resumes(bool defer);
+    u32  drain_deferred_resumes();
 
     bool                touch_called();
     const touch_record& last_touch();
