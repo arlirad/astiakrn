@@ -1307,7 +1307,7 @@ namespace {
             device.pci = &value;
 
             if (device.path_base[0] == '\0' &&
-                !astia::core::name_number_increment(
+                !astia::core::name::name_number_increment(
                     device.path_base, sizeof device.path_base, "/dev/nvme%"))
                 return false;
 

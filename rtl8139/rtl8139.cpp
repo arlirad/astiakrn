@@ -681,12 +681,13 @@ class rtl8139_driver final : public astia::hw::driver {
         if (stable == nullptr || controller.probe(stable) != 0)
             co_return -ENODEV;
 
-        char name[16]{};
+        const auto generated =
+            astia::core::name::get_network<astia::core::name::network::ethernet>();
 
-        if (!astia::core::name_number_increment(name, sizeof name, "eth%"))
+        if (!generated)
             co_return -ENOMEM;
 
-        controller.device()->set_name(name);
+        controller.device()->set_name(generated.c_str());
 
         if (!astia::net::devices().register_device(*controller.device())) {
             controller.detach_process();

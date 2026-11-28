@@ -1368,8 +1368,8 @@ namespace {
 
                 co_return -ENODEV;
             }
-            if (_path[0] == '\0' &&
-                !astia::core::name_number_increment(_path, sizeof _path, "/dev/vblk%")) {
+            if (_path[0] == '\0' && !astia::core::name::name_number_increment(
+                                        _path, sizeof _path, "/dev/vblk%")) {
                 device.release();
 
                 co_return -ENODEV;
