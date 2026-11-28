@@ -574,7 +574,9 @@ namespace astia::fs {
                     const long n = recv_dgram(
                         astia::span<u8>(static_cast<u8*>(r.buffer()), r.length()));
 
-                    if (n == 0 && !r.complete())
+                    if (n == 0 && read_shut())
+                        r.complete(true);
+                    else if (n == 0 && !r.complete())
                         r.stage(1);
 
                     return n;
@@ -1198,6 +1200,12 @@ namespace astia::fs {
                 return _state;
             }
 
+            bool read_shut() const {
+                core::spinlock_guard guard(_lock);
+
+                return _shut_rd;
+            }
+
             void make_listener(u32 b) {
                 core::spinlock_guard guard(_lock);
 
@@ -1267,6 +1275,8 @@ namespace astia::fs {
 
                 if (peer)
                     sys::io_device_ready_context(peer.get());
+
+                sys::io_device_ready_context(this);
 
                 return 0;
             }
