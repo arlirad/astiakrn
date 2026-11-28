@@ -214,6 +214,53 @@ ASTIA_TEST(page_map_rejects_misaligned_and_non_canonical) {
     ASTIA_CHECK(pm.translate(non_canonical) == page_map::invalid);
 }
 
+ASTIA_TEST(page_map_rejects_physical_above_address_width) {
+    auto             pm   = make_map();
+    const astia::u64 virt = 0x630000;
+    const astia::u64 phys = astia_test::arena_base + 0x230000;
+
+    // A mapping made before the rejections must keep resolving as it was.
+    ASTIA_CHECK(pm.map_4k(virt, phys, rw));
+
+    const astia::u64 above_width = 1ull << 52;
+
+    // 1 << 52 is both 4 KiB and 2 MiB aligned, so only the width check can
+    // reject it; masking would have aliased it onto physical 0.
+    ASTIA_CHECK(!pm.map_4k(virt + 0x1000, above_width, rw));
+    ASTIA_CHECK(!pm.map_4k(virt + 0x1000, above_width + 0x1000, rw));
+    ASTIA_CHECK(!pm.map_4k(virt + 0x1000, 1ull << 63, rw));
+    ASTIA_CHECK(!pm.map_4k(virt + 0x1000, ~0ull & ~0xfffull, rw));
+    ASTIA_CHECK(!pm.map_2m(0x200000, above_width, rw));
+    ASTIA_CHECK(!pm.map_2m(0x200000, above_width + 0x200000, rw));
+    ASTIA_CHECK(!pm.map_2m(0x200000, ~0ull & ~0x1fffffull, rw));
+
+    // The rejected addresses installed nothing at all.
+    ASTIA_CHECK(pm.translate(virt + 0x1000) == page_map::invalid);
+    ASTIA_CHECK(pm.translate(0x200000) == page_map::invalid);
+
+    // ...and the earlier mapping is untouched.
+    ASTIA_CHECK(pm.translate(virt) == phys);
+    ASTIA_CHECK(pm.writable(virt));
+}
+
+ASTIA_TEST(page_map_accepts_max_encodable_physical_address) {
+    auto pm = make_map();
+
+    // Highest 4 KiB frame whose base fits the entry field's 52 bits.
+    const astia::u64 max_base    = (1ull << 52) - 0x1000;
+    const astia::u64 max_aligned = ((1ull << 51) - 1) & ~0xfffull;
+    // Highest 2 MiB frame: its last byte is the last encodable address.
+    const astia::u64 max_2m = (1ull << 52) - 0x200000;
+
+    ASTIA_CHECK(pm.map_4k(0x640000, max_aligned, rw));
+    ASTIA_CHECK(pm.translate(0x640000) == max_aligned);
+    ASTIA_CHECK(pm.map_4k(0x641000, max_base, rw));
+    ASTIA_CHECK(pm.translate(0x641fff) == max_base + 0xfff);
+    ASTIA_CHECK(pm.map_2m(0x400000, max_2m, rw));
+    ASTIA_CHECK(pm.translate(0x400000) == max_2m);
+    ASTIA_CHECK(pm.translate(0x5fffff) == max_2m + 0x1fffff);
+}
+
 ASTIA_TEST(page_map_device_flag_is_noop_on_x86_64) {
     auto             pm    = make_map();
     const astia::u64 virt  = 0x610000;

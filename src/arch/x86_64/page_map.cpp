@@ -57,6 +57,15 @@ namespace astia::arch {
         // Physical base of a table/4 KiB page lives in bits 51:12.
         constexpr u64 address_mask = 0x000FFFFFFFFFF000ull;
 
+        // The entry field spans bits 51:12, and MAXPHYADDR is at most 52
+        // bits, so no physical address may set a bit at or above 52. A wider
+        // value masked into an entry would silently alias a different frame.
+        constexpr u64 max_physical_address = (1ull << 52) - 1;
+
+        constexpr bool physical_encodable(paddr_t phys) {
+            return (phys & ~max_physical_address) == 0;
+        }
+
         // Top-level slots [256, 512) form the canonical higher half — slot
         // 256 is exactly kernel_base (0xFFFF800000000000). That is the
         // "kernel half" create() shares from a parent into a child.
@@ -531,6 +540,9 @@ namespace astia::arch {
         if ((virt & 0xfff) != 0 || (phys & 0xfff) != 0)
             return false;
 
+        if (!physical_encodable(phys))
+            return false;
+
         if (pml4_index(virt) == recursive_slot) {
             return false; // reserved for the map's self-reference
         }
@@ -587,6 +599,9 @@ namespace astia::arch {
             return false;
 
         if ((virt & 0x1fffff) != 0 || (phys & 0x1fffff) != 0)
+            return false;
+
+        if (!physical_encodable(phys))
             return false;
 
         if (pml4_index(virt) == recursive_slot) {
