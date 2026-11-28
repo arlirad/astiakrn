@@ -41,9 +41,10 @@ namespace astia::arch {
     ///     address space sees the kernel mappings — including page tables
     ///     the kernel allocates later, because the entries are shared, not
     ///     duplicated;
-    ///   - translate() falls back to the parent when this map has no entry
-    ///     at all for an address (e.g. the kernel filled in a slot after
-    ///     the child was created).
+    ///   - translate() falls back to the parent for the kernel half when this
+    ///     map has no entry at all for an address (e.g. the kernel filled in
+    ///     a slot after the child was created). User mappings are never
+    ///     inherited from the parent.
     /// map_4k/map_2m/unmap only ever touch *this* map's tables — kernel
     /// mappings are made on the kernel map, not on a process map.
     ///
@@ -56,7 +57,9 @@ namespace astia::arch {
     /// Intermediate tables come from the kernel frame allocator on demand and
     /// are written through the identity window, so the active map must keep
     /// low physical memory identity-mapped (the kernel map does; see the arch
-    /// paging init step).
+    /// paging init step). Unmapping the last leaf below a table returns the
+    /// now-empty table frames to the allocator, except where the architecture
+    /// still shares that table with a parent or child map.
     class page_map {
         public:
         static constexpr paddr_t invalid = ~paddr_t{0};
@@ -122,6 +125,7 @@ namespace astia::arch {
         void migrate_registry(page_map& source);
         void publish_kernel_entry(usz slot, u64 entry);
         void publish_kernel_entry_locked(usz slot, u64 entry);
+        bool slot_is_shared(usz slot) const;
 
         paddr_t         _root         = 0;
         const page_map* _parent       = nullptr;
