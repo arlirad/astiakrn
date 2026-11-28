@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/arch/spinlock_guard.hpp>
 #include <astia/core/completion.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/core/task.hpp>
@@ -67,12 +68,13 @@ namespace astia::tcp {
         u16 peer_window = 4096;
         u16 peer_mss    = 536;
 
-        bool used   = false;
-        u16  parent = 0xffff;
-        u8   rx_buffer[rx_capacity]{};
-        u32  rx_head  = 0;
-        u32  rx_tail  = 0;
-        u32  rx_count = 0;
+        bool                   used   = false;
+        u16                    parent = 0xffff;
+        u8                     rx_buffer[rx_capacity]{};
+        u32                    rx_head  = 0;
+        u32                    rx_tail  = 0;
+        u32                    rx_count = 0;
+        mutable core::spinlock rx_lock{};
 
         enum class waiter_state : u8 {
             free,
@@ -118,10 +120,14 @@ namespace astia::tcp {
         bool timer_armed = false;
 
         u32 buffered() const {
+            arch::interrupt_spinlock_guard guard(rx_lock);
+
             return rx_count;
         }
 
         u32 rx_space() const {
+            arch::interrupt_spinlock_guard guard(rx_lock);
+
             return rx_count < rx_capacity ? rx_capacity - rx_count : 0;
         }
 

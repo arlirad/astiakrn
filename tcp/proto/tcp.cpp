@@ -495,9 +495,11 @@ namespace astia::tcp {
     }
 
     u32 tcp_protocol::queue(connection& value, net::packet_view payload) {
+        arch::interrupt_spinlock_guard guard(value.rx_lock);
+
         const span<const u8> segments[2] = {payload.first, payload.second};
 
-        const u32 limit  = value.rx_space();
+        const u32 limit  = value.rx_capacity - value.rx_count;
         u32       copied = 0;
 
         for (const span<const u8>& segment : segments) {
@@ -565,6 +567,11 @@ namespace astia::tcp {
     }
 
     i64 tcp_protocol::pop(connection& value, span<u8> data) {
+        arch::interrupt_spinlock_guard guard(value.rx_lock);
+
+        if (value.rx_count == 0)
+            return -EAGAIN;
+
         const u32 count =
             value.rx_count < data.size() ? value.rx_count : static_cast<u32>(data.size());
 
@@ -611,9 +618,6 @@ namespace astia::tcp {
     }
 
     i64 tcp_protocol::try_receive(connection& value, span<u8> data) {
-        if (value.rx_count == 0)
-            return -EAGAIN;
-
         return pop(value, data);
     }
 

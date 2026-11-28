@@ -6,8 +6,11 @@
 #include "../proto/tcp.hpp"
 #include "support/timer_host.hpp"
 
+#include <atomic>
+#include <barrier>
 #include <cassert>
 #include <cstring>
+#include <thread>
 
 namespace astia::core {
     bool schedule_resume(std::coroutine_handle<>, astia::u64) {
@@ -937,6 +940,138 @@ void test_receive_queue_partial_window() {
     astia::net::unregister_protocol(protocol);
 }
 
+void test_receive_ring_concurrent() {
+    astia::tcp::tcp_protocol protocol;
+    capture_ipv4             ipv4;
+    capture_link             link;
+
+    assert(astia::net::register_protocol(protocol));
+    assert(astia::net::register_protocol(ipv4));
+
+    auto* listener = protocol.listen(endpoint_of(local_ip, 80));
+
+    assert(listener != nullptr);
+
+    auto* child = establish(protocol, link, *listener);
+
+    constexpr u32 capacity = astia::tcp::connection::rx_capacity;
+    constexpr u32 total    = capacity * 16;
+
+    u8 expected[total]{};
+
+    for (u32 index = 0; index < total; ++index) {
+        expected[index] = static_cast<u8>((index * 31u + 7u) & 0xffu);
+    }
+
+    const u32 base = child->rcv_nxt;
+
+    std::atomic<bool> failed{false};
+    std::atomic<u32>  consumed{0};
+    std::barrier<>    start(2);
+
+    std::thread producer([&] {
+        start.arrive_and_wait();
+
+        while (true) {
+            const u32 accepted = child->rcv_nxt - base;
+            if (accepted == total)
+                break;
+
+            const u32 remaining = total - accepted;
+            const u32 chunk     = remaining < 1400 ? remaining : 1400;
+
+            deliver(protocol, link, *child, child->rcv_nxt, expected + accepted, chunk);
+
+            if (child->rcv_nxt == base + accepted)
+                std::this_thread::yield();
+        }
+    });
+
+    std::thread consumer([&] {
+        start.arrive_and_wait();
+
+        u8  buffer[257];
+        u32 offset = 0;
+
+        while (offset < total) {
+            const i64 received =
+                protocol.try_receive(*child, astia::span<u8>(buffer, sizeof buffer));
+
+            if (received == -EAGAIN) {
+                std::this_thread::yield();
+
+                continue;
+            }
+
+            if (received <= 0 ||
+                std::memcmp(buffer, expected + offset, static_cast<usz>(received)) != 0)
+                failed.store(true);
+
+            if (received > 0)
+                offset += static_cast<u32>(received);
+        }
+
+        consumed.store(offset);
+    });
+
+    producer.join();
+    consumer.join();
+
+    assert(!failed.load());
+    assert(consumed.load() == total);
+    assert(child->buffered() == 0);
+    assert(child->rx_space() == capacity);
+    assert(child->rcv_nxt == base + total);
+    assert(static_cast<u32>(last_header(ipv4).acknowledgement) == child->rcv_nxt);
+
+    astia::net::unregister_protocol(ipv4);
+    astia::net::unregister_protocol(protocol);
+}
+
+void test_receive_wakeup_not_lost() {
+    astia::tcp::tcp_protocol protocol;
+    capture_ipv4             ipv4;
+    capture_link             link;
+
+    assert(astia::net::register_protocol(protocol));
+    assert(astia::net::register_protocol(ipv4));
+
+    auto* listener = protocol.listen(endpoint_of(local_ip, 80));
+
+    assert(listener != nullptr);
+
+    auto* child = establish(protocol, link, *listener);
+
+    for (u32 iteration = 0; iteration < 64; ++iteration) {
+        const u8 payload[4] = {static_cast<u8>(iteration), static_cast<u8>(iteration + 1),
+                               static_cast<u8>(iteration + 2),
+                               static_cast<u8>(iteration + 3)};
+
+        u8 output[4]{};
+
+        auto receive_task = child->receive(astia::span<u8>(output, sizeof output));
+
+        if ((iteration & 1u) == 0) {
+            assert(receive_task.resume());
+            assert(!receive_task.done());
+        }
+
+        deliver(protocol, link, *child, child->rcv_nxt, payload, sizeof payload);
+
+        while (!receive_task.done()) {
+            assert(receive_task.resume());
+        }
+
+        assert(receive_task.value() != nullptr);
+        assert(*receive_task.value() == static_cast<i64>(sizeof payload));
+        assert(std::memcmp(output, payload, sizeof payload) == 0);
+        assert(child->buffered() == 0);
+    }
+
+    astia::net::unregister_protocol(ipv4);
+    astia::net::unregister_protocol(protocol);
+}
+
 void test_reset_unknown_and_rst_abort() {
     astia::tcp::tcp_protocol protocol;
     capture_ipv4             ipv4;
@@ -1190,6 +1325,8 @@ int main() {
     test_out_of_order_reassembly();
     test_receive_queue_overflow();
     test_receive_queue_partial_window();
+    test_receive_ring_concurrent();
+    test_receive_wakeup_not_lost();
     test_reset_unknown_and_rst_abort();
     test_mss_negotiation();
     test_peer_window_blocks_send();

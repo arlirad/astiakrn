@@ -10,6 +10,8 @@ set(ASTIA_TCP_LOCAL_HEADERS
 
 set(ASTIA_TCP_ABI_HEADERS
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/common.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/arch/cpu.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/arch/spinlock_guard.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/core/endian.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/core/task.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/error.hpp
@@ -76,6 +78,7 @@ add_custom_command(
         COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -DASTIA_HOST_TEST=1
                 -Wall -Wextra -Werror -pedantic
                 ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
+                -pthread
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/tests
@@ -90,6 +93,7 @@ add_custom_command(
                 ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/freestanding_new.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/placement_new.cpp
                 ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
+                -pthread
                 -o ${ASTIA_TCP_UNIT}
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/tcp_test.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/proto/tcp.cpp
