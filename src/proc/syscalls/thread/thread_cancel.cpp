@@ -23,9 +23,13 @@ namespace astia::proc::syscalls {
             const bool parked = target->request_cancellation();
 
             target->wake_join_for_cancellation();
-            (void) futex_interrupt_thread(target.get());
 
-            if (parked) {
+            // A futex wait that is not a cancellation point must stay parked:
+            // its pending request is delivered at the next cancellation point
+            // instead of tearing the wait down with EINTR.
+            const futex_cancel_result futex_state = futex_cancel_thread(target.get());
+
+            if (parked && futex_state != futex_cancel_result::deferred) {
                 (void) target->wake_wait();
                 (void) scheduler::wake(target.get());
             }
