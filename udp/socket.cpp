@@ -55,7 +55,7 @@ namespace astia::udp {
         }
 
         core::task<i64> resolve(const endpoint& destination, route& out,
-                                core::cltoken token) {
+                                core::cltoken token, bool nonblock) {
             net::link*                   link  = nullptr;
             const net::protocol_address* local = nullptr;
 
@@ -85,9 +85,9 @@ namespace astia::udp {
             if (link == nullptr || local == nullptr)
                 co_return -ENETUNREACH;
 
-            const auto resolved =
-                co_await net::discover(*link, net::protocol_id::ipv4,
-                                       span<const u8>(destination.host.bytes, 4), token);
+            const auto resolved = co_await net::discover(
+                *link, net::protocol_id::ipv4, span<const u8>(destination.host.bytes, 4),
+                token, nonblock);
             if (!resolved)
                 co_return error_errno(resolved.error);
 
@@ -140,14 +140,14 @@ namespace astia::udp {
             }
 
             core::task<i64> sendto(span<const u8> data, const astia_sockaddr& destination,
-                                   core::cltoken token) override {
+                                   core::cltoken token, bool nonblock = false) override {
                 endpoint remote{};
 
                 if (!to_endpoint(destination, remote))
                     co_return -EINVAL;
 
                 route      path{};
-                const auto resolved = co_await resolve(remote, path, token);
+                const auto resolved = co_await resolve(remote, path, token, nonblock);
 
                 if (!resolved)
                     co_return error_errno(resolved.error);
@@ -193,14 +193,14 @@ namespace astia::udp {
             core::task<i64> sendmsg(span<const u8>                     data,
                                     const astia_sockaddr*              destination,
                                     const mm::shptr<fs::unix_control>& control,
-                                    core::cltoken                      token) override {
+                                    core::cltoken token, bool nonblock = false) override {
                 if (control)
                     co_return -EOPNOTSUPP;
 
                 if (destination == nullptr)
                     co_return -EINVAL;
 
-                const auto sent = co_await sendto(data, *destination, token);
+                const auto sent = co_await sendto(data, *destination, token, nonblock);
 
                 co_return sent ? sent.value : error_errno(sent.error);
             }
