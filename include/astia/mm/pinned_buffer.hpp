@@ -78,10 +78,21 @@ namespace astia::mm {
         void* direct(usz index = 0) const;
 
         /// Physical address of page `index`, for a device that programs its
-        /// own DMA.  frame_allocator::invalid_frame for an index outside
+        /// own DMA.  A lazy page is materialized zero-filled on first use,
+        /// so the result is always the frame that actually backs the mapping
+        /// — never `base() + page * frame_size`, which is meaningless while
+        /// a lazy region's base is zero.  Every page of a non-lazy region,
+        /// and an already-materialized lazy page, takes a fast path that
+        /// does not allocate or take the region lock.
+        ///
+        /// frame_allocator::invalid_frame for an index outside
         /// [0, pages()) — the index is checked before the page arithmetic,
-        /// so a rejected access never names a frame, not even a wrapped one.
-        u64 phys(usz index = 0) const;
+        /// so a rejected access never names a frame, not even a wrapped
+        /// one — and for a lazy page that could not be materialized.
+        /// Callers must treat that value as a failed operation and must
+        /// never program DMA with it.  Materialization may allocate, so
+        /// this runs in task context only.
+        u64 phys(usz index = 0);
 
         private:
         bool has_page(usz index) const {
