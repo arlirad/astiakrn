@@ -1217,15 +1217,31 @@ namespace astia::proc {
     }
 
     bool process::add_signal_waiter(thread* value) {
+        if (value == nullptr)
+            return false;
+
+        const auto retained = retain_thread(value);
+
+        if (!retained)
+            return false;
+
         arch::interrupt_spinlock_guard guard(process_wait_lock);
 
-        return _signal_waiters.add(value);
+        return _signal_waiters.add(retained);
     }
 
     bool process::add_signal_waiter(thread* value, bool timed, u64 deadline) {
+        if (value == nullptr)
+            return false;
+
+        const auto retained = retain_thread(value);
+
+        if (!retained)
+            return false;
+
         arch::interrupt_spinlock_guard guard(process_wait_lock);
 
-        return _signal_waiters.add(value, timed, deadline);
+        return _signal_waiters.add(retained, timed, deadline);
     }
 
     bool process::arm_signal_waiter(thread* value, std::coroutine_handle<> continuation) {
@@ -1241,9 +1257,13 @@ namespace astia::proc {
     }
 
     void process::remove_signal_waiter(thread* value) {
-        arch::interrupt_spinlock_guard guard(process_wait_lock);
+        mm::shptr<thread> removed[max_signal_waiters_per_process];
 
-        _signal_waiters.remove(value);
+        {
+            arch::interrupt_spinlock_guard guard(process_wait_lock);
+
+            (void) _signal_waiters.remove(value, removed, max_signal_waiters_per_process);
+        }
     }
 
     bool process::signal_waiter_timed_out(thread* value) {
@@ -1252,8 +1272,30 @@ namespace astia::proc {
         return _signal_waiters.timed_out(value);
     }
 
+    void process::deliver_signal_wake(const signal_wake& entry) {
+        bool current;
+
+        {
+            arch::interrupt_spinlock_guard guard(process_wait_lock);
+
+            current = _signal_waiters.registration_current(entry.registration,
+                                                           entry.value.get());
+        }
+
+        if (!current)
+            return;
+
+        thread* waiter = entry.value.get();
+
+        if (waiter->state() != thread_state::blocked)
+            return;
+
+        if (waiter->wake_wait())
+            (void) scheduler::wake(waiter);
+    }
+
     void process::expire_signal_waiters(u64 now) {
-        thread* wake_list[max_signal_waiters_per_process];
+        signal_wake wake_list[max_signal_waiters_per_process];
 
         u32 count;
 
@@ -1265,16 +1307,12 @@ namespace astia::proc {
         }
 
         for (u32 i = 0; i < count; ++i) {
-            if (wake_list[i]->state() != thread_state::blocked)
-                continue;
-
-            if (wake_list[i]->wake_wait())
-                (void) scheduler::wake(wake_list[i]);
+            deliver_signal_wake(wake_list[i]);
         }
     }
 
     void process::wake_signal_waiters() {
-        thread* wake_list[max_signal_waiters_per_process];
+        signal_wake wake_list[max_signal_waiters_per_process];
 
         u32 count;
 
@@ -1285,11 +1323,7 @@ namespace astia::proc {
         }
 
         for (u32 i = 0; i < count; ++i) {
-            if (wake_list[i]->state() != thread_state::blocked)
-                continue;
-
-            if (wake_list[i]->wake_wait())
-                (void) scheduler::wake(wake_list[i]);
+            deliver_signal_wake(wake_list[i]);
         }
     }
 
