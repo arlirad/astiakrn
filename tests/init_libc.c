@@ -482,6 +482,24 @@ static void* libc_cross_futex_worker(void* opaque) {
     return (void*) (unsigned long) (rc == 0 ? 0x3456 : 0x3457);
 }
 
+static volatile unsigned int libc_futex_cancel_word;
+static volatile int          libc_futex_cancel_ready;
+static volatile int          libc_futex_cancel_returned;
+static volatile int          libc_futex_cancel_result;
+
+static void* libc_futex_cancel_worker(void* opaque) {
+    (void) opaque;
+
+    libc_futex_cancel_ready = 1;
+
+    libc_futex_cancel_result   = futex_wait((unsigned int*) &libc_futex_cancel_word, 0);
+    libc_futex_cancel_returned = 1;
+
+    pthread_testcancel();
+
+    return (void*) (unsigned long) 0x3789;
+}
+
 static int shared_futex_wait(unsigned int* address, unsigned int expected) {
     const long result = __astia_process_futex(address, FUTEX_WAIT, expected, NULL);
     if (result < 0) {
@@ -4797,6 +4815,53 @@ int main(int argc, char** argv) {
 
         if (munmap(wake_page, 4096) != 0 || close(fd) != 0)
             return 157;
+    }
+
+    /* A pending cancellation must not tear down a futex wait that did not
+       opt in to cancellation.  The waiter stays parked until a real wake,
+       and the request is delivered at the thread's next cancellation point. */
+    {
+        pthread_t worker;
+        void*     result = NULL;
+
+        libc_futex_cancel_word     = 0;
+        libc_futex_cancel_ready    = 0;
+        libc_futex_cancel_returned = 0;
+        libc_futex_cancel_result   = -1;
+
+        if (pthread_create(&worker, NULL, libc_futex_cancel_worker, NULL) != 0)
+            return 379;
+
+        while (!libc_futex_cancel_ready) {
+            sched_yield();
+        }
+
+        /* Let the worker publish its waiter before the request lands. */
+        for (int i = 0; i < 8; ++i) {
+            sched_yield();
+        }
+
+        if (pthread_cancel(worker) != 0)
+            return 380;
+
+        /* Bounded proof that the request did not complete the wait. */
+        for (int i = 0; i < 64; ++i) {
+            sched_yield();
+        }
+
+        if (libc_futex_cancel_returned || libc_futex_cancel_result != -1)
+            return 381;
+
+        libc_futex_cancel_word = 1;
+
+        if (futex_wake((unsigned int*) &libc_futex_cancel_word, 1) != 1)
+            return 382;
+
+        if (pthread_join(worker, &result) != 0 || result != PTHREAD_CANCELED)
+            return 383;
+
+        if (libc_futex_cancel_result != 0)
+            return 384;
     }
 
     /* 31-38: the minimal futex-backed pthread mutex and cancellation state. */

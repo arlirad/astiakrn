@@ -26,11 +26,12 @@ namespace astia::proc {
             u64                                 address = 0;
             bool                                shared  = false;
             mm::shptr<mm::phys_region_identity> identity;
-            mm::phys_region*                    backing  = nullptr;
-            usz                                 page     = 0;
-            usz                                 offset   = 0;
-            u64                                 deadline = 0;
-            i64*                                result   = nullptr;
+            mm::phys_region*                    backing            = nullptr;
+            usz                                 page               = 0;
+            usz                                 offset             = 0;
+            u64                                 deadline           = 0;
+            bool                                cancellation_point = false;
+            i64*                                result             = nullptr;
             mm::shptr<process>                  owner_ref;
             mm::shptr<thread>                   value;
 
@@ -136,11 +137,18 @@ namespace astia::proc {
                 (void) scheduler::wake(waiter);
         }
 
-        bool detach_waiter(thread* target, process* owner, signal_number signal) {
-            if (target == nullptr || (owner == nullptr && signal != signal_number{}))
+        /// Detaches the first waiter belonging to `target`.  With
+        /// `cancellation_points_only`, a waiter that did not opt in to
+        /// cancellation is left registered and reported through `deferred`:
+        /// a cancel request must not tear down a wait that is not a
+        /// cancellation point.  A detached waiter completes with `result`.
+        bool detach_waiter(thread* target, i64 result, bool cancellation_points_only,
+                           bool& deferred) {
+            deferred = false;
+
+            if (target == nullptr)
                 return false;
 
-            const signal_mask bit = signal == signal_number{} ? 0 : signal_bit(signal);
             mm::shptr<thread> wake;
 
             {
@@ -155,13 +163,17 @@ namespace astia::proc {
                     for (u32 i = 0; i < futex_bucket_capacity; ++i) {
                         auto& waiter = bucket.waiters[i];
 
-                        if (!waiter.value || waiter.value.get() != target ||
-                            (owner != nullptr && waiter.owner != owner) ||
-                            (bit != 0 && (target->signals().blocked() & bit) != 0))
+                        if (!waiter.value || waiter.value.get() != target)
                             continue;
 
+                        if (cancellation_points_only && !waiter.cancellation_point) {
+                            deferred = true;
+
+                            continue;
+                        }
+
                         if (waiter.result != nullptr)
-                            *waiter.result = -EINTR;
+                            *waiter.result = result;
 
                         wake = waiter.value;
 
@@ -238,7 +250,19 @@ namespace astia::proc {
     }
 
     bool futex_interrupt_thread(thread* target) {
-        return detach_waiter(target, nullptr, signal_number{});
+        bool deferred = false;
+
+        return detach_waiter(target, -EINTR, false, deferred);
+    }
+
+    futex_cancel_result futex_cancel_thread(thread* target) {
+        bool deferred = false;
+
+        if (detach_waiter(target, -EINTR, true, deferred))
+            return futex_cancel_result::interrupted;
+
+        return deferred ? futex_cancel_result::deferred
+                        : futex_cancel_result::not_waiting;
     }
 
     core::task<i64> futex_wait(u64 address, u32 expected, u64 timeout,
@@ -395,10 +419,11 @@ namespace astia::proc {
             shared_mapping.backing = nullptr;
         }
 
-        waiter.deadline  = deadline;
-        waiter.result    = &result;
-        waiter.owner_ref = static_cast<mm::shptr<process>&&>(owner_ref);
-        waiter.value     = static_cast<mm::shptr<thread>&&>(retained);
+        waiter.deadline           = deadline;
+        waiter.cancellation_point = cancellation_point;
+        waiter.result             = &result;
+        waiter.owner_ref          = static_cast<mm::shptr<process>&&>(owner_ref);
+        waiter.value              = static_cast<mm::shptr<thread>&&>(retained);
 
         self->state(thread_state::blocked);
 
