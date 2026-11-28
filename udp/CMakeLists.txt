@@ -94,7 +94,7 @@ add_custom_command(
                 -I${CMAKE_CURRENT_SOURCE_DIR}
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/udp_test.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/proto/udp.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/socket.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/udp_socket.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/net/protocol.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/core/rcu_runtime.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/cpu_relax_host.cpp
@@ -106,7 +106,7 @@ add_custom_command(
                 -o ${ASTIA_UDP_UNIT}
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/udp_test.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/proto/udp.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/socket.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/udp_socket.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/net/protocol.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/core/rcu_runtime.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/cpu_relax_host.cpp
