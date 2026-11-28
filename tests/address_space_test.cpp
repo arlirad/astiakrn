@@ -248,6 +248,42 @@ ASTIA_TEST(address_space_fork_child_mapping_isolated_from_parent) {
     ASTIA_CHECK(parent.unmap(0x900000));
 }
 
+ASTIA_TEST(address_space_unmap_releases_empty_tables) {
+    auto             native   = make_map();
+    auto             space    = astia::mm::address_space::view(&native);
+    const auto       phys     = astia_test::arena_base + 0x200000;
+    const auto       virt     = static_cast<astia::vaddr_t>(0x0000400000000000ull);
+    const astia::usz baseline = astia::mm::kernel_frames().available_frames();
+
+    ASTIA_CHECK(space.map_4k(virt, phys, user_rw));
+    ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == baseline - 3);
+    ASTIA_CHECK(space.unmap(virt));
+    ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == baseline);
+    ASTIA_CHECK(space.translate(virt) == astia::mm::address_space::invalid);
+}
+
+ASTIA_TEST(address_space_child_unmap_keeps_parent_tables) {
+    auto       native      = make_map();
+    auto       parent      = astia::mm::address_space::view(&native);
+    auto       child       = astia::mm::address_space::create(&parent);
+    const auto parent_phys = astia_test::arena_base + 0x200000;
+    const auto child_phys  = astia_test::arena_base + 0x201000;
+    const auto virt        = static_cast<astia::vaddr_t>(0x0000400000000000ull);
+
+    ASTIA_CHECK(parent.map_4k(virt, parent_phys, user_rw));
+
+    const astia::usz child_base = astia::mm::kernel_frames().available_frames();
+
+    ASTIA_CHECK(child.map_4k(virt, child_phys, user_rw));
+    ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == child_base - 3);
+    ASTIA_CHECK(child.unmap(virt));
+    ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == child_base);
+
+    // The child's tables were private; the parent's mapping and tables survive.
+    ASTIA_CHECK(parent.translate(virt) == parent_phys);
+    ASTIA_CHECK(child.translate(virt) == astia::mm::address_space::invalid);
+}
+
 ASTIA_TEST(address_space_exec_replaces_image_without_aliasing) {
     auto       native   = make_map();
     auto       parent   = astia::mm::address_space::view(&native);

@@ -69,12 +69,23 @@ namespace {
 
         auto table = reinterpret_cast<const astia::u64*>(root);
 
+        ASTIA_CHECK(table != nullptr);
+
+        if (table == nullptr)
+            return page_map::invalid;
+
         astia::u64 entry = table[(virt >> 39) & 0x1ff];
 
         if ((entry & present) == 0)
             return page_map::invalid;
 
         table = reinterpret_cast<const astia::u64*>(entry & address_mask);
+
+        ASTIA_CHECK(table != nullptr);
+
+        if (table == nullptr)
+            return page_map::invalid;
+
         entry = table[(virt >> 30) & 0x1ff];
 
         if ((entry & present) == 0)
@@ -84,6 +95,12 @@ namespace {
             return (entry & (~0ull << 30)) | (virt & 0x3fffffff);
 
         table = reinterpret_cast<const astia::u64*>(entry & address_mask);
+
+        ASTIA_CHECK(table != nullptr);
+
+        if (table == nullptr)
+            return page_map::invalid;
+
         entry = table[(virt >> 21) & 0x1ff];
 
         if ((entry & present) == 0)
@@ -93,6 +110,12 @@ namespace {
             return (entry & (~0ull << 21)) | (virt & 0x1fffff);
 
         table = reinterpret_cast<const astia::u64*>(entry & address_mask);
+
+        ASTIA_CHECK(table != nullptr);
+
+        if (table == nullptr)
+            return page_map::invalid;
+
         entry = table[(virt >> 12) & 0x1ff];
 
         if ((entry & present) == 0)
@@ -159,6 +182,66 @@ ASTIA_TEST(page_map_unmap_removes_4k) {
     // Unmapping something that is not there fails.
     ASTIA_CHECK(!pm.unmap(0x500000));
     ASTIA_CHECK(!pm.unmap(0x999000));
+}
+
+ASTIA_TEST(page_map_unmap_releases_empty_tables) {
+    auto                 pm       = make_map();
+    const astia::u64     virt     = 0x0000400000000000ull;
+    const astia::paddr_t phys     = astia_test::arena_base + 0x200000;
+    const astia::usz     baseline = astia::mm::kernel_frames().available_frames();
+
+    ASTIA_CHECK(pm.map_4k(virt, phys, rw));
+    ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == baseline - 3);
+
+    ASTIA_CHECK(pm.map_4k(virt + 0x1000, phys + 0x1000, rw));
+    ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == baseline - 3);
+
+    ASTIA_CHECK(pm.unmap(virt));
+    ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == baseline - 3);
+    ASTIA_CHECK(pm.unmap(virt + 0x1000));
+    ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == baseline);
+
+    // A second round proves the frames returned to the allocator can be
+    // handed out again, not merely dropped from the map.
+    ASTIA_CHECK(pm.map_4k(virt, phys, rw));
+    ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == baseline - 3);
+    ASTIA_CHECK(pm.unmap(virt));
+    ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == baseline);
+    ASTIA_CHECK(pm.translate(virt) == page_map::invalid);
+}
+
+ASTIA_TEST(page_map_unmap_keeps_shared_kernel_tables) {
+    auto                 parent = make_map();
+    const astia::u64     first  = kvirt(0x000000);
+    const astia::u64     second = kvirt(0x200000);
+    const astia::paddr_t phys1  = astia_test::arena_base + 0x200000;
+    const astia::paddr_t phys2  = astia_test::arena_base + 0x400000;
+    const astia::usz     base   = astia::mm::kernel_frames().available_frames();
+
+    ASTIA_CHECK(parent.map_4k(first, phys1, rw));
+    ASTIA_CHECK(parent.map_4k(second, phys2, rw));
+
+    {
+        auto child = page_map::create(&parent);
+
+        ASTIA_CHECK(child.valid());
+        ASTIA_CHECK(child.translate(first) == phys1);
+        ASTIA_CHECK(child.translate(second) == phys2);
+
+        const astia::usz child_base = astia::mm::kernel_frames().available_frames();
+
+        // The 4 KiB table becomes empty, but the page directory and PDPT are
+        // still the child's kernel half: only the table frame may go.
+        ASTIA_CHECK(parent.unmap(first));
+        ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == child_base + 1);
+        ASTIA_CHECK(child.translate(first) == page_map::invalid);
+        ASTIA_CHECK(child.translate(second) == phys2);
+        ASTIA_CHECK(hardware_translate(child.root(), second) == phys2);
+    }
+
+    // The child is gone, so the last unmap may now release every level.
+    ASTIA_CHECK(parent.unmap(second));
+    ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == base);
 }
 
 ASTIA_TEST(page_map_protect_4k_changes_flags) {
