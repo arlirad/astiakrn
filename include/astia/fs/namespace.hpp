@@ -139,6 +139,12 @@ namespace astia::fs {
     long  directory_path(const open_file& directory, char* buffer, u32 capacity);
     uid_t node_uid(const char* path);
     gid_t node_gid(const char* path);
+    /// Whether the calling task may perform `want` on a node carrying this
+    /// metadata.  The kernel installs a process-backed implementation; the
+    /// VFS default treats callers without task context as privileged, which
+    /// is how bootstrap and kernel-internal opens enter their devices.
+    bool caller_can_access(file_mode mode, uid_t owner, gid_t group,
+                           permission_bits want);
     /// Timestamps the mount records for this node, all zero when it records
     /// none.
     file_timestamps node_timestamps(const char* path);

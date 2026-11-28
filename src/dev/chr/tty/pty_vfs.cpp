@@ -88,7 +88,7 @@ namespace astia::dev {
 
             fs::file_mode mode() const override {
                 return fs::file_mode(fs::file_type::character,
-                                     fs::default_device_permissions);
+                                     fs::default_character_device_permissions);
             }
 
             void duplicate(u32 flags) override {
@@ -157,7 +157,7 @@ namespace astia::dev {
 
             fs::file_mode mode() const override {
                 return fs::file_mode(fs::file_type::character,
-                                     fs::default_device_permissions);
+                                     fs::default_character_device_permissions);
             }
 
             void duplicate(u32) override {

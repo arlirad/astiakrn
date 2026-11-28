@@ -14,7 +14,17 @@ namespace astia::dev {
         public:
         constexpr explicit device_file(device* device) : borrowed_(device) {}
 
+        constexpr device_file(device* device, fs::file_permissions permissions,
+                              uid_t uid = {}, gid_t gid = {})
+            : borrowed_(device), permissions_(permissions), uid_(uid), gid_(gid),
+              permissions_supplied_(true) {}
+
         explicit device_file(const mm::shptr<device>& device) : owner_(device) {}
+
+        device_file(const mm::shptr<device>& device, fs::file_permissions permissions,
+                    uid_t uid = {}, gid_t gid = {})
+            : owner_(device), permissions_(permissions), uid_(uid), gid_(gid),
+              permissions_supplied_(true) {}
 
         optional<fs::readable&> as_readable() override {
             return *this;
@@ -50,15 +60,26 @@ namespace astia::dev {
         u32             block_size() const override;
 
         fs::file_mode mode() const override {
-            device*             value = begin_operation();
+            device*    value = begin_operation();
+            const bool block = value != nullptr && (value->flags() & dv_block) != 0;
+            const fs::file_permissions permissions =
+                permissions_supplied_
+                    ? permissions_
+                    : (block ? fs::default_block_device_permissions
+                             : fs::default_character_device_permissions);
             const fs::file_mode result(
-                (value != nullptr && (value->flags() & dv_block) != 0)
-                    ? fs::file_type::block
-                    : fs::file_type::character,
-                fs::default_device_permissions);
+                block ? fs::file_type::block : fs::file_type::character, permissions);
             if (value != nullptr)
                 end_operation();
             return result;
+        }
+
+        uid_t uid() const override {
+            return uid_;
+        }
+
+        gid_t gid() const override {
+            return gid_;
         }
 
         const char* device_name() const override {
@@ -70,7 +91,11 @@ namespace astia::dev {
         private:
         device*                    borrowed_ = nullptr;
         mm::shptr<device>          owner_;
-        static constexpr u32       max_pending_requests = 64;
+        fs::file_permissions       permissions_{};
+        uid_t                      uid_{};
+        gid_t                      gid_{};
+        bool                       permissions_supplied_ = false;
+        static constexpr u32       max_pending_requests  = 64;
         mutable core::spinlock     pending_lock_;
         mutable u32                active_        = 0;
         mutable u32                pending_count_ = 0;

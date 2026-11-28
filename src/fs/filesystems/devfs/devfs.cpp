@@ -28,6 +28,17 @@ namespace astia::fs::filesystems {
         }
     }
 
+    mm::shptr<file> devfs_mount::lookup(const char* path) const {
+        core::spinlock_guard guard(_namespace_lock);
+
+        for (u32 i = 0; i < devfs_max_entries; ++i) {
+            if (_entries[i].used && string_equal(_entries[i].path, path))
+                return _entries[i].target;
+        }
+
+        return {};
+    }
+
     long devfs_mount::register_file(const char* path, const mm::shptr<file>& entry) {
         core::spinlock_guard guard(_namespace_lock);
 
@@ -78,8 +89,6 @@ namespace astia::fs::filesystems {
     }
 
     mm::shptr<open_file> devfs_mount::open(const char* path, u32 flags, long* error) {
-        (void) error;
-
         if (string_equal(path, "/ptmx"))
             return dev::pty_open_master(flags);
 
@@ -100,37 +109,28 @@ namespace astia::fs::filesystems {
             return mm::share<open_file>(terminal->parent(), flags);
         }
 
-        mm::shptr<file> target;
-
-        {
-            core::spinlock_guard guard(_namespace_lock);
-
-            for (u32 i = 0; i < devfs_max_entries; ++i) {
-                if (_entries[i].used && string_equal(_entries[i].path, path)) {
-                    target = _entries[i].target;
-
-                    break;
-                }
-            }
-        }
-
+        mm::shptr<file> target = lookup(path);
         if (target) {
-            const file_mode mode = target->mode();
+            const file_mode mode  = target->mode();
+            const uid_t     owner = target->uid();
+            const gid_t     group = target->gid();
 
-            // OPENAT uses bit 0 for write-only and bit 1 for read/write.
-            if ((flags & ASTIA_AIO_O_RDWR) == ASTIA_AIO_O_RDWR &&
-                (!mode.other_allows(permission_bits::read) ||
-                 !mode.other_allows(permission_bits::write)))
-                return {};
+            const u32 access = flags & ASTIA_AIO_O_ACCMODE;
 
-            if ((flags & ASTIA_AIO_O_RDWR) != ASTIA_AIO_O_RDWR &&
-                (flags & ASTIA_AIO_O_WRONLY) != 0 &&
-                !mode.other_allows(permission_bits::write))
-                return {};
+            bool allowed = true;
 
-            if ((flags & ASTIA_AIO_O_ACCMODE) == ASTIA_AIO_O_RDONLY &&
-                !mode.other_allows(permission_bits::read))
+            if (access == ASTIA_AIO_O_RDONLY || access == ASTIA_AIO_O_RDWR)
+                allowed = caller_can_access(mode, owner, group, permission_bits::read);
+
+            if (allowed && (access == ASTIA_AIO_O_WRONLY || access == ASTIA_AIO_O_RDWR))
+                allowed = caller_can_access(mode, owner, group, permission_bits::write);
+
+            if (!allowed) {
+                if (error != nullptr)
+                    *error = -EACCES;
+
                 return {};
+            }
 
             return mm::share<open_file>(target, flags);
         }
@@ -139,8 +139,6 @@ namespace astia::fs::filesystems {
     }
 
     file_type devfs_mount::node_type(const char* path) const {
-        core::spinlock_guard guard(_namespace_lock);
-
         // The node exists independently of whether the caller has a ctty;
         // only opening it requires a controlling terminal.
         if (string_equal(path, "/tty"))
@@ -152,50 +150,38 @@ namespace astia::fs::filesystems {
         if (dev::pty_node_exists(path) || string_equal(path, "/ptmx"))
             return directory_chr;
 
-        for (u32 i = 0; i < devfs_max_entries; ++i) {
-            if (_entries[i].used && string_equal(_entries[i].path, path))
-                return directory_chr;
-        }
+        mm::shptr<file> target = lookup(path);
 
-        return directory_unknown;
+        return target ? target->mode().type() : directory_unknown;
     }
 
     file_mode devfs_mount::node_mode(const char* path) const {
         if (string_equal(path, "/tty"))
-            return file_mode(file_type::character, default_device_permissions);
+            return file_mode(file_type::character, default_character_device_permissions);
 
         if (dev::pty_node_is_directory(path))
             return file_mode(file_type::directory, default_directory_permissions);
 
         if (dev::pty_node_exists(path) || string_equal(path, "/ptmx"))
-            return file_mode(file_type::character, default_device_permissions);
+            return file_mode(file_type::character, default_character_device_permissions);
 
-        mm::shptr<file> target;
-
-        {
-            core::spinlock_guard guard(_namespace_lock);
-
-            for (u32 i = 0; i < devfs_max_entries; ++i) {
-                if (_entries[i].used && string_equal(_entries[i].path, path)) {
-                    target = _entries[i].target;
-
-                    break;
-                }
-            }
-        }
-
+        mm::shptr<file> target = lookup(path);
         if (target)
             return target->mode();
 
         return {};
     }
 
-    uid_t devfs_mount::node_uid(const char*) const {
-        return {};
+    uid_t devfs_mount::node_uid(const char* path) const {
+        mm::shptr<file> target = lookup(path);
+
+        return target ? target->uid() : uid_t{};
     }
 
-    gid_t devfs_mount::node_gid(const char*) const {
-        return {};
+    gid_t devfs_mount::node_gid(const char* path) const {
+        mm::shptr<file> target = lookup(path);
+
+        return target ? target->gid() : gid_t{};
     }
 
     fs::mount* devfs::mount(const char* source) const {

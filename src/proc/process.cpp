@@ -1860,3 +1860,14 @@ namespace astia::proc {
         return value;
     }
 } // namespace astia::proc
+
+namespace astia::fs {
+    bool caller_can_access(file_mode mode, uid_t owner, gid_t group,
+                           permission_bits want) {
+        proc::process* current = proc::current_process();
+        if (current == nullptr)
+            return privileged_access(mode, want);
+
+        return current->can_access(mode, owner, group, want);
+    }
+} // namespace astia::fs

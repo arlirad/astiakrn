@@ -1673,6 +1673,14 @@ namespace astia::fs {
                          relative_path(*operation.entry(), path));
     }
 
+    __attribute__((weak)) bool caller_can_access(file_mode mode, uid_t owner, gid_t group,
+                                                 permission_bits want) {
+        (void) owner;
+        (void) group;
+
+        return privileged_access(mode, want);
+    }
+
     file_timestamps node_timestamps(const char* path) {
         mount_operation operation(path);
 
