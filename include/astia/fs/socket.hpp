@@ -30,8 +30,9 @@ namespace astia::fs {
     /// Result of one accept: an installed descriptor or negative errno, plus
     /// the peer address the listener recorded.
     struct accepted {
-        i64            fd = -1;
-        astia_sockaddr peer{};
+        i64             fd = -1;
+        mm::shptr<file> handle{};
+        astia_sockaddr  peer{};
     };
 
     /// Common socket identity.  Both concrete bases below derive from
