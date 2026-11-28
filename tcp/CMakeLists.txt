@@ -2,10 +2,12 @@
 
 set(ASTIA_TCP_SOURCES
         tcp.cpp
+        fs_socket.cpp
         socketer.cpp
         proto/tcp.cpp)
 
 set(ASTIA_TCP_LOCAL_HEADERS
+        ${CMAKE_CURRENT_SOURCE_DIR}/fs_socket.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/socketer.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/proto/tcp.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/headers/tcp.hpp)

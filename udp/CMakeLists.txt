@@ -3,11 +3,13 @@
 set(ASTIA_UDP_SOURCES
         udp.cpp
         socket.cpp
+        fs_socket.cpp
         socketer.cpp
         proto/udp.cpp)
 
 set(ASTIA_UDP_LOCAL_HEADERS
         ${CMAKE_CURRENT_SOURCE_DIR}/socket.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/fs_socket.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/socketer.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/proto/udp.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/headers/udp.hpp)
