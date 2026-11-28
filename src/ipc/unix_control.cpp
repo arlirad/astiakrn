@@ -88,9 +88,11 @@ namespace astia::fs {
     }
 
     long build_unix_control(proc::process& receiver, const unix_control& control,
-                            u32 flags, span<u8> destination, u32& used, u32& msg_flags) {
-        used      = 0;
-        msg_flags = 0;
+                            u32 flags, span<u8> destination, u32& used, u32& msg_flags,
+                            unix_control_installation& installation) {
+        used         = 0;
+        msg_flags    = 0;
+        installation = {};
 
         if (control.count == 0)
             return 0;
@@ -105,8 +107,6 @@ namespace astia::fs {
             return 0;
         }
 
-        i32       installed[unix_control_max_fds]{};
-        u32       installed_count = 0;
         const u32 descriptor_flags =
             (flags & ASTIA_MSG_CMSG_CLOEXEC) != 0 ? ASTIA_FD_CLOEXEC : 0;
 
@@ -122,16 +122,20 @@ namespace astia::fs {
                 if (!receiver.set_descriptor(fd, control.files[i], descriptor_flags))
                     break;
 
-                installed[installed_count++] = raw;
-                placed                       = true;
+                installation.descriptors[installation.count] = raw;
+                installation.files[installation.count]       = control.files[i].get();
+
+                ++installation.count;
+
+                placed = true;
 
                 break;
             }
 
             if (!placed) {
-                for (u32 rollback = 0; rollback < installed_count; ++rollback) {
-                    (void) receiver.clear_descriptor(fd_t{installed[rollback]});
-                }
+                rollback_unix_control(receiver, installation);
+
+                installation = {};
 
                 return -EMFILE;
             }
@@ -140,7 +144,8 @@ namespace astia::fs {
         astia_cmsghdr header{cmsg_len, SOL_SOCKET, ASTIA_SCM_RIGHTS};
 
         __builtin_memcpy(destination.data(), &header, sizeof header);
-        __builtin_memcpy(destination.data() + sizeof header, installed, payload);
+        __builtin_memcpy(destination.data() + sizeof header, installation.descriptors,
+                         payload);
 
         for (u32 i = sizeof header + payload; i < total; ++i) {
             destination[i] = 0;
@@ -149,5 +154,15 @@ namespace astia::fs {
         used = total;
 
         return 0;
+    }
+
+    void rollback_unix_control(proc::process&                   receiver,
+                               const unix_control_installation& installation) {
+        for (u32 i = 0; i < installation.count; ++i) {
+            const fd_t fd{installation.descriptors[i]};
+
+            if (receiver.descriptor(fd).get() == installation.files[i])
+                (void) receiver.clear_descriptor(fd);
+        }
     }
 } // namespace astia::fs

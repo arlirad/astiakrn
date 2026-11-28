@@ -76,7 +76,10 @@ namespace astia::io::aio::test_support {
     i32  install_descriptor(const mm::shptr<fs::open_file>& file, u32 flags = 0);
     bool descriptor_present(i32 fd);
     u32  descriptor_flags(i32 fd);
+    u32  descriptor_count();
     void clear_descriptor(i32 fd);
+    void set_copy_out_fault(const void* address, usz length);
+    void clear_copy_out_fault();
 
     void set_open_file(const mm::shptr<fs::open_file>& file);
     void set_pipe_files(const mm::shptr<fs::open_file>& read_end,

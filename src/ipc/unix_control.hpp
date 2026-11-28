@@ -20,8 +20,17 @@ namespace astia::fs {
         mm::shptr<open_file> files[unix_control_max_fds];
     };
 
+    struct unix_control_installation {
+        i32              descriptors[unix_control_max_fds]{};
+        const open_file* files[unix_control_max_fds]{};
+        u32              count{};
+    };
+
     long parse_unix_control(proc::process& sender, span<const u8> control,
                             mm::shptr<unix_control>& out);
     long build_unix_control(proc::process& receiver, const unix_control& control,
-                            u32 flags, span<u8> destination, u32& used, u32& msg_flags);
+                            u32 flags, span<u8> destination, u32& used, u32& msg_flags,
+                            unix_control_installation& installation);
+    void rollback_unix_control(proc::process&                   receiver,
+                               const unix_control_installation& installation);
 } // namespace astia::fs
