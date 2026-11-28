@@ -554,8 +554,18 @@ namespace astia::fs {
                 }
                 if (kind == state::dgram) {
                     if (r.direction() == io::direction::output) {
-                        const long n = send_dgram(astia::span<const u8>(
-                            static_cast<const u8*>(r.buffer()), r.length()));
+                        mm::shptr<unix_control> control;
+
+                        {
+                            core::spinlock_guard guard(_lock);
+
+                            control = _send_control;
+                        }
+
+                        const long n = send_dgram(
+                            astia::span<const u8>(static_cast<const u8*>(r.buffer()),
+                                                  r.length()),
+                            control);
 
                         // A full queue parks a blocking sender and fails a
                         // non-blocking one; 0 is only a queued empty datagram.
@@ -563,6 +573,12 @@ namespace astia::fs {
                             r.stage(1);
 
                             return 0;
+                        }
+
+                        if (n >= 0) {
+                            core::spinlock_guard guard(_lock);
+
+                            _send_control = {};
                         }
 
                         if (n == 0)
