@@ -234,6 +234,16 @@ namespace {
         return data_length == 0 ? 2u : 3u;
     }
 
+    // A request's DMA buffer and descriptor chain may be recycled only once the
+    // device can no longer touch them: either it published the chain to the used
+    // ring (acknowledged) or a queue/device reset was confirmed to have stopped
+    // the device.  Any other outcome quarantines the request and fails the
+    // controller, because a late device write into freed memory cannot be
+    // recovered from.
+    constexpr bool can_reclaim_request(bool acknowledged, bool reset_confirmed) {
+        return acknowledged || reset_confirmed;
+    }
+
     uint8_t pci_byte(const astia::hw::pci_device* pci, uint16_t offset) {
         const uint32_t value =
             astia::module::pci_read32(pci, static_cast<uint16_t>(offset & ~3u));
@@ -575,14 +585,9 @@ namespace {
             pending.result    = -19;
 
             if (!quiesce_safe) {
-                if (pending.io == nullptr)
-                    return;
+                quarantine(pending, pending.request);
 
-                pending.request.abandon();
-
-                pending.hardware_done = true;
-
-                if (pending.io->device_state() != nullptr)
+                if (pending.io != nullptr && pending.io->device_state() != nullptr)
                     pending.io->wake();
 
                 return;
@@ -685,9 +690,28 @@ namespace {
             bool                device_done   = false;
             bool                completed     = false;
             bool                hardware_done = false;
+            bool                quarantined   = false;
         } pending{}, sync{};
 
         bool unexpected_completion = false;
+
+        bool confirm_device_stopped() {
+            const bool reset_confirmed = reset_queue_after_timeout();
+            if (!reset_confirmed)
+                failed = true;
+
+            return reset_confirmed;
+        }
+
+        void quarantine(pending_request& state, dma& request) {
+            if (state.quarantined)
+                return;
+
+            request.abandon();
+
+            state.hardware_done = false;
+            state.quarantined   = true;
+        }
 
         bool valid_transfer(unsigned length, uint64_t offset, bool write) const {
             if (!started || failed || length > astia_virtio_blk::max_transfer ||
@@ -760,9 +784,11 @@ namespace {
         }
 
         int complete_with_error(long result) {
-            pending.result        = result;
-            pending.completed     = true;
-            pending.hardware_done = true;
+            pending.result    = result;
+            pending.completed = true;
+
+            if (!pending.hardware_done)
+                quarantine(pending, pending.request);
 
             if (pending.io != nullptr && pending.io->device_state() != nullptr)
                 pending.io->wake();
@@ -773,8 +799,10 @@ namespace {
         int fail_device() {
             _requestqueue.used_index = _requestqueue.used()->index;
 
-            if (!reset_queue_after_timeout())
-                failed = true;
+            const bool reset_confirmed = confirm_device_stopped();
+
+            if (can_reclaim_request(pending.device_done, reset_confirmed))
+                pending.hardware_done = true;
 
             return complete_with_error(-5);
         }
@@ -884,6 +912,24 @@ namespace {
             return 0;
         }
 
+        long timeout_sync() {
+            const bool reset_confirmed = confirm_device_stopped();
+
+            sync.hardware_done = can_reclaim_request(false, reset_confirmed);
+
+            return -110;
+        }
+
+        long desync_sync() {
+            unexpected_completion = false;
+
+            const bool reset_confirmed = confirm_device_stopped();
+
+            sync.hardware_done = can_reclaim_request(false, reset_confirmed);
+
+            return -5;
+        }
+
         long wait_sync(dma& request, void* buffer) {
             bool observed = false;
 
@@ -897,21 +943,16 @@ namespace {
                     break;
                 }
 
-                if (unexpected_completion) {
-                    unexpected_completion = false;
-
-                    return -5;
-                }
+                if (unexpected_completion)
+                    return desync_sync();
 
                 asm volatile("pause");
             }
 
-            if (!observed) {
-                if (!reset_queue_after_timeout())
-                    failed = true;
+            if (!observed)
+                return timeout_sync();
 
-                return -110;
-            }
+            sync.hardware_done = can_reclaim_request(true, false);
 
             const bool length_ok = astia_virtio_blk::completion_length_ok(
                 sync.write ? _requestout : _requestin, sync.length, sync.used_length);
@@ -931,8 +972,13 @@ namespace {
         }
 
         void finish_sync(dma& request) {
-            request.release();
-            _requestqueue.release_descriptors(sync.head, sync.count);
+            if (sync.hardware_done) {
+                request.release();
+                _requestqueue.release_descriptors(sync.head, sync.count);
+            }
+            else {
+                quarantine(sync, request);
+            }
 
             sync = {};
         }
@@ -1041,7 +1087,7 @@ namespace {
                 return -2;
 
             if (pending.completed) {
-                if (!pending.hardware_done) {
+                if (!pending.hardware_done && !pending.quarantined) {
                     reap_used();
 
                     unexpected_completion = false;
@@ -1067,16 +1113,15 @@ namespace {
             }
 
             if (io.timeout_expired()) {
-                const bool reaped = ring_reset && reset_queue_after_timeout();
-                if (!reaped) {
-                    pending.request.abandon();
+                const bool reset_confirmed = confirm_device_stopped();
 
-                    failed = true;
-                }
+                pending.result    = -110;
+                pending.completed = true;
 
-                pending.result        = -110;
-                pending.completed     = true;
-                pending.hardware_done = true;
+                if (can_reclaim_request(pending.device_done, reset_confirmed))
+                    pending.hardware_done = true;
+                else
+                    quarantine(pending, pending.request);
 
                 if (pending.io->device_state() != nullptr)
                     pending.io->wake();
@@ -1084,10 +1129,10 @@ namespace {
                 return 0;
             }
 
+            reap_used();
+
             if (device_lost())
                 return fail_device();
-
-            reap_used();
 
             if (!pending.device_done) {
                 if (!unexpected_completion)
@@ -1100,6 +1145,7 @@ namespace {
 
             unexpected_completion = false;
             pending.device_done   = false;
+            pending.hardware_done = true;
 
             const unsigned expected_length = pending.flush ? 0 : pending.length;
 
@@ -1131,6 +1177,7 @@ namespace {
             if (!pending.flush) {
                 pending.flush         = true;
                 pending.status_offset = 16;
+                pending.hardware_done = false;
 
                 if (!enqueue(pending.request, pending.head, 0, 0, false, 16,
                              _requestflush, 0))
@@ -1160,10 +1207,17 @@ namespace {
             if (!retain)
                 pending.io = nullptr;
 
-            pending.hardware_done = pending.hardware_done || quiescing ||
-                                    (ring_reset && reset_queue_after_timeout());
+            if (!pending.hardware_done && !quiescing) {
+                const bool reset_confirmed = confirm_device_stopped();
 
-            if (retain && pending.hardware_done && pending.io->device_state() != nullptr)
+                if (can_reclaim_request(pending.device_done, reset_confirmed))
+                    pending.hardware_done = true;
+                else
+                    quarantine(pending, pending.request);
+            }
+
+            if (retain && (pending.hardware_done || pending.quarantined) &&
+                pending.io->device_state() != nullptr)
                 pending.io->wake();
 
             return 0;
@@ -1171,13 +1225,15 @@ namespace {
 
         bool complete_async(astia::io::request& io, long& result) {
             if (!pending.active || pending.io != &io || !pending.completed ||
-                !pending.hardware_done)
+                !(pending.hardware_done || pending.quarantined))
                 return false;
 
             result = pending.result;
 
-            pending.request.release();
-            _requestqueue.release_descriptors(pending.head, pending.count);
+            if (!pending.quarantined) {
+                pending.request.release();
+                _requestqueue.release_descriptors(pending.head, pending.count);
+            }
 
             pending = {};
 
