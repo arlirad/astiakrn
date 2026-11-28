@@ -1989,6 +1989,38 @@ ASTIA_TEST(aio_filesystem_statx_reports_production_size) {
     ASTIA_CHECK(stat.ctime_sec == 31 && stat.ctime_nsec == 32);
 }
 
+ASTIA_TEST(aio_filesystem_statx_reports_device_rdev) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_node_mode("/tmp/probe", fs::file_mode(fs::file_type::character,
+                                              fs::default_character_device_permissions));
+    set_node_identity("/tmp/probe", 7, 0x55);
+    set_open_file(
+        aio_test::make_open_file(new aio_test::fake_file(fs::file_type::character)));
+
+    char probe[] = "/tmp/probe";
+
+    astia_stat device{};
+
+    ASTIA_CHECK(submit_statx(probe, -1, 0, &device) == 0);
+    ASTIA_CHECK(device.rdev == 0x55);
+
+    set_node_mode("/tmp/plain",
+                  fs::file_mode(fs::file_type::regular, fs::default_file_permissions));
+    set_node_identity("/tmp/plain", 7, 0x56);
+    set_open_file(
+        aio_test::make_open_file(new aio_test::fake_file(fs::file_type::regular)));
+
+    char plain[] = "/tmp/plain";
+
+    astia_stat regular{};
+
+    ASTIA_CHECK(submit_statx(plain, -1, 0, &regular) == 0);
+    ASTIA_CHECK(regular.rdev == 0);
+}
+
 ASTIA_TEST(aio_filesystem_readdir_reports_posix_d_type_values) {
     using namespace aio::test_support;
 
