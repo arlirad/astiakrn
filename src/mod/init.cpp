@@ -1,5 +1,6 @@
 #include <astia/boot.hpp>
 #include <astia/elf.hpp>
+#include <astia/fs.hpp>
 #include <astia/init.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/frame_allocator.hpp>
@@ -19,6 +20,9 @@
 //
 // Depends on `frames` (the frame allocator places section contents) and
 // `boot_info` (the ramdisk and the module list).
+
+extern unsigned char astia_devfs_module_image[];
+extern unsigned int  astia_devfs_module_image_len;
 
 namespace astia::mod {
     namespace {
@@ -96,8 +100,46 @@ namespace astia::mod {
                    name[2] == 'd' && name[3] == '/' && name[4] != '\0';
         }
 
-        // Per-file visitor for an initrd: load modules from mod/, skip
-        // anything else (executables, configs, data, ...).
+        // Load the required resident devfs module from the embedded image.
+        bool load_required_devfs() {
+            module_load_options options{};
+
+            options.resident = true;
+
+            constexpr char name[] = "devfs";
+
+            for (usz i = 0; i + 1 < sizeof options.name && name[i] != '\0'; ++i) {
+                options.name[i] = name[i];
+            }
+
+            module_id id{};
+
+            const span<const u8> image(static_cast<const u8*>(astia_devfs_module_image),
+                                       static_cast<usz>(astia_devfs_module_image_len));
+
+            if (load_image(image, options, id) != module_error::ok) {
+                logs::error("required devfs module failed to load");
+
+                return false;
+            }
+
+            if (run_boot(id) != module_error::ok) {
+                logs::error("required devfs module failed to run");
+
+                return false;
+            }
+
+            if (!astia::fs::device_namespace_ready()) {
+                logs::error("required devfs module did not mount /dev");
+
+                return false;
+            }
+
+            logs::info("devfs resident rc=0");
+
+            return true;
+        }
+
         bool visit_initrd_file(void*, const initrd::file& f) {
             if (!is_module_path(f.name))
                 return true;
@@ -121,6 +163,9 @@ namespace astia::mod {
         // Module code registers drivers through the kernel registry; resolve
         // those registrations to the module that is running.
         hw::set_owner_resolver(&active_driver_owner);
+
+        if (!load_required_devfs())
+            return false;
 
         // This step runs before the fs mount, so it loads and publishes the
         // normalized archive first; fs/initrd_init.cpp later reuses it for
@@ -176,4 +221,8 @@ namespace astia::mod {
     }
 } // namespace astia::mod
 
-ASTIA_INIT_STEP(devices, mod, astia::mod::step_mod, "boot_info", "frames", "interrupts")
+static const char* const astia_init_needs_mod[] = {"boot_info", "frames", "interrupts",
+                                                   "fs", nullptr};
+
+ASTIA_INIT_STEP_BASE(devices, mod, astia::mod::step_mod, astia_init_needs_mod, nullptr,
+                     false)

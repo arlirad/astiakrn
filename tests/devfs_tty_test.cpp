@@ -3,6 +3,7 @@
 #include <astia/mm/frame_allocator.hpp>
 #include <astia/mm/heap.hpp>
 
+#include "../../modules/devfs/devfs.hpp"
 #include "arena.hpp"
 #include "support/aio_test_file.hpp"
 #include "test.hpp"
@@ -22,6 +23,9 @@ namespace astia::proc {
 } // namespace astia::proc
 
 namespace {
+    astia::fs::filesystems::devfs       devfs_type;
+    astia::fs::filesystems::devfs_mount devfs_mount;
+
     alignas(16) astia::u8 devfs_tty_heap_storage[256 * 1024];
 
     bool no_mapping(astia::u64, astia::u64) {
@@ -44,6 +48,9 @@ namespace {
                                    no_mapping);
         ASTIA_CHECK(astia::mm::heap::init());
         ASTIA_CHECK(astia::fs::init());
+        devfs_type.attach(&devfs_mount);
+        ASTIA_CHECK(astia::fs::register_type(&devfs_type) == 0);
+        ASTIA_CHECK(astia::fs::mount_type("devfs", "/dev") == 0);
 
         initialized = true;
     }
