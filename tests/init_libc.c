@@ -4392,6 +4392,61 @@ int main(int argc, char** argv) {
             return 27;
     }
 
+    /* Misaligned futex words are EINVAL for private and shared wait/wake
+       before any address or mapping validation. */
+    {
+        unsigned char storage[8] = {0};
+
+        unsigned int* unaligned = (unsigned int*) (void*) (storage + 1);
+        unsigned int* unmapped  = (unsigned int*) (uintptr_t) 1;
+
+        unsigned int word = 0;
+
+        errno = 0;
+
+        if (futex_wait(unaligned, 1) != -1 || errno != EINVAL)
+            return 357;
+
+        errno = 0;
+
+        if (futex_wake(unaligned, 1) != -1 || errno != EINVAL)
+            return 358;
+
+        if (__astia_process_futex(unaligned, FUTEX_WAIT, 1, NULL) != -EINVAL)
+            return 359;
+
+        if (__astia_process_futex(unaligned, FUTEX_WAKE, 1, NULL) != -EINVAL)
+            return 360;
+
+        if (__astia_process_futex(unmapped, FUTEX_WAIT_PRIVATE, 1, NULL) != -EINVAL)
+            return 361;
+
+        if (__astia_process_futex(unmapped, FUTEX_WAKE_PRIVATE, 1, NULL) != -EINVAL)
+            return 362;
+
+        if (__astia_process_futex(unmapped, FUTEX_WAIT, 1, NULL) != -EINVAL)
+            return 363;
+
+        if (__astia_process_futex(unmapped, FUTEX_WAKE, 1, NULL) != -EINVAL)
+            return 364;
+
+        /* An aligned, unmapped address keeps EFAULT semantics. */
+        if (__astia_process_futex(NULL, FUTEX_WAIT_PRIVATE, 1, NULL) != -EFAULT)
+            return 365;
+
+        if (__astia_process_futex(NULL, FUTEX_WAKE_PRIVATE, 1, NULL) != -EFAULT)
+            return 366;
+
+        /* Aligned words still reach the normal value comparison. */
+        errno = 0;
+
+        if (futex_wait(&word, 1) != -1 || errno != EAGAIN)
+            return 367;
+
+        if (futex_wake(&word, 1) != 0)
+            return 368;
+    }
+
     /* 28-30: a real futex block/wake between two userspace threads. */
     {
         libc_futex_word  = 0;
