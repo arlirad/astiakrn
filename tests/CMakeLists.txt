@@ -1244,6 +1244,7 @@ set(ASTIA_ARENA_ASLR_TEST_NAMES
         astia_page_map_test
         astia_address_space_test
         astia_process_mmap_test
+        astia_process_credentials_test
         astia_heap_test
         astia_phys_region_test
         astia_path_service_test
@@ -1328,6 +1329,25 @@ target_compile_options(astia_process_mmap_test PRIVATE
 target_link_options(astia_process_mmap_test PRIVATE -Wl,--gc-sections)
 target_link_libraries(astia_process_mmap_test PRIVATE Threads::Threads)
 astia_add_test_label(astia_process_mmap_test "deterministic;proc")
+
+astia_add_arena_test(astia_process_credentials_test
+        process_credentials_test.cpp
+        process_mmap_stubs.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/process.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/heap.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/address_space.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/page_map.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/layout.cpp
+)
+target_compile_options(astia_process_credentials_test PRIVATE
+        -ffunction-sections -fdata-sections)
+target_link_options(astia_process_credentials_test PRIVATE -Wl,--gc-sections)
+target_link_libraries(astia_process_credentials_test PRIVATE Threads::Threads)
+astia_add_test_label(astia_process_credentials_test "deterministic;proc")
 
 # mm::heap: the free-list allocator over a window backed by arena frames.
 astia_add_arena_test(astia_heap_test
@@ -2356,6 +2376,7 @@ if (ARCH STREQUAL "x86_64")
                 "spawn reaped pid=1 status=0 path=/sbin/init"
                 "astia: aio deferred ok"
                 "astia: aio deferred backpressure ok"
+                "astia: credentials ok"
                 "astia: libc ok"
                 "astia: mkdir symlink ok"
                 "astia: open excl symlink ok"
