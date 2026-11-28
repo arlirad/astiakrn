@@ -117,6 +117,12 @@ namespace astia::proc {
         u32 euid;
     };
 
+    /// Apply the process-wide state transition a signal forces as soon as it
+    /// is sent.  SIGCONT always resumes a stopped process, even when ignored
+    /// or caught; stop signals stop only on their default disposition.
+    void apply_signal_state_transition(process& target, signal_number signal,
+                                       signal_action action);
+
     /// Send a signal to every live member of a process group.  Signal zero
     /// only checks that the group has a permitted live member.  With a
     /// sender, members failing the credential check are skipped and a group

@@ -632,10 +632,9 @@ namespace astia::proc {
                 target->signal_termination(signal_number::kill);
                 target->request_kill();
             }
-            else if (is_uncatchable(value) ||
-                     target->signals().disposition(value).action ==
-                         signal_action::default_action) {
-                target->signal_state_change(value);
+            else {
+                apply_signal_state_transition(
+                    *target, value, target->signals().disposition(value).action);
             }
 
             if (target->signals().has_unblocked_interrupting())
