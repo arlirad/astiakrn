@@ -152,10 +152,7 @@ namespace astia::proc {
             arch::interrupt_spinlock_guard guard(_metadata_lock);
 
             if (_euid == 0)
-                return want != fs::permission_bits::execute ||
-                       mode.owner_allows(fs::permission_bits::execute) ||
-                       mode.group_allows(fs::permission_bits::execute) ||
-                       mode.other_allows(fs::permission_bits::execute);
+                return fs::privileged_access(mode, want);
 
             return _euid == static_cast<u32>(owner) ? mode.owner_allows(want) : ([&] {
                 if (_egid == static_cast<u32>(group))

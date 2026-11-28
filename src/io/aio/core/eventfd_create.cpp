@@ -25,7 +25,7 @@ namespace astia::io::aio::operations {
 
             fs::file_mode mode() const override {
                 return fs::file_mode(fs::file_type::character,
-                                     fs::default_device_permissions);
+                                     fs::default_character_device_permissions);
             }
 
             core::task<i64> readv(span<const fs::buffer> buffers, u64 offset,

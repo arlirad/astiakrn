@@ -19,6 +19,8 @@ namespace astia::fs::filesystems {
         long unregister_file(const char* path, const mm::shptr<file>& entry) override;
 
         private:
+        mm::shptr<file> lookup(const char* path) const;
+
         struct entry {
             bool            used;
             char            path[path_max];

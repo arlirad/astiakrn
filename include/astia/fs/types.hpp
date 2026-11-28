@@ -140,7 +140,8 @@ namespace astia::fs {
     inline constexpr file_permissions default_file_permissions{0666};
     inline constexpr file_permissions default_directory_permissions{0777};
     inline constexpr file_permissions default_symlink_permissions{0777};
-    inline constexpr file_permissions default_device_permissions{0666};
+    inline constexpr file_permissions default_character_device_permissions{0666};
+    inline constexpr file_permissions default_block_device_permissions{0600};
     inline constexpr file_permissions readonly_file_permissions{0755};
     inline constexpr file_permissions readonly_directory_permissions{0755};
     inline constexpr file_permissions mount_point_directory_permissions{0755};
@@ -245,6 +246,16 @@ namespace astia::fs {
 
     inline file_mode apply_umask(file_mode mode, u32 mask) {
         return file_mode(mode.type(), apply_umask(mode.permissions(), mask));
+    }
+
+    /// Root-like access: reads and writes ignore the permission bits, while
+    /// execute still requires at least one execute bit, matching the
+    /// process credential policy.
+    inline constexpr bool privileged_access(file_mode mode, permission_bits want) {
+        return want != permission_bits::execute ||
+               mode.owner_allows(permission_bits::execute) ||
+               mode.group_allows(permission_bits::execute) ||
+               mode.other_allows(permission_bits::execute);
     }
 
     /// Node budget a tmpfs mount gets when its mount source names none.
