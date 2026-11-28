@@ -6,6 +6,12 @@
 namespace astia::fs::filesystems {
     namespace {
         u64 next_inode = 2;
+
+        void zero_range(u8* bytes, u64 begin, u64 end) {
+            for (u64 i = begin; i < end; ++i) {
+                bytes[i] = 0;
+            }
+        }
     } // namespace
 
     tmpfs_file::tmpfs_file(usz pages, file_mode mode)
@@ -71,6 +77,9 @@ namespace astia::fs::filesystems {
 
         const auto* source = static_cast<const u8*>(buffer);
         auto*       target = static_cast<u8*>(_storage->page_direct(0));
+
+        if (offset > _size)
+            zero_range(target, _size, offset);
 
         for (u64 i = 0; i < length; ++i) {
             target[offset + i] = source[i];
@@ -163,9 +172,10 @@ namespace astia::fs::filesystems {
 
         auto* bytes = static_cast<u8*>(_storage->page_direct(0));
 
-        for (u64 i = _size; i < length; ++i) {
-            bytes[i] = 0;
-        }
+        if (length < _size)
+            zero_range(bytes, length, _size);
+        else if (length > _size)
+            zero_range(bytes, _size, length);
 
         _size = length;
 
