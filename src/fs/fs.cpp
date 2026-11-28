@@ -1198,6 +1198,9 @@ namespace astia::fs {
         if (rc > 0 || rc == -ENAMETOOLONG)
             return rc;
 
+        if (rc < 0)
+            return rc;
+
         u64 base = 0;
 
         while (true) {
@@ -1209,6 +1212,9 @@ namespace astia::fs {
             }
 
             if (rc == -ENAMETOOLONG)
+                return rc;
+
+            if (rc < 0)
                 return rc;
 
             break;
