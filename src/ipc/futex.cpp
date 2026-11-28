@@ -56,6 +56,10 @@ namespace astia::proc {
         futex_bucket buckets[futex_bucket_count]{};
         u32          waiter_count = 0;
 
+        bool futex_word_aligned(u64 address) {
+            return (address & (alignof(u32) - 1)) == 0;
+        }
+
         futex_bucket& bucket_for_private(u64 address) {
             const u32 hash = static_cast<u32>((address >> 2) % futex_bucket_count);
 
@@ -239,14 +243,14 @@ namespace astia::proc {
 
     core::task<i64> futex_wait(u64 address, u32 expected, u64 timeout,
                                bool cancellation_point, bool shared) {
+        if (!futex_word_aligned(address))
+            co_return -EINVAL;
+
         auto* owner = current_process();
         auto* self  = current_thread();
 
         if (owner == nullptr || self == nullptr)
             co_return -EFAULT;
-
-        if (shared && (address & 3u) != 0)
-            co_return -EINVAL;
 
         const auto validated = sys::user_ptr<u32>(address).validate();
         if (!validated)
@@ -418,6 +422,9 @@ namespace astia::proc {
     }
 
     i64 futex_wake(u64 address, u32 count, bool shared) {
+        if (!futex_word_aligned(address))
+            return -EINVAL;
+
         auto* owner = current_process();
 
         if (owner == nullptr || !sys::user_ptr<u32>(address).validate())
