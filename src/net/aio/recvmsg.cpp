@@ -4,6 +4,34 @@
 #include "common.hpp"
 
 namespace astia::io::aio::operations {
+    namespace {
+        class descriptor_rollback final {
+            public:
+            explicit descriptor_rollback(proc::process& receiver) : _receiver(receiver) {}
+
+            ~descriptor_rollback() {
+                if (!_committed)
+                    fs::rollback_unix_control(_receiver, _installation);
+            }
+
+            descriptor_rollback(const descriptor_rollback&)            = delete;
+            descriptor_rollback& operator=(const descriptor_rollback&) = delete;
+
+            fs::unix_control_installation& installation() {
+                return _installation;
+            }
+
+            void commit() {
+                _committed = true;
+            }
+
+            private:
+            proc::process&                _receiver;
+            fs::unix_control_installation _installation{};
+            bool                          _committed = false;
+        };
+    } // namespace
+
     struct recvmsg : handler<recvmsg, opcode::recvmsg> {
         static core::task<aio_result> invoke([[maybe_unused]] ring::ring_slot& slot,
                                              [[maybe_unused]] astia_rings*     ring,
@@ -19,6 +47,8 @@ namespace astia::io::aio::operations {
             auto* current = proc::current_process();
             if (!current)
                 co_return -ESRCH;
+
+            descriptor_rollback rollback(*current);
 
             span<u8> data = span<u8>::bytes(sqe.address, sqe.length);
 
@@ -107,7 +137,7 @@ namespace astia::io::aio::operations {
 
                 const long built = fs::build_unix_control(
                     *current, *message.control, header.flags, span<u8>(control, capacity),
-                    control_used, message_flags);
+                    control_used, message_flags, rollback.installation());
                 if (built < 0)
                     co_return static_cast<i32>(built);
 
@@ -123,6 +153,8 @@ namespace astia::io::aio::operations {
 
             if (!memory::copy_out_for(current, header_ptr.value.bytes(), &header))
                 co_return -EFAULT;
+
+            rollback.commit();
 
             co_return static_cast<i32>(message.length);
         }

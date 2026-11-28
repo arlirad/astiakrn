@@ -42,8 +42,10 @@ namespace astia::io::aio::test_support {
         mm::shptr<open_file> socketpair_first;
         mm::shptr<open_file> socketpair_second;
         file_mode            node_mode{file_type::regular, fs::default_file_permissions};
-        bool                 memory_allowed  = true;
-        bool                 memory_writable = true;
+        bool                 memory_allowed         = true;
+        bool                 memory_writable        = true;
+        const void*          copy_out_fault_address = nullptr;
+        usz                  copy_out_fault_length  = 0;
         chown_record         last_chown_path_record;
         chmod_record         last_chmod_path_record;
         creation_record      last_creation_record;
@@ -277,6 +279,17 @@ namespace astia::io::aio::test_support {
             return memory_allowed && (!range.null() || range.empty());
         }
 
+        bool copy_out_faults(span<u8> destination) {
+            if (copy_out_fault_address == nullptr || copy_out_fault_length == 0)
+                return false;
+
+            const auto start = reinterpret_cast<u64>(destination.data());
+            const auto fault = reinterpret_cast<u64>(copy_out_fault_address);
+
+            return start < fault + copy_out_fault_length &&
+                   fault < start + destination.length();
+        }
+
         bool is_valid_fd(i32 fd) {
             return fd >= 0 && static_cast<u32>(fd) < proc::max_process_fds;
         }
@@ -336,7 +349,8 @@ namespace astia::io::aio::test_support {
         }
 
         bool copy_out(proc::process*, span<u8> destination, const void* source) {
-            if (!inside_range(destination) || source == nullptr)
+            if (!inside_range(destination) || source == nullptr ||
+                copy_out_faults(destination))
                 return false;
 
             if (destination.empty())
@@ -432,6 +446,8 @@ namespace astia::io::aio::test_support {
 
         memory_allowed         = true;
         memory_writable        = true;
+        copy_out_fault_address = nullptr;
+        copy_out_fault_length  = 0;
         last_chown_path_record = {};
         last_chmod_path_record = {};
         last_creation_record   = {};
@@ -529,9 +545,30 @@ namespace astia::io::aio::test_support {
         return is_valid_fd(fd) ? descriptors[fd].flags : 0;
     }
 
+    u32 descriptor_count() {
+        u32 count = 0;
+
+        for (i32 fd = 0; fd < static_cast<i32>(proc::max_process_fds); ++fd) {
+            if (descriptors[fd].file)
+                ++count;
+        }
+
+        return count;
+    }
+
     void clear_descriptor(i32 fd) {
         if (is_valid_fd(fd))
             descriptors[fd] = {};
+    }
+
+    void set_copy_out_fault(const void* address, usz length) {
+        copy_out_fault_address = address;
+        copy_out_fault_length  = length;
+    }
+
+    void clear_copy_out_fault() {
+        copy_out_fault_address = nullptr;
+        copy_out_fault_length  = 0;
     }
 
     void set_open_file(const mm::shptr<open_file>& file) {

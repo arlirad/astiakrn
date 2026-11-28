@@ -18,6 +18,8 @@
 using namespace astia;
 
 namespace {
+    namespace aio = astia::io::aio;
+
     constexpr u32 dgram_queue_capacity  = resource_limits::queue::unix_datagrams;
     constexpr u32 stream_capacity_bytes = 4096;
 
@@ -87,6 +89,57 @@ namespace {
             return -1;
 
         return *task.value();
+    }
+
+    constexpr u32 control_header_bytes = sizeof(astia_cmsghdr);
+    constexpr u32 control_alignment    = sizeof(u64);
+    constexpr u32 rights_control_bytes =
+        (control_header_bytes + sizeof(i32) + control_alignment - 1) &
+        ~(control_alignment - 1);
+
+    void write_rights_control(u8* buffer, i32 fd) {
+        auto* header = reinterpret_cast<astia_cmsghdr*>(buffer);
+
+        header->cmsg_len   = control_header_bytes + sizeof(i32);
+        header->cmsg_level = SOL_SOCKET;
+        header->cmsg_type  = ASTIA_SCM_RIGHTS;
+
+        __builtin_memcpy(buffer + control_header_bytes, &fd, sizeof fd);
+    }
+
+    i64 send_rights_message(fs::open_file& sender, i32 fd, u8 payload) {
+        u8 control[rights_control_bytes]{};
+
+        write_rights_control(control, fd);
+
+        mm::shptr<fs::unix_control> parsed;
+
+        if (fs::parse_unix_control(*proc::current_process(),
+                                   span<const u8>(control, sizeof control), parsed) < 0)
+            return -1;
+
+        auto ops = sender.parent()->as_stream_sock();
+        if (!ops)
+            return -1;
+
+        return drive_task(ops->sendmsg(span<const u8>(&payload, 1), parsed));
+    }
+
+    i32 dispatch_recvmsg(i32 fd, void* data, u32 length, astia_msghdr& header,
+                         astia::io::aio::test_support::cq_capture& capture,
+                         aio::ring::ring_slot& slot, u32 index) {
+        astia_sqe sqe{};
+
+        sqe.op      = OP_RECVMSG;
+        sqe.fd      = fd;
+        sqe.address = reinterpret_cast<u64>(data);
+        sqe.length  = length;
+        sqe.offset  = reinterpret_cast<u64>(&header);
+
+        if (!aio::registry::dispatch(slot, &capture.ring, sqe))
+            return -EINVAL;
+
+        return capture.result(index);
     }
 } // namespace
 
@@ -1275,6 +1328,116 @@ ASTIA_TEST(unix_stream_sendmsg_recvmsg_roundtrip) {
 
     ASTIA_CHECK(message.length == 6);
     ASTIA_CHECK(output[0] == 's' && output[5] == 'm');
+}
+
+ASTIA_TEST(unix_stream_recvmsg_control_fault_rolls_back_descriptors) {
+    using namespace astia::io::aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    mm::shptr<fs::open_file> sender;
+    mm::shptr<fs::open_file> receiver;
+
+    if (!make_stream_pair(sender, receiver))
+        return;
+
+    const i32 sender_fd   = install_descriptor(sender);
+    const i32 receiver_fd = install_descriptor(receiver);
+    const i32 source_fd =
+        install_descriptor(aio_test::make_open_file(new aio_test::fake_file));
+
+    ASTIA_CHECK(sender_fd >= 3 && receiver_fd >= 3 && source_fd >= 3);
+
+    const u32 baseline = descriptor_count();
+
+    ASTIA_CHECK(send_rights_message(*sender, source_fd, 'f') == 1);
+
+    u8 data[8]{};
+    u8 control[fs::unix_control_max_bytes]{};
+
+    astia_msghdr header{};
+
+    header.control    = control;
+    header.controllen = sizeof control;
+    header.flags      = ASTIA_MSG_CMSG_CLOEXEC;
+
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+
+    set_copy_out_fault(control, sizeof control);
+
+    const i32 result =
+        dispatch_recvmsg(receiver_fd, data, sizeof data, header, capture, slot, 0);
+
+    clear_copy_out_fault();
+
+    ASTIA_CHECK(result == -EFAULT);
+    ASTIA_CHECK(descriptor_count() == baseline);
+    ASTIA_CHECK(descriptor_present(source_fd));
+    ASTIA_CHECK(descriptor_present(sender_fd));
+    ASTIA_CHECK(descriptor_present(receiver_fd));
+
+    clear_descriptor(source_fd);
+
+    ASTIA_CHECK(!descriptor_present(source_fd));
+}
+
+ASTIA_TEST(unix_stream_recvmsg_control_success_installs_descriptor) {
+    using namespace astia::io::aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    mm::shptr<fs::open_file> sender;
+    mm::shptr<fs::open_file> receiver;
+
+    if (!make_stream_pair(sender, receiver))
+        return;
+
+    const i32 sender_fd   = install_descriptor(sender);
+    const i32 receiver_fd = install_descriptor(receiver);
+
+    const auto gifted = aio_test::make_open_file(new aio_test::fake_file);
+
+    const i32 source_fd = install_descriptor(gifted);
+
+    ASTIA_CHECK(sender_fd >= 3 && receiver_fd >= 3 && source_fd >= 3);
+
+    ASTIA_CHECK(send_rights_message(*sender, source_fd, 's') == 1);
+
+    u8 data[8]{};
+    u8 control[fs::unix_control_max_bytes]{};
+
+    astia_msghdr header{};
+
+    header.control    = control;
+    header.controllen = sizeof control;
+
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+
+    const i32 result =
+        dispatch_recvmsg(receiver_fd, data, sizeof data, header, capture, slot, 0);
+
+    ASTIA_CHECK(result == 1);
+    ASTIA_CHECK(data[0] == 's');
+    ASTIA_CHECK(header.controllen == rights_control_bytes);
+    ASTIA_CHECK((header.msg_flags & ASTIA_MSG_CTRUNC) == 0);
+
+    i32 received_fd = -1;
+
+    __builtin_memcpy(&received_fd, control + control_header_bytes, sizeof received_fd);
+
+    ASTIA_CHECK(received_fd >= 3);
+    ASTIA_CHECK(descriptor_present(received_fd));
+    ASTIA_CHECK(proc::current_process()->descriptor(fd_t{received_fd}).get() ==
+                gifted.get());
+    ASTIA_CHECK((descriptor_flags(received_fd) & ASTIA_FD_CLOEXEC) == 0);
+
+    clear_descriptor(received_fd);
+
+    ASTIA_CHECK(!descriptor_present(received_fd));
 }
 
 ASTIA_TEST(unix_stream_nonblocking_empty_read_returns_eagain) {

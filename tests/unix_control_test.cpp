@@ -142,11 +142,15 @@ ASTIA_TEST(unix_control_build_installs_and_flags_cloexec) {
     u32 used      = 0;
     u32 msg_flags = 0;
 
-    ASTIA_CHECK(fs::build_unix_control(
-                    *proc::current_process(), *control, ASTIA_MSG_CMSG_CLOEXEC,
-                    span<u8>(destination, sizeof destination), used, msg_flags) == 0);
+    fs::unix_control_installation installation;
+
+    ASTIA_CHECK(fs::build_unix_control(*proc::current_process(), *control,
+                                       ASTIA_MSG_CMSG_CLOEXEC,
+                                       span<u8>(destination, sizeof destination), used,
+                                       msg_flags, installation) == 0);
     ASTIA_CHECK(msg_flags == 0);
     ASTIA_CHECK(used == rights_control_bytes);
+    ASTIA_CHECK(installation.count == 1);
 
     auto* header = reinterpret_cast<astia_cmsghdr*>(destination);
 
@@ -183,11 +187,14 @@ ASTIA_TEST(unix_control_build_reports_truncation_without_installing) {
     u32 used      = 0;
     u32 msg_flags = 0;
 
+    fs::unix_control_installation installation;
+
     ASTIA_CHECK(fs::build_unix_control(*proc::current_process(), *control, 0,
                                        span<u8>(destination, sizeof destination), used,
-                                       msg_flags) == 0);
+                                       msg_flags, installation) == 0);
     ASTIA_CHECK(used == 0);
     ASTIA_CHECK((msg_flags & ASTIA_MSG_CTRUNC) != 0);
+    ASTIA_CHECK(installation.count == 0);
 
     for (i32 fd = 3; fd < static_cast<i32>(proc::max_process_fds); ++fd) {
         ASTIA_CHECK(!descriptor_present(fd));
@@ -223,9 +230,12 @@ ASTIA_TEST(unix_control_build_rolls_back_on_descriptor_exhaustion) {
     u32 used      = 0;
     u32 msg_flags = 0;
 
+    fs::unix_control_installation installation;
+
     ASTIA_CHECK(fs::build_unix_control(*proc::current_process(), *control, 0,
                                        span<u8>(destination, sizeof destination), used,
-                                       msg_flags) == -EMFILE);
+                                       msg_flags, installation) == -EMFILE);
     ASTIA_CHECK(used == 0);
     ASTIA_CHECK(!descriptor_present(free_fd));
+    ASTIA_CHECK(installation.count == 0);
 }

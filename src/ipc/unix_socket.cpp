@@ -1625,7 +1625,7 @@ namespace astia::fs {
 
         core::task<message> unix_stream_view::recvmsg(span<u8>      data,
                                                       core::cltoken token) {
-            return _owner.recvmsg_async(data, token, false);
+            return _owner.recvmsg_async(data, token, true);
         }
     }
 
