@@ -7,5 +7,5 @@
 #include "proto/tcp.hpp"
 
 namespace astia::tcp {
-    mm::shptr<fs::file> make_fs_socket(tcp_protocol& owner);
+    mm::shptr<fs::file> make_socket(tcp_protocol& owner);
 } // namespace astia::tcp

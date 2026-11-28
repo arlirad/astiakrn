@@ -1,4 +1,4 @@
-#include "fs_socket.hpp"
+#include "socket.hpp"
 
 #include <astia/api/errno.h>
 #include <astia/mm/share.hpp>
@@ -261,7 +261,7 @@ namespace astia::tcp {
         };
     } // namespace
 
-    mm::shptr<fs::file> make_fs_socket(tcp_protocol& owner) {
+    mm::shptr<fs::file> make_socket(tcp_protocol& owner) {
         return mm::share<tcp_socket>(owner);
     }
 } // namespace astia::tcp

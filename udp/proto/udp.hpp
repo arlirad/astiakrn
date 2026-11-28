@@ -4,7 +4,7 @@
 #include <astia/net/protocol.hpp>
 
 #include "../headers/udp.hpp"
-#include "socket.hpp"
+#include "../udp_socket.hpp"
 
 namespace astia::udp {
     /// Registered as `net::protocol_id::udp`.
