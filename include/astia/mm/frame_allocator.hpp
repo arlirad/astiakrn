@@ -49,6 +49,15 @@ namespace astia::mm {
         /// bitmap itself are reserved.
         void init(const memory_map& map);
 
+        /// Build the allocator while keeping the ranges in `reserved` out of
+        /// the bitmap's way and out of allocation. Used when the loader hands
+        /// over boot data (initrd, modules, framebuffer) that lives in usable
+        /// RAM but must survive: the bitmap is placed in memory that is free
+        /// according to both the map and these ranges, so writing it can never
+        /// clobber them. The ranges are marked used as part of init, before
+        /// any frame can be allocated. Entry types are ignored.
+        void init(const memory_map& map, const memory_map& reserved);
+
         void reserve(u64 physical, u64 size);
 
         /// Allocate `count` contiguous frames below `physical_limit` (the
@@ -92,6 +101,11 @@ namespace astia::mm {
 
         usz available_frames() const {
             return _free_count;
+        }
+
+        /// Physical address of the backing bitmap, or 0 before init().
+        u64 bitmap_physical() const {
+            return _bitmap_physical;
         }
 
         private:
