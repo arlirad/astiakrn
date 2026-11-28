@@ -1,7 +1,7 @@
 #include <astia/core/name.hpp>
 #include <astia/core/spinlock.hpp>
 
-namespace astia::core {
+namespace astia::core::name {
     namespace {
         constexpr usz max_pattern    = 32;
         constexpr usz max_patterns   = 32;
@@ -189,6 +189,35 @@ namespace astia::core {
 
             return true;
         }
+
+        const char* pattern_for(category kind, u8 subkind) {
+            switch (kind) {
+            case category::network:
+                switch (static_cast<network>(subkind)) {
+                case network::ethernet:
+                    return "eth%";
+                case network::loopback:
+                    return "lo%";
+                case network::point_to_point:
+                    return "ppp%";
+                case network::tunnel:
+                    return "tun%";
+                }
+
+                return nullptr;
+            case category::terminal:
+                switch (static_cast<terminal>(subkind)) {
+                case terminal::virtual_tty:
+                    return "ttv%";
+                case terminal::serial:
+                    return "tts%";
+                }
+
+                return nullptr;
+            }
+
+            return nullptr;
+        }
     } // namespace
 
     bool name_letter_increment(char* buffer, usz capacity, const char* pattern) {
@@ -198,4 +227,10 @@ namespace astia::core {
     bool name_number_increment(char* buffer, usz capacity, const char* pattern) {
         return increment(number_sources, buffer, capacity, pattern, false);
     }
-} // namespace astia::core
+
+    bool allocate(category kind, u8 subkind, char* buffer, usz capacity) {
+        const char* pattern = pattern_for(kind, subkind);
+
+        return pattern != nullptr && name_number_increment(buffer, capacity, pattern);
+    }
+} // namespace astia::core::name
