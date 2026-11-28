@@ -1092,8 +1092,9 @@ static volatile int          user_signal_info_seen;
 static siginfo_t             user_signal_info;
 static volatile uintptr_t    fault_expected_addr;
 static volatile int          fault_expected_code;
-static int                   abort_pipe_write_fd = -1;
-static const char            wx_rodata[]         = "astia-w^x-rodata";
+static int                   abort_pipe_write_fd   = -1;
+static int                   sigcont_pipe_write_fd = -1;
+static const char            wx_rodata[]           = "astia-w^x-rodata";
 static unsigned char         wx_data_code[8];
 
 static void wx_fault_handler(int signal_number) {
@@ -1157,6 +1158,13 @@ static void abort_handler(int signal_number) {
 
     (void) signal_number;
     (void) write(abort_pipe_write_fd, &byte, 1);
+}
+
+static void sigcont_handler(int signal_number) {
+    char byte = 'C';
+
+    (void) signal_number;
+    (void) write(sigcont_pipe_write_fd, &byte, 1);
 }
 
 static void* libc_mutex_worker(void* opaque) {
@@ -2804,6 +2812,178 @@ int main(int argc, char** argv) {
         if (kill(child, SIGKILL) != 0 || waitpid(child, &status, 0) != child ||
             !WIFSIGNALED(status) || WTERMSIG(status) != SIGKILL)
             return 131;
+    }
+
+    /* SIGCONT is the one signal whose resume is independent of its
+       disposition: POSIX resumes a stopped process even when SIGCONT is
+       ignored.  The child installs the ignore and acknowledges before the
+       parent stops it, so the disposition is in place at delivery time. */
+    {
+        int ready[2];
+
+        if (pipe(ready) != 0)
+            return 357;
+
+        const pid_t child = fork();
+        if (child < 0)
+            return 358;
+
+        if (child == 0) {
+            struct sigaction ignored = {0};
+
+            char byte = 'R';
+
+            ignored.sa_handler = SIG_IGN;
+
+            close(ready[0]);
+
+            if (sigemptyset(&ignored.sa_mask) != 0 ||
+                sigaction(SIGCONT, &ignored, NULL) != 0 || write(ready[1], &byte, 1) != 1)
+                _Exit(359);
+
+            for (;;) {
+                asm volatile("" ::: "memory");
+            }
+        }
+
+        close(ready[1]);
+
+        char byte   = 0;
+        int  status = 0;
+
+        if (read(ready[0], &byte, 1) != 1 || byte != 'R')
+            return 360;
+
+        close(ready[0]);
+
+        if (kill(child, SIGSTOP) != 0 || waitpid(child, &status, WUNTRACED) != child ||
+            !WIFSTOPPED(status) || WSTOPSIG(status) != SIGSTOP)
+            return 361;
+
+        if (kill(child, SIGCONT) != 0 || waitpid(child, &status, WCONTINUED) != child ||
+            !WIFCONTINUED(status))
+            return 362;
+
+        if (kill(child, SIGKILL) != 0 || waitpid(child, &status, 0) != child ||
+            !WIFSIGNALED(status) || WTERMSIG(status) != SIGKILL)
+            return 363;
+    }
+
+    /* A caught SIGCONT resumes the process first and only then runs the
+       handler.  The child installs the handler before acknowledging; the
+       handler writes 'C' back so the parent can prove it ran. */
+    {
+        int ready[2];
+
+        if (pipe(ready) != 0)
+            return 364;
+
+        const pid_t child = fork();
+        if (child < 0)
+            return 365;
+
+        if (child == 0) {
+            struct sigaction action = {0};
+
+            char byte = 'R';
+
+            action.sa_handler = sigcont_handler;
+
+            close(ready[0]);
+
+            if (sigemptyset(&action.sa_mask) != 0 ||
+                sigaction(SIGCONT, &action, NULL) != 0)
+                _Exit(366);
+
+            sigcont_pipe_write_fd = ready[1];
+
+            if (write(ready[1], &byte, 1) != 1)
+                _Exit(367);
+
+            for (;;) {
+                (void) sched_yield();
+            }
+        }
+
+        close(ready[1]);
+
+        char byte   = 0;
+        int  status = 0;
+
+        if (read(ready[0], &byte, 1) != 1 || byte != 'R')
+            return 368;
+
+        if (kill(child, SIGSTOP) != 0 || waitpid(child, &status, WUNTRACED) != child ||
+            !WIFSTOPPED(status) || WSTOPSIG(status) != SIGSTOP)
+            return 369;
+
+        if (kill(child, SIGCONT) != 0 || waitpid(child, &status, WCONTINUED) != child ||
+            !WIFCONTINUED(status))
+            return 370;
+
+        struct pollfd pfd = {ready[0], POLLIN, 0};
+
+        if (poll(&pfd, 1, 5000) != 1 || read(ready[0], &byte, 1) != 1 || byte != 'C') {
+            close(ready[0]);
+            (void) kill(child, SIGKILL);
+            (void) waitpid(child, &status, 0);
+
+            return 371;
+        }
+
+        close(ready[0]);
+
+        if (kill(child, SIGKILL) != 0 || waitpid(child, &status, 0) != child ||
+            !WIFSIGNALED(status) || WTERMSIG(status) != SIGKILL)
+            return 372;
+    }
+
+    /* SIGSTOP remains uncatchable and stops even when SIGCONT is ignored. */
+    {
+        int ready[2];
+
+        if (pipe(ready) != 0)
+            return 373;
+
+        const pid_t child = fork();
+        if (child < 0)
+            return 374;
+
+        if (child == 0) {
+            struct sigaction ignored = {0};
+
+            char byte = 'R';
+
+            ignored.sa_handler = SIG_IGN;
+
+            close(ready[0]);
+
+            if (sigemptyset(&ignored.sa_mask) != 0 ||
+                sigaction(SIGCONT, &ignored, NULL) != 0 || write(ready[1], &byte, 1) != 1)
+                _Exit(375);
+
+            for (;;) {
+                asm volatile("" ::: "memory");
+            }
+        }
+
+        close(ready[1]);
+
+        char byte   = 0;
+        int  status = 0;
+
+        if (read(ready[0], &byte, 1) != 1 || byte != 'R')
+            return 376;
+
+        close(ready[0]);
+
+        if (kill(child, SIGSTOP) != 0 || waitpid(child, &status, WUNTRACED) != child ||
+            !WIFSTOPPED(status) || WSTOPSIG(status) != SIGSTOP)
+            return 377;
+
+        if (kill(child, SIGKILL) != 0 || waitpid(child, &status, 0) != child ||
+            !WIFSIGNALED(status) || WTERMSIG(status) != SIGKILL)
+            return 378;
     }
 
     {

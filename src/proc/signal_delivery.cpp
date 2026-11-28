@@ -19,6 +19,13 @@
 #include "user_mem.hpp"
 
 namespace astia::proc {
+    void apply_signal_state_transition(process& target, signal_number signal,
+                                       signal_action action) {
+        if (signal == signal_number::cont || is_uncatchable(signal) ||
+            action == signal_action::default_action)
+            target.signal_state_change(signal);
+    }
+
     namespace {
         /// This module's log source: the same one proc.cpp logs under.
         using logs = astia::log::context<"proc">;

@@ -34,9 +34,15 @@ namespace astia::proc::syscalls {
             const auto          disposition = owner->signals().disposition(signal);
             signal_info         info{};
 
-            if (signal != signal_number::chld && !is_uncatchable(signal) &&
-                disposition.action == signal_action::ignore)
+            const bool ignored = signal != signal_number::chld &&
+                                 !is_uncatchable(signal) &&
+                                 disposition.action == signal_action::ignore;
+
+            if (ignored) {
+                apply_signal_state_transition(*owner, signal, disposition.action);
+
                 return 0;
+            }
 
             info.pid = static_cast<i32>(raw_id(owner->pid()));
             info.uid = owner->uid();
@@ -58,9 +64,8 @@ namespace astia::proc::syscalls {
                 owner->signal_termination(signal_number::kill);
                 owner->request_kill();
             }
-            else if (is_uncatchable(signal) ||
-                     disposition.action == signal_action::default_action) {
-                owner->signal_state_change(signal);
+            else {
+                apply_signal_state_transition(*owner, signal, disposition.action);
             }
 
             owner->wake_signal_waiters();
