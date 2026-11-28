@@ -533,13 +533,21 @@ namespace astia::proc {
         }
     }
 
+    namespace {
+        constexpr u32 id_unchanged = static_cast<u32>(-1);
+
+        bool id_is_permitted(u32 value, u32 real, u32 effective, u32 saved) {
+            return value == real || value == effective || value == saved;
+        }
+    } // namespace
+
     i64 process::setuid(u32 v) {
         arch::interrupt_spinlock_guard guard(_metadata_lock);
 
-        if (_euid != 0 && v != _uid && v != _euid)
+        if (_euid != 0 && v != _uid && v != _suid)
             return -EPERM;
 
-        _uid = _euid = v;
+        _uid = _euid = _suid = v;
 
         return 0;
     }
@@ -547,7 +555,7 @@ namespace astia::proc {
     i64 process::seteuid(u32 v) {
         arch::interrupt_spinlock_guard guard(_metadata_lock);
 
-        if (_euid != 0 && v != _uid && v != _euid)
+        if (_euid != 0 && !id_is_permitted(v, _uid, _euid, _suid))
             return -EPERM;
 
         _euid = v;
@@ -558,10 +566,10 @@ namespace astia::proc {
     i64 process::setgid(u32 v) {
         arch::interrupt_spinlock_guard guard(_metadata_lock);
 
-        if (_egid != 0 && v != _gid && v != _egid)
+        if (_egid != 0 && v != _gid && v != _sgid)
             return -EPERM;
 
-        _gid = _egid = v;
+        _gid = _egid = _sgid = v;
 
         return 0;
     }
@@ -569,7 +577,7 @@ namespace astia::proc {
     i64 process::setegid(u32 v) {
         arch::interrupt_spinlock_guard guard(_metadata_lock);
 
-        if (_egid != 0 && v != _gid && v != _egid)
+        if (_egid != 0 && !id_is_permitted(v, _gid, _egid, _sgid))
             return -EPERM;
 
         _egid = v;
@@ -580,14 +588,24 @@ namespace astia::proc {
     i64 process::setreuid(u32 r, u32 e) {
         arch::interrupt_spinlock_guard guard(_metadata_lock);
 
-        if (_euid != 0 && r != _uid && r != _euid && e != _uid && e != _euid)
-            return -EPERM;
+        if (_euid != 0) {
+            if (r != id_unchanged && !id_is_permitted(r, _uid, _euid, _suid))
+                return -EPERM;
 
-        if (r != static_cast<u32>(-1))
+            if (e != id_unchanged && !id_is_permitted(e, _uid, _euid, _suid))
+                return -EPERM;
+        }
+
+        const u32 previous_uid = _uid;
+
+        if (r != id_unchanged)
             _uid = r;
 
-        if (e != static_cast<u32>(-1))
+        if (e != id_unchanged)
             _euid = e;
+
+        if (r != id_unchanged || _euid != previous_uid)
+            _suid = _euid;
 
         return 0;
     }
@@ -595,14 +613,24 @@ namespace astia::proc {
     i64 process::setregid(u32 r, u32 e) {
         arch::interrupt_spinlock_guard guard(_metadata_lock);
 
-        if (_egid != 0 && r != _gid && r != _egid && e != _gid && e != _egid)
-            return -EPERM;
+        if (_egid != 0) {
+            if (r != id_unchanged && !id_is_permitted(r, _gid, _egid, _sgid))
+                return -EPERM;
 
-        if (r != static_cast<u32>(-1))
+            if (e != id_unchanged && !id_is_permitted(e, _gid, _egid, _sgid))
+                return -EPERM;
+        }
+
+        const u32 previous_gid = _gid;
+
+        if (r != id_unchanged)
             _gid = r;
 
-        if (e != static_cast<u32>(-1))
+        if (e != id_unchanged)
             _egid = e;
+
+        if (r != id_unchanged || _egid != previous_gid)
+            _sgid = _egid;
 
         return 0;
     }

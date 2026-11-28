@@ -92,7 +92,7 @@ namespace astia::fs::filesystems {
         return -ENOSPC;
     }
 
-    long tmpfs_mount::unlink_shared(const char* path) {
+    long tmpfs_mount::unlink_shared(const char* path, uid_t euid, bool privileged) {
         if (path == nullptr || path[0] != '/' || path[1] == '\0')
             return -EINVAL;
 
@@ -107,6 +107,9 @@ namespace astia::fs::filesystems {
 
                 if (entry_table()[i].directory)
                     return -EISDIR;
+
+                if (!privileged && entry_table()[i].target->uid() != euid)
+                    return -EACCES;
 
                 file             = entry_table()[i].target;
                 entry_table()[i] = entry{};
@@ -132,7 +135,7 @@ namespace astia::fs {
             path, flags, mode, uid, gid, euid, egid, privileged, result);
     }
 
-    long unlink_shared_memory(const char* path) {
-        return filesystems::shared_memory_mount.unlink_shared(path);
+    long unlink_shared_memory(const char* path, uid_t euid, bool privileged) {
+        return filesystems::shared_memory_mount.unlink_shared(path, euid, privileged);
     }
 } // namespace astia::fs

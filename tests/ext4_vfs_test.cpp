@@ -378,6 +378,31 @@ ASTIA_TEST(ext4_vfs_mount_read_stat_readdir_and_lifetime) {
     ASTIA_CHECK(astia::fs::unmount_type("/tmp/ext4") == 0);
 }
 
+ASTIA_TEST(ext4_vfs_reports_read_only_mount) {
+    initialize_runtime();
+    mount_fixture(fake_device, fake_file);
+
+    ASTIA_CHECK(astia::fs::read_only_path("/tmp/ext4"));
+    ASTIA_CHECK(astia::fs::read_only_path("/tmp/ext4/known.txt"));
+    ASTIA_CHECK(!astia::fs::read_only_path("/tmp"));
+
+    astia::mm::shptr<astia::fs::mount> owner;
+    astia::u64                         inode = 0;
+
+    ASTIA_CHECK(astia::fs::directory_identity("/tmp/ext4", owner, inode));
+    ASTIA_CHECK(owner && owner->read_only());
+
+    auto known = astia::fs::open("/tmp/ext4/known.txt");
+
+    ASTIA_CHECK(known);
+    ASTIA_CHECK(known && known->write("x", 1) == -EROFS);
+
+    known = {};
+    owner = {};
+
+    ASTIA_CHECK(astia::fs::unmount_type("/tmp/ext4") == 0);
+}
+
 ASTIA_TEST(devfs_mount_point_reports_a_directory_mode) {
     initialize_runtime();
 

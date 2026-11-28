@@ -93,7 +93,12 @@ namespace astia::fs::filesystems {
         public:
         explicit ext4_mount(const mm::shptr<open_file>& source) : _source(source) {}
 
-        bool                 initialize();
+        bool initialize();
+
+        bool read_only() const override {
+            return true;
+        }
+
         mm::shptr<open_file> open(const char* path, u32 flags,
                                   long* error = nullptr) override;
         long      read_directory(const char* path, u64 index, char* name, u32 capacity,

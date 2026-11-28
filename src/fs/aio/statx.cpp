@@ -23,6 +23,10 @@ namespace astia::io::aio::operations {
 
             mm::shptr<fs::open_file> handle;
 
+            char resolved[256]{};
+
+            const char* identity_path = nullptr;
+
             if (sqe.address != 0) {
                 char path[256];
 
@@ -31,9 +35,6 @@ namespace astia::io::aio::operations {
                     co_return -EFAULT;
 
                 auto* current = proc::current_process();
-
-                char resolved[256];
-
                 if (current == nullptr)
                     co_return -EINVAL;
 
@@ -42,6 +43,8 @@ namespace astia::io::aio::operations {
                                sizeof resolved, (sqe.op_flags & STATX_NOFOLLOW) == 0);
                 if (resolve_rc < 0)
                     co_return (i32) resolve_rc;
+
+                identity_path = resolved;
 
                 const fs::file_type type = fs::node_type(resolved);
 
@@ -138,6 +141,8 @@ namespace astia::io::aio::operations {
                 handle = file_for(sqe.fd);
                 if (!handle)
                     co_return -EBADF;
+
+                identity_path = handle->path();
             }
 
             const char* const path_only = path_only_path(*handle);
@@ -168,6 +173,7 @@ namespace astia::io::aio::operations {
             stat_out->mode       = mapper<fs::file_mode>::to(handle->mode());
             stat_out->uid        = static_cast<u32>(handle_uid(*handle));
             stat_out->gid        = static_cast<u32>(handle_gid(*handle));
+            stat_out->rdev       = node_rdev(identity_path);
             stat_out->atime_sec  = times.atime_sec;
             stat_out->atime_nsec = times.atime_nsec;
             stat_out->mtime_sec  = times.mtime_sec;

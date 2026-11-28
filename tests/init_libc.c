@@ -2394,6 +2394,272 @@ static int aio_transact_backpressure_contract(void) {
     return 0;
 }
 
+static int credential_case(int (*body)(void)) {
+    const pid_t child = fork();
+    if (child < 0)
+        return -1;
+
+    if (child == 0)
+        _Exit(body());
+
+    int status = 0;
+
+    if (waitpid(child, &status, 0) != child || !WIFEXITED(status))
+        return -1;
+
+    return WEXITSTATUS(status);
+}
+
+static int credential_uid_denies_escalation(void) {
+    if (setuid(1000) != 0)
+        return 1;
+
+    if (getuid() != 1000 || geteuid() != 1000)
+        return 2;
+
+    errno = 0;
+
+    if (setreuid(getuid(), 0) != -1 || errno != EPERM)
+        return 3;
+
+    if (getuid() != 1000 || geteuid() != 1000)
+        return 4;
+
+    errno = 0;
+
+    if (setreuid((uid_t) -1, 0) != -1 || errno != EPERM)
+        return 5;
+
+    errno = 0;
+
+    if (setreuid(0, (uid_t) -1) != -1 || errno != EPERM)
+        return 6;
+
+    return 0;
+}
+
+static int credential_uid_saved_set_effective(void) {
+    if (setreuid(1000, 0) != 0)
+        return 1;
+
+    if (seteuid(1000) != 0)
+        return 2;
+
+    if (seteuid(0) != 0)
+        return 3;
+
+    return getuid() == 1000 && geteuid() == 0 ? 0 : 4;
+}
+
+static int credential_uid_saved_set_setreuid(void) {
+    if (setreuid(1000, 0) != 0)
+        return 1;
+
+    if (seteuid(1000) != 0)
+        return 2;
+
+    if (setreuid((uid_t) -1, 0) != 0)
+        return 3;
+
+    return getuid() == 1000 && geteuid() == 0 ? 0 : 4;
+}
+
+static int credential_uid_denies_real_change(void) {
+    if (setuid(1000) != 0)
+        return 1;
+
+    errno = 0;
+
+    if (setreuid(1001, (uid_t) -1) != -1 || errno != EPERM)
+        return 2;
+
+    errno = 0;
+
+    if (setreuid(1001, 1001) != -1 || errno != EPERM)
+        return 3;
+
+    return 0;
+}
+
+static int credential_uid_root_transitions(void) {
+    if (setreuid((uid_t) -1, 1000) != 0)
+        return 1;
+
+    if (getuid() != 0 || geteuid() != 1000)
+        return 2;
+
+    if (setreuid((uid_t) -1, (uid_t) -1) != 0 || getuid() != 0 || geteuid() != 1000)
+        return 3;
+
+    if (seteuid(0) != 0)
+        return 4;
+
+    if (setreuid(1234, 5678) != 0)
+        return 5;
+
+    return getuid() == 1234 && geteuid() == 5678 ? 0 : 6;
+}
+
+static int credential_uid_clears_saved_set(void) {
+    if (setreuid(1000, 0) != 0)
+        return 1;
+
+    if (seteuid(1000) != 0)
+        return 2;
+
+    if (seteuid(0) != 0)
+        return 3;
+
+    if (seteuid(1000) != 0)
+        return 4;
+
+    if (setreuid(1000, (uid_t) -1) != 0)
+        return 5;
+
+    errno = 0;
+
+    if (seteuid(0) != -1 || errno != EPERM)
+        return 6;
+
+    return geteuid() == 1000 ? 0 : 7;
+}
+
+static int credential_gid_denies_escalation(void) {
+    if (setgid(1000) != 0)
+        return 1;
+
+    if (getgid() != 1000 || getegid() != 1000)
+        return 2;
+
+    errno = 0;
+
+    if (setregid(getgid(), 0) != -1 || errno != EPERM)
+        return 3;
+
+    if (getgid() != 1000 || getegid() != 1000)
+        return 4;
+
+    errno = 0;
+
+    if (setregid((gid_t) -1, 0) != -1 || errno != EPERM)
+        return 5;
+
+    errno = 0;
+
+    if (setregid(0, (gid_t) -1) != -1 || errno != EPERM)
+        return 6;
+
+    return 0;
+}
+
+static int credential_gid_saved_set_effective(void) {
+    if (setregid(1000, 0) != 0)
+        return 1;
+
+    if (setegid(1000) != 0)
+        return 2;
+
+    if (setegid(0) != 0)
+        return 3;
+
+    return getgid() == 1000 && getegid() == 0 ? 0 : 4;
+}
+
+static int credential_gid_saved_set_setregid(void) {
+    if (setregid(1000, 0) != 0)
+        return 1;
+
+    if (setegid(1000) != 0)
+        return 2;
+
+    if (setregid((gid_t) -1, 0) != 0)
+        return 3;
+
+    return getgid() == 1000 && getegid() == 0 ? 0 : 4;
+}
+
+static int credential_gid_denies_real_change(void) {
+    if (setgid(1000) != 0)
+        return 1;
+
+    errno = 0;
+
+    if (setregid(1001, (gid_t) -1) != -1 || errno != EPERM)
+        return 2;
+
+    errno = 0;
+
+    if (setregid(1001, 1001) != -1 || errno != EPERM)
+        return 3;
+
+    return 0;
+}
+
+static int credential_gid_root_transitions(void) {
+    if (setregid((gid_t) -1, 1000) != 0)
+        return 1;
+
+    if (getgid() != 0 || getegid() != 1000)
+        return 2;
+
+    if (setregid((gid_t) -1, (gid_t) -1) != 0 || getgid() != 0 || getegid() != 1000)
+        return 3;
+
+    if (setegid(0) != 0)
+        return 4;
+
+    if (setregid(1234, 5678) != 0)
+        return 5;
+
+    return getgid() == 1234 && getegid() == 5678 ? 0 : 6;
+}
+
+static int credential_gid_clears_saved_set(void) {
+    if (setregid(1000, 0) != 0)
+        return 1;
+
+    if (setegid(1000) != 0)
+        return 2;
+
+    if (setegid(0) != 0)
+        return 3;
+
+    if (setegid(1000) != 0)
+        return 4;
+
+    if (setregid(1000, (gid_t) -1) != 0)
+        return 5;
+
+    errno = 0;
+
+    if (setegid(0) != -1 || errno != EPERM)
+        return 6;
+
+    return getegid() == 1000 ? 0 : 7;
+}
+
+static int credential_checks(void) {
+    static int (*const cases[])(void) = {
+        credential_uid_denies_escalation,  credential_uid_saved_set_effective,
+        credential_uid_saved_set_setreuid, credential_uid_denies_real_change,
+        credential_uid_root_transitions,   credential_uid_clears_saved_set,
+        credential_gid_denies_escalation,  credential_gid_saved_set_effective,
+        credential_gid_saved_set_setregid, credential_gid_denies_real_change,
+        credential_gid_root_transitions,   credential_gid_clears_saved_set,
+    };
+
+    static const int errors[] = {256, 257, 258, 259, 260, 320,
+                                 321, 322, 323, 324, 325, 326};
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        const int result = credential_case(cases[i]);
+        if (result != 0)
+            return errors[i];
+    }
+
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (argc > 1 && strcmp(argv[1], "--term-thread-check") == 0) {
         if (argc != 2)
@@ -7752,6 +8018,14 @@ int main(int argc, char** argv) {
 
             printf("astia: chroot ok\n");
         }
+    }
+
+    {
+        int credential_result = credential_checks();
+        if (credential_result != 0)
+            return credential_result;
+
+        printf("astia: credentials ok\n");
     }
 
     /* 51: stdio over the rings; argc/argv arrived through CRT0 from

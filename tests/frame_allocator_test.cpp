@@ -20,6 +20,19 @@ namespace {
     }
 
     constexpr astia::u64 frame_size = 4096;
+
+    astia::usz bitmap_bytes(const frame_allocator& alloc) {
+        return ((alloc.total_frames() + 63) / 64) * sizeof(astia::u64);
+    }
+
+    astia::u64 bitmap_frames(const frame_allocator& alloc) {
+        return (bitmap_bytes(alloc) + frame_size - 1) / frame_size;
+    }
+
+    bool intersects(astia::u64 base, astia::u64 size, astia::u64 other_base,
+                    astia::u64 other_size) {
+        return base < other_base + other_size && other_base < base + size;
+    }
 } // namespace
 
 ASTIA_TEST(frame_allocator_tracks_usable_extent) {
@@ -142,6 +155,101 @@ ASTIA_TEST(frame_allocator_rejects_impossible_requests) {
     // Even a request that fits exactly is satisfied.
     const astia::usz free_frames = alloc.available_frames();
 
+    ASTIA_CHECK(alloc.alloc(free_frames) != frame_allocator::invalid_frame);
+    ASTIA_CHECK(alloc.available_frames() == 0);
+}
+
+ASTIA_TEST(frame_allocator_parks_bitmap_after_kernel_without_boot_ranges) {
+    frame_allocator alloc;
+
+    init_with_arena(alloc);
+
+    // With nothing to avoid, the bitmap keeps its historical spot.
+    ASTIA_CHECK(alloc.bitmap_physical() ==
+                astia_test::arena_base + astia_test::kernel_image_size);
+}
+
+ASTIA_TEST(frame_allocator_bitmap_avoids_boot_ranges) {
+    frame_allocator alloc;
+
+    astia_test::map_arena();
+
+    // A loader that packs the initrd directly behind the kernel image: the
+    // historical bitmap address lands inside it.
+    const astia::u64 initrd_base = astia_test::arena_base + astia_test::kernel_image_size;
+    const astia::u64 initrd_size = 64 * frame_size;
+
+    memory_map map;
+    memory_map reserved;
+
+    map.add(astia_test::arena_base, astia_test::arena_size, memory_type::usable);
+    reserved.add(initrd_base, initrd_size, memory_type::reserved);
+
+    alloc.init(map, reserved);
+
+    ASTIA_CHECK(alloc.initialized());
+    // The bitmap moved past the initrd instead of being written over it.
+    ASTIA_CHECK(!intersects(alloc.bitmap_physical(), bitmap_bytes(alloc), initrd_base,
+                            initrd_size));
+    ASTIA_CHECK(alloc.bitmap_physical() >= initrd_base + initrd_size);
+    ASTIA_CHECK(alloc.bitmap_physical() + bitmap_bytes(alloc) <= astia_test::arena_end);
+
+    // The only frames lost are the reserved ones and the bitmap's own.
+    const astia::usz free_frames = astia_test::arena_size / frame_size -
+                                   astia_test::kernel_image_size / frame_size -
+                                   bitmap_frames(alloc) - initrd_size / frame_size;
+
+    ASTIA_CHECK(alloc.available_frames() == free_frames);
+    ASTIA_CHECK(alloc.alloc(free_frames) != frame_allocator::invalid_frame);
+    ASTIA_CHECK(alloc.available_frames() == 0);
+
+    // Rebuild and hand out every frame one at a time: no result may
+    // intersect any reserved range.
+    frame_allocator checked;
+
+    checked.init(map, reserved);
+
+    const astia::usz total = checked.available_frames();
+
+    for (astia::usz i = 0; i < total; ++i) {
+        const astia::u64 frame = checked.alloc(1);
+
+        ASTIA_CHECK(frame != frame_allocator::invalid_frame);
+        ASTIA_CHECK(frame >= astia_test::arena_base);
+        ASTIA_CHECK(frame < astia_test::arena_end);
+        ASTIA_CHECK(!intersects(frame, frame_size, initrd_base, initrd_size));
+    }
+
+    ASTIA_CHECK(checked.available_frames() == 0);
+}
+
+ASTIA_TEST(frame_allocator_uses_minimum_free_block_for_bitmap) {
+    frame_allocator alloc;
+
+    astia_test::map_arena();
+
+    // The kernel image is the entire first usable region; only a small block
+    // far above it can hold the bitmap.
+    const astia::u64 small_base = astia_test::arena_base + 0x100000;
+    const astia::u64 small_size = 4 * frame_size;
+
+    memory_map map;
+
+    map.add(astia_test::arena_base, astia_test::kernel_image_size, memory_type::usable);
+    map.add(small_base, small_size, memory_type::usable);
+
+    alloc.init(map);
+
+    ASTIA_CHECK(alloc.initialized());
+    ASTIA_CHECK(alloc.bitmap_physical() >= small_base);
+    ASTIA_CHECK(alloc.bitmap_physical() + bitmap_bytes(alloc) <= small_base + small_size);
+    ASTIA_CHECK(alloc.available_frames() ==
+                small_size / frame_size - bitmap_frames(alloc));
+
+    // A block that is just large enough still yields the remaining frames.
+    const astia::usz free_frames = alloc.available_frames();
+
+    ASTIA_CHECK(free_frames > 0);
     ASTIA_CHECK(alloc.alloc(free_frames) != frame_allocator::invalid_frame);
     ASTIA_CHECK(alloc.available_frames() == 0);
 }

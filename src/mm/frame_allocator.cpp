@@ -15,9 +15,120 @@ namespace astia::mm {
         u64 identity_physical(const void* address) {
             return reinterpret_cast<u64>(address);
         }
-    }
+
+        /// A half-open physical span that the bitmap must not touch.
+        struct occupied_range {
+            u64 base = 0;
+            u64 end  = 0;
+        };
+
+        /// The kernel image, the first MiB and the loader's boot data. Sized
+        /// for the worst case: memory_map's fixed capacity plus those two.
+        class occupied_ranges {
+            public:
+            void add(u64 base, u64 size) {
+                if (size == 0 || _count == max_ranges)
+                    return;
+
+                if (base > ~u64{0} - size)
+                    return;
+
+                _ranges[_count++] = {base, base + size};
+            }
+
+            const occupied_range* begin() const {
+                return _ranges;
+            }
+
+            const occupied_range* end() const {
+                return _ranges + _count;
+            }
+
+            private:
+            static constexpr usz max_ranges = memory_map::max_regions + 2;
+
+            occupied_range _ranges[max_ranges]{};
+            usz            _count = 0;
+        };
+
+        /// Lowest usable span at or above `from`, frame-aligned and inside one
+        /// region. False when no usable region extends past `from`.
+        bool next_usable_span(const memory_map& map, u64 from, u64& base, u64& end) {
+            bool found = false;
+
+            for (const auto& region : map) {
+                if (region.type != memory_type::usable)
+                    continue;
+
+                u64 stop = 0;
+
+                if (!region_end(region, stop))
+                    continue;
+
+                const u64 start = align_up(region.base < from ? from : region.base,
+                                           frame_allocator::frame_size);
+                if (start >= stop)
+                    continue;
+
+                if (!found || start < base) {
+                    base  = start;
+                    end   = stop;
+                    found = true;
+                }
+            }
+
+            return found;
+        }
+
+        u64 locate_free_span(const memory_map& map, const occupied_ranges& occupied,
+                             u64 size, u64 from) {
+            constexpr u64 frame = frame_allocator::frame_size;
+
+            u64 cursor = align_up(from, frame);
+
+            while (true) {
+                u64 base = 0;
+                u64 end  = 0;
+
+                if (!next_usable_span(map, cursor, base, end))
+                    return frame_allocator::invalid_frame;
+
+                cursor = base;
+
+                if (end - cursor < size) {
+                    cursor = end;
+
+                    continue;
+                }
+
+                bool blocked = false;
+
+                for (const auto& range : occupied) {
+                    if (range.end <= cursor || range.base >= cursor + size)
+                        continue;
+
+                    cursor  = align_up(range.end, frame);
+                    blocked = true;
+
+                    break;
+                }
+
+                if (!blocked)
+                    return cursor;
+
+                if (cursor < base)
+                    return frame_allocator::invalid_frame;
+            }
+        }
+    } // namespace
 
     void frame_allocator::init(const memory_map& map) {
+        memory_map none;
+
+        init(map, none);
+    }
+
+    void frame_allocator::init(const memory_map& map, const memory_map& reserved) {
         arch::interrupt_spinlock_guard guard(_lock);
 
         // Track everything up to the highest usable byte.
@@ -32,13 +143,39 @@ namespace astia::mm {
                 limit = top;
         }
 
-        _frame_count = limit / frame_size;
-        _words       = (_frame_count + 63) / 64;
+        const usz frame_count = limit / frame_size;
+        const usz words       = (frame_count + 63) / 64;
 
-        // Park the bitmap directly past the kernel image; the kernel range
-        // is reserved below, so the bitmap is never handed out.
-        const u64 bitmap_base = align_up(reinterpret_cast<u64>(__kernel_end), frame_size);
+        occupied_ranges occupied;
 
+        occupied.add(0x0, 0x100000);
+        occupied.add(reinterpret_cast<u64>(__kernel_start),
+                     reinterpret_cast<u64>(__kernel_end) -
+                         reinterpret_cast<u64>(__kernel_start));
+
+        for (const auto& region : reserved) {
+            occupied.add(region.base, region.size);
+        }
+
+        // Place the bitmap in memory the map says is usable and that no boot
+        // range claims: writing it must never destroy the initrd or a module.
+        // Prefer right past the kernel image, then fall back to the lowest
+        // span that fits.
+        const u64 bitmap_bytes = words * sizeof(u64);
+
+        u64 bitmap_base = locate_free_span(map, occupied, bitmap_bytes,
+                                           reinterpret_cast<u64>(__kernel_end));
+
+        if (bitmap_base == invalid_frame)
+            bitmap_base = locate_free_span(map, occupied, bitmap_bytes, 0);
+
+        // Nowhere to put the bitmap means the allocator cannot be published:
+        // callers see invalid_frame instead of boot data being overwritten.
+        if (bitmap_base == invalid_frame)
+            return;
+
+        _frame_count     = frame_count;
+        _words           = words;
         _bitmap_physical = bitmap_base;
 
         if (_access == nullptr)
@@ -74,12 +211,17 @@ namespace astia::mm {
 
         // ... then we take back what the kernel owns: RAM below 1 MiB
         // (IVT/BDA/EBDA, ROM and the PVH option ROM holding start_info),
-        // the kernel image itself and the bitmap.
+        // the kernel image itself, the loader's boot data and the bitmap.
         mark_range(0x0, 0x100000, true);
         mark_range(reinterpret_cast<u64>(__kernel_start),
                    reinterpret_cast<u64>(__kernel_end) -
                        reinterpret_cast<u64>(__kernel_start),
                    true);
+
+        for (const auto& region : reserved) {
+            mark_range(region.base, region.size, true);
+        }
+
         mark_range(bitmap_base, _words * sizeof(u64), true);
 
         _ready = true;

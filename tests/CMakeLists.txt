@@ -321,6 +321,16 @@ astia_add_host_test(astia_pipe_test
 target_compile_options(astia_pipe_test PRIVATE -fno-sanitize=vptr)
 target_link_options(astia_pipe_test PRIVATE -fno-sanitize=vptr)
 astia_add_test_label(astia_pipe_test "deterministic;ipc")
+astia_add_host_test(astia_futex_test
+        futex_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/ipc/futex.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/thread.cpp
+)
+target_compile_definitions(astia_futex_test PRIVATE ASTIA_FUTEX_HOST_TEST=1)
+target_compile_options(astia_futex_test PRIVATE
+        -ffunction-sections -fdata-sections)
+target_link_options(astia_futex_test PRIVATE -Wl,--gc-sections)
+astia_add_test_label(astia_futex_test "deterministic;ipc")
 astia_add_host_test(astia_mapping_test mapping_test.cpp)
 astia_add_host_test(astia_mmap_chunk_test mmap_chunk_test.cpp)
 astia_add_host_test(astia_user_layout_test user_layout_test.cpp)
@@ -1256,6 +1266,7 @@ set(ASTIA_ARENA_ASLR_TEST_NAMES
         astia_page_map_test
         astia_address_space_test
         astia_process_mmap_test
+        astia_process_credentials_test
         astia_heap_test
         astia_phys_region_test
         astia_path_service_test
@@ -1265,7 +1276,8 @@ set(ASTIA_ARENA_ASLR_TEST_NAMES
         astia_tmpfs_timestamps_test
         astia_tmpfs_ownership_test
         astia_tmpfs_create_test
-        astia_tmpfs_sparse_test)
+        astia_tmpfs_sparse_test
+        astia_tmpfs_shared_memory_test)
 
 function(astia_add_arena_test name)
     if (name IN_LIST ASTIA_ARENA_ASLR_TEST_NAMES)
@@ -1340,6 +1352,25 @@ target_compile_options(astia_process_mmap_test PRIVATE
 target_link_options(astia_process_mmap_test PRIVATE -Wl,--gc-sections)
 target_link_libraries(astia_process_mmap_test PRIVATE Threads::Threads)
 astia_add_test_label(astia_process_mmap_test "deterministic;proc")
+
+astia_add_arena_test(astia_process_credentials_test
+        process_credentials_test.cpp
+        process_mmap_stubs.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/process.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/heap.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/address_space.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/page_map.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/layout.cpp
+)
+target_compile_options(astia_process_credentials_test PRIVATE
+        -ffunction-sections -fdata-sections)
+target_link_options(astia_process_credentials_test PRIVATE -Wl,--gc-sections)
+target_link_libraries(astia_process_credentials_test PRIVATE Threads::Threads)
+astia_add_test_label(astia_process_credentials_test "deterministic;proc")
 
 # mm::heap: the free-list allocator over a window backed by arena frames.
 astia_add_arena_test(astia_heap_test
@@ -1568,6 +1599,23 @@ target_include_directories(astia_tmpfs_sparse_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev)
 astia_remove_test_label(astia_tmpfs_sparse_test "sanitizer-host")
 astia_add_test_label(astia_tmpfs_sparse_test "sanitizer-host-partial")
+
+astia_add_arena_test(astia_tmpfs_shared_memory_test
+        tmpfs_shared_memory_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
+        support/device_ready_host.cpp
+        support/pty_vfs_host.cpp
+        support/interrupts_host.cpp
+)
+target_link_libraries(astia_tmpfs_shared_memory_test PRIVATE fs)
+target_compile_options(astia_tmpfs_shared_memory_test PRIVATE -fno-rtti)
+target_include_directories(astia_tmpfs_shared_memory_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev)
+astia_remove_test_label(astia_tmpfs_shared_memory_test "sanitizer-host")
+astia_add_test_label(astia_tmpfs_shared_memory_test "sanitizer-host-partial")
 
 # On-target integration test: boot the real kernel under QEMU and let its
 # isa-debug-exit status decide pass/fail. Covers what host tests cannot (CR3,
@@ -2368,6 +2416,7 @@ if (ARCH STREQUAL "x86_64")
                 "spawn reaped pid=1 status=0 path=/sbin/init"
                 "astia: aio deferred ok"
                 "astia: aio deferred backpressure ok"
+                "astia: credentials ok"
                 "astia: libc ok"
                 "astia: mkdir symlink ok"
                 "astia: open excl symlink ok"

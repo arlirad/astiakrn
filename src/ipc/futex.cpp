@@ -32,6 +32,7 @@ namespace astia::proc {
             u64                                 deadline           = 0;
             bool                                cancellation_point = false;
             i64*                                result             = nullptr;
+            u64                                 ticket             = 0;
             mm::shptr<process>                  owner_ref;
             mm::shptr<thread>                   value;
 
@@ -54,8 +55,66 @@ namespace astia::proc {
             core::spinlock lock;
         };
 
+        struct futex_registration {
+            u64 ticket = 0;
+            u32 slot   = futex_bucket_capacity;
+
+            bool valid() const {
+                return ticket != 0 && slot < futex_bucket_capacity;
+            }
+        };
+
         futex_bucket buckets[futex_bucket_count]{};
         u32          waiter_count = 0;
+        u64          next_ticket  = 0;
+
+        bool publish_waiter(futex_bucket& bucket, futex_waiter&& value,
+                            futex_registration& registration) {
+            u32 slot = futex_bucket_capacity;
+
+            for (u32 i = 0; i < futex_bucket_capacity; ++i) {
+                if (!bucket.waiters[i].value) {
+                    slot = i;
+
+                    break;
+                }
+            }
+
+            if (slot == futex_bucket_capacity)
+                return false;
+
+            const u64 ticket = astia::atomic_ref<u64>(next_ticket)
+                                   .fetch_add(1, astia::memory_order::relaxed) +
+                               1;
+
+            value.ticket         = ticket;
+            bucket.waiters[slot] = static_cast<futex_waiter&&>(value);
+
+            registration = {ticket, slot};
+
+            return true;
+        }
+
+        bool complete_waiter(futex_bucket& bucket, const futex_registration& registration,
+                             thread* self) {
+            if (!registration.valid())
+                return false;
+
+            auto& waiter = bucket.waiters[registration.slot];
+
+            if (waiter.ticket != registration.ticket || !waiter.value ||
+                waiter.value.get() != self)
+                return false;
+
+            waiter.release_shared_mapping();
+
+            waiter = {};
+
+            astia::atomic_ref<u32>(waiter_count)
+                .fetch_sub(1, astia::memory_order::acq_rel);
+
+            return true;
+        }
 
         bool futex_word_aligned(u64 address) {
             return (address & (alignof(u32) - 1)) == 0;
@@ -265,6 +324,132 @@ namespace astia::proc {
                         : futex_cancel_result::not_waiting;
     }
 
+    namespace {
+        core::task<i64> futex_wait_locked(u64 address, u32 expected, u64 deadline,
+                                          bool cancellation_point, bool shared,
+                                          process* owner, thread* self,
+                                          mm::shptr<process> owner_ref,
+                                          mm::shptr<thread> fallback_retained, u32* word,
+                                          shared_futex_mapping* shared_mapping) {
+            i64 result = 0;
+
+            arch::interrupt_guard gate;
+
+            auto& bucket =
+                shared ? bucket_for_shared(shared_mapping->identity, shared_mapping->page,
+                                           shared_mapping->offset)
+                       : bucket_for_private(address);
+
+            core::spinlock_guard lock(bucket.lock);
+
+            if (astia::atomic_ref<u32>(*word).load(astia::memory_order::seq_cst) !=
+                expected) {
+                if (shared_mapping != nullptr)
+                    shared_mapping->release();
+
+                co_return -EAGAIN;
+            }
+
+            if (cancellation_point && self->cancellation_pending()) {
+                if (shared_mapping != nullptr)
+                    shared_mapping->release();
+
+                co_return -EINTR;
+            }
+
+            if (deadline != 0 && deadline <= monotonic_now_ns()) {
+                if (shared_mapping != nullptr)
+                    shared_mapping->release();
+
+                co_return -ETIMEDOUT;
+            }
+
+            if (!reserve_waiter()) {
+                if (shared_mapping != nullptr)
+                    shared_mapping->release();
+
+                co_return -EAGAIN;
+            }
+
+            mm::shptr<thread> retained =
+                owner != nullptr ? owner->retain_thread(self)
+                                 : static_cast<mm::shptr<thread>&&>(fallback_retained);
+
+            if (!retained || retained.get() != self) {
+                astia::atomic_ref<u32>(waiter_count)
+                    .fetch_sub(1, astia::memory_order::acq_rel);
+
+                if (shared_mapping != nullptr)
+                    shared_mapping->release();
+
+                co_return -EAGAIN;
+            }
+
+            futex_waiter       value{};
+            futex_registration registration;
+
+            value.owner   = owner;
+            value.address = address;
+            value.shared  = shared;
+
+            if (shared) {
+                value.identity = static_cast<mm::shptr<mm::phys_region_identity>&&>(
+                    shared_mapping->identity);
+                value.backing           = shared_mapping->backing;
+                value.page              = shared_mapping->page;
+                value.offset            = shared_mapping->offset;
+                shared_mapping->backing = nullptr;
+            }
+
+            value.deadline           = deadline;
+            value.cancellation_point = cancellation_point;
+            value.result             = &result;
+            value.owner_ref          = static_cast<mm::shptr<process>&&>(owner_ref);
+            value.value              = static_cast<mm::shptr<thread>&&>(retained);
+
+            if (!publish_waiter(bucket, static_cast<futex_waiter&&>(value),
+                                registration)) {
+                astia::atomic_ref<u32>(waiter_count)
+                    .fetch_sub(1, astia::memory_order::acq_rel);
+
+                if (shared_mapping != nullptr)
+                    shared_mapping->release();
+
+                co_return -EAGAIN;
+            }
+
+            self->state(thread_state::blocked);
+
+            if (cancellation_point && self->cancellation_pending()) {
+                (void) complete_waiter(bucket, registration, self);
+                self->state(thread_state::running);
+
+                if (shared_mapping != nullptr)
+                    shared_mapping->release();
+
+                co_return -EINTR;
+            }
+
+            if (shared_mapping != nullptr)
+                shared_mapping->release();
+
+            co_await futex_park{*self, lock, gate};
+
+            i64 completed = 0;
+
+            {
+                arch::interrupt_guard finish_gate;
+                core::spinlock_guard  finish_lock(bucket.lock);
+
+                (void) complete_waiter(bucket, registration, self);
+
+                completed = result;
+            }
+
+            co_return completed;
+        }
+    } // namespace
+
     core::task<i64> futex_wait(u64 address, u32 expected, u64 timeout,
                                bool cancellation_point, bool shared) {
         if (!futex_word_aligned(address))
@@ -341,109 +526,12 @@ namespace astia::proc {
             }
         }
 
-        i64 result = 0;
+        auto waited = co_await futex_wait_locked(
+            address, expected, deadline, cancellation_point, shared, owner, self,
+            static_cast<mm::shptr<process>&&>(owner_ref), mm::shptr<thread>{}, word,
+            &shared_mapping);
 
-        arch::interrupt_guard gate;
-
-        auto& bucket = shared
-                           ? bucket_for_shared(shared_mapping.identity,
-                                               shared_mapping.page, shared_mapping.offset)
-                           : bucket_for_private(address);
-
-        core::spinlock_guard lock(bucket.lock);
-
-        if (astia::atomic_ref<u32>(*word).load(astia::memory_order::seq_cst) !=
-            expected) {
-            shared_mapping.release();
-
-            co_return -EAGAIN;
-        }
-
-        if (cancellation_point && self->cancellation_pending()) {
-            shared_mapping.release();
-
-            co_return -EINTR;
-        }
-
-        if (deadline != 0 && deadline <= monotonic_now_ns()) {
-            shared_mapping.release();
-
-            co_return -ETIMEDOUT;
-        }
-
-        if (!reserve_waiter()) {
-            shared_mapping.release();
-
-            co_return -EAGAIN;
-        }
-
-        u32 slot = futex_bucket_capacity;
-
-        for (u32 i = 0; i < futex_bucket_capacity; ++i) {
-            if (!bucket.waiters[i].value) {
-                slot = i;
-
-                break;
-            }
-        }
-
-        if (slot == futex_bucket_capacity) {
-            astia::atomic_ref<u32>(waiter_count)
-                .fetch_sub(1, astia::memory_order::acq_rel);
-            shared_mapping.release();
-
-            co_return -EAGAIN;
-        }
-
-        mm::shptr<thread> retained = owner->retain_thread(self);
-
-        if (!retained || retained.get() != self) {
-            astia::atomic_ref<u32>(waiter_count)
-                .fetch_sub(1, astia::memory_order::acq_rel);
-            shared_mapping.release();
-
-            co_return -EAGAIN;
-        }
-
-        auto& waiter = bucket.waiters[slot];
-
-        waiter.owner   = owner;
-        waiter.address = address;
-        waiter.shared  = shared;
-        if (shared) {
-            waiter.identity = static_cast<mm::shptr<mm::phys_region_identity>&&>(
-                shared_mapping.identity);
-            waiter.backing         = shared_mapping.backing;
-            waiter.page            = shared_mapping.page;
-            waiter.offset          = shared_mapping.offset;
-            shared_mapping.backing = nullptr;
-        }
-
-        waiter.deadline           = deadline;
-        waiter.cancellation_point = cancellation_point;
-        waiter.result             = &result;
-        waiter.owner_ref          = static_cast<mm::shptr<process>&&>(owner_ref);
-        waiter.value              = static_cast<mm::shptr<thread>&&>(retained);
-
-        self->state(thread_state::blocked);
-
-        if (cancellation_point && self->cancellation_pending()) {
-            waiter.release_shared_mapping();
-
-            waiter = {};
-
-            astia::atomic_ref<u32>(waiter_count)
-                .fetch_sub(1, astia::memory_order::acq_rel);
-            self->state(thread_state::running);
-            shared_mapping.release();
-
-            co_return -EINTR;
-        }
-
-        shared_mapping.release();
-        co_await futex_park{*self, lock, gate};
-
-        co_return result;
+        co_return waited ? waited.value : error_errno(waited.error);
     }
 
     i64 futex_wake(u64 address, u32 count, bool shared) {
@@ -535,46 +623,181 @@ namespace astia::proc {
         }
     }
 
+    namespace {
+        void expire_waiters(u64 now) {
+            arch::interrupt_guard gate;
+
+            for (u32 bucket_index = 0; bucket_index < futex_bucket_count;
+                 ++bucket_index) {
+                mm::shptr<thread> wake_list[futex_bucket_capacity];
+
+                u32 wake_count = 0;
+
+                auto& bucket = buckets[bucket_index];
+
+                {
+                    core::spinlock_guard lock(bucket.lock);
+
+                    for (u32 i = 0; i < futex_bucket_capacity; ++i) {
+                        auto& waiter = bucket.waiters[i];
+
+                        if (!waiter.value || waiter.deadline == 0 ||
+                            waiter.deadline > now)
+                            continue;
+
+                        if (waiter.result != nullptr)
+                            *waiter.result = -ETIMEDOUT;
+
+                        wake_list[wake_count++] = waiter.value;
+
+                        waiter.release_shared_mapping();
+
+                        waiter = {};
+
+                        astia::atomic_ref<u32>(waiter_count)
+                            .fetch_sub(1, astia::memory_order::acq_rel);
+                    }
+                }
+
+                for (u32 i = 0; i < wake_count; ++i) {
+                    wake_futex_waiter(wake_list[i].get());
+                }
+            }
+        }
+    } // namespace
+
     void futex_tick() {
         const u64 now = monotonic_now_ns();
         if (now == 0)
             return;
 
-        arch::interrupt_guard gate;
-
-        for (u32 bucket_index = 0; bucket_index < futex_bucket_count; ++bucket_index) {
-            mm::shptr<thread> wake_list[futex_bucket_capacity];
-
-            u32 wake_count = 0;
-
-            auto& bucket = buckets[bucket_index];
-
-            {
-                core::spinlock_guard lock(bucket.lock);
-
-                for (u32 i = 0; i < futex_bucket_capacity; ++i) {
-                    auto& waiter = bucket.waiters[i];
-
-                    if (!waiter.value || waiter.deadline == 0 || waiter.deadline > now)
-                        continue;
-
-                    if (waiter.result != nullptr)
-                        *waiter.result = -ETIMEDOUT;
-
-                    wake_list[wake_count++] = waiter.value;
-
-                    waiter.release_shared_mapping();
-
-                    waiter = {};
-
-                    astia::atomic_ref<u32>(waiter_count)
-                        .fetch_sub(1, astia::memory_order::acq_rel);
-                }
-            }
-
-            for (u32 i = 0; i < wake_count; ++i) {
-                wake_futex_waiter(wake_list[i].get());
-            }
-        }
+        expire_waiters(now);
     }
 } // namespace astia::proc
+
+#if defined(ASTIA_FUTEX_HOST_TEST)
+namespace astia::proc::detail {
+    core::task<i64> futex_test_wait(thread* self, u32* word, u32 expected, u64 address,
+                                    u64 deadline, bool cancellation_point) {
+        auto waited = co_await futex_wait_locked(
+            address, expected, deadline, cancellation_point, false, nullptr, self,
+            mm::shptr<process>{}, mm::shptr<thread>::borrowed(self), word, nullptr);
+
+        co_return waited ? waited.value : error_errno(waited.error);
+    }
+
+    bool futex_test_park(futex_test_registration& registration, thread* self, i64* result,
+                         u64 address, u32 expected, u64 deadline,
+                         bool cancellation_point) {
+        if (self == nullptr || result == nullptr || !futex_word_aligned(address))
+            return false;
+
+        auto& bucket = bucket_for_private(address);
+
+        arch::interrupt_guard gate;
+        core::spinlock_guard  lock(bucket.lock);
+
+        if (astia::atomic_ref<u32>(*reinterpret_cast<u32*>(address))
+                .load(astia::memory_order::seq_cst) != expected)
+            return false;
+
+        if (!reserve_waiter())
+            return false;
+
+        futex_waiter value{};
+
+        value.address            = address;
+        value.deadline           = deadline;
+        value.cancellation_point = cancellation_point;
+        value.result             = result;
+        value.value              = mm::shptr<thread>::borrowed(self);
+
+        futex_registration published;
+
+        if (!publish_waiter(bucket, static_cast<futex_waiter&&>(value), published)) {
+            astia::atomic_ref<u32>(waiter_count)
+                .fetch_sub(1, astia::memory_order::acq_rel);
+
+            return false;
+        }
+
+        registration = {published.ticket, published.slot, address};
+
+        return true;
+    }
+
+    bool futex_test_complete(const futex_test_registration& registration, thread* self) {
+        auto& bucket = bucket_for_private(registration.address);
+
+        arch::interrupt_guard gate;
+        core::spinlock_guard  lock(bucket.lock);
+
+        return complete_waiter(bucket, {registration.ticket, registration.slot}, self);
+    }
+
+    bool futex_test_detach(thread* target) {
+        bool deferred = false;
+
+        return detach_waiter(target, -EINTR, false, deferred);
+    }
+
+    u32 futex_test_wake(u64 address, u32 count) {
+        auto& bucket = bucket_for_private(address);
+
+        arch::interrupt_guard gate;
+        mm::shptr<thread>     wake_list[futex_bucket_capacity];
+
+        u32 wake_count = 0;
+
+        {
+            core::spinlock_guard lock(bucket.lock);
+
+            for (u32 i = 0; i < futex_bucket_capacity && wake_count < count; ++i) {
+                auto& waiter = bucket.waiters[i];
+
+                if (!waiter.value || waiter.shared || waiter.address != address)
+                    continue;
+
+                wake_list[wake_count++] = waiter.value;
+
+                waiter.release_shared_mapping();
+
+                waiter = {};
+
+                astia::atomic_ref<u32>(waiter_count)
+                    .fetch_sub(1, astia::memory_order::acq_rel);
+            }
+        }
+
+        for (u32 i = 0; i < wake_count; ++i) {
+            wake_futex_waiter(wake_list[i].get());
+        }
+
+        return wake_count;
+    }
+
+    void futex_test_expire(u64 now) {
+        expire_waiters(now);
+    }
+
+    void futex_test_reset() {
+        arch::interrupt_guard gate;
+
+        for (auto& bucket : buckets) {
+            core::spinlock_guard lock(bucket.lock);
+
+            for (auto& waiter : bucket.waiters) {
+                waiter.release_shared_mapping();
+
+                waiter = {};
+            }
+        }
+
+        astia::atomic_ref<u32>(waiter_count).store(0, astia::memory_order::release);
+    }
+
+    u32 futex_test_waiter_count() {
+        return astia::atomic_ref<u32>(waiter_count).load(astia::memory_order::acquire);
+    }
+} // namespace astia::proc::detail
+#endif

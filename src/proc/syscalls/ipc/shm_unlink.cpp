@@ -17,7 +17,9 @@ namespace astia::proc::syscalls {
             char      name[fs::path_max]{};
             const i64 rc = detail::copy_shared_memory_name(address, name);
 
-            co_return rc < 0 ? rc : fs::unlink_shared_memory(name);
+            co_return rc < 0 ? rc
+                             : fs::unlink_shared_memory(name, uid_t{owner->euid()},
+                                                        owner->euid() == 0);
         }
     };
 } // namespace astia::proc::syscalls

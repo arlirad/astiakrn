@@ -253,8 +253,10 @@ namespace astia::proc {
             _controlling_terminal = parent._controlling_terminal;
             _uid                  = parent._uid;
             _euid                 = parent._euid;
+            _suid                 = parent._suid;
             _gid                  = parent._gid;
             _egid                 = parent._egid;
+            _sgid                 = parent._sgid;
             _group_count          = parent._group_count;
 
             for (u32 i = 0; i < _group_count; ++i) {
@@ -708,7 +710,8 @@ namespace astia::proc {
         pid_t  _session;
         bool   _execed = false;
         mm::shptr<fs::open_file> _controlling_terminal;
-        u32                      _uid = 0, _euid = 0, _gid = 0, _egid = 0;
+        u32                      _uid = 0, _euid = 0, _suid = 0;
+        u32                      _gid = 0, _egid = 0, _sgid = 0;
         u32                      _umask = 0;
         gid_t                    _groups[max_supplementary_groups]{};
         u32                      _group_count = 0;
