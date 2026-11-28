@@ -179,7 +179,7 @@ namespace astia::fs::filesystems {
         long      open_shared(const char* path, u32 flags, file_mode mode, uid_t uid,
                               gid_t gid, uid_t euid, gid_t egid, bool privileged,
                               mm::shptr<open_file>& result);
-        long      unlink_shared(const char* path);
+        long      unlink_shared(const char* path, uid_t euid, bool privileged);
         long      read_directory(const char* path, u64 index, char* name, u32 capacity,
                                  file_type* type, u64* inode) override;
         long      mkdir(const char* path, file_mode mode) override;

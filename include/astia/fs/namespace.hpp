@@ -179,5 +179,5 @@ namespace astia::fs {
     long open_shared_memory(const char* path, u32 flags, file_mode mode, uid_t uid,
                             gid_t gid, uid_t euid, gid_t egid, bool privileged,
                             mm::shptr<open_file>& result);
-    long unlink_shared_memory(const char* path);
+    long unlink_shared_memory(const char* path, uid_t euid, bool privileged);
 } // namespace astia::fs
