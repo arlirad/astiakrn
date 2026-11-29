@@ -352,6 +352,20 @@ namespace astia::tcp {
         return nullptr;
     }
 
+    namespace {
+        bool wildcard_host(const net::link_address& host) {
+            if (host.length != 4)
+                return false;
+
+            for (u32 index = 0; index < host.length; ++index) {
+                if (host.bytes[index] != 0)
+                    return false;
+            }
+
+            return true;
+        }
+    } // namespace
+
     connection* tcp_protocol::find_listener(const endpoint& local) {
         for (connection& value : _connections) {
             if (!value.used || value.state != connection_state::listen)
@@ -360,7 +374,8 @@ namespace astia::tcp {
             if (value.local.port.value() != local.port.value())
                 continue;
 
-            if (value.local.host.valid() && value.local.host != local.host)
+            // A listener bound to INADDR_ANY matches every local address.
+            if (!wildcard_host(value.local.host) && value.local.host != local.host)
                 continue;
 
             return &value;
@@ -1503,14 +1518,18 @@ namespace astia::tcp {
     }
 
     void tcp_protocol::notify(connection& value, u32 events) {
-        connection::waiter* list = nullptr;
+        connection::waiter* list      = nullptr;
+        void (*ready_notifier)(void*) = nullptr;
+        void* ready_context           = nullptr;
 
         {
             core::spinlock_guard guard(value.wait_lock);
 
             value.events |= events;
-            list          = value.waiting;
-            value.waiting = nullptr;
+            list           = value.waiting;
+            value.waiting  = nullptr;
+            ready_notifier = value.ready_notifier;
+            ready_context  = value.ready_context;
 
             for (connection::waiter* cursor = list; cursor != nullptr;
                  cursor                     = cursor->next) {
@@ -1519,6 +1538,9 @@ namespace astia::tcp {
                 ++cursor->refs;
             }
         }
+
+        if (ready_notifier != nullptr)
+            ready_notifier(ready_context);
 
         while (list != nullptr) {
             connection::waiter* next = list->next;

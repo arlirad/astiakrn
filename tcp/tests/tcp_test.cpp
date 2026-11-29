@@ -945,7 +945,7 @@ void test_out_of_order_reassembly() {
 
     assert(child->buffered() == 10);
     assert(static_cast<u32>(last_header(ipv4).acknowledgement) == base + 10);
-    assert(last_header(ipv4).window == 4096 - 10);
+    assert(last_header(ipv4).window == astia::tcp::connection::rx_capacity - 10);
 
     u8  output[16]{};
     i64 received = protocol.try_receive(*child, astia::span<u8>(output, sizeof output));
@@ -1053,7 +1053,7 @@ void test_receive_queue_partial_window() {
     auto* child = establish(protocol, link, *listener);
 
     constexpr u32 capacity = astia::tcp::connection::rx_capacity;
-    constexpr u32 queued   = 4000;
+    constexpr u32 queued   = capacity - 1000;
 
     u8 expected[capacity]{};
 

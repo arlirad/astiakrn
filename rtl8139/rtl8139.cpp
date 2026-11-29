@@ -196,6 +196,13 @@ namespace {
         }
 
         bool request_irq() {
+            // Without a loader-provided RSDP there is no validated PCI
+            // interrupt routing; route_gsi would only guess the QEMU fallback
+            // address.  Keep the polling path in that case instead of
+            // claiming an interrupt that never arrives.
+            if (astia::acpi::rsdp() == 0)
+                return request_msix();
+
             if (request_intx())
                 return true;
 
@@ -657,6 +664,21 @@ namespace {
         }
 
         int selftest() {
+            // The polling fallback services TX from its timer; pause it so the
+            // selftest owns the queue it is inspecting.
+            struct poll_guard {
+                rtl8139_controller* self;
+
+                explicit poll_guard(rtl8139_controller* value) : self(value) {
+                    self->stop_polling();
+                }
+
+                ~poll_guard() {
+                    if (self->_state == device_state::probed_no_irq)
+                        self->start_polling();
+                }
+            } poll{this};
+
             // The selftest drives the public queue by hand; the production
             // kick would dequeue and program the device behind its back.
             struct kick_guard {

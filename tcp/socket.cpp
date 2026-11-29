@@ -1,6 +1,7 @@
 #include "socket.hpp"
 
 #include <astia/api/errno.h>
+#include <astia/fs/ready.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/net/neighbour.hpp>
 #include <astia/net/registry.hpp>
@@ -100,11 +101,16 @@ namespace astia::tcp {
             co_return 0;
         }
 
-        class tcp_socket final : public fs::stream_sock {
+        class tcp_socket final : public fs::stream_sock,
+                                 public fs::readable,
+                                 public fs::writable,
+                                 public fs::pollable {
             public:
             explicit tcp_socket(tcp_protocol& owner) : _owner(owner) {}
 
             ~tcp_socket() override {
+                detach();
+
                 if (_connection != nullptr) {
                     _owner.close(*_connection);
                     _owner.release(*_connection);
@@ -112,7 +118,9 @@ namespace astia::tcp {
             }
 
             tcp_socket(tcp_protocol& owner, connection& child)
-                : _owner(owner), _connection(&child) {}
+                : _owner(owner), _connection(&child) {
+                attach();
+            }
 
             u16 family() const override {
                 return AF_INET;
@@ -122,8 +130,135 @@ namespace astia::tcp {
                 return SOCK_STREAM;
             }
 
+            fs::file_mode mode() const override {
+                return fs::file_mode(fs::file_type::socket, fs::default_file_permissions);
+            }
+
+            optional<fs::readable&> as_readable() override {
+                return *this;
+            }
+
+            optional<fs::writable&> as_writable() override {
+                return *this;
+            }
+
+            optional<fs::pollable&> as_pollable() override {
+                return *this;
+            }
+
+            core::task<i64> readv(span<const fs::buffer> buffers, u64,
+                                  core::cltoken          token, bool) override {
+                if (_connection == nullptr)
+                    co_return -ENOTCONN;
+
+                for (usz index = 0; index < buffers.size(); ++index) {
+                    const fs::buffer& buffer = buffers[index];
+
+                    if (buffer.length == 0)
+                        continue;
+
+                    const auto received = co_await _connection->receive(
+                        span<u8>(static_cast<u8*>(buffer.data), buffer.length), token);
+
+                    co_return received ? received.value : error_errno(received.error);
+                }
+
+                co_return 0;
+            }
+
+            core::task<i64> writev(span<const fs::buffer> buffers, u64,
+                                   core::cltoken          token, bool) override {
+                if (_connection == nullptr)
+                    co_return -ENOTCONN;
+
+                i64 total = 0;
+
+                for (usz index = 0; index < buffers.size(); ++index) {
+                    const fs::buffer& buffer = buffers[index];
+
+                    if (buffer.length == 0)
+                        continue;
+
+                    const auto sent = co_await _connection->send(
+                        span<const u8>(static_cast<const u8*>(buffer.data),
+                                       buffer.length),
+                        token);
+                    if (!sent) {
+                        if (total != 0)
+                            break;
+
+                        co_return error_errno(sent.error);
+                    }
+
+                    total += sent.value;
+
+                    if (static_cast<usz>(sent.value) < buffer.length)
+                        break;
+                }
+
+                co_return total;
+            }
+
+            u32 poll(u32 events, u32) override {
+                if (_connection == nullptr)
+                    return 0;
+
+                const connection_state state = _connection->state;
+
+                u32 ready = 0;
+
+                if (state == connection_state::listen) {
+                    u32 pending;
+
+                    {
+                        core::spinlock_guard guard(_connection->wait_lock);
+
+                        pending = _connection->events;
+                    }
+
+                    if ((pending & tcp_protocol::event_child) != 0)
+                        ready |= POLLIN;
+                }
+                else if (_connection->buffered() != 0 ||
+                         state == connection_state::close_wait ||
+                         state == connection_state::closing ||
+                         state == connection_state::last_ack ||
+                         state == connection_state::closed ||
+                         state == connection_state::time_wait)
+                    ready |= POLLIN;
+
+                if (state == connection_state::established ||
+                    state == connection_state::close_wait)
+                    ready |= POLLOUT;
+
+                if (state == connection_state::closed)
+                    ready |= POLLHUP;
+
+                return ready & (events | POLLHUP | POLLERR);
+            }
+
             long getsockopt(u32, u32, u32*) override {
                 return -ENOPROTOOPT;
+            }
+
+            long local_address(astia_sockaddr& out) const override {
+                if (_connection != nullptr && _connection->local.port.value() != 0)
+                    to_sockaddr(_connection->local, out);
+                else if (_bound)
+                    to_sockaddr(_local, out);
+                else
+                    return -EINVAL;
+
+                return 0;
+            }
+
+            long peer_address(astia_sockaddr& out) const override {
+                if (_connection == nullptr)
+                    return -ENOTCONN;
+
+                to_sockaddr(_connection->remote, out);
+
+                return 0;
             }
 
             long bind(const astia_sockaddr& address, const char*) override {
@@ -149,6 +284,8 @@ namespace astia::tcp {
 
                     _connection = listener;
                 }
+
+                attach();
 
                 return 0;
             }
@@ -190,16 +327,31 @@ namespace astia::tcp {
                 co_return result;
             }
 
-            long connect(const astia_sockaddr& address, const char*) override {
+            long connect(const astia_sockaddr&, const char*) override {
+                // The AIO layer uses connect_async; a synchronous caller
+                // cannot wait for route discovery or the handshake here.
+                return -EOPNOTSUPP;
+            }
+
+            core::task<long> connect_async(const astia_sockaddr& address, const char*,
+                                           core::cltoken         token) override {
                 endpoint remote{};
 
                 if (!to_endpoint(address, remote))
-                    return -EINVAL;
+                    co_return -EINVAL;
 
                 route path{};
 
-                if (drive_value(resolve(remote, path, {})) < 0)
-                    return -ENETUNREACH;
+                const auto resolved = co_await resolve(remote, path, token);
+                if (!resolved)
+                    co_return error_errno(resolved.error);
+
+                if (resolved.value < 0)
+                    co_return resolved.value;
+
+                if (path.egress == nullptr || !path.link_destination.valid() ||
+                    !path.source.valid() || !path.destination.valid())
+                    co_return -ENETUNREACH;
 
                 if (!_bound) {
                     _local.host = path.source;
@@ -210,7 +362,7 @@ namespace astia::tcp {
                 connection* created = _owner.connect(_local, remote, path);
 
                 if (created == nullptr)
-                    return -EADDRINUSE;
+                    co_return -EADDRINUSE;
 
                 if (_connection == nullptr) {
                     _owner.retain(*created);
@@ -218,7 +370,11 @@ namespace astia::tcp {
                     _connection = created;
                 }
 
-                return drive_value(_connection->wait_established());
+                attach();
+
+                const auto established = co_await _connection->wait_established(token);
+
+                co_return established ? 0 : error_errno(established.error);
             }
 
             long shutdown(u32 how) override {
@@ -270,6 +426,28 @@ namespace astia::tcp {
             }
 
             private:
+            static void on_ready(void* context) {
+                auto* socket = static_cast<tcp_socket*>(context);
+
+                fs::notify_ready(socket);
+            }
+
+            void attach() {
+                if (_connection == nullptr)
+                    return;
+
+                _connection->ready_notifier = &tcp_socket::on_ready;
+                _connection->ready_context  = this;
+            }
+
+            void detach() {
+                if (_connection == nullptr || _connection->ready_context != this)
+                    return;
+
+                _connection->ready_notifier = nullptr;
+                _connection->ready_context  = nullptr;
+            }
+
             static astia_sockaddr to_sockaddr_value(const endpoint& value) {
                 astia_sockaddr result{};
 

@@ -50,7 +50,7 @@ namespace astia::tcp {
     /// One TCB.  The fixed receive buffer keeps RX context allocation-free;
     /// a full buffer drops the segment and advertises a zero window.
     struct connection {
-        static constexpr u32 rx_capacity = 4096;
+        static constexpr u32 rx_capacity = 65500;
 
         /// MSL is taken as 30 s (RFC 9293 allows an engineering choice), so an
         /// active closer lingers for 2xMSL = 60 s in TIME-WAIT.
@@ -193,8 +193,14 @@ namespace astia::tcp {
         tcp_protocol*  owner  = nullptr;
         u32            events = 0;
         core::spinlock wait_lock{};
-        waiter         waiters[waiter_limit]{};
-        waiter*        waiting = nullptr;
+
+        /// Kernel readiness wake-up installed by the fs adapter.  The module
+        /// must not depend on kernel internals, so the adapter supplies a
+        /// plain callback and opaque context.
+        void (*ready_notifier)(void*) = nullptr;
+        void*   ready_context         = nullptr;
+        waiter  waiters[waiter_limit]{};
+        waiter* waiting = nullptr;
     };
 
     /// Registered as `net::protocol_id::tcp`.  The first implementation is a
