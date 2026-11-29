@@ -2,6 +2,7 @@
 #include <astia/core/endian.hpp>
 #include <astia/hw/driver.hpp>
 #include <astia/hw/pci.hpp>
+#include <astia/hw/pci_ecam.hpp>
 #include <astia/log.hpp>
 
 // Hardware-layer implementation.
@@ -51,10 +52,18 @@ namespace astia::hw {
         resource resources[resource_limit]{};
 
         u32 default_read(pci_bdf address, u16 offset) {
+            u32 value = 0;
+
+            if (pci_ecam_read32(address, offset, value))
+                return value;
+
             return arch::pci_config_read32(address, offset);
         }
 
         void default_write(pci_bdf address, u16 offset, u32 value) {
+            if (pci_ecam_write32(address, offset, value))
+                return;
+
             arch::pci_config_write32(address, offset, value);
         }
 

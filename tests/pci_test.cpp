@@ -7,6 +7,7 @@
 #include <astia/dev/driver.hpp>
 #include <astia/dev/mmio.hpp>
 #include <astia/hw/pci.hpp>
+#include <astia/hw/pci_ecam.hpp>
 #include <astia/log.hpp>
 
 #include "task_host.hpp"
@@ -182,6 +183,66 @@ namespace {
 
     void unmap_mmio(astia::u64, astia::u64) {
         ++mmio_unmaps;
+    }
+
+    alignas(astia::mm::page_size) astia::u8 ecam_memory[2 * 1024 * 1024]{};
+    astia::u32 ecam_map_calls       = 0;
+    astia::u32 ecam_unmap_calls     = 0;
+    astia::u32 ecam_map_fail_at     = 0;
+    astia::u32 ecam_invalid_va_at   = 0;
+    astia::u8  ecam_invalid_va_mode = 0;
+    astia::u64 ecam_unmap_va        = 0;
+
+    bool map_ecam(astia::u64, astia::u64 size, astia::u64& virtual_address) {
+        ++ecam_map_calls;
+
+        if ((ecam_map_fail_at != 0 && ecam_map_calls >= ecam_map_fail_at) ||
+            size > sizeof(ecam_memory))
+            return false;
+
+        virtual_address = reinterpret_cast<astia::u64>(ecam_memory);
+
+        if (ecam_invalid_va_at != 0 && ecam_map_calls == ecam_invalid_va_at) {
+            switch (ecam_invalid_va_mode) {
+            case 1:
+                virtual_address = 0;
+
+                break;
+            case 2:
+                ++virtual_address;
+
+                break;
+            case 3:
+                virtual_address = ~astia::u64{0};
+
+                break;
+            default:
+                break;
+            }
+        }
+
+        return true;
+    }
+
+    void unmap_ecam(astia::u64 virtual_address, astia::u64) {
+        ++ecam_unmap_calls;
+
+        ecam_unmap_va = virtual_address;
+    }
+
+    void reset_ecam_fixture() {
+        astia::hw::pci_ecam_reset();
+
+        for (auto& byte : ecam_memory) {
+            byte = 0;
+        }
+
+        ecam_map_calls       = 0;
+        ecam_unmap_calls     = 0;
+        ecam_map_fail_at     = 0;
+        ecam_invalid_va_at   = 0;
+        ecam_invalid_va_mode = 0;
+        ecam_unmap_va        = 0;
     }
 } // namespace
 
@@ -687,4 +748,231 @@ ASTIA_TEST(pci_resource_rollback_supports_reprobe) {
     ASTIA_CHECK((device.command & 4u) == 0);
     ASTIA_CHECK(mmio_maps == 2);
     ASTIA_CHECK(mmio_unmaps == 2);
+}
+
+ASTIA_TEST(pci_ecam_reads_and_writes_checked_widths) {
+    reset_ecam_fixture();
+
+    const astia::hw::pci_ecam_window window{0xE0000000ull, 0, 0, 1};
+
+    ASTIA_CHECK(astia::hw::pci_ecam_configure(
+        astia::span<const astia::hw::pci_ecam_window>(&window, 1), map_ecam, unmap_ecam));
+    ASTIA_CHECK(astia::hw::pci_ecam_active());
+    ASTIA_CHECK(ecam_map_calls == 1);
+
+    const astia::arch::pci_bdf address{1, 2, 3};
+    const astia::u64           delta = (1ull << 20) + (2ull << 15) + (3ull << 12);
+
+    astia::u32 value = 0;
+
+    ecam_memory[delta + 0x20] = 0x5a;
+
+    ASTIA_CHECK(astia::hw::pci_ecam_read(0, address, 0x20, 1, value));
+    ASTIA_CHECK(value == 0x5a);
+
+    ASTIA_CHECK(astia::hw::pci_ecam_write(0, address, 0x20, 1, 0xa5));
+    ASTIA_CHECK(ecam_memory[delta + 0x20] == 0xa5);
+
+    ecam_memory[delta + 0x22] = 0x34;
+    ecam_memory[delta + 0x23] = 0x12;
+
+    ASTIA_CHECK(astia::hw::pci_ecam_read(0, address, 0x22, 2, value));
+    ASTIA_CHECK(value == 0x1234);
+
+    ASTIA_CHECK(astia::hw::pci_ecam_write(0, address, 0x22, 2, 0xbeef));
+    ASTIA_CHECK(ecam_memory[delta + 0x22] == 0xef);
+    ASTIA_CHECK(ecam_memory[delta + 0x23] == 0xbe);
+
+    ASTIA_CHECK(astia::hw::pci_ecam_write32(address, 0x24, 0x11223344));
+    ASTIA_CHECK(astia::hw::pci_ecam_read32(address, 0x24, value));
+    ASTIA_CHECK(value == 0x11223344);
+    ASTIA_CHECK(ecam_memory[delta + 0x24] == 0x44);
+    ASTIA_CHECK(ecam_memory[delta + 0x25] == 0x33);
+    ASTIA_CHECK(ecam_memory[delta + 0x26] == 0x22);
+    ASTIA_CHECK(ecam_memory[delta + 0x27] == 0x11);
+
+    for (astia::u32 index = 0; index < 64; ++index) {
+        ASTIA_CHECK(astia::hw::pci_ecam_read32(address, 0x24, value));
+    }
+
+    ASTIA_CHECK(ecam_map_calls == 1);
+
+    astia::hw::pci_ecam_reset();
+
+    ASTIA_CHECK(!astia::hw::pci_ecam_active());
+    ASTIA_CHECK(ecam_unmap_calls == 1);
+    ASTIA_CHECK(ecam_unmap_va == reinterpret_cast<astia::u64>(ecam_memory));
+    ASTIA_CHECK(!astia::hw::pci_ecam_read32(address, 0x24, value));
+}
+
+ASTIA_TEST(pci_ecam_rejects_out_of_window_and_misaligned_access) {
+    reset_ecam_fixture();
+
+    const astia::hw::pci_ecam_window window{0xA0000000ull, 0, 0x20, 0x21};
+
+    ASTIA_CHECK(astia::hw::pci_ecam_configure(
+        astia::span<const astia::hw::pci_ecam_window>(&window, 1), map_ecam, unmap_ecam));
+
+    astia::u64 delta = 0;
+
+    ASTIA_CHECK(astia::hw::pci_ecam_offset(window, {0x21, 31, 7}, 0xffc, 4, delta));
+    ASTIA_CHECK(!astia::hw::pci_ecam_offset(window, {0x21, 31, 7}, 0xffd, 4, delta));
+    ASTIA_CHECK(!astia::hw::pci_ecam_offset(window, {0x21, 31, 7}, 0x1000, 1, delta));
+    ASTIA_CHECK(!astia::hw::pci_ecam_offset(window, {0x21, 31, 7}, 0x100, 3, delta));
+    ASTIA_CHECK(!astia::hw::pci_ecam_offset(window, {0x1f, 0, 0}, 0, 4, delta));
+    ASTIA_CHECK(!astia::hw::pci_ecam_offset(window, {0x22, 0, 0}, 0, 4, delta));
+    ASTIA_CHECK(!astia::hw::pci_ecam_offset(window, {0x20, 32, 0}, 0, 4, delta));
+    ASTIA_CHECK(!astia::hw::pci_ecam_offset(window, {0x20, 0, 8}, 0, 4, delta));
+
+    astia::u32 value = 0;
+
+    ASTIA_CHECK(!astia::hw::pci_ecam_read32({0x1f, 0, 0}, 0, value));
+    ASTIA_CHECK(!astia::hw::pci_ecam_read32({0x22, 0, 0}, 0, value));
+    ASTIA_CHECK(astia::hw::pci_ecam_read32({0x20, 31, 7}, 0xffc, value));
+
+    astia::hw::pci_ecam_reset();
+}
+
+ASTIA_TEST(pci_ecam_preferred_over_legacy_and_falls_back) {
+    reset_ecam_fixture();
+    astia::hw::pci_reset_config_backend();
+
+    const astia::hw::pci_ecam_window window{0xE0000000ull, 0, 1, 1};
+
+    ASTIA_CHECK(astia::hw::pci_ecam_configure(
+        astia::span<const astia::hw::pci_ecam_window>(&window, 1), map_ecam, unmap_ecam));
+
+    ecam_memory[0] = 0x44;
+    ecam_memory[1] = 0x33;
+    ecam_memory[2] = 0x22;
+    ecam_memory[3] = 0x11;
+
+    astia::u32 value = 0;
+
+    ASTIA_CHECK(astia::hw::pci_config_read32({1, 0, 0}, 0, value));
+    ASTIA_CHECK(value == 0x11223344);
+
+    ASTIA_CHECK(astia::hw::pci_config_read32({0, 1, 0}, 0, value));
+    ASTIA_CHECK(value == 0x56781234);
+
+    astia::hw::pci_ecam_reset();
+
+    ASTIA_CHECK(astia::hw::pci_config_read32({1, 0, 0}, 0, value));
+    ASTIA_CHECK(value == 0xffffffffu);
+
+    astia::hw::pci_reset_config_backend();
+}
+
+ASTIA_TEST(pci_ecam_configure_rejects_malformed_and_rolls_back) {
+    reset_ecam_fixture();
+
+    astia::span<const astia::hw::pci_ecam_window> empty{};
+
+    ASTIA_CHECK(!astia::hw::pci_ecam_configure(empty, map_ecam, unmap_ecam));
+
+    const astia::hw::pci_ecam_window valid{0xE0000000ull, 0, 0, 0};
+
+    ASTIA_CHECK(!astia::hw::pci_ecam_configure(
+        astia::span<const astia::hw::pci_ecam_window>(&valid, 1), nullptr, unmap_ecam));
+
+    const astia::hw::pci_ecam_window bad_range{0xE0000000ull, 0, 2, 1};
+
+    ASTIA_CHECK(!astia::hw::pci_ecam_configure(
+        astia::span<const astia::hw::pci_ecam_window>(&bad_range, 1), map_ecam,
+        unmap_ecam));
+
+    const astia::hw::pci_ecam_window bad_alignment{0xE0001000ull, 0, 0, 0};
+
+    ASTIA_CHECK(!astia::hw::pci_ecam_configure(
+        astia::span<const astia::hw::pci_ecam_window>(&bad_alignment, 1), map_ecam,
+        unmap_ecam));
+
+    const astia::hw::pci_ecam_window overlap[2] = {
+        {0xE0000000ull, 0, 0, 0},
+        {0xE0000000ull, 1, 0, 0},
+    };
+
+    ASTIA_CHECK(!astia::hw::pci_ecam_configure(
+        astia::span<const astia::hw::pci_ecam_window>(overlap, 2), map_ecam, unmap_ecam));
+
+    reset_ecam_fixture();
+
+    const astia::hw::pci_ecam_window map_failure[2] = {
+        {0xE0000000ull, 0, 0, 0},
+        {0xF0000000ull, 1, 0, 0},
+    };
+
+    ecam_map_fail_at = 2;
+
+    ASTIA_CHECK(!astia::hw::pci_ecam_configure(
+        astia::span<const astia::hw::pci_ecam_window>(map_failure, 2), map_ecam,
+        unmap_ecam));
+    ASTIA_CHECK(ecam_map_calls == 2);
+    ASTIA_CHECK(ecam_unmap_calls == 1);
+    ASTIA_CHECK(!astia::hw::pci_ecam_active());
+
+    reset_ecam_fixture();
+
+    ecam_invalid_va_at   = 1;
+    ecam_invalid_va_mode = 1;
+
+    ASTIA_CHECK(!astia::hw::pci_ecam_configure(
+        astia::span<const astia::hw::pci_ecam_window>(&valid, 1), map_ecam, unmap_ecam));
+    ASTIA_CHECK(ecam_map_calls == 1);
+    ASTIA_CHECK(ecam_unmap_calls == 1);
+    ASTIA_CHECK(ecam_unmap_va == 0);
+    ASTIA_CHECK(!astia::hw::pci_ecam_active());
+
+    reset_ecam_fixture();
+
+    ecam_invalid_va_at   = 1;
+    ecam_invalid_va_mode = 2;
+
+    ASTIA_CHECK(!astia::hw::pci_ecam_configure(
+        astia::span<const astia::hw::pci_ecam_window>(&valid, 1), map_ecam, unmap_ecam));
+    ASTIA_CHECK(ecam_map_calls == 1);
+    ASTIA_CHECK(ecam_unmap_calls == 1);
+    ASTIA_CHECK(ecam_unmap_va == reinterpret_cast<astia::u64>(ecam_memory) + 1);
+    ASTIA_CHECK(!astia::hw::pci_ecam_active());
+
+    reset_ecam_fixture();
+
+    ecam_invalid_va_at   = 1;
+    ecam_invalid_va_mode = 3;
+
+    ASTIA_CHECK(!astia::hw::pci_ecam_configure(
+        astia::span<const astia::hw::pci_ecam_window>(&valid, 1), map_ecam, unmap_ecam));
+    ASTIA_CHECK(ecam_map_calls == 1);
+    ASTIA_CHECK(ecam_unmap_calls == 1);
+    ASTIA_CHECK(ecam_unmap_va == ~astia::u64{0});
+    ASTIA_CHECK(!astia::hw::pci_ecam_active());
+
+    reset_ecam_fixture();
+
+    const astia::hw::pci_ecam_window invalid_second[2] = {
+        {0xE0000000ull, 0, 0, 0},
+        {0xF0000000ull, 0, 1, 1},
+    };
+
+    ecam_invalid_va_at   = 2;
+    ecam_invalid_va_mode = 2;
+
+    ASTIA_CHECK(!astia::hw::pci_ecam_configure(
+        astia::span<const astia::hw::pci_ecam_window>(invalid_second, 2), map_ecam,
+        unmap_ecam));
+    ASTIA_CHECK(ecam_map_calls == 2);
+    ASTIA_CHECK(ecam_unmap_calls == 2);
+    ASTIA_CHECK(!astia::hw::pci_ecam_active());
+
+    reset_ecam_fixture();
+
+    ASTIA_CHECK(astia::hw::pci_ecam_configure(
+        astia::span<const astia::hw::pci_ecam_window>(&valid, 1), map_ecam, unmap_ecam));
+    ASTIA_CHECK(astia::hw::pci_ecam_active());
+    ASTIA_CHECK(ecam_map_calls == 1);
+
+    astia::hw::pci_ecam_reset();
+
+    ASTIA_CHECK(!astia::hw::pci_ecam_active());
+    ASTIA_CHECK(ecam_unmap_calls == 1);
 }

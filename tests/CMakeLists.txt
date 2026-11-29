@@ -141,6 +141,7 @@ endfunction()
 # --- Pure logic: no hardware, no fake memory needed. ------------------------
 astia_add_host_test(acpi_host_test acpi_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/acpi/madt.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/acpi/mcfg.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/acpi/tables.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/acpi/aml/core.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/acpi/aml/decode.cpp
@@ -582,6 +583,7 @@ astia_add_test_label(astia_device_test "sanitizer-host-partial")
 astia_add_host_test(astia_pci_core_test
         pci_core_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/pci.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/pci_ecam.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/driver.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -591,6 +593,7 @@ target_include_directories(astia_pci_core_test PRIVATE ${ASTIA_KERNEL_SOURCE_DIR
 astia_add_host_test(astia_pci_test
         pci_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/pci.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/pci_ecam.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/driver.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/mmio.cpp

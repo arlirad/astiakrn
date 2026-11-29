@@ -6,6 +6,7 @@
 #include "acpi/aml.hpp"
 #include "acpi/limits.hpp"
 #include "acpi/madt.hpp"
+#include "acpi/mcfg.hpp"
 #include "acpi/power.hpp"
 #include "acpi/prt.hpp"
 #include "acpi/reader.hpp"
@@ -3311,4 +3312,245 @@ ASTIA_TEST(acpi_shutdown_final_override_failure_stays_best_effort) {
     ASTIA_CHECK(shutdown_calls[1] == 5);
     ASTIA_CHECK(shutdown_calls[2] == 9);
     ASTIA_CHECK(shutdown_calls[3] == 0);
+}
+
+namespace {
+    constexpr usz mcfg_test_header = 44;
+    constexpr usz mcfg_test_entry  = 16;
+    constexpr usz mcfg_test_slots  = 4;
+
+    struct mcfg_blob {
+        u8  bytes[mcfg_test_header + mcfg_test_entry * mcfg_test_slots]{};
+        usz length = mcfg_test_header;
+    };
+
+    void mcfg_add(mcfg_blob& blob, u64 base, u16 segment, u8 start, u8 end,
+                  u32 reserved = 0) {
+        u8* entry = blob.bytes + blob.length;
+
+        store_u64(entry, base);
+        store_u16(entry + 8, segment);
+
+        entry[10] = start;
+        entry[11] = end;
+
+        store_u32(entry + 12, reserved);
+
+        blob.length += mcfg_test_entry;
+    }
+
+    void mcfg_finish(mcfg_blob& blob) {
+        blob.bytes[8] = 1;
+        blob.bytes[9] = 0;
+
+        store_u32(blob.bytes, astia::acpi::detail::signature("MCFG"));
+        store_u32(blob.bytes + 4, static_cast<u32>(blob.length));
+
+        u8 sum = 0;
+
+        for (usz index = 0; index < blob.length; ++index) {
+            sum = static_cast<u8>(sum + blob.bytes[index]);
+        }
+
+        blob.bytes[9] = static_cast<u8>(0u - sum);
+    }
+
+    astia::acpi::detail::table mcfg_table_of(const mcfg_blob& blob) {
+        return {astia::span<const u8>(blob.bytes, blob.length), 0};
+    }
+} // namespace
+
+ASTIA_TEST(acpi_mcfg_parses_valid_windows) {
+    mcfg_blob blob{};
+
+    mcfg_add(blob, 0xB0000000ull, 0, 0, 255);
+    mcfg_finish(blob);
+
+    astia::acpi::detail::mcfg_table table{};
+
+    ASTIA_CHECK(astia::acpi::detail::parse_mcfg(mcfg_table_of(blob), table));
+    ASTIA_CHECK(table.error == astia::acpi::detail::mcfg_error::none);
+    ASTIA_CHECK(table.count == 1);
+    ASTIA_CHECK(table.windows[0].base == 0xB0000000ull);
+    ASTIA_CHECK(table.windows[0].segment == 0);
+    ASTIA_CHECK(table.windows[0].start_bus == 0);
+    ASTIA_CHECK(table.windows[0].end_bus == 255);
+
+    u64 first = 0;
+    u64 size  = 0;
+
+    ASTIA_CHECK(astia::hw::pci_ecam_resolve(table.windows[0], first, size) ==
+                astia::hw::pci_ecam_window_status::ok);
+    ASTIA_CHECK(first == 0xB0000000ull);
+    ASTIA_CHECK(size == 0x10000000ull);
+}
+
+ASTIA_TEST(acpi_mcfg_parses_multiple_non_overlapping_windows) {
+    mcfg_blob blob{};
+
+    mcfg_add(blob, 0xA0000000ull, 0, 0, 63);
+    mcfg_add(blob, 0xA0000000ull, 0, 64, 255);
+    mcfg_add(blob, 0xC0000000ull, 1, 0, 15);
+    mcfg_finish(blob);
+
+    astia::acpi::detail::mcfg_table table{};
+
+    ASTIA_CHECK(astia::acpi::detail::parse_mcfg(mcfg_table_of(blob), table));
+    ASTIA_CHECK(table.count == 3);
+    ASTIA_CHECK(table.windows[1].segment == 0);
+    ASTIA_CHECK(table.windows[1].start_bus == 64);
+    ASTIA_CHECK(table.windows[2].segment == 1);
+
+    u64 first = 0;
+    u64 size  = 0;
+
+    ASTIA_CHECK(astia::hw::pci_ecam_resolve(table.windows[1], first, size) ==
+                astia::hw::pci_ecam_window_status::ok);
+    ASTIA_CHECK(first == 0xA4000000ull);
+    ASTIA_CHECK(size == 0x0C000000ull);
+}
+
+ASTIA_TEST(acpi_mcfg_rejects_bad_header) {
+    astia::acpi::detail::mcfg_table table{};
+    mcfg_blob                       blob{};
+
+    mcfg_add(blob, 0xB0000000ull, 0, 0, 255);
+    mcfg_finish(blob);
+
+    mcfg_blob bad_signature = blob;
+
+    bad_signature.bytes[0] ^= 0xff;
+
+    ASTIA_CHECK(!astia::acpi::detail::parse_mcfg(mcfg_table_of(bad_signature), table));
+    ASTIA_CHECK(table.error == astia::acpi::detail::mcfg_error::bad_signature);
+
+    mcfg_blob bad_revision = blob;
+
+    bad_revision.bytes[8] = 2;
+
+    ASTIA_CHECK(!astia::acpi::detail::parse_mcfg(mcfg_table_of(bad_revision), table));
+    ASTIA_CHECK(table.error == astia::acpi::detail::mcfg_error::bad_revision);
+
+    mcfg_blob bad_length = blob;
+
+    store_u32(bad_length.bytes + 4, static_cast<u32>(mcfg_test_header + 8));
+
+    ASTIA_CHECK(!astia::acpi::detail::parse_mcfg(mcfg_table_of(bad_length), table));
+    ASTIA_CHECK(table.error == astia::acpi::detail::mcfg_error::bad_length);
+
+    mcfg_blob bad_checksum = blob;
+
+    bad_checksum.bytes[10] ^= 0x01;
+
+    ASTIA_CHECK(!astia::acpi::detail::parse_mcfg(mcfg_table_of(bad_checksum), table));
+    ASTIA_CHECK(table.error == astia::acpi::detail::mcfg_error::bad_checksum);
+
+    mcfg_blob bad_reserved = blob;
+
+    bad_reserved.bytes[36] = 1;
+
+    mcfg_finish(bad_reserved);
+
+    ASTIA_CHECK(!astia::acpi::detail::parse_mcfg(mcfg_table_of(bad_reserved), table));
+    ASTIA_CHECK(table.error == astia::acpi::detail::mcfg_error::reserved_nonzero);
+
+    astia::acpi::detail::table short_table{
+        astia::span<const u8>(blob.bytes, mcfg_test_header - 1), 0};
+
+    ASTIA_CHECK(!astia::acpi::detail::parse_mcfg(short_table, table));
+    ASTIA_CHECK(table.error == astia::acpi::detail::mcfg_error::bad_length);
+}
+
+ASTIA_TEST(acpi_mcfg_rejects_bad_entry_fields) {
+    astia::acpi::detail::mcfg_table table{};
+
+    mcfg_blob bad_range{};
+
+    mcfg_add(bad_range, 0xB0000000ull, 0, 2, 1);
+    mcfg_finish(bad_range);
+
+    ASTIA_CHECK(!astia::acpi::detail::parse_mcfg(mcfg_table_of(bad_range), table));
+    ASTIA_CHECK(table.error == astia::acpi::detail::mcfg_error::bad_bus_range);
+
+    mcfg_blob bad_alignment{};
+
+    mcfg_add(bad_alignment, 0xB0001000ull, 0, 0, 0);
+    mcfg_finish(bad_alignment);
+
+    ASTIA_CHECK(!astia::acpi::detail::parse_mcfg(mcfg_table_of(bad_alignment), table));
+    ASTIA_CHECK(table.error == astia::acpi::detail::mcfg_error::misaligned_base);
+
+    mcfg_blob bad_reserved{};
+
+    mcfg_add(bad_reserved, 0xB0000000ull, 0, 0, 0, 1);
+    mcfg_finish(bad_reserved);
+
+    ASTIA_CHECK(!astia::acpi::detail::parse_mcfg(mcfg_table_of(bad_reserved), table));
+    ASTIA_CHECK(table.error == astia::acpi::detail::mcfg_error::reserved_nonzero);
+
+    mcfg_blob overflow{};
+
+    mcfg_add(overflow, 0xFFFFFFFFFFF00000ull, 0, 0, 2);
+    mcfg_finish(overflow);
+
+    ASTIA_CHECK(!astia::acpi::detail::parse_mcfg(mcfg_table_of(overflow), table));
+    ASTIA_CHECK(table.error == astia::acpi::detail::mcfg_error::address_overflow);
+}
+
+ASTIA_TEST(acpi_mcfg_rejects_duplicate_and_overlapping_windows) {
+    astia::acpi::detail::mcfg_table table{};
+
+    mcfg_blob duplicate{};
+
+    mcfg_add(duplicate, 0xB0000000ull, 0, 0, 15);
+    mcfg_add(duplicate, 0xB0000000ull, 0, 0, 15);
+    mcfg_finish(duplicate);
+
+    ASTIA_CHECK(!astia::acpi::detail::parse_mcfg(mcfg_table_of(duplicate), table));
+    ASTIA_CHECK(table.error == astia::acpi::detail::mcfg_error::duplicate);
+
+    mcfg_blob overlapping_bus{};
+
+    mcfg_add(overlapping_bus, 0xA0000000ull, 0, 0, 127);
+    mcfg_add(overlapping_bus, 0xA0000000ull, 0, 64, 255);
+    mcfg_finish(overlapping_bus);
+
+    ASTIA_CHECK(!astia::acpi::detail::parse_mcfg(mcfg_table_of(overlapping_bus), table));
+    ASTIA_CHECK(table.error == astia::acpi::detail::mcfg_error::overlap);
+
+    mcfg_blob overlapping_physical{};
+
+    mcfg_add(overlapping_physical, 0xB0000000ull, 0, 0, 0);
+    mcfg_add(overlapping_physical, 0xB0000000ull, 1, 0, 0);
+    mcfg_finish(overlapping_physical);
+
+    ASTIA_CHECK(
+        !astia::acpi::detail::parse_mcfg(mcfg_table_of(overlapping_physical), table));
+    ASTIA_CHECK(table.error == astia::acpi::detail::mcfg_error::overlap);
+}
+
+ASTIA_TEST(acpi_mcfg_address_calculation_boundaries) {
+    const astia::hw::pci_ecam_window window{0xA0000000ull, 0, 0x20, 0x3f};
+
+    u64 first = 0;
+    u64 size  = 0;
+
+    ASTIA_CHECK(astia::hw::pci_ecam_resolve(window, first, size) ==
+                astia::hw::pci_ecam_window_status::ok);
+    ASTIA_CHECK(first == 0xA2000000ull);
+    ASTIA_CHECK(size == 0x02000000ull);
+
+    u64 delta = 0;
+
+    ASTIA_CHECK(astia::hw::pci_ecam_offset(window, {0x21, 3, 5}, 0x1fc, 4, delta));
+    ASTIA_CHECK(delta == (1ull << 20) + (3ull << 15) + (5ull << 12) + 0x1fc);
+
+    ASTIA_CHECK(astia::hw::pci_ecam_offset(window, {0x3f, 31, 7}, 0xffc, 4, delta));
+    ASTIA_CHECK(!astia::hw::pci_ecam_offset(window, {0x3f, 31, 7}, 0xffd, 4, delta));
+    ASTIA_CHECK(!astia::hw::pci_ecam_offset(window, {0x3f, 31, 7}, 0x1000, 1, delta));
+    ASTIA_CHECK(!astia::hw::pci_ecam_offset(window, {0x3f, 31, 7}, 0x100, 3, delta));
+    ASTIA_CHECK(!astia::hw::pci_ecam_offset(window, {0x1f, 0, 0}, 0, 4, delta));
+    ASTIA_CHECK(!astia::hw::pci_ecam_offset(window, {0x40, 0, 0}, 0, 4, delta));
+    ASTIA_CHECK(!astia::hw::pci_ecam_offset(window, {0x20, 32, 0}, 0, 4, delta));
+    ASTIA_CHECK(!astia::hw::pci_ecam_offset(window, {0x20, 0, 8}, 0, 4, delta));
 }

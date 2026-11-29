@@ -1,9 +1,11 @@
 #include <astia/acpi.hpp>
 #include <astia/arch/io.hpp>
 #include <astia/arch/layout.hpp>
+#include <astia/arch/mmio.hpp>
 #include <astia/arch/pci_config.hpp>
 #include <astia/boot.hpp>
 #include <astia/hw/mmio.hpp>
+#include <astia/hw/pci_ecam.hpp>
 #include <astia/init.hpp>
 #include <astia/log.hpp>
 #include <astia/memory.hpp>
@@ -13,6 +15,7 @@
 
 #include "aml.hpp"
 #include "io.hpp"
+#include "mcfg.hpp"
 #include "physical.hpp"
 #include "power.hpp"
 #include "prt.hpp"
@@ -135,6 +138,66 @@ namespace astia::acpi {
             mm::heap::free(data);
 
             return read;
+        }
+
+        bool map_ecam(u64 physical, u64 size, u64& virtual_address) {
+            return astia::arch::pci_mmio_map(physical, size, false, virtual_address);
+        }
+
+        void unmap_ecam(u64 virtual_address, u64 size) {
+            astia::arch::pci_mmio_unmap(virtual_address, size);
+        }
+
+        void configure_ecam() {
+            detail::table source{};
+
+            if (!tables.find(detail::mcfg_signature, 0, source)) {
+                logs::info("MCFG absent; PCI config uses legacy CF8/CFC");
+
+                return;
+            }
+
+            detail::mcfg_table mcfg{};
+
+            if (!detail::parse_mcfg(source, mcfg)) {
+                logs::info("MCFG rejected (%s)", detail::mcfg_error_text(mcfg.error));
+
+                return;
+            }
+
+            hw::pci_ecam_window windows[hw::pci_ecam_max_windows]{};
+
+            usz count   = 0;
+            usz skipped = 0;
+
+            for (usz index = 0; index < mcfg.count; ++index) {
+                const hw::pci_ecam_window& window = mcfg.windows[index];
+
+                if (window.segment != 0) {
+                    ++skipped;
+
+                    continue;
+                }
+
+                windows[count++] = window;
+            }
+
+            if (count == 0) {
+                logs::info("MCFG has no segment 0 window; "
+                           "PCI config uses legacy CF8/CFC");
+
+                return;
+            }
+
+            if (!hw::pci_ecam_configure(span<const hw::pci_ecam_window>(windows, count),
+                                        map_ecam, unmap_ecam)) {
+                logs::info("ECAM unavailable; PCI config uses legacy CF8/CFC");
+
+                return;
+            }
+
+            logs::info("ECAM ready windows=%u skipped_segments=%u",
+                       static_cast<u32>(count), static_cast<u32>(skipped));
         }
 
         void* heap_allocate(void*, usz bytes) {
@@ -411,6 +474,8 @@ namespace astia::acpi {
                            static_cast<char>((entry.signature >> 24) & 0xFF),
                            entry.length, static_cast<u32>(entry.revision));
             }
+
+            configure_ecam();
 
             detail::power_error reset_error = detail::power_error::none;
 

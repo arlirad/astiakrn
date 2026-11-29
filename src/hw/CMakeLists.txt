@@ -2,6 +2,7 @@ add_library(hw STATIC
         driver.cpp
         mmio.cpp
         pci.cpp
+        pci_ecam.cpp
 )
 
 target_include_directories(hw PUBLIC
