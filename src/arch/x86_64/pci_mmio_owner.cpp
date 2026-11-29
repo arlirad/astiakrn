@@ -265,7 +265,7 @@ namespace astia::arch::x86_64 {
         return mmio_reserve_result::ok;
     }
 
-    void pci_mmio_owner_release_generic(u64 virtual_address, u64 mapped_bytes) {
+    bool pci_mmio_owner_release_generic(u64 virtual_address, u64 mapped_bytes) {
         core::spinlock_guard guard(mmio_reservation_lock);
 
         mmio_reservation* mapping = find_mmio_reservation(virtual_address, mapped_bytes);
@@ -274,9 +274,11 @@ namespace astia::arch::x86_64 {
             logs::error("generic MMIO release refused: no reservation va=%llx size=%llx",
                         virtual_address, mapped_bytes);
 
-            return;
+            return false;
         }
 
         *mapping = {};
+
+        return true;
     }
 } // namespace astia::arch::x86_64

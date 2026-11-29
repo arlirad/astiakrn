@@ -64,7 +64,8 @@ namespace astia::arch {
                                              u64 virtual_address);
 
     /// Release a generic reservation by its exact virtual address and size.
-    void mmio_release_generic(u64 virtual_address, u64 mapped_bytes);
+    /// False when no matching generic reservation is live; nothing changes.
+    bool mmio_release_generic(u64 virtual_address, u64 mapped_bytes);
 
     /// Map an owning PCI BAR through the fail-closed arch PCI mapper.
     bool pci_mmio_map(u64 physical, u64 size, bool prefetchable, u64& virtual_address);

@@ -13,9 +13,25 @@
 // Hardware-layer implementation.
 namespace astia::hw {
     namespace {
-        u64            next_mmio = arch::mmio_window().base;
-        core::spinlock mmio_lock;
+        core::spinlock        mmio_lock;
+        mmio_window_allocator generic_window;
+
+        /// The window allocator, configured from the arch layout on first use.
+        /// Callers hold `mmio_lock`.
+        mmio_window_allocator& window_locked() {
+            if (!generic_window.configured()) {
+                const arch::mmio_window_bounds bounds = arch::mmio_window();
+
+                generic_window.configure(bounds.base, bounds.limit);
+            }
+
+            return generic_window;
+        }
     } // namespace
+
+    mmio_window_allocator& generic_mmio_window() {
+        return generic_window;
+    }
 
     mmio_mapping::~mmio_mapping() {
         release();
@@ -101,24 +117,33 @@ namespace astia::hw {
             return static_cast<mmio_mapping&&>(result);
         }
 
-        const auto window = arch::mmio_window();
+        const auto window_range = window_locked().allocate(mapped_bytes);
 
-        if (next_mmio > window.limit || mapped_bytes > window.limit - next_mmio)
-            return error_t::enomem;
+        if (!window_range)
+            return window_range.error;
 
-        const u64 virtual_base = next_mmio;
+        const u64 virtual_base = window_range.value;
 
         const arch::mmio_reserve_result reservation =
             arch::mmio_reserve_generic(base, mapped_bytes, virtual_base);
 
-        if (reservation == arch::mmio_reserve_result::busy)
+        if (reservation == arch::mmio_reserve_result::busy) {
+            (void) window_locked().release(virtual_base, mapped_bytes);
+
             return error_t::ebusy;
+        }
 
-        if (reservation == arch::mmio_reserve_result::full)
+        if (reservation == arch::mmio_reserve_result::full) {
+            (void) window_locked().release(virtual_base, mapped_bytes);
+
             return error_t::enomem;
+        }
 
-        if (reservation == arch::mmio_reserve_result::invalid)
+        if (reservation == arch::mmio_reserve_result::invalid) {
+            (void) window_locked().release(virtual_base, mapped_bytes);
+
             return error_t::erange;
+        }
 
         for (u64 page = 0; page < mapped_bytes; page += mm::page_size) {
             if (!page_map->map_4k(virtual_base + page, base + page,
@@ -127,13 +152,13 @@ namespace astia::hw {
                     (void) page_map->unmap(virtual_base + done);
                 }
 
-                arch::mmio_release_generic(virtual_base, mapped_bytes);
+                if (arch::mmio_release_generic(virtual_base, mapped_bytes))
+                    (void) window_locked().release(virtual_base, mapped_bytes);
 
                 return error_t::enomem;
             }
         }
 
-        next_mmio += mapped_bytes;
         result.physical_     = physical;
         result.mapped_base_  = base;
         result.virtual_base_ = virtual_base;
@@ -193,9 +218,11 @@ namespace astia::hw {
         return static_cast<mmio_mapping&&>(result);
     }
 
-    void mmio_mapping::release() {
+    bool mmio_mapping::release() {
         if (mapped_base_ == 0)
-            return;
+            return true;
+
+        bool released = true;
 
         // Borrowed direct-map aliases own no PTE or reservation: skip both.
         if (kind_ == mapping_kind::pci) {
@@ -211,8 +238,18 @@ namespace astia::hw {
                 }
             }
 
-            arch::mmio_release_generic(virtual_base_, mapped_bytes_);
+            released = arch::mmio_release_generic(virtual_base_, mapped_bytes_);
+
+            // Recycle the virtual range only when the arch ownership table
+            // dropped the matching reservation. A refused release keeps the
+            // range allocated so a still-referenced mapping cannot be handed
+            // out twice.
+            if (released)
+                (void) window_locked().release(virtual_base_, mapped_bytes_);
         }
+
+        if (!released)
+            return false;
 
         physical_     = 0;
         mapped_base_  = 0;
@@ -221,6 +258,8 @@ namespace astia::hw {
         mapped_bytes_ = 0;
         length_       = 0;
         kind_         = mapping_kind::none;
+
+        return true;
     }
 
     optional<mmio_mapping> pci_bar::map() const {

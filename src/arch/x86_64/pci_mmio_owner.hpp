@@ -16,5 +16,5 @@ namespace astia::arch::x86_64 {
     mmio_borrow_status  pci_mmio_owner_borrow_status(u64 base, u64 mapped_bytes);
     mmio_reserve_result pci_mmio_owner_reserve_generic(u64 base, u64 mapped_bytes,
                                                        u64 virtual_address);
-    void pci_mmio_owner_release_generic(u64 virtual_address, u64 mapped_bytes);
+    bool pci_mmio_owner_release_generic(u64 virtual_address, u64 mapped_bytes);
 } // namespace astia::arch::x86_64
