@@ -207,6 +207,27 @@ namespace astia::core {
             return finished();
         }
 
+        /// Return a completed completion to the pending state so one owner can
+        /// await it again.  Fails when a producer has claimed it or it is
+        /// still in flight.
+        bool rearm() {
+            u8 expected = static_cast<u8>(state::completed);
+
+            if (!astia::atomic_ref<u8>(state_).compare_exchange_strong(
+                    expected, static_cast<u8>(state::pending),
+                    astia::memory_order::acq_rel, astia::memory_order::acquire))
+                return false;
+
+            while (astia::atomic_ref<u8>(deferred_inflight_)
+                       .load(astia::memory_order::acquire) != 0) {
+                arch::cpu::relax();
+            }
+
+            result_ = {};
+
+            return true;
+        }
+
         private:
         bool begin_completion() {
             u8 expected = static_cast<u8>(state::pending);

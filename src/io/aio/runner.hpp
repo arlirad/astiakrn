@@ -2,6 +2,7 @@
 
 #include <astia/atomic.hpp>
 #include <astia/core/cancellation.hpp>
+#include <astia/core/completion.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/mm/shptr.hpp>
 
@@ -12,13 +13,18 @@ namespace astia::io::aio::runner {
     /// "consumed" handshake, and the slot link used to find it from io_cancel.
     struct detached_state {
         explicit detached_state(core::clsource& root)
-            : cancel(mm::share<core::clsource>(root)) {}
+            : cancel(mm::share<core::clsource>(root)) {
+            if (cancel)
+                cancel->attach_wake(&wake);
+        }
 
         /// Shared with parked operations that outlive this state: the state
         /// itself is released as soon as the operation parks, but a parked
         /// operation still has to observe cancellation of this token.
         mm::shptr<core::clsource> cancel;
+        core::completion<u8>      wake;
         astia::atomic<bool>       consumed{true};
+        astia::atomic<bool>       result_sealed{false};
         u64                       user_data = 0;
         detached_state*           next      = nullptr;
     };
@@ -35,6 +41,11 @@ namespace astia::io::aio::runner {
     /// a runner state (for example a caller-owned source in a host test).
     mm::shptr<core::clsource> retain_source(ring::ring_slot&     slot,
                                             const core::cltoken& token);
+
+    /// The state's result latch, or null when the token belongs to no live
+    /// operation.  Setting it keeps a terminal result from being rewritten to
+    /// -ECANCELED when cancellation races completion.
+    astia::atomic<bool>* result_seal(ring::ring_slot& slot, const core::cltoken& token);
 
     /// Adopt an operation: run it inline, register it in the slot while it is
     /// in flight, and publish its CQE when the continuation finishes.  The
