@@ -176,6 +176,13 @@ typedef struct astia_cq_ring {
  *   § UTIMENSAT: offset points at astia_timespec[2]; NULL means both times
  *     are UTIME_NOW.  flags accepts AT_SYMLINK_NOFOLLOW.
  *
+ * Pathnames are never stored inside the SQE or any other ring record: every
+ * path-bearing op carries a user pointer in `address` (RENAMEAT carries the
+ * second pathname through `offset`), and the kernel copies the string into
+ * per-operation storage bounded by PATH_MAX (4096).  The 48-byte record is
+ * therefore independent of path length, and raising the path limit never
+ * changes the ring layout or its memory footprint.
+ *
  * cqe.result payloads: READ/WRITE/SEND/RECV -> bytes; OPENAT/ACCEPT -> fd;
  * SPAWN/WAIT -> pid; POLL_ADD -> revents; otherwise 0 or -errno.
  */
