@@ -669,6 +669,8 @@ namespace astia::io::aio::ring {
         cleanup.release();
         slot->~ring_slot();
 
+        ::astia::io::aio::prune_deferred_ready();
+
         return 0;
     }
 } // namespace astia::io::aio::ring

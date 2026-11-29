@@ -533,6 +533,8 @@ astia_add_host_test(astia_aio_filesystem_test
         aio_filesystem_test.cpp ${ASTIA_AIO_REGISTRY_TEST_SOURCES})
 astia_add_host_test(astia_aio_readiness_test
         aio_readiness_test.cpp ${ASTIA_AIO_REGISTRY_TEST_SOURCES})
+astia_add_host_test(astia_aio_deferred_lifetime_test
+        aio_deferred_lifetime_test.cpp support/file_host.cpp)
 astia_add_host_test(astia_aio_socket_test
         aio_socket_test.cpp ${ASTIA_AIO_REGISTRY_TEST_SOURCES})
 target_link_libraries(astia_aio_socket_test PRIVATE Threads::Threads)
