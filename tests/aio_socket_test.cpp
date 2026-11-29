@@ -266,9 +266,10 @@ namespace {
     /// Datagram socket double that mirrors the UDP view contract: it copies at
     /// most the caller's buffer and always reports the real datagram size.
     struct fake_dgram_sock final : astia::fs::dgram_sock {
-        u8  payload[256]{};
-        u32 payload_length = 0;
-        u32 received       = 0;
+        astia_sockaddr source{};
+        u8             payload[256]{};
+        u32            payload_length = 0;
+        u32            received       = 0;
 
         u16 family() const override {
             return AF_INET;
@@ -324,8 +325,7 @@ namespace {
 
             result.length          = static_cast<i64>(copied);
             result.datagram_length = payload_length;
-            result.source.family   = AF_INET;
-            result.source.len      = 8;
+            result.source          = source;
 
             ++received;
 
@@ -354,6 +354,25 @@ namespace {
         address.data[1] = 0x34;
 
         return address;
+    }
+
+    astia_sockaddr dgram_source() {
+        astia_sockaddr source{};
+
+        source.family  = AF_INET;
+        source.len     = 8;
+        source.data[0] = 0x12;
+        source.data[1] = 0x34;
+        source.data[2] = 127;
+        source.data[3] = 0;
+        source.data[4] = 0;
+        source.data[5] = 1;
+
+        return source;
+    }
+
+    void set_header_name(astia_msghdr& header, const void* name) {
+        header.name = const_cast<void*>(name);
     }
 } // namespace
 
@@ -495,4 +514,69 @@ ASTIA_TEST(aio_socket_recvmsg_exact_fit_is_not_truncated) {
     ASTIA_CHECK(capture.result(0) == 8);
     ASTIA_CHECK(header.msg_flags == 0);
     ASTIA_CHECK(buffer[0] == 0 && buffer[7] == 7);
+}
+
+ASTIA_TEST(aio_socket_recvmsg_reports_source_address) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    auto* dgram = new fake_dgram_sock;
+
+    dgram->source = dgram_source();
+
+    const i32 fd = install_dgram(dgram, 6);
+
+    char buffer[8]{};
+
+    astia_sockaddr       name{};
+    astia_msghdr         header{};
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+    astia_sqe            sqe = sqe_for(OP_RECVMSG, fd);
+
+    set_header_name(header, &name);
+
+    sqe.address = reinterpret_cast<u64>(buffer);
+    sqe.offset  = reinterpret_cast<u64>(&header);
+    sqe.length  = sizeof buffer;
+
+    ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
+    ASTIA_CHECK(capture.result(0) == 6);
+    ASTIA_CHECK(buffer[0] == 0 && buffer[5] == 5);
+    ASTIA_CHECK(name.family == AF_INET);
+    ASTIA_CHECK(name.len == 8);
+    ASTIA_CHECK(name.data[0] == 0x12 && name.data[1] == 0x34);
+    ASTIA_CHECK(name.data[2] == 127 && name.data[5] == 1);
+    ASTIA_CHECK(dgram->received == 1);
+}
+
+ASTIA_TEST(aio_socket_recvmsg_without_name_still_receives) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    auto* dgram = new fake_dgram_sock;
+
+    dgram->source = dgram_source();
+
+    const i32 fd = install_dgram(dgram, 4);
+
+    char buffer[8]{};
+
+    astia_msghdr         header{};
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+    astia_sqe            sqe = sqe_for(OP_RECVMSG, fd);
+
+    sqe.address = reinterpret_cast<u64>(buffer);
+    sqe.offset  = reinterpret_cast<u64>(&header);
+    sqe.length  = sizeof buffer;
+
+    ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
+    ASTIA_CHECK(capture.result(0) == 4);
+    ASTIA_CHECK(buffer[0] == 0 && buffer[3] == 3);
+    ASTIA_CHECK(dgram->received == 1);
 }

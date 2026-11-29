@@ -114,11 +114,7 @@ namespace astia::io::aio::operations {
     }
 
     inline u64 msghdr_destination(const astia_msghdr& header) {
-        u64 value = 0;
-
-        __builtin_memcpy(&value, &header.msg_flags, sizeof value);
-
-        return value;
+        return reinterpret_cast<u64>(header.name);
     }
 
     /// One datagram receive resolved to the ABI contract: copy no more than

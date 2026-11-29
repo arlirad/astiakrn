@@ -16,5 +16,5 @@ ASTIA_TEST(socket_option_abi_has_posix_socket_names) {
     ASTIA_CHECK(OP_SENDMSG > OP_GETSOCKOPT);
     ASTIA_CHECK(OP_RECVMSG > OP_SENDMSG);
     ASTIA_CHECK(sizeof(astia_cmsghdr) == 16);
-    ASTIA_CHECK(sizeof(astia_msghdr) == 24);
+    ASTIA_CHECK(sizeof(astia_msghdr) == 32);
 }

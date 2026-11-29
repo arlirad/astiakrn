@@ -76,6 +76,18 @@ namespace astia::io::aio::operations {
                     co_return -EFAULT;
             }
 
+            const u64 source = msghdr_destination(header);
+
+            optional<memory::validated_user_ptr<astia_sockaddr>> source_ptr;
+
+            if (source != 0) {
+                source_ptr = memory::user_ptr<astia_sockaddr>(source).validate();
+
+                if (!source_ptr ||
+                    !memory::user_span_writable_ok_for(current, source_ptr.value.bytes()))
+                    co_return -EFAULT;
+            }
+
             auto* dgram  = dgram_for(handle);
             auto* stream = stream_for(handle);
 
@@ -146,6 +158,10 @@ namespace astia::io::aio::operations {
                         control))
                     co_return -EFAULT;
             }
+
+            if (source_ptr &&
+                !memory::copy_out_for(current, source_ptr.value.bytes(), &message.source))
+                co_return -EFAULT;
 
             header.controllen = control_used;
             header.msg_flags  = message_flags | resolved.msg_flags;
