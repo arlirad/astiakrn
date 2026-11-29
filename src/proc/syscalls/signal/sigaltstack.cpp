@@ -9,6 +9,10 @@
 #include <syscall.hpp>
 
 namespace astia::proc::syscalls {
+    namespace {
+        constexpr u64 signal_stack_alignment = 16;
+    }
+
     struct sigaltstack : sys::syscall_handler<sigaltstack, sys::syscall_id::sigaltstack,
                                               sys::syscall_mode::sync> {
         static i64 invoke(sys::user_ptr<astia_stack_t> stack_ptr,
@@ -36,8 +40,16 @@ namespace astia::proc::syscalls {
                     if (next.size < ASTIA_MINSIGSTKSZ || next.sp + next.size < next.sp)
                         return -ENOMEM;
 
-                    if (!sys::user_span_ok(span<u8>::bytes(next.sp, next.size)))
-                        return -EFAULT;
+                    if ((next.sp & (signal_stack_alignment - 1)) != 0)
+                        return -EINVAL;
+
+                    const auto range = span<u8>::bytes(next.sp, next.size);
+
+                    if (!sys::user_span_ok(range))
+                        return -ENOMEM;
+
+                    if (!sys::user_span_writable_ok_for(current_process(), range))
+                        return -EACCES;
                 }
             }
 

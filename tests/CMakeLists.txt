@@ -461,6 +461,26 @@ target_compile_options(astia_signal_test PRIVATE
         -ffunction-sections -fdata-sections)
 target_link_options(astia_signal_test PRIVATE -Wl,--gc-sections)
 target_compile_definitions(astia_signal_test PRIVATE ASTIA_SIGNAL_HOST_TEST=1)
+astia_add_arena_test(astia_sigaltstack_test
+        sigaltstack_test.cpp
+        process_mmap_stubs.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/mmap.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/process.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/thread.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/heap.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/address_space.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/page_map.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/layout.cpp
+)
+target_compile_options(astia_sigaltstack_test PRIVATE
+        -ffunction-sections -fdata-sections)
+target_link_options(astia_sigaltstack_test PRIVATE -Wl,--gc-sections)
+target_link_libraries(astia_sigaltstack_test PRIVATE Threads::Threads)
+astia_add_test_label(astia_sigaltstack_test "deterministic;proc;signal")
 astia_add_host_test(astia_aio_test aio_test.cpp)
 astia_add_host_test(astia_aio_ring_metadata_test aio_ring_metadata_test.cpp)
 file(GLOB ASTIA_AIO_CORE_HANDLER_TEST_SOURCES CONFIGURE_DEPENDS
