@@ -131,11 +131,13 @@ namespace astia::fs {
 
         /// The generic device-facing vector engine.  A backend that parks
         /// in submit() returns these tasks; the completion resumes them in
-        /// task context.
+        /// task context.  `call_context` is opaque to the engine and reaches
+        /// the backend through `io::request::call_context()`.
         core::task<i64> submit_readv(span<const buffer> buffers, u64 offset,
                                      core::cltoken token, bool nonblock);
         core::task<i64> submit_writev(span<const buffer> buffers, u64 offset,
-                                      core::cltoken token, bool nonblock);
+                                      core::cltoken token, bool nonblock,
+                                      const void* call_context = nullptr);
 
         private:
         io::request_queue _pending{*this};

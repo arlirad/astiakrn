@@ -107,7 +107,7 @@ namespace {
         __builtin_memcpy(buffer + control_header_bytes, &fd, sizeof fd);
     }
 
-    i64 send_rights_message(fs::open_file& sender, i32 fd, u8 payload) {
+    mm::shptr<fs::unix_control> parse_rights_control(i32 fd) {
         u8 control[rights_control_bytes]{};
 
         write_rights_control(control, fd);
@@ -116,13 +116,41 @@ namespace {
 
         if (fs::parse_unix_control(*proc::current_process(),
                                    span<const u8>(control, sizeof control), parsed) < 0)
+            return {};
+
+        return parsed;
+    }
+
+    i64 send_rights_message(fs::open_file& sender, i32 fd, u8 payload) {
+        const auto control = parse_rights_control(fd);
+        if (!control)
             return -1;
 
         auto ops = sender.parent()->as_stream_sock();
         if (!ops)
             return -1;
 
-        return drive_task(ops->sendmsg(span<const u8>(&payload, 1), parsed));
+        return drive_task(ops->sendmsg(span<const u8>(&payload, 1), control));
+    }
+
+    struct received_message {
+        i64                         length = -1;
+        u8                          payload{};
+        mm::shptr<fs::unix_control> control{};
+    };
+
+    received_message recv_stream_message(fs::stream_sock& socket) {
+        received_message result{};
+
+        u8 byte = 0;
+
+        const fs::message message = drive_task(socket.recvmsg(span<u8>(&byte, 1)));
+
+        result.length  = message.length;
+        result.payload = byte;
+        result.control = message.control;
+
+        return result;
     }
 
     i32 dispatch_recvmsg(i32 fd, void* data, u32 length, astia_msghdr& header,
@@ -1797,6 +1825,267 @@ ASTIA_TEST(unix_stream_recvmsg_control_preserves_send_order) {
 
     clear_descriptor(first_source);
     clear_descriptor(second_source);
+}
+
+ASTIA_TEST(unix_stream_concurrent_sendmsg_keeps_control_per_call) {
+    using namespace astia::io::aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    mm::shptr<fs::open_file> sender;
+    mm::shptr<fs::open_file> receiver;
+
+    if (!make_stream_pair(sender, receiver))
+        return;
+
+    auto sender_sock   = sender->parent()->as_stream_sock();
+    auto receiver_sock = receiver->parent()->as_stream_sock();
+
+    ASTIA_CHECK(sender_sock.has_value && receiver_sock.has_value);
+
+    if (!sender_sock || !receiver_sock)
+        return;
+
+    const auto first  = aio_test::make_open_file(new aio_test::fake_file);
+    const auto second = aio_test::make_open_file(new aio_test::fake_file);
+
+    const i32 first_fd  = install_descriptor(first);
+    const i32 second_fd = install_descriptor(second);
+
+    ASTIA_CHECK(first_fd >= 3 && second_fd >= 3);
+
+    const mm::shptr<fs::unix_control> controls[2] = {parse_rights_control(first_fd),
+                                                     parse_rights_control(second_fd)};
+
+    ASTIA_CHECK(bool(controls[0]) && bool(controls[1]));
+
+    if (!controls[0] || !controls[1])
+        return;
+
+    ASTIA_CHECK(fill_stream(*sender) == stream_capacity_bytes);
+
+    const u8 payloads[2] = {'a', 'b'};
+
+    std::atomic<bool> parked[2]  = {false, false};
+    std::atomic<bool> release[2] = {false, false};
+    std::atomic<i64>  results[2] = {-1, -1};
+
+    auto run_send = [&](u32 index) {
+        auto task =
+            sender_sock->sendmsg(span<const u8>(&payloads[index], 1), controls[index]);
+
+        ASTIA_CHECK(task.resume());
+        ASTIA_CHECK(!task.done());
+
+        parked[index].store(true, std::memory_order_release);
+
+        while (!release[index].load(std::memory_order_acquire)) {
+            std::this_thread::yield();
+        }
+
+        ASTIA_CHECK(task.done());
+        ASTIA_CHECK(!task.failed());
+
+        if (task.done() && !task.failed() && task.value())
+            results[index].store(*task.value());
+    };
+
+    std::thread first_thread([&] { run_send(0); });
+    std::thread second_thread([&] { run_send(1); });
+
+    for (u32 index = 0; index < 2; ++index) {
+        while (!parked[index].load(std::memory_order_acquire)) {
+            std::this_thread::yield();
+        }
+    }
+
+    u8 drained[stream_capacity_bytes]{};
+
+    ASTIA_CHECK(drive_task(receiver->read(span<u8>(drained, sizeof drained))) ==
+                static_cast<i64>(stream_capacity_bytes));
+
+    sender->parent()->pending().service();
+
+    release[0].store(true, std::memory_order_release);
+    release[1].store(true, std::memory_order_release);
+
+    first_thread.join();
+    second_thread.join();
+
+    ASTIA_CHECK(results[0].load() == 1);
+    ASTIA_CHECK(results[1].load() == 1);
+
+    for (u32 index = 0; index < 2; ++index) {
+        const received_message message = recv_stream_message(*receiver_sock);
+
+        ASTIA_CHECK(message.length == 1);
+        ASTIA_CHECK(bool(message.control));
+
+        if (message.payload == 'a')
+            ASTIA_CHECK(message.control &&
+                        message.control->files[0].get() == first.get());
+        else if (message.payload == 'b')
+            ASTIA_CHECK(message.control &&
+                        message.control->files[0].get() == second.get());
+        else
+            ASTIA_CHECK(false);
+    }
+}
+
+ASTIA_TEST(unix_stream_plain_write_ignores_parked_sendmsg_control) {
+    using namespace astia::io::aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    mm::shptr<fs::open_file> sender;
+    mm::shptr<fs::open_file> receiver;
+
+    if (!make_stream_pair(sender, receiver))
+        return;
+
+    auto sender_sock   = sender->parent()->as_stream_sock();
+    auto receiver_sock = receiver->parent()->as_stream_sock();
+
+    ASTIA_CHECK(sender_sock.has_value && receiver_sock.has_value);
+
+    if (!sender_sock || !receiver_sock)
+        return;
+
+    const auto gifted = aio_test::make_open_file(new aio_test::fake_file);
+
+    const i32 source_fd = install_descriptor(gifted);
+
+    ASTIA_CHECK(source_fd >= 3);
+
+    const auto control = parse_rights_control(source_fd);
+
+    ASTIA_CHECK(bool(control));
+
+    if (!control)
+        return;
+
+    ASTIA_CHECK(fill_stream(*sender) == stream_capacity_bytes);
+
+    const u8 parked_payload = 'a';
+
+    auto parked = sender_sock->sendmsg(span<const u8>(&parked_payload, 1), control);
+
+    ASTIA_CHECK(parked.resume());
+    ASTIA_CHECK(!parked.done());
+
+    u8 drained[stream_capacity_bytes]{};
+
+    ASTIA_CHECK(drive_task(receiver->read(span<u8>(drained, sizeof drained))) ==
+                static_cast<i64>(stream_capacity_bytes));
+
+    const u8 plain_payload = 'w';
+
+    ASTIA_CHECK(drive_task(sender->write(span<const u8>(&plain_payload, 1))) == 1);
+
+    sender->parent()->pending().service();
+
+    ASTIA_CHECK(parked.done());
+    ASTIA_CHECK(!parked.failed());
+    ASTIA_CHECK(parked.value() != nullptr);
+
+    if (parked.value())
+        ASTIA_CHECK(*parked.value() == 1);
+
+    const received_message plain = recv_stream_message(*receiver_sock);
+
+    ASTIA_CHECK(plain.length == 1);
+    ASTIA_CHECK(plain.payload == 'w');
+    ASTIA_CHECK(!plain.control);
+
+    const received_message queued = recv_stream_message(*receiver_sock);
+
+    ASTIA_CHECK(queued.length == 1);
+    ASTIA_CHECK(queued.payload == 'a');
+    ASTIA_CHECK(bool(queued.control));
+
+    if (queued.control)
+        ASTIA_CHECK(queued.control->files[0].get() == gifted.get());
+}
+
+ASTIA_TEST(unix_stream_blocked_sendmsg_keeps_control_for_its_own_bytes) {
+    using namespace astia::io::aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    mm::shptr<fs::open_file> sender;
+    mm::shptr<fs::open_file> receiver;
+
+    if (!make_stream_pair(sender, receiver))
+        return;
+
+    auto sender_sock   = sender->parent()->as_stream_sock();
+    auto receiver_sock = receiver->parent()->as_stream_sock();
+
+    ASTIA_CHECK(sender_sock.has_value && receiver_sock.has_value);
+
+    if (!sender_sock || !receiver_sock)
+        return;
+
+    const auto gifted = aio_test::make_open_file(new aio_test::fake_file);
+
+    const i32 source_fd = install_descriptor(gifted);
+
+    ASTIA_CHECK(source_fd >= 3);
+
+    const auto control = parse_rights_control(source_fd);
+
+    ASTIA_CHECK(bool(control));
+
+    if (!control)
+        return;
+
+    ASTIA_CHECK(fill_stream(*sender) == stream_capacity_bytes);
+
+    const u8 parked_payload = 'a';
+
+    auto parked = sender_sock->sendmsg(span<const u8>(&parked_payload, 1), control);
+
+    ASTIA_CHECK(parked.resume());
+    ASTIA_CHECK(!parked.done());
+
+    u8 drained[stream_capacity_bytes]{};
+
+    ASTIA_CHECK(drive_task(receiver->read(span<u8>(drained, sizeof drained))) ==
+                static_cast<i64>(stream_capacity_bytes));
+
+    const mm::shptr<fs::unix_control> no_control{};
+
+    const u8 plain_payload = 'b';
+
+    ASTIA_CHECK(drive_task(sender_sock->sendmsg(span<const u8>(&plain_payload, 1),
+                                                no_control)) == 1);
+
+    sender->parent()->pending().service();
+
+    ASTIA_CHECK(parked.done());
+    ASTIA_CHECK(!parked.failed());
+    ASTIA_CHECK(parked.value() != nullptr);
+
+    if (parked.value())
+        ASTIA_CHECK(*parked.value() == 1);
+
+    const received_message plain = recv_stream_message(*receiver_sock);
+
+    ASTIA_CHECK(plain.length == 1);
+    ASTIA_CHECK(plain.payload == 'b');
+    ASTIA_CHECK(!plain.control);
+
+    const received_message queued = recv_stream_message(*receiver_sock);
+
+    ASTIA_CHECK(queued.length == 1);
+    ASTIA_CHECK(queued.payload == 'a');
+    ASTIA_CHECK(bool(queued.control));
+
+    if (queued.control)
+        ASTIA_CHECK(queued.control->files[0].get() == gifted.get());
 }
 
 ASTIA_TEST(unix_stream_recvmsg_control_waits_for_anchor_byte) {
