@@ -370,7 +370,13 @@ namespace astia::dev {
             return finish();
         }
 
-        if (byte == _termios.c_cc[VERASE]) {
+        // The default erase character is DEL, but many terminals send BS
+        // for Backspace.  Accept both while the user keeps the default so a
+        // basic canonical shell (no termcap/ZLE) still edits as expected.
+        const bool erase = byte == _termios.c_cc[VERASE] ||
+                           (_termios.c_cc[VERASE] == tty_defaults::del &&
+                            byte == tty_defaults::backspace);
+        if (erase) {
             if (_line_length != 0) {
                 --_line_length;
 

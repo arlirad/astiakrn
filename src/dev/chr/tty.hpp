@@ -22,6 +22,7 @@ namespace astia::dev {
     namespace tty_defaults {
         inline constexpr cc_t ctrl_c         = 0x03;
         inline constexpr cc_t ctrl_backslash = 0x1c;
+        inline constexpr cc_t backspace      = 0x08;
         inline constexpr cc_t del            = 0x7f;
         inline constexpr cc_t ctrl_u         = 0x15;
         inline constexpr cc_t ctrl_d         = 0x04;

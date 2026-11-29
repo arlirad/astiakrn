@@ -776,6 +776,21 @@ ASTIA_TEST(tty_tcflsh_discards_partial_canonical_line_and_eof_state) {
     ASTIA_CHECK(tty.read(result, sizeof(result), 0) == 0);
 }
 
+ASTIA_TEST(tty_canonical_default_erase_accepts_del_and_backspace) {
+    test_tty tty;
+
+    const astia::u8 input[] = {'a', 'b', 0x7f, 'c', 0x08, 'd', '\n'};
+
+    for (astia::u8 byte : input) {
+        tty.receive(byte);
+    }
+
+    char result[8]{};
+
+    ASTIA_CHECK(tty.read(result, sizeof(result), 0) == 3);
+    ASTIA_CHECK(result[0] == 'a' && result[1] == 'd' && result[2] == '\n');
+}
+
 ASTIA_TEST(tty_termios_round_trip_and_validation) {
     test_tty tty;
 
