@@ -12,6 +12,9 @@ namespace astia::net {
             for (u32 i = 0; i < _count; ++i) {
                 if (_devices[i].get() == &device)
                     return true;
+
+                if (same_name(*_devices[i], device.name()))
+                    return false;
             }
 
             if (!device.valid() || _count == max_devices)
@@ -45,6 +48,21 @@ namespace astia::net {
         }
 
         private:
+        static bool same_name(const netdev& device, const char* name) {
+            if (name == nullptr)
+                return false;
+
+            for (u32 index = 0; index < 16; ++index) {
+                if (device.name()[index] != name[index])
+                    return false;
+
+                if (name[index] == '\0')
+                    return true;
+            }
+
+            return false;
+        }
+
         mm::shptr<netdev> _devices[max_devices]{};
         u32               _count = 0;
     };

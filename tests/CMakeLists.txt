@@ -441,6 +441,9 @@ set(ASTIA_AIO_REGISTRY_TEST_SOURCES
         ${ASTIA_KERNEL_SOURCE_DIR}/src/io/aio/runner.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/fs_io.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/ipc/unix_control.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/net/control.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/net/ioctl.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/net/net.cpp
         ${ASTIA_AIO_HANDLER_TEST_SOURCES})
 astia_add_host_test(astia_aio_static_handlers_test
         aio_static_handlers_test.cpp ${ASTIA_AIO_REGISTRY_TEST_SOURCES})
@@ -629,6 +632,15 @@ astia_add_host_test(astia_net_test
         support/timer_host.cpp)
 target_compile_definitions(astia_net_test PRIVATE ASTIA_HOST_TEST=1)
 set_tests_properties(astia_net_test PROPERTIES TIMEOUT 30)
+
+astia_add_host_test(astia_net_control_test
+        net_control_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/net/control.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/net/ioctl.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/net/net.cpp)
+target_compile_definitions(astia_net_control_test PRIVATE ASTIA_HOST_TEST=1)
+set_tests_properties(astia_net_control_test PROPERTIES TIMEOUT 30)
+astia_add_test_label(astia_net_control_test "net;host;deterministic")
 
 astia_add_host_test(astia_mpmc_queue_test mpmc_queue_test.cpp)
 target_link_libraries(astia_mpmc_queue_test PRIVATE Threads::Threads)

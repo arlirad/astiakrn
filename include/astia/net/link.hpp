@@ -81,11 +81,13 @@ namespace astia::net {
     class link;
 
     /// One protocol address assigned to a link (IPv4, IPv6, ...).  Bounded so
-    /// a link never allocates; bytes stay in protocol order.
+    /// a link never allocates; bytes stay in protocol order.  `prefix` is the
+    /// on-link prefix length in bits and is zero when the layer has no mask.
     struct protocol_address {
         static constexpr u32 max_length = 16;
 
         protocol_id protocol = protocol_id::none;
+        u8          prefix   = 0;
         u8          length   = 0;
         u8          bytes[max_length]{};
     };
@@ -112,20 +114,30 @@ namespace astia::net {
         virtual void rx(packet_view packet) = 0;
 
         /// Records a protocol address (e.g. an IPv4 address) assigned to this
-        /// link.  Returns false for a malformed address or a full table.
-        bool assign_address(protocol_id protocol, span<const u8> address) {
+        /// link.  Re-assigning the same address updates its prefix.  Returns
+        /// false for a malformed address, an out-of-range prefix, or a full
+        /// table.
+        bool assign_address(protocol_id protocol, span<const u8> address, u8 prefix = 0) {
             if (protocol == protocol_id::none || address.empty() ||
-                address.size() > protocol_address::max_length)
+                address.size() > protocol_address::max_length ||
+                prefix > address.size() * 8)
                 return false;
 
-            if (matches_address(protocol, address))
+            for (protocol_address& value : _addresses) {
+                if (value.length == 0 || !same_address(value, protocol, address))
+                    continue;
+
+                value.prefix = prefix;
+
                 return true;
+            }
 
             for (protocol_address& value : _addresses) {
                 if (value.length != 0)
                     continue;
 
                 value.protocol = protocol;
+                value.prefix   = prefix;
                 value.length   = static_cast<u8>(address.size());
 
                 for (u32 index = 0; index < value.length; ++index) {
@@ -136,6 +148,58 @@ namespace astia::net {
             }
 
             return false;
+        }
+
+        /// Removes one exact address from this link.
+        bool remove_address(protocol_id protocol, span<const u8> address) {
+            if (address.empty() || address.size() > protocol_address::max_length)
+                return false;
+
+            for (protocol_address& value : _addresses) {
+                if (value.length == 0 || !same_address(value, protocol, address))
+                    continue;
+
+                value = {};
+
+                return true;
+            }
+
+            return false;
+        }
+
+        u32 protocol_address_count(protocol_id protocol) const {
+            u32 count = 0;
+
+            for (const protocol_address& value : _addresses) {
+                if (value.length != 0 && value.protocol == protocol)
+                    ++count;
+            }
+
+            return count;
+        }
+
+        bool set_address_prefix(protocol_id protocol, u8 prefix) {
+            bool changed = false;
+
+            for (protocol_address& value : _addresses) {
+                if (value.length == 0 || value.protocol != protocol)
+                    continue;
+
+                if (prefix > value.length * 8)
+                    return false;
+
+                value.prefix = prefix;
+                changed      = true;
+            }
+
+            return changed;
+        }
+
+        void clear_protocol_addresses(protocol_id protocol) {
+            for (protocol_address& value : _addresses) {
+                if (value.length != 0 && value.protocol == protocol)
+                    value = {};
+            }
         }
 
         bool contains_address(protocol_id protocol, span<const u8> address) const {
@@ -181,23 +245,22 @@ namespace astia::net {
         private:
         static constexpr u32 max_addresses = 8;
 
+        static bool same_address(const protocol_address& value, protocol_id protocol,
+                                 span<const u8> address) {
+            if (value.protocol != protocol || value.length != address.size())
+                return false;
+
+            for (u32 index = 0; index < value.length; ++index) {
+                if (value.bytes[index] != address[index])
+                    return false;
+            }
+
+            return true;
+        }
+
         bool matches_address(protocol_id protocol, span<const u8> address) const {
             for (const protocol_address& value : _addresses) {
-                if (value.length == 0 || value.protocol != protocol ||
-                    value.length != address.size())
-                    continue;
-
-                bool same = true;
-
-                for (u32 index = 0; index < value.length; ++index) {
-                    if (value.bytes[index] != address[index]) {
-                        same = false;
-
-                        break;
-                    }
-                }
-
-                if (same)
+                if (value.length != 0 && same_address(value, protocol, address))
                     return true;
             }
 

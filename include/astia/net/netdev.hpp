@@ -27,9 +27,28 @@ namespace astia::net {
 
             _tx.initialize(context);
 
-            _address = {};
-            _kind    = link_kind::unspecified;
-            _link    = {};
+            _address    = {};
+            _kind       = link_kind::unspecified;
+            _link       = {};
+            _mtu        = default_mtu;
+            _link_flags = link_admin_up;
+        }
+
+        void set_name(const char* value) {
+            u32 index = 0;
+
+            while (index < sizeof(_name) - 1 && value != nullptr &&
+                   value[index] != '\0') {
+                _name[index] = value[index];
+
+                ++index;
+            }
+
+            _name[index] = '\0';
+        }
+
+        const char* name() const {
+            return _name;
         }
 
         bool valid() const {
@@ -65,6 +84,14 @@ namespace astia::net {
 
         void set_link_flags(u32 value) {
             _link_flags = value;
+        }
+
+        void add_link_flags(u32 value) {
+            _link_flags |= value;
+        }
+
+        void clear_link_flags(u32 value) {
+            _link_flags &= ~value;
         }
 
         u32 link_flags() const {
@@ -112,7 +139,7 @@ namespace astia::net {
         link_kind                                      _kind = link_kind::unspecified;
         mm::shptr<link>                                _link{};
         u16                                            _mtu        = default_mtu;
-        u32                                            _link_flags = 0;
+        u32                                            _link_flags = link_admin_up;
         tx_path<tx_pending_depth, tx_completion_depth> _tx;
     };
 
