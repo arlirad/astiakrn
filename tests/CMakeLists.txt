@@ -352,6 +352,21 @@ astia_add_host_test(astia_pipe_test
 target_compile_options(astia_pipe_test PRIVATE -fno-sanitize=vptr)
 target_link_options(astia_pipe_test PRIVATE -fno-sanitize=vptr)
 astia_add_test_label(astia_pipe_test "deterministic;ipc")
+astia_add_host_test(astia_fs_position_test
+        fs_position_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/fs_io.cpp
+        support/device_ready_host.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
+        support/resume_queue_host.cpp
+)
+target_sources(astia_fs_position_test PRIVATE
+        $<TARGET_OBJECTS:astia_host_file_runtime>)
+target_compile_options(astia_fs_position_test PRIVATE
+        -fno-pie -fno-rtti -ffunction-sections -fdata-sections -fno-sanitize=vptr)
+target_link_options(astia_fs_position_test PRIVATE
+        "-Wl,-no-pie" "-Wl,--gc-sections" -fno-sanitize=vptr)
+target_link_libraries(astia_fs_position_test PRIVATE Threads::Threads)
+astia_add_test_label(astia_fs_position_test "deterministic;fs")
 astia_add_host_test(astia_futex_test
         futex_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/ipc/futex.cpp

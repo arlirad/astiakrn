@@ -1882,24 +1882,46 @@ namespace astia::fs {
             return -EBADF;
 
         const bool current = offset == offset_current;
-        const u64  actual  = current ? current_position() : offset;
+
+        position_reservation reservation{};
+
+        u64 actual = offset;
+
+        if (current) {
+            if (!reserve_position(len, reservation))
+                return -ERANGE;
+
+            actual = reservation.base;
+        }
 
         io::operation operation(buf, len, actual, io::direction::input);
 
         io::request& request = operation.request();
 
-        if (!request.park_device())
+        // The caller owns the position update; submit() must not resolve the
+        // explicit range a second time.
+        request.updates_position(false);
+
+        if (!request.park_device()) {
+            if (current)
+                commit_position(reservation, 0);
+
             return -EAGAIN;
+        }
 
         long result = submit(request);
 
-        if (result == 0 && !request.complete())
+        if (result == 0 && !request.complete()) {
+            if (current)
+                commit_position(reservation, 0);
+
             return -EAGAIN;
+        }
 
         request.acknowledge();
 
-        if (result > 0 && current)
-            set_position(actual + static_cast<u64>(result));
+        if (current)
+            commit_position(reservation, result);
 
         return result;
     }
@@ -1959,7 +1981,7 @@ namespace astia::fs {
         if (!state)
             return -ENOMEM;
 
-        core::spinlock_guard guard(state->append_lock);
+        core::spinlock_guard guard(state->lock);
 
         const long size = _parent->size();
         if (size < 0)
@@ -1993,7 +2015,7 @@ namespace astia::fs {
         if (!state)
             return;
 
-        core::spinlock_guard guard(state->append_lock);
+        core::spinlock_guard guard(state->lock);
 
         if (state->append_inflight != 0)
             --state->append_inflight;
@@ -2015,20 +2037,33 @@ namespace astia::fs {
             return -EBADF;
 
         const bool current = offset == offset_current;
-        u64        actual  = current ? current_position() : offset;
         const bool append =
             (_flags & static_cast<u32>(open_file_status_flags::append)) != 0;
+
+        position_reservation reservation{};
+
+        u64 actual = offset;
 
         if (append) {
             const long reserved = reserve_append(len, &actual);
             if (reserved < 0)
                 return reserved;
         }
+        else if (current) {
+            if (!reserve_position(len, reservation))
+                return -ERANGE;
+
+            actual = reservation.base;
+        }
 
         io::operation operation(const_cast<void*>(buf), len, actual,
                                 io::direction::output);
 
         io::request& request = operation.request();
+
+        // The caller owns the position update; submit() must not resolve the
+        // explicit range a second time.
+        request.updates_position(false);
 
         if (append) {
             // The reservation above is the operation's one and only; stop
@@ -2040,6 +2075,8 @@ namespace astia::fs {
         if (!request.park_device()) {
             if (append)
                 commit_append(actual, 0);
+            else if (current)
+                commit_position(reservation, 0);
 
             return -EAGAIN;
         }
@@ -2049,13 +2086,22 @@ namespace astia::fs {
         if (append)
             commit_append(actual, result);
 
-        if (result == 0 && !request.complete())
+        if (result == 0 && !request.complete()) {
+            if (!append && current)
+                commit_position(reservation, 0);
+
             return -EAGAIN;
+        }
 
         request.acknowledge();
 
-        if (result > 0 && (current || append))
-            set_position(actual + static_cast<u64>(result));
+        if (append) {
+            if (result > 0)
+                publish_position(actual + static_cast<u64>(result));
+        }
+        else if (current) {
+            commit_position(reservation, result);
+        }
 
         return result;
     }
@@ -2072,28 +2118,67 @@ namespace astia::fs {
 
         // Resolve the offset once, at submission, and write it back into
         // the request: every resume of a parked operation must land on the
-        // same position the caller asked for, not on a moved _position.
-        const bool current = request.offset() == offset_current;
-        u64        actual  = current ? current_position() : request.offset();
+        // same position the caller asked for, not on a moved position.
+        const bool current =
+            request.updates_position() && request.offset() == offset_current;
+        const bool append =
+            (_flags & static_cast<u32>(open_file_status_flags::append)) != 0 &&
+            request.direction() == io::direction::output;
+        u64 actual = request.offset();
 
-        if ((_flags & static_cast<u32>(open_file_status_flags::append)) != 0 &&
-            request.direction() == io::direction::output && !request.append_reserved()) {
-            const u32 length =
-                request.has_append_length() ? request.append_length() : request.length();
-            const long reserved = reserve_append(length, &actual);
-            if (reserved < 0)
-                return reserved;
+        if (current) {
+            if (append && !request.append_reserved()) {
+                const u32  length = request.has_append_length() ? request.append_length()
+                                                                : request.length();
+                const long reserved = reserve_append(length, &actual);
+                if (reserved < 0)
+                    return reserved;
 
-            request.append_base(actual);
-            request.append_reserved(true);
+                request.append_base(actual);
+                request.append_reserved(true);
+            }
+            else if (!append && !request.position_reserved()) {
+                const u64 length = request.has_append_length() ? request.append_length()
+                                                               : request.length();
+
+                position_reservation reservation{};
+
+                if (!reserve_position(length, reservation))
+                    return -ERANGE;
+
+                request.position_reserved(true);
+                request.position_base(reservation.base);
+                request.position_length(reservation.length);
+                request.position_serial(reservation.serial);
+
+                actual = reservation.base;
+            }
         }
 
         request.offset(actual);
 
         const long result = _parent->submit(request);
 
-        if (result > 0 && (current || request.updates_position()))
-            set_position(actual + static_cast<u64>(result));
+        if (request.append_reserved() && request.updates_position() && result > 0)
+            publish_position(actual + static_cast<u64>(result));
+
+        if (request.position_reserved()) {
+            const bool parked = result == 0 && !request.complete();
+
+            if (!parked && (result < 0 || static_cast<u64>(result) < request.length())) {
+                const u64 before = actual >= request.position_base()
+                                       ? actual - request.position_base()
+                                       : 0;
+                const u64 moved  = before + (result > 0 ? static_cast<u64>(result) : 0);
+
+                const position_reservation reservation{request.position_base(),
+                                                       request.position_length(),
+                                                       request.position_serial()};
+
+                commit_position(reservation, static_cast<i64>(moved));
+                request.position_reserved(false);
+            }
+        }
 
         return result;
     }

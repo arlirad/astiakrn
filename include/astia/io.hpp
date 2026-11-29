@@ -182,6 +182,42 @@ namespace astia::io {
             _append_base = value;
         }
 
+        /// The open file description reserved a range of its shared position
+        /// for this operation before the device transfer started.  The
+        /// reservation travels with the request across a park so a later
+        /// stretch and a short completion still settle the same range.
+        bool position_reserved() const {
+            return _position_reserved;
+        }
+
+        void position_reserved(bool value) {
+            _position_reserved = value;
+        }
+
+        u64 position_base() const {
+            return _position_base;
+        }
+
+        void position_base(u64 value) {
+            _position_base = value;
+        }
+
+        u64 position_length() const {
+            return _position_length;
+        }
+
+        void position_length(u64 value) {
+            _position_length = value;
+        }
+
+        u64 position_serial() const {
+            return _position_serial;
+        }
+
+        void position_serial(u64 value) {
+            _position_serial = value;
+        }
+
         void offset(u64 value) {
             _offset = value;
         }
@@ -375,6 +411,10 @@ namespace astia::io {
         u32                  _append_length           = 0;
         bool                 _append_length_set       = false;
         u64                  _append_base             = 0;
+        bool                 _position_reserved       = false;
+        u64                  _position_base           = 0;
+        u64                  _position_length         = 0;
+        u64                  _position_serial         = 0;
         u8                   _stage                   = 0;
         bool                 _complete                = false;
         bool                 _timeout_set             = false;
@@ -527,6 +567,10 @@ namespace astia::io {
             _request._append_length     = 0;
             _request._append_length_set = false;
             _request._append_base       = 0;
+            _request._position_reserved = false;
+            _request._position_base     = 0;
+            _request._position_length   = 0;
+            _request._position_serial   = 0;
 
             mm::uptr<core::completion<i64>> completion;
 

@@ -218,16 +218,28 @@ namespace astia::fs {
             co_return error_t::ebadf;
 
         const bool current = offset == offset_current;
-        const u64  actual  = current ? current_position() : offset;
+
+        position_reservation reservation{};
+
+        u64 actual = offset;
+
+        if (current) {
+            if (!reserve_position(sized, reservation))
+                co_return error_t::erange;
+
+            actual = reservation.base;
+        }
+
         const bool nonblock =
             (_flags & static_cast<u32>(open_file_status_flags::nonblock)) != 0;
 
         auto result = co_await contract->readv(buffers, actual, token, nonblock);
+
+        if (current)
+            commit_position(reservation, result ? result.value : 0);
+
         if (!result)
             co_return result.error;
-
-        if (result.value > 0 && current)
-            set_position(actual + static_cast<u64>(result.value));
 
         co_return result.value;
     }
@@ -251,7 +263,10 @@ namespace astia::fs {
         const bool current = offset == offset_current;
         const bool append =
             (_flags & static_cast<u32>(open_file_status_flags::append)) != 0;
-        u64 actual = current ? current_position() : offset;
+
+        position_reservation reservation{};
+
+        u64 actual = offset;
 
         auto contract = _parent->as_writable();
         if (!contract)
@@ -262,20 +277,30 @@ namespace astia::fs {
             if (reserved < 0)
                 co_return error_from_errno(-reserved);
         }
+        else if (current) {
+            if (!reserve_position(sized, reservation))
+                co_return error_t::erange;
+
+            actual = reservation.base;
+        }
 
         const bool nonblock =
             (_flags & static_cast<u32>(open_file_status_flags::nonblock)) != 0;
 
         auto result = co_await contract->writev(buffers, actual, token, nonblock);
 
-        if (append)
+        if (append) {
             commit_append(actual, result ? result.value : 0);
+
+            if (result && result.value > 0)
+                publish_position(actual + static_cast<u64>(result.value));
+        }
+        else if (current) {
+            commit_position(reservation, result ? result.value : 0);
+        }
 
         if (!result)
             co_return result.error;
-
-        if (result.value > 0 && (current || append))
-            set_position(actual + static_cast<u64>(result.value));
 
         co_return result.value;
     }
