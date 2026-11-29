@@ -6,6 +6,7 @@
 #include <astia/arch/pci_config.hpp>
 #include <astia/dev/driver.hpp>
 #include <astia/dev/mmio.hpp>
+#include <astia/hw/mmio_window.hpp>
 #include <astia/hw/pci.hpp>
 #include <astia/hw/pci_ecam.hpp>
 #include <astia/log.hpp>
@@ -16,6 +17,9 @@
 #include <cstdio>
 
 namespace {
+    constexpr astia::u64 default_mmio_window_base  = 0xFFFFC00000000000ull;
+    constexpr astia::u64 default_mmio_window_limit = 0xFFFFF00000000000ull;
+
     bool                            fake_page_map_ready   = false;
     astia::u32                      fake_unmap_count      = 0;
     astia::u32                      fake_map_calls        = 0;
@@ -27,8 +31,11 @@ namespace {
     astia::u32                      fake_pci_unmap_calls  = 0;
     bool                            fake_pci_map_result   = true;
     bool                            fake_pci_malformed_va = false;
+    bool                            fake_release_result   = true;
     astia::u64                      fake_pci_unmap_va     = 0;
     astia::u64                      fake_last_map_va      = 0;
+    astia::u64                      fake_window_base      = default_mmio_window_base;
+    astia::u64                      fake_window_limit     = default_mmio_window_limit;
     astia::arch::mmio_borrow_status fake_borrow_status =
         astia::arch::mmio_borrow_status::absent;
     astia::arch::mmio_reserve_result fake_reserve_result =
@@ -65,8 +72,23 @@ namespace {
         fake_pci_unmap_calls  = 0;
         fake_pci_map_result   = true;
         fake_pci_malformed_va = false;
+        fake_release_result   = true;
         fake_pci_unmap_va     = 0;
         fake_last_map_va      = 0;
+        fake_window_base      = default_mmio_window_base;
+        fake_window_limit     = default_mmio_window_limit;
+
+        astia::hw::generic_mmio_window().configure(fake_window_base, fake_window_limit);
+    }
+
+    void use_mmio_window(astia::u64 pages) {
+        fake_window_limit = fake_window_base + pages * astia::mm::page_size;
+
+        astia::hw::generic_mmio_window().configure(fake_window_base, fake_window_limit);
+    }
+
+    astia::hw::mmio_window_allocator& window() {
+        return astia::hw::generic_mmio_window();
     }
 
     bool fake_overlap(astia::u64 first, astia::u64 last, astia::u64 other_first,
@@ -244,13 +266,59 @@ namespace {
         ecam_invalid_va_mode = 0;
         ecam_unmap_va        = 0;
     }
+
+    /// Stand-in for a driver that owns one generic MMIO mapping per BAR: the
+    /// set must be released together when the driver goes away.
+    class fake_mmio_device {
+        public:
+        static constexpr astia::usz capacity = 4;
+
+        bool attach(astia::u64 physical) {
+            if (_count == capacity)
+                return false;
+
+            auto mapping = astia::hw::mmio_mapping::map(physical, astia::mm::page_size);
+            if (!mapping)
+                return false;
+
+            _bars[_count++] = static_cast<astia::hw::mmio_mapping&&>(mapping.value);
+
+            return true;
+        }
+
+        void release_all() {
+            for (astia::usz i = 0; i < _count; ++i) {
+                (void) _bars[i].release();
+            }
+
+            _count = 0;
+        }
+
+        astia::usz count() const {
+            return _count;
+        }
+
+        astia::usz live() const {
+            astia::usz released = 0;
+
+            for (astia::usz i = 0; i < _count; ++i) {
+                released += _bars[i].valid() ? 1 : 0;
+            }
+
+            return released;
+        }
+
+        private:
+        astia::hw::mmio_mapping _bars[capacity]{};
+        astia::usz              _count = 0;
+    };
 } // namespace
 
 namespace astia::arch {
     const u64 kernel_base = 0xFFFF800000000000ull;
 
     mmio_window_bounds mmio_window() {
-        return {0xFFFFC00000000000ull, 0xFFFFF00000000000ull};
+        return {fake_window_base, fake_window_limit};
     }
 
     u32 pci_config_read32(pci_bdf address, u16 offset) {
@@ -313,20 +381,25 @@ namespace astia::arch {
         return mmio_reserve_result::full;
     }
 
-    void mmio_release_generic(u64 virtual_address, u64 mapped_bytes) {
+    bool mmio_release_generic(u64 virtual_address, u64 mapped_bytes) {
         ++fake_release_calls;
 
         if (mapped_bytes == 0)
             ++fake_invalid_release;
+
+        if (!fake_release_result)
+            return false;
 
         for (auto& owner : fake_owners) {
             if (owner.used && !owner.pci && owner.va == virtual_address &&
                 owner.size == mapped_bytes) {
                 owner = {};
 
-                return;
+                return true;
             }
         }
+
+        return false;
     }
 
     bool pci_mmio_map(u64 physical, u64, bool, u64& virtual_address) {
@@ -643,13 +716,14 @@ ASTIA_TEST(mmio_mapping_partial_failure_rolls_back) {
     ASTIA_CHECK(fake_unmap_count == 1);
     ASTIA_CHECK(fake_reserve_calls == 1);
     ASTIA_CHECK(fake_release_calls == 1);
+    ASTIA_CHECK(window().live_extents() == 0);
 
     for (const auto& owner : fake_owners) {
         ASTIA_CHECK(!owner.used);
     }
 }
 
-ASTIA_TEST(mmio_mapping_repeated_failure_reuses_window_cursor) {
+ASTIA_TEST(mmio_mapping_repeated_failure_reuses_window_range) {
     reset_fake_owners();
 
     fake_page_map_ready   = true;
@@ -666,10 +740,219 @@ ASTIA_TEST(mmio_mapping_repeated_failure_reuses_window_cursor) {
     ASTIA_CHECK(!second);
     ASTIA_CHECK(fake_last_map_va == first_va);
     ASTIA_CHECK(fake_release_calls == 2);
+    ASTIA_CHECK(window().live_extents() == 0);
 
     for (const auto& owner : fake_owners) {
         ASTIA_CHECK(!owner.used);
     }
+}
+
+ASTIA_TEST(mmio_window_allocator_reuses_released_ranges) {
+    astia::hw::mmio_window_allocator allocator;
+
+    const astia::u64 base = 0x1'0000'0000ull;
+    const astia::u64 page = astia::mm::page_size;
+
+    allocator.configure(base, base + 4 * page);
+
+    const auto first  = allocator.allocate(page);
+    const auto second = allocator.allocate(2 * page);
+    const auto third  = allocator.allocate(page);
+
+    ASTIA_CHECK(first && second && third);
+    ASTIA_CHECK(first.value == base);
+    ASTIA_CHECK(second.value == base + page);
+    ASTIA_CHECK(third.value == base + 3 * page);
+    ASTIA_CHECK(allocator.live_extents() == 3);
+    ASTIA_CHECK(allocator.allocated_bytes() == 4 * page);
+
+    const auto full = allocator.allocate(page);
+
+    ASTIA_CHECK(!full);
+    ASTIA_CHECK(full.error == astia::error_t::enomem);
+    ASTIA_CHECK(allocator.release(second.value, 2 * page));
+    ASTIA_CHECK(!allocator.holds(second.value, 2 * page));
+    ASTIA_CHECK(allocator.allocated_bytes() == 2 * page);
+
+    const auto reused = allocator.allocate(2 * page);
+
+    ASTIA_CHECK(reused);
+    ASTIA_CHECK(reused.value == second.value);
+    ASTIA_CHECK(allocator.live_extents() == 3);
+    ASTIA_CHECK(allocator.allocated_bytes() == 4 * page);
+}
+
+ASTIA_TEST(mmio_window_allocator_refuses_stale_release) {
+    astia::hw::mmio_window_allocator allocator;
+
+    const astia::u64 base = 0x1'0000'0000ull;
+    const astia::u64 page = astia::mm::page_size;
+
+    allocator.configure(base, base + 4 * page);
+
+    const auto live = allocator.allocate(page);
+
+    ASTIA_CHECK(live && live.value == base);
+
+    // A live extent stays allocated until its exact base and length free it.
+    ASTIA_CHECK(!allocator.release(base, 2 * page));
+    ASTIA_CHECK(!allocator.release(base + page, page));
+    ASTIA_CHECK(allocator.holds(base, page));
+    ASTIA_CHECK(allocator.allocated_bytes() == page);
+
+    ASTIA_CHECK(allocator.release(base, page));
+    ASTIA_CHECK(!allocator.release(base, page));
+    ASTIA_CHECK(allocator.live_extents() == 0);
+
+    const auto reused = allocator.allocate(page);
+
+    ASTIA_CHECK(reused && reused.value == base);
+}
+
+ASTIA_TEST(mmio_mapping_release_returns_range_to_window) {
+    reset_fake_owners();
+
+    fake_page_map_ready = true;
+
+    use_mmio_window(2);
+
+    auto mapping = astia::dev::mmio_mapping::map(0x1'0000'0000ull, 0x1000);
+
+    ASTIA_CHECK(mapping);
+
+    const astia::u64 va = fake_last_map_va;
+
+    ASTIA_CHECK(va == fake_window_base);
+    ASTIA_CHECK(window().holds(va, 0x1000));
+    ASTIA_CHECK(window().allocated_bytes() == 0x1000);
+    ASTIA_CHECK(mapping.value.release());
+    ASTIA_CHECK(!window().holds(va, 0x1000));
+    ASTIA_CHECK(window().live_extents() == 0);
+    ASTIA_CHECK(window().allocated_bytes() == 0);
+
+    auto reused = astia::dev::mmio_mapping::map(0x1'0000'0000ull, 0x1000);
+
+    ASTIA_CHECK(reused);
+    ASTIA_CHECK(fake_last_map_va == va);
+    ASTIA_CHECK(window().holds(va, 0x1000));
+}
+
+ASTIA_TEST(mmio_mapping_double_release_is_idempotent) {
+    reset_fake_owners();
+
+    fake_page_map_ready = true;
+
+    use_mmio_window(2);
+
+    auto mapping = astia::dev::mmio_mapping::map(0x1'0000'0000ull, 0x1000);
+
+    ASTIA_CHECK(mapping);
+
+    const astia::u64 va = fake_last_map_va;
+
+    ASTIA_CHECK(mapping.value.release());
+    ASTIA_CHECK(mapping.value.release());
+    ASTIA_CHECK(!mapping.value.valid());
+    ASTIA_CHECK(fake_unmap_count == 1);
+    ASTIA_CHECK(fake_release_calls == 1);
+    ASTIA_CHECK(!window().holds(va, 0x1000));
+
+    // The range was returned exactly once: a stale release cannot free it again.
+    ASTIA_CHECK(!window().release(va, 0x1000));
+}
+
+ASTIA_TEST(mmio_mapping_release_of_referenced_range_fails_cleanly) {
+    reset_fake_owners();
+
+    fake_page_map_ready = true;
+
+    use_mmio_window(2);
+
+    auto first = astia::dev::mmio_mapping::map(0x1'0000'0000ull, 0x1000);
+
+    ASTIA_CHECK(first);
+
+    const astia::u64 first_va = fake_last_map_va;
+
+    fake_release_result = false;
+
+    ASTIA_CHECK(!first.value.release());
+    ASTIA_CHECK(first.value.valid());
+    ASTIA_CHECK(window().holds(first_va, 0x1000));
+
+    // A refused release must not recycle the range: the next map takes the tail.
+    auto second = astia::dev::mmio_mapping::map(0x1'0000'1000ull, 0x1000);
+
+    ASTIA_CHECK(second);
+    ASTIA_CHECK(fake_last_map_va == first_va + 0x1000);
+
+    fake_release_result = true;
+
+    ASTIA_CHECK(second.value.release());
+    ASTIA_CHECK(first.value.release());
+    ASTIA_CHECK(window().live_extents() == 0);
+}
+
+ASTIA_TEST(mmio_mapping_cycles_do_not_exhaust_window) {
+    reset_fake_owners();
+
+    fake_page_map_ready = true;
+
+    use_mmio_window(2);
+
+    constexpr astia::u32 cycles = 8;
+
+    for (astia::u32 i = 0; i < cycles; ++i) {
+        auto mapping = astia::dev::mmio_mapping::map(0x1'0000'0000ull, 0x1000);
+
+        ASTIA_CHECK(mapping);
+        ASTIA_CHECK(fake_last_map_va == fake_window_base);
+        ASTIA_CHECK(mapping.value.release());
+        ASTIA_CHECK(window().live_extents() == 0);
+    }
+
+    ASTIA_CHECK(fake_reserve_calls == cycles);
+    ASTIA_CHECK(fake_release_calls == cycles);
+    ASTIA_CHECK(window().allocated_bytes() == 0);
+}
+
+ASTIA_TEST(mmio_mapping_driver_set_releases_whole_window) {
+    reset_fake_owners();
+
+    fake_page_map_ready = true;
+
+    use_mmio_window(fake_mmio_device::capacity);
+
+    fake_mmio_device device;
+
+    for (astia::usz i = 0; i < fake_mmio_device::capacity; ++i) {
+        ASTIA_CHECK(device.attach(0x1'0000'0000ull + i * astia::mm::page_size));
+    }
+
+    ASTIA_CHECK(device.count() == fake_mmio_device::capacity);
+    ASTIA_CHECK(device.live() == fake_mmio_device::capacity);
+    ASTIA_CHECK(window().live_extents() == fake_mmio_device::capacity);
+
+    const auto exhausted = astia::dev::mmio_mapping::map(0x2'0000'0000ull, 0x1000);
+
+    ASTIA_CHECK(!exhausted);
+    ASTIA_CHECK(exhausted.error == astia::error_t::enomem);
+
+    device.release_all();
+
+    ASTIA_CHECK(device.live() == 0);
+    ASTIA_CHECK(window().live_extents() == 0);
+    ASTIA_CHECK(window().allocated_bytes() == 0);
+
+    for (astia::usz i = 0; i < fake_mmio_device::capacity; ++i) {
+        ASTIA_CHECK(device.attach(0x1'0000'0000ull + i * astia::mm::page_size));
+    }
+
+    ASTIA_CHECK(window().live_extents() == fake_mmio_device::capacity);
+
+    device.release_all();
+
+    ASTIA_CHECK(window().live_extents() == 0);
 }
 
 ASTIA_TEST(mmio_mapping_release_preserves_pci_owner) {

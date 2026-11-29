@@ -1,6 +1,7 @@
 #pragma once
 
 #include <astia/common.hpp>
+#include <astia/hw/mmio_window.hpp>
 #include <astia/optional.hpp>
 
 namespace astia::hw {
@@ -33,7 +34,12 @@ namespace astia::hw {
             return length_;
         }
 
-        void release();
+        /// Tear the mapping down and return its virtual range to the generic
+        /// MMIO window. Idempotent: a released (or default-constructed)
+        /// mapping returns true and has no effect. Returns false only when the
+        /// arch ownership table refused the release, in which case the
+        /// mapping stays intact for a retry and its range is not recycled.
+        bool release();
 
         private:
         enum class mapping_kind : u8 {
@@ -51,4 +57,10 @@ namespace astia::hw {
         usz          length_       = 0;
         mapping_kind kind_         = mapping_kind::none;
     };
+
+    /// The process-wide virtual-range allocator behind `mmio_mapping::map`.
+    /// The kernel accesses it under the MMIO lock; other callers serialise
+    /// their own access. It is configured from `arch::mmio_window()` on the
+    /// first generic mapping, or explicitly through `configure()`.
+    mmio_window_allocator& generic_mmio_window();
 } // namespace astia::hw
