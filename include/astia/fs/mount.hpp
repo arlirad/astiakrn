@@ -59,6 +59,9 @@ namespace astia::fs {
         virtual long read_directory(const char* path, u64 index, char* name, u32 capacity,
                                     file_type* type, u64* inode);
         virtual long mkdir(const char* path, file_mode mode);
+        /// Create a named FIFO at `path` carrying `mode`.  The filesystem
+        /// backs the node with a pipe buffer shared by every open endpoint.
+        virtual long mkfifo(const char* path, file_mode mode);
         virtual long unlink(const char* path, bool directory);
         /// Unlink `path` only when the filesystem still reports `inode` for
         /// it.  A backend that resolves and removes under one namespace lock

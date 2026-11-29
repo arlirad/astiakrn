@@ -7934,6 +7934,78 @@ int main(int argc, char** argv) {
         printf("astia: open excl symlink ok\n");
     }
 
+    /* 61: named FIFOs on tmpfs.  mkfifo carries S_IFIFO|mode through the
+       AIO ring, the caller's umask shapes the node, a second creation is
+       EEXIST, and both endpoints move bytes through the one node. */
+    {
+        static const char fifo[] = "/tmp/mkfifo-contract";
+
+        struct stat metadata;
+
+        char buffer[8];
+
+        int reader;
+        int writer;
+
+        (void) unlink(fifo);
+
+        unsigned int previous = umask(0077);
+
+        if (previous == (unsigned int) -1)
+            return 311;
+
+        if (mkfifo(fifo, 0666) != 0)
+            return 312;
+
+        if (stat(fifo, &metadata) != 0 || !S_ISFIFO(metadata.st_mode))
+            return 313;
+
+        if ((metadata.st_mode & 07777) != 0600)
+            return 314;
+
+        errno = 0;
+
+        if (mkfifo(fifo, 0600) != -1 || errno != EEXIST)
+            return 315;
+
+        reader = open(fifo, O_RDONLY | O_NONBLOCK);
+        if (reader < 0)
+            return 316;
+
+        if (fstat(reader, &metadata) != 0 || !S_ISFIFO(metadata.st_mode)) {
+            (void) close(reader);
+
+            return 317;
+        }
+
+        writer = open(fifo, O_WRONLY);
+        if (writer < 0) {
+            (void) close(reader);
+
+            return 318;
+        }
+
+        if (write(writer, "fifo", 4) != 4)
+            return 319;
+
+        if (read(reader, buffer, sizeof buffer) != 4 || memcmp(buffer, "fifo", 4) != 0)
+            return 320;
+
+        if (close(writer) != 0)
+            return 321;
+
+        if (close(reader) != 0)
+            return 322;
+
+        if (unlink(fifo) != 0)
+            return 323;
+
+        if (umask(previous) != 0077)
+            return 324;
+
+        printf("astia: mkfifo ok\n");
+    }
+
     {
         int aio_result = aio_deferred_contract();
         if (aio_result != 0)

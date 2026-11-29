@@ -8,6 +8,8 @@
 namespace astia::fs::filesystems::tmpfs_detail {
     inline constexpr u32 oflag_write     = ASTIA_AIO_O_WRONLY;
     inline constexpr u32 oflag_rdwr      = ASTIA_AIO_O_RDWR;
+    inline constexpr u32 oflag_readonly  = ASTIA_AIO_O_RDONLY;
+    inline constexpr u32 oflag_access    = ASTIA_AIO_O_ACCMODE;
     inline constexpr u32 oflag_creat     = ASTIA_AIO_O_CREAT;
     inline constexpr u32 oflag_excl      = ASTIA_AIO_O_EXCL;
     inline constexpr u32 oflag_trunc     = ASTIA_AIO_O_TRUNC;
@@ -71,6 +73,26 @@ namespace astia::fs::filesystems::tmpfs_detail {
             return false;
 
         dst[i] = '\0';
+
+        return true;
+    }
+
+    /// Copy the parent directory of `path` into `out`.
+    inline bool copy_parent(char* out, const char* path) {
+        if (!copy_path(out, path))
+            return false;
+
+        u32 end = 0;
+
+        while (out[end] != '\0') {
+            ++end;
+        }
+
+        while (end > 1 && out[end - 1] != '/') {
+            --end;
+        }
+
+        out[end > 1 ? end - 1 : 1] = '\0';
 
         return true;
     }

@@ -1626,6 +1626,10 @@ namespace astia::fs {
         return 0;
     }
 
+    long make_fifo(const char*, file_mode) {
+        return 0;
+    }
+
     long remove_path(const char* path, bool directory) {
         auto& record = ::astia::io::aio::test_support::detail::last_remove_path_record;
 

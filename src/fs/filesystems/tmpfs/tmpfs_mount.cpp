@@ -3,11 +3,14 @@
 #include "tmpfs_internal.hpp"
 
 namespace astia::fs::filesystems {
+    using tmpfs_detail::copy_parent;
     using tmpfs_detail::copy_path;
+    using tmpfs_detail::oflag_access;
     using tmpfs_detail::oflag_creat;
     using tmpfs_detail::oflag_directory;
     using tmpfs_detail::oflag_excl;
     using tmpfs_detail::oflag_rdwr;
+    using tmpfs_detail::oflag_readonly;
     using tmpfs_detail::oflag_trunc;
     using tmpfs_detail::oflag_write;
     using tmpfs_detail::parent_of;
@@ -132,10 +135,7 @@ namespace astia::fs::filesystems {
                 return {};
             }
 
-            if ((flags & oflag_trunc) != 0 && (flags & (oflag_write | oflag_rdwr)) != 0)
-                existing->truncate_ready(0);
-
-            return mm::share<open_file>(existing, flags);
+            return open_existing(existing, flags);
         }
 
         if ((flags & oflag_creat) == 0) {
@@ -146,23 +146,11 @@ namespace astia::fs::filesystems {
 
         char parent[path_max]{};
 
-        if (!copy_path(parent, path)) {
+        if (!copy_parent(parent, path)) {
             set_error(error, -ENAMETOOLONG);
 
             return {};
         }
-
-        u32 end = 0;
-
-        while (parent[end] != '\0') {
-            ++end;
-        }
-
-        while (end > 1 && parent[end - 1] != '/') {
-            --end;
-        }
-
-        parent[end > 1 ? end - 1 : 1] = '\0';
 
         const file_mode mode =
             attributes != nullptr
@@ -245,15 +233,35 @@ namespace astia::fs::filesystems {
                 return {};
             }
 
-            if ((flags & oflag_trunc) != 0 && (flags & (oflag_write | oflag_rdwr)) != 0)
-                existing->truncate_ready(0);
-
-            return mm::share<open_file>(existing, flags);
+            return open_existing(existing, flags);
         }
 
         set_error(error, -ENOSPC);
 
         return {};
+    }
+
+    mm::shptr<open_file> tmpfs_mount::open_existing(const mm::shptr<tmpfs_file>& node,
+                                                    u32                          flags) {
+        if (auto fifo = node->as_fifo()) {
+            const u32  access    = flags & oflag_access;
+            const bool read      = access != oflag_write;
+            const bool write     = access != oflag_readonly;
+            const u32  endpoints = (read ? pipe_read_endpoint_flag : 0u) |
+                                  (write ? pipe_write_endpoint_flag : 0u);
+
+            auto handle = mm::share<open_file>(node, flags | endpoints);
+
+            if (handle)
+                fifo->open_endpoint(read, write);
+
+            return handle;
+        }
+
+        if ((flags & oflag_trunc) != 0 && (flags & (oflag_write | oflag_rdwr)) != 0)
+            node->truncate_ready(0);
+
+        return mm::share<open_file>(node, flags);
     }
 
     long tmpfs_mount::mkdir(const char* path, file_mode mode) {
@@ -281,19 +289,8 @@ namespace astia::fs::filesystems {
 
             char parent[path_max]{};
 
-            copy_path(parent, path);
-
-            u32 end = 0;
-
-            while (parent[end] != '\0') {
-                ++end;
-            }
-
-            while (end > 1 && parent[end - 1] != '/') {
-                --end;
-            }
-
-            parent[end > 1 ? end - 1 : 1] = '\0';
+            if (!copy_parent(parent, path))
+                return -ENAMETOOLONG;
 
             if (node_type_unlocked(parent) != directory_dir)
                 return -ENOENT;
@@ -317,26 +314,62 @@ namespace astia::fs::filesystems {
         return -ENOSPC;
     }
 
+    long tmpfs_mount::mkfifo(const char* path, file_mode mode) {
+        if (path == nullptr || path[0] != '/')
+            return -EINVAL;
+
+        // The mount root is the existing directory /tmp, never a FIFO.
+        if (string_equal(path, "/"))
+            return -EEXIST;
+
+        const file_mode node_mode(file_type::fifo, mode.permissions().chmod_mask());
+
+        auto file = mm::shptr<tmpfs_file>(new tmpfs_fifo{node_mode});
+        if (!file)
+            return -ENOMEM;
+
+        {
+            core::spinlock_guard guard(_namespace_lock);
+
+            for (u32 i = 0; i < node_capacity(); ++i) {
+                if (entry_table()[i].used && string_equal(entry_table()[i].path, path))
+                    return -EEXIST;
+            }
+
+            char parent[path_max]{};
+
+            if (!copy_parent(parent, path))
+                return -ENAMETOOLONG;
+
+            if (node_type_unlocked(parent) != directory_dir)
+                return -ENOENT;
+
+            for (u32 i = 0; i < node_capacity(); ++i) {
+                if (!entry_table()[i].used) {
+                    if (!copy_path(entry_table()[i].path, path))
+                        return -ENAMETOOLONG;
+
+                    entry_table()[i].used      = true;
+                    entry_table()[i].directory = false;
+                    entry_table()[i].mode      = node_mode;
+                    entry_table()[i].target    = file;
+
+                    return 0;
+                }
+            }
+        }
+
+        return -ENOSPC;
+    }
+
     long tmpfs_mount::symlink(const char* target, const char* path) {
         if (target == nullptr || path == nullptr || path[0] != '/' || target[0] == '\0')
             return -EINVAL;
 
         char parent[path_max]{};
 
-        if (!copy_path(parent, path))
+        if (!copy_parent(parent, path))
             return -ENAMETOOLONG;
-
-        u32 end = 0;
-
-        while (parent[end]) {
-            ++end;
-        }
-
-        while (end > 1 && parent[end - 1] != '/') {
-            --end;
-        }
-
-        parent[end > 1 ? end - 1 : 1] = '\0';
 
         u32 n = 0;
 
@@ -517,13 +550,15 @@ namespace astia::fs::filesystems {
                 }
 
                 selected[length] = '\0';
-                selected_type =
-                    end < path_max && full[end] != '\0'
-                        ? directory_dir
-                        : (entry_table()[i].directory
-                               ? directory_dir
-                               : (entry_table()[i].mode.is_symlink() ? directory_lnk
-                                                                     : directory_reg));
+                selected_type    = end < path_max && full[end] != '\0'
+                                       ? directory_dir
+                                       : (entry_table()[i].directory
+                                              ? directory_dir
+                                              : (entry_table()[i].mode.is_symlink()
+                                                     ? directory_lnk
+                                                     : (entry_table()[i].mode.is_fifo()
+                                                            ? directory_fifo
+                                                            : directory_reg)));
                 selected_inode =
                     entry_table()[i].target ? entry_table()[i].target->inode() : 0;
                 found = true;

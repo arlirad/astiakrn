@@ -18,8 +18,10 @@ namespace astia::fs::filesystems {
             if (entry_table()[i].used && string_equal(entry_table()[i].path, path))
                 return entry_table()[i].directory
                            ? directory_dir
-                           : (entry_table()[i].mode.is_symlink() ? directory_lnk
-                                                                 : directory_reg);
+                           : (entry_table()[i].mode.is_symlink()
+                                  ? directory_lnk
+                                  : (entry_table()[i].mode.is_fifo() ? directory_fifo
+                                                                     : directory_reg));
         }
 
         return directory_unknown;
