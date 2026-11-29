@@ -6,6 +6,7 @@
 
 #include "../headers/icmp.hpp"
 #include "../headers/ipv4.hpp"
+#include "mapping.hpp"
 
 namespace astia::ip {
     namespace {
@@ -52,6 +53,70 @@ namespace astia::ip {
         return request.length;
     }
 
+    namespace {
+        void handle_frag_needed(const net::protocol_packet& packet) {
+            constexpr u32 icmp_length = sizeof(icmp_header);
+
+            if (packet.payload.length < icmp_length + sizeof(ipv4_header))
+                return;
+
+            if (net::internet_checksum_value(packet.payload, packet.payload.length) != 0)
+                return;
+
+            const icmp_header header = packet.payload.slice<icmp_header>();
+
+            if (header.type.get() != icmp_type::destination_unreachable ||
+                header.code != 4)
+                return;
+
+            u8 mtu_bytes[2]{};
+
+            if (!packet.payload.peek(6, mtu_bytes, 2))
+                return;
+
+            const u16 mtu =
+                static_cast<u16>((static_cast<u16>(mtu_bytes[0]) << 8) | mtu_bytes[1]);
+
+            if (mtu == 0)
+                return;
+
+            const u32 quoted = icmp_length;
+
+            u8 version_ihl = 0;
+            u8 protocol    = 0;
+            u8 source[4]{};
+            u8 destination[4]{};
+
+            if (!packet.payload.peek(quoted, &version_ihl, 1) ||
+                !packet.payload.peek(quoted + 9, &protocol, 1) ||
+                !packet.payload.peek(quoted + 12, source, 4) ||
+                !packet.payload.peek(quoted + 16, destination, 4))
+                return;
+
+            if ((version_ihl >> 4) != 4)
+                return;
+
+            const u32 ihl = static_cast<u32>(version_ihl & 0x0f) * 4;
+
+            if (ihl < sizeof(ipv4_header) || packet.payload.length < quoted + ihl)
+                return;
+
+            const auto id = astia::mapper<net::protocol_id, ip_protocol>::from(
+                static_cast<ip_protocol>(protocol));
+
+            if (!id)
+                return;
+
+            // Only TCP consumes PMTU feedback today, but the registry keeps
+            // the door open for UDP or future transports.
+            net::path_mtu(
+                id.value,
+                net::address::from_address(net::address_family::inet, source, 4),
+                net::address::from_address(net::address_family::inet, destination, 4),
+                mtu);
+        }
+    } // namespace
+
     void icmp_protocol::receive(const net::protocol_packet& packet) {
         if (packet.egress == nullptr || !packet.link_source.valid())
             return;
@@ -61,6 +126,16 @@ namespace astia::ip {
             packet.destination.family != net::address_family::inet ||
             packet.destination.length != ipv4_address::size)
             return;
+
+        if (packet.payload.length >= sizeof(icmp_header)) {
+            const icmp_header header = packet.payload.slice<icmp_header>();
+
+            if (header.type.get() == icmp_type::destination_unreachable) {
+                handle_frag_needed(packet);
+
+                return;
+            }
+        }
 
         bool expected = false;
 

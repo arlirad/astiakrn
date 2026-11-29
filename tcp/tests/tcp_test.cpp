@@ -2486,7 +2486,7 @@ void test_sack_recovery_retransmits_next_hole() {
     astia::tcp::route path{};
 
     path.egress           = &link;
-    path.link_destination = astia::net::link_address::from_packet(peer_mac, 6);
+    path.link_destination = astia::net::address::from_packet(peer_mac, 6);
     path.source           = address_of(local_ip);
     path.destination      = address_of(remote_ip);
 
@@ -2647,6 +2647,52 @@ void test_keepalive_reply_resets_idle() {
     astia::net::unregister_protocol(protocol);
 }
 
+void test_path_mtu_shrinks_and_splits() {
+    astia::test::timer_reset();
+
+    astia::tcp::tcp_protocol protocol;
+    capture_ipv4             ipv4;
+    capture_link             link;
+
+    assert(astia::net::register_protocol(protocol));
+    assert(astia::net::register_protocol(ipv4));
+
+    auto* listener = protocol.listen(endpoint_of(local_ip, 80));
+
+    assert(listener != nullptr);
+
+    auto* child = establish(protocol, link, *listener);
+
+    child->peer_window = 8000;
+    child->cwnd        = 4 * 536;
+
+    const u32 first = child->snd_nxt;
+    u8        payload[1000]{};
+
+    assert(protocol.try_send(*child, astia::span<const u8>(payload, sizeof payload)) ==
+           1000);
+
+    astia::net::path_mtu(astia::net::protocol_id::tcp, address_of(local_ip),
+                         address_of(remote_ip), 300);
+
+    assert(child->peer_mss == 248);
+
+    const u32 sends = ipv4.sends;
+
+    astia::test::timer_advance(child->rto_ticks);
+
+    assert(ipv4.sends == sends + 1);
+    assert(static_cast<u32>(last_header(ipv4).sequence) == first);
+    assert(ipv4.length == sizeof(astia::tcp::tcp_header) + 248);
+
+    astia::test::timer_advance(child->rto_ticks);
+
+    assert(static_cast<u32>(last_header(ipv4).sequence) == first + 248);
+
+    astia::net::unregister_protocol(ipv4);
+    astia::net::unregister_protocol(protocol);
+}
+
 int main() {
     test_flags_and_offset();
     test_syn_checksum();
@@ -2686,6 +2732,7 @@ int main() {
     test_sack_recovery_retransmits_next_hole();
     test_keepalive_probes_and_timeout();
     test_keepalive_reply_resets_idle();
+    test_path_mtu_shrinks_and_splits();
 
     return 0;
 }

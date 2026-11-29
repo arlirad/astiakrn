@@ -482,6 +482,27 @@ namespace {
         astia::net::forget(link);
     }
 
+    struct capture_pmtu final : astia::net::protocol {
+        int                 calls = 0;
+        u16                 mtu   = 0;
+        astia::net::address source{};
+        astia::net::address destination{};
+
+        astia::net::protocol_id id() const override {
+            return astia::net::protocol_id::tcp;
+        }
+
+        void receive(const astia::net::protocol_packet&) override {}
+
+        void path_mtu(const astia::net::address& from, const astia::net::address& to,
+                      u16 value) override {
+            ++calls;
+            mtu         = value;
+            source      = from;
+            destination = to;
+        }
+    };
+
     struct counting_ipv4 final : astia::net::protocol {
         astia::ip::ipv4_protocol inner{};
         int                      calls = 0;
@@ -498,6 +519,53 @@ namespace {
             inner.receive(packet);
         }
     };
+
+    void test_icmp_frag_needed_reports_mtu() {
+        constexpr usz total = 20 + 8 + 20 + 8;
+
+        u8 datagram[total]{};
+
+        capture_link link;
+        capture_pmtu probe;
+
+        assert(astia::net::register_protocol(probe));
+
+        fill_ipv4_header(datagram, total, 1); // ICMP
+
+        datagram[20] = 3; // destination unreachable
+        datagram[21] = 4; // fragmentation needed
+
+        put16(datagram + 26, 1400);
+
+        datagram[28] = 0x45; // quoted IPv4 header
+
+        put16(datagram + 30, 40);
+
+        datagram[36] = 64;
+        datagram[37] = 6; // TCP
+
+        for (usz index = 0; index < 4; ++index) {
+            datagram[40 + index] = our_ip[index];
+            datagram[44 + index] = peer_ip[index];
+        }
+
+        put16(datagram + 48, 40000); // quoted source port
+        put16(datagram + 50, 80);
+
+        put16(datagram + 22, 0);
+        put16(datagram + 22, internet_checksum_value(datagram + 20, total - 20));
+
+        receive(link, datagram, total);
+
+        assert(probe.calls == 1);
+        assert(probe.mtu == 1400);
+        assert(probe.source.bytes[0] == our_ip[0]);
+        assert(probe.source.bytes[3] == our_ip[3]);
+        assert(probe.destination.bytes[0] == peer_ip[0]);
+        assert(probe.destination.bytes[3] == peer_ip[3]);
+
+        astia::net::unregister_protocol(probe);
+    }
 
     void test_nested_ipv4_dispatch() {
         u8 outer[40]{};
@@ -537,6 +605,7 @@ int main() {
     test_receive_ignores_other_protocols();
     test_receive_rejects_bad_ip_checksum();
     test_receive_rejects_fragments();
+    test_icmp_frag_needed_reports_mtu();
     test_nested_ipv4_dispatch();
     test_arp_request_answer();
     test_arp_reply_learns();

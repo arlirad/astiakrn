@@ -242,6 +242,11 @@ namespace astia::tcp {
 
         void receive(const net::protocol_packet& packet) override;
 
+        /// ICMP frag-needed feedback: shrink the path MSS for matching
+        /// connections so new segments and retransmissions fit.
+        void path_mtu(const net::address& source, const net::address& destination,
+                      u16 mtu) override;
+
         /// Register a passive opener on `local` (port must be non-zero).
         /// `backlog` caps unaccepted children; zero is rounded up to one.
         connection* listen(endpoint local, u32 backlog = connection::default_backlog);
@@ -317,6 +322,7 @@ namespace astia::tcp {
         void sample_rtt(connection& value, u64 sample);
         void fast_retransmit(connection& value);
         void retransmit_hole(connection& value);
+        void transmit_queued(connection& value, connection::unacked_segment& segment);
         u32  flight_size(const connection& value) const;
 
         /// Recycle a TIME_WAIT TCB when the fixed table is exhausted.

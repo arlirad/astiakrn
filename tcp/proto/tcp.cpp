@@ -177,6 +177,30 @@ namespace astia::tcp {
         return net::protocol_id::tcp;
     }
 
+    void tcp_protocol::path_mtu(const net::address& source,
+                                const net::address& destination, u16 mtu) {
+        // 20-byte IPv4 header plus our 32-byte TCP header ceiling (20 bytes
+        // plus the timestamp option).  Keep a sane floor for tiny MTUs.
+        if (mtu <= 52)
+            return;
+
+        const u16 limit = static_cast<u16>(mtu - 52);
+
+        if (limit < 64)
+            return;
+
+        for (connection& value : _connections) {
+            if (!value.used || value.state == connection_state::listen)
+                continue;
+
+            if (value.source != source || value.destination != destination)
+                continue;
+
+            if (value.peer_mss > limit)
+                value.peer_mss = limit;
+        }
+    }
+
     tcp_protocol::tcp_protocol() {
         static u32 counter = 0;
 
@@ -1134,8 +1158,7 @@ namespace astia::tcp {
         lost->retransmitted = true;
         lost->recovery_sent = true;
 
-        drive(send_segment(value, lost->flags, lost->seq, value.rcv_nxt,
-                           span<const u8>(lost->data, lost->length), false));
+        transmit_queued(value, *lost);
 
         restart_timer(value);
     }
@@ -1149,11 +1172,36 @@ namespace astia::tcp {
 
             segment.recovery_sent = true;
 
-            drive(send_segment(value, segment.flags, segment.seq, value.rcv_nxt,
-                               span<const u8>(segment.data, segment.length), false));
+            transmit_queued(value, segment);
 
             return;
         }
+    }
+
+    void tcp_protocol::transmit_queued(connection&                  value,
+                                       connection::unacked_segment& segment) {
+        u16 chunk = segment.length;
+
+        if (value.peer_mss != 0 && chunk > value.peer_mss)
+            chunk = value.peer_mss;
+
+        drive(send_segment(value, segment.flags, segment.seq, value.rcv_nxt,
+                           span<const u8>(segment.data, chunk), false));
+
+        if (chunk == segment.length)
+            return;
+
+        // PMTU shrank under a queued segment: keep the unsent suffix queued
+        // at its advanced sequence number.
+        const u16 remaining = static_cast<u16>(segment.length - chunk);
+
+        for (u16 index = 0; index < remaining; ++index) {
+            segment.data[index] = segment.data[index + chunk];
+        }
+
+        segment.seq += chunk;
+        segment.length  = remaining;
+        segment.sent_at = arch::timer_ticks();
     }
 
     void tcp_protocol::enter_time_wait(connection& value) {
@@ -1636,8 +1684,7 @@ namespace astia::tcp {
 
         oldest->retransmitted = true;
 
-        drive(send_segment(value, oldest->flags, oldest->seq, value.rcv_nxt,
-                           span<const u8>(oldest->data, oldest->length), false));
+        transmit_queued(value, *oldest);
 
         value.rto_ticks = value.rto_ticks < connection::max_rto_ticks / 2
                               ? value.rto_ticks * 2
