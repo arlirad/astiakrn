@@ -20,6 +20,7 @@ namespace astia::rtl8139 {
     constexpr uint32_t rx_header_size        = 4;
     constexpr uint32_t rx_crc_size           = 4;
     constexpr uint32_t rx_max_frame_with_crc = 4096;
+    constexpr unsigned rx_drain_limit        = 32;
     constexpr uint32_t tx_descriptor_count   = 4;
     constexpr uint32_t tx_max_frame          = 1792;
 
@@ -200,6 +201,25 @@ namespace astia::rtl8139 {
         return ring[ring_offset(offset)];
     }
 
+    inline uint16_t rx_header_status(const uint8_t* ring, uint16_t cursor) {
+        return static_cast<uint16_t>(ring_byte(ring, cursor)) |
+               static_cast<uint16_t>(ring_byte(ring, cursor + 1) << 8);
+    }
+
+    inline uint16_t rx_header_length(const uint8_t* ring, uint16_t cursor) {
+        return static_cast<uint16_t>(ring_byte(ring, cursor + 2)) |
+               static_cast<uint16_t>(ring_byte(ring, cursor + 3) << 8);
+    }
+
+    inline bool rx_length_usable(uint16_t wire_length) {
+        return wire_length >= rx_crc_size && wire_length <= rx_max_frame_with_crc;
+    }
+
+    inline uint16_t rx_next_offset(uint16_t cursor, uint16_t wire_length) {
+        return ring_offset(
+            (static_cast<uint32_t>(cursor) + rx_header_size + wire_length + 3u) & ~3u);
+    }
+
     inline rx_inspect_result inspect_rx_packet(const uint8_t* ring, uint16_t cursor,
                                                rx_packet& result) {
         result = {};
@@ -207,17 +227,14 @@ namespace astia::rtl8139 {
         if (ring == nullptr)
             return rx_inspect_result::malformed;
 
-        const uint16_t status = static_cast<uint16_t>(ring_byte(ring, cursor)) |
-                                static_cast<uint16_t>(ring_byte(ring, cursor + 1) << 8);
-        const uint16_t wire_length =
-            static_cast<uint16_t>(ring_byte(ring, cursor + 2)) |
-            static_cast<uint16_t>(ring_byte(ring, cursor + 3) << 8);
+        const uint16_t status      = rx_header_status(ring, cursor);
+        const uint16_t wire_length = rx_header_length(ring, cursor);
 
         if (status == 0 && wire_length == 0)
             return rx_inspect_result::empty;
 
-        if ((status & rx_status_ok) == 0 || wire_length < rx_crc_size ||
-            wire_length > rx_max_frame_with_crc)
+        if ((status & rx_status_ok) == 0 || (status & rx_status_frame_alignment) != 0 ||
+            !rx_length_usable(wire_length))
             return rx_inspect_result::malformed;
 
         const uint16_t payload_offset =
@@ -233,11 +250,39 @@ namespace astia::rtl8139 {
         result.view.length = payload_length;
         result.view.wire_length = wire_length;
         result.view.ring_offset = cursor;
-        result.view.next_offset = ring_offset(
-            (static_cast<uint32_t>(cursor) + rx_header_size + wire_length + 3u) & ~3u);
-        result.view.status = status;
+        result.view.next_offset = rx_next_offset(cursor, wire_length);
+        result.view.status      = status;
 
         return rx_inspect_result::ready;
+    }
+
+    enum class rx_recovery_result : uint8_t { stalled, skipped, reset };
+
+    struct rx_recovery {
+        uint16_t           next_offset = 0;
+        rx_recovery_result result      = rx_recovery_result::stalled;
+    };
+
+    /// Chooses the cursor for the entry at `cursor` after it was classified as
+    /// malformed.  A usable wire length gives the exact next packet boundary;
+    /// an unusable one resynchronizes to the device's write pointer, and the
+    /// hardware-cursor-equals-cursor case falls back to skipping the header so
+    /// the scan always makes progress.
+    inline rx_recovery recover_rx_packet(const uint8_t* ring, uint16_t cursor,
+                                         uint16_t hardware_cursor) {
+        if (ring != nullptr) {
+            const uint16_t wire_length = rx_header_length(ring, cursor);
+
+            if (rx_length_usable(wire_length))
+                return {rx_next_offset(cursor, wire_length), rx_recovery_result::skipped};
+        }
+
+        const uint16_t normalized = ring_offset(hardware_cursor);
+        if (normalized != cursor)
+            return {normalized, rx_recovery_result::reset};
+
+        return {ring_offset(static_cast<uint32_t>(cursor) + rx_header_size),
+                rx_recovery_result::reset};
     }
 
     class rx_ring final {
@@ -277,17 +322,58 @@ namespace astia::rtl8139 {
             return true;
         }
 
-        bool recycle_to(uint16_t next) {
-            const uint16_t normalized = ring_offset(next);
+        rx_recovery_result recover_malformed(uint16_t hardware_cursor) {
+            if (_data == nullptr)
+                return rx_recovery_result::stalled;
 
-            if (_data == nullptr || normalized == _cursor)
-                return false;
+            const rx_recovery recovery =
+                recover_rx_packet(_data, _cursor, hardware_cursor);
 
-            _cursor = normalized;
+            _cursor = recovery.next_offset;
 
-            return true;
+            return recovery.result;
         }
     };
+
+    /// Bounded receive drain shared by the IRQ and polling paths.  Every
+    /// malformed entry moves the cursor before the next iteration, so the
+    /// limit is the only bound needed to keep a corrupted ring from spinning.
+    /// `progress` runs after every consumed entry with the new cursor and
+    /// whether the entry was dropped, letting the driver publish CAPR.
+    template <typename Deliver, typename Progress>
+    unsigned drain_rx(rx_ring& ring, uint16_t hardware_cursor, unsigned limit,
+                      Deliver&& deliver, Progress&& progress) {
+        unsigned serviced = 0;
+
+        rx_packet packet{};
+
+        while (serviced < limit && ring.pending(hardware_cursor)) {
+            const rx_inspect_result result = ring.acquire(packet);
+
+            if (result == rx_inspect_result::empty)
+                break;
+
+            if (result == rx_inspect_result::malformed) {
+                if (ring.recover_malformed(hardware_cursor) ==
+                    rx_recovery_result::stalled)
+                    break;
+
+                progress(ring.cursor(), true);
+            }
+            else {
+                deliver(packet);
+
+                if (!ring.recycle(packet))
+                    break;
+
+                progress(ring.cursor(), false);
+            }
+
+            ++serviced;
+        }
+
+        return serviced;
+    }
 
     using tx_request = astia::net::tx_request;
 
