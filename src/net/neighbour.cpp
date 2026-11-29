@@ -65,6 +65,24 @@ namespace astia::net {
             return true;
         }
 
+        /// Copies `address` into a neighbour key.  The length check repeats at
+        /// the store site so the bound stays visible to the optimiser inside
+        /// coroutines, where a caller-side check is lost across suspension
+        /// points (GCC 16 -Wstringop-overflow).
+        bool store_address(u8 (&destination)[protocol_address::max_length],
+                           span<const u8> address) {
+            const usz length = address.size();
+
+            if (length == 0 || length > protocol_address::max_length)
+                return false;
+
+            for (usz index = 0; index < length; ++index) {
+                destination[index] = address[index];
+            }
+
+            return true;
+        }
+
         u64 retry_ticks() {
             const u32 hz = arch::timer_hz();
             if (hz == 0)
@@ -98,15 +116,14 @@ namespace astia::net {
 
                 reset_pending(entry);
 
+                if (!store_address(entry.address, address))
+                    return nullptr;
+
                 entry.egress     = &egress;
                 entry.protocol   = protocol;
                 entry.length     = static_cast<u8>(address.size());
                 entry.refs       = 1; // waiter
                 entry.registered = true;
-
-                for (u32 index = 0; index < entry.length; ++index) {
-                    entry.address[index] = address[index];
-                }
 
                 return &entry;
             }
@@ -345,15 +362,14 @@ namespace astia::net {
             }
 
             if (free_entry != nullptr && !free_entry->used) {
+                if (!store_address(free_entry->address, address))
+                    return;
+
                 free_entry->egress   = &egress;
                 free_entry->protocol = protocol;
                 free_entry->length   = static_cast<u8>(address.size());
                 free_entry->resolved = resolved;
                 free_entry->used     = true;
-
-                for (u32 index = 0; index < free_entry->length; ++index) {
-                    free_entry->address[index] = address[index];
-                }
             }
         }
 
