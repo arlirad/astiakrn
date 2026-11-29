@@ -131,6 +131,7 @@ namespace astia::tcp {
         bool                   used              = false;
         u16                    parent            = 0xffff;
         u32                    refs              = 0;
+        u32                    wake_pending      = 0;
         u8*                    rx_buffer         = nullptr;
         u32                    rx_head           = 0;
         u32                    rx_tail           = 0;
@@ -146,6 +147,7 @@ namespace astia::tcp {
 
         struct waiter {
             waiter*              next = nullptr;
+            connection*          conn = nullptr;
             core::completion<u8> done{};
             u32                  refs  = 0;
             waiter_state         state = waiter_state::free;
@@ -275,6 +277,11 @@ namespace astia::tcp {
 
         void abort(connection& value);
 
+        private:
+        /// `abort` variant for callers that already hold the protocol lock.
+        void abort_locked(connection& value);
+
+        public:
         /// Configure keepalive for one connection.  Times are in timer ticks;
         /// zero is rounded up to one.
         void configure_keepalive(connection& value, bool enabled, u32 idle_ticks,
@@ -291,6 +298,9 @@ namespace astia::tcp {
         static u32 segment_advance(const connection::unacked_segment& value);
 
         u32 connection_count() const;
+
+        /// Read one connection's state under the protocol lock.
+        connection_state state_of(connection& value) const;
 
         /// Await one of `events` on `value`; consumes the matching bit.
         core::task<i64> wait(connection& value, u32 events, core::cltoken token = {});
@@ -355,12 +365,21 @@ namespace astia::tcp {
                                          span<const u8> payload, bool track = true);
 
         connection::waiter* acquire_waiter(connection& value);
+        void                deliver_wakes(connection::waiter* list);
         void                release_waiter(connection& value, connection::waiter* waiter);
 
         static void retransmit_trampoline(void* context);
         static void time_wait_trampoline(void* context);
         static void persist_trampoline(void* context);
         static void keepalive_trampoline(void* context);
+
+        friend struct state_scope;
+
+        /// Serialises every TCB/table mutation.  RX, timer callbacks and
+        /// task-side socket operations all take it; egress submission must
+        /// stay synchronous, which the current link stack guarantees.
+        mutable core::spinlock _state_lock;
+        connection::waiter*    _wake_head = nullptr;
 
         connection _connections[max_connections]{};
         u32        _isn_state = 0;
