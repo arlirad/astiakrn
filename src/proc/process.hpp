@@ -358,11 +358,18 @@ namespace astia::proc {
                 .store(0, astia::memory_order::release);
         }
 
-        void signal_state_change(signal_number signal);
-        void interrupt_signal_io(signal_number signal);
-        void request_kill();
-        i64  alarm(u32 seconds, u64 now, u32 hz);
-        void expire_alarm(u64 now);
+        struct real_timer_state {
+            u64 deadline = 0;
+            u64 interval = 0;
+        };
+
+        void             signal_state_change(signal_number signal);
+        void             interrupt_signal_io(signal_number signal);
+        void             request_kill();
+        i64              alarm(u32 seconds, u64 now, u32 hz);
+        real_timer_state set_real_timer(u64 value_ticks, u64 interval_ticks, u64 now);
+        real_timer_state real_timer() const;
+        void             expire_alarm(u64 now);
 
         void signal_termination(signal_number signal) {
             _termination_signal = static_cast<i32>(signal);
@@ -761,16 +768,18 @@ namespace astia::proc {
         // These are observed by registry, scheduler, and wait paths that do
         // not hold _lifecycle_lock. Keep the byte-sized representation
         // and publish transitions explicitly rather than widening the record.
-        mutable u8   _state                 = static_cast<u8>(process_state::fresh);
-        i32          _exit_status           = 0;
-        i32          _termination_signal    = 0;
-        i32          _stop_signal           = 0;
-        mutable u8   _stop_event            = 0;
-        mutable u8   _continued_event       = 0;
-        mutable u8   _exit_requested        = 0;
-        mutable i32  _requested_exit_status = 0;
-        signal_state _signals{};
-        u64          _alarm_deadline = 0;
+        mutable u8             _state       = static_cast<u8>(process_state::fresh);
+        i32                    _exit_status = 0;
+        i32                    _termination_signal    = 0;
+        i32                    _stop_signal           = 0;
+        mutable u8             _stop_event            = 0;
+        mutable u8             _continued_event       = 0;
+        mutable u8             _exit_requested        = 0;
+        mutable i32            _requested_exit_status = 0;
+        signal_state           _signals{};
+        u64                    _alarm_deadline = 0;
+        u64                    _alarm_interval = 0;
+        mutable core::spinlock _alarm_lock{};
 
         mm::shptr<thread>      _threads[max_threads_per_process];
         u32                    _thread_count = 0;

@@ -1173,44 +1173,65 @@ namespace astia::proc {
     }
 
     i64 process::alarm(u32 seconds, u64 now, u32 hz) {
-        u64 next = 0;
+        const u64 duration = static_cast<u64>(seconds) * hz;
 
-        if (seconds != 0) {
-            const u64 duration = static_cast<u64>(seconds) * hz;
+        const real_timer_state previous = set_real_timer(duration, 0, now);
 
-            next = UINT64_MAX - now < duration ? UINT64_MAX : now + duration;
-        }
-
-        const u64 previous = astia::atomic_ref<u64>(_alarm_deadline)
-                                 .exchange(next, astia::memory_order::acq_rel);
-
-        if (previous == 0 || previous <= now)
+        if (previous.deadline == 0 || previous.deadline <= now)
             return 0;
 
-        const u64 remaining = previous - now;
+        const u64 remaining = previous.deadline - now;
 
-        return static_cast<i64>((remaining + hz - 1) / hz);
+        return static_cast<i64>(remaining / hz + (remaining % hz != 0));
+    }
+
+    process::real_timer_state process::set_real_timer(u64 value_ticks, u64 interval_ticks,
+                                                      u64 now) {
+        arch::interrupt_spinlock_guard guard(_alarm_lock);
+
+        const real_timer_state previous{_alarm_deadline, _alarm_interval};
+
+        if (value_ticks == 0) {
+            _alarm_deadline = 0;
+            _alarm_interval = 0;
+        }
+        else {
+            _alarm_deadline = ~u64{0} - now < value_ticks ? ~u64{0} : now + value_ticks;
+            _alarm_interval = interval_ticks;
+        }
+
+        return previous;
+    }
+
+    process::real_timer_state process::real_timer() const {
+        arch::interrupt_spinlock_guard guard(_alarm_lock);
+
+        return {_alarm_deadline, _alarm_interval};
     }
 
     void process::expire_alarm(u64 now) {
         if (state() == process_state::zombie || state() == process_state::dead)
             return;
 
-        u64 deadline =
-            astia::atomic_ref<u64>(_alarm_deadline).load(astia::memory_order::acquire);
+        u64 interval = 0;
 
-        while (deadline != 0 && deadline <= now) {
-            if (astia::atomic_ref<u64>(_alarm_deadline)
-                    .compare_exchange_strong(deadline, 0, astia::memory_order::acq_rel,
-                                             astia::memory_order::acquire)) {
-                (void) _signals.send(signal_number::alrm);
-                interrupt_signal_io(signal_number::alrm);
-                wake_signal_waiters();
-                wake_waiters();
+        {
+            arch::interrupt_spinlock_guard guard(_alarm_lock);
 
+            if (_alarm_deadline == 0 || _alarm_deadline > now)
                 return;
-            }
+
+            interval = _alarm_interval;
+            if (interval == 0)
+                _alarm_deadline = 0;
+            else
+                _alarm_deadline = ~u64{0} - now < interval ? ~u64{0} : now + interval;
         }
+
+        (void) _signals.send(signal_number::alrm);
+        interrupt_signal_io(signal_number::alrm);
+        wake_signal_waiters();
+        wake_waiters();
     }
 
     mm::shptr<thread> process::take_thread(thread* value) {

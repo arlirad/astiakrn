@@ -101,6 +101,8 @@ namespace astia::sys {
         setresuid             = 81,
         setresgid             = 82,
         times                 = 83,
+        setitimer             = 84,
+        getitimer             = 85,
     };
 
     /// How many registers the ABI hands every trap — and so the most

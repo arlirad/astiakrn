@@ -19,7 +19,7 @@
  *
  * Return convention: >= 0 on success, or a negative value from
  * <astia/api/errno.h>.  Public syscall numbers are architecture-independent.
- * The table is contiguous 0..83; uname lives at 70 and new public calls append
+ * The table is contiguous 0..85; uname lives at 70 and new public calls append
  * from 84.  The API_VERSION constant below versions the AIO ring layout, not
  * the syscall table.
  *
@@ -68,7 +68,7 @@ extern "C" {
 enum { API_VERSION = 1 };
 
 /* ------------------------------------------------------------------ */
-/* syscall numbers — architecture-independent, contiguous 0..83.      */
+/* syscall numbers — architecture-independent, contiguous 0..85.      */
 /* ------------------------------------------------------------------ */
 
 enum {
@@ -158,6 +158,8 @@ enum {
     SYS_SETRESUID             = 81,
     SYS_SETRESGID             = 82,
     SYS_TIMES                 = 83,
+    SYS_SETITIMER             = 84,
+    SYS_GETITIMER             = 85,
 };
 
 /* System power operations for astia_power().  These values are part of the
@@ -181,6 +183,22 @@ typedef struct astia_timespec {
     int64_t tv_sec;
     int64_t tv_nsec;
 } astia_timespec;
+
+typedef struct astia_timeval {
+    int64_t tv_sec;
+    int64_t tv_usec;
+} astia_timeval;
+
+typedef struct astia_itimerval {
+    astia_timeval it_interval;
+    astia_timeval it_value;
+} astia_itimerval;
+
+enum {
+    ASTIA_ITIMER_REAL    = 0,
+    ASTIA_ITIMER_VIRTUAL = 1,
+    ASTIA_ITIMER_PROF    = 2,
+};
 
 typedef struct astia_thread_stack_info {
     uint64_t stack_addr;
@@ -734,6 +752,16 @@ static inline long astia_getsid(int32_t pid) {
 
 static inline long astia_alarm(uint32_t seconds) {
     return astia_raw6(SYS_ALARM, (long) seconds, 0, 0, 0, 0, 0);
+}
+
+static inline long astia_setitimer(int32_t which, const astia_itimerval* value,
+                                   astia_itimerval* old_value) {
+    return astia_raw6(SYS_SETITIMER, (long) which, (long) value, (long) old_value, 0, 0,
+                      0);
+}
+
+static inline long astia_getitimer(int32_t which, astia_itimerval* value) {
+    return astia_raw6(SYS_GETITIMER, (long) which, (long) value, 0, 0, 0, 0);
 }
 
 static inline long astia_kill(int32_t pid, int32_t signal) {

@@ -838,6 +838,239 @@ static void libc_one_shot_handler(int signal_number) {
     (void) signal_number;
 }
 
+static volatile int libc_itimer_alarms;
+
+static void libc_itimer_handler(int signal_number) {
+    (void) signal_number;
+    ++libc_itimer_alarms;
+}
+
+static long long libc_timeval_usec(const struct timeval* value) {
+    return (long long) value->tv_sec * 1000000 + value->tv_usec;
+}
+
+static void libc_sleep_ms(long milliseconds) {
+    struct timespec delay = {milliseconds / 1000, (milliseconds % 1000) * 1000000};
+
+    while (nanosleep(&delay, &delay) != 0 && errno == EINTR) {
+    }
+}
+
+static int libc_setitimer_checks(void) {
+    struct sigaction action = {0};
+    struct sigaction previous;
+    struct itimerval value;
+    struct itimerval old;
+    struct itimerval current;
+
+    long long first;
+    long long second;
+    int       settled;
+    int       result = 0;
+
+    action.sa_handler = libc_itimer_handler;
+
+    if (sigemptyset(&action.sa_mask) != 0 || sigaction(SIGALRM, &action, &previous) != 0)
+        return 425;
+
+    libc_itimer_alarms = 0;
+
+    memset(&value, 0, sizeof value);
+
+    value.it_value.tv_usec = 50000;
+
+    if (setitimer(ITIMER_REAL, &value, &old) != 0 ||
+        libc_timeval_usec(&old.it_value) != 0 ||
+        libc_timeval_usec(&old.it_interval) != 0) {
+        result = 426;
+
+        goto restore;
+    }
+
+    if (getitimer(ITIMER_REAL, &current) != 0) {
+        result = 427;
+
+        goto restore;
+    }
+
+    first = libc_timeval_usec(&current.it_value);
+
+    if (first <= 0 || first > 50000) {
+        result = 428;
+
+        goto restore;
+    }
+
+    libc_sleep_ms(150);
+
+    if (libc_itimer_alarms != 1) {
+        result = 429;
+
+        goto restore;
+    }
+
+    if (getitimer(ITIMER_REAL, &current) != 0 ||
+        libc_timeval_usec(&current.it_value) != 0 ||
+        libc_timeval_usec(&current.it_interval) != 0) {
+        result = 430;
+
+        goto restore;
+    }
+
+    libc_sleep_ms(80);
+
+    if (libc_itimer_alarms != 1) {
+        result = 431;
+
+        goto restore;
+    }
+
+    libc_itimer_alarms = 0;
+
+    memset(&value, 0, sizeof value);
+
+    value.it_value.tv_usec    = 30000;
+    value.it_interval.tv_usec = 30000;
+
+    if (setitimer(ITIMER_REAL, &value, NULL) != 0) {
+        result = 432;
+
+        goto restore;
+    }
+
+    libc_sleep_ms(200);
+
+    if (libc_itimer_alarms < 2) {
+        result = 433;
+
+        goto restore;
+    }
+
+    memset(&value, 0, sizeof value);
+
+    if (setitimer(ITIMER_REAL, &value, NULL) != 0) {
+        result = 434;
+
+        goto restore;
+    }
+
+    libc_sleep_ms(80);
+
+    settled = libc_itimer_alarms;
+
+    libc_sleep_ms(80);
+
+    if (libc_itimer_alarms != settled) {
+        result = 435;
+
+        goto restore;
+    }
+
+    memset(&value, 0, sizeof value);
+
+    value.it_value.tv_usec = 200000;
+
+    if (setitimer(ITIMER_REAL, &value, NULL) != 0 ||
+        getitimer(ITIMER_REAL, &current) != 0) {
+        result = 436;
+
+        goto restore;
+    }
+
+    first = libc_timeval_usec(&current.it_value);
+
+    libc_sleep_ms(50);
+
+    if (getitimer(ITIMER_REAL, &current) != 0) {
+        result = 437;
+
+        goto restore;
+    }
+
+    second = libc_timeval_usec(&current.it_value);
+
+    if (first <= second || second <= 0) {
+        result = 438;
+
+        goto restore;
+    }
+
+    memset(&value, 0, sizeof value);
+
+    if (setitimer(ITIMER_REAL, &value, NULL) != 0) {
+        result = 439;
+
+        goto restore;
+    }
+
+    libc_itimer_alarms = 0;
+
+    memset(&value, 0, sizeof value);
+
+    value.it_value.tv_usec    = 200000;
+    value.it_interval.tv_usec = 30000;
+
+    if (setitimer(ITIMER_REAL, &value, NULL) != 0) {
+        result = 440;
+
+        goto restore;
+    }
+
+    (void) alarm(0);
+
+    if (getitimer(ITIMER_REAL, &current) != 0 ||
+        libc_timeval_usec(&current.it_value) != 0 ||
+        libc_timeval_usec(&current.it_interval) != 0) {
+        result = 441;
+
+        goto restore;
+    }
+
+    libc_sleep_ms(100);
+
+    if (libc_itimer_alarms != 0) {
+        result = 442;
+
+        goto restore;
+    }
+
+    if (alarm(1) != 0 || getitimer(ITIMER_REAL, &current) != 0 ||
+        libc_timeval_usec(&current.it_value) < 900000 ||
+        libc_timeval_usec(&current.it_value) > 1000000 ||
+        libc_timeval_usec(&current.it_interval) != 0) {
+        result = 443;
+
+        goto restore;
+    }
+
+    (void) alarm(0);
+
+    memset(&value, 0, sizeof value);
+
+    errno = 0;
+
+    if (setitimer(ITIMER_VIRTUAL, &value, NULL) != -1 || errno != EINVAL) {
+        result = 444;
+
+        goto restore;
+    }
+
+    errno = 0;
+
+    if (getitimer(ITIMER_PROF, &current) != -1 || errno != EINVAL) {
+        result = 445;
+
+        goto restore;
+    }
+
+restore:
+
+    if (sigaction(SIGALRM, &previous, NULL) != 0 && result == 0)
+        result = 446;
+
+    return result;
+}
+
 static void libc_signal_handler(int signal_number) {
     if (signal_number == SIGUSR2)
         ++libc_signal_calls;
@@ -6852,6 +7085,14 @@ int main(int argc, char** argv) {
 
         if (sigaction(SIGALRM, &action, NULL) != 0)
             return 111;
+    }
+
+    {
+        const int result = libc_setitimer_checks();
+        if (result != 0)
+            return result;
+
+        printf("astia: setitimer ok\n");
     }
 
     {
