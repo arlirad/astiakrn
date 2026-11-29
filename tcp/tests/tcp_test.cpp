@@ -2486,7 +2486,7 @@ void test_sack_recovery_retransmits_next_hole() {
     astia::tcp::route path{};
 
     path.egress           = &link;
-    path.link_destination = astia::net::link_address::from_packet(peer_mac, 6);
+    path.link_destination = astia::net::address::from_packet(peer_mac, 6);
     path.source           = address_of(local_ip);
     path.destination      = address_of(remote_ip);
 

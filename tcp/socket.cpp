@@ -5,6 +5,7 @@
 #include <astia/mm/share.hpp>
 #include <astia/net/neighbour.hpp>
 #include <astia/net/registry.hpp>
+#include <astia/net/route.hpp>
 
 #include <new>
 
@@ -56,46 +57,21 @@ namespace astia::tcp {
 
         core::task<i64> resolve(const endpoint& destination, route& out,
                                 core::cltoken token) {
-            net::link*                   link  = nullptr;
-            const net::protocol_address* local = nullptr;
+            const auto decision = net::select_route(destination.host);
 
-            for (u32 device = 0; device < net::devices().count(); ++device) {
-                net::link* candidate = net::devices().at(device)->attached();
-                if (candidate == nullptr)
-                    continue;
-
-                for (u32 index = 0; index < candidate->address_count(); ++index) {
-                    const net::protocol_address* address = candidate->address_at(index);
-
-                    if (address == nullptr ||
-                        address->protocol != net::protocol_id::ipv4 ||
-                        address->length != 4)
-                        continue;
-
-                    link  = candidate;
-                    local = address;
-
-                    break;
-                }
-
-                if (link != nullptr)
-                    break;
-            }
-
-            if (link == nullptr || local == nullptr)
+            if (!decision || decision.value.reject)
                 co_return -ENETUNREACH;
 
-            const auto resolved =
-                co_await net::discover(*link, net::protocol_id::ipv4,
-                                       span<const u8>(destination.host.bytes, 4), token);
+            const auto resolved = co_await net::discover(
+                *decision.value.egress, net::protocol_id::ipv4,
+                span<const u8>(decision.value.next_hop.bytes, 4), token);
             if (!resolved)
                 co_return error_errno(resolved.error);
 
-            out.egress           = link;
+            out.egress           = decision.value.egress;
             out.link_destination = resolved.value;
-            out.source =
-                net::address::from_address(net::address_family::inet, local->bytes, 4);
-            out.destination = destination.host;
+            out.source           = decision.value.source;
+            out.destination      = destination.host;
 
             co_return 0;
         }
