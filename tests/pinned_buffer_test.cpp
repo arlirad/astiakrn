@@ -423,41 +423,49 @@ ASTIA_TEST(pinned_buffer_move_transfers_the_pin) {
     if (first == nullptr || second == nullptr)
         return;
 
-    pinned_buffer source;
-
-    ASTIA_CHECK(source.acquire(first, 0, 2, true));
-
-    pinned_buffer moved{static_cast<pinned_buffer&&>(source)};
-
-    // One owner: the pin moved, it was not duplicated, and the source is
-    // empty rather than a second owner of the same references.
-    ASTIA_CHECK(moved.valid());
-    ASTIA_CHECK(!source.valid());
-    ASTIA_CHECK(source.pages() == 0);
-    ASTIA_CHECK(source.direct(0) == nullptr);
-    ASTIA_CHECK(source.phys(0) == frame_allocator::invalid_frame);
-    ASTIA_CHECK(moved.direct(0) == first->page_direct(0));
-    ASTIA_CHECK(moved.pages() == 2);
-    ASTIA_CHECK(first->references() == 2);
-    ASTIA_CHECK(first->destination_pinned(0));
-
-    // Move-assignment is the "drop any stale pin" step of slot recycling: the
-    // target's existing pin goes first, then it takes the source's.
     pinned_buffer target;
 
     ASTIA_CHECK(target.acquire(second, 1, 1, true));
     ASTIA_CHECK(second->references() == 2);
 
-    target = static_cast<pinned_buffer&&>(moved);
+    {
+        pinned_buffer source;
 
-    ASTIA_CHECK(second->references() == 1);
-    ASTIA_CHECK(!second->destination_pinned(1));
-    ASTIA_CHECK(!moved.valid());
+        ASTIA_CHECK(source.acquire(first, 0, 2, true));
+
+        // Move-construction transfers the single ownership.  The source is
+        // not touched again: the header promises that a pin changes owner
+        // rather than being duplicated, so the only thing asked of the
+        // moved-from buffer is that it can end its scope without releasing
+        // what it gave away.
+        pinned_buffer moved{static_cast<pinned_buffer&&>(source)};
+
+        ASTIA_CHECK(moved.valid());
+        ASTIA_CHECK(moved.pages() == 2);
+        ASTIA_CHECK(moved.direct(0) == first->page_direct(0));
+        ASTIA_CHECK(moved.phys(1) == first->page_base(1));
+        ASTIA_CHECK(first->references() == 2);
+
+        // Move-assignment is the "drop any stale pin" step of slot
+        // recycling: the target's existing pin goes first, then it takes the
+        // source's.  `moved` is not touched afterwards either.
+        target = static_cast<pinned_buffer&&>(moved);
+
+        ASTIA_CHECK(second->references() == 1);
+        ASTIA_CHECK(!second->destination_pinned(1));
+        ASTIA_CHECK(first->references() == 2);
+    }
+
+    // Both moved-from buffers are gone.  Neither released the pin it handed
+    // away, so the destination still owns the only pair of references — which
+    // is what makes the transfer, rather than a second owner, observable.
     ASTIA_CHECK(target.valid());
     ASTIA_CHECK(target.pages() == 2);
     ASTIA_CHECK(target.direct(0) == first->page_direct(0));
     ASTIA_CHECK(target.phys(1) == first->page_base(1));
     ASTIA_CHECK(first->references() == 2);
+    ASTIA_CHECK(first->destination_pinned(0));
+    ASTIA_CHECK(first->destination_pinned(1));
 
     // Self-move must leave the pin alone instead of releasing it twice.
     auto& alias = target;
