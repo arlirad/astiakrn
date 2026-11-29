@@ -57,11 +57,11 @@ namespace astia::io::aio::operations {
                 co_return static_cast<i32>(message.length);
             }
 
-            const usz moved = message.length < static_cast<i64>(kernel.size())
-                                  ? static_cast<usz>(message.length)
-                                  : kernel.size();
+            const datagram_receive resolved =
+                resolve_datagram_receive(message, kernel.size(), sqe.aux);
 
-            if (!memory::copy_out_for(current, span<u8>::bytes(sqe.address, moved),
+            if (!memory::copy_out_for(current,
+                                      span<u8>::bytes(sqe.address, resolved.copied),
                                       storage.value)) {
                 mm::heap::free(storage.value);
 
@@ -73,7 +73,7 @@ namespace astia::io::aio::operations {
             if (!memory::copy_out_for(current, address.value.bytes(), &message.source))
                 co_return -EFAULT;
 
-            co_return static_cast<i32>(message.length);
+            co_return resolved.reported;
         }
     };
 

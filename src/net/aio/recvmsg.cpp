@@ -112,11 +112,10 @@ namespace astia::io::aio::operations {
                 co_return static_cast<i32>(message.length);
             }
 
-            const usz moved = message.length < static_cast<i64>(kernel.size())
-                                  ? static_cast<usz>(message.length)
-                                  : kernel.size();
+            const datagram_receive resolved =
+                resolve_datagram_receive(message, kernel.size(), header.flags);
 
-            if (!memory::copy_out_for(current, span<u8>(data.data(), moved),
+            if (!memory::copy_out_for(current, span<u8>(data.data(), resolved.copied),
                                       storage.value)) {
                 mm::heap::free(storage.value);
 
@@ -149,14 +148,14 @@ namespace astia::io::aio::operations {
             }
 
             header.controllen = control_used;
-            header.msg_flags  = message_flags;
+            header.msg_flags  = message_flags | resolved.msg_flags;
 
             if (!memory::copy_out_for(current, header_ptr.value.bytes(), &header))
                 co_return -EFAULT;
 
             rollback.commit();
 
-            co_return static_cast<i32>(message.length);
+            co_return resolved.reported;
         }
     };
 

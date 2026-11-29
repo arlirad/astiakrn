@@ -371,6 +371,7 @@ enum {
     ASTIA_SCM_RIGHTS       = 1,
     ASTIA_SCM_CREDENTIALS  = 2,
     ASTIA_MSG_CTRUNC       = 0x08,
+    ASTIA_MSG_TRUNC        = 0x20,
     ASTIA_MSG_DONTWAIT     = 0x40,
     ASTIA_MSG_EOR          = 0x80,
     ASTIA_MSG_CMSG_CLOEXEC = 0x40000000,

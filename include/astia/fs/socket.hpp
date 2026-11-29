@@ -19,12 +19,15 @@ namespace astia::fs {
     struct unix_control;
 
     /// Result of one receive: data length (negative errno on failure), the
-    /// sender/peer address, and any passed control message.
+    /// sender/peer address, and any passed control message.  A datagram
+    /// socket that truncated the copy reports the full datagram length in
+    /// `datagram_length`; a byte stream leaves it zero.
     struct message {
         i64                     length = 0;
         astia_sockaddr          source{};
         mm::shptr<unix_control> control{};
-        u32                     flags = 0;
+        u32                     flags           = 0;
+        u32                     datagram_length = 0;
     };
 
     /// Result of one accept: an installed descriptor or negative errno, plus
