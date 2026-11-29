@@ -214,23 +214,34 @@ namespace {
     struct fake_net_driver final : astia::net::driver {
         static constexpr astia::u32 max_links = 4;
 
-        fake_link             links[max_links];
-        bool                  used[max_links]{};
-        std::mutex            mutex;
-        std::barrier<>*       gate = nullptr;
-        std::atomic<unsigned> created{0};
-        std::atomic<unsigned> destroyed{0};
-        std::atomic<unsigned> destroyed_now{0};
+        fake_link                     links[max_links];
+        bool                          used[max_links]{};
+        std::mutex                    mutex;
+        std::barrier<>*               gate         = nullptr;
+        bool                          match_result = true;
+        bool                          fail_create  = false;
+        mutable std::atomic<unsigned> matched{0};
+        std::atomic<unsigned>         entered{0};
+        std::atomic<unsigned>         created{0};
+        std::atomic<unsigned>         destroyed{0};
+        std::atomic<unsigned>         destroyed_now{0};
 
         bool match(const astia::net::netdev&) const override {
-            return true;
+            matched.fetch_add(1, std::memory_order_relaxed);
+
+            return match_result;
         }
 
         astia::core::task<astia::mm::shptr<astia::net::link>>
         create(astia::net::netdev&,
                const astia::mm::shptr<astia::net::netdev>&) override {
+            entered.fetch_add(1, std::memory_order_relaxed);
+
             if (gate != nullptr)
                 co_await barrier_awaiter{*gate};
+
+            if (fail_create)
+                co_return astia::mm::shptr<astia::net::link>{};
 
             std::lock_guard guard(mutex);
 
@@ -297,6 +308,49 @@ namespace {
             ++requests;
 
             co_return astia::error_t::enone;
+        }
+    };
+
+    struct lifetime_probe {
+        astia::net::driver_owner owner{7, 9, true};
+        std::atomic<unsigned>    acquired{0};
+        std::atomic<unsigned>    released{0};
+        std::atomic<bool>        deny{false};
+    };
+
+    lifetime_probe* active_probe = nullptr;
+
+    astia::net::driver_owner probe_resolve() {
+        return active_probe->owner;
+    }
+
+    bool probe_acquire(astia::net::driver_owner) {
+        if (active_probe->deny.load(std::memory_order_relaxed))
+            return false;
+
+        active_probe->acquired.fetch_add(1, std::memory_order_relaxed);
+
+        return true;
+    }
+
+    void probe_release(astia::net::driver_owner) {
+        active_probe->released.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    struct probe_scope {
+        lifetime_probe probe;
+
+        probe_scope() {
+            active_probe = &probe;
+
+            astia::net::set_driver_lifetime_hooks(
+                {&probe_resolve, &probe_acquire, &probe_release});
+        }
+
+        ~probe_scope() {
+            astia::net::set_driver_lifetime_hooks({});
+
+            active_probe = nullptr;
         }
     };
 
@@ -1030,5 +1084,219 @@ int main() {
 
         astia::net::unregister_driver_now(race_driver);
         assert(race_driver.destroyed_now.load(std::memory_order_relaxed) == 0);
+    }
+
+    {
+        // Unregister while the selected driver is parked inside create().  The
+        // registration is retired immediately, but the binding is never
+        // published and the lease keeps the module reference alive until the
+        // create() continuation has run its cleanup.
+        probe_scope scope;
+
+        astia::net::netdev device("unload0");
+
+        fake_net_driver driver;
+
+        auto registration = astia::net::register_driver(driver);
+
+        registration.resume();
+        assert(registration.done());
+        assert(registration.error() == astia::error_t::enone);
+        assert(registration.value() != nullptr && *registration.value());
+
+        std::barrier gate{2};
+
+        driver.gate = &gate;
+
+        std::atomic<bool> bound{true};
+
+        std::thread worker([&] {
+            auto result = astia::net::bus::bind(device);
+
+            result.resume();
+            assert(result.done());
+            assert(result.error() == astia::error_t::enone);
+
+            bound.store(*result.value(), std::memory_order_relaxed);
+        });
+
+        while (driver.entered.load(std::memory_order_relaxed) == 0) {
+            std::this_thread::yield();
+        }
+
+        assert(scope.probe.acquired.load(std::memory_order_relaxed) == 1);
+
+        astia::net::unregister_driver_now(driver);
+
+        assert(driver.destroyed_now.load(std::memory_order_relaxed) == 0);
+
+        gate.arrive_and_wait();
+
+        worker.join();
+
+        assert(!bound.load(std::memory_order_relaxed));
+        assert(device.attached() == nullptr);
+        assert(driver.destroyed.load(std::memory_order_relaxed) == 1);
+        assert(driver.destroyed_now.load(std::memory_order_relaxed) == 0);
+        assert(scope.probe.acquired.load(std::memory_order_relaxed) == 1);
+        assert(scope.probe.released.load(std::memory_order_relaxed) == 1);
+    }
+
+    {
+        // Nothing in flight: unregister removes the registration and tears the
+        // live binding down synchronously.  A later bind cannot reach it.
+        probe_scope scope;
+
+        astia::net::netdev device("unload1");
+
+        fake_net_driver driver;
+
+        auto registration = astia::net::register_driver(driver);
+
+        registration.resume();
+        assert(registration.done());
+        assert(registration.value() != nullptr && *registration.value());
+
+        auto bind = astia::net::bus::bind(device);
+
+        bind.resume();
+        assert(bind.done());
+        assert(bind.value() != nullptr && *bind.value());
+        assert(device.attached() != nullptr);
+        assert(scope.probe.acquired.load(std::memory_order_relaxed) == 1);
+        assert(scope.probe.released.load(std::memory_order_relaxed) == 1);
+
+        astia::net::unregister_driver_now(driver);
+
+        assert(device.attached() == nullptr);
+        assert(driver.destroyed_now.load(std::memory_order_relaxed) == 1);
+
+        auto late = astia::net::bus::bind(device);
+
+        late.resume();
+        assert(late.done());
+        assert(late.value() != nullptr && !*late.value());
+        assert(scope.probe.acquired.load(std::memory_order_relaxed) == 1);
+        assert(scope.probe.released.load(std::memory_order_relaxed) == 1);
+    }
+
+    {
+        // A create() that yields no link still releases its lease and module
+        // reference exactly once.
+        probe_scope scope;
+
+        astia::net::netdev device("unload2");
+
+        fake_net_driver driver;
+
+        driver.fail_create = true;
+
+        auto registration = astia::net::register_driver(driver);
+
+        registration.resume();
+        assert(registration.done());
+        assert(registration.value() != nullptr && *registration.value());
+
+        auto bind = astia::net::bus::bind(device);
+
+        bind.resume();
+        assert(bind.done());
+        assert(bind.value() != nullptr && !*bind.value());
+        assert(driver.matched.load(std::memory_order_relaxed) == 1);
+        assert(scope.probe.acquired.load(std::memory_order_relaxed) == 1);
+        assert(scope.probe.released.load(std::memory_order_relaxed) == 1);
+
+        astia::net::unregister_driver_now(driver);
+    }
+
+    {
+        // The module layer refuses a new reference once unload has quiesced
+        // the image; the bus skips that driver without calling match().
+        probe_scope scope;
+
+        astia::net::netdev device("unload3");
+
+        fake_net_driver driver;
+
+        auto registration = astia::net::register_driver(driver);
+
+        registration.resume();
+        assert(registration.done());
+        assert(registration.value() != nullptr && *registration.value());
+
+        scope.probe.deny.store(true, std::memory_order_relaxed);
+
+        auto bind = astia::net::bus::bind(device);
+
+        bind.resume();
+        assert(bind.done());
+        assert(bind.value() != nullptr && !*bind.value());
+        assert(driver.matched.load(std::memory_order_relaxed) == 0);
+        assert(scope.probe.acquired.load(std::memory_order_relaxed) == 0);
+        assert(scope.probe.released.load(std::memory_order_relaxed) == 0);
+
+        scope.probe.deny.store(false, std::memory_order_relaxed);
+
+        astia::net::unregister_driver_now(driver);
+    }
+
+    {
+        // A pre-existing binding survives until the in-flight bind on another
+        // device drains, then the retiring slot destroys it exactly once.
+        probe_scope scope;
+
+        astia::net::netdev first("unload4");
+        astia::net::netdev second("unload5");
+
+        fake_net_driver driver;
+
+        auto registration = astia::net::register_driver(driver);
+
+        registration.resume();
+        assert(registration.done());
+        assert(registration.value() != nullptr && *registration.value());
+
+        auto bind_first = astia::net::bus::bind(first);
+
+        bind_first.resume();
+        assert(bind_first.done());
+        assert(bind_first.value() != nullptr && *bind_first.value());
+
+        std::barrier gate{2};
+
+        driver.gate = &gate;
+
+        std::atomic<bool> bound{true};
+
+        std::thread worker([&] {
+            auto result = astia::net::bus::bind(second);
+
+            result.resume();
+            assert(result.done());
+            assert(result.error() == astia::error_t::enone);
+
+            bound.store(*result.value(), std::memory_order_relaxed);
+        });
+
+        while (driver.entered.load(std::memory_order_relaxed) < 2) {
+            std::this_thread::yield();
+        }
+
+        astia::net::unregister_driver_now(driver);
+
+        assert(first.attached() != nullptr);
+        assert(driver.destroyed_now.load(std::memory_order_relaxed) == 0);
+
+        gate.arrive_and_wait();
+
+        worker.join();
+
+        assert(!bound.load(std::memory_order_relaxed));
+        assert(second.attached() == nullptr);
+        assert(first.attached() == nullptr);
+        assert(driver.destroyed.load(std::memory_order_relaxed) == 1);
+        assert(driver.destroyed_now.load(std::memory_order_relaxed) == 1);
+        assert(scope.probe.acquired.load(std::memory_order_relaxed) == 2);
+        assert(scope.probe.released.load(std::memory_order_relaxed) == 2);
     }
 }
