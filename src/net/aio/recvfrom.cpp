@@ -31,8 +31,10 @@ namespace astia::io::aio::operations {
             if (sqe.length == 0)
                 co_return 0;
 
-            auto* socket = dgram_for(handle);
-            if (socket == nullptr)
+            auto* dgram  = dgram_for(handle);
+            auto* stream = stream_for(handle);
+
+            if (dgram == nullptr && stream == nullptr)
                 co_return -EOPNOTSUPP;
 
             auto storage = mm::heap::alloc(sqe.length);
@@ -41,7 +43,12 @@ namespace astia::io::aio::operations {
 
             span<u8> kernel(storage.value, sqe.length);
 
-            const auto received = co_await socket->recvfrom(kernel, token);
+            optional<fs::message> received;
+
+            if (dgram != nullptr)
+                received = co_await dgram->recvfrom(kernel, token);
+            else
+                received = co_await stream->recvmsg(kernel, token);
 
             if (!received) {
                 mm::heap::free(storage.value);
@@ -70,7 +77,12 @@ namespace astia::io::aio::operations {
 
             mm::heap::free(storage.value);
 
-            if (!memory::copy_out_for(current, address.value.bytes(), &message.source))
+            astia_sockaddr source{};
+
+            if (dgram != nullptr)
+                source = message.source;
+
+            if (!memory::copy_out_for(current, address.value.bytes(), &source))
                 co_return -EFAULT;
 
             co_return resolved.reported;

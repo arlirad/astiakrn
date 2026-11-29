@@ -203,6 +203,23 @@ namespace {
         return capture.result(index);
     }
 
+    i32 dispatch_recvfrom(i32 fd, void* data, u32 length, astia_sockaddr& address,
+                          astia::io::aio::test_support::cq_capture& capture,
+                          aio::ring::ring_slot& slot, u32 index) {
+        astia_sqe sqe{};
+
+        sqe.op      = OP_RECVFROM;
+        sqe.fd      = fd;
+        sqe.address = reinterpret_cast<u64>(data);
+        sqe.length  = length;
+        sqe.offset  = reinterpret_cast<u64>(&address);
+
+        if (!aio::registry::dispatch(slot, &capture.ring, sqe))
+            return -EINVAL;
+
+        return capture.result(index);
+    }
+
     struct dgram_aio_pair {
         mm::shptr<fs::open_file> sender;
         mm::shptr<fs::open_file> receiver;
@@ -1606,6 +1623,47 @@ ASTIA_TEST(unix_stream_sendmsg_recvmsg_roundtrip) {
     ASTIA_CHECK(output[0] == 's' && output[5] == 'm');
     ASTIA_CHECK(!message.control);
     ASTIA_CHECK(message.flags == 0);
+}
+
+ASTIA_TEST(aio_unix_stream_recvfrom_reads_without_source) {
+    using namespace astia::io::aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    mm::shptr<fs::open_file> left;
+    mm::shptr<fs::open_file> right;
+
+    if (!make_stream_pair(left, right))
+        return;
+
+    auto left_sock = left->parent()->as_stream_sock();
+
+    ASTIA_CHECK(left_sock.has_value);
+
+    if (!left_sock)
+        return;
+
+    const i32 fd = install_descriptor(right);
+
+    ASTIA_CHECK(fd >= 3);
+
+    const u8 payload[] = {'s', 't', 'r', 'e', 'a', 'm'};
+
+    ASTIA_CHECK(drive_task(left_sock->sendmsg(
+                    astia::span<const u8>(payload, sizeof payload), {})) == 6);
+
+    u8 output[8]{};
+
+    astia_sockaddr       address{};
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+
+    ASTIA_CHECK(dispatch_recvfrom(fd, output, sizeof output, address, capture, slot, 0) ==
+                static_cast<i32>(sizeof payload));
+    ASTIA_CHECK(__builtin_memcmp(output, payload, sizeof payload) == 0);
+    ASTIA_CHECK(address.family == 0);
+    ASTIA_CHECK(address.len == 0);
 }
 
 ASTIA_TEST(unix_dgram_sendmsg_recvmsg_transfers_descriptor) {

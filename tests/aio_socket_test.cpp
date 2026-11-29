@@ -345,6 +345,82 @@ namespace {
                 astia::mm::shptr<astia::fs::file>(socket), 0));
     }
 
+    struct fake_stream_sock final : astia::fs::stream_sock {
+        astia_sockaddr source{};
+        u8             payload[256]{};
+        u32            payload_length = 0;
+        u32            received       = 0;
+
+        u16 family() const override {
+            return AF_INET;
+        }
+
+        u32 socket_type() const override {
+            return SOCK_STREAM;
+        }
+
+        long getsockopt(u32, u32, u32*) override {
+            return -ENOPROTOOPT;
+        }
+
+        long bind(const astia_sockaddr&, const char*) override {
+            return 0;
+        }
+
+        long listen(u32) override {
+            return 0;
+        }
+
+        astia::core::task<astia::fs::accepted> accept(astia::core::cltoken) override {
+            co_return astia::fs::accepted{};
+        }
+
+        long connect(const astia_sockaddr&, const char*) override {
+            return 0;
+        }
+
+        long shutdown(u32) override {
+            return 0;
+        }
+
+        astia::core::task<i64> sendmsg(astia::span<const u8>,
+                                       const astia::mm::shptr<astia::fs::unix_control>&,
+                                       astia::core::cltoken) override {
+            co_return -EOPNOTSUPP;
+        }
+
+        astia::core::task<astia::fs::message> recvmsg(astia::span<u8> data,
+                                                      astia::core::cltoken) override {
+            astia::fs::message result{};
+
+            const usz copied =
+                data.size() < payload_length ? data.size() : payload_length;
+
+            for (usz index = 0; index < copied; ++index) {
+                data.data()[index] = payload[index];
+            }
+
+            result.length = static_cast<i64>(copied);
+            result.source = source;
+
+            ++received;
+
+            co_return result;
+        }
+    };
+
+    i32 install_stream(fake_stream_sock* socket, u32 payload_length) {
+        for (u32 index = 0; index < payload_length; ++index) {
+            socket->payload[index] = static_cast<u8>(index);
+        }
+
+        socket->payload_length = payload_length;
+
+        return aio::test_support::install_descriptor(
+            astia::mm::share<astia::fs::open_file>(
+                astia::mm::shptr<astia::fs::file>(socket), 0));
+    }
+
     astia_sockaddr dgram_address() {
         astia_sockaddr address{};
 
@@ -452,6 +528,70 @@ ASTIA_TEST(aio_socket_recvfrom_msg_trunc_returns_datagram_length) {
     ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
     ASTIA_CHECK(capture.result(0) == 100);
     ASTIA_CHECK(buffer[0] == 0 && buffer[7] == 7);
+    ASTIA_CHECK(dgram->received == 1);
+}
+
+ASTIA_TEST(aio_socket_recvfrom_reads_stream_without_source) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    auto* stream = new fake_stream_sock;
+
+    stream->source = dgram_source();
+
+    const i32 fd = install_stream(stream, 6);
+
+    char buffer[8]{};
+
+    astia_sockaddr       address = dgram_address();
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+    astia_sqe            sqe = sqe_for(OP_RECVFROM, fd);
+
+    sqe.address = reinterpret_cast<u64>(buffer);
+    sqe.offset  = reinterpret_cast<u64>(&address);
+    sqe.length  = sizeof buffer;
+
+    ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
+    ASTIA_CHECK(capture.result(0) == 6);
+    ASTIA_CHECK(buffer[0] == 0 && buffer[5] == 5);
+    ASTIA_CHECK(stream->received == 1);
+    ASTIA_CHECK(address.family == 0);
+    ASTIA_CHECK(address.len == 0);
+}
+
+ASTIA_TEST(aio_socket_recvfrom_reports_datagram_source) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    auto* dgram = new fake_dgram_sock;
+
+    dgram->source = dgram_source();
+
+    const i32 fd = install_dgram(dgram, 6);
+
+    char buffer[8]{};
+
+    astia_sockaddr       address{};
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+    astia_sqe            sqe = sqe_for(OP_RECVFROM, fd);
+
+    sqe.address = reinterpret_cast<u64>(buffer);
+    sqe.offset  = reinterpret_cast<u64>(&address);
+    sqe.length  = sizeof buffer;
+
+    ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
+    ASTIA_CHECK(capture.result(0) == 6);
+    ASTIA_CHECK(buffer[0] == 0 && buffer[5] == 5);
+    ASTIA_CHECK(address.family == AF_INET);
+    ASTIA_CHECK(address.len == 8);
+    ASTIA_CHECK(address.data[0] == 0x12 && address.data[1] == 0x34);
+    ASTIA_CHECK(address.data[2] == 127 && address.data[5] == 1);
     ASTIA_CHECK(dgram->received == 1);
 }
 
