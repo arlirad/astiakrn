@@ -32,11 +32,13 @@ enum {
     ASTIA_NLMSG_ERROR = 2,
     ASTIA_NLMSG_DONE  = 3,
 
-    ASTIA_NL_GETLINK = 16,
-    ASTIA_NL_SETLINK = 17,
-    ASTIA_NL_GETADDR = 18,
-    ASTIA_NL_SETADDR = 19,
-    ASTIA_NL_DELADDR = 20,
+    ASTIA_NL_GETLINK    = 16,
+    ASTIA_NL_SETLINK    = 17,
+    ASTIA_NL_GETADDR    = 18,
+    ASTIA_NL_SETADDR    = 19,
+    ASTIA_NL_DELADDR    = 20,
+    ASTIA_NL_SETGATEWAY = 21,
+    ASTIA_NL_DELGATEWAY = 22,
 };
 
 /* Interface flags, reported in astia_nl_link.flags. */
@@ -75,12 +77,16 @@ typedef struct astia_nl_link {
 
 typedef struct astia_nl_address {
     uint32_t index;
-    uint16_t family; /* AF_INET for IPv4 */
-    uint8_t  prefix; /* prefix length in bits */
-    uint8_t  length;
+    uint16_t family;         /* AF_INET for IPv4 */
+    uint8_t  prefix;         /* prefix length in bits */
+    uint8_t  length;         /* address byte count */
+    uint8_t  gateway_length; /* 0: no default gateway on this interface */
+    uint8_t  reserved[3];
     uint8_t  bytes[ASTIA_NL_ADDRESS_MAX];
-    char     name[ASTIA_NL_IFNAME_MAX];
-    uint8_t  reserved[2];
+    /* Default gateway for the address's protocol, in protocol byte order.
+     * SETGATEWAY/DELGATEWAY carry the gateway here (length bytes, family). */
+    uint8_t gateway[ASTIA_NL_ADDRESS_MAX];
+    char    name[ASTIA_NL_IFNAME_MAX];
 } astia_nl_address;
 
 typedef struct astia_nlmsgerr {

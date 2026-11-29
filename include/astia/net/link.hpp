@@ -195,6 +195,63 @@ namespace astia::net {
             return changed;
         }
 
+        /// Records the default gateway for `protocol`.  There is one gateway
+        /// per protocol, so assigning again replaces the previous value.
+        bool set_gateway(protocol_id protocol, span<const u8> address) {
+            if (protocol == protocol_id::none || address.empty() ||
+                address.size() > protocol_address::max_length)
+                return false;
+
+            for (protocol_gateway& value : _gateways) {
+                if (value.length != 0 && value.protocol != protocol)
+                    continue;
+
+                value.protocol = protocol;
+                value.length   = static_cast<u8>(address.size());
+
+                for (u32 index = 0; index < value.length; ++index) {
+                    value.bytes[index] = address[index];
+                }
+
+                return true;
+            }
+
+            return false;
+        }
+
+        bool clear_gateway(protocol_id protocol) {
+            for (protocol_gateway& value : _gateways) {
+                if (value.length != 0 && value.protocol == protocol) {
+                    value = {};
+
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// Reads the default gateway for `protocol`; false when none is set.
+        bool gateway(protocol_id protocol, u8* bytes, u8* length) const {
+            if (protocol == protocol_id::none || bytes == nullptr || length == nullptr)
+                return false;
+
+            for (const protocol_gateway& value : _gateways) {
+                if (value.length == 0 || value.protocol != protocol)
+                    continue;
+
+                for (u32 index = 0; index < value.length; ++index) {
+                    bytes[index] = value.bytes[index];
+                }
+
+                *length = value.length;
+
+                return true;
+            }
+
+            return false;
+        }
+
         void clear_protocol_addresses(protocol_id protocol) {
             for (protocol_address& value : _addresses) {
                 if (value.length != 0 && value.protocol == protocol)
@@ -243,7 +300,14 @@ namespace astia::net {
         }
 
         private:
+        struct protocol_gateway {
+            protocol_id protocol = protocol_id::none;
+            u8          length   = 0;
+            u8          bytes[protocol_address::max_length]{};
+        };
+
         static constexpr u32 max_addresses = 8;
+        static constexpr u32 max_gateways  = 4;
 
         static bool same_address(const protocol_address& value, protocol_id protocol,
                                  span<const u8> address) {
@@ -268,5 +332,6 @@ namespace astia::net {
         }
 
         protocol_address _addresses[max_addresses]{};
+        protocol_gateway _gateways[max_gateways]{};
     };
 } // namespace astia::net

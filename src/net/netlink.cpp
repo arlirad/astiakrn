@@ -116,6 +116,20 @@ namespace astia::net {
                 row.bytes[index] = address.bytes[index];
             }
 
+            u8 gateway_length = 0;
+            u8 gateway[protocol_address::max_length]{};
+
+            const link* value = device.attached();
+
+            if (value != nullptr &&
+                value->gateway(address.protocol, gateway, &gateway_length)) {
+                row.gateway_length = gateway_length;
+
+                for (u32 index = 0; index < gateway_length; ++index) {
+                    row.gateway[index] = gateway[index];
+                }
+            }
+
             copy_bounded(row.name, device.name());
         }
 
@@ -283,6 +297,8 @@ namespace astia::net {
                 case ASTIA_NL_SETLINK:
                 case ASTIA_NL_SETADDR:
                 case ASTIA_NL_DELADDR:
+                case ASTIA_NL_SETGATEWAY:
+                case ASTIA_NL_DELGATEWAY:
                     return mutate(header.type, header.seq, body, header.length);
                 default:
                     return queue_error(header.seq, -EOPNOTSUPP, header.length);
@@ -327,7 +343,8 @@ namespace astia::net {
 
                     rc = 0;
                 }
-                else {
+                else if (type == ASTIA_NL_SETADDR || type == ASTIA_NL_DELADDR ||
+                         type == ASTIA_NL_SETGATEWAY || type == ASTIA_NL_DELGATEWAY) {
                     if (body.size() != sizeof(astia_nl_address))
                         return queue_error(seq, -EINVAL, original_length);
 
@@ -346,9 +363,23 @@ namespace astia::net {
 
                     const span<const u8> address(request.bytes, request.length);
 
-                    rc = type == ASTIA_NL_SETADDR
-                             ? set_address(*device, protocol, address, request.prefix)
-                             : clear_address(*device, protocol, address);
+                    if (type == ASTIA_NL_SETGATEWAY || type == ASTIA_NL_DELGATEWAY) {
+                        link* target = device->attached();
+                        if (target == nullptr)
+                            return queue_error(seq, -ENODEV, original_length);
+
+                        const bool changed = type == ASTIA_NL_SETGATEWAY
+                                                 ? target->set_gateway(protocol, address)
+                                                 : target->clear_gateway(protocol);
+
+                        rc = changed ? 0
+                                     : (type == ASTIA_NL_SETGATEWAY ? -EINVAL : -ENOENT);
+                    }
+                    else {
+                        rc = type == ASTIA_NL_SETADDR
+                                 ? set_address(*device, protocol, address, request.prefix)
+                                 : clear_address(*device, protocol, address);
+                    }
 
                     if (rc < 0)
                         return queue_error(seq, static_cast<i32>(rc), original_length);
