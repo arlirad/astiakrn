@@ -2409,6 +2409,7 @@ if (ARCH STREQUAL "x86_64")
                 "astia: libc ok"
                 "astia: mkdir symlink ok"
                 "astia: open excl symlink ok"
+                "astia: mkfifo ok"
                 "astia: exit parked waiters start"
                 "astia: exec permission ok"
                 "astia: execvp search ok"
