@@ -23,16 +23,17 @@ namespace astia::io::aio::operations {
 
             mm::shptr<fs::open_file> handle;
 
-            char resolved[256]{};
+            char resolved[fs::path_max]{};
 
             const char* identity_path = nullptr;
 
             if (sqe.address != 0) {
-                char path[256];
+                char path[fs::path_max];
 
-                if (!memory::copy_in_string(span<char>(path, sizeof path),
-                                            memory::user_ptr<char>(sqe.address)))
-                    co_return -EFAULT;
+                long copy_rc = copy_user_string(path, sizeof path,
+                                                memory::user_ptr<char>(sqe.address));
+                if (copy_rc < 0)
+                    co_return static_cast<i32>(copy_rc);
 
                 auto* current = proc::current_process();
                 if (current == nullptr)
@@ -54,7 +55,7 @@ namespace astia::io::aio::operations {
 
                     auto* link = reinterpret_cast<astia_stat*>(out.value.get());
 
-                    char target[256]{};
+                    char target[fs::path_max]{};
                     long n = fs::read_symlink(resolved, target, sizeof target);
                     if (n < 0)
                         co_return static_cast<i32>(n);

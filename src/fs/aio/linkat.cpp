@@ -6,19 +6,23 @@ namespace astia::io::aio::operations {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
                astia_sqe sqe, [[maybe_unused]] core::cltoken token) noexcept {
-            char old_path[256], new_path[256];
+            char old_path[fs::path_max], new_path[fs::path_max];
 
-            if (!memory::copy_in_string(span<char>(old_path, sizeof old_path),
-                                        memory::user_ptr<char>(sqe.address)) ||
-                !memory::copy_in_string(span<char>(new_path, sizeof new_path),
-                                        memory::user_ptr<char>(sqe.offset)))
-                co_return -EFAULT;
+            long old_copy_rc = copy_user_string(old_path, sizeof old_path,
+                                                memory::user_ptr<char>(sqe.address));
+            if (old_copy_rc < 0)
+                co_return static_cast<i32>(old_copy_rc);
+
+            long new_copy_rc = copy_user_string(new_path, sizeof new_path,
+                                                memory::user_ptr<char>(sqe.offset));
+            if (new_copy_rc < 0)
+                co_return static_cast<i32>(new_copy_rc);
 
             auto* current = proc::current_process();
             if (current == nullptr)
                 co_return -ESRCH;
 
-            char old_resolved[256], new_resolved[256];
+            char old_resolved[fs::path_max], new_resolved[fs::path_max];
             long old_rc    = resolve_at(current, sqe.fd, old_path, old_resolved,
                                         sizeof old_resolved, true);
             i32  new_dirfd = sqe.length == 0 ? AT_FDCWD : static_cast<i32>(sqe.length);

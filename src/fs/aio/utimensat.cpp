@@ -55,11 +55,12 @@ namespace astia::io::aio::operations {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
                astia_sqe sqe, [[maybe_unused]] core::cltoken token) noexcept {
-            char path[256];
+            char path[fs::path_max];
 
-            if (!memory::copy_in_string(span<char>(path, sizeof path),
-                                        memory::user_ptr<char>(sqe.address)))
-                co_return -EFAULT;
+            long copy_rc =
+                copy_user_string(path, sizeof path, memory::user_ptr<char>(sqe.address));
+            if (copy_rc < 0)
+                co_return static_cast<i32>(copy_rc);
 
             auto* current = proc::current_process();
             if (current == nullptr)
@@ -70,7 +71,7 @@ namespace astia::io::aio::operations {
 
             const bool follow_final = (sqe.op_flags & AT_SYMLINK_NOFOLLOW) == 0;
 
-            char resolved[256];
+            char resolved[fs::path_max];
 
             const long resolve_rc = resolve_at(current, sqe.fd, path, resolved,
                                                sizeof resolved, follow_final);
