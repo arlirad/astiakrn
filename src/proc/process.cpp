@@ -925,7 +925,7 @@ namespace astia::proc {
         if (auto parent = retain_process(_parent_pid)) {
             const auto disposition = parent->signals().disposition(signal_number::chld);
 
-            discard_status = (disposition.flags & ASTIA_SA_NOCLDWAIT) != 0;
+            discard_status = reaps_children(disposition);
         }
 
         mm::shptr<process> deferred;

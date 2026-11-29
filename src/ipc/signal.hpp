@@ -17,6 +17,11 @@ namespace astia {
 #endif
 
 namespace astia {
+    constexpr bool reaps_children(const signal_disposition& disposition) {
+        return disposition.action == signal_action::ignore ||
+               (disposition.flags & ASTIA_SA_NOCLDWAIT) != 0;
+    }
+
     /// Kernel-owned pending signal, mask, and disposition state.
     class signal_state {
         public:

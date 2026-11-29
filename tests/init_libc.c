@@ -1507,6 +1507,242 @@ static int libc_waitpid_signal_race(void) {
     return 0;
 }
 
+static void libc_sigchld_noop_handler(int signal_number) {
+    (void) signal_number;
+}
+
+static int libc_sigchld_set_handler(void (*handler)(int), int flags) {
+    struct sigaction action = {0};
+
+    action.sa_handler = handler;
+    action.sa_flags   = flags;
+
+    if (sigemptyset(&action.sa_mask) != 0)
+        return -1;
+
+    return sigaction(SIGCHLD, &action, NULL);
+}
+
+static int libc_sigchld_wait_auto_reaped(void) {
+    int status = 0;
+
+    for (int spins = 0; spins < 100000; ++spins) {
+        errno = 0;
+
+        const pid_t result = waitpid(-1, &status, WNOHANG);
+
+        if (result == -1)
+            return errno == ECHILD ? 0 : -1;
+
+        if (result > 0)
+            return -1;
+
+        sched_yield();
+    }
+
+    return -1;
+}
+
+static int libc_sigchld_wait_zombie(pid_t child, int expected_status) {
+    for (int spins = 0; spins < 100000; ++spins) {
+        int status = 0;
+
+        errno = 0;
+
+        const pid_t result = waitpid(child, &status, WNOHANG);
+
+        if (result == child)
+            return status == expected_status ? 0 : -1;
+
+        if (result == -1)
+            return -1;
+
+        sched_yield();
+    }
+
+    return -1;
+}
+
+static volatile pid_t libc_sigchld_race_child;
+static volatile int   libc_sigchld_race_ready;
+static volatile int   libc_sigchld_race_done;
+static volatile int   libc_sigchld_race_result;
+static volatile int   libc_sigchld_race_errno;
+static volatile int   libc_sigchld_race_status;
+
+static void* libc_sigchld_race_worker(void* opaque) {
+    (void) opaque;
+
+    int status = 0;
+
+    libc_sigchld_race_ready = 1;
+    errno                   = 0;
+
+    const pid_t result = waitpid((pid_t) libc_sigchld_race_child, &status, 0);
+
+    libc_sigchld_race_result = result;
+    libc_sigchld_race_errno  = errno;
+    libc_sigchld_race_status = status;
+    libc_sigchld_race_done   = 1;
+
+    return NULL;
+}
+
+static int libc_sigchld_race_check(void) {
+    pthread_t worker;
+
+    int pipe_fds[2];
+
+    if (libc_sigchld_set_handler(SIG_IGN, 0) != 0)
+        return -1;
+
+    if (pipe(pipe_fds) != 0)
+        return -1;
+
+    const pid_t child = fork();
+    if (child < 0) {
+        close(pipe_fds[0]);
+        close(pipe_fds[1]);
+
+        return -1;
+    }
+
+    if (child == 0) {
+        char byte;
+
+        close(pipe_fds[1]);
+        (void) read(pipe_fds[0], &byte, 1);
+
+        _Exit(0);
+    }
+
+    close(pipe_fds[0]);
+
+    libc_sigchld_race_child  = child;
+    libc_sigchld_race_ready  = 0;
+    libc_sigchld_race_done   = 0;
+    libc_sigchld_race_result = 0;
+    libc_sigchld_race_errno  = 0;
+    libc_sigchld_race_status = 0;
+
+    if (pthread_create(&worker, NULL, libc_sigchld_race_worker, NULL) != 0) {
+        close(pipe_fds[1]);
+
+        return -1;
+    }
+
+    for (int spins = 0; !libc_sigchld_race_ready; ++spins) {
+        if (spins > 100000) {
+            close(pipe_fds[1]);
+
+            return -1;
+        }
+
+        sched_yield();
+    }
+
+    for (int i = 0; i < 8; ++i) {
+        sched_yield();
+    }
+
+    close(pipe_fds[1]);
+
+    for (int spins = 0; !libc_sigchld_race_done; ++spins) {
+        if (spins > 100000)
+            return -1;
+
+        sched_yield();
+    }
+
+    void* result = NULL;
+
+    if (pthread_join(worker, &result) != 0 || result != NULL)
+        return -1;
+
+    const int accepted =
+        (libc_sigchld_race_result == -1 && libc_sigchld_race_errno == ECHILD) ||
+        (libc_sigchld_race_result == child && libc_sigchld_race_status == 0);
+
+    return accepted ? 0 : -1;
+}
+
+static int libc_sigchld_disposition_checks(void) {
+    pid_t child;
+
+    if (libc_sigchld_set_handler(SIG_IGN, 0) != 0)
+        return 336;
+
+    child = fork();
+    if (child < 0)
+        return 336;
+
+    if (child == 0)
+        _Exit(0);
+
+    if (libc_sigchld_wait_auto_reaped() != 0)
+        return 336;
+
+    if (libc_sigchld_set_handler(libc_sigchld_noop_handler, SA_NOCLDWAIT) != 0)
+        return 337;
+
+    child = fork();
+    if (child < 0)
+        return 337;
+
+    if (child == 0)
+        _Exit(0);
+
+    if (libc_sigchld_wait_auto_reaped() != 0)
+        return 337;
+
+    if (libc_sigchld_set_handler(SIG_DFL, 0) != 0)
+        return 338;
+
+    child = fork();
+    if (child < 0)
+        return 338;
+
+    if (child == 0)
+        _Exit(7);
+
+    if (libc_sigchld_wait_zombie(child, 7 << 8) != 0)
+        return 338;
+
+    if (libc_sigchld_set_handler(SIG_IGN, 0) != 0)
+        return 339;
+
+    child = fork();
+    if (child < 0)
+        return 339;
+
+    if (child == 0)
+        _Exit(0);
+
+    if (libc_sigchld_wait_auto_reaped() != 0)
+        return 339;
+
+    if (libc_sigchld_set_handler(SIG_DFL, 0) != 0)
+        return 339;
+
+    child = fork();
+    if (child < 0)
+        return 339;
+
+    if (child == 0)
+        _Exit(9);
+
+    if (libc_sigchld_wait_zombie(child, 9 << 8) != 0)
+        return 339;
+
+    if (libc_sigchld_race_check() != 0)
+        return 340;
+
+    if (libc_sigchld_set_handler(SIG_DFL, 0) != 0)
+        return 340;
+
+    return 0;
+}
+
 static volatile int libc_cancel_sigwait_started;
 
 static void* libc_cancel_sigwait_worker(void* opaque) {
@@ -4065,6 +4301,14 @@ int main(int argc, char** argv) {
 
         if (sigaction(SIGCHLD, &action, NULL) != 0)
             return 78;
+    }
+
+    {
+        const int sigchld_result = libc_sigchld_disposition_checks();
+        if (sigchld_result != 0)
+            return sigchld_result;
+
+        printf("astia: sigchld autoreap ok\n");
     }
 
     {
