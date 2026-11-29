@@ -468,6 +468,88 @@ ASTIA_TEST(driver_manager_unbind_owner_releases_only_that_owner) {
     ASTIA_CHECK(manager.device_count() == 0);
 }
 
+ASTIA_TEST(driver_manager_unregister_owner_releases_only_that_owner) {
+    using namespace astia::hw;
+
+    driver_registry manager;
+    typed_state     first_state;
+    typed_state     second_state;
+    test_driver     first_driver(first_state, "first-owner");
+    test_driver     second_driver(second_state, "second-owner");
+
+    driver_handle first_handle{};
+    driver_handle second_handle{};
+
+    ASTIA_CHECK(manager.register_driver(first_driver, first_handle, owner_id{1}) == 0);
+    ASTIA_CHECK(manager.register_driver(second_driver, second_handle, owner_id{2}) == 0);
+    ASTIA_CHECK(manager.registrations_owned_by(owner_id{1}) == 1);
+    ASTIA_CHECK(manager.registrations_owned_by(owner_id{2}) == 1);
+
+    ASTIA_CHECK(manager.unregister_owner(owner_id{1}) == 1);
+    ASTIA_CHECK(!manager.valid(first_handle));
+    ASTIA_CHECK(manager.valid(second_handle));
+    ASTIA_CHECK(manager.registrations_owned_by(owner_id{1}) == 0);
+    ASTIA_CHECK(manager.registrations_owned_by(owner_id{2}) == 1);
+    ASTIA_CHECK(manager.driver_count() == 1);
+
+    ASTIA_CHECK(manager.unregister_driver(second_handle) == 0);
+    ASTIA_CHECK(manager.driver_count() == 0);
+}
+
+ASTIA_TEST(driver_manager_unregister_owner_refuses_all_while_any_is_bound) {
+    using namespace astia::hw;
+
+    driver_registry manager;
+    typed_state     bound_state;
+    typed_state     free_state;
+    test_driver     bound_driver(bound_state, "bound-owner");
+    test_driver     free_driver(free_state, "free-owner");
+
+    bound_state.match_value = 300;
+    free_state.match_value  = 400;
+
+    driver_handle bound_handle{};
+    driver_handle free_handle{};
+
+    ASTIA_CHECK(manager.register_driver(bound_driver, bound_handle, owner_id{3}) == 0);
+    ASTIA_CHECK(manager.register_driver(free_driver, free_handle, owner_id{3}) == 0);
+    ASTIA_CHECK(manager.registrations_owned_by(owner_id{3}) == 2);
+
+    device_handle bound{};
+
+    ASTIA_CHECK(bind_sync(manager, typed_device(300), bound) == 0);
+
+    ASTIA_CHECK(manager.unregister_owner(owner_id{3}) == -EBUSY);
+    ASTIA_CHECK(manager.valid(bound_handle));
+    ASTIA_CHECK(manager.valid(free_handle));
+    ASTIA_CHECK(manager.registrations_owned_by(owner_id{3}) == 2);
+
+    ASTIA_CHECK(unbind_sync(manager, bound) == 0);
+    ASTIA_CHECK(manager.unregister_owner(owner_id{3}) == 2);
+    ASTIA_CHECK(!manager.valid(bound_handle));
+    ASTIA_CHECK(!manager.valid(free_handle));
+    ASTIA_CHECK(manager.registrations_owned_by(owner_id{3}) == 0);
+    ASTIA_CHECK(manager.driver_count() == 0);
+}
+
+ASTIA_TEST(driver_manager_unregister_owner_rejects_kernel_owner) {
+    using namespace astia::hw;
+
+    driver_registry manager;
+    typed_state     state;
+    test_driver     driver(state);
+
+    driver_handle registered{};
+
+    ASTIA_CHECK(manager.register_driver(driver, registered) == 0);
+
+    ASTIA_CHECK(manager.unregister_owner(kernel_owner) == -EINVAL);
+    ASTIA_CHECK(manager.valid(registered));
+    ASTIA_CHECK(manager.driver_count() == 1);
+
+    ASTIA_CHECK(manager.unregister_driver(registered) == 0);
+}
+
 ASTIA_TEST(driver_manager_keeps_binding_when_remove_is_refused) {
     using namespace astia::hw;
 

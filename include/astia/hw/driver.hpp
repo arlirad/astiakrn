@@ -140,6 +140,19 @@ namespace astia::hw {
         /// bound through it.  Returns 0 or -ENOENT (unknown/released handle).
         i64 unregister_driver(driver_handle value);
 
+        /// Number of registrations owned by `owner`.
+        u32 registrations_owned_by(owner_id owner) const;
+
+        /// Release every registration owned by `owner`, all or nothing.
+        /// Refused with -EBUSY, leaving every registration in place, while any
+        /// of them still has a device bound.  The kernel owner is rejected
+        /// with -EINVAL: it has no lifetime that ends, so its registrations
+        /// are never bulk-released.  Returns the number released.
+        ///
+        /// A module unload calls this before unmapping the image, so a raw
+        /// `driver*` can never outlive the code it points into.
+        i64 unregister_owner(owner_id owner);
+
         /// Probe every matching registration in registration order and bind
         /// the first one that starts.  A failed start/remove pair leaves no
         /// binding behind.  Returns 0, -EINVAL, -EEXIST (device already
@@ -214,6 +227,7 @@ namespace astia::hw {
         binding*            binding_for(device_handle value);
         const binding*      binding_for(device_handle value) const;
         bool                device_registered(const mm::shptr<device_info>& device) const;
+        bool                registration_is_bound_locked(driver_handle value) const;
         bool                binding_is_bound(const binding& value) const;
         bool binding_is_owned_by(const binding& value, owner_id owner) const;
         bool attach_binding(driver_handle driver_slot, owner_id owner,

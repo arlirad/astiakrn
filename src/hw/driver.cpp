@@ -215,6 +215,57 @@ namespace astia::hw {
         return 0;
     }
 
+    u32 driver_registry::registrations_owned_by(owner_id owner) const {
+        core::spinlock_guard guard(_lock);
+
+        u32 count = 0;
+
+        for (const registration& item : _drivers) {
+            if (item.used && item.owner == owner)
+                ++count;
+        }
+
+        return count;
+    }
+
+    i64 driver_registry::unregister_owner(owner_id owner) {
+        if (owner == kernel_owner)
+            return -EINVAL;
+
+        core::spinlock_guard guard(_lock);
+
+        for (u32 i = 0; i < max_drivers; ++i) {
+            const registration& item = _drivers[i];
+
+            if (item.used && item.owner == owner &&
+                registration_is_bound_locked(driver_handle{i + 1}))
+                return -EBUSY;
+        }
+
+        i64 released = 0;
+
+        for (registration& item : _drivers) {
+            if (!item.used || item.owner != owner)
+                continue;
+
+            item = {};
+
+            --_driver_count;
+            ++released;
+        }
+
+        return released;
+    }
+
+    bool driver_registry::registration_is_bound_locked(driver_handle value) const {
+        for (const binding& item : _bindings) {
+            if (item.state != binding_state::free && item.driver == value)
+                return true;
+        }
+
+        return false;
+    }
+
     core::task<i64> driver_registry::bind_device(mm::shptr<device_info> device,
                                                  device_handle&         out) {
         out = {};
