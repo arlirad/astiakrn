@@ -333,6 +333,27 @@ namespace astia::proc {
             return write_user(owner, base, top, vaddr, &value, sizeof(value));
         }
 
+        // Copy a NULL-terminated vector into a fixed staging array and report
+        // whether the caller's vector fits.  source[capacity] is the first
+        // entry past the limit: a non-NULL value there means the vector was
+        // truncated, so the caller must fail instead of dropping entries.
+        template <usz capacity>
+        bool stage_vector(const char* const* source, const char* (&destination)[capacity],
+                          u32&               count) {
+            count = 0;
+
+            if (source == nullptr)
+                return true;
+
+            while (count < capacity && source[count] != nullptr) {
+                destination[count] = source[count];
+
+                ++count;
+            }
+
+            return count < capacity || source[count] == nullptr;
+        }
+
         // Build the userspace startup frame on the child's user stack.
         // Content is the SysV shape shared by astia's userspace ABI:
         //
@@ -1522,16 +1543,11 @@ namespace astia::proc {
 
         u32 argc = 0, envc = 0;
 
-        while (argv != nullptr && argc < max_argv_entries && argv[argc] != nullptr) {
-            argv_list[argc] = argv[argc], ++argc;
-        }
+        if (!stage_vector(argv, argv_list, argc) || !stage_vector(envp, envp_list, envc))
+            return false;
 
         if (argc == 0)
             argv_list[argc++] = _name;
-
-        while (envp != nullptr && envc < max_env_entries && envp[envc] != nullptr) {
-            envp_list[envc] = envp[envc], ++envc;
-        }
 
         const bool built = build_initial_stack(this, stack_base, user_stack_top,
                                                argv_list, argc, envp_list, envc, rsp_out);

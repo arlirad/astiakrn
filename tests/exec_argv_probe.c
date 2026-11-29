@@ -2,9 +2,11 @@
  * Startup-frame probe for execve argument limits.
  *
  * Run through /bin/exec_argv_probe by init_libc's exec argument test:
- *   argc == 1        empty vector was accepted (the kernel supplies argv[0])
+ *   argc == 1        a vector with only argv[0] was accepted
  *   argv[1]=="long300" and argv[2] is 300 'x' bytes
  *   argv[1]=="many200" and argv[2..201] are "entry-000".."entry-199"
+ *   argv[1]=="many254" and argv[2..255] are "entry-000".."entry-253"
+ *   argv[1]=="envlimit" and envp[0..255] are "env-000".."env-255"
  * Exits 0 when the frame matches, a small step number otherwise.
  */
 #include <astia/api/syscalls.h>
@@ -44,33 +46,58 @@ static int long_argument_ok(unsigned long argc, char* const* argv) {
     return 0;
 }
 
-static void expected_entry(char* out, unsigned long index) {
-    out[0] = 'e';
-    out[1] = 'n';
-    out[2] = 't';
-    out[3] = 'r';
-    out[4] = 'y';
-    out[5] = '-';
-    out[6] = (char) ('0' + (index / 100) % 10);
-    out[7] = (char) ('0' + (index / 10) % 10);
-    out[8] = (char) ('0' + index % 10);
-    out[9] = '\0';
+static int tagged_entries_ok(char* const* entries, unsigned long count,
+                             const char* prefix) {
+    const unsigned long prefix_length = text_length(prefix);
+
+    for (unsigned long i = 0; i < count; ++i) {
+        char          expected[16];
+        unsigned long at = 0;
+
+        if (entries[i] == (char*) 0)
+            return 0;
+
+        for (unsigned long j = 0; j < prefix_length; ++j) {
+            expected[at++] = prefix[j];
+        }
+
+        expected[at++] = '-';
+        expected[at++] = (char) ('0' + (i / 100) % 10);
+        expected[at++] = (char) ('0' + (i / 10) % 10);
+        expected[at++] = (char) ('0' + i % 10);
+        expected[at]   = '\0';
+
+        if (!text_equal(entries[i], expected))
+            return 0;
+    }
+
+    return 1;
 }
 
 static int many_arguments_ok(unsigned long argc, char* const* argv) {
     if (argc != 202)
         return 5;
 
-    for (unsigned long i = 0; i < 200; ++i) {
-        char expected[16];
+    return tagged_entries_ok(argv + 2, 200, "entry") ? 0 : 6;
+}
 
-        expected_entry(expected, i);
+static int limit_arguments_ok(unsigned long argc, char* const* argv) {
+    if (argc != 256)
+        return 7;
 
-        if (!text_equal(argv[2 + i], expected))
-            return 6;
-    }
+    return tagged_entries_ok(argv + 2, 254, "entry") ? 0 : 8;
+}
 
-    return 0;
+static int limit_environment_ok(unsigned long argc, char* const* argv) {
+    if (argc != 2)
+        return 9;
+
+    char* const* envp = argv + argc + 1;
+
+    if (!tagged_entries_ok(envp, 256, "env"))
+        return 10;
+
+    return envp[256] == (char*) 0 ? 0 : 11;
 }
 
 static int frame_status(const unsigned long* frame) {
@@ -86,6 +113,15 @@ static int frame_status(const unsigned long* frame) {
 
     if (argc >= 2 && text_equal(argv[1], "many200"))
         return many_arguments_ok(argc, argv);
+
+    if (argc >= 2 && text_equal(argv[1], "many254"))
+        return limit_arguments_ok(argc, argv);
+
+    if (argc >= 2 && text_equal(argv[1], "envlimit"))
+        return limit_environment_ok(argc, argv);
+
+    if (argc >= 2 && (text_equal(argv[1], "argover") || text_equal(argv[1], "envover")))
+        return 12;
 
     return 1;
 }
