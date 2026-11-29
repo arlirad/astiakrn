@@ -149,8 +149,14 @@ namespace astia::module {
             return static_cast<bool>(_value);
         }
 
-        u64 physical() const {
-            return _value ? _value->physical() : 0;
+        /// Physical address of the pin's first page.  May materialize a lazy
+        /// page, so it is not const.  invalid_frame when the pin holds
+        /// nothing, when the range is kernel memory (nothing was pinned),
+        /// or when a lazy page could not be materialized.  A driver must not
+        /// program DMA with invalid_frame: it must bounce through a DMA
+        /// buffer or fail the operation.
+        u64 physical() {
+            return _value ? _value->physical() : mm::frame_allocator::invalid_frame;
         }
 
         private:

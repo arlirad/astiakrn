@@ -455,6 +455,11 @@ namespace astia::module {
 
         *physical = (*token)->physical();
 
+        // invalid_frame is not a failure of the pin: a kernel-memory range
+        // is recorded without frames at all, and a lazy page that could not
+        // be materialized has no address either.  A driver sees the sentinel
+        // through physical() and must fall back to a bounce buffer (or fail
+        // the operation) rather than program it into a descriptor.
         return true;
     }
 

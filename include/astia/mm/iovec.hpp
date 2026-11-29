@@ -109,7 +109,13 @@ namespace astia::mm {
         /// context.
         void* window() const;
 
-        u64 physical() const;
+        /// Physical address of the next byte, for a device that programs its
+        /// own DMA.  The backing page is materialized first; invalid_frame
+        /// when the operation is done, when the entry is kernel memory
+        /// (nothing was pinned), or when the page cannot be materialized.
+        /// A driver must bounce or fail on that value; the in-page offset is
+        /// never added to the sentinel.
+        u64 physical();
 
         /// Bytes contiguous from window() before the entry or the operation
         /// ends, whichever comes first.

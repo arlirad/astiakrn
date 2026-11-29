@@ -108,11 +108,28 @@ namespace astia::mm {
         return true;
     }
 
-    u64 pinned_buffer::phys(usz index) const {
+    u64 pinned_buffer::phys(usz index) {
         if (!has_page(index))
             return frame_allocator::invalid_frame;
 
-        return _region->base() +
-               static_cast<u64>(_first + index) * phys_region::frame_size;
+        const usz page = _first + index;
+
+        // A non-lazy region is one contiguous run, so its page arithmetic is
+        // still the whole answer and the hot path stays unchanged.
+        if (!_region->lazy())
+            return _region->base() + static_cast<u64>(page) * phys_region::frame_size;
+
+        u64 frame = _region->page_base(page);
+
+        if (frame != frame_allocator::invalid_frame)
+            return frame;
+
+        // Materialize zero-filled, like the demand-zero fault that would
+        // otherwise have produced this page: the caller may be about to read
+        // it before the first user touch ever happens.
+        if (!_region->ensure_page(page, true))
+            return frame_allocator::invalid_frame;
+
+        return _region->page_base(page);
     }
 } // namespace astia::mm
