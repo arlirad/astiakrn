@@ -45,11 +45,18 @@ namespace astia::mm {
         public:
         static constexpr usz max_regions = 128;
 
-        void add(u64 base, u64 size, memory_type type) {
+        /// Append a region, reporting whether there was room for it.
+        bool try_add(u64 base, u64 size, memory_type type) {
             if (_count >= max_regions)
-                return;
+                return false;
 
             _regions[_count++] = {base, size, type};
+
+            return true;
+        }
+
+        void add(u64 base, u64 size, memory_type type) {
+            (void) try_add(base, size, type);
         }
 
         usz count() const {
@@ -110,6 +117,107 @@ namespace astia::mm {
 
             if (end > top)
                 top = end;
+        }
+
+        return true;
+    }
+
+    /// A half-open physical span snapped to frame boundaries.
+    struct frame_span {
+        u64 base = 0;
+        u64 end  = 0;
+    };
+
+    namespace detail {
+        /// Snap `base`/`size` to whole frames. False for empty, wrapping or
+        /// overflow-prone ranges.
+        inline bool frame_span_from(u64 base, u64 size, frame_span& span) {
+            if (size == 0 || base > ~u64{0} - size)
+                return false;
+
+            const u64 end = base + size;
+
+            if (end > ~u64{0} - (page_size - 1))
+                return false;
+
+            span.base = base & ~page_mask;
+            span.end  = (end + page_mask) & ~page_mask;
+
+            return span.base < span.end;
+        }
+    } // namespace detail
+
+    /// Append to `out` every part of `map`'s usable regions that lies outside
+    /// each `reserved` region. Reservations are widened to whole frames and
+    /// usable spans are clipped to frame boundaries, so a frame is reported
+    /// usable only when no reservation touches it.
+    ///
+    /// The result is the usable set a boot loader hands to the frame
+    /// allocator: firmware-reserved, kernel image, initrd, DTB and framebuffer
+    /// ranges must not be in it. Returns false when the split result does not
+    /// fit in `out`'s fixed capacity; callers must then treat the boot
+    /// contract as unsatisfiable rather than silently dropping a span.
+    /// `out` must not alias `map` or `reserved`.
+    inline bool usable_without_reserved(const memory_map& map, const memory_map& reserved,
+                                        memory_map& out) {
+        frame_span cuts[memory_map::max_regions];
+
+        usz cut_count = 0;
+
+        for (const auto& region : reserved) {
+            frame_span span;
+
+            if (!detail::frame_span_from(region.base, region.size, span))
+                continue;
+
+            if (cut_count >= memory_map::max_regions)
+                return false;
+
+            cuts[cut_count++] = span;
+        }
+
+        for (const auto& region : map) {
+            if (region.type != memory_type::usable)
+                continue;
+
+            frame_span span;
+
+            if (!detail::frame_span_from(region.base, region.size, span))
+                continue;
+
+            u64 cursor = span.base;
+
+            while (cursor < span.end) {
+                u64 jump_end = cursor;
+                u64 next_cut = span.end;
+
+                for (usz index = 0; index < cut_count; ++index) {
+                    const frame_span& cut = cuts[index];
+
+                    if (cut.end <= cursor || cut.base >= span.end)
+                        continue;
+
+                    if (cut.base <= cursor) {
+                        if (cut.end > jump_end)
+                            jump_end = cut.end;
+                    }
+                    else if (cut.base < next_cut) {
+                        next_cut = cut.base;
+                    }
+                }
+
+                if (jump_end > cursor) {
+                    cursor = jump_end;
+
+                    continue;
+                }
+
+                if (next_cut > cursor &&
+                    !out.try_add(cursor, next_cut - cursor, memory_type::usable))
+                    return false;
+
+                cursor = next_cut;
+            }
         }
 
         return true;

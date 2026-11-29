@@ -150,6 +150,8 @@ dtb_size=$((0x${dtb_size_hex}))
     die "DTB totalsize 0x${dtb_size_hex} is outside the 1 MiB window"
 grep -Fxq 'memory: base=0x0000000040000000 size=0x0000000010000000' "$log" ||
     die "RAM range was not reported as the expected 256 MiB at 0x40000000"
+grep -Fxq 'usable: reserved-excluded=1' "$log" ||
+    die "usable RAM was not proven free of reserved and boot-owned ranges"
 grep -Fxq 'console: base=0x0000000009000000 size=0x00001000 source=device-tree' \
     "$log" ||
     die "PL011 console was not resolved through /chosen/stdout-path"

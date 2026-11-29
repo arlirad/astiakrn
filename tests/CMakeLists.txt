@@ -1380,6 +1380,11 @@ astia_add_arena_test(astia_frame_allocator_test
         frame_allocator_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
 )
+astia_add_arena_test(astia_aarch64_boot_memory_test
+        aarch64_boot_memory_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+)
+astia_add_test_label(astia_aarch64_boot_memory_test "aarch64;host;deterministic")
 astia_add_arena_test(astia_page_map_test
         page_map_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/page_map.cpp
