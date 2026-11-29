@@ -13,6 +13,13 @@ namespace astia::io::aio::operations {
             if ((handle->flags() & fs::open_file_access_mask) == 0)
                 co_return -EBADF;
 
+            const u64 limit = handle->mode().is_regular()
+                                  ? file_size_limit_for(proc::current_process())
+                                  : ~u64{0};
+
+            if (sqe.offset > limit)
+                co_return -EFBIG;
+
             co_return static_cast<i32>(handle->truncate(sqe.offset));
         }
     };

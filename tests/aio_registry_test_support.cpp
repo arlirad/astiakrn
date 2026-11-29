@@ -1021,6 +1021,18 @@ namespace astia::proc {
         return ::astia::io::aio::test_support::detail::current;
     }
 
+    // dispatch.hpp's file_size_limit_for() calls get_rlimit() from the AIO
+    // write and ftruncate handlers.  Host AIO tests link dispatch.cpp and
+    // fs_io.cpp but not process.cpp, so report an unlimited default here.
+    i64 process::get_rlimit(i32, astia_rlimit* out) const {
+        if (out == nullptr)
+            return -EFAULT;
+
+        *out = astia_rlimit{~u64{0}, ~u64{0}};
+
+        return 0;
+    }
+
     i64 process::seteuid(u32 value) {
         arch::interrupt_spinlock_guard guard(_metadata_lock);
 

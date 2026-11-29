@@ -61,6 +61,8 @@ namespace astia {
             return ENOTDIR;
         case error_t::enotempty:
             return ENOTEMPTY;
+        case error_t::efbig:
+            return EFBIG;
         case error_t::eperm:
             return EPERM;
         case error_t::erange:

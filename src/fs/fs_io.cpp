@@ -245,7 +245,7 @@ namespace astia::fs {
     }
 
     core::task<i64> open_file::writev(span<const buffer> buffers, u64 offset,
-                                      core::cltoken token) {
+                                      core::cltoken token, u64 file_size_limit) {
         if (!_parent)
             co_return error_t::ebadf;
 
@@ -282,6 +282,15 @@ namespace astia::fs {
                 co_return error_t::erange;
 
             actual = reservation.base;
+        }
+
+        if (sized > file_size_limit || actual > file_size_limit - sized) {
+            if (append)
+                commit_append(actual, 0);
+            else if (current)
+                commit_position(reservation, 0);
+
+            co_return error_t::efbig;
         }
 
         const bool nonblock =

@@ -59,7 +59,7 @@ namespace astia::proc {
     /// starts at 1).  spawnve and fork both draw from here.
     pid_t allocate_pid();
     /// Insert a process into the registry.  Fails when it is full.
-    bool register_process(const mm::shptr<process>& value);
+    bool register_process(const mm::shptr<process>& value, u64 nproc_limit = ~u64{0});
     /// Remove a process that failed before its first thread could be
     /// published.  The caller must retain another reference to `value`.
     bool unregister_process(process* value);

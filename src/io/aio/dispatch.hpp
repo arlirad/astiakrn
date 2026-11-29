@@ -1,10 +1,25 @@
 #pragma once
 
+#include <astia/api/syscalls.h>
 #include <astia/optional.hpp>
 
 #include "ring.hpp"
 
 namespace astia::io::aio::dispatch {
+    /// The caller's current RLIMIT_FSIZE, or infinity when the request has no
+    /// owning process (kernel ring).
+    inline u64 file_size_limit_for(const proc::process* owner) {
+        if (owner == nullptr)
+            return ~u64{0};
+
+        astia_rlimit limit{};
+
+        if (owner->get_rlimit(RLIMIT_FSIZE, &limit) < 0)
+            return ~u64{0};
+
+        return limit.current;
+    }
+
     mm::shptr<fs::open_file> file_for(proc::process* current, i32 fd);
     mm::shptr<fs::open_file> file_for(i32 fd);
     long resolve_at(proc::process* current, i32 raw_dirfd, const char* path, char* out,

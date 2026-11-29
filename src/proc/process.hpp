@@ -265,9 +265,16 @@ namespace astia::proc {
                 _groups[i] = parent._groups[i];
             }
 
-            _rlimit_nofile = parent._rlimit_nofile;
-            _rlimit_as     = parent._rlimit_as;
-            _umask         = parent._umask;
+            _copy_rlimits(parent);
+
+            _umask = parent._umask;
+        }
+
+        void inherit_rlimits_from(const process& parent) {
+            arch::interrupt_spinlock_guard parent_guard(parent._metadata_lock);
+            arch::interrupt_spinlock_guard guard(_metadata_lock);
+
+            _copy_rlimits(parent);
         }
 
         void process_group(pgrp_t value) {
@@ -611,6 +618,14 @@ namespace astia::proc {
         i64 get_rlimit(i32 resource, astia_rlimit* out) const;
         i64 set_rlimit(i32 resource, const astia_rlimit& value);
 
+        /// Pages actually available to the main-thread stack under the
+        /// current RLIMIT_STACK.
+        u64 stack_mapping_bytes() const;
+
+        /// Hard cap for a new child under RLIMIT_NPROC; infinity for
+        /// privileged callers, matching the kernel's root bypass.
+        u64 child_process_limit() const;
+
         /// Capture read-mostly process metadata without taking lifecycle or
         /// wait locks.  The lock also makes credential/group arrays and the
         /// tty pointer a coherent snapshot for procfs-like readers.
@@ -703,14 +718,24 @@ namespace astia::proc {
                              u64& base_out, usz region_page = 0, bool shared = false,
                              bool stack = false, u64 fixed_base = 0, bool cow = false);
 
-        bool   grow_stack(mmap_region* vma, u64 addr, bool write);
-        bool   materialize_lazy_page(mmap_region* vma, u64 virt, usz backing_page,
-                                     bool write);
-        pid_t  _pid;
-        pid_t  _parent_pid;
-        pgrp_t _process_group;
-        pid_t  _session;
-        bool   _execed = false;
+        bool grow_stack(mmap_region* vma, u64 addr, bool write);
+        bool materialize_lazy_page(mmap_region* vma, u64 virt, usz backing_page,
+                                   bool write);
+
+        /// Caller holds both metadata locks.
+        void _copy_rlimits(const process& parent) {
+            _rlimit_nofile = parent._rlimit_nofile;
+            _rlimit_as     = parent._rlimit_as;
+            _rlimit_stack  = parent._rlimit_stack;
+            _rlimit_fsize  = parent._rlimit_fsize;
+            _rlimit_nproc  = parent._rlimit_nproc;
+        }
+
+        pid_t                    _pid;
+        pid_t                    _parent_pid;
+        pgrp_t                   _process_group;
+        pid_t                    _session;
+        bool                     _execed = false;
         mm::shptr<fs::open_file> _controlling_terminal;
         u32                      _uid = 0, _euid = 0, _suid = 0;
         u32                      _gid = 0, _egid = 0, _sgid = 0;
@@ -742,6 +767,9 @@ namespace astia::proc {
         exec_image_info        _exec_image{};
         astia_rlimit           _rlimit_nofile{max_process_fds, max_process_fds};
         astia_rlimit           _rlimit_as{~u64{0}, ~u64{0}};
+        astia_rlimit           _rlimit_stack{user_stack_bytes, user_stack_bytes};
+        astia_rlimit           _rlimit_fsize{~u64{0}, ~u64{0}};
+        astia_rlimit           _rlimit_nproc{max_processes, max_processes};
         u64                    _mapped_bytes = 0;
         cwd_context            _cwd{};
         mmap_region*           _mmap_regions = nullptr; // base-sorted

@@ -1441,6 +1441,25 @@ target_link_options(astia_process_credentials_test PRIVATE -Wl,--gc-sections)
 target_link_libraries(astia_process_credentials_test PRIVATE Threads::Threads)
 astia_add_test_label(astia_process_credentials_test "deterministic;proc")
 
+astia_add_arena_test(astia_process_rlimit_test
+        process_rlimit_test.cpp
+        process_mmap_stubs.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/process.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/heap.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/address_space.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/page_map.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/layout.cpp
+)
+target_compile_options(astia_process_rlimit_test PRIVATE
+        -ffunction-sections -fdata-sections)
+target_link_options(astia_process_rlimit_test PRIVATE -Wl,--gc-sections)
+target_link_libraries(astia_process_rlimit_test PRIVATE Threads::Threads)
+astia_add_test_label(astia_process_rlimit_test "deterministic;proc")
+
 # mm::heap: the free-list allocator over a window backed by arena frames.
 astia_add_arena_test(astia_heap_test
         heap_test.cpp

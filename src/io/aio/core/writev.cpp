@@ -13,8 +13,12 @@ namespace astia::io::aio::operations {
             if (io.value.bytes == 0)
                 co_return 0;
 
-            auto result =
-                co_await io.value.handle->writev(io.value.view(), sqe.offset, token);
+            const u64 limit = io.value.handle->mode().is_regular()
+                                  ? dispatch::file_size_limit_for(slot.owner.get())
+                                  : ~u64{0};
+
+            auto result = co_await io.value.handle->writev(io.value.view(), sqe.offset,
+                                                           token, limit);
             if (!result)
                 co_return result.error;
 

@@ -367,6 +367,42 @@ ASTIA_TEST(fs_async_writev_walks_every_buffer) {
     ASTIA_CHECK(synchronous_submits == 2);
 }
 
+ASTIA_TEST(fs_async_writev_honours_file_size_limit_before_submit) {
+    astia::fs::open_file    file(make_parent(), astia::fs::open_file_status_flags::none);
+    astia::u8               buffer[8]{};
+    const astia::fs::buffer buffers[1]{{buffer, sizeof buffer}};
+
+    submit_mode_state   = submit_mode::synchronous_length;
+    synchronous_submits = 0;
+
+    auto task = file.writev(astia::span<const astia::fs::buffer>(buffers, 1),
+                            astia::fs::offset_current, astia::core::cltoken{}, 4);
+
+    ASTIA_CHECK(task.resume());
+    ASTIA_CHECK(task.done());
+    ASTIA_CHECK(task.failed());
+    ASTIA_CHECK(task.error() == astia::error_t::efbig);
+    ASTIA_CHECK(synchronous_submits == 0);
+}
+
+ASTIA_TEST(fs_async_writev_allows_a_write_within_the_file_size_limit) {
+    astia::fs::open_file    file(make_parent(), astia::fs::open_file_status_flags::none);
+    astia::u8               buffer[4]{};
+    const astia::fs::buffer buffers[1]{{buffer, sizeof buffer}};
+
+    submit_mode_state   = submit_mode::synchronous_length;
+    synchronous_submits = 0;
+
+    auto task = file.writev(astia::span<const astia::fs::buffer>(buffers, 1),
+                            astia::fs::offset_current, astia::core::cltoken{}, 4);
+
+    ASTIA_CHECK(task.resume());
+    ASTIA_CHECK(task.done());
+    ASTIA_CHECK(!task.failed());
+    ASTIA_CHECK(task.value() != nullptr && *task.value() == 4);
+    ASTIA_CHECK(synchronous_submits == 1);
+}
+
 ASTIA_TEST(fs_async_refuses_a_canceled_token_before_submit) {
     astia::fs::open_file file(make_parent(), astia::fs::open_file_status_flags::none);
     auto                 handle = astia::mm::shptr<astia::fs::open_file>::borrowed(&file);

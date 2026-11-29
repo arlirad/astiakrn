@@ -71,9 +71,10 @@ namespace astia::proc::syscalls {
 
             arch::interrupt_guard gate;
 
+            const u64 stack_bytes = owner_ref->stack_mapping_bytes();
+
             self_ref->user_stack_top(result.value.stack);
-            self_ref->user_stack_metadata(user_stack_top - user_stack_bytes,
-                                          user_stack_bytes);
+            self_ref->user_stack_metadata(user_stack_top - stack_bytes, stack_bytes);
             arch::context_set_fs_base(self_ref->context(), owner_ref->tls_tp());
             trap.image.set_resume_point(result.value.entry, result.value.stack, 0x202);
 
