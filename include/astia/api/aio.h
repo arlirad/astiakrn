@@ -1,5 +1,7 @@
 #pragma once
 
+#include <astia/api/iovec.h>
+
 /*
  * astia/api/aio.h — asynchronous I/O: the submission/completion ring ABI.
  *
@@ -248,6 +250,10 @@ typedef struct astia_sockaddr {
     uint8_t  data[120];
 } astia_sockaddr;
 
+/* AF_UNIX carries the pathname without the two family bytes (len = 2 + path).
+ * AF_INET carries the payload without sockaddr framing: data[0..1] is
+ * sin_port and data[2..5] is sin_addr, both in network byte order (len = 8). */
+
 typedef struct astia_cmsghdr {
     uint64_t cmsg_len;
     int32_t  cmsg_level;
@@ -343,7 +349,9 @@ enum {
     OP_SENDMSG        = 42,
     OP_RECVMSG        = 43,
     /* Create a named FIFO at address; aux carries S_IFIFO|mode. */
-    OP_MKFIFO = 44,
+    OP_MKFIFO      = 44,
+    OP_GETSOCKNAME = 45,
+    OP_GETPEERNAME = 46,
 };
 
 /* OP_EVENTFD_CREATE flags.  The initial counter is in SQE::offset. */

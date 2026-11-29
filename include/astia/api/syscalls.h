@@ -70,7 +70,7 @@ extern "C" {
 enum { API_VERSION = 1 };
 
 /* ------------------------------------------------------------------ */
-/* syscall numbers — architecture-independent, contiguous 0..80.      */
+/* syscall numbers — architecture-independent, contiguous 0..82.      */
 /* ------------------------------------------------------------------ */
 
 enum {
@@ -157,6 +157,8 @@ enum {
     SYS_CHROOT                = 78,
     SYS_POWER                 = 79,
     SYS_THREAD_COUNT          = 80,
+    SYS_SETRESUID             = 81,
+    SYS_SETRESGID             = 82,
 };
 
 /* System power operations for astia_power().  These values are part of the
@@ -650,6 +652,14 @@ static inline long astia_setreuid(uint32_t r, uint32_t e) {
 
 static inline long astia_setregid(uint32_t r, uint32_t e) {
     return astia_raw6(SYS_SETREGID, r, e, 0, 0, 0, 0);
+}
+
+static inline long astia_setresuid(uint32_t r, uint32_t e, uint32_t s) {
+    return astia_raw6(SYS_SETRESUID, r, e, s, 0, 0, 0);
+}
+
+static inline long astia_setresgid(uint32_t r, uint32_t e, uint32_t s) {
+    return astia_raw6(SYS_SETRESGID, r, e, s, 0, 0, 0);
 }
 
 static inline long astia_getgroups(int32_t n, uint32_t* g) {

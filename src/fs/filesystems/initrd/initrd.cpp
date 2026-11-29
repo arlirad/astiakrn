@@ -8,7 +8,8 @@ namespace astia::fs::filesystems {
     namespace {
         class initrd_file final : public file, public readable, public writable {
             public:
-            explicit initrd_file(astia::span<const u8> data) : _data(data) {}
+            initrd_file(astia::span<const u8> data, file_permissions permissions)
+                : _data(data), _permissions(permissions) {}
 
             optional<readable&> as_readable() override {
                 return *this;
@@ -51,11 +52,12 @@ namespace astia::fs::filesystems {
             }
 
             file_mode mode() const override {
-                return file_mode(file_type::regular, readonly_file_permissions);
+                return file_mode(file_type::regular, _permissions);
             }
 
             private:
             astia::span<const u8> _data;
+            file_permissions      _permissions;
         };
 
         bool copy_path(char* dst, const char* src) {
@@ -136,13 +138,19 @@ namespace astia::fs::filesystems {
         bool add_file(void* opaque, const initrd::file& source) {
             auto& mount = *static_cast<initrd_mount*>(opaque);
 
+            if (source.directory)
+                return mount.add_directory(
+                    source.name, file_permissions(static_cast<u16>(source.mode)));
+
             return mount.add(
                 source.name,
-                astia::span<const u8>(static_cast<const u8*>(source.data), source.size));
+                astia::span<const u8>(static_cast<const u8*>(source.data), source.size),
+                file_permissions(static_cast<u16>(source.mode)));
         }
     }
 
-    bool initrd_mount::add(const char* path, astia::span<const u8> data) {
+    bool initrd_mount::add(const char* path, astia::span<const u8> data,
+                           file_permissions permissions) {
         if (_attached || path == nullptr || data.data() == nullptr || data.empty())
             return false;
 
@@ -160,7 +168,9 @@ namespace astia::fs::filesystems {
 
         for (u32 i = 0; i < initrd_max_entries; ++i) {
             if (!_entries[i].used) {
-                _entries[i].used = true;
+                _entries[i].used        = true;
+                _entries[i].type        = file_type::regular;
+                _entries[i].permissions = permissions;
 
                 copy_path(_entries[i].path, normalized);
 
@@ -173,11 +183,43 @@ namespace astia::fs::filesystems {
         return false;
     }
 
+    bool initrd_mount::add_directory(const char* path, file_permissions permissions) {
+        if (_attached || path == nullptr || path[0] == '\0')
+            return false;
+
+        char normalized[path_max]{};
+
+        normalized[0] = '/';
+
+        if (!copy_path(normalized + 1, path))
+            return false;
+
+        for (u32 i = 0; i < initrd_max_entries; ++i) {
+            if (_entries[i].used && string_equal(_entries[i].path, normalized))
+                return true;
+        }
+
+        for (u32 i = 0; i < initrd_max_entries; ++i) {
+            if (!_entries[i].used) {
+                _entries[i].used        = true;
+                _entries[i].type        = file_type::directory;
+                _entries[i].permissions = permissions;
+
+                copy_path(_entries[i].path, normalized);
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     bool initrd_mount::attach(const initrd::archive& archive) {
         if (_attached)
             return false;
 
-        if (!initrd::each(archive, add_file, this)) {
+        if (!initrd::each_directory(archive, add_file, this) ||
+            !initrd::each(archive, add_file, this)) {
             // A failed parse never publishes this namespace.  Clear the
             // candidate so a caller may retry it, while attached instances
             // remain protected by the guard above.
@@ -201,8 +243,10 @@ namespace astia::fs::filesystems {
             return {};
 
         for (u32 i = 0; i < initrd_max_entries; ++i) {
-            if (_entries[i].used && string_equal(_entries[i].path, path)) {
-                auto file = mm::share<initrd_file>(_entries[i].data);
+            if (_entries[i].used && _entries[i].type == file_type::regular &&
+                string_equal(_entries[i].path, path)) {
+                auto file =
+                    mm::share<initrd_file>(_entries[i].data, _entries[i].permissions);
 
                 return file ? mm::share<open_file>(file, flags) : mm::shptr<open_file>{};
             }
@@ -248,7 +292,7 @@ namespace astia::fs::filesystems {
 
         for (u32 i = 0; i < initrd_max_entries; ++i) {
             if (_entries[i].used && string_equal(_entries[i].path, path))
-                return directory_reg;
+                return _entries[i].type;
         }
 
         // Directories are implicit in the archive namespace.
@@ -283,7 +327,7 @@ namespace astia::fs::filesystems {
 
             for (u32 i = 0; i < initrd_max_entries; ++i) {
                 if (_entries[i].used && string_equal(_entries[i].path, path))
-                    return file_mode(file_type::regular, readonly_file_permissions);
+                    return file_mode(_entries[i].type, _entries[i].permissions);
             }
 
             /* Directories are implicit in the archive namespace. */

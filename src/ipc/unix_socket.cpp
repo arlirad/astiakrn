@@ -1767,7 +1767,7 @@ namespace astia::fs {
         if (type == SOCK_DGRAM)
             f->make_dgram();
 
-        out = mm::share<open_file>(f, 0);
+        out = mm::share<open_file>(f, ASTIA_AIO_O_RDWR);
 
         return out ? 0 : -ENOMEM;
     }

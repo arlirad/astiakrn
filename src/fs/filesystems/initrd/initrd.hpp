@@ -11,10 +11,15 @@ namespace astia::fs::filesystems {
     class initrd_mount final : public mount {
         public:
         bool attach(const initrd::archive& archive);
-        bool add(const char* path, astia::span<const u8> data);
+        bool add(const char* path, astia::span<const u8> data,
+                 file_permissions permissions = readonly_file_permissions);
+        bool add_directory(const char*      path,
+                           file_permissions permissions = readonly_directory_permissions);
 
-        bool add(const char* path, const void* data, usz size) {
-            return add(path, astia::span<const u8>(static_cast<const u8*>(data), size));
+        bool add(const char* path, const void* data, usz size,
+                 file_permissions permissions = readonly_file_permissions) {
+            return add(path, astia::span<const u8>(static_cast<const u8*>(data), size),
+                       permissions);
         }
 
         bool read_only() const override {
@@ -40,6 +45,8 @@ namespace astia::fs::filesystems {
             bool                  used;
             char                  path[path_max];
             astia::span<const u8> data;
+            file_permissions      permissions;
+            file_type             type = file_type::regular;
         };
 
         entry _entries[initrd_max_entries]{};

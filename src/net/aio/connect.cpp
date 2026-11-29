@@ -35,11 +35,21 @@ namespace astia::io::aio::operations {
                     co_return static_cast<i32>(permission);
             }
 
-            if (auto* sock = dgram_for(handle))
-                co_return static_cast<i32>(sock->connect(a, socket_path));
+            if (auto* sock = dgram_for(handle)) {
+                const auto result = co_await sock->connect_async(a, socket_path, token);
+                if (!result)
+                    co_return static_cast<i32>(error_errno(result.error));
 
-            if (auto* sock = stream_for(handle))
-                co_return static_cast<i32>(sock->connect(a, socket_path));
+                co_return static_cast<i32>(result.value);
+            }
+
+            if (auto* sock = stream_for(handle)) {
+                const auto result = co_await sock->connect_async(a, socket_path, token);
+                if (!result)
+                    co_return static_cast<i32>(error_errno(result.error));
+
+                co_return static_cast<i32>(result.value);
+            }
 
             co_return -EOPNOTSUPP;
         }

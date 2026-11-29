@@ -47,6 +47,17 @@ namespace astia::fs {
         virtual u32 socket_type() const = 0;
 
         virtual long getsockopt(u32 level, u32 name, u32* value) = 0;
+
+        /// Report the bound local or connected peer address in the same
+        /// wire layout bind() accepts.  Backends that cannot report it keep
+        /// the default -EOPNOTSUPP.
+        virtual long local_address([[maybe_unused]] astia_sockaddr& out) const {
+            return -EOPNOTSUPP;
+        }
+
+        virtual long peer_address([[maybe_unused]] astia_sockaddr& out) const {
+            return -EOPNOTSUPP;
+        }
     };
 
     /// Datagram contract.  Every data operation is one task: the caller
@@ -61,6 +72,16 @@ namespace astia::fs {
                           const char*           canonical = nullptr)    = 0;
         virtual long connect(const astia_sockaddr& address,
                              const char*           canonical = nullptr) = 0;
+
+        /// Async connect for backends that must wait (route discovery, TCP
+        /// handshake).  Synchronous backends inherit the direct call.
+        virtual core::task<long> connect_async(const astia_sockaddr& address,
+                                               const char*           canonical,
+                                               core::cltoken         token) {
+            (void) token;
+
+            co_return connect(address, canonical);
+        }
 
         virtual core::task<i64>     sendto(span<const u8>        data,
                                            const astia_sockaddr& destination,
@@ -91,6 +112,14 @@ namespace astia::fs {
         virtual long                 connect(const astia_sockaddr& address,
                                              const char*           canonical = nullptr) = 0;
         virtual long                 shutdown(u32 how)                        = 0;
+
+        virtual core::task<long> connect_async(const astia_sockaddr& address,
+                                               const char*           canonical,
+                                               core::cltoken         token) {
+            (void) token;
+
+            co_return connect(address, canonical);
+        }
 
         virtual core::task<i64>     sendmsg(span<const u8>                 data,
                                             const mm::shptr<unix_control>& control,

@@ -34,7 +34,8 @@ namespace astia::io::aio::operations {
                 if (current == nullptr)
                     co_return -ESRCH;
 
-                auto accepted_handle = mm::share<fs::open_file>(accepted.handle, 0);
+                auto accepted_handle =
+                    mm::share<fs::open_file>(accepted.handle, ASTIA_AIO_O_RDWR);
                 if (!accepted_handle)
                     co_return -ENOMEM;
 

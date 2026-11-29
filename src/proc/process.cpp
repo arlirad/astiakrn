@@ -683,6 +683,50 @@ namespace astia::proc {
         return 0;
     }
 
+    i64 process::setresuid(u32 r, u32 e, u32 s) {
+        arch::interrupt_spinlock_guard guard(_metadata_lock);
+
+        constexpr u32 keep = static_cast<u32>(-1);
+
+        if (_euid != 0 && ((r != keep && r != _uid && r != _euid && r != _suid) ||
+                           (e != keep && e != _uid && e != _euid && e != _suid) ||
+                           (s != keep && s != _uid && s != _euid && s != _suid)))
+            return -EPERM;
+
+        if (r != keep)
+            _uid = r;
+
+        if (e != keep)
+            _euid = e;
+
+        if (s != keep)
+            _suid = s;
+
+        return 0;
+    }
+
+    i64 process::setresgid(u32 r, u32 e, u32 s) {
+        arch::interrupt_spinlock_guard guard(_metadata_lock);
+
+        constexpr u32 keep = static_cast<u32>(-1);
+
+        if (_egid != 0 && ((r != keep && r != _gid && r != _egid && r != _sgid) ||
+                           (e != keep && e != _gid && e != _egid && e != _sgid) ||
+                           (s != keep && s != _gid && s != _egid && s != _sgid)))
+            return -EPERM;
+
+        if (r != keep)
+            _gid = r;
+
+        if (e != keep)
+            _egid = e;
+
+        if (s != keep)
+            _sgid = s;
+
+        return 0;
+    }
+
     bool process::in_group(gid_t group) const {
         arch::interrupt_spinlock_guard guard(_metadata_lock);
 
