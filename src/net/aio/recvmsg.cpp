@@ -82,10 +82,10 @@ namespace astia::io::aio::operations {
             if (dgram == nullptr && stream == nullptr)
                 co_return -EOPNOTSUPP;
 
-            if (sqe.length == 0)
+            if (sqe.length == 0 && dgram == nullptr)
                 co_return header.controllen != 0 ? -EOPNOTSUPP : 0;
 
-            auto storage = mm::heap::alloc(sqe.length);
+            auto storage = mm::heap::alloc(sqe.length == 0 ? 1 : sqe.length);
             if (!storage)
                 co_return -ENOMEM;
 

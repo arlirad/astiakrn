@@ -254,8 +254,11 @@ namespace astia::fs {
                     channel = _ch;
                     side    = _side;
                 }
-                if (kind == state::dgram)
-                    return recv_dgram(astia::span<u8>(static_cast<u8*>(b), n));
+                if (kind == state::dgram) {
+                    bool consumed = false;
+
+                    return recv_dgram(astia::span<u8>(static_cast<u8*>(b), n), consumed);
+                }
                 if (kind != state::connected)
                     return -ENOTCONN;
                 if (!channel)
@@ -609,13 +612,22 @@ namespace astia::fs {
                         return n;
                     }
 
-                    const long n = recv_dgram(
-                        astia::span<u8>(static_cast<u8*>(r.buffer()), r.length()));
+                    bool       consumed = false;
+                    const long n        = recv_dgram(
+                        astia::span<u8>(static_cast<u8*>(r.buffer()), r.length()),
+                        consumed);
 
-                    if (n == 0 && read_shut())
+                    if (!consumed) {
+                        if (read_shut())
+                            r.complete(true);
+                        else if (r.nonblock())
+                            return -EAGAIN;
+                        else
+                            r.stage(1);
+                    }
+                    else if (n == 0) {
                         r.complete(true);
-                    else if (n == 0 && !r.complete())
-                        r.stage(1);
+                    }
 
                     return n;
                 }
@@ -990,8 +1002,8 @@ namespace astia::fs {
                     co_return queued;
 
                 buffer     entry{const_cast<u8*>(data.data()), data.size()};
-                const auto result = co_await submit_writev(span<const buffer>(&entry, 1),
-                                                           0, token, nonblock);
+                const auto result = co_await submit_writev(
+                    span<const buffer>(&entry, 1), 0, token, nonblock, nullptr, true);
 
                 co_return result ? result.value : error_errno(result.error);
             }
@@ -1008,8 +1020,8 @@ namespace astia::fs {
                 set_dgram_address();
 
                 buffer     entry{data.data(), data.size()};
-                const auto received =
-                    co_await submit_readv(span<const buffer>(&entry, 1), 0, token, false);
+                const auto received = co_await submit_readv(span<const buffer>(&entry, 1),
+                                                            0, token, false, true);
 
                 if (!received) {
                     result.length = error_errno(received.error);
@@ -1041,9 +1053,12 @@ namespace astia::fs {
                 // (or a plain write) to pick up.
                 mm::shptr<unix_control> pending_control = control;
 
+                const bool dgram = kind() == state::dgram;
+
                 buffer     entry{const_cast<u8*>(data.data()), data.size()};
-                const auto result = co_await submit_writev(
-                    span<const buffer>(&entry, 1), 0, token, nonblock, &pending_control);
+                const auto result =
+                    co_await submit_writev(span<const buffer>(&entry, 1), 0, token,
+                                           nonblock, &pending_control, dgram);
 
                 co_return result ? result.value : error_errno(result.error);
             }
@@ -1068,7 +1083,8 @@ namespace astia::fs {
 
                 buffer     entry{data.data(), data.size()};
                 const auto received =
-                    co_await submit_readv(span<const buffer>(&entry, 1), 0, token, false);
+                    co_await submit_readv(span<const buffer>(&entry, 1), 0, token, false,
+                                          current == state::dgram);
 
                 if (!received) {
                     result.length = error_errno(received.error);
@@ -1141,7 +1157,9 @@ namespace astia::fs {
                 return static_cast<long>(payload.size());
             }
 
-            long recv_dgram(astia::span<u8> output) {
+            long recv_dgram(astia::span<u8> output, bool& consumed) {
+                consumed = false;
+
                 if (output.data() == nullptr && !output.empty())
                     return -EFAULT;
 
@@ -1153,7 +1171,9 @@ namespace astia::fs {
                     core::spinlock_guard guard(_lock);
 
                     if (!_dgram_count)
-                        return _shut_rd ? 0 : 0;
+                        return 0;
+
+                    consumed = true;
 
                     datagram& m = _dgrams[_dgram_head];
 
