@@ -268,6 +268,27 @@ namespace astia::fs::filesystems {
         if (node.type() != ext4::node_type::directory)
             return -ENOTDIR;
 
+        return read_directory_inode(node, index, name, capacity, type, inode);
+    }
+
+    long ext4_mount::read_directory_node(u64 inode, u64 index, char* name, u32 capacity,
+                                         file_type* type, u64* out_inode) {
+        if (name == nullptr || type == nullptr || capacity == 0)
+            return -EINVAL;
+
+        ext4::inode node;
+
+        if (inode == 0 || !_reader.read_inode(inode, node))
+            return -ENOENT;
+
+        if (node.type() != ext4::node_type::directory)
+            return -ENOTDIR;
+
+        return read_directory_inode(node, index, name, capacity, type, out_inode);
+    }
+
+    long ext4_mount::read_directory_inode(const ext4::inode& node, u64 index, char* name,
+                                          u32 capacity, file_type* type, u64* inode) {
         directory_context context{index, 0, name, capacity, type, inode};
 
         if (!_reader.read_directory(node, enumerate_entry, &context))

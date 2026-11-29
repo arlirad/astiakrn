@@ -450,6 +450,17 @@ namespace astia::fs {
         return -ENOSYS;
     }
 
+    long mount::read_directory_node(u64 inode, u64 index, char* name, u32 capacity,
+                                    file_type* type, u64* out_inode) {
+        char path[path_max]{};
+
+        const long rc = node_path(inode, path, sizeof path);
+        if (rc < 0)
+            return rc;
+
+        return read_directory(path, index, name, capacity, type, out_inode);
+    }
+
     long mount::mkdir(const char*, file_mode) {
         return -ENOSYS;
     }
@@ -1204,6 +1215,20 @@ namespace astia::fs {
                         u32 capacity, file_type* type, u64* inode) {
         if (!directory)
             return -EBADF;
+
+        if (name == nullptr || type == nullptr || capacity == 0)
+            return -EINVAL;
+
+        if (!directory->mode().is_directory())
+            return -ENOTDIR;
+
+        mount*     owner  = directory->mount_owner();
+        const auto parent = directory->parent();
+
+        const u64 node = parent ? parent->inode() : 0;
+
+        if (owner != nullptr && node != 0)
+            return owner->read_directory_node(node, index, name, capacity, type, inode);
 
         char path[path_max]{};
 

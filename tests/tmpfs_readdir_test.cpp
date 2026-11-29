@@ -68,6 +68,11 @@ namespace {
                                     astia::fs::default_directory_permissions);
     }
 
+    astia::fs::file_mode fifo_mode(astia::u16 permissions) {
+        return astia::fs::file_mode(astia::fs::file_type::fifo,
+                                    astia::fs::file_permissions(permissions));
+    }
+
     void make_directory_path(char* path, astia::u32 length) {
         path[0] = '/';
 
@@ -162,6 +167,150 @@ namespace {
         private:
         mutable fault_directory_mount _mount;
     };
+
+    class identity_directory_file final : public astia::fs::file {
+        public:
+        astia::fs::file_mode mode() const override {
+            return astia::fs::file_mode(astia::fs::directory_dir,
+                                        astia::fs::default_directory_permissions);
+        }
+
+        astia::u64 inode() const override {
+            return 7;
+        }
+    };
+
+    long copy_directory_entry(const char* value, char* name, astia::u32 capacity,
+                              astia::fs::file_type* type, astia::u64* inode,
+                              astia::u64 inode_value) {
+        astia::u32 length = 0;
+
+        while (value[length] != '\0') {
+            ++length;
+        }
+
+        if (length + 1 > capacity)
+            return -ENAMETOOLONG;
+
+        for (astia::u32 i = 0; i <= length; ++i) {
+            name[i] = value[i];
+        }
+
+        *type = astia::fs::directory_reg;
+
+        if (inode != nullptr)
+            *inode = inode_value;
+
+        return 1;
+    }
+
+    class identity_directory_mount final : public astia::fs::mount {
+        public:
+        astia::mm::shptr<astia::fs::open_file> open(const char* path, astia::u32 flags,
+                                                    long*) override {
+            if (path == nullptr || path[0] != '/' || path[1] != '\0')
+                return {};
+
+            auto file = astia::mm::share<identity_directory_file>();
+
+            return file ? astia::mm::share<astia::fs::open_file>(file, flags)
+                        : astia::mm::shptr<astia::fs::open_file>{};
+        }
+
+        long read_directory(const char*, astia::u64 index, char* name,
+                            astia::u32 capacity, astia::fs::file_type* type,
+                            astia::u64* inode) override {
+            if (index != 0)
+                return 0;
+
+            return copy_directory_entry("replacement", name, capacity, type, inode, 8);
+        }
+
+        long read_directory_node(astia::u64 node, astia::u64 index, char* name,
+                                 astia::u32 capacity, astia::fs::file_type* type,
+                                 astia::u64* inode) override {
+            if (node != 7)
+                return -ENOENT;
+
+            if (index != 0)
+                return 0;
+
+            return copy_directory_entry("original", name, capacity, type, inode, 7);
+        }
+
+        astia::fs::file_type node_type(const char*) const override {
+            return astia::fs::directory_dir;
+        }
+
+        astia::fs::file_mode node_mode(const char*) const override {
+            return astia::fs::file_mode(astia::fs::directory_dir,
+                                        astia::fs::default_directory_permissions);
+        }
+
+        astia::u64 node_inode(const char*) const override {
+            return 7;
+        }
+
+        long node_path(astia::u64 inode, char* buffer,
+                       astia::u32 capacity) const override {
+            if (inode != 7)
+                return -ENOENT;
+
+            if (capacity < 2)
+                return -ENAMETOOLONG;
+
+            buffer[0] = '/';
+            buffer[1] = '\0';
+
+            return 0;
+        }
+    };
+
+    class identity_directory_filesystem final : public astia::fs::filesystem {
+        public:
+        const char* name() const override {
+            return "identityfs";
+        }
+
+        astia::fs::mount* mount(const char*) const override {
+            return &_mount;
+        }
+
+        identity_directory_mount& instance() const {
+            return _mount;
+        }
+
+        private:
+        mutable identity_directory_mount _mount;
+    };
+
+    identity_directory_mount& mount_identity_directory() {
+        initialize_filesystem();
+
+        static identity_directory_filesystem filesystem;
+
+        static bool registered = false;
+
+        (void) astia::fs::unmount_type("/tmp/identity");
+        (void) astia::fs::remove_path("/tmp/identity", true);
+
+        ASTIA_CHECK(astia::fs::make_directory("/tmp/identity", directory_mode()) == 0);
+
+        if (!registered) {
+            ASTIA_CHECK(astia::fs::register_type(&filesystem) == 0);
+
+            registered = true;
+        }
+
+        ASTIA_CHECK(astia::fs::mount_type(filesystem.name(), "/tmp/identity") == 0);
+
+        return filesystem.instance();
+    }
+
+    void unmount_identity_directory() {
+        ASTIA_CHECK(astia::fs::unmount_type("/tmp/identity") == 0);
+        ASTIA_CHECK(astia::fs::remove_path("/tmp/identity", true) == 0);
+    }
 
     fault_directory_mount& mount_fault_directory(astia::u64 entries, astia::u64 fail_at) {
         initialize_filesystem();
@@ -624,4 +773,175 @@ ASTIA_TEST(fs_readdir_reports_end_of_directory_as_success) {
                                           nullptr) == 0);
 
     unmount_fault_directory();
+}
+
+ASTIA_TEST(tmpfs_readdir_node_follows_a_renamed_directory) {
+    initialize_runtime();
+
+    astia::fs::filesystems::tmpfs_mount mount;
+
+    ASTIA_CHECK(mount.mkdir("/moved", directory_mode()) == 0);
+    ASTIA_CHECK(mount.mkdir("/moved/child", directory_mode()) == 0);
+
+    const astia::u64 inode = mount.node_inode("/moved");
+
+    ASTIA_CHECK(inode != 0);
+    ASTIA_CHECK(mount.rename("/moved", "/target") == 0);
+
+    ASTIA_CHECK(mount.mkdir("/moved", directory_mode()) == 0);
+    ASTIA_CHECK(static_cast<bool>(
+        mount.open("/moved/replacement", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY)));
+
+    char name[256]{};
+
+    astia::fs::file_type type = astia::fs::directory_unknown;
+
+    ASTIA_CHECK(mount.read_directory_node(inode, 0, name, sizeof name, &type, nullptr) ==
+                1);
+    ASTIA_CHECK(std::strcmp(name, "child") == 0);
+    ASTIA_CHECK(type == astia::fs::directory_dir);
+
+    ASTIA_CHECK(mount.read_directory_node(inode, 1, name, sizeof name, &type, nullptr) ==
+                0);
+
+    ASTIA_CHECK(mount.read_directory("/moved", 0, name, sizeof name, &type, nullptr) ==
+                1);
+    ASTIA_CHECK(std::strcmp(name, "replacement") == 0);
+}
+
+ASTIA_TEST(fs_readdir_fd_uses_the_bound_directory_not_the_path) {
+    mount_identity_directory();
+
+    auto directory = astia::fs::open_directory("/tmp/identity");
+
+    ASTIA_CHECK(directory);
+
+    char name[64]{};
+
+    astia::fs::file_type type = astia::fs::directory_unknown;
+
+    ASTIA_CHECK(
+        astia::fs::read_directory(directory, 0, name, sizeof name, &type, nullptr) == 1);
+    ASTIA_CHECK(std::strcmp(name, "original") == 0);
+
+    ASTIA_CHECK(
+        astia::fs::read_directory(directory, 1, name, sizeof name, &type, nullptr) == 0);
+
+    ASTIA_CHECK(astia::fs::read_directory("/tmp/identity", 0, name, sizeof name, &type,
+                                          nullptr) == 1);
+    ASTIA_CHECK(std::strcmp(name, "replacement") == 0);
+
+    directory = {};
+
+    unmount_identity_directory();
+}
+
+ASTIA_TEST(fs_readdir_fd_ignores_a_replacement_directory) {
+    initialize_filesystem();
+
+    (void) astia::fs::remove_path("/tmp/readdir-replaced/child", false);
+    (void) astia::fs::remove_path("/tmp/readdir-replaced", true);
+
+    ASTIA_CHECK(astia::fs::make_directory("/tmp/readdir-replaced", directory_mode()) ==
+                0);
+
+    auto directory = astia::fs::open_directory("/tmp/readdir-replaced");
+
+    ASTIA_CHECK(directory);
+    ASTIA_CHECK(astia::fs::remove_path("/tmp/readdir-replaced", true) == 0);
+    ASTIA_CHECK(astia::fs::make_directory("/tmp/readdir-replaced", directory_mode()) ==
+                0);
+    ASTIA_CHECK(static_cast<bool>(astia::fs::open_creating(
+        "/tmp/readdir-replaced/child", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY, {})));
+
+    char name[64]{};
+
+    astia::fs::file_type type = astia::fs::directory_unknown;
+
+    const long rc =
+        astia::fs::read_directory(directory, 0, name, sizeof name, &type, nullptr);
+
+    ASTIA_CHECK(rc <= 0);
+
+    ASTIA_CHECK(astia::fs::read_directory("/tmp/readdir-replaced", 0, name, sizeof name,
+                                          &type, nullptr) == 1);
+    ASTIA_CHECK(std::strcmp(name, "child") == 0);
+
+    directory = {};
+
+    ASTIA_CHECK(astia::fs::remove_path("/tmp/readdir-replaced/child", false) == 0);
+    ASTIA_CHECK(astia::fs::remove_path("/tmp/readdir-replaced", true) == 0);
+}
+
+ASTIA_TEST(fs_readdir_fd_keeps_entries_after_the_name_is_reused) {
+    initialize_filesystem();
+
+    (void) astia::fs::remove_path("/tmp/readdir-moved/replacement", false);
+    (void) astia::fs::remove_path("/tmp/readdir-moved-next/original", true);
+    (void) astia::fs::remove_path("/tmp/readdir-moved-next", true);
+    (void) astia::fs::remove_path("/tmp/readdir-moved", true);
+
+    ASTIA_CHECK(astia::fs::make_directory("/tmp/readdir-moved", directory_mode()) == 0);
+    ASTIA_CHECK(
+        astia::fs::make_directory("/tmp/readdir-moved/original", directory_mode()) == 0);
+
+    auto directory = astia::fs::open_directory("/tmp/readdir-moved");
+
+    ASTIA_CHECK(directory);
+    ASTIA_CHECK(astia::fs::rename_path("/tmp/readdir-moved", "/tmp/readdir-moved-next") ==
+                0);
+
+    ASTIA_CHECK(astia::fs::make_directory("/tmp/readdir-moved", directory_mode()) == 0);
+    ASTIA_CHECK(static_cast<bool>(astia::fs::open_creating(
+        "/tmp/readdir-moved/replacement", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY, {})));
+
+    char name[64]{};
+
+    astia::fs::file_type type = astia::fs::directory_unknown;
+
+    ASTIA_CHECK(
+        astia::fs::read_directory(directory, 0, name, sizeof name, &type, nullptr) == 1);
+    ASTIA_CHECK(std::strcmp(name, "original") == 0);
+
+    ASTIA_CHECK(astia::fs::read_directory("/tmp/readdir-moved", 0, name, sizeof name,
+                                          &type, nullptr) == 1);
+    ASTIA_CHECK(std::strcmp(name, "replacement") == 0);
+
+    ASTIA_CHECK(astia::fs::read_directory("/tmp/readdir-moved-next", 0, name, sizeof name,
+                                          &type, nullptr) == 1);
+    ASTIA_CHECK(std::strcmp(name, "original") == 0);
+
+    directory = {};
+
+    ASTIA_CHECK(astia::fs::remove_path("/tmp/readdir-moved/replacement", false) == 0);
+    ASTIA_CHECK(astia::fs::remove_path("/tmp/readdir-moved", true) == 0);
+    ASTIA_CHECK(astia::fs::remove_path("/tmp/readdir-moved-next/original", true) == 0);
+    ASTIA_CHECK(astia::fs::remove_path("/tmp/readdir-moved-next", true) == 0);
+}
+
+ASTIA_TEST(tmpfs_readdir_reports_fifo_entries) {
+    initialize_runtime();
+
+    astia::fs::filesystems::tmpfs_mount mount;
+
+    ASTIA_CHECK(mount.mkdir("/fifos", directory_mode()) == 0);
+    ASTIA_CHECK(mount.mkfifo("/fifos/control", fifo_mode(0640)) == 0);
+
+    const astia::u64 inode = mount.node_inode("/fifos/control");
+
+    ASTIA_CHECK(inode != 0);
+
+    char name[256]{};
+
+    astia::fs::file_type type = astia::fs::directory_unknown;
+
+    ASTIA_CHECK(mount.read_directory("/fifos", 0, name, sizeof name, &type, nullptr) ==
+                1);
+    ASTIA_CHECK(std::strcmp(name, "control") == 0);
+    ASTIA_CHECK(type == astia::fs::directory_fifo);
+
+    ASTIA_CHECK(mount.read_directory_node(mount.node_inode("/fifos"), 0, name,
+                                          sizeof name, &type, nullptr) == 1);
+    ASTIA_CHECK(std::strcmp(name, "control") == 0);
+    ASTIA_CHECK(type == astia::fs::directory_fifo);
 }

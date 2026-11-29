@@ -237,6 +237,8 @@ namespace astia::fs::filesystems {
         long      unlink_shared(const char* path, uid_t euid, bool privileged);
         long      read_directory(const char* path, u64 index, char* name, u32 capacity,
                                  file_type* type, u64* inode) override;
+        long      read_directory_node(u64 inode, u64 index, char* name, u32 capacity,
+                                      file_type* type, u64* out_inode) override;
         long      mkdir(const char* path, file_mode mode) override;
         long      mkfifo(const char* path, file_mode mode) override;
         long      unlink(const char* path, bool directory) override;
@@ -257,7 +259,10 @@ namespace astia::fs::filesystems {
         long readlink(const char* path, char* buffer, u32 capacity) const override;
 
         private:
-        file_type            node_type_unlocked(const char* path) const;
+        file_type node_type_unlocked(const char* path) const;
+        long read_directory_locked(const char* path, u64 index, char* name, u32 capacity,
+                                   file_type* type, u64* inode);
+        long path_for_inode_locked(u64 inode, char* buffer, u32 capacity) const;
         mm::shptr<open_file> open_node(const char* path, u32 flags, u64 inode,
                                        const creation_attributes* attributes,
                                        long*                      error);
