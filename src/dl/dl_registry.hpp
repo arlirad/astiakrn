@@ -17,6 +17,16 @@ namespace astia::dl::detail {
         Binding items[MaxBindings]{};
     };
 
+    /// What `adopt` does when the target already has a non-empty row.
+    /// `reject_occupied` keeps the target and releases the staging row, as
+    /// the registry always has.  `replace_occupied` is the exec commit: the
+    /// old target row is released and the staging row takes its place, so
+    /// the handoff is the only step that discards the old bindings.
+    enum class adopt_policy {
+        reject_occupied,
+        replace_occupied,
+    };
+
     /// Fixed registry rows keyed by owner.  `adopt` republishes the staging
     /// row in place, so a full table can never strand the staged bindings.
     template <typename Owner, typename Binding, u32 MaxRows, u32 MaxBindings>
@@ -55,31 +65,40 @@ namespace astia::dl::detail {
         }
 
         template <typename Release>
-        bool adopt(Owner* target, Owner* staging, Release release) {
-            auto* source = find(staging);
-
-            if (source == nullptr || source->count == 0)
-                return true;
-
+        bool adopt(Owner* target, Owner* staging, Release release,
+                   adopt_policy policy = adopt_policy::reject_occupied) {
+            auto* source      = find(staging);
             auto* destination = find(target);
 
-            if (destination != nullptr && destination->count != 0) {
-                release(*source);
-                clear(*source);
-
-                return false;
-            }
-
-            if (destination == nullptr) {
-                source->owner = target;
+            if (source == nullptr || source->count == 0) {
+                if (policy == adopt_policy::replace_occupied && destination != nullptr) {
+                    release(*destination);
+                    clear(*destination);
+                }
 
                 return true;
             }
 
-            *destination       = *source;
-            destination->owner = target;
+            if (destination != nullptr) {
+                if (destination->count != 0 && policy != adopt_policy::replace_occupied) {
+                    release(*source);
+                    clear(*source);
 
-            clear(*source);
+                    return false;
+                }
+
+                if (destination->count != 0)
+                    release(*destination);
+
+                *destination       = *source;
+                destination->owner = target;
+
+                clear(*source);
+
+                return true;
+            }
+
+            source->owner = target;
 
             return true;
         }

@@ -984,6 +984,20 @@ add_custom_command(
 astia_add_fixture_producer(astia_fixture_dyn ${_fix_dir}/fixture_dyn.so)
 astia_embed_blob(_fixture_dyn_cpp ${_fix_dir}/fixture_dyn.so fixture_dyn_blob)
 
+# PIE executable without dynamic relocations: the host exec transaction test
+# loads it without an active user page table.
+add_custom_command(
+        OUTPUT ${_fix_dir}/fixture_plain.so
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}
+        COMMAND ${CMAKE_C_COMPILER} -shared -fPIC -nostdlib -O0
+        -Wl,-e,plain_entry
+        -o ${_fix_dir}/fixture_plain.so ${CMAKE_CURRENT_SOURCE_DIR}/fixture_plain.c
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/fixture_plain.c
+        COMMENT "Compiling ET_DYN fixture fixture_plain.so"
+)
+astia_add_fixture_producer(astia_fixture_plain ${_fix_dir}/fixture_plain.so)
+astia_embed_blob(_fixture_plain_cpp ${_fix_dir}/fixture_plain.so fixture_plain_blob)
+
 # ET_EXEC (fixed-address) executable, linked at 0x10000000.
 add_custom_command(
         OUTPUT ${_fix_dir}/fixture_exec.elf
@@ -1322,11 +1336,30 @@ endfunction()
 
 astia_add_arena_test(astia_exec_rollback_test
         exec_rollback_test.cpp
+        exec_transaction_stubs.cpp
+        ${_fixture_plain_cpp}
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/process.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/mmap.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/exec.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/exec_hooks.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/tls_arena.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/fd_table.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/heap.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/elf/elf.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/elf/loader/exec.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/elf/loader/reloc.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/address_space.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/page_map.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/layout.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
 )
+target_compile_options(astia_exec_rollback_test PRIVATE
+        -ffunction-sections -fdata-sections)
+target_link_options(astia_exec_rollback_test PRIVATE -Wl,--gc-sections)
+target_link_libraries(astia_exec_rollback_test PRIVATE Threads::Threads)
 
 astia_add_arena_test(astia_rcu_hashmap_test
         rcu_hashmap_test.cpp
@@ -2462,6 +2495,7 @@ if (ARCH STREQUAL "x86_64")
                 "astia: interp ok"
                 "astia: interp exec permission ok"
                 "astia: exec search permission ok"
+                "astia: exec rollback ok"
                 "astia: exec argv limits ok"
                 "astia: w^x ok"
                 "astia: copy reloc ok"

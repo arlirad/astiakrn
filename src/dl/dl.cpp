@@ -641,7 +641,8 @@ namespace astia::dl {
     bool adopt(process& target, process& staging) {
         core::spinlock_guard guard(g_lock);
 
-        return g_rows.adopt(&target, &staging, release_items);
+        return g_rows.adopt(&target, &staging, release_items,
+                            detail::adopt_policy::replace_occupied);
     }
 
     bool clone(process& child, process& parent) {
