@@ -194,20 +194,20 @@ namespace astia::udp {
         co_return static_cast<i64>(payload.size());
     }
 
-    core::task<i64> socket::receive(span<u8> buffer, endpoint& source,
-                                    core::cltoken token) {
+    core::task<receive_result> socket::receive(span<u8> buffer, endpoint& source,
+                                               core::cltoken token) {
         while (true) {
             if (token.canceled())
-                co_return -ECANCELED;
+                co_return receive_result{.length = -ECANCELED};
 
-            const i64 ready = try_receive(buffer, source);
+            const receive_result ready = try_receive(buffer, source);
 
-            if (ready != -EAGAIN)
+            if (ready.length != -EAGAIN)
                 co_return ready;
 
             waiter* node = acquire_waiter();
             if (node == nullptr)
-                co_return -EAGAIN;
+                co_return receive_result{.length = -EAGAIN};
 
             if (!arm_waiter(node)) {
                 release_waiter(node);
@@ -220,28 +220,31 @@ namespace astia::udp {
             const auto result = co_await node->done;
 
             if (!result.has_value)
-                co_return -ECANCELED;
+                co_return receive_result{.length = -ECANCELED};
         }
     }
 
-    i64 socket::try_receive(span<u8> buffer, endpoint& source) {
+    receive_result socket::try_receive(span<u8> buffer, endpoint& source) {
         datagram* value = pop();
         if (value == nullptr)
-            return -EAGAIN;
+            return {.length = -EAGAIN};
 
-        const i64 length = static_cast<i64>(value->length);
+        const usz copied = buffer.size() < value->length ? buffer.size() : value->length;
 
-        for (usz index = 0; index < buffer.size() && index < value->length; ++index) {
+        for (usz index = 0; index < copied; ++index) {
             buffer.data()[index] = value->data[index];
         }
 
         source.host = value->source_host;
         source.port = value->source_port;
 
+        const receive_result result{.length          = static_cast<i64>(copied),
+                                    .datagram_length = value->length};
+
         delete[] value->data;
         delete value;
 
-        return length;
+        return result;
     }
 
     bool socket::readable() const {

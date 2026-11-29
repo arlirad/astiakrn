@@ -214,15 +214,17 @@ namespace {
 
         astia::udp::endpoint source{};
 
-        const astia::i64 received =
+        const astia::udp::receive_result received =
             socket->try_receive(span<u8>(payload, sizeof payload), source);
 
-        assert(received == 5);
+        assert(received.length == 5);
+        assert(received.datagram_length == 5);
         assert(std::memcmp(payload, "hello", 5) == 0);
         assert(source.host == address_of(source_ip));
         assert(source.port.value() == 1234);
 
-        assert(socket->try_receive(span<u8>(payload, sizeof payload), source) == -EAGAIN);
+        assert(socket->try_receive(span<u8>(payload, sizeof payload), source).length ==
+               -EAGAIN);
 
         // A different destination port is not ours.
         const usz other =
@@ -237,7 +239,8 @@ namespace {
 
         receive(protocol, link, packet, unchecked);
         assert(socket->readable());
-        assert(socket->try_receive(span<u8>(payload, sizeof payload), source) == 6);
+        assert(socket->try_receive(span<u8>(payload, sizeof payload), source).length ==
+               6);
 
         // A receive task parks until RX queues the next datagram.
         u8 async_payload[8]{};
@@ -261,9 +264,105 @@ namespace {
 
         assert(!pending.failed());
         assert(pending.value() != nullptr);
-        assert(*pending.value() == 5);
+        assert(pending.value()->length == 5);
+        assert(pending.value()->datagram_length == 5);
         assert(std::memcmp(async_payload, "later", 5) == 0);
         assert(async_source.port.value() == 4321);
+
+        protocol.destroy(socket);
+    }
+
+    void test_receive_truncation(astia::udp::udp_protocol& protocol) {
+        capture_link link;
+
+        astia::udp::socket* socket = protocol.create();
+
+        assert(socket != nullptr);
+        assert(drive(socket->bind(endpoint_of(local_ip, 4600))) == 0);
+
+        alignas(8) u8 packet[256]{};
+
+        u8 payload_bytes[100]{};
+
+        for (usz index = 0; index < sizeof payload_bytes; ++index) {
+            payload_bytes[index] = static_cast<u8>(index);
+        }
+
+        u8 payload[8]{};
+
+        astia::udp::endpoint       source{};
+        astia::udp::receive_result received{};
+
+        // A short buffer keeps the leading bytes, reports only the copy, and
+        // still exposes the real datagram size.
+        usz length = build_datagram(packet, source_ip, local_ip, 1234, 4600,
+                                    payload_bytes, sizeof payload_bytes, true);
+
+        receive(protocol, link, packet, length);
+
+        received = socket->try_receive(span<u8>(payload, sizeof payload), source);
+
+        assert(received.length == 8);
+        assert(received.datagram_length == 100);
+        assert(std::memcmp(payload, payload_bytes, 8) == 0);
+
+        // The truncated datagram was consumed exactly once and its storage
+        // released.
+        assert(!socket->readable());
+        assert(socket->try_receive(span<u8>(payload, sizeof payload), source).length ==
+               -EAGAIN);
+
+        // An exact-fit buffer is not truncation.
+        length = build_datagram(packet, source_ip, local_ip, 1234, 4600, payload_bytes,
+                                sizeof payload, true);
+
+        receive(protocol, link, packet, length);
+
+        received = socket->try_receive(span<u8>(payload, sizeof payload), source);
+
+        assert(received.length == 8);
+        assert(received.datagram_length == 8);
+        assert(std::memcmp(payload, payload_bytes, 8) == 0);
+
+        // A zero-length datagram is still one queued datagram.
+        length =
+            build_datagram(packet, source_ip, local_ip, 1234, 4600, nullptr, 0, true);
+
+        receive(protocol, link, packet, length);
+        assert(socket->readable());
+
+        received = socket->try_receive(span<u8>(payload, sizeof payload), source);
+
+        assert(received.length == 0);
+        assert(received.datagram_length == 0);
+        assert(!socket->readable());
+
+        // Two queued datagrams are delivered separately, never merged.
+        length =
+            build_datagram(packet, source_ip, local_ip, 1234, 4600, "hello", 5, true);
+
+        receive(protocol, link, packet, length);
+
+        length = build_datagram(packet, source_ip, local_ip, 1234, 4600, "abc", 3, true);
+
+        receive(protocol, link, packet, length);
+
+        std::memset(payload, 0, sizeof payload);
+
+        received = socket->try_receive(span<u8>(payload, sizeof payload), source);
+
+        assert(received.length == 5);
+        assert(received.datagram_length == 5);
+        assert(std::memcmp(payload, "hello", 5) == 0);
+
+        std::memset(payload, 0xa5, sizeof payload);
+
+        received = socket->try_receive(span<u8>(payload, sizeof payload), source);
+
+        assert(received.length == 3);
+        assert(received.datagram_length == 3);
+        assert(std::memcmp(payload, "abc", 3) == 0);
+        assert(!socket->readable());
 
         protocol.destroy(socket);
     }
@@ -287,7 +386,7 @@ namespace {
 
         assert(pending.done());
         assert(pending.value() != nullptr);
-        assert(*pending.value() == -ECANCELED);
+        assert(pending.value()->length == -ECANCELED);
     }
 
     void test_receive_rejects(astia::udp::udp_protocol& protocol) {
@@ -311,14 +410,16 @@ namespace {
         packet[astia::udp::header_bytes] ^= 0xff;
 
         receive(protocol, link, packet, length);
-        assert(socket->try_receive(span<u8>(payload, sizeof payload), source) == -EAGAIN);
+        assert(socket->try_receive(span<u8>(payload, sizeof payload), source).length ==
+               -EAGAIN);
 
         // Length shorter than the header.
         length = build_datagram(packet, source_ip, local_ip, 1234, 4100, "", 0, true);
 
         put16(packet + 4, 4);
         receive(protocol, link, packet, length);
-        assert(socket->try_receive(span<u8>(payload, sizeof payload), source) == -EAGAIN);
+        assert(socket->try_receive(span<u8>(payload, sizeof payload), source).length ==
+               -EAGAIN);
 
         // Length longer than the received payload.
         length =
@@ -326,7 +427,8 @@ namespace {
 
         put16(packet + 4, static_cast<u16>(length + 8));
         receive(protocol, link, packet, length);
-        assert(socket->try_receive(span<u8>(payload, sizeof payload), source) == -EAGAIN);
+        assert(socket->try_receive(span<u8>(payload, sizeof payload), source).length ==
+               -EAGAIN);
 
         // Destination port zero is invalid.
         length =
@@ -334,14 +436,16 @@ namespace {
 
         put16(packet + 2, 0);
         receive(protocol, link, packet, length);
-        assert(socket->try_receive(span<u8>(payload, sizeof payload), source) == -EAGAIN);
+        assert(socket->try_receive(span<u8>(payload, sizeof payload), source).length ==
+               -EAGAIN);
 
         // Wrong local address for an address-specific bind.
         length =
             build_datagram(packet, source_ip, source_ip, 1234, 4100, "hello", 5, true);
 
         receive(protocol, link, packet, length, source_ip, source_ip);
-        assert(socket->try_receive(span<u8>(payload, sizeof payload), source) == -EAGAIN);
+        assert(socket->try_receive(span<u8>(payload, sizeof payload), source).length ==
+               -EAGAIN);
 
         // A connected socket only accepts its peer.
         assert(drive(socket->connect(endpoint_of(source_ip, 1234))) == 0);
@@ -350,13 +454,15 @@ namespace {
             build_datagram(packet, source_ip, local_ip, 9999, 4100, "hello", 5, true);
 
         receive(protocol, link, packet, length);
-        assert(socket->try_receive(span<u8>(payload, sizeof payload), source) == -EAGAIN);
+        assert(socket->try_receive(span<u8>(payload, sizeof payload), source).length ==
+               -EAGAIN);
 
         length =
             build_datagram(packet, source_ip, local_ip, 1234, 4100, "hello", 5, true);
 
         receive(protocol, link, packet, length);
-        assert(socket->try_receive(span<u8>(payload, sizeof payload), source) == 5);
+        assert(socket->try_receive(span<u8>(payload, sizeof payload), source).length ==
+               5);
 
         protocol.destroy(socket);
     }
@@ -480,6 +586,7 @@ int main() {
 
     test_checksum_vector();
     test_receive_demux(protocol);
+    test_receive_truncation(protocol);
     test_receive_cancel(protocol);
     test_receive_rejects(protocol);
     test_bind_and_ports(protocol);
