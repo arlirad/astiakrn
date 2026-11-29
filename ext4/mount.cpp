@@ -2153,6 +2153,221 @@ namespace astia::ext4 {
         return lookup(path, node) ? node.number : 0;
     }
 
+    namespace {
+        constexpr u32 node_path_max_depth    = 64;
+        constexpr u32 node_path_entry_budget = 1u << 20;
+
+        /// One level of the walk: the directory, the length of its path in
+        /// the shared buffer, and the number of live entries already visited
+        /// in it.  The walk restarts a directory scan from `skip` after
+        /// returning from a child, so no child list is retained per level.
+        struct node_path_frame {
+            u32 inode  = 0;
+            u32 length = 0;
+            u32 skip   = 0;
+        };
+
+        struct node_path_scan {
+            volume* v         = nullptr;
+            u32     target    = 0;
+            u32     skip      = 0;
+            u32     seen      = 0;
+            u32     budget    = 0;
+            u32     index     = 0;
+            u32     child     = 0;
+            u8      child_len = 0;
+            char    child_name[max_name_length + 1]{};
+            bool    found_node = false;
+            bool    found_dir  = false;
+            bool    exhausted  = false;
+        };
+
+        bool node_path_visit(void* context, const dirent_view& entry) {
+            auto& scan = *static_cast<node_path_scan*>(context);
+
+            if (entry.name_len == 0 || entry.name_len > max_name_length)
+                return true;
+
+            if (entry.name_len == 1 && entry.name[0] == '.')
+                return true;
+
+            if (entry.name_len == 2 && entry.name[0] == '.' && entry.name[1] == '.')
+                return true;
+
+            if (scan.budget == 0) {
+                scan.exhausted = true;
+
+                return false;
+            }
+
+            --scan.budget;
+
+            const u32 index = scan.seen++;
+
+            if (index < scan.skip)
+                return true;
+
+            scan.index     = index;
+            scan.child     = entry.inode;
+            scan.child_len = entry.name_len;
+
+            for (u32 i = 0; i < entry.name_len; ++i) {
+                scan.child_name[i] = static_cast<char>(entry.name[i]);
+            }
+
+            scan.child_name[entry.name_len] = '\0';
+
+            if (entry.inode == scan.target) {
+                inode_record candidate;
+
+                if (!scan.v->read_inode(entry.inode, candidate) ||
+                    candidate.type() == node_type::unknown ||
+                    candidate.links_count() == 0)
+                    return true;
+
+                scan.found_node = true;
+
+                return false;
+            }
+
+            inode_record child;
+
+            if (!scan.v->read_inode(entry.inode, child) || !child.is_directory())
+                return true;
+
+            scan.found_dir = true;
+
+            return false;
+        }
+    } // namespace
+
+    long mount::node_path(u64 inode, char* buffer, u32 capacity) const {
+        if (buffer == nullptr || capacity == 0)
+            return -EINVAL;
+
+        core::spinlock_guard guard(_lock);
+
+        if (inode == 2) {
+            if (capacity < 2)
+                return -ENAMETOOLONG;
+
+            buffer[0] = '/';
+            buffer[1] = '\0';
+
+            return 0;
+        }
+
+        if (inode == 0 || inode > _volume.inodes_count())
+            return -ENOENT;
+
+        node_path_frame stack[node_path_max_depth]{};
+
+        char path[fs::path_max]{};
+
+        stack[0] = {2, 1, 0};
+        path[0]  = '/';
+
+        u32  length   = 1;
+        u32  depth    = 1;
+        u32  budget   = node_path_entry_budget;
+        bool too_long = false;
+
+        while (depth != 0) {
+            node_path_frame& frame = stack[depth - 1];
+
+            inode_record directory_node;
+
+            if (!_volume.read_inode(frame.inode, directory_node) ||
+                !directory_node.is_directory())
+                return -ENOENT;
+
+            // Charge the directory's blocks as well as its entries: a sparse
+            // or corrupt directory must not make the walk unbounded.
+            const u32 block_size = _volume.block_size();
+            if (block_size == 0)
+                return -ENOENT;
+
+            const u64 directory_blocks =
+                directory_node.size() / block_size +
+                (directory_node.size() % block_size != 0 ? 1 : 0);
+            if (directory_blocks > budget)
+                return too_long ? -ENAMETOOLONG : -ENOENT;
+
+            budget -= static_cast<u32>(directory_blocks);
+
+            node_path_scan scan{};
+
+            scan.v      = &_volume;
+            scan.target = static_cast<u32>(inode);
+            scan.skip   = frame.skip;
+            scan.budget = budget;
+
+            (void) directory::iterate(_volume, directory_node, node_path_visit, &scan);
+
+            budget = scan.budget;
+
+            const u32 suffix = scan.child_len + (length == 1 ? 0u : 1u);
+
+            if (scan.found_node) {
+                if (length + suffix + 1 > capacity)
+                    return -ENAMETOOLONG;
+
+                if (length != 1)
+                    path[length++] = '/';
+
+                for (u32 i = 0; i < scan.child_len; ++i) {
+                    path[length + i] = scan.child_name[i];
+                }
+
+                length += scan.child_len;
+                path[length] = '\0';
+
+                for (u32 i = 0; i <= length; ++i) {
+                    buffer[i] = path[i];
+                }
+
+                return 0;
+            }
+
+            if (scan.found_dir) {
+                frame.skip = scan.index + 1;
+
+                if (depth < node_path_max_depth && length + suffix + 1 <= sizeof path) {
+                    if (length != 1)
+                        path[length++] = '/';
+
+                    for (u32 i = 0; i < scan.child_len; ++i) {
+                        path[length + i] = scan.child_name[i];
+                    }
+
+                    length += scan.child_len;
+                    path[length] = '\0';
+
+                    stack[depth] = {scan.child, length, 0};
+
+                    ++depth;
+                }
+                else if (length + suffix + 1 > sizeof path) {
+                    too_long = true;
+                }
+
+                continue;
+            }
+
+            if (scan.exhausted)
+                return too_long ? -ENAMETOOLONG : -ENOENT;
+
+            --depth;
+
+            if (depth != 0) {
+                length       = stack[depth - 1].length;
+                path[length] = '\0';
+            }
+        }
+
+        return too_long ? -ENAMETOOLONG : -ENOENT;
+    }
+
     uid_t mount::node_uid(const char* path) const {
         core::spinlock_guard guard(_lock);
 
@@ -2412,11 +2627,35 @@ namespace astia::ext4 {
         return directory::set_parent(_volume, directory_node, parent) ? 0 : -EIO;
     }
 
+    namespace {
+        /// Keep the journal from auto-committing mid-operation, so a rename
+        /// that cannot fit in one transaction fails without staging part of
+        /// the change.  Every early return clears the guard through the
+        /// destructor; an explicit commit (from finish(0)) still runs.
+        struct deferred_commit_guard {
+            explicit deferred_commit_guard(volume& v) : _volume(v) {
+                _volume.set_deferred_auto_commit(true);
+            }
+
+            ~deferred_commit_guard() {
+                _volume.set_deferred_auto_commit(false);
+            }
+
+            deferred_commit_guard(const deferred_commit_guard&)            = delete;
+            deferred_commit_guard& operator=(const deferred_commit_guard&) = delete;
+
+            private:
+            volume& _volume;
+        };
+    } // namespace
+
     long mount::rename(const char* old_path, const char* new_path) {
         if (old_path == nullptr || new_path == nullptr)
             return -EINVAL;
 
         core::spinlock_guard guard(_lock);
+
+        deferred_commit_guard transaction(_volume);
 
         if (!_writable)
             return -EROFS;
@@ -2437,9 +2676,6 @@ namespace astia::ext4 {
         rc = resolve_parent(new_path, new_parent, new_name);
         if (rc < 0)
             return finish(rc);
-
-        if ((new_parent.flags() & inode_index) != 0)
-            return finish(-ENOSYS);
 
         u32 old_inode = 0;
         u8  old_type  = 0;

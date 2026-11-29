@@ -42,7 +42,19 @@ kernel filesystem registry from `module_main.cpp`.
 
 Open/create/truncate, read/write, mkdir, rmdir, unlink, rename, hard link,
 symlink/readlink, chmod, chown, touch, directory enumeration, stat metadata,
-and `sync()` are implemented through the kernel VFS. All metadata writes go
+and `sync()` are implemented through the kernel VFS. Rename inserts or replaces
+a name in an HTree-indexed parent through the same hashed insertion path and
+re-parents a moved directory. On a journaled mount a rename is one transaction:
+the mount defers journal auto-commit for its whole body, so a change that does
+not fit fails the metadata write and `mount::finish` aborts the transaction
+without applying any of it, while a successful rename still commits normally.
+Replacing an empty directory deletes it, so the shared parent loses exactly one
+link whether the rename stays in that parent or crosses to it (a directory's
+link count is two plus its subdirectories). `node_path` walks the directory
+tree, validates that a matched dirent still names a live inode (allocated type
+and nonzero links), and is bounded in depth and in entries plus blocks, so an
+`openat` through a directory descriptor whose name was renamed and
+`getcwd`/`fchdir` resolve to the current path. All metadata writes go
 through `volume::write_block` / `volume::write_bytes`, which stage them in the
 JBD2 journal while a transaction is active.
 
@@ -148,7 +160,13 @@ table of 64 open inodes; opening another inode when it is full fails.
   leaf is scanned too, covering a collision range that a split left on both
   sides of a boundary. A miss, an unsupported hash version, or a structural
   failure falls back to the linear block scan, so correctness never depends on
-  the index being perfect. Enumeration (`iterate`) remains a linear scan, and
+  the index being perfect. Rename into an indexed parent uses that insertion
+  path, including replacing an existing name (the destination name is removed
+  and the source name inserted), and moving a directory into an indexed parent
+  rewrites its `..` and both parents' link counts. A linear directory's `..`
+  record may have been split by an earlier insertion, so `set_parent` locates
+  it by its fixed dirent rather than assuming it spans the block. Enumeration
+  (`iterate`) remains a linear scan, and
   `remove` keeps its linear scan because it needs the entry's block for the
   record merge. Root growth is implemented but no fixture forces it (that needs
   more than 123 interior nodes at 1 KiB blocks). A split writes the new
@@ -345,6 +363,14 @@ table of 64 open inodes; opening another inode when it is full fails.
   rename across parents survived. A final `indexed-unlink` pass removes
   entries from the indexed directory, reopens the survivors and neighbouring
   names, and verifies with `e2fsck -fn` and `debugfs` that only the removed
-  names are gone.
+  names are gone. An `indexed-rename` pass against that output renames a root
+  file into `/other/big`, replaces an indexed entry by renaming over it, moves
+  a populated directory into the indexed parent and checks its `..` through
+  `directory::parent_inode`, resolves the moved directory with `node_path`,
+  rejects an unlinked inode with `node_path`, and renames an open directory
+  before asserting `directory_path`/`node_path` report the new name. A
+  same-parent pass replaces an empty directory and requires the shared parent
+  to drop from four links to three with one subdirectory left; `e2fsck -fn`,
+  `debugfs` content checks and the HTree depth/version checks run again.
 - `ext4_qemu_module_load` boots `astiakrn_module_runtime` with `ext4.km` in
   `mod/` and checks the serial log.

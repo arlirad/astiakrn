@@ -44,6 +44,18 @@ namespace astia::ext4 {
         bool commit(volume& v);
         bool abort(volume& v);
         bool active() const;
+
+        /// While deferred, staging a block that does not fit in the current
+        /// transaction fails instead of auto-committing.  Namespace operations
+        /// hold this so their mutations land in one transaction or none.
+        void set_deferred(bool deferred) {
+            _deferred = deferred;
+        }
+
+        bool deferred() const {
+            return _deferred;
+        }
+
         bool read_staged(volume& v, u64 fs_block, void* out) const;
         bool has_staged(u64 fs_block) const;
         bool crashed() const;
@@ -118,6 +130,7 @@ namespace astia::ext4 {
         bool         _csum_v3      = false;
         bool         _wide         = false;
         bool         _active       = false;
+        bool         _deferred     = false;
         bool         _set_recover  = false;
         superblock   _snapshot{};
         bool         _snapshot_valid = false;

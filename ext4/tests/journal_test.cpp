@@ -311,6 +311,136 @@ namespace {
         return true;
     }
 
+    bool find_free_blocks(astia::ext4::volume& v, u64* blocks, u32 count) {
+        const u32 per_group = v.blocks_per_group();
+
+        u32 found = 0;
+
+        for (u32 group = 0; group < v.group_count() && found < count; ++group) {
+            group_descriptor descriptor;
+
+            if (!v.read_group(group, descriptor))
+                return false;
+
+            u8 bitmap[4096];
+
+            if (!v.read_block(descriptor.block_bitmap(), bitmap))
+                return false;
+
+            const u64 group_start = static_cast<u64>(v.first_data_block()) +
+                                    static_cast<u64>(group) * per_group;
+
+            for (u32 index = 0; index < per_group && found < count; ++index) {
+                const u32 byte = index / 8;
+                const u32 bit  = index % 8;
+
+                if (byte >= v.block_size())
+                    break;
+
+                if ((bitmap[byte] & static_cast<u8>(1u << bit)) != 0)
+                    continue;
+
+                const u64 block = group_start + index;
+
+                if (block >= v.blocks_count())
+                    break;
+
+                blocks[found++] = block;
+            }
+        }
+
+        return found == count;
+    }
+
+    bool defer_guard_test(astia::ext4::volume& v) {
+        constexpr u32 block_count = 64;
+
+        u64 blocks[block_count]{};
+
+        if (!check(find_free_blocks(v, blocks, block_count),
+                   "locate free blocks for the defer test"))
+            return false;
+
+        journal record;
+
+        if (!check(record.open(v, journal_inode), "open journal for the defer test"))
+            return false;
+
+        u8 content[4096];
+
+        for (u32 i = 0; i < test_block_size; ++i) {
+            content[i] = static_cast<u8>(0x40 ^ i);
+        }
+
+        u8 original[4096];
+        u8 after[4096];
+
+        if (!check(v.read_home_block(blocks[0], original), "read the defer probe block"))
+            return false;
+
+        v.attach_journal(&record);
+        v.set_deferred_auto_commit(true);
+
+        u32  staged  = 0;
+        bool refused = false;
+
+        for (u32 i = 0; i < block_count; ++i) {
+            if (!v.write_block(blocks[i], content)) {
+                refused = true;
+
+                break;
+            }
+
+            ++staged;
+        }
+
+        v.set_deferred_auto_commit(false);
+
+        const bool aborted = v.abort_transaction();
+
+        v.attach_journal(nullptr);
+
+        std::printf("DEFER_STAGED %u/%u\n", static_cast<unsigned>(staged),
+                    static_cast<unsigned>(block_count));
+
+        if (!check(refused, "deferred staging refuses to auto-commit") ||
+            !check(staged != 0 && staged < block_count,
+                   "deferred staging stops before every block fits") ||
+            !check(aborted, "deferred transaction aborts") ||
+            !check(!record.requires_recovery(), "aborted deferred journal is clean") ||
+            !check(v.read_home_block(blocks[0], after),
+                   "re-read the defer probe block") ||
+            !check(std::memcmp(after, original, test_block_size) == 0,
+                   "aborted deferred transaction left the home block unchanged"))
+            return false;
+
+        v.attach_journal(&record);
+
+        bool staged_all = true;
+
+        for (u32 i = 0; i < block_count; ++i) {
+            if (!v.write_block(blocks[i], content)) {
+                staged_all = false;
+
+                break;
+            }
+        }
+
+        const bool committed = v.commit();
+
+        v.attach_journal(nullptr);
+
+        if (!check(staged_all, "unguarded staging accepts every block") ||
+            !check(committed, "unguarded sequence commits") ||
+            !check(v.read_home_block(blocks[0], after), "re-read the committed block") ||
+            !check(std::memcmp(after, content, test_block_size) == 0,
+                   "unguarded auto-commit wrote the home block") ||
+            !check(!record.requires_recovery(), "committed journal is clean"))
+            return false;
+
+        return true;
+    }
+
     bool fail_stop_test(astia::ext4::volume& v) {
         inode_record node;
 
@@ -444,6 +574,9 @@ int main(int argc, char** argv) {
     }
     else if (std::strcmp(mode, "--commit-fail") == 0) {
         ok = fail_stop_test(v);
+    }
+    else if (std::strcmp(mode, "--defer") == 0) {
+        ok = defer_guard_test(v) && check(v.sync(), "sync deferred volume");
     }
     else if (std::strcmp(mode, "--revoke-reset") == 0) {
         journal record;

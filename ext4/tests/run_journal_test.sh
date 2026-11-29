@@ -73,3 +73,10 @@ cp "$image" "$out/commit-fail.img"
 
 cp "$image" "$out/revoke.img"
 "$tool" --revoke-reset "$out/revoke.img" "$out/revoke.img"
+
+# A deferred transaction must refuse to auto-commit instead of committing the
+# first half of an operation; the unguarded pass then proves the same staged
+# blocks do reach their home locations through auto-commit and commit.
+cp "$image" "$out/defer.img"
+"$tool" --defer "$out/defer.img" "$out/defer.img"
+e2fsck -fn "$out/defer.img"

@@ -405,4 +405,161 @@ for survivor in new-001.txt new-100.txt new-198.txt known.txt; do
     fi
 done
 
+find_free_inode() {
+    image=$1
+    total=$(debugfs -R 'show_super_stats' "$image" 2>/dev/null |
+        sed -n 's/^Inode count: *\([0-9][0-9]*\).*/\1/p' | head -n 1)
+
+    if [ -z "$total" ]; then
+        fail "could not read the inode count from ${image}"
+    fi
+
+    candidate=$((total - 1))
+
+    while [ "$candidate" -gt 10 ]; do
+        kind=$(debugfs -R "stat <${candidate}>" "$image" 2>/dev/null |
+            sed -n 's/^Inode: [0-9][0-9]* *Type: *\([a-z][a-z]*\).*/\1/p' |
+            head -n 1)
+
+        if [ -z "$kind" ] || [ "$kind" = bad ]; then
+            echo "$candidate"
+
+            return 0
+        fi
+
+        candidate=$((candidate - 1))
+    done
+
+    fail "could not find a free inode in ${image}"
+}
+
+rename_input=${work}/main-rename.img
+rename_output=${work}/main-rename-out.img
+cp "$main_output" "$rename_input"
+
+free_inode=$(find_free_inode "$rename_input")
+echo "using free inode ${free_inode} for the node_path miss check"
+
+export EXT4_NODE_PATH_FREE_INODE="$free_inode"
+run_tool "$rename_input" "$rename_output" "${work}/main-rename-tool.log" \
+    indexed-rename
+unset EXT4_NODE_PATH_FREE_INODE
+
+status=0
+e2fsck -fn "$rename_output" >"${work}/main-rename-fsck.log" 2>&1 || status=$?
+cat "${work}/main-rename-fsck.log"
+echo "e2fsck -fn ${rename_output} exited ${status}"
+
+if [ "$status" -ne 0 ]; then
+    fail "e2fsck -fn rejected the indexed-rename image"
+fi
+
+if ! grep -q 'Pass 5: Checking group summary information' \
+    "${work}/main-rename-fsck.log"; then
+    fail "e2fsck did not complete directory checking for the indexed-rename image"
+fi
+
+if ! grep -qx 'PATH_OK /other/leafdir2' "${work}/main-rename-tool.log"; then
+    fail "node_path did not follow the renamed directory"
+fi
+
+if ! grep -qx 'NODE_PATH_MOVED /other/big/movein-dir' \
+    "${work}/main-rename-tool.log"; then
+    fail "node_path did not resolve the moved directory"
+fi
+
+if ! grep -qx 'NODE_PATH_GHOST -2' "${work}/main-rename-tool.log"; then
+    fail "node_path did not reject the unlinked inode"
+fi
+
+check_fixture "$rename_output" /other/big "${work}/main-rename-htree.log" 0 22 1
+
+assert_content() {
+    image=$1
+    path=$2
+    expected=$3
+    actual=$(debugfs -R "cat $path" "$image" 2>/dev/null || true)
+
+    if [ "$actual" != "$expected" ]; then
+        fail "${image}:${path} content mismatch"
+    fi
+}
+
+assert_content "$rename_output" /other/big/outsider.txt \
+    'outsider renamed into an indexed directory'
+assert_content "$rename_output" /other/big/movein-dir/inside.txt \
+    'inside the moved directory'
+assert_content "$rename_output" /other/big/new-002.txt \
+    'indexed fixture known payload'
+
+if debugfs -R 'stat /other/big/known.txt' "$rename_output" 2>/dev/null |
+    grep -q '^Inode:'; then
+    fail "known.txt survived the indexed replacement rename"
+fi
+
+for path in /other/big/outsider.txt /other/big/movein-dir \
+    /other/big/movein-dir/inside.txt /other/big/new-002.txt /other/leafdir2; do
+    if ! debugfs -R "stat $path" "$rename_output" 2>/dev/null | grep -q '^Inode:'; then
+        fail "${path} is missing from the indexed-rename image"
+    fi
+done
+
+if debugfs -R 'stat /other/leafdir' "$rename_output" 2>/dev/null | grep -q '^Inode:'; then
+    fail "the old leafdir name survived the rename"
+fi
+
+read_links() {
+    debugfs -R "stat $2" "$1" 2>/dev/null |
+        sed -n 's/.*Links: \([0-9][0-9]*\).*/\1/p' | head -n 1
+}
+
+same_input=${work}/main-same.img
+same_setup=${work}/main-same-setup.img
+same_output=${work}/main-same-out.img
+cp "$main_output" "$same_input"
+run_tool "$same_input" "$same_setup" "${work}/main-same-setup.log" same-parent-setup
+
+links_before=$(read_links "$same_setup" /same)
+run_tool "$same_setup" "$same_output" "${work}/main-same-replace.log" \
+    same-parent-replace
+links_after=$(read_links "$same_output" /same)
+
+echo "same-parent /same Links: before ${links_before:-missing}, after ${links_after:-missing}"
+
+if [ -z "$links_before" ] || [ -z "$links_after" ]; then
+    fail "could not read the /same link count"
+fi
+
+# Replacing directory a over empty directory b deletes b, so the parent keeps
+# one subdirectory (a under b's name) instead of two: exactly one link less.
+if [ "$links_before" != 4 ]; then
+    fail "unexpected /same link count ${links_before} before the replacement"
+fi
+
+if [ "$links_after" != 3 ]; then
+    fail "same-parent replacement must drop one link: ${links_before} -> ${links_after}"
+fi
+
+subdirs=$(debugfs -R 'ls -l /same' "$same_output" 2>/dev/null |
+    awk '$1 ~ /^[0-9]+$/ && $1 != 0 && $NF != "." && $NF != ".." { count++ }
+         END { print count + 0 }')
+
+if [ "$subdirs" != 1 ]; then
+    fail "/same has ${subdirs} subdirectories after the replacement, expected 1"
+fi
+
+status=0
+e2fsck -fn "$same_output" >"${work}/main-same-fsck.log" 2>&1 || status=$?
+cat "${work}/main-same-fsck.log"
+echo "e2fsck -fn ${same_output} exited ${status}"
+
+if [ "$status" -ne 0 ]; then
+    fail "e2fsck -fn rejected the same-parent replacement image"
+fi
+
+if ! grep -q 'Pass 5: Checking group summary information' \
+    "${work}/main-same-fsck.log"; then
+    fail "e2fsck did not complete directory checking for the same-parent image"
+fi
+
 printf 'ext4 indexed directory lookup test passed\n'

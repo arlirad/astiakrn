@@ -97,11 +97,12 @@ namespace astia::ext4 {
                             fs::file_type* type, u64* inode) override;
         long read_directory_node(u64 inode, u64 index, char* name, u32 capacity,
                                  fs::file_type* type, u64* out_inode) override;
-        fs::file_type       node_type(const char* path) const override;
-        fs::file_mode       node_mode(const char* path) const override;
-        u64                 node_inode(const char* path) const override;
-        uid_t               node_uid(const char* path) const override;
-        gid_t               node_gid(const char* path) const override;
+        fs::file_type node_type(const char* path) const override;
+        fs::file_mode node_mode(const char* path) const override;
+        u64           node_inode(const char* path) const override;
+        long          node_path(u64 inode, char* buffer, u32 capacity) const override;
+        uid_t         node_uid(const char* path) const override;
+        gid_t         node_gid(const char* path) const override;
         fs::file_timestamps node_timestamps(const char* path) const override;
         long readlink(const char* path, char* buffer, u32 capacity) const override;
 

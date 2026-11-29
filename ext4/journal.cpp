@@ -652,6 +652,9 @@ namespace astia::ext4 {
 
         if (_tag_count >= max_tags || _head == _descriptor ||
             next(_head) == _descriptor) {
+            if (_deferred)
+                return false;
+
             if (!commit(v) || !begin(v))
                 return false;
 
@@ -931,6 +934,11 @@ namespace astia::ext4 {
         _hooks.abort = [](void* context, volume& v) {
             return static_cast<journal*>(context)->abort(v);
         };
+    }
+
+    void volume::set_deferred_auto_commit(bool deferred) {
+        if (_journal != nullptr)
+            _journal->set_deferred(deferred);
     }
 
     bool journal::test_set_crash_after_commit(bool enabled) {

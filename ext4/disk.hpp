@@ -547,6 +547,13 @@ namespace astia::ext4 {
 
         void attach_journal(journal* value);
 
+        /// While deferred, a journal write that cannot fit in the current
+        /// transaction fails instead of auto-committing.  A namespace
+        /// operation holds this so its metadata changes commit together or
+        /// are aborted with the transaction.  A mount without a journal
+        /// ignores it.
+        void set_deferred_auto_commit(bool deferred);
+
         journal* attached_journal() const {
             return _journal;
         }
