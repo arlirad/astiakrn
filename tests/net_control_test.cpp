@@ -18,7 +18,7 @@ namespace astia::core {
 
 namespace {
     struct fake_link final : astia::net::link {
-        astia::net::link_address mac{};
+        astia::net::address mac{};
 
         astia::net::link_kind kind() const override {
             return astia::net::link_kind::ethernet;
@@ -28,12 +28,11 @@ namespace {
             return astia::net::hardware_type::ethernet;
         }
 
-        const astia::net::link_address& local_address() const override {
+        const astia::net::address& local_address() const override {
             return mac;
         }
 
-        astia::core::task<void> send(const astia::net::link_address&,
-                                     astia::net::protocol_id,
+        astia::core::task<void> send(const astia::net::address&, astia::net::protocol_id,
                                      astia::span<const astia::u8>,
                                      astia::core::cltoken) override {
             co_return astia::error_t::enone;

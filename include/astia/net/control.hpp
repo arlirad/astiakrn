@@ -14,12 +14,12 @@ namespace astia::net {
     struct interface_snapshot {
         static constexpr u32 name_capacity = 16;
 
-        u32          index = 0;
-        link_kind    kind  = link_kind::unspecified;
-        u32          flags = 0;
-        u16          mtu   = 0;
-        char         name[name_capacity]{};
-        link_address hardware{};
+        u32       index = 0;
+        link_kind kind  = link_kind::unspecified;
+        u32       flags = 0;
+        u16       mtu   = 0;
+        char      name[name_capacity]{};
+        address   hardware{};
     };
 
     /// One protocol address attached to an interface.

@@ -7,6 +7,7 @@ add_library(net STATIC
         control.cpp
         ioctl.cpp
         netlink.cpp
+        route.cpp
         events.cpp
         driver.cpp
         neighbour.cpp

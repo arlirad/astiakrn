@@ -103,10 +103,10 @@ namespace astia::net {
         /// Medium identity used by address-resolution protocols (ARP HTYPE).
         virtual hardware_type hardware() const = 0;
 
-        virtual const link_address& local_address() const = 0;
+        virtual const address& local_address() const = 0;
 
         /// `protocol` is canonical; the link maps it to its medium encoding.
-        virtual core::task<void> send(const link_address& dst, protocol_id protocol,
+        virtual core::task<void> send(const address& dst, protocol_id protocol,
                                       span<const u8> payload,
                                       core::cltoken  token = {}) = 0;
 

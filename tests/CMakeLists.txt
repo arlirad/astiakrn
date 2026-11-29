@@ -706,6 +706,13 @@ astia_add_host_test(astia_net_test
 target_compile_definitions(astia_net_test PRIVATE ASTIA_HOST_TEST=1)
 set_tests_properties(astia_net_test PROPERTIES TIMEOUT 30)
 
+astia_add_host_test(astia_route_test
+        route_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/net/route.cpp)
+target_link_libraries(astia_route_test PRIVATE Threads::Threads)
+set_tests_properties(astia_route_test PROPERTIES TIMEOUT 30)
+astia_add_test_label(astia_route_test "net;host;deterministic")
+
 astia_add_host_test(astia_net_control_test
         net_control_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/net/control.cpp
