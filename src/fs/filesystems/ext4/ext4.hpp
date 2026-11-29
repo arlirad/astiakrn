@@ -103,6 +103,8 @@ namespace astia::fs::filesystems {
                                   long* error = nullptr) override;
         long      read_directory(const char* path, u64 index, char* name, u32 capacity,
                                  file_type* type, u64* inode) override;
+        long      read_directory_node(u64 inode, u64 index, char* name, u32 capacity,
+                                      file_type* type, u64* out_inode) override;
         file_type node_type(const char* path) const override;
         file_mode node_mode(const char* path) const override;
         u64       node_inode(const char* path) const override;
@@ -146,6 +148,8 @@ namespace astia::fs::filesystems {
         bool        source_read(u64 offset, void* buffer, usz length) const;
         bool        lookup(const char* path, ext4::inode& node) const;
         bool child(const ext4::inode& parent, const char* name, ext4::inode& node) const;
+        long read_directory_inode(const ext4::inode& node, u64 index, char* name,
+                                  u32 capacity, file_type* type, u64* inode);
         static file_type vfs_type(ext4::node_type type);
         static file_mode vfs_mode(const ext4::inode& node);
 

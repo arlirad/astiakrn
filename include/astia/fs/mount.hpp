@@ -58,6 +58,14 @@ namespace astia::fs {
                                             long*                      error = nullptr);
         virtual long read_directory(const char* path, u64 index, char* name, u32 capacity,
                                     file_type* type, u64* inode);
+        /// Enumerate the directory identified by `inode`, independent of any
+        /// name currently referring to it.  Descriptor-based reads use this
+        /// so a rename or a recycled pathname cannot switch the object under
+        /// an open directory description.  The base implementation resolves
+        /// the current name through node_path(); a backend that can walk the
+        /// node directly overrides it.
+        virtual long read_directory_node(u64 inode, u64 index, char* name, u32 capacity,
+                                         file_type* type, u64* out_inode);
         virtual long mkdir(const char* path, file_mode mode);
         /// Create a named FIFO at `path` carrying `mode`.  The filesystem
         /// backs the node with a pipe buffer shared by every open endpoint.

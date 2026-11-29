@@ -448,6 +448,29 @@ namespace astia::fs::filesystems {
         if (path == nullptr || name == nullptr || type == nullptr || capacity == 0)
             return -EINVAL;
 
+        core::spinlock_guard guard(_namespace_lock);
+
+        return read_directory_locked(path, index, name, capacity, type, inode);
+    }
+
+    long tmpfs_mount::read_directory_node(u64 inode, u64 index, char* name, u32 capacity,
+                                          file_type* type, u64* out_inode) {
+        if (name == nullptr || type == nullptr || capacity == 0)
+            return -EINVAL;
+
+        core::spinlock_guard guard(_namespace_lock);
+
+        char path[path_max]{};
+
+        const long rc = path_for_inode_locked(inode, path, sizeof path);
+        if (rc < 0)
+            return rc;
+
+        return read_directory_locked(path, index, name, capacity, type, out_inode);
+    }
+
+    long tmpfs_mount::read_directory_locked(const char* path, u64 index, char* name,
+                                            u32 capacity, file_type* type, u64* inode) {
         char selected[path_max]{};
 
         file_type selected_type{};
@@ -456,115 +479,111 @@ namespace astia::fs::filesystems {
 
         bool found = false;
 
-        {
-            core::spinlock_guard guard(_namespace_lock);
+        if (node_type_unlocked(path) != directory_dir)
+            return -ENOTDIR;
 
-            if (node_type_unlocked(path) != directory_dir)
-                return -ENOTDIR;
+        u32 path_len = 0;
 
-            u32 path_len = 0;
+        while (path[path_len] != '\0') {
+            ++path_len;
+        }
 
-            while (path[path_len] != '\0') {
-                ++path_len;
+        u64 ordinal = 0;
+
+        for (u32 i = 0; i < node_capacity(); ++i) {
+            if (!entry_table()[i].used)
+                continue;
+
+            const char* full = entry_table()[i].path;
+
+            u32 start = path_len == 1 ? 1 : path_len + 1;
+
+            if (path_len != 1) {
+                bool prefix = true;
+
+                for (u32 j = 0; j < path_len; ++j) {
+                    if (full[j] != path[j])
+                        prefix = false;
+                }
+
+                if (!prefix || full[path_len] != '/')
+                    continue;
             }
 
-            u64 ordinal = 0;
+            u32 end = start;
 
-            for (u32 i = 0; i < node_capacity(); ++i) {
-                if (!entry_table()[i].used)
+            while (full[end] != '\0' && full[end] != '/') {
+                ++end;
+            }
+
+            if (end == start)
+                continue;
+
+            bool duplicate = false;
+
+            for (u32 p = 0; p < i && !duplicate; ++p) {
+                if (!entry_table()[p].used)
                     continue;
 
-                const char* full = entry_table()[i].path;
+                const char* prior = entry_table()[p].path;
 
-                u32 start = path_len == 1 ? 1 : path_len + 1;
+                u32 prior_start = path_len == 1 ? 1 : path_len + 1;
 
                 if (path_len != 1) {
-                    bool prefix = true;
+                    bool prior_prefix = true;
 
                     for (u32 j = 0; j < path_len; ++j) {
-                        if (full[j] != path[j])
-                            prefix = false;
+                        if (prior[j] != path[j])
+                            prior_prefix = false;
                     }
 
-                    if (!prefix || full[path_len] != '/')
+                    if (!prior_prefix || prior[path_len] != '/')
                         continue;
                 }
 
-                u32 end = start;
+                u32 prior_end = prior_start;
 
-                while (full[end] != '\0' && full[end] != '/') {
-                    ++end;
+                while (prior[prior_end] != '\0' && prior[prior_end] != '/') {
+                    ++prior_end;
                 }
 
-                if (end == start)
-                    continue;
+                if (prior_end - prior_start == end - start) {
+                    duplicate = true;
 
-                bool duplicate = false;
-
-                for (u32 p = 0; p < i && !duplicate; ++p) {
-                    if (!entry_table()[p].used)
-                        continue;
-
-                    const char* prior = entry_table()[p].path;
-
-                    u32 prior_start = path_len == 1 ? 1 : path_len + 1;
-
-                    if (path_len != 1) {
-                        bool prior_prefix = true;
-
-                        for (u32 j = 0; j < path_len; ++j) {
-                            if (prior[j] != path[j])
-                                prior_prefix = false;
-                        }
-
-                        if (!prior_prefix || prior[path_len] != '/')
-                            continue;
-                    }
-
-                    u32 prior_end = prior_start;
-
-                    while (prior[prior_end] != '\0' && prior[prior_end] != '/') {
-                        ++prior_end;
-                    }
-
-                    if (prior_end - prior_start == end - start) {
-                        duplicate = true;
-
-                        for (u32 j = 0; j < end - start; ++j) {
-                            if (prior[prior_start + j] != full[start + j])
-                                duplicate = false;
-                        }
+                    for (u32 j = 0; j < end - start; ++j) {
+                        if (prior[prior_start + j] != full[start + j])
+                            duplicate = false;
                     }
                 }
-
-                if (duplicate || ordinal++ != index)
-                    continue;
-
-                const u32 length = end - start;
-
-                if (length + 1 > capacity)
-                    return -ENAMETOOLONG;
-
-                for (u32 j = 0; j < length; ++j) {
-                    selected[j] = full[start + j];
-                }
-
-                selected[length] = '\0';
-                selected_type    = end < path_max && full[end] != '\0'
-                                       ? directory_dir
-                                       : (entry_table()[i].directory
-                                              ? directory_dir
-                                              : (entry_table()[i].mode.is_symlink()
-                                                     ? directory_lnk
-                                                     : (entry_table()[i].mode.is_fifo()
-                                                            ? directory_fifo
-                                                            : directory_reg)));
-                selected_inode =
-                    entry_table()[i].target ? entry_table()[i].target->inode() : 0;
-                found = true;
-
-                break;
             }
+
+            if (duplicate || ordinal++ != index)
+                continue;
+
+            const u32 length = end - start;
+
+            if (length + 1 > capacity)
+                return -ENAMETOOLONG;
+
+            for (u32 j = 0; j < length; ++j) {
+                selected[j] = full[start + j];
+            }
+
+            selected[length] = '\0';
+            selected_type =
+                end < path_max && full[end] != '\0'
+                    ? directory_dir
+                    : (entry_table()[i].directory
+                           ? directory_dir
+                           : (entry_table()[i].mode.is_symlink()
+                                  ? directory_lnk
+                                  : (entry_table()[i].mode.is_fifo() ? directory_fifo
+                                                                     : directory_reg)));
+            selected_inode =
+                entry_table()[i].target ? entry_table()[i].target->inode() : 0;
+            found = true;
+
+            break;
         }
 
         if (found) {

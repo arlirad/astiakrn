@@ -65,6 +65,10 @@ namespace astia::fs::filesystems {
 
         core::spinlock_guard guard(_namespace_lock);
 
+        return path_for_inode_locked(inode, buffer, capacity);
+    }
+
+    long tmpfs_mount::path_for_inode_locked(u64 inode, char* buffer, u32 capacity) const {
         if (inode == 0) {
             if (capacity < 2)
                 return -ENAMETOOLONG;
