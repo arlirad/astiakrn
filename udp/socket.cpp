@@ -117,8 +117,30 @@ namespace astia::udp {
                 return SOCK_DGRAM;
             }
 
+            fs::file_mode mode() const override {
+                return fs::file_mode(fs::file_type::socket, fs::default_file_permissions);
+            }
+
             long getsockopt(u32, u32, u32*) override {
                 return -ENOPROTOOPT;
+            }
+
+            long local_address(astia_sockaddr& out) const override {
+                if (_socket.local().port.value() == 0)
+                    return -EINVAL;
+
+                to_sockaddr(_socket.local(), out);
+
+                return 0;
+            }
+
+            long peer_address(astia_sockaddr& out) const override {
+                if (_socket.peer().port.value() == 0)
+                    return -ENOTCONN;
+
+                to_sockaddr(_socket.peer(), out);
+
+                return 0;
             }
 
             long bind(const astia_sockaddr& address, const char*) override {
