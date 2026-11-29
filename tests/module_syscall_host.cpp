@@ -121,7 +121,7 @@ namespace astia::proc {
         return 0;
     }
 
-    i64 run_task(core::task<i64> operation) {
+    i64 run_task(core::task<i64> operation, bool) {
         operation.resume();
 
         while (!operation.done()) {

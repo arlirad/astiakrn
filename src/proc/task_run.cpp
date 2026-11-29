@@ -40,7 +40,8 @@ namespace astia::proc {
         }
 
         bool wait_park(volatile bool& done, core::spinlock& lock,
-                       const mm::shptr<process>& owner, const mm::shptr<thread>& self) {
+                       const mm::shptr<process>& owner, const mm::shptr<thread>& self,
+                       bool owns_cancellation) {
             while (true) {
                 // A wait queue may have handed this thread a continuation to
                 // run on its own stack.  Do that before parking again.
@@ -60,8 +61,11 @@ namespace astia::proc {
                     // A cancelled thread must not sit parked behind a long
                     // module load or close drain.  The waiter owns the
                     // operation coroutine; returning here detaches it from
-                    // any completion and destroys the frame.
-                    if (self->cancellation_pending())
+                    // any completion and destroys the frame.  A handler that
+                    // owns cancellation has a non-cancellable wait: it stays
+                    // parked and delivers the request at its next
+                    // cancellation point.
+                    if (!owns_cancellation && self->cancellation_pending())
                         return false;
 
                     if (!wait_live(owner, self))
@@ -71,7 +75,7 @@ namespace astia::proc {
                     // before this block deposits its continuation here.  Parking
                     // anyway would lose it: the thread would sleep with the
                     // continuation queued and nothing left to wake it.
-                    parked = self->park_unless_woken();
+                    parked = self->park_unless_woken(!owns_cancellation);
                 }
 
                 // A completer may run between the unlock and the yield; it sees
@@ -120,7 +124,7 @@ namespace astia::proc {
         }
     } // namespace
 
-    i64 run_task(core::task<i64> operation) {
+    i64 run_task(core::task<i64> operation, bool owns_cancellation) {
         if (!operation.valid()) {
             const error_t error = operation.error();
 
@@ -143,7 +147,7 @@ namespace astia::proc {
 
         volatile bool done = false;
 
-        if (self_ref->cancellation_pending())
+        if (!owns_cancellation && self_ref->cancellation_pending())
             return -EINTR;
 
         auto waker = wake_when_done(static_cast<core::task<i64>&&>(operation), done, lock,
@@ -155,8 +159,12 @@ namespace astia::proc {
         waker.resume();
 
         if (!waker.done()) {
-            if (!wait_park(done, lock, owner_ref, self_ref))
-                return self_ref->cancellation_pending() ? -EINTR : -ESRCH;
+            if (!wait_park(done, lock, owner_ref, self_ref, owns_cancellation)) {
+                if (!owns_cancellation && self_ref->cancellation_pending())
+                    return -EINTR;
+
+                return -ESRCH;
+            }
 
             // The waker completes the wait before it reaches its final
             // suspend; wait for that before destroying the coroutine frames.
@@ -211,7 +219,7 @@ namespace astia::proc {
             wait.self = self_ref;
         }
 
-        if (!wait_park(wait.done, wait.lock, owner_ref, self_ref))
+        if (!wait_park(wait.done, wait.lock, owner_ref, self_ref, false))
             return -ESRCH;
 
         while (!waker.done()) {

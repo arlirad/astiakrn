@@ -390,10 +390,10 @@ namespace astia::proc {
         return true;
     }
 
-    bool thread::park_unless_woken() {
+    bool thread::park_unless_woken(bool honour_cancellation) {
         arch::interrupt_spinlock_guard guard(_resume_lock);
 
-        if (_pending_resume_count != 0 || cancellation_pending())
+        if (_pending_resume_count != 0 || (honour_cancellation && cancellation_pending()))
             return false;
 
         state(thread_state::blocked);

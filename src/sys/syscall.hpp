@@ -130,11 +130,15 @@ namespace astia::sys {
                                                       arch::syscall_return& image);
 
     /// One of the two entry points is set: dispatch calls sync directly, or
-    /// runs async through the task runner.
+    /// runs async through the task runner.  `owns_cancellation` marks a
+    /// handler whose wait is not a cancellation point: a pending request
+    /// must not abort it on entry, and it stays parked until its own
+    /// completion delivers the request at the next cancellation point.
     struct syscall_descriptor {
         syscall_id            id;
         syscall_sync_handler  sync;
         syscall_async_handler async;
+        bool                  owns_cancellation = false;
     };
 
     bool register_exit_hook(syscall_exit_hook hook);
@@ -294,11 +298,14 @@ namespace astia::sys {
         async,
     };
 
-    template <class Impl, syscall_id Id, syscall_mode Mode>
+    /// `OwnsCancellation` is true for an async handler whose wait is not a
+    /// cancellation point.  Such a handler keeps the pending request pending
+    /// across its wait instead of letting run_task abort it with -EINTR.
+    template <class Impl, syscall_id Id, syscall_mode Mode, bool OwnsCancellation = false>
     struct syscall_handler;
 
-    template <typename Impl, syscall_id Id>
-    struct syscall_handler<Impl, Id, syscall_mode::sync> {
+    template <typename Impl, syscall_id Id, bool OwnsCancellation>
+    struct syscall_handler<Impl, Id, syscall_mode::sync, OwnsCancellation> {
         using syscall_descriptor_marker = void;
 
         static constexpr syscall_id id = Id;
@@ -322,7 +329,8 @@ namespace astia::sys {
         static_assert(static_cast<u32>(Id) < syscall_table_capacity,
                       "syscall ID must fit the ABI table");
 
-        static constexpr syscall_descriptor descriptor{Id, &thunk, nullptr};
+        static constexpr syscall_descriptor descriptor{Id, &thunk, nullptr,
+                                                       OwnsCancellation};
         [[gnu::used, gnu::section("astia_syscall_handlers")]]
         inline static const syscall_descriptor* const registration{&descriptor};
 
@@ -333,8 +341,8 @@ namespace astia::sys {
         }
     };
 
-    template <typename Impl, syscall_id Id>
-    struct syscall_handler<Impl, Id, syscall_mode::async> {
+    template <typename Impl, syscall_id Id, bool OwnsCancellation>
+    struct syscall_handler<Impl, Id, syscall_mode::async, OwnsCancellation> {
         using syscall_descriptor_marker = void;
 
         static constexpr syscall_id id = Id;
@@ -357,7 +365,8 @@ namespace astia::sys {
         static_assert(static_cast<u32>(Id) < syscall_table_capacity,
                       "syscall ID must fit the ABI table");
 
-        static constexpr syscall_descriptor descriptor{Id, nullptr, &thunk};
+        static constexpr syscall_descriptor descriptor{Id, nullptr, &thunk,
+                                                       OwnsCancellation};
         [[gnu::used, gnu::section("astia_syscall_handlers")]]
         inline static const syscall_descriptor* const registration{&descriptor};
 

@@ -146,6 +146,17 @@ namespace {
         }
     };
 
+    struct owning_async_probe
+        : astia::sys::syscall_handler<owning_async_probe,
+                                      static_cast<astia::sys::syscall_id>(115),
+                                      astia::sys::syscall_mode::async, true> {
+        using syscall_descriptor_marker = probe_marker;
+
+        static astia::core::task<astia::i64> invoke(astia::i64 value) {
+            co_return value + 3;
+        }
+    };
+
     using trap_by_value_signature     = astia::i64 (*)(astia::sys::syscall_trap);
     using trap_by_reference_signature = astia::i64 (*)(astia::sys::syscall_trap&);
     using misplaced_trap_signature = astia::i64 (*)(astia::i32, astia::sys::syscall_trap);
@@ -203,7 +214,22 @@ namespace {
 
         return operation.failed() ? -1 : *operation.value();
     }
+
+    bool observed_cancellation_ownership = false;
 } // namespace
+
+namespace astia::proc {
+    i64 run_task(core::task<i64> operation, bool owns_cancellation) {
+        observed_cancellation_ownership = owns_cancellation;
+
+        operation.resume();
+
+        if (!operation.done() || operation.failed())
+            return -EAGAIN;
+
+        return *operation.value();
+    }
+} // namespace astia::proc
 
 ASTIA_TEST(syscall_mode_specializations_dispatch_sync_and_async_handlers) {
     astia::arch::syscall_return image{};
@@ -231,7 +257,8 @@ ASTIA_TEST(typed_sync_handlers_accept_direct_arguments_and_dispatch_decodes_abi)
     ASTIA_CHECK(scalar_probe::invoke(-7, 1) == -6);
     ASTIA_CHECK(pointer_probe::invoke(astia::sys::user_ptr<astia::u8>(
                     0x00007fff12345678ull)) == 0x00007fff12345678ll);
-    ASTIA_CHECK(wide_probe::invoke(0x8000000000001234ull) == 0x8000000000001234ull);
+    ASTIA_CHECK(static_cast<astia::u64>(wide_probe::invoke(0x8000000000001234ull)) ==
+                0x8000000000001234ull);
 
     astia::arch::syscall_return image{};
     astia::i64                  result = 0;
@@ -259,7 +286,7 @@ ASTIA_TEST(typed_sync_handlers_accept_direct_arguments_and_dispatch_decodes_abi)
     ASTIA_CHECK(astia::sys::dispatch_async<wide_probe>(
         static_cast<astia::sys::syscall_id>(123), 0x8000000000001234ull, 0, 0, 0, 0, 0,
         image, result, resume_task));
-    ASTIA_CHECK(result == 0x8000000000001234ull);
+    ASTIA_CHECK(static_cast<astia::u64>(result) == 0x8000000000001234ull);
 
     astia::arch::syscall_return trait_image{};
 
@@ -284,6 +311,26 @@ ASTIA_TEST(async_task_runner_receives_the_pending_handler) {
     ASTIA_CHECK(result == 2);
 
     pending_source = nullptr;
+}
+
+ASTIA_TEST(syscall_descriptor_carries_cancellation_ownership) {
+    ASTIA_CHECK(!async_probe::descriptor.owns_cancellation);
+    ASTIA_CHECK(owning_async_probe::descriptor.owns_cancellation);
+}
+
+ASTIA_TEST(dispatch_forwards_cancellation_ownership_to_the_task_runner) {
+    astia::arch::syscall_return image{};
+
+    ASTIA_CHECK(astia::sys::register_descriptor(&async_probe::descriptor));
+    ASTIA_CHECK(astia::sys::register_descriptor(&owning_async_probe::descriptor));
+
+    ASTIA_CHECK(astia::sys::dispatch(static_cast<astia::sys::syscall_id>(127), 2, 0, 0, 0,
+                                     0, 0, image) == 42);
+    ASTIA_CHECK(!observed_cancellation_ownership);
+
+    ASTIA_CHECK(astia::sys::dispatch(static_cast<astia::sys::syscall_id>(115), 2, 0, 0, 0,
+                                     0, 0, image) == 5);
+    ASTIA_CHECK(observed_cancellation_ownership);
 }
 
 ASTIA_TEST(generic_syscall_dispatch_returns_enosys_for_unhandled_id) {

@@ -198,6 +198,38 @@ ASTIA_TEST(futex_deferred_cancel_keeps_the_ticket_registration) {
     delete target;
 }
 
+// A request that is already pending when a non-cancellable wait starts must
+// not abort it: the waiter still registers and only completes through a real
+// wake, delivering the request at the thread's next cancellation point.
+ASTIA_TEST(futex_pending_cancel_before_wait_does_not_abort_it) {
+    using namespace astia::proc;
+
+    detail::futex_test_reset();
+
+    auto*      target = make_thread(6);
+    astia::u32 word{};
+
+    ASTIA_CHECK(!target->request_cancellation());
+    ASTIA_CHECK(target->cancellation_pending());
+
+    auto operation =
+        detail::futex_test_wait(target, &word, 0, address_of(word), 1000, false);
+
+    ASTIA_CHECK(operation.resume());
+    ASTIA_CHECK(!operation.done());
+    ASTIA_CHECK(detail::futex_test_waiter_count() == 1);
+
+    ASTIA_CHECK(target->wake_wait());
+    target->resume_pending();
+
+    ASTIA_CHECK(operation.done());
+    ASTIA_CHECK(!operation.failed());
+    ASTIA_CHECK(*operation.value() == 0);
+    ASTIA_CHECK(detail::futex_test_waiter_count() == 0);
+
+    delete target;
+}
+
 ASTIA_TEST(futex_repeated_signal_and_cancel_cycles_leave_no_waiter) {
     using namespace astia::proc;
 

@@ -25,7 +25,7 @@ namespace astia::proc {
         return 0;
     }
 
-    i64 run_task(core::task<i64>) {
+    i64 run_task(core::task<i64>, bool) {
         return -ENOSYS;
     }
 } // namespace astia::proc

@@ -24,8 +24,8 @@ namespace astia::proc {
 }
 
 namespace astia::proc::syscalls {
-    struct futex
-        : sys::syscall_handler<futex, sys::syscall_id::futex, sys::syscall_mode::async> {
+    struct futex : sys::syscall_handler<futex, sys::syscall_id::futex,
+                                        sys::syscall_mode::async, true> {
         static core::task<i64> invoke(sys::user_ptr<u32> address, u32 op, u32 expected,
                                       sys::user_ptr<astia_timespec> timeout) {
             const bool cancellation_point = (op & ipc::futex_cancelable_bit) != 0;

@@ -95,6 +95,7 @@ namespace astia::sys {
         if (entry->sync != nullptr)
             return entry->sync(a0, a1, a2, a3, a4, a5, image);
 
-        return proc::run_task(entry->async(a0, a1, a2, a3, a4, a5, image));
+        return proc::run_task(entry->async(a0, a1, a2, a3, a4, a5, image),
+                              entry->owns_cancellation);
     }
 } // namespace astia::sys

@@ -444,8 +444,11 @@ astia_add_test_label(astia_times_syscall_test "deterministic;sys")
 astia_add_host_test(astia_syscall_handler_prototype_test
         syscall_handler_prototype_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/sys/dispatch.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/sys/syscall.cpp
         support/resume_queue_host.cpp)
+target_compile_definitions(astia_syscall_handler_prototype_test PRIVATE
+        ASTIA_MODULE_HOST_TEST=1)
 target_compile_options(astia_syscall_handler_prototype_test PRIVATE
         -ffunction-sections -fdata-sections)
 target_link_options(astia_syscall_handler_prototype_test PRIVATE

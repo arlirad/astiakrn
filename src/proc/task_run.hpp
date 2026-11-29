@@ -16,6 +16,10 @@ namespace astia::proc {
 
     /// Run a task on the current thread and park until it completes.
     /// The async syscall dispatcher and kernel boot/selftest drivers use
-    /// this as the blocking boundary for coroutine code.
-    i64 run_task(core::task<i64> operation);
+    /// this as the blocking boundary for coroutine code.  When
+    /// `owns_cancellation` is set the handler owns cancellation: its wait is
+    /// not a cancellation point, so a pending request neither aborts it on
+    /// entry nor aborts the park, and it is delivered at the handler's next
+    /// cancellation point instead.
+    i64 run_task(core::task<i64> operation, bool owns_cancellation = false);
 } // namespace astia::proc

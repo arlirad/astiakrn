@@ -245,11 +245,14 @@ namespace astia::proc {
         void             arm_wait(std::coroutine_handle<> continuation);
         bool             arm_park_unless_cancelled(std::coroutine_handle<> continuation);
         bool             wake_wait();
-        bool             park_unless_woken();
-        void             request_resume(std::coroutine_handle<> continuation);
-        void             resume_pending();
-        long             detach();
-        void             exit(void* result = nullptr);
+        /// Park unless a continuation is already queued.  `honour_cancellation`
+        /// is false for a handler-owned non-cancellable wait, which must stay
+        /// parked with the request pending.
+        bool park_unless_woken(bool honour_cancellation = true);
+        void request_resume(std::coroutine_handle<> continuation);
+        void resume_pending();
+        long detach();
+        void exit(void* result = nullptr);
 
         bool idle() const {
             return _idle;

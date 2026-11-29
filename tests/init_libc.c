@@ -508,6 +508,32 @@ static void* libc_futex_cancel_worker(void* opaque) {
     return (void*) (unsigned long) 0x3789;
 }
 
+static volatile unsigned int libc_futex_precancel_word;
+static volatile int          libc_futex_precancel_ready;
+static volatile int          libc_futex_precancel_go;
+static volatile int          libc_futex_precancel_observed;
+static volatile int          libc_futex_precancel_returned;
+static volatile int          libc_futex_precancel_result;
+
+static void* libc_futex_precancel_worker(void* opaque) {
+    (void) opaque;
+
+    libc_futex_precancel_ready = 1;
+
+    while (!libc_futex_precancel_go) {
+        sched_yield();
+    }
+
+    libc_futex_precancel_result =
+        futex_wait((unsigned int*) &libc_futex_precancel_word, 0);
+    libc_futex_precancel_returned = 1;
+    libc_futex_precancel_observed = astia_thread_cancel_pending() > 0;
+
+    pthread_testcancel();
+
+    return (void*) (unsigned long) 0x378a;
+}
+
 static int shared_futex_wait(unsigned int* address, unsigned int expected) {
     const long result = __astia_process_futex(address, FUTEX_WAIT, expected, NULL);
     if (result < 0) {
@@ -6006,6 +6032,55 @@ int main(int argc, char** argv) {
 
         if (libc_futex_cancel_result != 0)
             return 384;
+    }
+
+    /* A cancellation that is already pending when a non-cancelable futex
+       wait starts must not abort that wait.  The worker is gated before
+       futex_wait, so the request lands first; FUTEX_WAKE returning one then
+       proves the wait registered and parked.  The request is delivered at
+       the worker's next cancellation point after the wait completes. */
+    {
+        pthread_t worker;
+        void*     result = NULL;
+
+        libc_futex_precancel_word     = 0;
+        libc_futex_precancel_ready    = 0;
+        libc_futex_precancel_go       = 0;
+        libc_futex_precancel_observed = 0;
+        libc_futex_precancel_returned = 0;
+        libc_futex_precancel_result   = -1;
+
+        if (pthread_create(&worker, NULL, libc_futex_precancel_worker, NULL) != 0)
+            return 386;
+
+        while (!libc_futex_precancel_ready) {
+            sched_yield();
+        }
+
+        if (pthread_cancel(worker) != 0)
+            return 387;
+
+        libc_futex_precancel_go = 1;
+
+        int wake_result = 0;
+
+        for (int i = 0; i < 4096 && wake_result == 0; ++i) {
+            wake_result = futex_wake((unsigned int*) &libc_futex_precancel_word, 1);
+            if (wake_result == 0)
+                sched_yield();
+        }
+
+        if (wake_result != 1)
+            return 388;
+
+        if (pthread_join(worker, &result) != 0 || result != PTHREAD_CANCELED)
+            return 389;
+
+        if (!libc_futex_precancel_observed || !libc_futex_precancel_returned)
+            return 390;
+
+        if (libc_futex_precancel_result != 0)
+            return 391;
     }
 
     /* 31-38: the minimal futex-backed pthread mutex and cancellation state. */
