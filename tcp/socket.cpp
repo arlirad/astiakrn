@@ -237,8 +237,78 @@ namespace astia::tcp {
                 return ready & (events | POLLHUP | POLLERR);
             }
 
-            long getsockopt(u32, u32, u32*) override {
-                return -ENOPROTOOPT;
+            long submit(io::request& request) override {
+                if (_connection == nullptr)
+                    return -ENOTCONN;
+
+                if (request.direction() == io::direction::output) {
+                    const i64 sent = _owner.try_send(
+                        *_connection,
+                        span<const u8>(static_cast<const u8*>(request.buffer()),
+                                       request.length()));
+                    if (sent != 0)
+                        return static_cast<long>(sent);
+
+                    // No send window right now: park a blocking writer until
+                    // the ACK path reports it ready again.
+                    if (request.nonblock())
+                        return -EAGAIN;
+
+                    request.stage(1);
+
+                    return 0;
+                }
+
+                const i64 received = _owner.try_receive(
+                    *_connection,
+                    span<u8>(static_cast<u8*>(request.buffer()), request.length()));
+
+                if (received >= 0)
+                    return static_cast<long>(received);
+
+                if (received != -EAGAIN)
+                    return static_cast<long>(received);
+
+                if (_connection->state == connection_state::closed ||
+                    _connection->state == connection_state::close_wait) {
+                    request.complete(true);
+
+                    return 0;
+                }
+
+                if (request.nonblock())
+                    return -EAGAIN;
+
+                request.stage(1);
+
+                return 0;
+            }
+
+            long getsockopt(u32 level, u32 name, u32* value) override {
+                if (value == nullptr)
+                    return -EINVAL;
+
+                if (level != SOL_SOCKET)
+                    return -ENOPROTOOPT;
+
+                switch (name) {
+                case SO_ERROR:
+                    // connect() already waits for the handshake, so an
+                    // established socket reports no pending error.  A closed
+                    // connection reports the reset that ended it.
+                    *value = _connection != nullptr &&
+                                     _connection->state == connection_state::closed
+                                 ? static_cast<u32>(ECONNRESET)
+                                 : 0u;
+
+                    return 0;
+                case SO_TYPE:
+                    *value = SOCK_STREAM;
+
+                    return 0;
+                default:
+                    return -ENOPROTOOPT;
+                }
             }
 
             long local_address(astia_sockaddr& out) const override {
