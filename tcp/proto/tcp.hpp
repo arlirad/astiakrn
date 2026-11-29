@@ -154,6 +154,7 @@ namespace astia::tcp {
             bool used          = false;
             bool retransmitted = false;
             bool sacked        = false;
+            bool recovery_sent = false;
             u32  seq           = 0;
             u16  length        = 0;
             u16  flags         = 0;
@@ -296,6 +297,7 @@ namespace astia::tcp {
         void persist(connection& value);
         void sample_rtt(connection& value, u64 sample);
         void fast_retransmit(connection& value);
+        void retransmit_hole(connection& value);
         u32  flight_size(const connection& value) const;
 
         /// Recycle a TIME_WAIT TCB when the fixed table is exhausted.

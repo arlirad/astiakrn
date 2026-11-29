@@ -651,6 +651,9 @@ namespace astia::tcp {
                     value.in_recovery = false;
                     value.cwnd        = value.ssthresh;
                 }
+                else if (value.in_recovery) {
+                    retransmit_hole(value);
+                }
                 else if (!value.in_recovery && acknowledged != 0) {
                     if (value.cwnd < value.ssthresh) {
                         // Slow start: at most one SMSS per ACK.
@@ -677,10 +680,14 @@ namespace astia::tcp {
             else if (duplicate) {
                 ++value.dup_acks;
 
-                if (value.dup_acks == 3)
+                if (value.dup_acks == 3) {
                     fast_retransmit(value);
-                else if (value.dup_acks > 3 && value.in_recovery)
+                }
+                else if (value.dup_acks > 3 && value.in_recovery) {
                     value.cwnd += value.peer_mss;
+
+                    retransmit_hole(value);
+                }
             }
 
             notify(value, event_window);
@@ -1119,11 +1126,28 @@ namespace astia::tcp {
             return;
 
         lost->retransmitted = true;
+        lost->recovery_sent = true;
 
         drive(send_segment(value, lost->flags, lost->seq, value.rcv_nxt,
                            span<const u8>(lost->data, lost->length), false));
 
         restart_timer(value);
+    }
+
+    void tcp_protocol::retransmit_hole(connection& value) {
+        // RFC 6675-style NextSeg: the first un-SACKed segment that has not
+        // already been repaired in this recovery episode.
+        for (connection::unacked_segment& segment : value.unacked) {
+            if (!segment.used || segment.sacked || segment.recovery_sent)
+                continue;
+
+            segment.recovery_sent = true;
+
+            drive(send_segment(value, segment.flags, segment.seq, value.rcv_nxt,
+                               span<const u8>(segment.data, segment.length), false));
+
+            return;
+        }
     }
 
     void tcp_protocol::enter_time_wait(connection& value) {
@@ -1831,6 +1855,7 @@ namespace astia::tcp {
                 segment.sent_at       = now;
                 segment.retransmitted = false;
                 segment.sacked        = false;
+                segment.recovery_sent = false;
 
                 for (usz index = 0; index < payload.size(); ++index) {
                     segment.data[index] = payload.data()[index];
