@@ -14,6 +14,7 @@
 
 #include <astia/api/aio.h>
 #include <astia/fs/socketer.hpp>
+#include <astia/mm/share.hpp>
 
 #include <io/aio/registry.hpp>
 #include <io/aio/ring.hpp>
@@ -261,6 +262,99 @@ namespace {
             co_return handle->parent();
         }
     };
+
+    /// Datagram socket double that mirrors the UDP view contract: it copies at
+    /// most the caller's buffer and always reports the real datagram size.
+    struct fake_dgram_sock final : astia::fs::dgram_sock {
+        u8  payload[256]{};
+        u32 payload_length = 0;
+        u32 received       = 0;
+
+        u16 family() const override {
+            return AF_INET;
+        }
+
+        u32 socket_type() const override {
+            return SOCK_DGRAM;
+        }
+
+        long getsockopt(u32, u32, u32*) override {
+            return -ENOPROTOOPT;
+        }
+
+        long bind(const astia_sockaddr&, const char*) override {
+            return 0;
+        }
+
+        long connect(const astia_sockaddr&, const char*) override {
+            return 0;
+        }
+
+        astia::core::task<i64> sendto(astia::span<const u8>, const astia_sockaddr&,
+                                      astia::core::cltoken, bool) override {
+            co_return -EOPNOTSUPP;
+        }
+
+        astia::core::task<astia::fs::message> recvfrom(astia::span<u8> data,
+                                                       astia::core::cltoken) override {
+            co_return copy_out(data);
+        }
+
+        astia::core::task<i64> sendmsg(astia::span<const u8>, const astia_sockaddr*,
+                                       const astia::mm::shptr<astia::fs::unix_control>&,
+                                       astia::core::cltoken, bool) override {
+            co_return -EOPNOTSUPP;
+        }
+
+        astia::core::task<astia::fs::message> recvmsg(astia::span<u8> data,
+                                                      astia::core::cltoken) override {
+            co_return copy_out(data);
+        }
+
+        private:
+        astia::fs::message copy_out(astia::span<u8> data) {
+            astia::fs::message result{};
+
+            const usz copied =
+                data.size() < payload_length ? data.size() : payload_length;
+
+            for (usz index = 0; index < copied; ++index) {
+                data.data()[index] = payload[index];
+            }
+
+            result.length          = static_cast<i64>(copied);
+            result.datagram_length = payload_length;
+            result.source.family   = AF_INET;
+            result.source.len      = 8;
+
+            ++received;
+
+            return result;
+        }
+    };
+
+    i32 install_dgram(fake_dgram_sock* socket, u32 payload_length) {
+        for (u32 index = 0; index < payload_length; ++index) {
+            socket->payload[index] = static_cast<u8>(index);
+        }
+
+        socket->payload_length = payload_length;
+
+        return aio::test_support::install_descriptor(
+            astia::mm::share<astia::fs::open_file>(
+                astia::mm::shptr<astia::fs::file>(socket), 0));
+    }
+
+    astia_sockaddr dgram_address() {
+        astia_sockaddr address{};
+
+        address.family  = AF_INET;
+        address.len     = 8;
+        address.data[0] = 0x12;
+        address.data[1] = 0x34;
+
+        return address;
+    }
 } // namespace
 
 ASTIA_TEST(aio_socket_uses_registered_socketer) {
@@ -285,4 +379,120 @@ ASTIA_TEST(aio_socket_uses_registered_socketer) {
     ASTIA_CHECK(descriptor_present(capture.result(0)));
 
     astia::fs::unregister_socketer(factory);
+}
+
+ASTIA_TEST(aio_socket_recvfrom_short_buffer_returns_copied_length) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    auto* dgram = new fake_dgram_sock;
+
+    const i32 fd = install_dgram(dgram, 100);
+
+    char buffer[8]{};
+
+    astia_sockaddr       address = dgram_address();
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+    astia_sqe            sqe = sqe_for(OP_RECVFROM, fd);
+
+    sqe.address = reinterpret_cast<u64>(buffer);
+    sqe.offset  = reinterpret_cast<u64>(&address);
+    sqe.length  = sizeof buffer;
+
+    ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
+    ASTIA_CHECK(capture.result(0) == 8);
+    ASTIA_CHECK(buffer[0] == 0 && buffer[7] == 7);
+    ASTIA_CHECK(dgram->received == 1);
+}
+
+ASTIA_TEST(aio_socket_recvfrom_msg_trunc_returns_datagram_length) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    auto* dgram = new fake_dgram_sock;
+
+    const i32 fd = install_dgram(dgram, 100);
+
+    char buffer[8]{};
+
+    astia_sockaddr       address = dgram_address();
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+    astia_sqe            sqe = sqe_for(OP_RECVFROM, fd);
+
+    sqe.address = reinterpret_cast<u64>(buffer);
+    sqe.offset  = reinterpret_cast<u64>(&address);
+    sqe.length  = sizeof buffer;
+    sqe.aux     = ASTIA_MSG_TRUNC;
+
+    ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
+    ASTIA_CHECK(capture.result(0) == 100);
+    ASTIA_CHECK(buffer[0] == 0 && buffer[7] == 7);
+    ASTIA_CHECK(dgram->received == 1);
+}
+
+ASTIA_TEST(aio_socket_recvmsg_reports_truncation) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    auto* dgram = new fake_dgram_sock;
+
+    const i32 fd = install_dgram(dgram, 100);
+
+    char buffer[8]{};
+
+    astia_msghdr         header{};
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+    astia_sqe            sqe = sqe_for(OP_RECVMSG, fd);
+
+    sqe.address = reinterpret_cast<u64>(buffer);
+    sqe.offset  = reinterpret_cast<u64>(&header);
+    sqe.length  = sizeof buffer;
+
+    ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
+    ASTIA_CHECK(capture.result(0) == 8);
+    ASTIA_CHECK(header.msg_flags == ASTIA_MSG_TRUNC);
+    ASTIA_CHECK(buffer[0] == 0 && buffer[7] == 7);
+
+    header.flags = ASTIA_MSG_TRUNC;
+
+    ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
+    ASTIA_CHECK(capture.result(1) == 100);
+    ASTIA_CHECK(header.msg_flags == ASTIA_MSG_TRUNC);
+    ASTIA_CHECK(dgram->received == 2);
+}
+
+ASTIA_TEST(aio_socket_recvmsg_exact_fit_is_not_truncated) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    auto* dgram = new fake_dgram_sock;
+
+    const i32 fd = install_dgram(dgram, 8);
+
+    char buffer[8]{};
+
+    astia_msghdr         header{};
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+    astia_sqe            sqe = sqe_for(OP_RECVMSG, fd);
+
+    sqe.address = reinterpret_cast<u64>(buffer);
+    sqe.offset  = reinterpret_cast<u64>(&header);
+    sqe.length  = sizeof buffer;
+
+    ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
+    ASTIA_CHECK(capture.result(0) == 8);
+    ASTIA_CHECK(header.msg_flags == 0);
+    ASTIA_CHECK(buffer[0] == 0 && buffer[7] == 7);
 }
