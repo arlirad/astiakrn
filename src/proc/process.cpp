@@ -1064,6 +1064,7 @@ namespace astia::proc {
             if (value && (value->signals().blocked() & bit) == 0) {
                 sys::io_interrupt_process(this, -EINTR);
                 (void) futex_interrupt_process(this, signal);
+                wake_waiters();
 
                 return;
             }

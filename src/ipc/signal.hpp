@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/api/signal.h>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/signal.hpp>
@@ -235,6 +236,37 @@ namespace astia {
                     continue;
 
                 return true;
+            }
+
+            return false;
+        }
+
+        /// Signals that end an interruptible wait with -EINTR.  A caught
+        /// signal carrying SA_RESTART does not, and neither does one whose
+        /// action (explicit or default) is to ignore it.
+        bool has_unblocked_eintr_for(signal_mask blocked) const {
+            signal_lock_guard guard(_lock);
+            const signal_mask available = _pending & ~blocked;
+
+            for (u8 value = 1; value < signal_count; ++value) {
+                if ((available & (signal_mask{1} << value)) == 0)
+                    continue;
+
+                const auto signal      = static_cast<signal_number>(value);
+                const auto disposition = _dispositions[value];
+
+                if (disposition.action == signal_action::ignore)
+                    continue;
+
+                if (disposition.action == signal_action::handler) {
+                    if ((disposition.flags & ASTIA_SA_RESTART) != 0)
+                        continue;
+
+                    return true;
+                }
+
+                if (default_action(signal) != signal_default::ignore)
+                    return true;
             }
 
             return false;

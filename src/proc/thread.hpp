@@ -394,6 +394,7 @@ namespace astia::proc {
         thread*                 _joiner                        = nullptr;
         std::coroutine_handle<> _async_join_handle{};
         std::coroutine_handle<> _async_wait_handle{};
+        bool                    _wait_wake_pending = false;
         core::spinlock          _wait_lock;
         core::spinlock          _resume_lock;
         std::coroutine_handle<> _pending_resume[2]{};

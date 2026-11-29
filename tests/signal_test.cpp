@@ -114,6 +114,32 @@ ASTIA_TEST(signal_state_reports_only_unblocked_fatal_defaults) {
                 static_cast<astia::signal_number>(0));
 }
 
+ASTIA_TEST(signal_state_eintr_predicate_honours_restart_and_ignore) {
+    astia::signal_state state;
+
+    const auto handler = reinterpret_cast<astia::signal_handler>(0x400123);
+
+    ASTIA_CHECK(state.disposition(astia::signal_number::usr1,
+                                  {astia::signal_action::handler, handler}));
+    ASTIA_CHECK(state.send_pending(astia::signal_number::usr1));
+    ASTIA_CHECK(state.has_unblocked_eintr_for(0));
+    ASTIA_CHECK(
+        !state.has_unblocked_eintr_for(astia::signal_bit(astia::signal_number::usr1)));
+
+    astia::signal_disposition restarting{astia::signal_action::handler, handler};
+
+    restarting.flags = ASTIA_SA_RESTART;
+
+    ASTIA_CHECK(state.disposition(astia::signal_number::usr1, restarting));
+    ASTIA_CHECK(!state.has_unblocked_eintr_for(0));
+    ASTIA_CHECK(state.has_unblocked_interrupting_for(0));
+
+    ASTIA_CHECK(state.disposition(astia::signal_number::usr2,
+                                  {astia::signal_action::ignore, nullptr}));
+    ASTIA_CHECK(state.send_pending(astia::signal_number::usr2));
+    ASTIA_CHECK(!state.has_unblocked_eintr_for(0));
+}
+
 ASTIA_TEST(signal_state_sigwait_consumes_only_matching_signal) {
     astia::signal_state state;
 

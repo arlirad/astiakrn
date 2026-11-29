@@ -158,3 +158,28 @@ ASTIA_TEST(thread_park_after_cancel_is_refused) {
     ASTIA_CHECK(!value.park_unless_woken());
     ASTIA_CHECK(value.state() != astia::proc::thread_state::blocked);
 }
+
+// A wake that lands before the waiter publishes its continuation (another
+// CPU, a signal delivered between the state scan and the arm) must not be
+// lost: the arm refuses to park once, the loop re-scans, and the next arm
+// parks normally.
+ASTIA_TEST(thread_wake_before_arm_refuses_the_park_once) {
+    astia::proc::thread value(nullptr, 8);
+
+    bool resumed = false;
+
+    probe pending = resume_probe(resumed);
+
+    ASTIA_CHECK(!value.wake_wait());
+    ASTIA_CHECK(!value.arm_park_unless_cancelled(pending.handle));
+    ASTIA_CHECK(value.state() != astia::proc::thread_state::blocked);
+    ASTIA_CHECK(!resumed);
+
+    ASTIA_CHECK(value.arm_park_unless_cancelled(pending.handle));
+    ASTIA_CHECK(value.state() == astia::proc::thread_state::blocked);
+    ASTIA_CHECK(value.wake_wait());
+
+    value.resume_pending();
+
+    ASTIA_CHECK(resumed);
+}
