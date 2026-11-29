@@ -1792,6 +1792,159 @@ void test_simultaneous_close_enters_closing() {
     astia::net::unregister_protocol(protocol);
 }
 
+void test_randomised_isn() {
+    astia::tcp::tcp_protocol protocol;
+    capture_ipv4             ipv4;
+    capture_link             link;
+
+    assert(astia::net::register_protocol(protocol));
+    assert(astia::net::register_protocol(ipv4));
+
+    astia::tcp::route path{};
+
+    path.egress           = &link;
+    path.link_destination = astia::net::link_address::from_packet(peer_mac, 6);
+    path.source           = address_of(local_ip);
+    path.destination      = address_of(remote_ip);
+
+    auto* first =
+        protocol.connect(endpoint_of(local_ip, 40000), endpoint_of(remote_ip, 80), path);
+    auto* second =
+        protocol.connect(endpoint_of(local_ip, 40001), endpoint_of(remote_ip, 80), path);
+
+    assert(first != nullptr);
+    assert(second != nullptr);
+    assert(first->snd_una != second->snd_una);
+    assert(first->snd_una != 0 && second->snd_una != 0);
+
+    astia::net::unregister_protocol(ipv4);
+    astia::net::unregister_protocol(protocol);
+}
+
+void test_time_wait_eviction() {
+    astia::test::timer_reset();
+
+    astia::tcp::tcp_protocol protocol;
+    capture_ipv4             ipv4;
+    capture_link             link;
+
+    assert(astia::net::register_protocol(protocol));
+    assert(astia::net::register_protocol(ipv4));
+
+    astia::tcp::route path{};
+
+    path.egress           = &link;
+    path.link_destination = astia::net::link_address::from_packet(peer_mac, 6);
+    path.source           = address_of(local_ip);
+    path.destination      = address_of(remote_ip);
+
+    astia::tcp::connection* connections[astia::tcp::tcp_protocol::max_connections]{};
+
+    for (u32 index = 0; index < astia::tcp::tcp_protocol::max_connections; ++index) {
+        connections[index] = protocol.connect(endpoint_of(local_ip, 40000 + index),
+                                              endpoint_of(remote_ip, 80), path);
+
+        assert(connections[index] != nullptr);
+    }
+
+    assert(protocol.connection_count() == astia::tcp::tcp_protocol::max_connections);
+
+    for (astia::tcp::connection* value : connections) {
+        value->state = astia::tcp::connection_state::time_wait;
+    }
+
+    // A socket still holding the first TCB protects it from reclamation.
+    protocol.retain(*connections[0]);
+
+    auto* extra =
+        protocol.connect(endpoint_of(local_ip, 50000), endpoint_of(remote_ip, 80), path);
+
+    assert(extra != nullptr);
+    assert(extra != connections[0]);
+    assert(connections[0]->used);
+    assert(connections[0]->state == astia::tcp::connection_state::time_wait);
+    assert(protocol.connection_count() == astia::tcp::tcp_protocol::max_connections);
+
+    protocol.release(*connections[0]);
+
+    for (astia::tcp::connection* value : connections) {
+        if (value->used)
+            protocol.abort(*value);
+    }
+
+    if (extra->used)
+        protocol.abort(*extra);
+
+    astia::net::unregister_protocol(ipv4);
+    astia::net::unregister_protocol(protocol);
+}
+
+void test_zero_window_persist_probe() {
+    astia::test::timer_reset();
+
+    astia::tcp::tcp_protocol protocol;
+    capture_ipv4             ipv4;
+    capture_link             link;
+
+    assert(astia::net::register_protocol(protocol));
+    assert(astia::net::register_protocol(ipv4));
+
+    auto* listener = protocol.listen(endpoint_of(local_ip, 80));
+
+    assert(listener != nullptr);
+
+    auto* child = establish(protocol, link, *listener);
+
+    u8  segment[128]{};
+    usz length = build_segment(segment, 40000, 80, child->rcv_nxt, child->snd_una,
+                               astia::tcp::flag_ack, nullptr, 0, remote_ip, local_ip, 0);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    assert(child->peer_window == 0);
+
+    u8 payload[10]{};
+
+    assert(protocol.try_send(*child, astia::span<const u8>(payload, sizeof payload)) ==
+           0);
+    assert(child->persisting);
+
+    const u32 sends = ipv4.sends;
+
+    astia::test::timer_advance(astia::tcp::connection::initial_persist_ticks);
+
+    assert(ipv4.sends == sends + 1);
+    assert((last_header(ipv4).flags() & astia::tcp::flag_ack) != 0);
+    assert(static_cast<u32>(last_header(ipv4).sequence) == child->snd_nxt - 1);
+    assert(ipv4.length == sizeof(astia::tcp::tcp_header));
+    assert(child->persist_ticks == 2 * astia::tcp::connection::initial_persist_ticks);
+
+    astia::test::timer_advance(child->persist_ticks - 1);
+
+    assert(ipv4.sends == sends + 1);
+
+    astia::test::timer_advance(1);
+
+    assert(ipv4.sends == sends + 2);
+
+    // The peer reopens its window; the persist timer stops and data flows.
+    length = build_segment(segment, 40000, 80, child->rcv_nxt, child->snd_una,
+                           astia::tcp::flag_ack, nullptr, 0, remote_ip, local_ip, 100);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    assert(!child->persisting);
+
+    const u32 resumed = ipv4.sends;
+
+    assert(protocol.try_send(*child, astia::span<const u8>(payload, sizeof payload)) ==
+           10);
+    assert(ipv4.sends == resumed + 1);
+
+    astia::net::unregister_protocol(ipv4);
+    astia::net::unregister_protocol(protocol);
+}
+
 int main() {
     test_flags_and_offset();
     test_syn_checksum();
@@ -1821,6 +1974,9 @@ int main() {
     test_window_update_on_read();
     test_connection_pin_prevents_reuse();
     test_simultaneous_close_enters_closing();
+    test_randomised_isn();
+    test_time_wait_eviction();
+    test_zero_window_persist_probe();
 
     return 0;
 }

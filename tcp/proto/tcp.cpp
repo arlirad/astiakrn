@@ -108,25 +108,70 @@ namespace astia::tcp {
         return net::protocol_id::tcp;
     }
 
+    tcp_protocol::tcp_protocol() {
+        static u32 counter = 0;
+
+        const u64 now = arch::timer_ticks();
+
+        _isn_state = static_cast<u32>(now) ^ static_cast<u32>(now >> 32) ^
+                     (++counter * 0x9e3779b9u);
+    }
+
+    u32 tcp_protocol::next_isn() {
+        // SplitMix-style finaliser over a per-connection counter step: the
+        // sequence is unpredictable but each incarnation differs.
+        _isn_state += 0x9e3779b9u;
+
+        u32 value = _isn_state;
+
+        value ^= value >> 16;
+        value *= 0x7feb352du;
+        value ^= value >> 15;
+        value *= 0x846ca68bu;
+        value ^= value >> 16;
+
+        return value == 0 ? 1u : value;
+    }
+
     connection* tcp_protocol::allocate() {
+        while (true) {
+            for (connection& value : _connections) {
+                if (value.used || value.refs != 0)
+                    continue;
+
+                new (&value) connection();
+
+                value.used     = true;
+                value.window   = 4096;
+                value.state    = connection_state::closed;
+                value.parent   = 0xffff;
+                value.owner    = this;
+                value.cwnd     = initial_window(mss);
+                value.ssthresh = 65535;
+
+                return &value;
+            }
+
+            // TIME-WAIT connections are safe to discard: the peer has
+            // already acknowledged our FIN and duplicate segments are
+            // harmless.  Other states stay until their owner closes them.
+            if (!evict())
+                return nullptr;
+        }
+    }
+
+    bool tcp_protocol::evict() {
         for (connection& value : _connections) {
-            if (value.used || value.refs != 0)
+            if (!value.used || value.refs != 0 ||
+                value.state != connection_state::time_wait)
                 continue;
 
-            new (&value) connection();
+            abort(value);
 
-            value.used     = true;
-            value.window   = 4096;
-            value.state    = connection_state::closed;
-            value.parent   = 0xffff;
-            value.owner    = this;
-            value.cwnd     = initial_window(mss);
-            value.ssthresh = 65535;
-
-            return &value;
+            return true;
         }
 
-        return nullptr;
+        return false;
     }
 
     connection* tcp_protocol::listen(endpoint local, u32 backlog) {
@@ -180,11 +225,9 @@ namespace astia::tcp {
         value->link_destination = path.link_destination;
         value->source           = path.source;
         value->destination      = path.destination;
-        value->snd_una          = _next_sequence;
-        value->snd_nxt          = _next_sequence;
+        value->snd_una          = next_isn();
+        value->snd_nxt          = value->snd_una;
         value->rcv_nxt          = 0;
-
-        _next_sequence += 1;
 
         drive(send_segment(*value, flag_syn, value->snd_una, 0, {}));
 
@@ -339,8 +382,8 @@ namespace astia::tcp {
         value->link_destination = packet.link_source;
         value->source           = packet.destination;
         value->destination      = packet.source;
-        value->snd_una          = _next_sequence;
-        value->snd_nxt          = _next_sequence;
+        value->snd_una          = next_isn();
+        value->snd_nxt          = value->snd_una;
         value->rcv_nxt          = static_cast<u32>(header.sequence) + 1;
         value->peer_mss         = negotiated_mss(packet.payload, header);
         value->peer_window      = header.window;
@@ -349,8 +392,6 @@ namespace astia::tcp {
         value->parent           = static_cast<u16>(listener - _connections);
 
         notify(*listener, event_child);
-
-        _next_sequence += 1;
 
         drive(send_segment(*value, flag_syn | flag_ack, value->snd_una, value->rcv_nxt,
                            {}));
@@ -430,6 +471,9 @@ namespace astia::tcp {
 
             value.last_peer_window = header.window;
             value.peer_window      = header.window;
+
+            if (value.persisting && header.window != 0)
+                stop_persist(value);
 
             if (new_ack) {
                 const u32 acknowledged = ack - value.snd_una;
@@ -642,10 +686,9 @@ namespace astia::tcp {
             drive(send_segment(value, flag_ack, value.snd_nxt, value.rcv_nxt, {}));
         }
         else if (!(flags & (flag_syn | flag_fin)) &&
-                 value.rx_space() > value.advertised_window) {
-            // The application drained the ring, so an empty segment (a
-            // zero-window probe or a stale ACK) must carry the reopened
-            // window; otherwise the peer waits for its next probe.
+                 (seq != value.rcv_nxt || value.rx_space() > value.advertised_window)) {
+            // An out-of-window empty segment is a zero-window probe; a
+            // reopened window also needs an ACK so the peer can resume.
             drive(send_segment(value, flag_ack, value.snd_nxt, value.rcv_nxt, {}));
         }
 
@@ -761,6 +804,7 @@ namespace astia::tcp {
         value.dup_acks    = 0;
         value.in_recovery = false;
         value.rtt_pending = false;
+        value.persisting  = false;
 
         for (connection::unacked_segment& segment : value.unacked) {
             segment.used = false;
@@ -789,6 +833,68 @@ namespace astia::tcp {
 
         if (value != nullptr && value->owner != nullptr)
             value->owner->expire_time_wait(*value);
+    }
+
+    void tcp_protocol::start_persist(connection& value) {
+        if (value.persisting || value.timer_armed)
+            return;
+
+        value.persisting    = true;
+        value.persist_ticks = connection::initial_persist_ticks;
+
+        if (core::detail::arm_timer_callback(&value, persist_trampoline,
+                                             value.persist_ticks))
+            value.timer_armed = true;
+        else
+            value.persisting = false;
+    }
+
+    void tcp_protocol::stop_persist(connection& value) {
+        if (!value.persisting)
+            return;
+
+        core::detail::disarm_timer(&value);
+
+        value.persisting    = false;
+        value.timer_armed   = false;
+        value.persist_ticks = connection::initial_persist_ticks;
+    }
+
+    void tcp_protocol::persist(connection& value) {
+        value.timer_armed = false;
+
+        if (!value.used || !value.persisting)
+            return;
+
+        if ((value.state != connection_state::established &&
+             value.state != connection_state::close_wait) ||
+            value.peer_window != 0 || value.snd_una != value.snd_nxt) {
+            value.persisting = false;
+
+            return;
+        }
+
+        // An empty ACK one sequence below SND.UNA is outside the peer's
+        // window, so it must answer with its current window (RFC 9293,
+        // 3.8.6.1) without consuming sequence space.
+        drive(send_segment(value, flag_ack, value.snd_nxt - 1, value.rcv_nxt, {}));
+
+        value.persist_ticks = value.persist_ticks < connection::max_persist_ticks / 2
+                                  ? value.persist_ticks * 2
+                                  : connection::max_persist_ticks;
+
+        if (core::detail::arm_timer_callback(&value, persist_trampoline,
+                                             value.persist_ticks))
+            value.timer_armed = true;
+        else
+            value.persisting = false;
+    }
+
+    void tcp_protocol::persist_trampoline(void* context) {
+        auto* value = static_cast<connection*>(context);
+
+        if (value != nullptr && value->owner != nullptr)
+            value->owner->persist(*value);
     }
 
     u32 tcp_protocol::queue(connection& value, net::packet_view payload) {
@@ -891,6 +997,9 @@ namespace astia::tcp {
         u32 offset = 0;
 
         while (offset < data.size()) {
+            if (value.persisting && value.peer_window != 0)
+                stop_persist(value);
+
             u32 tracked = 0;
 
             for (const connection::unacked_segment& segment : value.unacked) {
@@ -910,8 +1019,12 @@ namespace astia::tcp {
             const u32 available = limit > in_flight ? limit - in_flight : 0;
             const u32 sendable  = available < capacity ? available : capacity;
 
-            if (sendable == 0)
+            if (sendable == 0) {
+                if (value.peer_window == 0 && in_flight == 0)
+                    start_persist(value);
+
                 break;
+            }
 
             usz chunk = data.size() - offset;
 
@@ -940,6 +1053,8 @@ namespace astia::tcp {
 
     void tcp_protocol::close(connection& value) {
         if (value.state == connection_state::established) {
+            stop_persist(value);
+
             drive(send_segment(value, flag_fin | flag_ack, value.snd_nxt, value.rcv_nxt,
                                {}));
 
@@ -950,6 +1065,8 @@ namespace astia::tcp {
         }
 
         if (value.state == connection_state::close_wait) {
+            stop_persist(value);
+
             drive(send_segment(value, flag_fin | flag_ack, value.snd_nxt, value.rcv_nxt,
                                {}));
 
@@ -966,6 +1083,7 @@ namespace astia::tcp {
         core::detail::disarm_timer(&value);
 
         value.timer_armed = false;
+        value.persisting  = false;
 
         notify(value, event_closed);
 
