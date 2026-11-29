@@ -37,11 +37,17 @@ namespace astia::io::aio::operations {
 
             const u16 family = static_cast<u16>(sqe.fd);
 
-            fs::socketer* factory = fs::find_socketer(family, sqe.op_flags);
-            if (factory == nullptr)
+            mm::shptr<fs::socketer> factory = fs::find_socketer(family, sqe.op_flags);
+            if (!factory)
                 co_return -EAFNOSUPPORT;
 
             auto created = co_await factory->create(token);
+
+            // Release the module reference as soon as create() has returned;
+            // an unload waiting on this handle can then unmap the image while
+            // the descriptor installation below runs in the kernel.
+            factory = {};
+
             if (!created)
                 co_return static_cast<i32>(error_errno(created.error));
 

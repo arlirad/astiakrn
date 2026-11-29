@@ -19,7 +19,9 @@
 #include <io/aio/registry.hpp>
 #include <io/aio/ring.hpp>
 
+#include <atomic>
 #include <cstdio>
+#include <thread>
 
 using namespace astia;
 
@@ -474,6 +476,88 @@ ASTIA_TEST(aio_socket_uses_registered_socketer) {
     ASTIA_CHECK(descriptor_present(capture.result(0)));
 
     astia::fs::unregister_socketer(factory);
+}
+
+ASTIA_TEST(aio_socket_create_after_unregister_returns_eafnosupport) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    registered_socketer factory;
+
+    ASTIA_CHECK(astia::fs::register_socketer(factory));
+    astia::fs::unregister_socketer(factory);
+
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+    astia_sqe            sqe = sqe_for(OP_SOCKET, AF_INET);
+
+    sqe.op_flags = SOCK_STREAM;
+    sqe.aux      = 0;
+
+    ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
+    ASTIA_CHECK(capture.result(0) == -EAFNOSUPPORT);
+}
+
+ASTIA_TEST(socketer_registry_rejects_duplicate_family_and_type) {
+    registered_socketer first;
+    registered_socketer second;
+
+    ASTIA_CHECK(astia::fs::register_socketer(first));
+    ASTIA_CHECK(astia::fs::register_socketer(first));
+    ASTIA_CHECK(!astia::fs::register_socketer(second));
+    ASTIA_CHECK(astia::fs::find_socketer(AF_INET, SOCK_STREAM).get() == &first);
+
+    astia::fs::unregister_socketer(second);
+    ASTIA_CHECK(astia::fs::find_socketer(AF_INET, SOCK_STREAM).get() == &first);
+
+    astia::fs::unregister_socketer(first);
+    ASTIA_CHECK(!astia::fs::find_socketer(AF_INET, SOCK_STREAM));
+}
+
+ASTIA_TEST(socketer_registry_unregister_waits_for_retained_handle) {
+    registered_socketer factory;
+
+    ASTIA_CHECK(astia::fs::register_socketer(factory));
+
+    auto held = astia::fs::find_socketer(AF_INET, SOCK_STREAM);
+
+    ASTIA_CHECK(held);
+
+    std::atomic<bool> entered{false};
+    std::atomic<bool> finished{false};
+
+    std::thread unloader([&] {
+        entered.store(true, std::memory_order_release);
+        astia::fs::unregister_socketer(factory);
+        finished.store(true, std::memory_order_release);
+    });
+
+    while (!entered.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+    }
+
+    while (astia::fs::find_socketer(AF_INET, SOCK_STREAM)) {
+        std::this_thread::yield();
+    }
+
+    // The registry entry is gone, but the retained handle still pins the
+    // factory and its module image.
+    ASTIA_CHECK(!finished.load(std::memory_order_acquire));
+
+    auto created = held->create();
+
+    created.resume();
+    ASTIA_CHECK(created.done());
+    ASTIA_CHECK(created.error() == astia::error_t::enone);
+
+    held = {};
+
+    unloader.join();
+
+    ASTIA_CHECK(finished.load(std::memory_order_acquire));
+    ASTIA_CHECK(!astia::fs::find_socketer(AF_INET, SOCK_STREAM));
 }
 
 ASTIA_TEST(aio_socket_recvfrom_short_buffer_returns_copied_length) {

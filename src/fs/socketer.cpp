@@ -1,58 +1,110 @@
+#include <astia/arch/cpu.hpp>
+#include <astia/arch/spinlock_guard.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/fs/socketer.hpp>
-#include <astia/mapping.hpp>
+#include <astia/rcu/vector.hpp>
 
 namespace astia::fs {
     namespace {
-        constexpr u32 max_socketers = 16;
+        struct socketer_slot {
+            u16                 family{};
+            u32                 type{};
+            mm::shptr<socketer> value{};
+        };
 
-        socketer*      registry[max_socketers]{};
-        core::spinlock registry_lock;
+        using socketer_vector = rcu::vector<socketer_slot>;
+
+        socketer_vector registry;
+
+        /// Writers only: serializes the check-then-push/erase sequence; the
+        /// vector itself is copy-on-write for readers.
+        core::spinlock publisher_lock;
+
+        const socketer_slot* find_id(const socketer_vector::reader& view, u16 family,
+                                     u32 type) {
+            return view.find([family, type](const socketer_slot& slot) {
+                return slot.family == family && slot.type == type;
+            });
+        }
+
+        const socketer_slot* find_value(const socketer_vector::reader& view,
+                                        const socketer&                value) {
+            return view.find([&value](const socketer_slot& slot) {
+                return slot.value.get() == &value;
+            });
+        }
     } // namespace
 
     bool register_socketer(socketer& value) {
-        core::spinlock_guard guard(registry_lock);
+        const u16 family = value.family();
+        const u32 type   = value.type();
 
-        for (socketer* entry : registry) {
-            if (entry == nullptr)
-                continue;
+        arch::interrupt_spinlock_guard guard(publisher_lock);
 
-            if (entry == &value)
-                return true;
+        {
+            const socketer_vector::reader view{registry};
 
-            if (entry->family() == value.family() && entry->type() == value.type())
-                return false;
+            if (const socketer_slot* found = find_id(view, family, type);
+                found != nullptr)
+                return found->value.get() == &value;
         }
 
-        for (socketer*& entry : registry) {
-            if (entry != nullptr)
-                continue;
+        socketer_slot slot{};
 
-            entry = &value;
+        slot.family = family;
+        slot.type   = type;
+        slot.value  = mm::shptr<socketer>::borrowed(&value);
 
-            return true;
-        }
+        socketer_vector::writer writer{registry};
 
-        return false;
+        return writer.push_back(slot);
     }
 
     void unregister_socketer(socketer& value) {
-        core::spinlock_guard guard(registry_lock);
+        mm::shptr<socketer> retiring{};
 
-        for (socketer*& entry : registry) {
-            if (entry == &value)
-                entry = nullptr;
+        {
+            arch::interrupt_spinlock_guard guard(publisher_lock);
+
+            {
+                const socketer_vector::reader view{registry};
+                const socketer_slot*          found = find_value(view, value);
+
+                if (found == nullptr)
+                    return;
+
+                retiring = found->value;
+            }
+
+            socketer_vector::writer writer{registry};
+
+            (void) writer.erase([&value](const socketer_slot& slot) {
+                return slot.value.get() == &value;
+            });
+        }
+
+        // Every in-flight find_socketer() copy holds a reference; wait for
+        // them to drain before the caller can unmap the module.
+        mm::shweak<socketer> watch = retiring.weak();
+
+        retiring = {};
+
+        while (!watch.expired()) {
+            arch::cpu::relax();
         }
     }
 
-    socketer* find_socketer(u16 family, u32 type) {
-        core::spinlock_guard guard(registry_lock);
+    mm::shptr<socketer> find_socketer(u16 family, u32 type) {
+        mm::shptr<socketer> result{};
 
-        for (socketer* entry : registry) {
-            if (entry != nullptr && entry->family() == family && entry->type() == type)
-                return entry;
+        {
+            const socketer_vector::reader view{registry};
+
+            if (const socketer_slot* found = find_id(view, family, type);
+                found != nullptr)
+                result = found->value;
         }
 
-        return nullptr;
+        return result;
     }
 } // namespace astia::fs
