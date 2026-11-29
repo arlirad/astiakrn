@@ -84,8 +84,20 @@ namespace astia::proc {
         }
     }
 
-    bool register_process(const mm::shptr<process>& value) {
+    bool register_process(const mm::shptr<process>& value, u64 nproc_limit) {
         arch::interrupt_spinlock_guard guard(registry_lock);
+
+        if (nproc_limit != ~u64{0}) {
+            u64 used = 0;
+
+            for (u32 i = 1; i < max_processes; ++i) {
+                if (registry[i] && registry[i]->uid() == value->uid())
+                    ++used;
+            }
+
+            if (used >= nproc_limit)
+                return false;
+        }
 
         for (u32 i = 1; i < max_processes; ++i) {
             if (!registry[i]) {
@@ -283,7 +295,7 @@ namespace astia::proc {
         if (!loaded || !loaded.value)
             co_return loaded.error == error_t::enone ? error_t::einval : loaded.error;
 
-        if (!register_process(child))
+        if (!register_process(child, parent->child_process_limit()))
             co_return error_t::eagain;
 
         if (!child->create_user_thread(entry, argv, envp)) {

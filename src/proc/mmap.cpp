@@ -1863,12 +1863,15 @@ namespace astia::proc {
         child->_mapped_bytes  = _mapped_bytes;
         child->_mmap_regions  = child_regions;
 
-        astia_rlimit nofile_limit{}, address_limit{};
+        constexpr i32 inherited_limits[] = {RLIMIT_NOFILE, RLIMIT_AS, RLIMIT_STACK,
+                                            RLIMIT_FSIZE, RLIMIT_NPROC};
 
-        (void) get_rlimit(RLIMIT_NOFILE, &nofile_limit);
-        (void) get_rlimit(RLIMIT_AS, &address_limit);
-        (void) child->set_rlimit(RLIMIT_NOFILE, nofile_limit);
-        (void) child->set_rlimit(RLIMIT_AS, address_limit);
+        for (const i32 resource : inherited_limits) {
+            astia_rlimit limit{};
+
+            if (get_rlimit(resource, &limit) == 0)
+                (void) child->set_rlimit(resource, limit);
+        }
 
         child->_tls_tp     = _tls_tp;
         child->_exec_image = _exec_image;

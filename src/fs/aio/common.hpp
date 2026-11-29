@@ -14,6 +14,7 @@ namespace astia::io::aio::operations {
     using namespace ::astia::io::aio::ring;
     using ::astia::io::aio::dispatch::directory_listable;
     using ::astia::io::aio::dispatch::file_for;
+    using ::astia::io::aio::dispatch::file_size_limit_for;
     using ::astia::io::aio::dispatch::owner_or_writable;
     using ::astia::io::aio::dispatch::parent_searchable;
     using ::astia::io::aio::dispatch::parent_writable;

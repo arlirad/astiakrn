@@ -82,7 +82,7 @@ namespace astia::fs {
         core::task<i64> readv(span<const buffer> buffers, u64 offset = offset_current,
                               core::cltoken token = {});
         core::task<i64> writev(span<const buffer> buffers, u64 offset = offset_current,
-                               core::cltoken token = {});
+                               core::cltoken token = {}, u64 file_size_limit = ~u64{0});
         core::task<i64> read(span<u8> buffer, u64 offset = offset_current,
                              core::cltoken token = {});
         core::task<i64> write(span<const u8> buffer, u64 offset = offset_current,

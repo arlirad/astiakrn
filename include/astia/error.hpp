@@ -36,6 +36,7 @@ namespace astia {
         epipe,      ///< Write to a pipe or socket with no reader.
         enodev,     ///< No such device.
         enotconn,   ///< Transport endpoint is not connected.
+        efbig,      ///< File too large for the caller's RLIMIT_FSIZE.
     };
 
     /// Convert to the negative errno form used by the VFS and syscall seam.
@@ -97,6 +98,8 @@ namespace astia {
             return -ENODEV;
         case error_t::enotconn:
             return -ENOTCONN;
+        case error_t::efbig:
+            return -EFBIG;
         }
 
         return -EIO;
@@ -161,6 +164,8 @@ namespace astia {
             return "no such device";
         case error_t::enotconn:
             return "not connected";
+        case error_t::efbig:
+            return "file too large";
         }
 
         return "unknown error";

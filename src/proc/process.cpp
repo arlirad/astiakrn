@@ -1332,7 +1332,6 @@ namespace astia::proc {
             return false;
 
         const auto retained = retain_thread(value);
-
         if (!retained)
             return false;
 
@@ -1346,7 +1345,6 @@ namespace astia::proc {
             return false;
 
         const auto retained = retain_thread(value);
-
         if (!retained)
             return false;
 
@@ -1546,36 +1544,70 @@ namespace astia::proc {
 
         arch::interrupt_spinlock_guard guard(_metadata_lock);
 
-        if (resource == RLIMIT_NOFILE)
-            *out = _rlimit_nofile;
-        else if (resource == RLIMIT_AS)
-            *out = _rlimit_as;
-        else
-            return -EINVAL;
+        const rlimit_policy_state state{_rlimit_nofile, _rlimit_as,    _rlimit_stack,
+                                        _rlimit_fsize,  _rlimit_nproc, _mapped_bytes,
+                                        max_process_fds};
 
-        return 0;
+        return read_rlimit(resource, state, *out) ? 0 : -EINVAL;
     }
 
     i64 process::set_rlimit(i32 resource, const astia_rlimit& value) {
         arch::interrupt_spinlock_guard guard(_metadata_lock);
 
-        const rlimit_policy_state state{_rlimit_nofile, _rlimit_as, _mapped_bytes,
+        const rlimit_policy_state state{_rlimit_nofile, _rlimit_as,    _rlimit_stack,
+                                        _rlimit_fsize,  _rlimit_nproc, _mapped_bytes,
                                         max_process_fds};
         const auto result = evaluate_rlimit(resource, value, state, _euid == 0);
 
         if (!result)
             return result.error;
 
-        if (resource == RLIMIT_NOFILE)
+        switch (resource) {
+        case RLIMIT_NOFILE:
             _rlimit_nofile = result.value;
-        else
+
+            break;
+        case RLIMIT_AS:
             _rlimit_as = result.value;
+
+            break;
+        case RLIMIT_STACK:
+            _rlimit_stack = result.value;
+
+            break;
+        case RLIMIT_FSIZE:
+            _rlimit_fsize = result.value;
+
+            break;
+        case RLIMIT_NPROC:
+            _rlimit_nproc = result.value;
+
+            break;
+        default:
+            break;
+        }
 
         return 0;
     }
 
+    u64 process::stack_mapping_bytes() const {
+        arch::interrupt_spinlock_guard guard(_metadata_lock);
+
+        return rlimit_stack_mapping_bytes(_rlimit_stack.current);
+    }
+
+    u64 process::child_process_limit() const {
+        arch::interrupt_spinlock_guard guard(_metadata_lock);
+
+        return _euid == 0 ? rlimit_infinity : _rlimit_nproc.current;
+    }
+
     bool process::build_user_stack(char* const argv[], char* const envp[], u64* rsp_out) {
         if (!_address_space.attached() || rsp_out == nullptr)
+            return false;
+
+        const u64 stack_bytes = stack_mapping_bytes();
+        if (stack_bytes == 0)
             return false;
 
         process*                 caller = current_process();
@@ -1584,13 +1616,13 @@ namespace astia::proc {
 
         _address_space.activate();
 
-        const u64 stack_base = user_stack_top - user_stack_bytes;
+        const u64 stack_base = user_stack_top - stack_bytes;
         const u64 stack      = map_anonymous(
-            stack_base, user_stack_bytes, map_protection::read | map_protection::write,
+            stack_base, stack_bytes, map_protection::read | map_protection::write,
             map_flags::priv | map_flags::anonymous | map_flags::stack);
         if (stack != stack_base) {
             if (stack < user_address_limit)
-                unmap(stack, user_stack_bytes);
+                unmap(stack, stack_bytes);
 
             if (caller_map != nullptr)
                 caller_map->activate();
@@ -1622,7 +1654,7 @@ namespace astia::proc {
         if (!built) {
             // The VMA owns the frame run after register_mapping succeeds.
             // Remove it on a malformed or oversized startup vector.
-            unmap(stack_base, user_stack_bytes);
+            unmap(stack_base, stack_bytes);
         }
 
         return built;
@@ -1667,6 +1699,8 @@ namespace astia::proc {
 
         process staging(_pid, _parent_pid, _name);
 
+        staging.inherit_rlimits_from(*this);
+
         u64 entry = 0, stack = 0;
 
         if (!staging.load_user_image(bytes, &entry) ||
@@ -1703,6 +1737,8 @@ namespace astia::proc {
             co_return error_t::einval;
 
         process staging(_pid, _parent_pid, _name);
+
+        staging.inherit_rlimits_from(*this);
 
         u64 entry = 0, stack = 0;
 
@@ -1745,6 +1781,10 @@ namespace astia::proc {
         if (!_address_space.attached())
             return {};
 
+        const u64 stack_bytes = stack_mapping_bytes();
+        if (stack_bytes == 0)
+            return {};
+
         u64 user_entry_stack = user_stack_top;
 
         if (!build_user_stack(argv, envp, &user_entry_stack))
@@ -1753,22 +1793,22 @@ namespace astia::proc {
         auto value = mm::share<thread>(this, proc::allocate_tid());
 
         if (!value || !value->prepare_user(entry, user_entry_stack, _tls_tp)) {
-            unmap(user_stack_top - user_stack_bytes, user_stack_bytes);
+            unmap(user_stack_top - stack_bytes, stack_bytes);
 
             return {};
         }
 
-        value->user_stack_metadata(user_stack_top - user_stack_bytes, user_stack_bytes);
+        value->user_stack_metadata(user_stack_top - stack_bytes, stack_bytes);
 
         if (!add_thread(value)) {
-            unmap(user_stack_top - user_stack_bytes, user_stack_bytes);
+            unmap(user_stack_top - stack_bytes, stack_bytes);
 
             return {};
         }
 
         if (!scheduler::wake(value.get())) {
             release_thread(value.get());
-            unmap(user_stack_top - user_stack_bytes, user_stack_bytes);
+            unmap(user_stack_top - stack_bytes, stack_bytes);
 
             return {};
         }

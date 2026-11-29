@@ -122,3 +122,29 @@ ASTIA_TEST(process_mmap_protect_write_fault_interleaved) {
     ASTIA_CHECK(!p->memory_space().writable(base));
     ASTIA_CHECK(!p->cow_fault(base, true));
 }
+
+ASTIA_TEST(process_mmap_rlimit_as_blocks_mapping_growth) {
+    using namespace astia;
+
+    init_world();
+
+    alignas(proc::process) static unsigned char  storage[sizeof(proc::process)];
+    alignas(arch::page_map) static unsigned char map_storage[sizeof(arch::page_map)];
+    auto*                                        p = make_process(storage, map_storage);
+
+    const u64 page = mm::phys_region::frame_size;
+
+    ASTIA_CHECK(p->set_rlimit(RLIMIT_AS, astia_rlimit{page, page}) == 0);
+
+    constexpr u64 enomem = static_cast<u64>(-static_cast<i64>(ENOMEM));
+
+    ASTIA_CHECK(p->map_anonymous(0, 2 * page, read_write,
+                                 map_flags::priv | map_flags::anonymous) == enomem);
+
+    const u64 base =
+        p->map_anonymous(0, page, read_write, map_flags::priv | map_flags::anonymous);
+
+    ASTIA_CHECK(base != 0);
+    ASTIA_CHECK(p->map_anonymous(0, page, read_write,
+                                 map_flags::priv | map_flags::anonymous) == enomem);
+}
