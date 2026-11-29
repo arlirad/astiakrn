@@ -121,8 +121,25 @@ namespace astia::udp {
                 return fs::file_mode(fs::file_type::socket, fs::default_file_permissions);
             }
 
-            long getsockopt(u32, u32, u32*) override {
-                return -ENOPROTOOPT;
+            long getsockopt(u32 level, u32 name, u32* value) override {
+                if (value == nullptr)
+                    return -EINVAL;
+
+                if (level != SOL_SOCKET)
+                    return -ENOPROTOOPT;
+
+                switch (name) {
+                case SO_ERROR:
+                    *value = 0;
+
+                    return 0;
+                case SO_TYPE:
+                    *value = SOCK_DGRAM;
+
+                    return 0;
+                default:
+                    return -ENOPROTOOPT;
+                }
             }
 
             long local_address(astia_sockaddr& out) const override {
