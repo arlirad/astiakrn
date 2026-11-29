@@ -86,6 +86,31 @@ ASTIA_TEST(initrd_open_returns_empty_when_file_allocation_fails) {
     ASTIA_CHECK(byte == 0x42);
 }
 
+ASTIA_TEST(initrd_entry_table_grows_past_a_fixed_cap) {
+    astia::fs::filesystems::initrd_mount mount;
+    const astia::u8                      data[] = {0x7b};
+
+    // The table used to be a fixed 128-slot array; a dev initrd with ssh
+    // and a few dotfile directories already exceeded it.
+    for (astia::u32 i = 0; i < 300; ++i) {
+        char name[8] = {'e', static_cast<char>('0' + (i / 100) % 10),
+                        static_cast<char>('0' + (i / 10) % 10),
+                        static_cast<char>('0' + i % 10), '\0'};
+
+        ASTIA_CHECK(mount.add(name, astia::span<const astia::u8>(data, sizeof data)));
+    }
+
+    auto handle = mount.open("/e299", 0);
+
+    ASTIA_CHECK(handle);
+    ASTIA_CHECK(handle && handle->size() == 1);
+
+    astia::u8 byte = 0;
+
+    ASTIA_CHECK(handle && handle->read(&byte, sizeof byte) == 1);
+    ASTIA_CHECK(byte == 0x7b);
+}
+
 ASTIA_TEST(initrd_accepts_paths_at_path_max) {
     constexpr astia::usz name_length = astia::fs::path_max - 2;
 

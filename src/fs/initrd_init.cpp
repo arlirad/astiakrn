@@ -49,8 +49,20 @@ namespace astia::fs {
                    static_cast<unsigned long long>(initrd::boot_archive_source_size()),
                    static_cast<unsigned long long>(initrd::boot_archive_stored_size()));
 
-        return filesystems::initrd_type().attach(archive) &&
-               mount_type("initrd", "/") == 0;
+        if (!filesystems::initrd_type().attach(archive)) {
+            logs::error("initrd: namespace attach failed (out of memory or "
+                        "malformed entry)");
+
+            return false;
+        }
+
+        if (mount_type("initrd", "/") != 0) {
+            logs::error("initrd: mount failed");
+
+            return false;
+        }
+
+        return true;
     }
 } // namespace astia::fs
 
