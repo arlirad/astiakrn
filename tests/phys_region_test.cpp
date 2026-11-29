@@ -4,47 +4,16 @@
 #include <astia/mm/phys_region.hpp>
 #include <astia/mm/pinned_buffer.hpp>
 
-#include "arena.hpp"
+#include "mm_arena.hpp"
 #include "test.hpp"
 
 namespace {
     using astia::mm::phys_region;
-
-    // The heap's arch hook is a no-op on the host: the window is
-    // already reachable memory.
-    bool fake_map(astia::u64, astia::u64) {
-        return true;
-    }
-
-    // phys_region takes its frames from the kernel frame allocator and
-    // its objects from the heap; point both at the arena like the
-    // other substrate-bound tests do, and report the free-frame count
-    // so callers can assert full reclamation.
-    astia::usz init_world() {
-        astia_test::map_arena();
-
-        static bool ready = false;
-        if (!ready) {
-            astia::mm::memory_map map;
-
-            map.add(astia_test::arena_base, astia_test::arena_size,
-                    astia::mm::memory_type::usable);
-            astia::mm::kernel_frames().init(map);
-
-            static astia::u8 region[64 * 1024];
-
-            astia::mm::heap::configure(region, sizeof(region), fake_map);
-            astia::mm::heap::init();
-
-            ready = true;
-        }
-
-        return astia::mm::kernel_frames().available_frames();
-    }
+    using astia_test::init_mm_world;
 } // namespace
 
 ASTIA_TEST(phys_region_create_adopts_frames) {
-    const auto before = init_world();
+    const auto before = init_mm_world();
     auto*      region = phys_region::create(4, true);
 
     ASTIA_CHECK(region != nullptr);
@@ -56,7 +25,7 @@ ASTIA_TEST(phys_region_create_adopts_frames) {
 }
 
 ASTIA_TEST(phys_region_lazy_allocates_pages_on_demand) {
-    const auto before = init_world();
+    const auto before = init_mm_world();
     auto*      region = phys_region::create_lazy(4);
 
     ASTIA_CHECK(region != nullptr);
@@ -80,7 +49,7 @@ ASTIA_TEST(phys_region_lazy_allocates_pages_on_demand) {
 }
 
 ASTIA_TEST(phys_region_unique_until_shared) {
-    init_world();
+    init_mm_world();
 
     auto* region = phys_region::create(2, true);
 
@@ -95,7 +64,7 @@ ASTIA_TEST(phys_region_unique_until_shared) {
 }
 
 ASTIA_TEST(phys_region_split_page_copies_and_tracks) {
-    const auto before = init_world();
+    const auto before = init_mm_world();
     auto*      region = phys_region::create(2, true);
 
     ASTIA_CHECK(region != nullptr);
@@ -139,7 +108,7 @@ ASTIA_TEST(phys_region_split_page_copies_and_tracks) {
 }
 
 ASTIA_TEST(phys_region_copy_page_is_reversible) {
-    const auto before = init_world();
+    const auto before = init_mm_world();
     auto*      region = phys_region::create(1, true);
 
     ASTIA_CHECK(region != nullptr);
@@ -159,7 +128,7 @@ ASTIA_TEST(phys_region_copy_page_is_reversible) {
 }
 
 ASTIA_TEST(phys_region_split_rejects_unmaterialized_page) {
-    const auto before = init_world();
+    const auto before = init_mm_world();
     auto*      region = phys_region::create_lazy(1);
 
     ASTIA_CHECK(region != nullptr);
@@ -171,7 +140,7 @@ ASTIA_TEST(phys_region_split_rejects_unmaterialized_page) {
 }
 
 ASTIA_TEST(phys_region_copy_page_rolls_back_on_allocation_failure) {
-    const auto before = init_world();
+    const auto before = init_mm_world();
     auto*      region = phys_region::create(1, true);
 
     ASTIA_CHECK(region != nullptr);
@@ -208,7 +177,7 @@ ASTIA_TEST(phys_region_copy_page_rolls_back_on_allocation_failure) {
 }
 
 ASTIA_TEST(phys_region_reclaims_last_unmapped_page) {
-    const auto before = init_world();
+    const auto before = init_mm_world();
     auto*      region = phys_region::create(4, true);
 
     ASTIA_CHECK(region != nullptr);
@@ -229,7 +198,7 @@ ASTIA_TEST(phys_region_reclaims_last_unmapped_page) {
 }
 
 ASTIA_TEST(phys_region_parent_death_detaches_children) {
-    const auto before = init_world();
+    const auto before = init_mm_world();
     auto*      region = phys_region::create(1, true);
 
     ASTIA_CHECK(region != nullptr);
@@ -257,7 +226,7 @@ ASTIA_TEST(phys_region_parent_death_detaches_children) {
 }
 
 ASTIA_TEST(pinned_buffer_holds_frames_across_vma_release) {
-    const auto before = init_world();
+    const auto before = init_mm_world();
     auto*      region = phys_region::create(4, true);
 
     ASTIA_CHECK(region != nullptr);
@@ -287,7 +256,7 @@ ASTIA_TEST(pinned_buffer_holds_frames_across_vma_release) {
 }
 
 ASTIA_TEST(pinned_buffer_exposes_one_contiguous_window) {
-    const auto before = init_world();
+    const auto before = init_mm_world();
     auto*      region = phys_region::create(4, true);
 
     ASTIA_CHECK(region != nullptr);
@@ -315,7 +284,7 @@ ASTIA_TEST(pinned_buffer_exposes_one_contiguous_window) {
 }
 
 ASTIA_TEST(pinned_buffer_page_accessors_bound_the_index) {
-    const auto before = init_world();
+    const auto before = init_mm_world();
     auto*      region = phys_region::create(4, true);
 
     ASTIA_CHECK(region != nullptr);
@@ -353,7 +322,7 @@ ASTIA_TEST(pinned_buffer_page_accessors_bound_the_index) {
 }
 
 ASTIA_TEST(pinned_buffer_lazy_phys_materializes_the_backing_frame) {
-    const auto before = init_world();
+    const auto before = init_mm_world();
     auto*      region = phys_region::create_lazy(3);
 
     ASTIA_CHECK(region != nullptr);
@@ -403,7 +372,7 @@ ASTIA_TEST(pinned_buffer_lazy_phys_materializes_the_backing_frame) {
 }
 
 ASTIA_TEST(pinned_buffer_lazy_phys_reports_materialization_failure) {
-    const auto before = init_world();
+    const auto before = init_mm_world();
     auto*      region = phys_region::create_lazy(2);
 
     ASTIA_CHECK(region != nullptr);
@@ -452,7 +421,7 @@ ASTIA_TEST(pinned_buffer_lazy_phys_reports_materialization_failure) {
 }
 
 ASTIA_TEST(pinned_buffer_phys_leaves_materialized_region_untouched) {
-    const auto before = init_world();
+    const auto before = init_mm_world();
     auto*      region = phys_region::create(2, true);
 
     ASTIA_CHECK(region != nullptr);
@@ -472,7 +441,7 @@ ASTIA_TEST(pinned_buffer_phys_leaves_materialized_region_untouched) {
 }
 
 ASTIA_TEST(iovec_physical_materializes_lazy_pages) {
-    const auto before = init_world();
+    const auto before = init_mm_world();
     auto*      region = phys_region::create_lazy(2);
 
     ASTIA_CHECK(region != nullptr);
@@ -502,7 +471,7 @@ ASTIA_TEST(iovec_physical_materializes_lazy_pages) {
 }
 
 ASTIA_TEST(pinned_buffer_rejects_ranges_outside_the_region) {
-    const auto before = init_world();
+    const auto before = init_mm_world();
     auto*      region = phys_region::create(2, true);
 
     ASTIA_CHECK(region != nullptr);
@@ -527,7 +496,7 @@ ASTIA_TEST(pinned_buffer_rejects_ranges_outside_the_region) {
 }
 
 ASTIA_TEST(pinned_buffer_rejects_second_acquire_without_disturbing_the_pin) {
-    const auto before = init_world();
+    const auto before = init_mm_world();
     auto*      held   = phys_region::create(4, true);
     auto*      other  = phys_region::create(2, true);
 
@@ -565,7 +534,7 @@ ASTIA_TEST(pinned_buffer_rejects_second_acquire_without_disturbing_the_pin) {
 }
 
 ASTIA_TEST(pinned_buffer_reacquires_after_release) {
-    const auto before = init_world();
+    const auto before = init_mm_world();
     auto*      first  = phys_region::create(2, true);
     auto*      second = phys_region::create(2, true);
 
@@ -598,7 +567,7 @@ ASTIA_TEST(pinned_buffer_reacquires_after_release) {
 }
 
 ASTIA_TEST(pinned_buffer_destination_marks_are_counted) {
-    const auto before = init_world();
+    const auto before = init_mm_world();
     auto*      region = phys_region::create(3, true);
 
     ASTIA_CHECK(region != nullptr);
@@ -633,7 +602,7 @@ ASTIA_TEST(pinned_buffer_destination_marks_are_counted) {
 }
 
 ASTIA_TEST(phys_region_destination_release_is_idempotent) {
-    const auto before = init_world();
+    const auto before = init_mm_world();
     auto*      region = phys_region::create(2, true);
 
     ASTIA_CHECK(region != nullptr);
@@ -662,7 +631,7 @@ ASTIA_TEST(phys_region_split_does_not_carry_destination_marks) {
     // The mark is what makes cow_fault() refuse a split, so a split that
     // did happen must at least not pretend the copy is pinned: the copy is
     // a different frame, and the operation's frame is still the parent's.
-    const auto before = init_world();
+    const auto before = init_mm_world();
     auto*      region = phys_region::create(2, true);
 
     ASTIA_CHECK(region != nullptr);
@@ -686,7 +655,7 @@ ASTIA_TEST(phys_region_split_does_not_carry_destination_marks) {
 }
 
 ASTIA_TEST(iovec_holds_every_entry_across_vma_release) {
-    const auto before = init_world();
+    const auto before = init_mm_world();
     auto*      first  = phys_region::create(4, true);
     auto*      second = phys_region::create(2, true);
 
@@ -720,7 +689,7 @@ ASTIA_TEST(iovec_holds_every_entry_across_vma_release) {
 }
 
 ASTIA_TEST(iovec_cursor_walks_entries_in_kernel_address_space) {
-    const auto before = init_world();
+    const auto before = init_mm_world();
     auto*      region = phys_region::create(4, true);
 
     ASTIA_CHECK(region != nullptr);
@@ -761,7 +730,7 @@ ASTIA_TEST(iovec_cursor_walks_entries_in_kernel_address_space) {
 }
 
 ASTIA_TEST(iovec_refuses_what_it_cannot_hold) {
-    const auto before = init_world();
+    const auto before = init_mm_world();
     auto*      region = phys_region::create(2, true);
 
     ASTIA_CHECK(region != nullptr);
@@ -789,7 +758,7 @@ ASTIA_TEST(iovec_refuses_what_it_cannot_hold) {
 }
 
 ASTIA_TEST(iovec_walks_a_kernel_entry_like_any_other) {
-    const auto before = init_world();
+    const auto before = init_mm_world();
     auto*      region = phys_region::create(2, true);
 
     char local[8];
