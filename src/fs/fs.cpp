@@ -1435,13 +1435,13 @@ namespace astia::fs {
             relative_path(*new_operation.entry(), new_resolved));
     }
 
-    long link_path(const char* old_path, const char* new_path) {
+    long link_path(const char* old_path, const char* new_path, bool follow_old) {
         if (old_path == nullptr || new_path == nullptr || old_path[0] != '/' ||
             new_path[0] != '/')
             return -EINVAL;
 
         char old_resolved[path_max]{}, new_resolved[path_max]{};
-        long rc = resolve_path(old_path, old_resolved, sizeof old_resolved, true);
+        long rc = resolve_path(old_path, old_resolved, sizeof old_resolved, follow_old);
         if (rc < 0)
             return rc;
 

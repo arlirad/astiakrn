@@ -154,6 +154,7 @@ typedef struct astia_cq_ring {
  *   UNLINKAT      dirfd       -                  pathname           -             -
  *   MKDIRAT       dirfd       -                  pathname           -             mode
  *   RENAMEAT      olddirfd    newpath*           oldpath            -             -
+ *   LINKAT        olddirfd    newpath*           oldpath            newdirfd      -
  *   DUP           handle      -                  -                  -             -
  *   DUP2          handle      new handle         -                  -             -
  *   SLEEP         -           ns (or deadline†)  -                  -             -
@@ -175,6 +176,9 @@ typedef struct astia_cq_ring {
  *     pathname -> fd is the dirfd.
  *   § UTIMENSAT: offset points at astia_timespec[2]; NULL means both times
  *     are UTIME_NOW.  flags accepts AT_SYMLINK_NOFOLLOW.
+ *   ¶ LINKAT: length carries newdirfd.  op_flags accepts AT_SYMLINK_FOLLOW
+ *     to dereference a trailing symlink in oldpath; without it the link
+ *     names the symlink itself.  newpath is never dereferenced.
  *
  * Pathnames are never stored inside the SQE or any other ring record: every
  * path-bearing op carries a user pointer in `address` (RENAMEAT carries the
@@ -616,6 +620,10 @@ enum { AT_FDCWD = -100 };
 
 #ifndef AT_SYMLINK_NOFOLLOW
 enum { AT_SYMLINK_NOFOLLOW = 0x100 };
+#endif
+
+#ifndef AT_SYMLINK_FOLLOW
+enum { AT_SYMLINK_FOLLOW = 0x400 };
 #endif
 
 /* OP_UTIMENSAT times[] selectors, matching the libc UTIME_* values. */
