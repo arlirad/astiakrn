@@ -363,6 +363,7 @@ enum {
     OP_MKFIFO      = 44,
     OP_GETSOCKNAME = 45,
     OP_GETPEERNAME = 46,
+    OP_SETSOCKOPT  = 47,
 };
 
 /* OP_EVENTFD_CREATE flags.  The initial counter is in SQE::offset. */
@@ -409,6 +410,12 @@ enum {
     SO_ERROR       = 4,
     SO_SNDBUF      = 7,
     SO_RCVBUF      = 8,
+    SO_KEEPALIVE   = 9,
+    IPPROTO_TCP    = 6,
+    TCP_NODELAY    = 1,
+    TCP_KEEPIDLE   = 4,
+    TCP_KEEPINTVL  = 5,
+    TCP_KEEPCNT    = 6,
     SHUT_RD        = 0,
     SHUT_WR        = 1,
     SHUT_RDWR      = 2,
