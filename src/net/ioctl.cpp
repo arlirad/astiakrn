@@ -170,16 +170,20 @@ namespace astia::net {
             return 0;
         }
         case ASTIA_SIOCSIFADDR: {
-            u8 bytes[4]{};
-            u8 prefix = 0;
+            u8 request[4]{};
+            u8 current[4]{};
+            u8 prefix = 32;
 
-            if (!read_ipv4(value.value.address, bytes))
+            if (!read_ipv4(value.value.address, request))
                 return -EINVAL;
 
-            (void) ipv4_address(*device, bytes, prefix);
+            // The mask travels in SIOCSIFNETMASK; keep the prefix the
+            // interface already has instead of overwriting `request` with
+            // the old address.
+            (void) ipv4_address(*device, current, prefix);
 
             return set_address(*device, protocol_id::ipv4,
-                               span<const u8>(bytes, sizeof bytes), prefix);
+                               span<const u8>(request, sizeof request), prefix);
         }
         case ASTIA_SIOCGIFNETMASK: {
             u8 bytes[4]{};
