@@ -91,6 +91,12 @@ namespace astia::mm {
 #include "../virtio_blk.cpp"
 }
 
+namespace astia::module {
+    bool pci_disable_bus_master(hw::pci_device&) {
+        return true;
+    }
+}
+
 namespace {
     struct fake_device {
         alignas(uint32_t) volatile unsigned char common[0x40]{};

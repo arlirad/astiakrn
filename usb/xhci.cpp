@@ -734,6 +734,10 @@ namespace astia::usb::xhci {
 
                 started_ = false;
 
+                rollback_pci();
+
+                pci_ = nullptr;
+
                 transfer_memory_.release();
                 device_context_.release();
                 input_memory_.release();
@@ -745,10 +749,6 @@ namespace astia::usb::xhci {
                 common_    = {};
                 doorbells_ = {};
                 runtime_   = {};
-
-                rollback_pci();
-
-                pci_ = nullptr;
 
                 return true;
             }

@@ -276,6 +276,7 @@ namespace {
         bool                   quiescing            = false;
         bool                   quiesce_safe         = true;
         bool                   release_pending      = false;
+        bool                   dma_enabled          = false;
         queue                  _requestqueue{};
 
         bool region_valid(const capability_region& region, unsigned required) const {
@@ -540,8 +541,26 @@ namespace {
             return reset;
         }
 
+        bool disable_dma() {
+            if (!dma_enabled)
+                return true;
+
+            if (pci == nullptr || !astia::module::pci_disable_bus_master(pci))
+                return false;
+
+            dma_enabled = false;
+
+            return true;
+        }
+
         void release() {
             quiesce();
+
+            if (!disable_dma()) {
+                release_pending = true;
+
+                return;
+            }
 
             if (!quiesce_safe) {
                 release_pending = true;
@@ -615,8 +634,12 @@ namespace {
         bool start() {
             quiescing = false;
 
-            if (!astia::module::pci_enable_bus_master(pci) ||
-                !astia::module::pci_disable_msix(pci) || !find_capabilities())
+            if (!astia::module::pci_enable_bus_master(pci))
+                return false;
+
+            dma_enabled = true;
+
+            if (!astia::module::pci_disable_msix(pci) || !find_capabilities())
                 return false;
 
             if (!map_region(common_cap, common) || !map_region(notify_cap, notify) ||
