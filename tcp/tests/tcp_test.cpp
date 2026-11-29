@@ -227,6 +227,169 @@ namespace {
         return length;
     }
 
+    struct test_sack_block {
+        u32 left  = 0;
+        u32 right = 0;
+    };
+
+    struct test_options {
+        u16             mss       = 0;
+        bool            sack      = false;
+        bool            timestamp = false;
+        u32             tsval     = 0;
+        u32             tsecr     = 0;
+        test_sack_block blocks[4]{};
+        u8              block_count = 0;
+    };
+
+    usz build_segment_with_options(u8* segment, u16 source_port, u16 destination_port,
+                                   u32 seq, u32 ack, u16 flags, const void* payload,
+                                   usz payload_length, const u8* source_ip,
+                                   const u8* destination_ip, u16 window,
+                                   const test_options& options) {
+        u8  encoded[40]{};
+        u32 encoded_length = 0;
+
+        if (options.mss != 0) {
+            encoded[encoded_length++] = 2;
+            encoded[encoded_length++] = 4;
+            encoded[encoded_length++] = static_cast<u8>(options.mss >> 8);
+            encoded[encoded_length++] = static_cast<u8>(options.mss & 0xff);
+        }
+
+        if (options.sack) {
+            encoded[encoded_length++] = 4;
+            encoded[encoded_length++] = 2;
+        }
+
+        if (options.timestamp) {
+            encoded[encoded_length++] = 8;
+            encoded[encoded_length++] = 10;
+
+            encoded[encoded_length++] = static_cast<u8>(options.tsval >> 24);
+            encoded[encoded_length++] = static_cast<u8>(options.tsval >> 16);
+            encoded[encoded_length++] = static_cast<u8>(options.tsval >> 8);
+            encoded[encoded_length++] = static_cast<u8>(options.tsval);
+            encoded[encoded_length++] = static_cast<u8>(options.tsecr >> 24);
+            encoded[encoded_length++] = static_cast<u8>(options.tsecr >> 16);
+            encoded[encoded_length++] = static_cast<u8>(options.tsecr >> 8);
+            encoded[encoded_length++] = static_cast<u8>(options.tsecr);
+        }
+
+        if (options.block_count != 0) {
+            encoded[encoded_length++] = 5;
+            encoded[encoded_length++] = static_cast<u8>(2 + options.block_count * 8);
+
+            for (u8 index = 0; index < options.block_count; ++index) {
+                const u32 left  = options.blocks[index].left;
+                const u32 right = options.blocks[index].right;
+
+                encoded[encoded_length++] = static_cast<u8>(left >> 24);
+                encoded[encoded_length++] = static_cast<u8>(left >> 16);
+                encoded[encoded_length++] = static_cast<u8>(left >> 8);
+                encoded[encoded_length++] = static_cast<u8>(left);
+                encoded[encoded_length++] = static_cast<u8>(right >> 24);
+                encoded[encoded_length++] = static_cast<u8>(right >> 16);
+                encoded[encoded_length++] = static_cast<u8>(right >> 8);
+                encoded[encoded_length++] = static_cast<u8>(right);
+            }
+        }
+
+        while ((encoded_length % 4) != 0) {
+            encoded[encoded_length++] = 1;
+        }
+
+        astia::tcp::tcp_header header{};
+
+        header.source_port       = source_port;
+        header.destination_port  = destination_port;
+        header.sequence          = seq;
+        header.acknowledgement   = ack;
+        header.data_offset_flags = static_cast<u16>(
+            (((sizeof(astia::tcp::tcp_header) + encoded_length) / 4) << 12) | flags);
+        header.window         = window;
+        header.checksum_value = 0;
+        header.urgent         = 0;
+
+        std::memcpy(segment, &header, sizeof header);
+        std::memcpy(segment + sizeof header, encoded, encoded_length);
+
+        if (payload_length != 0)
+            std::memcpy(segment + sizeof header + encoded_length, payload,
+                        payload_length);
+
+        const usz length = sizeof header + encoded_length + payload_length;
+
+        const auto pseudo =
+            pseudo_for(source_ip, destination_ip, static_cast<u16>(length));
+
+        header.checksum_value =
+            astia::tcp::checksum(pseudo, astia::span<const u8>(segment, length));
+
+        std::memcpy(segment, &header, sizeof header);
+
+        return length;
+    }
+
+    u32 read_option_u32(const u8* bytes) {
+        return (static_cast<u32>(bytes[0]) << 24) | (static_cast<u32>(bytes[1]) << 16) |
+               (static_cast<u32>(bytes[2]) << 8) | bytes[3];
+    }
+
+    test_options read_options(const u8* segment, usz length) {
+        test_options result{};
+
+        const u32 header_length = (segment[12] >> 4) * 4u;
+
+        u32 offset = sizeof(astia::tcp::tcp_header);
+
+        while (offset + 1 < header_length && offset + 1 < length) {
+            const u8 kind = segment[offset];
+            if (kind == 0)
+                break;
+
+            if (kind == 1) {
+                ++offset;
+
+                continue;
+            }
+
+            const u8 option_length = segment[offset + 1];
+
+            if (option_length < 2 || offset + option_length > header_length)
+                break;
+
+            if (kind == 2 && option_length == 4) {
+                result.mss =
+                    static_cast<u16>((segment[offset + 2] << 8) | segment[offset + 3]);
+            }
+            else if (kind == 4 && option_length == 2) {
+                result.sack = true;
+            }
+            else if (kind == 8 && option_length == 10) {
+                result.timestamp = true;
+                result.tsval     = read_option_u32(segment + offset + 2);
+                result.tsecr     = read_option_u32(segment + offset + 6);
+            }
+            else if (kind == 5 && option_length >= 10) {
+                const u8 count = static_cast<u8>((option_length - 2) / 8);
+
+                for (u8 index = 0; index < count && result.block_count < 4; ++index) {
+                    result.blocks[result.block_count].left =
+                        read_option_u32(segment + offset + 2 + index * 8);
+                    result.blocks[result.block_count].right =
+                        read_option_u32(segment + offset + 6 + index * 8);
+
+                    ++result.block_count;
+                }
+            }
+
+            offset += option_length;
+        }
+
+        return result;
+    }
+
     struct capture_link final : astia::net::link {
         astia::net::link_address address =
             astia::net::link_address::from_packet(peer_mac, 6);
@@ -1160,11 +1323,13 @@ void test_mss_negotiation() {
 
     assert(child != nullptr);
     assert(child->peer_mss == 536);
-    assert(ipv4.length == 24);
+    assert(ipv4.length == 28);
     assert(ipv4.segment[20] == 2);
     assert(ipv4.segment[21] == 4);
     assert(ipv4.segment[22] == 0x05);
     assert(ipv4.segment[23] == 0x78);
+    assert(ipv4.segment[24] == 4);
+    assert(ipv4.segment[25] == 2);
 
     length = build_segment(segment, 40000, 80, child->rcv_nxt, child->snd_nxt,
                            astia::tcp::flag_ack, nullptr, 0, remote_ip, local_ip);
@@ -1945,6 +2110,273 @@ void test_zero_window_persist_probe() {
     astia::net::unregister_protocol(protocol);
 }
 
+void test_timestamp_negotiation_and_rtt() {
+    astia::test::timer_reset();
+
+    astia::tcp::tcp_protocol protocol;
+    capture_ipv4             ipv4;
+    capture_link             link;
+
+    assert(astia::net::register_protocol(protocol));
+    assert(astia::net::register_protocol(ipv4));
+
+    astia::tcp::route path{};
+
+    path.egress           = &link;
+    path.link_destination = astia::net::link_address::from_packet(peer_mac, 6);
+    path.source           = address_of(local_ip);
+    path.destination      = address_of(remote_ip);
+
+    auto* value =
+        protocol.connect(endpoint_of(local_ip, 40000), endpoint_of(remote_ip, 80), path);
+
+    assert(value != nullptr);
+
+    const test_options syn = read_options(ipv4.segment, ipv4.length);
+
+    assert(syn.mss == astia::tcp::tcp_protocol::mss);
+    assert(syn.sack);
+    assert(syn.timestamp);
+
+    test_options reply{};
+
+    reply.mss       = 536;
+    reply.sack      = true;
+    reply.timestamp = true;
+    reply.tsval     = 1000;
+    reply.tsecr     = syn.tsval;
+
+    u8  segment[256]{};
+    usz length = build_segment_with_options(segment, 80, 40000, 500, value->snd_nxt,
+                                            astia::tcp::flag_syn | astia::tcp::flag_ack,
+                                            nullptr, 0, remote_ip, local_ip, 4096, reply);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    assert(value->ts_enabled);
+    assert(value->sack_ok);
+    assert(value->ts_recent == 1000);
+
+    astia::test::timer_advance(10);
+
+    u8 payload[100]{};
+
+    assert(protocol.try_send(*value, astia::span<const u8>(payload, sizeof payload)) ==
+           100);
+
+    const test_options data = read_options(ipv4.segment, ipv4.length);
+
+    assert(data.timestamp);
+    assert(data.tsecr == 1000);
+
+    astia::test::timer_advance(500);
+
+    test_options ack{};
+
+    ack.timestamp = true;
+    ack.tsval     = 3000;
+    ack.tsecr     = data.tsval;
+
+    length = build_segment_with_options(segment, 80, 40000, value->rcv_nxt,
+                                        value->snd_nxt, astia::tcp::flag_ack, nullptr, 0,
+                                        remote_ip, local_ip, 4096, ack);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    assert(value->rtt_valid);
+    assert(value->srtt_ticks == 500);
+    assert(value->ts_recent == 3000);
+
+    astia::net::unregister_protocol(ipv4);
+    astia::net::unregister_protocol(protocol);
+}
+
+void test_sack_receiver_reports_blocks() {
+    astia::test::timer_reset();
+
+    astia::tcp::tcp_protocol protocol;
+    capture_ipv4             ipv4;
+    capture_link             link;
+
+    assert(astia::net::register_protocol(protocol));
+    assert(astia::net::register_protocol(ipv4));
+
+    auto* listener = protocol.listen(endpoint_of(local_ip, 80));
+
+    assert(listener != nullptr);
+
+    test_options syn{};
+
+    syn.mss       = 536;
+    syn.sack      = true;
+    syn.timestamp = true;
+    syn.tsval     = 100;
+
+    u8  segment[256]{};
+    usz length =
+        build_segment_with_options(segment, 40000, 80, 100, 0, astia::tcp::flag_syn,
+                                   nullptr, 0, remote_ip, local_ip, 4096, syn);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    auto* child = protocol.accept(*listener);
+
+    assert(child != nullptr);
+    assert(child->sack_ok);
+    assert(child->ts_enabled);
+
+    const test_options synack = read_options(ipv4.segment, ipv4.length);
+
+    assert(synack.mss == astia::tcp::tcp_protocol::mss);
+    assert(synack.sack);
+    assert(synack.timestamp);
+
+    test_options ack{};
+
+    ack.timestamp = true;
+    ack.tsval     = 200;
+    ack.tsecr     = synack.tsval;
+
+    length = build_segment_with_options(segment, 40000, 80, child->rcv_nxt,
+                                        child->snd_nxt, astia::tcp::flag_ack, nullptr, 0,
+                                        remote_ip, local_ip, 4096, ack);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    assert(child->state == astia::tcp::connection_state::established);
+
+    const u32 base = child->rcv_nxt;
+
+    test_options out_of_order{};
+
+    out_of_order.timestamp = true;
+    out_of_order.tsval     = 300;
+    out_of_order.tsecr     = synack.tsval;
+
+    length =
+        build_segment_with_options(segment, 40000, 80, base + 5, child->snd_una,
+                                   astia::tcp::flag_psh | astia::tcp::flag_ack, "world",
+                                   5, remote_ip, local_ip, 4096, out_of_order);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    const test_options reply = read_options(ipv4.segment, ipv4.length);
+
+    assert(reply.timestamp);
+    assert(reply.block_count == 1);
+    assert(reply.blocks[0].left == base + 5);
+    assert(reply.blocks[0].right == base + 10);
+    assert(child->buffered() == 0);
+
+    test_options fill = out_of_order;
+
+    fill.tsval = 301;
+
+    length = build_segment_with_options(segment, 40000, 80, base, child->snd_una,
+                                        astia::tcp::flag_psh | astia::tcp::flag_ack,
+                                        "hello", 5, remote_ip, local_ip, 4096, fill);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    const test_options filled = read_options(ipv4.segment, ipv4.length);
+
+    assert(filled.block_count == 0);
+    assert(child->buffered() == 10);
+
+    astia::net::unregister_protocol(ipv4);
+    astia::net::unregister_protocol(protocol);
+}
+
+void test_sack_sender_marks_blocks() {
+    astia::test::timer_reset();
+
+    astia::tcp::tcp_protocol protocol;
+    capture_ipv4             ipv4;
+    capture_link             link;
+
+    assert(astia::net::register_protocol(protocol));
+    assert(astia::net::register_protocol(ipv4));
+
+    astia::tcp::route path{};
+
+    path.egress           = &link;
+    path.link_destination = astia::net::link_address::from_packet(peer_mac, 6);
+    path.source           = address_of(local_ip);
+    path.destination      = address_of(remote_ip);
+
+    auto* value =
+        protocol.connect(endpoint_of(local_ip, 40000), endpoint_of(remote_ip, 80), path);
+
+    assert(value != nullptr);
+
+    test_options reply{};
+
+    reply.mss  = 536;
+    reply.sack = true;
+
+    u8  segment[256]{};
+    usz length = build_segment_with_options(segment, 80, 40000, 500, value->snd_nxt,
+                                            astia::tcp::flag_syn | astia::tcp::flag_ack,
+                                            nullptr, 0, remote_ip, local_ip, 4096, reply);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    assert(value->sack_ok);
+    assert(!value->ts_enabled);
+
+    value->peer_window = 8000;
+    value->cwnd        = 5 * 536;
+
+    const u32 first = value->snd_nxt;
+
+    u8 payload[5 * 536]{};
+
+    assert(protocol.try_send(*value, astia::span<const u8>(payload, sizeof payload)) ==
+           5 * 536);
+
+    test_options sack{};
+
+    sack.block_count     = 1;
+    sack.blocks[0].left  = first + 536;
+    sack.blocks[0].right = first + 5 * 536;
+
+    length = build_segment_with_options(segment, 80, 40000, value->rcv_nxt, first,
+                                        astia::tcp::flag_ack, nullptr, 0, remote_ip,
+                                        local_ip, 4096, sack);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    u32 sacked = 0;
+
+    for (const astia::tcp::connection::unacked_segment& entry : value->unacked) {
+        if (!entry.used)
+            continue;
+
+        if (entry.sacked)
+            ++sacked;
+
+        if (entry.seq == first)
+            assert(!entry.sacked);
+    }
+
+    assert(sacked == 4);
+
+    const u32 sends = ipv4.sends;
+
+    astia::test::timer_advance(value->rto_ticks);
+
+    // A timeout clears SACK state and always retransmits the left edge.
+    assert(ipv4.sends == sends + 1);
+    assert(static_cast<u32>(last_header(ipv4).sequence) == first);
+
+    for (const astia::tcp::connection::unacked_segment& entry : value->unacked) {
+        assert(!entry.sacked);
+    }
+
+    astia::net::unregister_protocol(ipv4);
+    astia::net::unregister_protocol(protocol);
+}
+
 int main() {
     test_flags_and_offset();
     test_syn_checksum();
@@ -1977,6 +2409,9 @@ int main() {
     test_randomised_isn();
     test_time_wait_eviction();
     test_zero_window_persist_probe();
+    test_timestamp_negotiation_and_rtt();
+    test_sack_receiver_reports_blocks();
+    test_sack_sender_marks_blocks();
 
     return 0;
 }

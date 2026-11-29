@@ -42,17 +42,39 @@ namespace astia::tcp {
             }
         }
 
-        u16 mss_option(const net::packet_view& payload, const tcp_header& header) {
-            const u32 end = header.data_offset();
+        u32 read_be32(const u8* bytes) {
+            return (static_cast<u32>(bytes[0]) << 24) |
+                   (static_cast<u32>(bytes[1]) << 16) |
+                   (static_cast<u32>(bytes[2]) << 8) | static_cast<u32>(bytes[3]);
+        }
 
-            u32 offset = sizeof(tcp_header);
+        struct sack_block {
+            u32 left  = 0;
+            u32 right = 0;
+        };
 
-            while (offset + 1 < end) {
-                u8 kind   = 0;
-                u8 length = 0;
+        struct tcp_options {
+            u16        mss            = 0;
+            bool       sack_permitted = false;
+            bool       timestamp      = false;
+            u32        tsval          = 0;
+            u32        tsecr          = 0;
+            sack_block sack[4]{};
+            u8         sack_count = 0;
+        };
+
+        tcp_options parse_options(const net::packet_view& payload,
+                                  const tcp_header&       header) {
+            tcp_options result{};
+
+            const u32 end    = header.data_offset();
+            u32       offset = sizeof(tcp_header);
+
+            while (offset < end) {
+                u8 kind = 0;
 
                 if (!payload.peek(offset, &kind, 1))
-                    return 0;
+                    return result;
 
                 if (kind == 0)
                     break;
@@ -63,30 +85,58 @@ namespace astia::tcp {
                     continue;
                 }
 
-                if (!payload.peek(offset + 1, &length, 1) || length < 2)
-                    return 0;
+                u8 length = 0;
+
+                if (!payload.peek(offset + 1, &length, 1) || length < 2 ||
+                    offset + length > end)
+                    return result;
 
                 if (kind == 2 && length == 4) {
                     u8 value[2]{};
 
-                    if (!payload.peek(offset + 2, value, 2))
-                        return 0;
+                    if (payload.peek(offset + 2, value, 2))
+                        result.mss = static_cast<u16>((static_cast<u16>(value[0]) << 8) |
+                                                      value[1]);
+                }
+                else if (kind == 4 && length == 2) {
+                    result.sack_permitted = true;
+                }
+                else if (kind == 8 && length == 10) {
+                    u8 value[8]{};
 
-                    return static_cast<u16>((static_cast<u16>(value[0]) << 8) | value[1]);
+                    if (payload.peek(offset + 2, value, 8)) {
+                        result.timestamp = true;
+                        result.tsval     = read_be32(value);
+                        result.tsecr     = read_be32(value + 4);
+                    }
+                }
+                else if (kind == 5 && length >= 10) {
+                    const u8 count = static_cast<u8>((length - 2) / 8);
+
+                    for (u8 index = 0; index < count && result.sack_count < 4; ++index) {
+                        u8 value[8]{};
+
+                        if (!payload.peek(offset + 2 + index * 8, value, 8))
+                            break;
+
+                        result.sack[result.sack_count].left  = read_be32(value);
+                        result.sack[result.sack_count].right = read_be32(value + 4);
+
+                        ++result.sack_count;
+                    }
                 }
 
                 offset += length;
             }
 
-            return 0;
+            return result;
         }
 
-        u16 negotiated_mss(const net::packet_view& payload, const tcp_header& header) {
-            const u16 advertised = mss_option(payload, header);
-            if (advertised == 0)
+        u16 negotiated_mss(const tcp_options& options) {
+            if (options.mss == 0)
                 return 536;
 
-            return advertised < tcp_protocol::mss ? advertised : tcp_protocol::mss;
+            return options.mss < tcp_protocol::mss ? options.mss : tcp_protocol::mss;
         }
 
         tcp_pseudo_header pseudo_for(const net::link_address& source,
@@ -371,6 +421,8 @@ namespace astia::tcp {
         if (unaccepted_children(*listener) >= listener->backlog)
             return;
 
+        const tcp_options options = parse_options(packet.payload, header);
+
         value = allocate();
         if (value == nullptr)
             return;
@@ -385,11 +437,19 @@ namespace astia::tcp {
         value->snd_una          = next_isn();
         value->snd_nxt          = value->snd_una;
         value->rcv_nxt          = static_cast<u32>(header.sequence) + 1;
-        value->peer_mss         = negotiated_mss(packet.payload, header);
+        value->peer_mss         = negotiated_mss(options);
         value->peer_window      = header.window;
         value->last_peer_window = header.window;
         value->cwnd             = initial_window(value->peer_mss);
-        value->parent           = static_cast<u16>(listener - _connections);
+        value->sack_ok          = options.sack_permitted;
+        value->ts_enabled       = options.timestamp;
+
+        if (options.timestamp) {
+            value->ts_recent       = options.tsval;
+            value->ts_recent_valid = true;
+        }
+
+        value->parent = static_cast<u16>(listener - _connections);
 
         notify(*listener, event_child);
 
@@ -448,6 +508,33 @@ namespace astia::tcp {
             return;
         }
 
+        const tcp_options options = parse_options(payload, header);
+
+        if (value.ts_enabled) {
+            if (!options.timestamp) {
+                // RFC 7323: a synchronized connection expects the option in
+                // every non-RST segment; drop it rather than corrupt state.
+                return;
+            }
+
+            // PAWS: reject segments older than TS.Recent, but still ACK so
+            // half-open detection keeps working.
+            if (value.ts_recent_valid &&
+                static_cast<i32>(options.tsval - value.ts_recent) < 0) {
+                drive(send_segment(value, flag_ack, value.snd_nxt, value.rcv_nxt, {}));
+
+                return;
+            }
+        }
+
+        if (options.timestamp &&
+            (!value.ts_recent_valid ||
+             static_cast<i32>(options.tsval - value.ts_recent) >= 0) &&
+            !after(seq, value.rcv_nxt)) {
+            value.ts_recent       = options.tsval;
+            value.ts_recent_valid = true;
+        }
+
         const u32  data_offset = header.data_offset();
         const bool has_payload = payload.length > data_offset;
 
@@ -475,6 +562,17 @@ namespace astia::tcp {
             if (value.persisting && header.window != 0)
                 stop_persist(value);
 
+            if (options.sack_count != 0) {
+                u32 blocks[2 * 4]{};
+
+                for (u8 index = 0; index < options.sack_count; ++index) {
+                    blocks[index * 2]     = options.sack[index].left;
+                    blocks[index * 2 + 1] = options.sack[index].right;
+                }
+
+                apply_sack(value, blocks, options.sack_count);
+            }
+
             if (new_ack) {
                 const u32 acknowledged = ack - value.snd_una;
 
@@ -501,6 +599,13 @@ namespace astia::tcp {
                     }
 
                     segment.used = false;
+                }
+
+                if (value.ts_enabled && options.timestamp && options.tsecr != 0) {
+                    const u64 now = arch::timer_ticks();
+
+                    if (now > options.tsecr)
+                        sample_rtt(value, now - options.tsecr);
                 }
 
                 // RFC 5681, section 3.2: leave fast recovery once the ACK
@@ -547,12 +652,22 @@ namespace astia::tcp {
         if (value.state == connection_state::syn_sent) {
             if ((flags & (flag_syn | flag_ack)) == (flag_syn | flag_ack) &&
                 ack == value.snd_nxt) {
+                const tcp_options options = parse_options(packet.payload, header);
+
                 value.rcv_nxt          = seq + 1;
-                value.peer_mss         = negotiated_mss(packet.payload, header);
+                value.peer_mss         = negotiated_mss(options);
                 value.peer_window      = header.window;
                 value.last_peer_window = header.window;
                 value.cwnd             = initial_window(value.peer_mss);
-                value.state            = connection_state::established;
+                value.sack_ok          = options.sack_permitted;
+                value.ts_enabled       = options.timestamp;
+
+                if (options.timestamp) {
+                    value.ts_recent       = options.tsval;
+                    value.ts_recent_valid = true;
+                }
+
+                value.state = connection_state::established;
 
                 // RFC 6298, 5.7: once a SYN timeout has backed the RTO off,
                 // data transmission starts with at least 3 s.
@@ -704,6 +819,171 @@ namespace astia::tcp {
 
     u32 tcp_protocol::flight_size(const connection& value) const {
         return value.snd_nxt - value.snd_una;
+    }
+
+    u32 tcp_protocol::build_options(const connection& value, u16 flags, u8* out) const {
+        const bool syn = (flags & flag_syn) != 0;
+
+        u32 length = 0;
+
+        if (syn) {
+            out[length++] = 2; // MSS
+            out[length++] = 4;
+            out[length++] = static_cast<u8>(mss >> 8);
+            out[length++] = static_cast<u8>(mss & 0xff);
+            out[length++] = 4; // SACK-permitted
+            out[length++] = 2;
+        }
+
+        if (value.ts_enabled || (syn && (flags & flag_ack) == 0)) {
+            const u32 tsval = static_cast<u32>(arch::timer_ticks());
+            const u32 tsecr =
+                ((flags & flag_ack) != 0 && value.ts_recent_valid) ? value.ts_recent : 0;
+
+            out[length++] = 8;
+            out[length++] = 10;
+            out[length++] = static_cast<u8>(tsval >> 24);
+            out[length++] = static_cast<u8>(tsval >> 16);
+            out[length++] = static_cast<u8>(tsval >> 8);
+            out[length++] = static_cast<u8>(tsval);
+            out[length++] = static_cast<u8>(tsecr >> 24);
+            out[length++] = static_cast<u8>(tsecr >> 16);
+            out[length++] = static_cast<u8>(tsecr >> 8);
+            out[length++] = static_cast<u8>(tsecr);
+        }
+
+        if (!syn && value.sack_ok) {
+            u32 blocks[2 * 3]{};
+
+            const u8 count = sack_blocks(value, blocks, 3);
+
+            if (count != 0) {
+                out[length++] = 5;
+                out[length++] = static_cast<u8>(2 + count * 8);
+
+                for (u8 index = 0; index < count; ++index) {
+                    for (u32 edge = 0; edge < 2; ++edge) {
+                        const u32 block = blocks[index * 2 + edge];
+
+                        out[length++] = static_cast<u8>(block >> 24);
+                        out[length++] = static_cast<u8>(block >> 16);
+                        out[length++] = static_cast<u8>(block >> 8);
+                        out[length++] = static_cast<u8>(block);
+                    }
+                }
+            }
+        }
+
+        while ((length % 4) != 0) {
+            out[length++] = 1;
+        } // NOP padding
+
+        return length;
+    }
+
+    u8 tcp_protocol::sack_blocks(const connection& value, u32* out, u8 limit) const {
+        struct range {
+            u32 left  = 0;
+            u32 right = 0;
+        };
+
+        range ranges[connection::pending_limit]{};
+
+        u8 count = 0;
+
+        for (const connection::pending_segment& pending : value.pending) {
+            if (!pending.used)
+                continue;
+
+            range next{pending.seq, pending.seq + pending.length};
+
+            bool merged = false;
+
+            for (u8 index = 0; index < count; ++index) {
+                if (next.left <= ranges[index].right &&
+                    ranges[index].left <= next.right) {
+                    ranges[index].left =
+                        next.left < ranges[index].left ? next.left : ranges[index].left;
+                    ranges[index].right = next.right > ranges[index].right
+                                              ? next.right
+                                              : ranges[index].right;
+                    merged              = true;
+
+                    break;
+                }
+            }
+
+            if (!merged && count < connection::pending_limit)
+                ranges[count++] = next;
+        }
+
+        // Coalesce ranges that became adjacent after insertion.
+        for (u8 first = 0; first < count; ++first) {
+            for (u8 second = static_cast<u8>(first + 1); second < count;) {
+                if (ranges[first].left <= ranges[second].right &&
+                    ranges[second].left <= ranges[first].right) {
+                    if (ranges[second].left < ranges[first].left)
+                        ranges[first].left = ranges[second].left;
+
+                    if (ranges[second].right > ranges[first].right)
+                        ranges[first].right = ranges[second].right;
+
+                    ranges[second] = ranges[static_cast<u8>(count - 1)];
+
+                    --count;
+                }
+                else {
+                    ++second;
+                }
+            }
+        }
+
+        // RFC 2018: the block containing the segment that triggered the ACK
+        // must be reported first.
+        if (value.sack_recent) {
+            for (u8 index = 1; index < count; ++index) {
+                if (ranges[index].left <= value.sack_recent_seq &&
+                    value.sack_recent_seq < ranges[index].right) {
+                    const range swap = ranges[0];
+
+                    ranges[0]     = ranges[index];
+                    ranges[index] = swap;
+
+                    break;
+                }
+            }
+        }
+
+        const u8 emitted = count < limit ? count : limit;
+
+        for (u8 index = 0; index < emitted; ++index) {
+            out[index * 2]     = ranges[index].left;
+            out[index * 2 + 1] = ranges[index].right;
+        }
+
+        return emitted;
+    }
+
+    void tcp_protocol::apply_sack(connection& value, const u32* blocks, u8 count) {
+        for (connection::unacked_segment& segment : value.unacked) {
+            if (!segment.used)
+                continue;
+
+            const u32 left  = segment.seq;
+            const u32 right = segment.seq + segment_advance(segment);
+
+            for (u8 index = 0; index < count; ++index) {
+                const u32 block_left  = blocks[index * 2];
+                const u32 block_right = blocks[index * 2 + 1];
+
+                if (static_cast<i32>(left - block_left) >= 0 &&
+                    static_cast<i32>(right - block_right) <= 0) {
+                    segment.sacked = true;
+
+                    break;
+                }
+            }
+        }
     }
 
     void tcp_protocol::restart_timer(connection& value) {
@@ -934,6 +1214,9 @@ namespace astia::tcp {
             pending.seq    = seq;
             pending.length = static_cast<u16>(payload.length);
 
+            value.sack_recent_seq = seq;
+            value.sack_recent     = true;
+
             if (!payload.copy_to(pending.data, payload.length)) {
                 pending.used = false;
 
@@ -1125,6 +1408,12 @@ namespace astia::tcp {
             return;
 
         connection::unacked_segment* oldest = nullptr;
+
+        // A timeout may indicate that the receiver reneged on its SACK
+        // information, so start over and always retransmit the left edge.
+        for (connection::unacked_segment& segment : value.unacked) {
+            segment.sacked = false;
+        }
 
         for (connection::unacked_segment& segment : value.unacked) {
             if (!segment.used)
@@ -1414,12 +1703,19 @@ namespace astia::tcp {
             payload_bytes[index] = payload.data()[index];
         }
 
+        u8        option_storage[40]{};
+        const u32 option_length = build_options(value, flags, option_storage);
+
         u8* options_bytes = nullptr;
 
-        if ((flags & flag_syn) != 0) {
-            options_bytes = builder.prepend(4);
+        if (option_length != 0) {
+            options_bytes = builder.prepend(option_length);
             if (options_bytes == nullptr)
                 co_return error_t::enone;
+
+            for (u32 index = 0; index < option_length; ++index) {
+                options_bytes[index] = option_storage[index];
+            }
         }
 
         u8* header_bytes = builder.prepend(sizeof(tcp_header));
@@ -1428,12 +1724,13 @@ namespace astia::tcp {
 
         auto* header = reinterpret_cast<tcp_header*>(header_bytes);
 
-        *header                   = {};
-        header->source_port       = value.local.port.value();
-        header->destination_port  = value.remote.port.value();
-        header->sequence          = seq;
-        header->acknowledgement   = ack;
-        header->data_offset_flags = options_bytes != nullptr ? 0x6000 : 0x5000;
+        *header                  = {};
+        header->source_port      = value.local.port.value();
+        header->destination_port = value.remote.port.value();
+        header->sequence         = seq;
+        header->acknowledgement  = ack;
+        header->data_offset_flags =
+            static_cast<u16>(((sizeof(tcp_header) + option_length) / 4) << 12);
 
         header->set_flags(flags);
 
@@ -1442,13 +1739,6 @@ namespace astia::tcp {
         header->urgent         = 0;
 
         value.advertised_window = header->window;
-
-        if (options_bytes != nullptr) {
-            options_bytes[0] = 2;
-            options_bytes[1] = 4;
-            options_bytes[2] = static_cast<u8>(mss >> 8);
-            options_bytes[3] = static_cast<u8>(mss & 0xff);
-        }
 
         const auto pseudo = pseudo_for(value.source, value.destination,
                                        static_cast<u16>(builder.length()));
@@ -1479,6 +1769,7 @@ namespace astia::tcp {
                 segment.length        = static_cast<u16>(payload.size());
                 segment.sent_at       = now;
                 segment.retransmitted = false;
+                segment.sacked        = false;
 
                 for (usz index = 0; index < payload.size(); ++index) {
                     segment.data[index] = payload.data()[index];
@@ -1489,7 +1780,8 @@ namespace astia::tcp {
 
             // RFC 6298, section 3: one RTT measurement is outstanding at a
             // time; Karn's algorithm discards it after a retransmission.
-            if (!payload.empty() && !value.rtt_pending) {
+            // With timestamps every ACK carries its own sample.
+            if (!value.ts_enabled && !payload.empty() && !value.rtt_pending) {
                 value.rtt_pending = true;
                 value.rtt_seq     = seq + static_cast<u32>(payload.size());
                 value.rtt_sent_at = now;
