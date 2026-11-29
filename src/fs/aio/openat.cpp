@@ -130,8 +130,7 @@ namespace astia::io::aio::operations {
                 handle = fs::open_directory_verified(resolved, checked, &open_error);
             }
             else if (creating) {
-                const auto requested = mapper<fs::file_permissions>::from(
-                    sqe.aux == 0 ? fs::default_file_permissions.raw() : sqe.aux);
+                const auto requested = mapper<fs::file_permissions>::from(sqe.aux);
 
                 if (!requested.has_value)
                     co_return -EINVAL;
@@ -158,8 +157,8 @@ namespace astia::io::aio::operations {
             if (cred == nullptr)
                 co_return -ESRCH;
 
-            if (!access_allowed(*cred, handle->mode(), handle_uid(*handle),
-                                handle_gid(*handle), access))
+            if (!creating && !access_allowed(*cred, handle->mode(), handle_uid(*handle),
+                                             handle_gid(*handle), access))
                 co_return -EACCES;
 
             current = proc::current_process();

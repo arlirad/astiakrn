@@ -52,6 +52,7 @@ namespace astia::io::aio::test_support {
         chown_record         last_chown_path_record;
         chmod_record         last_chmod_path_record;
         creation_record      last_creation_record;
+        mkdir_record         last_mkdir_record;
         symlink_record       last_symlink_record;
         remove_record        last_remove_path_record;
         char                 readlink_target[fs::path_max]{};
@@ -461,6 +462,7 @@ namespace astia::io::aio::test_support {
         last_chown_path_record = {};
         last_chmod_path_record = {};
         last_creation_record   = {};
+        last_mkdir_record      = {};
         timer_hz_value         = 1000;
         timer_ticks_value      = 0;
         generation_value       = 0;
@@ -494,6 +496,10 @@ namespace astia::io::aio::test_support {
 
     const creation_record& last_creation() {
         return detail::last_creation_record;
+    }
+
+    const mkdir_record& last_mkdir() {
+        return detail::last_mkdir_record;
     }
 
     const symlink_record& last_symlink() {
@@ -1680,7 +1686,16 @@ namespace astia::fs {
         return 0;
     }
 
-    long make_directory(const char*, file_mode) {
+    long make_directory(const char* path, file_mode mode) {
+        auto& record = ::astia::io::aio::test_support::detail::last_mkdir_record;
+
+        record        = {};
+        record.called = true;
+        record.mode   = mode;
+
+        ::astia::io::aio::test_support::detail::copy_text(record.path, fs::path_max,
+                                                          path != nullptr ? path : "");
+
         return 0;
     }
 

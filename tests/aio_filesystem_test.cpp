@@ -640,7 +640,7 @@ ASTIA_TEST(aio_filesystem_openat_create_allows_writable_parent) {
 
     char path[] = "/shared/new";
 
-    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_CREAT) == 3);
+    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_CREAT, 0666) == 3);
 
     restore_credentials();
 }
@@ -672,6 +672,101 @@ ASTIA_TEST(aio_filesystem_openat_create_passes_final_metadata) {
     restore_credentials();
 }
 
+ASTIA_TEST(aio_filesystem_openat_create_mode_zero_uses_requested_permissions) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_process_credentials(uid_t{1000}, gid_t{1000});
+    set_process_umask(0);
+    set_node_mode(fs::file_mode{});
+    set_directory("/shared", 0777, uid_t{0}, gid_t{0});
+
+    auto* node = new aio_test::fake_file;
+
+    node->mode_value = fs::file_mode(fs::file_type::regular, fs::file_permissions(0000));
+
+    set_open_file(aio_test::make_open_file(node));
+
+    char path[] = "/shared/secret";
+
+    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDONLY, 0) == 3);
+
+    const creation_record& call = last_creation();
+
+    ASTIA_CHECK(call.called);
+    ASTIA_CHECK(__builtin_strcmp(call.path, path) == 0);
+    ASTIA_CHECK(call.attributes.permissions.raw() == 0);
+
+    restore_credentials();
+}
+
+ASTIA_TEST(aio_filesystem_openat_create_mode_applies_umask) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_process_umask(0027);
+    set_node_mode(fs::file_mode{});
+    set_directory("/shared", 0777, uid_t{0}, gid_t{0});
+    set_open_file(aio_test::make_open_file(new aio_test::fake_file));
+
+    char path[] = "/shared/wide";
+
+    ASTIA_CHECK(submit_openat(path,
+                              ASTIA_AIO_O_CREAT | ASTIA_AIO_O_EXCL | ASTIA_AIO_O_WRONLY,
+                              0777) == 3);
+    ASTIA_CHECK(last_creation().attributes.permissions.raw() == 0750);
+
+    set_process_umask(0);
+}
+
+ASTIA_TEST(aio_filesystem_openat_create_leaves_existing_mode_unchanged) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_directory("/shared", 0777, uid_t{0}, gid_t{0});
+    set_file("/shared/existing", 0640, uid_t{0}, gid_t{0});
+
+    auto* node = new aio_test::fake_file;
+
+    node->mode_value = fs::file_mode(fs::file_type::regular, fs::file_permissions(0640));
+
+    set_open_file(aio_test::make_open_file(node));
+
+    char path[] = "/shared/existing";
+
+    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY, 0600) == 3);
+    ASTIA_CHECK(!last_creation().called);
+}
+
+ASTIA_TEST(aio_filesystem_openat_mode_zero_file_reopen_requires_read_permission) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_directory("/shared", 0777, uid_t{0}, gid_t{0});
+    set_file("/shared/secret", 0000, uid_t{1000}, gid_t{1000});
+
+    auto* node = new aio_test::fake_file;
+
+    node->mode_value = fs::file_mode(fs::file_type::regular, fs::file_permissions(0000));
+
+    set_open_file(aio_test::make_open_file(node));
+
+    char path[] = "/shared/secret";
+
+    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_RDONLY) == 3);
+
+    clear_descriptor(3);
+    set_process_credentials(uid_t{1000}, gid_t{1000});
+
+    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_RDONLY) == -EACCES);
+
+    restore_credentials();
+}
+
 ASTIA_TEST(aio_filesystem_openat_create_excl_skips_creation_metadata) {
     using namespace aio::test_support;
 
@@ -698,7 +793,7 @@ ASTIA_TEST(aio_filesystem_openat_create_allows_root_in_writable_parent) {
 
     char path[] = "/root/new";
 
-    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_CREAT) == 3);
+    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_CREAT, 0666) == 3);
 }
 
 ASTIA_TEST(aio_filesystem_openat_create_requires_parent_search) {
@@ -792,7 +887,7 @@ ASTIA_TEST(aio_filesystem_openat_create_excl_creates_new_file) {
 
     char path[] = "/shared/new";
 
-    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_CREAT | ASTIA_AIO_O_EXCL) == 3);
+    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_CREAT | ASTIA_AIO_O_EXCL, 0666) == 3);
 }
 
 ASTIA_TEST(aio_filesystem_openat_directory_create_rejects_missing_path) {
@@ -1528,6 +1623,41 @@ ASTIA_TEST(aio_filesystem_mkdirat_allows_writable_parent) {
     ASTIA_CHECK(submit_mkdirat(path, 0755) == 0);
 
     restore_credentials();
+}
+
+ASTIA_TEST(aio_filesystem_mkdirat_mode_zero_uses_requested_permissions) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_process_umask(0);
+    set_directory("/shared", 0777, uid_t{0}, gid_t{0});
+
+    char path[] = "/shared/empty";
+
+    ASTIA_CHECK(submit_mkdirat(path, 0) == 0);
+
+    const mkdir_record& call = last_mkdir();
+
+    ASTIA_CHECK(call.called);
+    ASTIA_CHECK(__builtin_strcmp(call.path, path) == 0);
+    ASTIA_CHECK(call.mode.permissions().raw() == 0);
+}
+
+ASTIA_TEST(aio_filesystem_mkdirat_mode_applies_umask) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_process_umask(0027);
+    set_directory("/shared", 0777, uid_t{0}, gid_t{0});
+
+    char path[] = "/shared/wide";
+
+    ASTIA_CHECK(submit_mkdirat(path, 0777) == 0);
+    ASTIA_CHECK(last_mkdir().mode.permissions().raw() == 0750);
+
+    set_process_umask(0);
 }
 
 ASTIA_TEST(aio_filesystem_mkdirat_root_bypasses_writable_parent) {
