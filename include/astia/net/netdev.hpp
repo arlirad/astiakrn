@@ -55,7 +55,7 @@ namespace astia::net {
             return _name[0] != '\0';
         }
 
-        const link_address& address() const {
+        const net::address& address() const {
             return _address;
         }
 
@@ -71,7 +71,7 @@ namespace astia::net {
             if (value == nullptr)
                 return;
 
-            _address = link_address::from_packet(value, 6);
+            _address = net::address::from_packet(value, 6);
         }
 
         void set_mtu(u16 value) {
@@ -135,7 +135,7 @@ namespace astia::net {
 
         private:
         char                                           _name[16]{};
-        link_address                                   _address{};
+        net::address                                   _address{};
         link_kind                                      _kind = link_kind::unspecified;
         mm::shptr<link>                                _link{};
         u16                                            _mtu        = default_mtu;

@@ -55,6 +55,7 @@ namespace astia::io::aio::test_support {
         mkdir_record         last_mkdir_record;
         symlink_record       last_symlink_record;
         remove_record        last_remove_path_record;
+        link_record          last_link_record;
         char                 readlink_target[fs::path_max]{};
         usz                  readlink_target_length = 0;
         constexpr usz        node_override_capacity = 8;
@@ -438,6 +439,7 @@ namespace astia::io::aio::test_support {
         resolve_follow_final_value = true;
         last_symlink_record        = {};
         last_remove_path_record    = {};
+        last_link_record           = {};
         readlink_target[0]         = '\0';
         readlink_target_length     = 0;
         open_file_value            = {};
@@ -508,6 +510,10 @@ namespace astia::io::aio::test_support {
 
     const remove_record& last_remove_path() {
         return detail::last_remove_path_record;
+    }
+
+    const link_record& last_link() {
+        return detail::last_link_record;
     }
 
     bool last_resolve_follow_final() {
@@ -1735,7 +1741,22 @@ namespace astia::fs {
         return 0;
     }
 
-    long link_path(const char*, const char*) {
+    long link_path(const char* old_path, const char* new_path, bool follow_old) {
+        auto& record = ::astia::io::aio::test_support::detail::last_link_record;
+
+        record = {};
+
+        if (old_path != nullptr)
+            ::astia::io::aio::test_support::detail::copy_text(record.old_path,
+                                                              fs::path_max, old_path);
+
+        if (new_path != nullptr)
+            ::astia::io::aio::test_support::detail::copy_text(record.new_path,
+                                                              fs::path_max, new_path);
+
+        record.follow_old = follow_old;
+        record.called     = true;
+
         return 0;
     }
 

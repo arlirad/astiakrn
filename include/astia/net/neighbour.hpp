@@ -39,13 +39,13 @@ namespace astia::net {
     /// immediately; a miss awaits the discoverer's request and then returns
     /// `eagain`, so the caller retries until `learn()` fills the entry.
     /// `enodev` means no discoverer supports this link and protocol.
-    core::task<link_address> discover(link& egress, protocol_id protocol,
+    core::task<net::address> discover(link& egress, protocol_id protocol,
                                       span<const u8> address, core::cltoken token = {},
                                       bool nonblock = false);
 
     /// Records a resolution seen on the wire (ARP reply, gratuitous ARP, ...).
     void learn(link& egress, protocol_id protocol, span<const u8> address,
-               const link_address& resolved);
+               const net::address& resolved);
 
     /// Drops every entry learned on `egress`; called when the link goes away.
     void forget(link& egress);

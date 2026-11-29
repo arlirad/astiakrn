@@ -68,7 +68,7 @@ namespace astia::net {
 
     /// Bounded, tagged address: sockaddr_storage-like storage without the C
     /// ABI details.  Enough for a MAC, IPv6, or a 20-byte Infiniband address.
-    struct link_address {
+    struct address {
         static constexpr u32 max_length = 32;
 
         address_family family = address_family::unspecified;
@@ -80,7 +80,7 @@ namespace astia::net {
                    length <= max_length;
         }
 
-        constexpr bool operator==(const link_address& other) const {
+        constexpr bool operator==(const address& other) const {
             if (!valid() || !other.valid() || family != other.family ||
                 length != other.length)
                 return false;
@@ -93,13 +93,13 @@ namespace astia::net {
             return true;
         }
 
-        constexpr bool operator!=(const link_address& other) const {
+        constexpr bool operator!=(const address& other) const {
             return !(*this == other);
         }
 
-        static constexpr link_address from_address(address_family family, const u8* value,
-                                                   u8 size) {
-            link_address result{};
+        static constexpr address from_address(address_family family, const u8* value,
+                                              u8 size) {
+            address result{};
 
             if (family == address_family::unspecified || value == nullptr || size == 0 ||
                 size > max_length)
@@ -115,7 +115,7 @@ namespace astia::net {
             return result;
         }
 
-        static constexpr link_address from_packet(const u8* value, u8 size) {
+        static constexpr address from_packet(const u8* value, u8 size) {
             return from_address(address_family::packet, value, size);
         }
     };

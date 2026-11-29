@@ -110,8 +110,11 @@ namespace astia::fs {
                               const node_identity& expected);
     /// Atomically rename within one mounted filesystem.  Different mounts
     /// are rejected with -EXDEV; the filesystem owns replacement rules.
-    long      rename_path(const char* old_path, const char* new_path);
-    long      link_path(const char* old_path, const char* new_path);
+    long rename_path(const char* old_path, const char* new_path);
+    /// Create a hard link.  A trailing symlink in `old_path` is itself
+    /// linked unless `follow_old` is set; `new_path` is never dereferenced
+    /// and must not exist.
+    long link_path(const char* old_path, const char* new_path, bool follow_old = false);
     file_type node_type(const char* path);
     file_mode node_mode(const char* path);
     /// Device identity of the mount backing `path`.  A live mount always

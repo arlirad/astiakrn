@@ -47,6 +47,16 @@ namespace astia::net {
             return _count;
         }
 
+        /// One-based interface index used on the wire, 0 when absent.
+        u32 index_of(const netdev& device) const {
+            for (u32 i = 0; i < _count; ++i) {
+                if (_devices[i].get() == &device)
+                    return i + 1;
+            }
+
+            return 0;
+        }
+
         private:
         static bool same_name(const netdev& device, const char* name) {
             if (name == nullptr)

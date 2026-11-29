@@ -14,21 +14,21 @@ namespace astia::net {
     /// always the L2 peer; `source`/`destination` are the addresses of the
     /// dispatching layer (empty when that layer has none).
     struct protocol_packet {
-        link*        egress = nullptr;
-        link_address link_source{};
-        link_address source{};
-        link_address destination{};
-        packet_view  payload{};
-        u32          depth = 0;
+        link*       egress = nullptr;
+        address     link_source{};
+        address     source{};
+        address     destination{};
+        packet_view payload{};
+        u32         depth = 0;
     };
 
     /// Egress counterpart: the payload already sits at the back of
     /// `builder`; each layer prepends its header and passes the request on.
     struct protocol_tx {
         link*           egress = nullptr;
-        link_address    link_destination{};
-        link_address    source{};
-        link_address    destination{};
+        address         link_destination{};
+        address         source{};
+        address         destination{};
         protocol_id     upper   = protocol_id::none;
         packet_builder* builder = nullptr;
         core::cltoken   token{};
@@ -68,6 +68,5 @@ namespace astia::net {
 
     /// L2 convenience: the link-layer source doubles as the protocol source
     /// and there is no protocol destination.
-    void rx(protocol_id id, link& egress, const link_address& source,
-            packet_view payload);
+    void rx(protocol_id id, link& egress, const address& source, packet_view payload);
 } // namespace astia::net
