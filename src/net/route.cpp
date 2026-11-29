@@ -1,3 +1,6 @@
+#include <astia/net/control.hpp>
+#include <astia/net/link.hpp>
+#include <astia/net/registry.hpp>
 #include <astia/net/route.hpp>
 #include <astia/rcu/vector.hpp>
 
@@ -50,6 +53,43 @@ namespace astia::net {
             }
 
             return count;
+        }
+    } // namespace
+
+    namespace {
+        protocol_id family_protocol(address_family family) {
+            switch (family) {
+            case address_family::inet:
+                return protocol_id::ipv4;
+            case address_family::inet6:
+                return protocol_id::ipv6;
+            default:
+                return protocol_id::none;
+            }
+        }
+
+        /// Source selection: prefer an address whose prefix covers the next
+        /// hop, then any address of the same family.  One address per link is
+        /// the common case, so this stays a linear walk.
+        const protocol_address* choose_source(const link& egress, protocol_id protocol,
+                                              const address& next_hop) {
+            const protocol_address* fallback = nullptr;
+
+            for (u32 i = 0; i < egress.address_count(); ++i) {
+                const protocol_address* value = egress.address_at(i);
+
+                if (value == nullptr || value->protocol != protocol || value->length == 0)
+                    continue;
+
+                if (fallback == nullptr)
+                    fallback = value;
+
+                if (next_hop.length >= value->length &&
+                    prefix_matches(next_hop.bytes, value->bytes, value->prefix))
+                    return value;
+            }
+
+            return fallback;
         }
     } // namespace
 
@@ -188,6 +228,70 @@ namespace astia::net {
         value.metric  = best->metric;
 
         return value;
+    }
+
+    optional<route_decision> select_route(const address& destination) {
+        const u8 width = route_address_bytes(destination.family);
+
+        if (width == 0 || !destination.valid() || destination.length != width)
+            return {};
+
+        const protocol_id protocol = family_protocol(destination.family);
+
+        if (protocol == protocol_id::none)
+            return {};
+
+        const auto best =
+            lookup_route(destination.family, span<const u8>(destination.bytes, width));
+        link*   egress   = nullptr;
+        address next_hop = destination;
+
+        if (best) {
+            if ((best.value.flags & (route_reject | route_blackhole)) != 0)
+                return route_decision{nullptr, {}, {}, true};
+
+            netdev* device = find_device(best.value.index);
+            if (device == nullptr)
+                return {};
+
+            egress = device->attached();
+            if (egress == nullptr)
+                return {};
+
+            if (best.value.gateway.valid())
+                next_hop = best.value.gateway;
+        }
+        else {
+            for (u32 i = 0; i < devices().count() && egress == nullptr; ++i) {
+                netdev* device    = devices().at(i);
+                link*   candidate = device == nullptr ? nullptr : device->attached();
+
+                if (candidate == nullptr ||
+                    candidate->protocol_address_count(protocol) == 0)
+                    continue;
+
+                egress = candidate;
+            }
+
+            if (egress == nullptr)
+                return {};
+        }
+
+        const protocol_address* local = choose_source(*egress, protocol, next_hop);
+        if (local == nullptr)
+            return {};
+
+        route_decision decision{};
+
+        decision.egress   = egress;
+        decision.next_hop = next_hop;
+        decision.source =
+            address::from_address(destination.family, local->bytes, local->length);
+
+        if (!decision.source.valid())
+            return {};
+
+        return decision;
     }
 
     bool route_at(u32 index, route& out) {
