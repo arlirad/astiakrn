@@ -1543,6 +1543,19 @@ astia_add_arena_test(astia_phys_region_test
         support/interrupts_host.cpp
 )
 
+# mm::pinned_buffer: the pin contract — bounds, refusals that leave no
+# trace, idempotent release, ownership transfer on move, and a pin's
+# snapshot lifetime across a page-table change.
+astia_add_arena_test(astia_pinned_buffer_test
+        pinned_buffer_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/heap.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        support/interrupts_host.cpp
+)
+astia_add_test_label(astia_pinned_buffer_test "mm;host;deterministic")
+
 # proc TLS arena: the DSO reserve is address space until a probe touches it.
 astia_add_arena_test(astia_tls_arena_test
         tls_arena_test.cpp
