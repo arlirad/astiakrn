@@ -16,7 +16,8 @@ namespace aio_test {
                             public fs::truncatable,
                             public fs::syncable {
         public:
-        explicit fake_file(fs::file_type type = fs::file_type::regular) : type_(type) {}
+        explicit fake_file(fs::file_type type = fs::file_type::regular)
+            : type_(type), mode_value(type, fs::default_file_permissions) {}
 
         optional<fs::readable&> as_readable() override {
             return *this;
@@ -71,7 +72,7 @@ namespace aio_test {
         }
 
         fs::file_mode mode() const override {
-            return fs::file_mode(type_, fs::default_file_permissions);
+            return mode_value;
         }
 
         u64 inode() const override {
@@ -124,7 +125,8 @@ namespace aio_test {
         }
 
         fs::file_timestamps  recorded_timestamps{};
-        fs::file_type        type_           = fs::file_type::regular;
+        fs::file_type        type_ = fs::file_type::regular;
+        fs::file_mode        mode_value;
         u64                  inode_value     = 0;
         long                 submit_result   = 0;
         long                 size_value      = 0;

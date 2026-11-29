@@ -41,8 +41,7 @@ namespace astia::io::aio::operations {
             if (!parent_writable(current, resolved))
                 co_return -EACCES;
 
-            const auto requested = mapper<fs::file_mode>::from(
-                sqe.aux == 0 ? fs::default_directory_permissions.raw() : sqe.aux);
+            const auto requested = mapper<fs::file_mode>::from(sqe.aux);
 
             if (!requested.has_value)
                 co_return -EINVAL;
