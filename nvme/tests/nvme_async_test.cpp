@@ -241,6 +241,7 @@ namespace {
 
         assert(f.device.poll_io(sync_cid) == 4);
         assert(f.device.io_cq_head == 2);
+        assert(f.device.stale_completions == 1);
     }
 
     void assert_late_async_completion_does_not_stall_queue() {
@@ -283,6 +284,100 @@ namespace {
         assert(f.device.async_requests[0].completed);
         assert(f.device.complete_async(second, result));
         assert(result == static_cast<long>(sizeof f.buffer));
+    }
+
+    void assert_stale_completion_sequence_does_not_complete_live_request() {
+        alignas(8) unsigned char registers[register_space + 0x40]{};
+
+        fixture f(registers);
+
+        astia::core::clsource request_source;
+        astia::io::request    request(request_source, f.buffer, sizeof f.buffer, 0, 0,
+                                      astia::io::direction::output);
+
+        assert(f.device.submit_async(f.space, request) == 0);
+
+        const unsigned short live_cid = f.device.async_requests[0].cid;
+        const unsigned       stales   = queue_depth - 1;
+
+        for (unsigned i = 0; i < stales; ++i) {
+            complete_entry(f.device, i, static_cast<unsigned short>(0x4000 + i), 0);
+        }
+
+        f.device.service_async();
+
+        assert(f.device.io_cq_head == stales);
+        assert(f.device.io_cq_phase == 1);
+        assert(f.device.stale_completions == stales);
+        assert(!f.device.async_requests[0].completed);
+        assert(!f.device.async_requests[0].hardware_done);
+
+        complete_entry(f.device, stales, live_cid, 0);
+
+        f.device.service_async();
+
+        assert(f.device.io_cq_head == 0);
+        assert(f.device.io_cq_phase == 0);
+        assert(f.device.stale_completions == stales);
+        assert(f.device.async_requests[0].completed);
+        assert(f.device.async_requests[0].hardware_done);
+
+        long result = 0;
+
+        assert(f.device.complete_async(request, result));
+        assert(result == static_cast<long>(sizeof f.buffer));
+        assert(!f.device.async_requests[0].used);
+    }
+
+    void assert_duplicate_completed_cid_is_ignored() {
+        alignas(8) unsigned char registers[register_space + 0x40]{};
+
+        fixture f(registers);
+
+        astia::core::clsource request_source;
+        astia::io::request    request(request_source, f.buffer, sizeof f.buffer, 0, 0,
+                                      astia::io::direction::output);
+
+        assert(f.device.submit_async(f.space, request) == 0);
+
+        const unsigned short cid = f.device.async_requests[0].cid;
+
+        complete_entry(f.device, 0, cid, 0);
+
+        f.device.service_async();
+
+        assert(f.device.io_cq_head == 1);
+        assert(f.device.stale_completions == 0);
+        assert(f.device.async_requests[0].completed);
+        assert(f.device.async_requests[0].hardware_done);
+
+        const unsigned freed_before_duplicate = nvme_test::released_dma_count;
+
+        complete_entry(f.device, 1, cid, 0);
+
+        f.device.service_async();
+
+        assert(f.device.io_cq_head == 2);
+        assert(f.device.stale_completions == 1);
+        assert(nvme_test::released_dma_count == freed_before_duplicate);
+        assert(f.device.async_requests[0].used);
+
+        long result = 0;
+
+        assert(f.device.complete_async(request, result));
+        assert(result == static_cast<long>(sizeof f.buffer));
+
+        const unsigned freed_after_reap = nvme_test::released_dma_count;
+
+        complete_entry(f.device, 2, cid, 0);
+
+        f.device.service_async();
+
+        assert(f.device.io_cq_head == 3);
+        assert(f.device.stale_completions == 2);
+        assert(nvme_test::released_dma_count == freed_after_reap);
+        assert(!f.device.async_requests[0].used);
+        assert(!f.device.complete_async(request, result));
     }
 
     void assert_async_timeout_without_reset_quarantines() {
@@ -556,6 +651,8 @@ int main() {
     assert_async_service_hands_sync_completion_back();
     assert_unknown_completion_is_discarded();
     assert_late_async_completion_does_not_stall_queue();
+    assert_stale_completion_sequence_does_not_complete_live_request();
+    assert_duplicate_completed_cid_is_ignored();
     assert_async_timeout_without_reset_quarantines();
     assert_quarantined_buffer_freed_at_confirmed_teardown();
     assert_sync_timeout_without_reset_quarantines();

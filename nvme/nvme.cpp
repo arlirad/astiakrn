@@ -95,6 +95,7 @@ namespace {
         volatile bool             interrupt_pending  = false;
         bool                      servicing_cq       = false;
         unsigned                  interrupts_seen    = 0;
+        unsigned                  stale_completions  = 0;
         astia::module::msix_route msix_route{};
         async_request             async_requests[max_async_requests]{};
         sync_request              sync_requests[max_sync_requests]{};
@@ -378,13 +379,17 @@ namespace {
             async_request* async = find_async(cid);
 
             if (async != nullptr) {
+                if (async->completed && !async->canceled)
+                    return false;
+
                 complete_async_hardware(*async, status);
 
                 return true;
             }
 
             sync_request* sync = find_sync(cid);
-            if (sync != nullptr) {
+
+            if (sync != nullptr && !sync->completed) {
                 sync->status    = status;
                 sync->completed = true;
 
@@ -392,6 +397,17 @@ namespace {
             }
 
             return false;
+        }
+
+        void consume_io_completion(unsigned dw3) {
+            if (!dispatch_io_completion(dw3)) {
+                ++stale_completions;
+
+                astia::module::log_u64("nvme", "discarded stale completion cid",
+                                       static_cast<unsigned>(dw3 & 0xffff));
+            }
+
+            retire_io_completion();
         }
 
         void acknowledge_async_hardware() {
@@ -927,9 +943,7 @@ namespace {
             unsigned dw3 = 0;
 
             while (peek_io_completion(100000, dw3)) {
-                dispatch_io_completion(dw3);
-
-                retire_io_completion();
+                consume_io_completion(dw3);
             }
         }
 
@@ -1089,11 +1103,8 @@ namespace {
 
                     unsigned dw3 = 0;
 
-                    if (peek_io_completion(1, dw3)) {
-                        dispatch_io_completion(dw3);
-
-                        retire_io_completion();
-                    }
+                    if (peek_io_completion(1, dw3))
+                        consume_io_completion(dw3);
 
                     if (take_sync_completion(cid, status))
                         return status;
