@@ -1,11 +1,47 @@
 #include <astia/api/signal.h>
+#include <astia/arch/context.hpp>
+#include <astia/mm/heap.hpp>
+#include <astia/mm/shptr.hpp>
 
+#include "../src/proc/process.hpp"
 #include "../src/proc/signal_info.hpp"
 #include "../src/proc/signal_permission.hpp"
 #include "../src/proc/signal_waiter_registry.hpp"
+#include "../src/proc/thread.hpp"
 #include "support/test.hpp"
 
 #include <signal.hpp>
+
+namespace astia::arch {
+    struct context {};
+
+    context* context_create() {
+        return nullptr;
+    }
+
+    void context_destroy(context*) {}
+} // namespace astia::arch
+
+namespace astia::mm::heap {
+    void free(void*) {}
+} // namespace astia::mm::heap
+
+namespace astia::proc {
+    mm::shptr<thread> process::take_thread(thread*) {
+        return {};
+    }
+
+    void process::release_thread_stack(thread*) {}
+
+    void defer_dead_thread(const mm::shptr<thread>&) {}
+} // namespace astia::proc
+
+namespace {
+    astia::mm::shptr<astia::proc::thread> make_waiter(astia::proc::tid_t id) {
+        return astia::mm::shptr<astia::proc::thread>(
+            new astia::proc::thread(nullptr, id));
+    }
+} // namespace
 
 ASTIA_TEST(signal_state_queues_and_masks_signals) {
     astia::signal_state state;
@@ -163,47 +199,51 @@ ASTIA_TEST(signal_state_preserves_user_signal_metadata) {
 
 ASTIA_TEST(signal_waiters_remain_registered_until_removed) {
     astia::proc::signal_waiter_registry waiters;
-    auto*                               first = reinterpret_cast<astia::proc::thread*>(1);
-    auto*                second               = reinterpret_cast<astia::proc::thread*>(2);
-    astia::proc::thread* observed[2]{};
+    auto                                first  = make_waiter(1);
+    auto                                second = make_waiter(2);
+    astia::proc::signal_wake            observed[2]{};
 
     ASTIA_CHECK(waiters.add(first));
     ASTIA_CHECK(waiters.add(first));
     ASTIA_CHECK(waiters.snapshot(observed, 2) == 1);
-    ASTIA_CHECK(observed[0] == first);
+    ASTIA_CHECK(observed[0].value.get() == first.get());
     ASTIA_CHECK(waiters.add(second));
     ASTIA_CHECK(waiters.snapshot(observed, 2) == 2);
-    waiters.remove(first);
+
+    astia::mm::shptr<astia::proc::thread> removed[2];
+
+    ASTIA_CHECK(waiters.remove(first.get(), removed, 2) == 1);
     ASTIA_CHECK(waiters.snapshot(observed, 2) == 1);
-    ASTIA_CHECK(observed[0] == second);
+    ASTIA_CHECK(observed[0].value.get() == second.get());
 }
 
 ASTIA_TEST(signal_waiters_expire_only_timed_entries) {
     astia::proc::signal_waiter_registry waiters;
-    auto*                               timed = reinterpret_cast<astia::proc::thread*>(1);
-    auto*                               plain = reinterpret_cast<astia::proc::thread*>(2);
-    astia::proc::thread*                expired[2]{};
+    auto                                timed = make_waiter(1);
+    auto                                plain = make_waiter(2);
+    astia::proc::signal_wake            expired[2]{};
 
     ASTIA_CHECK(waiters.add(timed, true, 10));
     ASTIA_CHECK(waiters.add(plain));
     ASTIA_CHECK(waiters.expire(9, expired, 2) == 0);
     ASTIA_CHECK(waiters.expire(10, expired, 2) == 1);
-    ASTIA_CHECK(expired[0] == timed);
-    ASTIA_CHECK(waiters.timed_out(timed));
+    ASTIA_CHECK(expired[0].value.get() == timed.get());
+    ASTIA_CHECK(waiters.timed_out(timed.get()));
     ASTIA_CHECK(waiters.expire(11, expired, 2) == 0);
-    ASTIA_CHECK(!waiters.timed_out(plain));
+    ASTIA_CHECK(!waiters.timed_out(plain.get()));
 }
 
 ASTIA_TEST(signal_waiters_publish_wakes_before_blocking) {
     astia::proc::signal_waiter_registry waiters;
-    auto*                               first = reinterpret_cast<astia::proc::thread*>(1);
-    astia::proc::thread*                wake_list[1]{};
+    auto                                first = make_waiter(1);
+    astia::proc::signal_wake            wake_list[1]{};
 
     ASTIA_CHECK(waiters.add(first));
     ASTIA_CHECK(waiters.wake(wake_list, 1) == 1);
-    ASTIA_CHECK(wake_list[0] == first);
-    ASTIA_CHECK(waiters.consume_wake(first));
-    ASTIA_CHECK(!waiters.consume_wake(first));
+    ASTIA_CHECK(wake_list[0].value.get() == first.get());
+    ASTIA_CHECK(waiters.registration_current(wake_list[0].registration, first.get()));
+    ASTIA_CHECK(waiters.consume_wake(first.get()));
+    ASTIA_CHECK(!waiters.consume_wake(first.get()));
 }
 
 ASTIA_TEST(signal_state_sigwait_restores_mask_and_preserves_pending_signal) {

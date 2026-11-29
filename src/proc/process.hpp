@@ -664,6 +664,7 @@ namespace astia::proc {
 
         private:
         void notify_parent_of_state_change(signal_info info = {});
+        void deliver_signal_wake(const signal_wake& entry);
 
         /// File the VMA entry for an already-mapped range [base, base
         /// + pages): `region` adopts the `pages` contiguous frames the

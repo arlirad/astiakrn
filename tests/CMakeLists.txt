@@ -291,6 +291,14 @@ target_compile_options(astia_waiter_registry_test PRIVATE
         -ffunction-sections -fdata-sections)
 target_link_options(astia_waiter_registry_test PRIVATE -Wl,--gc-sections)
 astia_add_test_label(astia_waiter_registry_test "deterministic;proc")
+astia_add_host_test(astia_signal_waiter_registry_test
+        signal_waiter_registry_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/thread.cpp
+)
+target_compile_options(astia_signal_waiter_registry_test PRIVATE
+        -ffunction-sections -fdata-sections)
+target_link_options(astia_signal_waiter_registry_test PRIVATE -Wl,--gc-sections)
+astia_add_test_label(astia_signal_waiter_registry_test "deterministic;proc")
 astia_add_host_test(astia_fs_async_test
         fs_async_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/fs_io.cpp
@@ -397,7 +405,11 @@ astia_add_host_test(astia_console_test
         console_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/console.cpp)
 astia_add_host_test(astia_ownership_test ownership_test.cpp)
-astia_add_host_test(astia_signal_test signal_test.cpp)
+astia_add_host_test(astia_signal_test signal_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/thread.cpp)
+target_compile_options(astia_signal_test PRIVATE
+        -ffunction-sections -fdata-sections)
+target_link_options(astia_signal_test PRIVATE -Wl,--gc-sections)
 target_compile_definitions(astia_signal_test PRIVATE ASTIA_SIGNAL_HOST_TEST=1)
 astia_add_host_test(astia_aio_test aio_test.cpp)
 astia_add_host_test(astia_aio_ring_metadata_test aio_ring_metadata_test.cpp)
@@ -1265,7 +1277,11 @@ set(ASTIA_ARENA_ASLR_TEST_NAMES
         astia_tmpfs_ownership_test
         astia_tmpfs_create_test
         astia_tmpfs_sparse_test
-        astia_tmpfs_shared_memory_test)
+        astia_tmpfs_shared_memory_test
+        astia_devfs_tty_test
+        astia_devfs_device_permissions_test
+        astia_device_registry_test
+        astia_pty_vfs_test)
 
 function(astia_add_arena_test name)
     if (name IN_LIST ASTIA_ARENA_ASLR_TEST_NAMES)
