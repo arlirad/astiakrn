@@ -111,6 +111,14 @@ namespace astia::fs {
     /// Atomically rename within one mounted filesystem.  Different mounts
     /// are rejected with -EXDEV; the filesystem owns replacement rules.
     long rename_path(const char* old_path, const char* new_path);
+    /// rename_path() counterpart that moves only the node in `expected`, which
+    /// the caller captured from the resolution its permission checks used.
+    /// Both paths must already be canonical: the verified path is not resolved
+    /// again, so a swapped component cannot redirect the rename.  A name that
+    /// now names another node or another mount fails with -EAGAIN and moves
+    /// nothing.  A zero identity skips the requirement.
+    long rename_path_verified(const char* old_path, const char* new_path,
+                              const node_identity& expected);
     /// Create a hard link.  A trailing symlink in `old_path` is itself
     /// linked unless `follow_old` is set; `new_path` is never dereferenced
     /// and must not exist.

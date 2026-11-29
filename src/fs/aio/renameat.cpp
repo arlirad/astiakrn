@@ -1,4 +1,5 @@
 #include "../../io/aio/handler.hpp"
+#include "../events.hpp"
 #include "common.hpp"
 
 namespace astia::io::aio::operations {
@@ -37,6 +38,11 @@ namespace astia::io::aio::operations {
             if (new_rc < 0)
                 co_return (i32) new_rc;
 
+            // The identity is captured once, from the resolution the checks
+            // below use.  The rename must move this same node; a source name
+            // that changed after the checks fails with -EAGAIN.
+            const fs::node_identity checked = fs::node_identity_of(old_resolved);
+
             if (!parent_writable(current, old_resolved) ||
                 !parent_writable(current, new_resolved))
                 co_return -EACCES;
@@ -45,7 +51,10 @@ namespace astia::io::aio::operations {
                 !sticky_directory_allows(current, new_resolved))
                 co_return -EPERM;
 
-            co_return static_cast<i32>(fs::rename_path(old_resolved, new_resolved));
+            fs::events::rename_checked::emit(old_resolved);
+
+            co_return static_cast<i32>(
+                fs::rename_path_verified(old_resolved, new_resolved, checked));
         }
     };
 

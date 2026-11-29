@@ -439,6 +439,19 @@ namespace {
         return core::hook::outcome::pass;
     }
 
+    bool rename_swap_armed = false;
+
+    core::hook::outcome swap_rename_source(const char* path) {
+        if (!rename_swap_armed || path == nullptr || !same_text(path, "/tmp/src/victim"))
+            return core::hook::outcome::pass;
+
+        rename_swap_armed = false;
+
+        aio::test_support::set_node_identity(path, 7, 99);
+
+        return core::hook::outcome::pass;
+    }
+
     core::hook::outcome swap_chown_target(const char* path) {
         if (!chown_swap_armed || path == nullptr || !same_text(path, "/tmp/slot"))
             return core::hook::outcome::pass;
@@ -1645,6 +1658,57 @@ ASTIA_TEST(aio_filesystem_renameat_sticky_source_allows_root) {
     char new_path[] = "/tmp/dst/moved";
 
     ASTIA_CHECK(submit_renameat(old_path, new_path) == 0);
+}
+
+ASTIA_TEST(aio_filesystem_renameat_renames_the_checked_source) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_process_credentials(uid_t{1000}, gid_t{1000});
+    set_directory("/tmp/src", 0777, uid_t{0}, gid_t{0});
+    set_file("/tmp/src/victim", 0644, uid_t{1000}, gid_t{1000});
+    set_node_identity("/tmp/src/victim", 7, 42);
+    set_directory("/tmp/dst", 0777, uid_t{0}, gid_t{0});
+
+    char old_path[] = "/tmp/src/victim";
+    char new_path[] = "/tmp/dst/moved";
+
+    ASTIA_CHECK(submit_renameat(old_path, new_path) == 0);
+    ASTIA_CHECK(last_rename_path().called);
+    ASTIA_CHECK(same_text(last_rename_path().old_path, old_path));
+    ASTIA_CHECK(same_text(last_rename_path().new_path, new_path));
+
+    restore_credentials();
+}
+
+ASTIA_TEST(aio_filesystem_renameat_rejects_source_swapped_after_check) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_process_credentials(uid_t{1000}, gid_t{1000});
+    set_directory("/tmp/src", 0777, uid_t{0}, gid_t{0});
+    set_file("/tmp/src/victim", 0644, uid_t{1000}, gid_t{1000});
+    set_node_identity("/tmp/src/victim", 7, 42);
+    set_directory("/tmp/dst", 0777, uid_t{0}, gid_t{0});
+
+    rename_swap_armed = true;
+
+    ASTIA_CHECK(fs::events::rename_checked::add("issue1268", core::hook::priority::normal,
+                                                &swap_rename_source));
+
+    char old_path[] = "/tmp/src/victim";
+    char new_path[] = "/tmp/dst/moved";
+
+    ASTIA_CHECK(submit_renameat(old_path, new_path) == -EAGAIN);
+    ASTIA_CHECK(!last_rename_path().called);
+
+    ASTIA_CHECK(fs::events::rename_checked::remove("issue1268"));
+
+    rename_swap_armed = false;
+
+    restore_credentials();
 }
 
 ASTIA_TEST(aio_filesystem_renameat_non_sticky_directory_ignores_entry_owner) {

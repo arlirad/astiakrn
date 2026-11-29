@@ -244,6 +244,8 @@ namespace astia::fs::filesystems {
         long      unlink(const char* path, bool directory) override;
         long      unlink_verified(const char* path, bool directory, u64 inode) override;
         long      rename(const char* old_path, const char* new_path) override;
+        long      rename_verified(const char* old_path, const char* new_path,
+                                  u64 inode) override;
         long      link(const char* old_path, const char* new_path) override;
         file_type node_type(const char* path) const override;
         file_mode node_mode(const char* path) const override;
@@ -270,6 +272,7 @@ namespace astia::fs::filesystems {
         /// endpoint instead of an ordinary handle, and never truncates.
         mm::shptr<open_file> open_existing(const mm::shptr<tmpfs_file>& node, u32 flags);
         long                 unlink_node(const char* path, bool directory, u64 inode);
+        long rename_node(const char* old_path, const char* new_path, u64 inode);
 
         struct entry {
             bool                  used      = false;

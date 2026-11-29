@@ -669,6 +669,15 @@ namespace astia::fs::filesystems {
     }
 
     long tmpfs_mount::rename(const char* old_path, const char* new_path) {
+        return rename_node(old_path, new_path, 0);
+    }
+
+    long tmpfs_mount::rename_verified(const char* old_path, const char* new_path,
+                                      u64 inode) {
+        return rename_node(old_path, new_path, inode);
+    }
+
+    long tmpfs_mount::rename_node(const char* old_path, const char* new_path, u64 inode) {
         core::spinlock_guard guard(_namespace_lock);
 
         if (old_path == nullptr || new_path == nullptr || old_path[0] != '/' ||
@@ -732,6 +741,10 @@ namespace astia::fs::filesystems {
 
         if (source == node_capacity())
             return -ENOENT;
+
+        if (inode != 0 && (!entry_table()[source].target ||
+                           entry_table()[source].target->inode() != inode))
+            return -EAGAIN;
 
         if (entry_table()[source].directory && parent_of(old_path, new_path))
             return -EINVAL;

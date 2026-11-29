@@ -487,6 +487,17 @@ namespace astia::fs {
         return -ENOSYS;
     }
 
+    long mount::rename_verified(const char* old_path, const char* new_path, u64 inode) {
+        if (inode != 0) {
+            const u64 actual = node_inode(old_path);
+
+            if (actual != 0 && actual != inode)
+                return -EAGAIN;
+        }
+
+        return rename(old_path, new_path);
+    }
+
     long mount::link(const char*, const char*) {
         return -ENOSYS;
     }
@@ -1398,6 +1409,45 @@ namespace astia::fs {
         return remove_resolved(path, directory, &expected);
     }
 
+    namespace {
+        long rename_resolved(const char* old_path, const char* new_path,
+                             const node_identity* expected) {
+            if (old_path == nullptr || new_path == nullptr || old_path[0] != '/' ||
+                new_path[0] != '/')
+                return -EINVAL;
+
+            mount_operation old_operation(old_path);
+            mount_operation new_operation(new_path);
+
+            if (!old_operation || !new_operation)
+                return -ENOENT;
+
+            if (old_operation.instance()->read_only() ||
+                new_operation.instance()->read_only())
+                return -EROFS;
+
+            if (old_operation.instance() != new_operation.instance())
+                return -EXDEV;
+
+            if (expected != nullptr && expected->device != 0 &&
+                old_operation.instance()->device() != expected->device)
+                return -EAGAIN;
+
+            long unix_rc = rename_unix_path(old_path, new_path, old_operation.instance());
+            if (unix_rc != 0)
+                return unix_rc > 0 ? 0 : unix_rc;
+
+            const char* old_relative = relative_path(*old_operation.entry(), old_path);
+            const char* new_relative = relative_path(*new_operation.entry(), new_path);
+
+            if (expected == nullptr)
+                return old_operation.instance()->rename(old_relative, new_relative);
+
+            return old_operation.instance()->rename_verified(old_relative, new_relative,
+                                                             expected->inode);
+        }
+    } // namespace
+
     long rename_path(const char* old_path, const char* new_path) {
         if (old_path == nullptr || new_path == nullptr || old_path[0] != '/' ||
             new_path[0] != '/')
@@ -1412,27 +1462,12 @@ namespace astia::fs {
         if (rc < 0)
             return rc;
 
-        mount_operation old_operation(old_resolved);
-        mount_operation new_operation(new_resolved);
+        return rename_resolved(old_resolved, new_resolved, nullptr);
+    }
 
-        if (!old_operation || !new_operation)
-            return -ENOENT;
-
-        if (old_operation.instance()->read_only() ||
-            new_operation.instance()->read_only())
-            return -EROFS;
-
-        if (old_operation.instance() != new_operation.instance())
-            return -EXDEV;
-
-        long unix_rc =
-            rename_unix_path(old_resolved, new_resolved, old_operation.instance());
-        if (unix_rc != 0)
-            return unix_rc > 0 ? 0 : unix_rc;
-
-        return old_operation.instance()->rename(
-            relative_path(*old_operation.entry(), old_resolved),
-            relative_path(*new_operation.entry(), new_resolved));
+    long rename_path_verified(const char* old_path, const char* new_path,
+                              const node_identity& expected) {
+        return rename_resolved(old_path, new_path, &expected);
     }
 
     long link_path(const char* old_path, const char* new_path, bool follow_old) {

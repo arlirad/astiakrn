@@ -56,6 +56,7 @@ namespace astia::io::aio::test_support {
         symlink_record       last_symlink_record;
         remove_record        last_remove_path_record;
         link_record          last_link_record;
+        rename_record        last_rename_path_record;
         char                 readlink_target[fs::path_max]{};
         usz                  readlink_target_length = 0;
         constexpr usz        node_override_capacity = 8;
@@ -440,6 +441,7 @@ namespace astia::io::aio::test_support {
         last_symlink_record        = {};
         last_remove_path_record    = {};
         last_link_record           = {};
+        last_rename_path_record    = {};
         readlink_target[0]         = '\0';
         readlink_target_length     = 0;
         open_file_value            = {};
@@ -514,6 +516,10 @@ namespace astia::io::aio::test_support {
 
     const link_record& last_link() {
         return detail::last_link_record;
+    }
+
+    const rename_record& last_rename_path() {
+        return detail::last_rename_path_record;
     }
 
     bool last_resolve_follow_final() {
@@ -1737,8 +1743,35 @@ namespace astia::fs {
         return remove_path(path, directory);
     }
 
-    long rename_path(const char*, const char*) {
+    long rename_path(const char* old_path, const char* new_path) {
+        auto& record = ::astia::io::aio::test_support::detail::last_rename_path_record;
+
+        record = {};
+
+        if (old_path != nullptr)
+            ::astia::io::aio::test_support::detail::copy_text(record.old_path,
+                                                              fs::path_max, old_path);
+
+        if (new_path != nullptr)
+            ::astia::io::aio::test_support::detail::copy_text(record.new_path,
+                                                              fs::path_max, new_path);
+
+        record.called = true;
+
         return 0;
+    }
+
+    long rename_path_verified(const char* old_path, const char* new_path,
+                              const node_identity& expected) {
+        const node_identity current = node_identity_of(old_path);
+
+        if (expected.device != 0 && current.device != expected.device)
+            return -EAGAIN;
+
+        if (expected.inode != 0 && current.inode != 0 && current.inode != expected.inode)
+            return -EAGAIN;
+
+        return rename_path(old_path, new_path);
     }
 
     long link_path(const char* old_path, const char* new_path, bool follow_old) {
