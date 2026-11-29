@@ -74,9 +74,12 @@ namespace astia::fs {
                                                 const creation_attributes& attributes,
                                                 long* error = nullptr);
 
-    /// open_directory() counterpart of open_verified().
+    /// open_directory() counterpart of open_verified().  A failure reports the
+    /// reason through `error`; ENOENT is reserved for a path that no longer
+    /// names a directory.
     mm::shptr<open_file> open_directory_verified(const char*          path,
-                                                 const node_identity& expected);
+                                                 const node_identity& expected,
+                                                 long*                error = nullptr);
 
     /// True when the path resolves to a read-only mount.
     bool read_only_path(const char* path);
