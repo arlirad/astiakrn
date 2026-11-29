@@ -44,6 +44,7 @@ namespace astia::dev {
         void tty_ready() override;
         long tty_speed(speed_t speed) override;
         long tty_discard_output() override;
+        long tty_drain_output() override;
 
         private:
         void release_if_unused();

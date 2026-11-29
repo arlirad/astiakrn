@@ -84,11 +84,22 @@ namespace astia::dev {
         protected:
         tty_input_result tty_receive(u8 byte);
         void             tty_input_ready();
+        long             tty_flow_control(int action);
         virtual long     tty_discard_input();
         virtual long     tty_discard_output();
         void             tty_commit_line(bool eof);
         void             tty_echo(u8 byte);
         virtual void     tty_signal(u8 byte);
+
+        /// Wait until the driver has transmitted what write() queued.
+        /// Default: the base terminal hands every byte to the hardware
+        /// synchronously and holds no output, so there is nothing to
+        /// drain.
+        virtual long tty_drain_output();
+
+        /// Assert a break (TCSBRK with a nonzero argument).  Default:
+        /// the device has no break line (-ENOTSUP).
+        virtual long tty_send_break(int duration);
 
         long read_available(void* buf, u32 len, u64 off, bool allow_short);
         bool onlcr_lf_pending();

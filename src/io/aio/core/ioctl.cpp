@@ -47,6 +47,10 @@ namespace astia::io::aio::operations {
                 expected = sizeof(int);
                 input    = true;
             }
+            else if (sqe.offset == TCSBRK || sqe.offset == TCXONC) {
+                expected = sizeof(int);
+                input    = true;
+            }
             else if (sqe.offset == TIOCGWINSZ || sqe.offset == TIOCSWINSZ) {
                 expected = sizeof(struct winsize);
                 input    = sqe.offset == TIOCSWINSZ;

@@ -5,6 +5,7 @@
 #include <astia/api/syscalls.h>
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/interrupts.hpp>
+#include <astia/arch/timer.hpp>
 #include <astia/memory.hpp>
 
 #include "../../console.hpp"
@@ -51,12 +52,14 @@ namespace astia::dev {
 
         constexpr u8 lsr_data_ready = 0x01;
         constexpr u8 lsr_thre       = 0x20;
+        constexpr u8 lsr_temt       = 0x40;
 
         constexpr u8 ier_rx_ready = 0x01; // ERBFI: data-ready interrupt
         constexpr u8 ier_tx_empty = 0x02; // ETBEI: transmitter-empty interrupt
 
         constexpr u8 fcr_enable = 0x07; // FIFOs on, both cleared, 1-byte trigger
         constexpr u8 lcr_dlab   = 0x80;
+        constexpr u8 lcr_break  = 0x40;
         constexpr u8 lcr_8n1    = 0x03;
 
         constexpr u8   mcr_dtr        = 0x01;
@@ -91,6 +94,10 @@ namespace astia::dev {
         // where losing a console byte beats wedging the boot.
         // Bounded polling policy so a broken UART cannot hang the caller.
         constexpr u32 transmitter_ready_spin_limit = 1u << 22;
+
+        // Upper bound on the busy hold of a break; reached only when the
+        // timer counter has stalled.
+        constexpr u32 break_hold_spin_limit = 1u << 24;
 
         // Constant-initialized, mutable, and placed in writable data:
         // the polled console works before (and without) any
@@ -567,6 +574,44 @@ namespace astia::dev {
         }
 
         return tty::tty_discard_input();
+    }
+
+    long uart16550::tty_drain_output() {
+        for (u32 i = 0; i < transmitter_ready_spin_limit; ++i) {
+            const auto status = _ports.read8(reg_lsr);
+            if (!status)
+                return -EIO;
+
+            if ((status.value & lsr_temt) != 0)
+                return 0;
+        }
+
+        return -EIO;
+    }
+
+    long uart16550::tty_send_break(int duration) {
+        (void) duration;
+
+        const auto lcr = _ports.read8(reg_lcr);
+        if (!lcr)
+            return -EIO;
+
+        if (!_ports.write8(reg_lcr, static_cast<u8>(lcr.value | lcr_break)))
+            return -EIO;
+
+        // The break is a level on TXD, not a timed pulse, and this layer has
+        // no sub-tick delay: hold it for one decisecond when the timer is up
+        // and bound the spin so a stalled clock cannot wedge the caller.
+        const u32 hz = arch::timer_hz();
+        if (hz != 0) {
+            const u64 deadline = arch::timer_ticks() + (hz + 9u) / 10u;
+
+            for (u32 spin = 0;
+                 spin < break_hold_spin_limit && arch::timer_ticks() < deadline; ++spin) {
+            }
+        }
+
+        return _ports.write8(reg_lcr, lcr.value) ? 0 : -EIO;
     }
 
     // Read and write are implemented by tty; this class only owns the UART.
