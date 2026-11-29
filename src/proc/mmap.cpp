@@ -183,6 +183,19 @@ namespace astia::proc {
             return best;
         }
 
+        /// A range may gain write access only when every shared file
+        /// mapping in it authorized writes at map time.  Re-check the
+        /// retained descriptor as well: the decision must follow the
+        /// open file description held by the VMA, not the caller's
+        /// request.
+        bool permits_write(const mmap_region& region) {
+            if (!region.shared || !region.file)
+                return true;
+
+            return region.may_write &&
+                   mapping_may_write(region.shared, region.file.get());
+        }
+
         bool is_zero_device(const fs::open_file& file) {
             const char* path = file.path();
 
@@ -413,6 +426,7 @@ namespace astia::proc {
                 entry->pages        = pages;
                 entry->prot         = prot;
                 entry->shared       = shared;
+                entry->may_write    = mapping_may_write(shared, file.get());
                 entry->stack        = stack;
                 entry->demand_zero  = !stack && region->lazy();
                 entry->mapped_pages = stack ? 1 : pages;
@@ -1052,9 +1066,12 @@ namespace astia::proc {
         if (last < first || last > user_address_limit)
             return -EINVAL;
 
+        const bool want_write = has(prot, map_protection::write);
+
         while (true) {
             usz  needed = 0;
             bool valid  = true;
+            bool denied = false;
 
             {
                 arch::interrupt_spinlock_guard guard(_mmap_lock);
@@ -1081,6 +1098,9 @@ namespace astia::proc {
                         break;
                     }
 
+                    if (want_write && !permits_write(*it))
+                        denied = true;
+
                     if (cursor > it->base)
                         ++needed;
 
@@ -1094,6 +1114,9 @@ namespace astia::proc {
 
             if (!valid)
                 return -EINVAL;
+
+            if (denied)
+                return -EACCES;
 
             mmap_region* spare = nullptr;
 
@@ -1114,6 +1137,7 @@ namespace astia::proc {
             }
 
             bool valid_surgery = true;
+            bool write_denied  = false;
             bool retry         = false;
             bool success       = false;
 
@@ -1150,6 +1174,12 @@ namespace astia::proc {
                         break;
                     }
 
+                    if (want_write && !permits_write(*it)) {
+                        write_denied = true;
+
+                        break;
+                    }
+
                     if (cursor > it->base)
                         ++current_needed;
 
@@ -1161,6 +1191,9 @@ namespace astia::proc {
                 }
 
                 if (!valid_surgery) {
+                    success = false;
+                }
+                else if (write_denied) {
                     success = false;
                 }
                 else if (current_needed > spare_count) {
@@ -1246,6 +1279,9 @@ namespace astia::proc {
 
             if (!success) {
                 release_nodes(spare);
+
+                if (write_denied)
+                    return -EACCES;
 
                 if (retry)
                     continue;
@@ -1543,6 +1579,7 @@ namespace astia::proc {
         entry->pages        = pages;
         entry->mapped_pages = pages;
         entry->prot         = prot;
+        entry->may_write    = mapping_may_write(false, nullptr);
         entry->demand_zero  = region->lazy();
         entry->holds_ref    = holds_ref;
         entry->backing      = region;
