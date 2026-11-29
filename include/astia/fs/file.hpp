@@ -1,12 +1,15 @@
 #pragma once
 
 #include <astia/api/errno.h>
+#include <astia/arch/spinlock_guard.hpp>
 #include <astia/common.hpp>
 #include <astia/core/cancellation.hpp>
+#include <astia/core/spinlock.hpp>
 #include <astia/core/task.hpp>
 #include <astia/io.hpp>
 #include <astia/io/request_queue.hpp>
 #include <astia/mm/phys_region.hpp>
+#include <astia/mm/shweak.hpp>
 #include <astia/span.hpp>
 
 #include "contracts.hpp"
@@ -109,6 +112,26 @@ namespace astia::fs {
             return _pending;
         }
 
+        /// Bind the owning shared reference that deferred readiness resolves
+        /// against.  The stored handle is weak: a deferred record must not
+        /// keep a closed device alive.
+        void bind_self(const mm::shptr<file>& owner) {
+            if (!owner)
+                return;
+
+            arch::interrupt_spinlock_guard guard(_self_lock);
+
+            _self = owner.weak();
+        }
+
+        /// Resolve the weak self handle into a retained reference, or an
+        /// empty pointer when the owning reference is already gone.
+        mm::shptr<file> self_reference() const {
+            arch::interrupt_spinlock_guard guard(_self_lock);
+
+            return _self.lock();
+        }
+
         protected:
         /// Immediate-completion hooks for the submit engine.  They are not
         /// file operation contracts: an asynchronous backend overrides
@@ -142,6 +165,8 @@ namespace astia::fs {
                                       bool        include_empty = false);
 
         private:
-        io::request_queue _pending{*this};
+        io::request_queue      _pending{*this};
+        mm::shweak<file>       _self;
+        mutable core::spinlock _self_lock;
     };
 } // namespace astia::fs

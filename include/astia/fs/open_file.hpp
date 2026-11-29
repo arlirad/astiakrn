@@ -42,10 +42,16 @@ namespace astia::fs {
     class open_file {
         public:
         open_file(const mm::shptr<file>& parent, u32 flags)
-            : _parent(parent), _flags(open_file_status_from_aio(flags)) {}
+            : _parent(parent), _flags(open_file_status_from_aio(flags)) {
+            if (_parent)
+                _parent->bind_self(_parent);
+        }
 
         open_file(const mm::shptr<file>& parent, open_file_status_flags flags)
-            : _parent(parent), _flags(static_cast<u32>(flags)) {}
+            : _parent(parent), _flags(static_cast<u32>(flags)) {
+            if (_parent)
+                _parent->bind_self(_parent);
+        }
 
         /* Each descriptor copy owns a lifetime hook.  The backing file is
            shared, but every fd must release one pipe endpoint on close. */

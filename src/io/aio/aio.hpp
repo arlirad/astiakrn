@@ -36,6 +36,8 @@ namespace astia::io::aio {
 
     void set_user_memory_adapter(const user_memory_adapter& adapter);
     const user_memory_adapter& user_memory();
+    /// Drop deferred readiness records whose target is gone or idle.
+    void prune_deferred_ready();
 
     long io_setup(u32 entries, u32 flags, astia_rings** out);
     long io_destroy(astia_rings* ring);

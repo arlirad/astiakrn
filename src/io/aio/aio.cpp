@@ -8,58 +8,31 @@
 
 #include "dispatch.hpp"
 #include "memory.hpp"
+#include "ready_list.hpp"
 #include "ring.hpp"
 
 namespace astia::io::aio {
     namespace {
         user_memory_adapter g_user_memory{};
-        constexpr u32       max_ready_files = 64;
-        core::spinlock      g_ready_lock;
-        const io_device*    g_ready_files[max_ready_files]{};
-        u32                 g_ready_count = 0;
+        ready_list          g_ready_files;
 
         void note_ready_file(const io_device* dev) {
-            if (dev == nullptr || const_cast<io_device*>(dev)->pending().empty())
+            if (dev == nullptr)
                 return;
 
-            arch::interrupt_spinlock_guard guard(g_ready_lock);
+            const auto device = dev->self_reference();
 
-            for (u32 i = 0; i < g_ready_count; ++i) {
-                if (g_ready_files[i] == dev)
-                    return;
-            }
+            if (!device || device->pending().empty())
+                return;
 
-            if (g_ready_count < max_ready_files)
-                g_ready_files[g_ready_count++] = dev;
+            g_ready_files.note(device);
         }
 
         void service_ready_files() {
-            const io_device* ready[max_ready_files]{};
-
-            u32 count = 0;
-
-            {
-                arch::interrupt_spinlock_guard guard(g_ready_lock);
-
-                count = g_ready_count;
-
-                for (u32 i = 0; i < count; ++i) {
-                    ready[i] = g_ready_files[i];
-                }
-
-                g_ready_count = 0;
-            }
-
-            for (u32 i = 0; i < count; ++i) {
-                if (ready[i] == nullptr)
-                    continue;
-
-                const_cast<io_device*>(ready[i])->service_ready();
-                // A queue that still has parked work must run again on the
-                // next task tick: poll-driven backends make progress only
-                // when submit() is called again.
-                note_ready_file(ready[i]);
-            }
+            // A queue that still has parked work is re-noted by service():
+            // poll-driven backends make progress only when submit() runs
+            // again on the next task tick.
+            g_ready_files.service();
         }
     }
 
@@ -69,6 +42,10 @@ namespace astia::io::aio {
 
     const user_memory_adapter& user_memory() {
         return g_user_memory;
+    }
+
+    void prune_deferred_ready() {
+        g_ready_files.prune();
     }
 
     using namespace ring;
@@ -445,6 +422,8 @@ namespace astia::io::aio {
 
             slot->reclaiming.store(false, astia::memory_order::release);
         }
+
+        g_ready_files.prune();
     }
 
     void io_exit_process(proc::process* owner) {
@@ -493,5 +472,7 @@ namespace astia::io::aio {
                 g_slots[i] = nullptr;
             }
         }
+
+        g_ready_files.prune();
     }
 } // namespace astia::io::aio
