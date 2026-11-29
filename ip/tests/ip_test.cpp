@@ -520,6 +520,36 @@ namespace {
         }
     };
 
+    void test_ipv4_sets_df_for_tcp() {
+        capture_link link;
+
+        u8 buffer[64]{};
+
+        astia::net::packet_builder builder(buffer, sizeof buffer);
+
+        astia::net::protocol_tx request{};
+
+        request.egress           = &link;
+        request.link_destination = astia::net::address::from_packet(source_mac, 6);
+        request.source           = astia::net::address::from_address(
+            astia::net::address_family::inet, our_ip, 4);
+        request.destination = astia::net::address::from_address(
+            astia::net::address_family::inet, peer_ip, 4);
+        request.upper   = astia::net::protocol_id::tcp;
+        request.builder = &builder;
+
+        auto operation = ipv4_handler.send(request);
+
+        while (!operation.done()) {
+            assert(operation.resume());
+        }
+
+        assert(link.sends == 1);
+        assert(link.captured == 20);
+        assert(get16(link.capture + 6) == 0x4000);
+        assert(internet_checksum_value(link.capture, 20) == 0);
+    }
+
     void test_icmp_frag_needed_reports_mtu() {
         constexpr usz total = 20 + 8 + 20 + 8;
 
@@ -605,6 +635,7 @@ int main() {
     test_receive_ignores_other_protocols();
     test_receive_rejects_bad_ip_checksum();
     test_receive_rejects_fragments();
+    test_ipv4_sets_df_for_tcp();
     test_icmp_frag_needed_reports_mtu();
     test_nested_ipv4_dispatch();
     test_arp_request_answer();

@@ -83,11 +83,18 @@ namespace astia::ip {
 
         auto* header = reinterpret_cast<ipv4_header*>(header_bytes);
 
-        *header                = {};
-        header->version_ihl    = 0x45;
-        header->total_length   = static_cast<u16>(request.builder->length());
-        header->ttl            = 64;
-        header->protocol       = protocol.value;
+        *header              = {};
+        header->version_ihl  = 0x45;
+        header->total_length = static_cast<u16>(request.builder->length());
+        header->ttl          = 64;
+        header->protocol     = protocol.value;
+
+        // PMTU discovery needs DF so routers report fragmentation-needed
+        // instead of silently fragmenting.  Only TCP consumes the feedback
+        // today; UDP keeps its current behaviour.
+        if (request.upper == net::protocol_id::tcp)
+            header->flags_fragment = 0x4000;
+
         header->source         = ipv4_address::from_bytes(request.source.bytes);
         header->destination    = ipv4_address::from_bytes(request.destination.bytes);
         header->checksum_value = 0;
