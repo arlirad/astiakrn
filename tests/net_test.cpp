@@ -166,9 +166,9 @@ namespace {
     }
 
     struct fake_link final : astia::net::link {
-        astia::net::link_address address{};
-        astia::net::packet_view  last{};
-        int                      received = 0;
+        astia::net::address     address{};
+        astia::net::packet_view last{};
+        int                     received = 0;
 
         astia::net::link_kind kind() const override {
             return astia::net::link_kind::ethernet;
@@ -178,12 +178,11 @@ namespace {
             return astia::net::hardware_type::ethernet;
         }
 
-        const astia::net::link_address& local_address() const override {
+        const astia::net::address& local_address() const override {
             return address;
         }
 
-        astia::core::task<void> send(const astia::net::link_address&,
-                                     astia::net::protocol_id,
+        astia::core::task<void> send(const astia::net::address&, astia::net::protocol_id,
                                      astia::span<const astia::u8>,
                                      astia::core::cltoken) override {
             co_return astia::error_t::enone;
@@ -433,15 +432,14 @@ int main() {
         wire.data[i] = mac[i];
     }
 
-    const auto decoded =
-        astia::mapper<astia::net::link_address, astia_sockaddr>::from(wire);
+    const auto decoded = astia::mapper<astia::net::address, astia_sockaddr>::from(wire);
 
     assert(decoded.has_value);
     assert(decoded.value.family == astia::net::address_family::packet);
     assert(decoded.value.length == 6);
 
     const auto encoded =
-        astia::mapper<astia_sockaddr, astia::net::link_address>::from(decoded.value);
+        astia::mapper<astia_sockaddr, astia::net::address>::from(decoded.value);
 
     assert(encoded.has_value);
     assert(encoded.value.len == 8 && encoded.value.family == AF_PACKET);
@@ -861,7 +859,7 @@ int main() {
         assert(discoverer.requests == 1 + astia::net::discover_max_retransmissions);
 
         const astia::u8 mac[]    = {0x52, 0x55, 0x0a, 0x00, 0x02, 0x02};
-        const auto      resolved = astia::net::link_address::from_packet(mac, 6);
+        const auto      resolved = astia::net::address::from_packet(mac, 6);
 
         auto waiting =
             astia::net::discover(link, astia::net::protocol_id::ipv4, target_span);
@@ -950,8 +948,8 @@ int main() {
 
         const astia::u8                    late_target[] = {10, 0, 2, 3};
         const astia::span<const astia::u8> late_span(late_target, 4);
-        const astia::u8 late_mac[] = {0x52, 0x55, 0x0a, 0x00, 0x02, 0x03};
-        const auto late_resolved   = astia::net::link_address::from_packet(late_mac, 6);
+        const astia::u8 late_mac[]    = {0x52, 0x55, 0x0a, 0x00, 0x02, 0x03};
+        const auto      late_resolved = astia::net::address::from_packet(late_mac, 6);
 
         auto late = astia::net::discover(link, astia::net::protocol_id::ipv4, late_span);
 

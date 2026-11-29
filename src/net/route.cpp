@@ -1,0 +1,215 @@
+#include <astia/net/route.hpp>
+#include <astia/rcu/vector.hpp>
+
+namespace astia::net {
+    namespace {
+        // Readers (packet paths) never take a lock: the vector publishes
+        // complete snapshots, so a lookup pins the current table and walks it
+        // while writers clone-and-swap.  Writers hold the vector's writer lock
+        // for the whole read-modify-publish sequence, so concurrent control
+        // plane updates cannot lose each other.
+        rcu::vector<route, 8> routes;
+
+        bool same_identity(const route& left, const route& right) {
+            return left.destination == right.destination &&
+                   left.destination_length == right.destination_length &&
+                   left.table == right.table && left.metric == right.metric &&
+                   left.index == right.index;
+        }
+
+        bool prefix_matches(const u8* destination, const u8* candidate, u8 bits) {
+            const u8 whole = static_cast<u8>(bits / 8);
+            const u8 rest  = static_cast<u8>(bits % 8);
+
+            for (u8 i = 0; i < whole; ++i) {
+                if (destination[i] != candidate[i])
+                    return false;
+            }
+
+            if (rest != 0) {
+                const u8 mask = static_cast<u8>(0xffu << (8 - rest));
+
+                if ((destination[whole] & mask) != (candidate[whole] & mask))
+                    return false;
+            }
+
+            return true;
+        }
+
+        /// Copy a pinned snapshot into the writer's staging buffer.  Callers
+        /// hold the writer lock, so no other writer can change it meanwhile.
+        u32 snapshot_routes(route* out) {
+            const rcu::vector<route, 8>::reader view{routes};
+
+            u32 count = view.size();
+            if (count > route_capacity)
+                count = route_capacity;
+
+            for (u32 i = 0; i < count; ++i) {
+                out[i] = view[i];
+            }
+
+            return count;
+        }
+    } // namespace
+
+    u8 route_address_bytes(address_family family) {
+        switch (family) {
+        case address_family::inet:
+            return 4;
+        case address_family::inet6:
+            return 16;
+        default:
+            return 0;
+        }
+    }
+
+    bool add_route(const route& value) {
+        const u8 width = route_address_bytes(value.destination.family);
+
+        if (width == 0 || !value.destination.valid() ||
+            value.destination.length != width ||
+            value.destination_length > static_cast<u8>(width * 8) || value.table == 0 ||
+            value.table > route_table_local)
+            return false;
+
+        if (value.gateway.valid()) {
+            if (value.gateway.family != value.destination.family ||
+                value.gateway.length != width)
+                return false;
+        }
+        else if (value.gateway.length != 0) {
+            return false;
+        }
+
+        const bool drops = (value.flags & (route_reject | route_blackhole)) != 0;
+
+        if (!drops && value.index == 0)
+            return false;
+
+        rcu::vector<route, 8>::writer writer{routes};
+
+        route staging[route_capacity];
+
+        u32 count = snapshot_routes(staging);
+
+        for (u32 i = 0; i < count; ++i) {
+            if (!same_identity(staging[i], value))
+                continue;
+
+            staging[i].gateway = value.gateway;
+            staging[i].flags   = value.flags;
+
+            return writer.assign(span<const route>(staging, count));
+        }
+
+        if (count >= route_capacity)
+            return false;
+
+        staging[count++] = value;
+
+        return writer.assign(span<const route>(staging, count));
+    }
+
+    bool remove_route(const route& value) {
+        rcu::vector<route, 8>::writer writer{routes};
+
+        route staging[route_capacity];
+
+        u32  count  = snapshot_routes(staging);
+        u32  output = 0;
+        bool found  = false;
+
+        for (u32 i = 0; i < count; ++i) {
+            if (!found && same_identity(staging[i], value)) {
+                found = true;
+
+                continue;
+            }
+
+            staging[output++] = staging[i];
+        }
+
+        if (!found)
+            return false;
+
+        return writer.assign(span<const route>(staging, output));
+    }
+
+    optional<resolved_route> lookup_route(address_family family,
+                                          span<const u8> destination, u32 table) {
+        const u8 width = route_address_bytes(family);
+
+        if (width == 0 || destination.size() < width)
+            return {};
+
+        const rcu::vector<route, 8>::reader view{routes};
+
+        const route* best = nullptr;
+
+        u8  best_prefix = 0;
+        u32 best_metric = 0;
+        u32 best_index  = 0;
+
+        for (u32 i = 0; i < view.size(); ++i) {
+            const route& candidate = view[i];
+
+            if (candidate.destination.family != family || candidate.table != table ||
+                candidate.destination_length > static_cast<u8>(width * 8))
+                continue;
+
+            if (!prefix_matches(destination.data(), candidate.destination.bytes,
+                                candidate.destination_length))
+                continue;
+
+            const bool better =
+                best == nullptr || candidate.destination_length > best_prefix ||
+                (candidate.destination_length == best_prefix &&
+                 (candidate.metric < best_metric ||
+                  (candidate.metric == best_metric && candidate.index < best_index)));
+            if (!better)
+                continue;
+
+            best        = &candidate;
+            best_prefix = candidate.destination_length;
+            best_metric = candidate.metric;
+            best_index  = candidate.index;
+        }
+
+        if (best == nullptr)
+            return {};
+
+        resolved_route value{};
+
+        value.gateway = best->gateway;
+        value.flags   = best->flags;
+        value.index   = best->index;
+        value.table   = best->table;
+        value.metric  = best->metric;
+
+        return value;
+    }
+
+    bool route_at(u32 index, route& out) {
+        const rcu::vector<route, 8>::reader view{routes};
+
+        if (index >= view.size())
+            return false;
+
+        out = view[index];
+
+        return true;
+    }
+
+    u32 route_count() {
+        const rcu::vector<route, 8>::reader view{routes};
+
+        return view.size();
+    }
+
+    void clear_routes() {
+        rcu::vector<route, 8>::writer writer{routes};
+
+        (void) writer.assign(span<const route>());
+    }
+} // namespace astia::net

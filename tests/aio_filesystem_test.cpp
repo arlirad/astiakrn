@@ -83,15 +83,16 @@ namespace {
         return capture.result(0);
     }
 
-    i32 submit_linkat(char* old_path, char* new_path) {
+    i32 submit_linkat(char* old_path, char* new_path, u32 flags = 0) {
         using namespace aio::test_support;
 
         cq_capture           capture;
         aio::ring::ring_slot slot{};
         astia_sqe            sqe = sqe_for(OP_LINKAT);
 
-        sqe.address = reinterpret_cast<u64>(old_path);
-        sqe.offset  = reinterpret_cast<u64>(new_path);
+        sqe.address  = reinterpret_cast<u64>(old_path);
+        sqe.offset   = reinterpret_cast<u64>(new_path);
+        sqe.op_flags = flags;
 
         if (!aio::registry::dispatch(slot, &capture.ring, sqe))
             return -EIO;
@@ -1245,6 +1246,75 @@ ASTIA_TEST(aio_filesystem_linkat_requires_writable_destination_parent) {
     ASTIA_CHECK(submit_linkat(old_path, new_path) == -EACCES);
 
     restore_credentials();
+}
+
+ASTIA_TEST(aio_filesystem_linkat_default_links_the_symlink_itself) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_process_credentials(uid_t{1000}, gid_t{1000});
+    set_node_mode(fs::file_mode{});
+    set_directory("/src", 0755, uid_t{1000}, gid_t{1000});
+    set_node_mode("/src/link",
+                  fs::file_mode(fs::file_type::symlink, fs::default_symlink_permissions));
+    set_directory("/dst", 0755, uid_t{1000}, gid_t{1000});
+
+    char old_path[] = "/src/link";
+    char new_path[] = "/dst/link";
+
+    ASTIA_CHECK(submit_linkat(old_path, new_path) == 0);
+
+    const link_record& record = last_link();
+
+    ASTIA_CHECK(record.called);
+    ASTIA_CHECK(__builtin_strcmp(record.old_path, old_path) == 0);
+    ASTIA_CHECK(__builtin_strcmp(record.new_path, new_path) == 0);
+    ASTIA_CHECK(!record.follow_old);
+
+    restore_credentials();
+}
+
+ASTIA_TEST(aio_filesystem_linkat_symlink_follow_flag_dereferences_old_path) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_process_credentials(uid_t{1000}, gid_t{1000});
+    set_node_mode(fs::file_mode{});
+    set_directory("/src", 0755, uid_t{1000}, gid_t{1000});
+    set_node_mode("/src/link",
+                  fs::file_mode(fs::file_type::symlink, fs::default_symlink_permissions));
+    set_directory("/dst", 0755, uid_t{1000}, gid_t{1000});
+
+    char old_path[] = "/src/link";
+    char new_path[] = "/dst/link";
+
+    ASTIA_CHECK(submit_linkat(old_path, new_path, AT_SYMLINK_FOLLOW) == 0);
+
+    const link_record& record = last_link();
+
+    ASTIA_CHECK(record.called);
+    ASTIA_CHECK(record.follow_old);
+
+    restore_credentials();
+}
+
+ASTIA_TEST(aio_filesystem_linkat_rejects_unknown_flags) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_directory("/src", 0755, uid_t{0}, gid_t{0});
+    set_node_mode("/src/file",
+                  fs::file_mode(fs::file_type::regular, fs::file_permissions(0644)));
+    set_directory("/dst", 0755, uid_t{0}, gid_t{0});
+
+    char old_path[] = "/src/file";
+    char new_path[] = "/dst/link";
+
+    ASTIA_CHECK(submit_linkat(old_path, new_path, AT_SYMLINK_NOFOLLOW) == -EINVAL);
+    ASTIA_CHECK(!last_link().called);
 }
 
 ASTIA_TEST(aio_filesystem_unlinkat_requires_writable_parent) {

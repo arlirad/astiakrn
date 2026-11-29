@@ -39,6 +39,9 @@ enum {
     ASTIA_NL_DELADDR    = 20,
     ASTIA_NL_SETGATEWAY = 21,
     ASTIA_NL_DELGATEWAY = 22,
+    ASTIA_NL_GETROUTE   = 23,
+    ASTIA_NL_SETROUTE   = 24,
+    ASTIA_NL_DELROUTE   = 25,
 };
 
 /* Interface flags, reported in astia_nl_link.flags. */
@@ -88,6 +91,32 @@ typedef struct astia_nl_address {
     uint8_t gateway[ASTIA_NL_ADDRESS_MAX];
     char    name[ASTIA_NL_IFNAME_MAX];
 } astia_nl_address;
+
+/* Route flags, astia_nl_route.flags. */
+enum {
+    ASTIA_NL_ROUTE_ONLINK    = 1u << 0, /* destination reachable directly */
+    ASTIA_NL_ROUTE_REJECT    = 1u << 1, /* report unreachable, do not send */
+    ASTIA_NL_ROUTE_BLACKHOLE = 1u << 2, /* drop silently */
+};
+
+enum {
+    ASTIA_NL_TABLE_MAIN  = 254,
+    ASTIA_NL_TABLE_LOCAL = 255,
+};
+
+typedef struct astia_nl_route {
+    uint32_t index; /* input: egress ifindex; output: resolved index */
+    uint32_t table; /* 0 means ASTIA_NL_TABLE_MAIN on input */
+    uint32_t metric;
+    uint16_t family;             /* AF_INET / AF_INET6 */
+    uint8_t  destination_length; /* prefix length in bits */
+    uint8_t  gateway_length;     /* 0: direct/on-link route */
+    uint8_t  flags;              /* ASTIA_NL_ROUTE_* */
+    uint8_t  address_length;     /* destination byte count */
+    uint8_t  destination[ASTIA_NL_ADDRESS_MAX];
+    uint8_t  gateway[ASTIA_NL_ADDRESS_MAX];
+    char     name[ASTIA_NL_IFNAME_MAX];
+} astia_nl_route;
 
 typedef struct astia_nlmsgerr {
     int32_t  error; /* negative errno; 0 acknowledges a mutation */

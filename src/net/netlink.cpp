@@ -9,6 +9,7 @@
 #include <astia/net/control.hpp>
 #include <astia/net/link.hpp>
 #include <astia/net/registry.hpp>
+#include <astia/net/route.hpp>
 
 #include "../proc/proc.hpp"
 
@@ -22,7 +23,7 @@ namespace astia::net {
             u8  data[reply_capacity]{};
         };
 
-        enum class dump_kind : u8 { none, links, addresses };
+        enum class dump_kind : u8 { none, links, addresses, routes };
 
         void copy_bounded(char (&destination)[ASTIA_NL_IFNAME_MAX], const char* source) {
             u32 index = 0;
@@ -131,6 +132,88 @@ namespace astia::net {
             }
 
             copy_bounded(row.name, device.name());
+        }
+
+        void fill_route(const net::route& value, astia_nl_route& row) {
+            row                    = {};
+            row.index              = value.index;
+            row.table              = value.table;
+            row.metric             = value.metric;
+            row.family             = static_cast<u16>(value.destination.family);
+            row.destination_length = value.destination_length;
+            row.gateway_length     = value.gateway.valid() ? value.gateway.length : 0;
+            row.address_length     = value.destination.length;
+
+            if ((value.flags & route_onlink) != 0)
+                row.flags |= ASTIA_NL_ROUTE_ONLINK;
+
+            if ((value.flags & route_reject) != 0)
+                row.flags |= ASTIA_NL_ROUTE_REJECT;
+
+            if ((value.flags & route_blackhole) != 0)
+                row.flags |= ASTIA_NL_ROUTE_BLACKHOLE;
+
+            for (u8 i = 0; i < row.address_length; ++i) {
+                row.destination[i] = value.destination.bytes[i];
+            }
+
+            for (u8 i = 0; i < row.gateway_length; ++i) {
+                row.gateway[i] = value.gateway.bytes[i];
+            }
+
+            netdev* device = find_device(value.index);
+            if (device != nullptr)
+                copy_bounded(row.name, device->name());
+        }
+
+        bool wire_route(const astia_nl_route& request, netdev& device, net::route& out) {
+            if (request.family != static_cast<u16>(address_family::inet) &&
+                request.family != static_cast<u16>(address_family::inet6))
+                return false;
+
+            const auto family = static_cast<address_family>(request.family);
+
+            const u8 width = route_address_bytes(family);
+
+            if (width == 0 || request.address_length != width ||
+                request.destination_length > static_cast<u8>(width * 8) ||
+                (request.gateway_length != 0 && request.gateway_length != width))
+                return false;
+
+            const u32 index = devices().index_of(device);
+            if (index == 0)
+                return false;
+
+            out             = {};
+            out.index       = index;
+            out.table       = request.table == 0 ? static_cast<u32>(ASTIA_NL_TABLE_MAIN)
+                                                 : request.table;
+            out.metric      = request.metric;
+            out.destination = address::from_address(family, request.destination,
+                                                    request.address_length);
+            out.destination_length = request.destination_length;
+
+            if (!out.destination.valid())
+                return false;
+
+            if (request.gateway_length != 0) {
+                out.gateway = address::from_address(family, request.gateway,
+                                                    request.gateway_length);
+
+                if (!out.gateway.valid())
+                    return false;
+            }
+
+            if ((request.flags & ASTIA_NL_ROUTE_ONLINK) != 0)
+                out.flags |= route_onlink;
+
+            if ((request.flags & ASTIA_NL_ROUTE_REJECT) != 0)
+                out.flags |= route_reject;
+
+            if ((request.flags & ASTIA_NL_ROUTE_BLACKHOLE) != 0)
+                out.flags |= route_blackhole;
+
+            return true;
         }
 
         u32 write_message(span<u8> out, u16 type, const void* body, u32 body_length,
@@ -294,11 +377,19 @@ namespace astia::net {
                     _dump_seq     = header.seq;
 
                     return 0;
+                case ASTIA_NL_GETROUTE:
+                    _dump       = dump_kind::routes;
+                    _dump_route = 0;
+                    _dump_seq   = header.seq;
+
+                    return 0;
                 case ASTIA_NL_SETLINK:
                 case ASTIA_NL_SETADDR:
                 case ASTIA_NL_DELADDR:
                 case ASTIA_NL_SETGATEWAY:
                 case ASTIA_NL_DELGATEWAY:
+                case ASTIA_NL_SETROUTE:
+                case ASTIA_NL_DELROUTE:
                     return mutate(header.type, header.seq, body, header.length);
                 default:
                     return queue_error(header.seq, -EOPNOTSUPP, header.length);
@@ -312,6 +403,32 @@ namespace astia::net {
                     return queue_error(seq, -EPERM, original_length);
 
                 long rc = -EINVAL;
+
+                if (type == ASTIA_NL_SETROUTE || type == ASTIA_NL_DELROUTE) {
+                    if (body.size() != sizeof(astia_nl_route))
+                        return queue_error(seq, -EINVAL, original_length);
+
+                    astia_nl_route request{};
+
+                    __builtin_memcpy(&request, body.data(), sizeof request);
+
+                    netdev* device = resolve(request);
+                    if (device == nullptr)
+                        return queue_error(seq, -ENODEV, original_length);
+
+                    net::route value{};
+
+                    if (!wire_route(request, *device, value))
+                        return queue_error(seq, -EINVAL, original_length);
+
+                    const bool changed = type == ASTIA_NL_SETROUTE ? add_route(value)
+                                                                   : remove_route(value);
+
+                    return queue_error(
+                        seq,
+                        changed ? 0 : (type == ASTIA_NL_SETROUTE ? -ENOMEM : -ENOENT),
+                        original_length);
+                }
 
                 if (type == ASTIA_NL_SETLINK) {
                     if (body.size() != sizeof(astia_nl_link))
@@ -443,6 +560,21 @@ namespace astia::net {
                     }
                 }
 
+                else if (_dump == dump_kind::routes) {
+                    net::route value{};
+
+                    if (route_at(_dump_route, value)) {
+                        ++_dump_route;
+
+                        astia_nl_route row{};
+
+                        fill_route(value, row);
+
+                        return write_message(out, ASTIA_NL_GETROUTE, &row, sizeof row,
+                                             _dump_seq);
+                    }
+                }
+
                 const u32 seq = _dump_seq;
 
                 _dump = dump_kind::none;
@@ -451,6 +583,17 @@ namespace astia::net {
             }
 
             netdev* resolve(const astia_nl_link& request) {
+                if (request.index != 0)
+                    return find_device(request.index);
+
+                char name[ASTIA_NL_IFNAME_MAX]{};
+
+                copy_bounded(name, request.name);
+
+                return find_device(name);
+            }
+
+            netdev* resolve(const astia_nl_route& request) {
                 if (request.index != 0)
                     return find_device(request.index);
 
@@ -501,6 +644,7 @@ namespace astia::net {
             dump_kind _dump         = dump_kind::none;
             u32       _dump_device  = 0;
             u32       _dump_address = 0;
+            u32       _dump_route   = 0;
             u32       _dump_seq     = 0;
         };
 
