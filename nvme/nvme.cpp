@@ -37,10 +37,12 @@ namespace {
     };
 
     struct sync_request {
-        bool           used      = false;
-        bool           completed = false;
-        unsigned short cid       = 0;
-        unsigned       status    = 0;
+        bool           used        = false;
+        bool           completed   = false;
+        bool           quarantined = false;
+        unsigned short cid         = 0;
+        unsigned       status      = 0;
+        dma            bounce;
     };
 
     struct controller;
@@ -56,11 +58,12 @@ namespace {
     struct async_request {
         bool                used          = false;
         bool                canceled      = false;
+        bool                completed     = false;
+        bool                hardware_done = false;
+        bool                quarantined   = false;
         unsigned short      cid           = 0;
         astia::io::request* request       = nullptr;
         long                result        = 0;
-        bool                completed     = false;
-        bool                hardware_done = false;
         dma                 bounce;
     };
 
@@ -72,24 +75,26 @@ namespace {
         unsigned                  namespace_count = 0;
         char                      path_base[32]{};
         namespace_device          namespaces[max_namespaces]{};
-        unsigned short            admin_sq_tail     = 0;
-        unsigned short            admin_cq_head     = 0;
-        unsigned short            io_sq_tail        = 0;
-        unsigned short            io_cq_head        = 0;
-        unsigned char             admin_cq_phase    = 1;
-        unsigned char             io_cq_phase       = 1;
-        unsigned short            admin_cid         = 1;
-        unsigned short            io_cid            = 1;
-        bool                      started           = false;
-        bool                      recovering        = false;
-        bool                      msix_active       = false;
-        bool                      quiescing         = false;
-        bool                      quiesce_safe      = true;
-        bool                      release_pending   = false;
-        bool                      dma_enabled       = false;
-        volatile bool             interrupt_pending = false;
-        bool                      servicing_cq      = false;
-        unsigned                  interrupts_seen   = 0;
+        unsigned short            admin_sq_tail      = 0;
+        unsigned short            admin_cq_head      = 0;
+        unsigned short            io_sq_tail         = 0;
+        unsigned short            io_cq_head         = 0;
+        unsigned char             admin_cq_phase     = 1;
+        unsigned char             io_cq_phase        = 1;
+        unsigned short            admin_cid          = 1;
+        unsigned short            io_cid             = 1;
+        bool                      started            = false;
+        bool                      failed             = false;
+        bool                      recovering         = false;
+        bool                      last_reset_stopped = false;
+        bool                      msix_active        = false;
+        bool                      quiescing          = false;
+        bool                      quiesce_safe       = true;
+        bool                      release_pending    = false;
+        bool                      dma_enabled        = false;
+        volatile bool             interrupt_pending  = false;
+        bool                      servicing_cq       = false;
+        unsigned                  interrupts_seen    = 0;
         astia::module::msix_route msix_route{};
         async_request             async_requests[max_async_requests]{};
         sync_request              sync_requests[max_sync_requests]{};
@@ -146,6 +151,8 @@ namespace {
             interrupt_pending = false;
 
             for (sync_request& pending : sync_requests) {
+                pending.bounce.release();
+
                 pending = {};
             }
 
@@ -201,6 +208,33 @@ namespace {
 
             if (pending.request != nullptr && pending.request->device_state() != nullptr)
                 pending.request->wake();
+        }
+
+        void quarantine(async_request& pending) {
+            if (pending.quarantined)
+                return;
+
+            pending.hardware_done = false;
+            pending.quarantined   = true;
+        }
+
+        void quarantine_inflight() {
+            for (async_request& pending : async_requests) {
+                if (pending.used && !pending.hardware_done)
+                    quarantine(pending);
+            }
+        }
+
+        bool confirm_device_stopped() {
+            const bool reset_confirmed = abort_controller();
+            if (!reset_confirmed) {
+                failed  = true;
+                started = false;
+
+                quarantine_inflight();
+            }
+
+            return reset_confirmed;
         }
 
         struct service_guard {
@@ -262,8 +296,11 @@ namespace {
 
         void end_sync(unsigned short cid) {
             sync_request* pending = find_sync(cid);
-            if (pending != nullptr)
+            if (pending != nullptr) {
+                pending->bounce.release();
+
                 *pending = {};
+            }
         }
 
         bool take_sync_completion(unsigned short cid, unsigned& status) {
@@ -273,8 +310,6 @@ namespace {
                 return false;
 
             status = pending->status;
-
-            *pending = {};
 
             return true;
         }
@@ -328,7 +363,7 @@ namespace {
                     if (found.request->device_state() != nullptr)
                         found.request->wake();
                 }
-                else {
+                else if (!found.quarantined) {
                     found.bounce.release();
 
                     found = {};
@@ -373,6 +408,8 @@ namespace {
         }
 
         bool recover_controller() {
+            last_reset_stopped = false;
+
             if (recovering)
                 return false;
 
@@ -384,6 +421,9 @@ namespace {
             const bool masked =
                 !interrupts || astia::module::pci_msix_disable(&msix_route);
             const bool reset = masked && controller_reset();
+
+            last_reset_stopped = reset;
+
             if (reset)
                 acknowledge_async_hardware();
 
@@ -411,22 +451,25 @@ namespace {
             return true;
         }
 
-        void abort_controller() {
+        bool abort_controller() {
             if (recovering) {
                 started = false;
 
-                return;
+                return false;
             }
 
             if (!recover_controller())
                 started = false;
+
+            return last_reset_stopped;
         }
 
         bool valid_transfer(const namespace_device& value, void* buffer, unsigned length,
                             unsigned long long offset) const {
             return value.owner == this &&
-                   nvme_protocol::valid_transfer({started, value.size, value.block_size},
-                                                 buffer, length, offset);
+                   nvme_protocol::valid_transfer(
+                       {started && !failed, value.size, value.block_size}, buffer, length,
+                       offset);
         }
 
         bool set_prp(command& value, uint64_t physical, unsigned length) {
@@ -677,7 +720,7 @@ namespace {
         }
 
         bool flush(namespace_device& value) {
-            if (!started || value.owner != this)
+            if (!started || failed || value.owner != this)
                 return false;
 
             unsigned short cid = 0;
@@ -692,7 +735,11 @@ namespace {
 
             submit_io(request);
 
-            return poll_io(cid) == 0;
+            const unsigned status = poll_io(cid);
+
+            (void) finish_sync(cid);
+
+            return status == 0;
         }
 
         bool create_io_queues() {
@@ -720,7 +767,7 @@ namespace {
         }
 
         int submit_async(namespace_device& value, astia::io::request& request) {
-            if (quiescing || !started)
+            if (quiescing || !started || failed)
                 return -19;
 
             if (request.direction() != astia::io::direction::input &&
@@ -818,8 +865,23 @@ namespace {
                 if (!pending.used || pending.request != &request)
                     continue;
 
-                if (!pending.completed && request.timeout_expired())
-                    finish_async(pending, -110);
+                if (!pending.completed && request.timeout_expired()) {
+                    const bool reset_confirmed = confirm_device_stopped();
+
+                    pending.result    = -110;
+                    pending.completed = true;
+
+                    if (reset_confirmed) {
+                        pending.hardware_done = true;
+                    }
+                    else {
+                        quarantine(pending);
+
+                        if (pending.request != nullptr &&
+                            pending.request->device_state() != nullptr)
+                            pending.request->wake();
+                    }
+                }
 
                 return 0;
             }
@@ -830,14 +892,19 @@ namespace {
         bool complete_async(astia::io::request& request, long& result) {
             for (async_request& pending : async_requests) {
                 if (!pending.used || pending.request != &request || !pending.completed ||
-                    !pending.hardware_done)
+                    !(pending.hardware_done || pending.quarantined))
                     continue;
 
                 result = pending.result;
 
-                pending.bounce.release();
+                if (pending.quarantined) {
+                    pending.request = nullptr;
+                }
+                else {
+                    pending.bounce.release();
 
-                pending = {};
+                    pending = {};
+                }
 
                 if (release_pending)
                     release();
@@ -901,7 +968,9 @@ namespace {
         }
 
         bool start() {
-            quiescing = false;
+            quiescing          = false;
+            failed             = false;
+            last_reset_stopped = false;
 
             if (!astia::module::pci_enable_bus_master(pci))
                 return false;
@@ -971,6 +1040,43 @@ namespace {
             doorbell(1, false, io_sq_tail);
         }
 
+        long timeout_sync(unsigned short cid) {
+            const bool reset_confirmed = confirm_device_stopped();
+
+            sync_request* pending = find_sync(cid);
+
+            if (pending != nullptr) {
+                if (reset_confirmed) {
+                    pending->bounce.release();
+
+                    *pending = {};
+                }
+                else {
+                    pending->quarantined = true;
+                }
+            }
+
+            return -110;
+        }
+
+        bool finish_sync(unsigned short cid) {
+            sync_request* pending = find_sync(cid);
+            if (pending == nullptr)
+                return true;
+
+            if (pending->completed) {
+                pending->bounce.release();
+
+                *pending = {};
+
+                return true;
+            }
+
+            pending->quarantined = true;
+
+            return false;
+        }
+
         unsigned poll_io(unsigned short cid) {
             unsigned status = 0;
 
@@ -999,9 +1105,7 @@ namespace {
                 asm volatile("pause");
             }
 
-            end_sync(cid);
-
-            abort_controller();
+            (void) timeout_sync(cid);
 
             return ~0u;
         }
@@ -1011,13 +1115,20 @@ namespace {
             if (!valid_transfer(value, buffer, length, offset))
                 return -5;
 
+            unsigned short cid = 0;
+
+            if (!begin_sync(cid))
+                return -16;
+
+            sync_request*            pending  = find_sync(cid);
             astia::u64               physical = 0;
             astia::module::user_pin* token    = nullptr;
 
-            if (!astia::module::pin_user_write(buffer, length, &physical, &token))
-                return -14;
+            if (!astia::module::pin_user_write(buffer, length, &physical, &token)) {
+                end_sync(cid);
 
-            dma bounce;
+                return -14;
+            }
 
             const bool direct = nvme_protocol::fits_one_page(physical, length);
             if (!direct) {
@@ -1025,18 +1136,16 @@ namespace {
 
                 token = nullptr;
 
-                if (!bounce.allocate(nvme_protocol::page_count(length)))
-                    return -12;
+                if (!pending->bounce.allocate(nvme_protocol::page_count(length))) {
+                    end_sync(cid);
 
-                physical = bounce.physical();
+                    return -12;
+                }
+
+                physical = pending->bounce.physical();
             }
 
             command request{};
-
-            unsigned short cid = 0;
-
-            if (!begin_sync(cid))
-                return -16;
 
             request.dword[0] = io_read | (static_cast<unsigned>(cid) << 16);
             request.dword[1] = value.id;
@@ -1059,11 +1168,17 @@ namespace {
             const unsigned status = poll_io(cid);
             long           result = status == 0 ? static_cast<long>(length) : -5;
 
-            if (!direct && result > 0 &&
-                !astia::module::copy_out(buffer, length, bounce.data()))
-                result = -14;
+            if (!direct && result > 0) {
+                sync_request* done = find_sync(cid);
 
-            if (token != nullptr)
+                if (done == nullptr ||
+                    !astia::module::copy_out(buffer, length, done->bounce.data()))
+                    result = -14;
+            }
+
+            const bool dma_safe = finish_sync(cid);
+
+            if (token != nullptr && dma_safe)
                 astia::module::unpin(token);
 
             return result;
@@ -1074,13 +1189,20 @@ namespace {
             if (!valid_transfer(value, const_cast<void*>(buffer), length, offset))
                 return -22;
 
+            unsigned short cid = 0;
+
+            if (!begin_sync(cid))
+                return -16;
+
+            sync_request*            pending  = find_sync(cid);
             astia::u64               physical = 0;
             astia::module::user_pin* token    = nullptr;
 
-            if (!astia::module::pin_user_read(buffer, length, &physical, &token))
-                return -14;
+            if (!astia::module::pin_user_read(buffer, length, &physical, &token)) {
+                end_sync(cid);
 
-            dma bounce;
+                return -14;
+            }
 
             const bool direct = nvme_protocol::fits_one_page(physical, length);
             if (!direct) {
@@ -1088,25 +1210,23 @@ namespace {
 
                 token = nullptr;
 
-                if (!bounce.allocate(nvme_protocol::page_count(length)))
+                if (!pending->bounce.allocate(nvme_protocol::page_count(length))) {
+                    end_sync(cid);
+
                     return -12;
+                }
 
                 auto* source = static_cast<const unsigned char*>(buffer);
-                auto* target = static_cast<unsigned char*>(bounce.data());
+                auto* target = static_cast<unsigned char*>(pending->bounce.data());
 
                 for (unsigned i = 0; i < length; ++i) {
                     target[i] = source[i];
                 }
 
-                physical = bounce.physical();
+                physical = pending->bounce.physical();
             }
 
             command request{};
-
-            unsigned short cid = 0;
-
-            if (!begin_sync(cid))
-                return -16;
 
             request.dword[0] = io_write | (static_cast<unsigned>(cid) << 16);
             request.dword[1] = value.id;
@@ -1126,9 +1246,10 @@ namespace {
 
             submit_io(request);
 
-            const unsigned status = poll_io(cid);
+            const unsigned status   = poll_io(cid);
+            const bool     dma_safe = finish_sync(cid);
 
-            if (token != nullptr)
+            if (token != nullptr && dma_safe)
                 astia::module::unpin(token);
 
             return status == 0 ? static_cast<long>(length) : -5;
@@ -1141,8 +1262,9 @@ namespace {
             quiescing    = true;
             quiesce_safe = true;
 
-            if (registers != nullptr && (read32(0x14) & 1) != 0) {
-                write32(0x14, 0);
+            if (registers != nullptr) {
+                if ((read32(0x14) & 1) != 0)
+                    write32(0x14, 0);
 
                 quiesce_safe = wait_ready(false);
             }
@@ -1159,10 +1281,29 @@ namespace {
             }
 
             fail_async_requests(-19);
-            acknowledge_async_hardware();
 
+            if (quiesce_safe) {
+                acknowledge_async_hardware();
+            }
+            else {
+                failed = true;
+
+                quarantine_inflight();
+            }
+        }
+
+        void release_stopped_requests() {
             for (async_request& pending : async_requests) {
-                if (!pending.used || pending.request != nullptr || !quiesce_safe)
+                if (!pending.used || pending.request != nullptr)
+                    continue;
+
+                pending.bounce.release();
+
+                pending = {};
+            }
+
+            for (sync_request& pending : sync_requests) {
+                if (!pending.used || (!pending.quarantined && !pending.completed))
                     continue;
 
                 pending.bounce.release();
@@ -1196,7 +1337,17 @@ namespace {
                 return;
             }
 
+            release_stopped_requests();
+
             for (const async_request& pending : async_requests) {
+                if (pending.used) {
+                    release_pending = true;
+
+                    return;
+                }
+            }
+
+            for (const sync_request& pending : sync_requests) {
                 if (pending.used) {
                     release_pending = true;
 

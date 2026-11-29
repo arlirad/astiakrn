@@ -12,6 +12,10 @@ namespace {
         return observed_controller != nullptr && observed_registers != nullptr &&
                observed_registers[0x14] == 0;
     }
+
+    bool nvme_stopped_without_release() {
+        return nvme_stopped() && nvme_test::released_dma_count == 0;
+    }
 }
 
 int main() {
@@ -165,6 +169,57 @@ int main() {
         assert((pci.command & (1u << 2)) == 0);
         assert(stopped.release_pending);
         assert(nvme_test::dma_release_count == releases_before);
+    }
+
+    {
+        nvme_test::reset_release_tracking();
+
+        controller                               quarantined{};
+        astia::hw::pci_device                    pci{};
+        alignas(unsigned) volatile unsigned char registers[0x20]{};
+
+        nvme_test::host_dma = true;
+        registers[0x14]     = 1;
+        registers[0x1c]     = 0;
+
+        quarantined.pci         = &pci;
+        quarantined.registers   = registers;
+        quarantined.started     = true;
+        quarantined.dma_enabled = true;
+
+        pci.command            = 1u << 2;
+        pci.bus_master_enabled = true;
+
+        auto& stalled = quarantined.async_requests[0];
+
+        stalled.used          = true;
+        stalled.completed     = true;
+        stalled.quarantined   = true;
+        stalled.hardware_done = false;
+        stalled.request       = nullptr;
+
+        assert(stalled.bounce.allocate());
+
+        observed_controller             = &quarantined;
+        observed_registers              = registers;
+        nvme_test::before_disable_check = &nvme_stopped_without_release;
+
+        const unsigned release_index = nvme_test::released_dma_count;
+
+        quarantined.stop();
+
+        assert(registers[0x14] == 0);
+        assert(!pci.bus_master_enabled);
+        assert((pci.command & (1u << 2)) == 0);
+        assert(!stalled.used);
+        assert(nvme_test::released_dma_count > release_index);
+        assert(nvme_test::dma_release_sequence[release_index] >
+               nvme_test::bus_master_disable_sequence);
+
+        nvme_test::host_dma             = false;
+        nvme_test::before_disable_check = nullptr;
+        observed_controller             = nullptr;
+        observed_registers              = nullptr;
     }
 
     return 0;
