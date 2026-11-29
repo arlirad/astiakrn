@@ -2577,6 +2577,7 @@ if (ARCH STREQUAL "x86_64")
                     ${_libc_shared_so} -lgcc
                     DEPENDS ${_native_sources} ${_native_extra_objects}
                     ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/daemond.h
+                    ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/reply.h
                     ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/units.h
                     ${ASTIA_KERNEL_SOURCE_DIR}/../libc/include/daemon_protocol.h
                     ${ASTIA_KERNEL_SOURCE_DIR}/../utils/coreutils/src/common.h
@@ -2591,7 +2592,8 @@ if (ARCH STREQUAL "x86_64")
         astia_add_native_program(native_daemond
                 ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/daemond.c ""
                 ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/units.c
-                ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/stop.c)
+                ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/stop.c
+                ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/reply.c)
         astia_add_native_program(native_daemondctl
                 ${ASTIA_KERNEL_SOURCE_DIR}/../utils/coreutils/src/daemonctl.c
                 ${ASTIA_KERNEL_SOURCE_DIR}/../utils/coreutils/src)
