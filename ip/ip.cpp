@@ -21,13 +21,15 @@ namespace {
     /// Until DHCP/configuration exists, every Ethernet link gets the static
     /// QEMU user-net address.
     astia::core::hook::outcome on_link_bound(astia::net::link& value) {
-        if (value.kind() == astia::net::link_kind::ethernet) {
+        if (value.kind() == astia::net::link_kind::ethernet &&
+            value.protocol_address_count(astia::net::protocol_id::ipv4) == 0) {
             const astia::ip::ipv4_address local{astia::ip::default_local_address};
 
             const bool assigned =
                 value.assign_address(astia::net::protocol_id::ipv4,
                                      astia::span<const astia::u8>(
-                                         local.bytes(), astia::ip::ipv4_address::size));
+                                         local.bytes(), astia::ip::ipv4_address::size),
+                                     24);
 
             logs::info("ethernet link bound, address %s", assigned ? "ok" : "failed");
         }

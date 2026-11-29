@@ -107,7 +107,8 @@ namespace astia::eth {
         if (!device)
             co_return error_t::enodev;
 
-        if ((device->link_flags() & net::link_up) == 0)
+        if ((device->link_flags() & (net::link_up | net::link_admin_up)) !=
+            (net::link_up | net::link_admin_up))
             co_return error_t::enotconn;
 
         if (dst.family != net::address_family::packet || dst.length != 6)
