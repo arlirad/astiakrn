@@ -55,11 +55,11 @@ namespace astia::eth {
             return result;
         }
 
-        constexpr net::link_address to_link_address() const {
-            return net::link_address::from_packet(bytes, size);
+        constexpr net::address to_link_address() const {
+            return net::address::from_packet(bytes, size);
         }
 
-        static constexpr mac from_link_address(const net::link_address& value) {
+        static constexpr mac from_link_address(const net::address& value) {
             if (value.family != net::address_family::packet || value.length != size)
                 return {};
 

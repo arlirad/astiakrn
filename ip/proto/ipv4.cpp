@@ -49,9 +49,9 @@ namespace astia::ip {
 
         next.egress      = packet.egress;
         next.link_source = packet.link_source;
-        next.source      = net::link_address::from_address(
+        next.source      = net::address::from_address(
             net::address_family::inet, header.source.bytes(), ipv4_address::size);
-        next.destination = net::link_address::from_address(
+        next.destination = net::address::from_address(
             net::address_family::inet, header.destination.bytes(), ipv4_address::size);
         next.payload =
             packet.payload.slice(static_cast<u32>(header_length),

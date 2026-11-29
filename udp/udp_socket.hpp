@@ -16,8 +16,8 @@ namespace astia::udp {
     /// A UDP endpoint address.  An invalid `host` means "any local address"
     /// for bind, matching the IPv4 wildcard bind.
     struct endpoint {
-        net::link_address host{};
-        net::port         port{};
+        net::address host{};
+        net::port    port{};
 
         bool valid() const {
             return port.value() != 0 && host.family == net::address_family::inet &&
@@ -29,11 +29,11 @@ namespace astia::udp {
     /// neighbour resolution stay outside UDP; the caller passes the resolved
     /// egress link and next-hop link address.
     struct route {
-        net::link*        egress = nullptr;
-        net::link_address link_destination{};
-        net::link_address source{};
-        net::link_address destination{};
-        core::cltoken     token{};
+        net::link*    egress = nullptr;
+        net::address  link_destination{};
+        net::address  source{};
+        net::address  destination{};
+        core::cltoken token{};
     };
 
     /// One receive.  `length` is the number of payload bytes copied into the
@@ -105,11 +105,11 @@ namespace astia::udp {
         friend class udp_protocol;
 
         struct datagram final {
-            datagram*         next = nullptr;
-            net::link_address source_host{};
-            net::port         source_port{};
-            u32               length = 0;
-            u8*               data   = nullptr;
+            datagram*    next = nullptr;
+            net::address source_host{};
+            net::port    source_port{};
+            u32          length = 0;
+            u8*          data   = nullptr;
         };
 
         enum class waiter_state : u8 {
@@ -143,7 +143,7 @@ namespace astia::udp {
         void reset(udp_protocol& owner);
         void release();
 
-        void deliver(const net::link_address& source_host, net::port source_port,
+        void deliver(const net::address& source_host, net::port source_port,
                      net::packet_view payload);
 
         bool      push(datagram* value);

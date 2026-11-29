@@ -52,9 +52,9 @@ namespace {
         return static_cast<u16>((static_cast<u16>(data[0]) << 8) | data[1]);
     }
 
-    astia::net::link_address address_of(const u8* bytes) {
-        return astia::net::link_address::from_address(astia::net::address_family::inet,
-                                                      bytes, 4);
+    astia::net::address address_of(const u8* bytes) {
+        return astia::net::address::from_address(astia::net::address_family::inet, bytes,
+                                                 4);
     }
 
     astia::udp::endpoint endpoint_of(const u8* address, u16 port) {
@@ -106,8 +106,7 @@ namespace {
     }
 
     struct capture_link final : astia::net::link {
-        astia::net::link_address address =
-            astia::net::link_address::from_packet(peer_mac, 6);
+        astia::net::address address = astia::net::address::from_packet(peer_mac, 6);
 
         astia::net::link_kind kind() const override {
             return astia::net::link_kind::ethernet;
@@ -117,13 +116,12 @@ namespace {
             return astia::net::hardware_type::ethernet;
         }
 
-        const astia::net::link_address& local_address() const override {
+        const astia::net::address& local_address() const override {
             return address;
         }
 
-        astia::core::task<void> send(const astia::net::link_address&,
-                                     astia::net::protocol_id, span<const u8>,
-                                     astia::core::cltoken) override {
+        astia::core::task<void> send(const astia::net::address&, astia::net::protocol_id,
+                                     span<const u8>, astia::core::cltoken) override {
             co_return astia::error_t::enone;
         }
 
@@ -132,11 +130,11 @@ namespace {
 
     struct capture_ipv4 final : astia::net::protocol {
         alignas(8) u8 datagram[2048]{};
-        u32                      length  = 0;
-        bool                     saw_udp = false;
-        astia::net::protocol_id  upper   = astia::net::protocol_id::none;
-        astia::net::link_address source{};
-        astia::net::link_address destination{};
+        u32                     length  = 0;
+        bool                    saw_udp = false;
+        astia::net::protocol_id upper   = astia::net::protocol_id::none;
+        astia::net::address     source{};
+        astia::net::address     destination{};
 
         astia::net::protocol_id id() const override {
             return astia::net::protocol_id::ipv4;
@@ -496,7 +494,7 @@ namespace {
         // Malformed addresses are rejected.
         astia::udp::endpoint malformed{};
 
-        malformed.host = astia::net::link_address::from_packet(peer_mac, 6);
+        malformed.host = astia::net::address::from_packet(peer_mac, 6);
         malformed.port = 4300;
 
         assert(drive(third->bind(malformed)) == -EINVAL);
@@ -520,7 +518,7 @@ namespace {
         astia::udp::route path{};
 
         path.egress           = &link;
-        path.link_destination = astia::net::link_address::from_packet(peer_mac, 6);
+        path.link_destination = astia::net::address::from_packet(peer_mac, 6);
         path.source           = address_of(local_ip);
         path.destination      = address_of(source_ip);
 

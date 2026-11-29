@@ -21,11 +21,11 @@ namespace astia::eth {
         bool attach(net::netdev& device, const mm::shptr<net::netdev>& reference);
         void detach();
 
-        net::link_kind           kind() const override;
-        net::hardware_type       hardware() const override;
-        const net::link_address& local_address() const override;
+        net::link_kind      kind() const override;
+        net::hardware_type  hardware() const override;
+        const net::address& local_address() const override;
 
-        core::task<void> send(const net::link_address& dst, net::protocol_id protocol,
+        core::task<void> send(const net::address& dst, net::protocol_id protocol,
                               span<const u8> payload, core::cltoken token) override;
 
         void rx(net::packet_view packet) override;
@@ -48,7 +48,7 @@ namespace astia::eth {
 
         mm::shweak<net::netdev> _dev{};
         mac                     _mac{};
-        net::link_address       _address{};
+        net::address            _address{};
         bool                    _bound = false;
         tx_slot                 _tx[tx_slots]{};
     };

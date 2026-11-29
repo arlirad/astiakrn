@@ -15,8 +15,8 @@ namespace astia::tcp {
 
     /// One TCP endpoint address.  The host must be a four-byte INET address.
     struct endpoint {
-        net::link_address host{};
-        net::port         port{};
+        net::address host{};
+        net::port    port{};
 
         bool valid() const {
             return port.value() != 0 && host.family == net::address_family::inet &&
@@ -27,10 +27,10 @@ namespace astia::tcp {
     /// Resolved path for one segment.  Routing and neighbour discovery stay
     /// outside TCP, exactly like the UDP transport.
     struct route {
-        net::link*        egress = nullptr;
-        net::link_address link_destination{};
-        net::link_address source{};
-        net::link_address destination{};
+        net::link*   egress = nullptr;
+        net::address link_destination{};
+        net::address source{};
+        net::address destination{};
     };
 
     enum class connection_state : u8 {
@@ -70,10 +70,10 @@ namespace astia::tcp {
         endpoint         local{};
         endpoint         remote{};
 
-        net::link*        egress = nullptr;
-        net::link_address link_destination{};
-        net::link_address source{};
-        net::link_address destination{};
+        net::link*   egress = nullptr;
+        net::address link_destination{};
+        net::address source{};
+        net::address destination{};
 
         u32 snd_una     = 0;
         u32 snd_nxt     = 0;
