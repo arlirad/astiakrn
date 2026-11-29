@@ -850,7 +850,14 @@ namespace astia::proc {
     }
 
     mm::shptr<thread> process::thread_at(u32 index) const {
-        return index < max_threads_per_process ? _threads[index] : mm::shptr<thread>{};
+        if (index >= max_threads_per_process)
+            return {};
+
+        // The slot clear runs under this lock; copying outside it could read a
+        // torn control pointer or retain after the last reference was dropped.
+        arch::interrupt_spinlock_guard guard(_lifecycle_lock);
+
+        return _threads[index];
     }
 
     cpu_usage process::cpu_accounting() {

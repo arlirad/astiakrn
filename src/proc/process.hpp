@@ -432,10 +432,20 @@ namespace astia::proc {
         void expire_signal_waiters(u64 now);
         void wake_signal_waiters();
 
-        bool              add_thread(const mm::shptr<thread>& value);
+        bool add_thread(const mm::shptr<thread>& value);
+        /// Retained snapshot of the thread in `index`, or empty when the slot
+        /// is vacant.  The copy happens under the lifecycle lock, so it cannot
+        /// race a slot clear; the returned reference keeps the thread object
+        /// alive after the lock is released, but the slot may already have
+        /// been vacated, so callers must treat the result as a snapshot and
+        /// re-check the thread's state.
         mm::shptr<thread> thread_at(u32 index) const;
 
+        /// Occupied-slot count, read under the lifecycle lock so a concurrent
+        /// add/take cannot tear the value.
         u32 thread_count() const {
+            arch::interrupt_spinlock_guard guard(_lifecycle_lock);
+
             return _thread_count;
         }
 
@@ -780,8 +790,10 @@ namespace astia::proc {
         mmap_region*           _mmap_regions = nullptr; // base-sorted
         core::clsource         _cancellation_root{};
         // Lifecycle/thread state is process-local; keeping this lock on the
-        // object avoids serializing unrelated processes.
-        core::spinlock _lifecycle_lock{};
+        // object avoids serializing unrelated processes.  Mutable so const
+        // snapshot accessors (thread_at, thread_count) still serialize with
+        // the mutating slot operations.
+        mutable core::spinlock _lifecycle_lock{};
         // Credentials, groups, session/job-control metadata, and rlimits are
         // read frequently but are independent of thread lifetime and waits.
         mutable core::spinlock _metadata_lock{};

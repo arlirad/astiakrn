@@ -1470,6 +1470,17 @@ target_link_options(astia_process_mmap_test PRIVATE -Wl,--gc-sections)
 target_link_libraries(astia_process_mmap_test PRIVATE Threads::Threads)
 astia_add_test_label(astia_process_mmap_test "deterministic;proc")
 
+astia_add_host_test(astia_process_thread_at_test
+        process_thread_at_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/process.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/thread.cpp
+)
+target_compile_options(astia_process_thread_at_test PRIVATE
+        -ffunction-sections -fdata-sections)
+target_link_options(astia_process_thread_at_test PRIVATE -Wl,--gc-sections)
+target_link_libraries(astia_process_thread_at_test PRIVATE Threads::Threads)
+astia_add_test_label(astia_process_thread_at_test "deterministic;proc")
+
 astia_add_arena_test(astia_process_credentials_test
         process_credentials_test.cpp
         process_mmap_stubs.cpp
