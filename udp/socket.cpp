@@ -182,10 +182,13 @@ namespace astia::udp {
                     co_return result;
                 }
 
-                result.length = received.value;
+                result.length = received.value.length;
 
-                if (result.length >= 0)
+                if (result.length >= 0) {
+                    result.datagram_length = received.value.datagram_length;
+
                     to_sockaddr(source, result.source);
+                }
 
                 co_return result;
             }

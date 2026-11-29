@@ -36,6 +36,14 @@ namespace astia::udp {
         core::cltoken     token{};
     };
 
+    /// One receive.  `length` is the number of payload bytes copied into the
+    /// caller's buffer (or a negative errno); `datagram_length` is the full
+    /// datagram size, so a short buffer can report that it truncated.
+    struct receive_result {
+        i64 length          = 0;
+        u32 datagram_length = 0;
+    };
+
     /// One UDP socket.  Every operation that can wait on the network is a
     /// coroutine: bind/connect complete synchronously, send awaits the IPv4
     /// transmit path, and receive parks on a one-shot completion until RX
@@ -70,13 +78,14 @@ namespace astia::udp {
         core::task<i64> send(net::packet_builder& builder, span<const u8> payload,
                              endpoint destination, route path);
 
-        /// Await one datagram.  A short buffer truncates the payload but
-        /// still returns the original datagram length, like recvfrom(2).
-        core::task<i64> receive(span<u8> buffer, endpoint& source,
-                                core::cltoken token = {});
+        /// Await one datagram.  A short buffer truncates the copy: `length`
+        /// reports the bytes copied and `datagram_length` the full size of
+        /// the datagram.  The datagram is consumed either way.
+        core::task<receive_result> receive(span<u8> buffer, endpoint& source,
+                                           core::cltoken token = {});
 
         /// Non-blocking variant used by polling consumers and tests.
-        i64 try_receive(span<u8> buffer, endpoint& source);
+        receive_result try_receive(span<u8> buffer, endpoint& source);
 
         bool readable() const;
 
