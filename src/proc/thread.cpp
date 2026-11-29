@@ -337,6 +337,12 @@ namespace astia::proc {
         if (cancellation_pending())
             return false;
 
+        if (_wait_wake_pending) {
+            _wait_wake_pending = false;
+
+            return false;
+        }
+
         _async_wait_handle = continuation;
 
         // Re-check under the park lock: a cancellation that lands after the
@@ -373,6 +379,7 @@ namespace astia::proc {
 
             continuation       = _async_wait_handle;
             _async_wait_handle = {};
+            _wait_wake_pending = !continuation.address();
         }
 
         if (!continuation.address())

@@ -1040,6 +1040,473 @@ static int libc_exit_parked_waiters(void) {
     return 0;
 }
 
+/* 53-55: a parked waitpid must wake for a process-directed caught signal,
+   return EINTR without reaping, and leave the child waitable.  SIG_IGN must
+   not interrupt, and a child exit racing the signal must resolve to either
+   the exit or EINTR without losing the child. */
+
+static volatile int libc_wait_signal_child;
+static volatile int libc_wait_signal_cycles;
+static volatile int libc_wait_signal_ready;
+static volatile int libc_wait_signal_done;
+static volatile int libc_wait_signal_handler_calls;
+static volatile int libc_wait_signal_status;
+static volatile int libc_wait_signal_result;
+static volatile int libc_wait_signal_errno;
+
+static void libc_wait_signal_handler(int signal_number) {
+    (void) signal_number;
+
+    ++libc_wait_signal_handler_calls;
+}
+
+static void* libc_wait_signal_worker(void* opaque) {
+    (void) opaque;
+
+    sigset_t unblock;
+
+    if (sigemptyset(&unblock) != 0 || sigaddset(&unblock, SIGUSR1) != 0 ||
+        pthread_sigmask(SIG_UNBLOCK, &unblock, NULL) != 0) {
+        libc_wait_signal_done = -1;
+
+        return (void*) (unsigned long) 1;
+    }
+
+    for (int cycle = 0; cycle < libc_wait_signal_cycles; ++cycle) {
+        int status = 0;
+
+        libc_wait_signal_ready = cycle + 1;
+        errno                  = 0;
+
+        const int result = waitpid((pid_t) libc_wait_signal_child, &status, 0);
+
+        libc_wait_signal_result = result;
+        libc_wait_signal_errno  = errno;
+        libc_wait_signal_status = status;
+
+        if (result != -1 || errno != EINTR) {
+            libc_wait_signal_done = -1;
+
+            return (void*) (unsigned long) 2;
+        }
+
+        libc_wait_signal_done = cycle + 1;
+    }
+
+    return NULL;
+}
+
+static int libc_waitpid_interrupt_cycles(void) {
+    int pipe_fds[2];
+
+    pthread_t        worker;
+    sigset_t         mask;
+    struct sigaction action = {0};
+
+    const int cycles = 8;
+
+    action.sa_handler = libc_wait_signal_handler;
+
+    if (sigemptyset(&mask) != 0 || sigaddset(&mask, SIGUSR1) != 0 ||
+        sigemptyset(&action.sa_mask) != 0 || sigaction(SIGUSR1, &action, NULL) != 0 ||
+        sigprocmask(SIG_BLOCK, &mask, NULL) != 0)
+        return 385;
+
+    if (pipe(pipe_fds) != 0)
+        return 386;
+
+    const pid_t child = fork();
+    if (child < 0)
+        return 387;
+
+    if (child == 0) {
+        char byte;
+
+        close(pipe_fds[1]);
+        (void) read(pipe_fds[0], &byte, 1);
+        _Exit(0);
+    }
+
+    close(pipe_fds[0]);
+
+    libc_wait_signal_child         = child;
+    libc_wait_signal_cycles        = cycles;
+    libc_wait_signal_ready         = 0;
+    libc_wait_signal_done          = 0;
+    libc_wait_signal_handler_calls = 0;
+
+    if (pthread_create(&worker, NULL, libc_wait_signal_worker, NULL) != 0)
+        return 388;
+
+    for (int cycle = 0; cycle < cycles; ++cycle) {
+        int spins = 0;
+
+        while (libc_wait_signal_ready <= cycle) {
+            if (++spins > 100000)
+                return 389;
+
+            sched_yield();
+        }
+
+        for (int i = 0; i < 8; ++i) {
+            sched_yield();
+        }
+
+        if (kill(getpid(), SIGUSR1) != 0)
+            return 390;
+    }
+
+    {
+        int spins = 0;
+
+        while (libc_wait_signal_done < cycles) {
+            if (++spins > 100000)
+                return 391;
+
+            sched_yield();
+        }
+    }
+
+    if (libc_wait_signal_handler_calls != cycles)
+        return 392;
+
+    if (waitpid(child, NULL, WNOHANG) != 0)
+        return 393;
+
+    close(pipe_fds[1]);
+
+    void* result = NULL;
+
+    if (pthread_join(worker, &result) != 0 || result != NULL)
+        return 394;
+
+    int status = 0;
+
+    if (waitpid(child, &status, 0) != child || status != 0)
+        return 395;
+
+    if (sigprocmask(SIG_UNBLOCK, &mask, NULL) != 0)
+        return 396;
+
+    action.sa_handler = SIG_DFL;
+
+    if (sigaction(SIGUSR1, &action, NULL) != 0)
+        return 397;
+
+    return 0;
+}
+
+static volatile int libc_wait_ignore_child;
+static volatile int libc_wait_ignore_ready;
+static volatile int libc_wait_ignore_done;
+static volatile int libc_wait_ignore_result;
+static volatile int libc_wait_ignore_errno;
+static volatile int libc_wait_ignore_status;
+
+static void* libc_wait_ignore_worker(void* opaque) {
+    (void) opaque;
+
+    sigset_t unblock;
+
+    if (sigemptyset(&unblock) != 0 || sigaddset(&unblock, SIGUSR2) != 0 ||
+        pthread_sigmask(SIG_UNBLOCK, &unblock, NULL) != 0) {
+        libc_wait_ignore_done = -1;
+
+        return (void*) (unsigned long) 1;
+    }
+
+    int status = 0;
+
+    libc_wait_ignore_ready = 1;
+    errno                  = 0;
+
+    const int result = waitpid((pid_t) libc_wait_ignore_child, &status, 0);
+
+    libc_wait_ignore_result = result;
+    libc_wait_ignore_errno  = errno;
+    libc_wait_ignore_status = status;
+    libc_wait_ignore_done   = 1;
+
+    return NULL;
+}
+
+static int libc_waitpid_ignored_signal(void) {
+    int pipe_fds[2];
+
+    pthread_t        worker;
+    sigset_t         mask;
+    struct sigaction ignored = {0};
+
+    ignored.sa_handler = SIG_IGN;
+
+    if (sigemptyset(&mask) != 0 || sigaddset(&mask, SIGUSR2) != 0 ||
+        sigemptyset(&ignored.sa_mask) != 0 || sigaction(SIGUSR2, &ignored, NULL) != 0 ||
+        sigprocmask(SIG_BLOCK, &mask, NULL) != 0)
+        return 398;
+
+    if (pipe(pipe_fds) != 0)
+        return 399;
+
+    const pid_t child = fork();
+    if (child < 0)
+        return 400;
+
+    if (child == 0) {
+        char byte;
+
+        close(pipe_fds[1]);
+        (void) read(pipe_fds[0], &byte, 1);
+        _Exit(0);
+    }
+
+    close(pipe_fds[0]);
+
+    libc_wait_ignore_child  = child;
+    libc_wait_ignore_ready  = 0;
+    libc_wait_ignore_done   = 0;
+    libc_wait_ignore_result = 0;
+
+    if (pthread_create(&worker, NULL, libc_wait_ignore_worker, NULL) != 0)
+        return 401;
+
+    {
+        int spins = 0;
+
+        while (!libc_wait_ignore_ready) {
+            if (++spins > 100000)
+                return 402;
+
+            sched_yield();
+        }
+    }
+
+    for (int i = 0; i < 16; ++i) {
+        sched_yield();
+    }
+
+    if (kill(getpid(), SIGUSR2) != 0)
+        return 403;
+
+    for (int i = 0; i < 64; ++i) {
+        sched_yield();
+    }
+
+    if (libc_wait_ignore_done != 0)
+        return 404;
+
+    close(pipe_fds[1]);
+
+    void* result = NULL;
+
+    if (pthread_join(worker, &result) != 0 || result != NULL)
+        return 405;
+
+    if (libc_wait_ignore_result != child || libc_wait_ignore_errno != 0 ||
+        libc_wait_ignore_status != 0)
+        return 406;
+
+    if (sigprocmask(SIG_UNBLOCK, &mask, NULL) != 0)
+        return 407;
+
+    ignored.sa_handler = SIG_DFL;
+
+    if (sigaction(SIGUSR2, &ignored, NULL) != 0)
+        return 408;
+
+    return 0;
+}
+
+static volatile int libc_wait_race_child;
+static volatile int libc_wait_race_iterations;
+static volatile int libc_wait_race_published;
+static volatile int libc_wait_race_ready;
+static volatile int libc_wait_race_done;
+static volatile int libc_wait_race_outcome;
+static volatile int libc_wait_race_handler_calls;
+
+static void libc_wait_race_handler(int signal_number) {
+    (void) signal_number;
+
+    ++libc_wait_race_handler_calls;
+}
+
+static void* libc_wait_race_worker(void* opaque) {
+    (void) opaque;
+
+    sigset_t unblock;
+
+    if (sigemptyset(&unblock) != 0 || sigaddset(&unblock, SIGUSR1) != 0 ||
+        pthread_sigmask(SIG_UNBLOCK, &unblock, NULL) != 0)
+        return (void*) (unsigned long) 1;
+
+    for (int iteration = 0; iteration < libc_wait_race_iterations; ++iteration) {
+        int spins = 0;
+
+        while (libc_wait_race_published <= iteration) {
+            if (++spins > 100000) {
+                libc_wait_race_outcome = 3;
+                libc_wait_race_done    = iteration + 1;
+
+                return (void*) (unsigned long) 1;
+            }
+
+            sched_yield();
+        }
+
+        const int expected = libc_wait_race_child;
+        int       status   = 0;
+
+        libc_wait_race_ready = iteration + 1;
+        errno                = 0;
+
+        const int result = waitpid((pid_t) expected, &status, 0);
+
+        if (result == expected && status == 0)
+            libc_wait_race_outcome = 1;
+        else if (result == -1 && errno == EINTR)
+            libc_wait_race_outcome = 2;
+        else
+            libc_wait_race_outcome = 3;
+
+        libc_wait_race_done = iteration + 1;
+    }
+
+    return NULL;
+}
+
+static int libc_waitpid_signal_race(void) {
+    pthread_t        worker;
+    sigset_t         mask;
+    struct sigaction action = {0};
+
+    const int iterations = 8;
+
+    action.sa_handler = libc_wait_race_handler;
+
+    if (sigemptyset(&mask) != 0 || sigaddset(&mask, SIGUSR1) != 0 ||
+        sigemptyset(&action.sa_mask) != 0 || sigaction(SIGUSR1, &action, NULL) != 0 ||
+        sigprocmask(SIG_BLOCK, &mask, NULL) != 0)
+        return 409;
+
+    libc_wait_race_iterations    = iterations;
+    libc_wait_race_published     = 0;
+    libc_wait_race_ready         = 0;
+    libc_wait_race_done          = 0;
+    libc_wait_race_outcome       = 0;
+    libc_wait_race_handler_calls = 0;
+
+    if (pthread_create(&worker, NULL, libc_wait_race_worker, NULL) != 0)
+        return 410;
+
+    for (int iteration = 0; iteration < iterations; ++iteration) {
+        int pipe_fds[2];
+
+        if (pipe(pipe_fds) != 0)
+            return 411;
+
+        const pid_t child = fork();
+        if (child < 0)
+            return 412;
+
+        if (child == 0) {
+            char byte;
+
+            close(pipe_fds[1]);
+            (void) read(pipe_fds[0], &byte, 1);
+            _Exit(0);
+        }
+
+        close(pipe_fds[0]);
+
+        libc_wait_race_child     = child;
+        libc_wait_race_published = iteration + 1;
+
+        {
+            int spins = 0;
+
+            while (libc_wait_race_ready <= iteration) {
+                if (++spins > 100000)
+                    return 413;
+
+                sched_yield();
+            }
+        }
+
+        for (int i = 0; i < 8; ++i) {
+            sched_yield();
+        }
+
+        if (iteration % 2 == 0) {
+            if (kill(getpid(), SIGUSR1) != 0)
+                return 414;
+
+            close(pipe_fds[1]);
+        }
+        else {
+            close(pipe_fds[1]);
+
+            for (int i = 0; i < 8; ++i) {
+                sched_yield();
+            }
+
+            if (kill(getpid(), SIGUSR1) != 0)
+                return 415;
+        }
+
+        {
+            int spins = 0;
+
+            while (libc_wait_race_done <= iteration) {
+                if (++spins > 100000)
+                    return 416;
+
+                sched_yield();
+            }
+        }
+
+        int status = 0;
+
+        if (libc_wait_race_outcome == 1) {
+            errno = 0;
+
+            if (waitpid((pid_t) child, &status, WNOHANG) != -1 || errno != ECHILD)
+                return 417;
+        }
+        else if (libc_wait_race_outcome == 2) {
+            if (waitpid((pid_t) child, &status, 0) != child || status != 0)
+                return 418;
+        }
+        else {
+            return 419;
+        }
+
+        /* A signal that lost the race is still pending in the process;
+           consume it on this thread before the next iteration's sender. */
+        if (sigprocmask(SIG_UNBLOCK, &mask, NULL) != 0)
+            return 420;
+
+        sched_yield();
+
+        if (sigprocmask(SIG_BLOCK, &mask, NULL) != 0)
+            return 421;
+    }
+
+    void* result = NULL;
+
+    if (pthread_join(worker, &result) != 0 || result != NULL)
+        return 422;
+
+    if (sigprocmask(SIG_UNBLOCK, &mask, NULL) != 0)
+        return 423;
+
+    action.sa_handler = SIG_DFL;
+
+    if (sigaction(SIGUSR1, &action, NULL) != 0)
+        return 424;
+
+    return 0;
+}
+
 static volatile int libc_cancel_sigwait_started;
 
 static void* libc_cancel_sigwait_worker(void* opaque) {
@@ -8185,6 +8652,22 @@ int main(int argc, char** argv) {
             return credential_result;
 
         printf("astia: credentials ok\n");
+    }
+
+    {
+        int waitpid_result = libc_waitpid_interrupt_cycles();
+        if (waitpid_result != 0)
+            return waitpid_result;
+
+        waitpid_result = libc_waitpid_ignored_signal();
+        if (waitpid_result != 0)
+            return waitpid_result;
+
+        waitpid_result = libc_waitpid_signal_race();
+        if (waitpid_result != 0)
+            return waitpid_result;
+
+        printf("astia: waitpid signal ok\n");
     }
 
     /* 51: stdio over the rings; argc/argv arrived through CRT0 from

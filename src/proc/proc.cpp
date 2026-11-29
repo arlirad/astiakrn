@@ -901,9 +901,11 @@ namespace astia::proc {
                 break;
             }
 
+            const signal_mask blocked = self->signals().blocked();
+
             if (self->cancellation_pending() ||
-                parent->signals().has_unblocked_interrupting_for(
-                    self->signals().blocked())) {
+                self->signals().has_unblocked_eintr_for(blocked) ||
+                parent->signals().has_unblocked_eintr_for(blocked)) {
                 parent->remove_waiter(self);
                 self->state(thread_state::running);
 
