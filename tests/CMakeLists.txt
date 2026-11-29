@@ -1321,9 +1321,9 @@ add_test(NAME astia_kernel_symbol_visibility
                 ${ASTIA_KERNEL_SOURCE_DIR}/scripts/generate_module_symbols.py)
 
 astia_add_host_test(astia_ext4_test
-        ${CMAKE_SOURCE_DIR}/modules/ext4/tests/ext4_test.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_reader.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_disk.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/tests/test.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/reader.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/disk.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
 )
 target_include_directories(astia_ext4_test PRIVATE
@@ -1344,9 +1344,9 @@ if (ASTIA_MKFS_EXT4 AND ASTIA_E2FSCK)
     )
     add_custom_target(astia_ext4_real_fixture DEPENDS ${_ext4_real_fixture})
     add_executable(astia_ext4_real_test
-            ${CMAKE_SOURCE_DIR}/modules/ext4/tests/ext4_real_test.cpp
-            ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_reader.cpp
-            ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_disk.cpp
+            ${CMAKE_SOURCE_DIR}/modules/ext4/tests/real_test.cpp
+            ${CMAKE_SOURCE_DIR}/modules/ext4/reader.cpp
+            ${CMAKE_SOURCE_DIR}/modules/ext4/disk.cpp
             ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
             support/cpu_relax_host.cpp
             support/interrupts_host.cpp
@@ -1547,17 +1547,17 @@ astia_add_arena_test(astia_tls_arena_test
 )
 
 astia_add_arena_test(astia_ext4_vfs_test
-        ${CMAKE_SOURCE_DIR}/modules/ext4/tests/ext4_vfs_test.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_mount.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_file.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_reader.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_disk.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_space.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_extent.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_indirect.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_dir.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_hash.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_journal.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/tests/vfs_test.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/mount.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/file.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/reader.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/disk.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/space.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/extent.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/indirect.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/dir.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/hash.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/journal.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/module_main.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/../modules/devfs/devfs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
@@ -1582,18 +1582,18 @@ astia_add_test_label(astia_ext4_vfs_test "sanitizer-host-partial")
 # back, so its CTest entry runs the e2fsck/debugfs script rather than the
 # binary directly.  Build configuration still matches an arena test.
 add_executable(astia_ext4_rw_vfs_test
-        ${CMAKE_SOURCE_DIR}/modules/ext4/tests/ext4_rw_vfs_test.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_mount.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_file.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/tests/rw_vfs_test.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/mount.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/file.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/module_main.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_disk.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_space.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_extent.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_indirect.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_dir.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_hash.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_journal.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_reader.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/disk.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/space.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/extent.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/indirect.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/dir.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/hash.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/journal.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/reader.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/../modules/devfs/devfs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
@@ -1631,18 +1631,18 @@ astia_add_test_label(astia_ext4_rw_vfs_test "ext4;filesystem;sanitizer-host-part
 # The sparse-image tool addresses blocks past 2^32 on a 17 TiB mke2fs image.
 # Its CTest entry runs the script that builds and checks that image.
 add_executable(astia_ext4_sparse_test
-        ${CMAKE_SOURCE_DIR}/modules/ext4/tests/ext4_sparse_test.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_mount.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_file.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/tests/sparse_test.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/mount.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/file.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/module_main.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_disk.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_space.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_extent.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_indirect.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_dir.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_hash.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_journal.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/ext4_reader.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/disk.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/space.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/extent.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/indirect.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/dir.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/hash.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/journal.cpp
+        ${CMAKE_SOURCE_DIR}/modules/ext4/reader.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/../modules/devfs/devfs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
