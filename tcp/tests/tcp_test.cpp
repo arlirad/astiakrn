@@ -2559,6 +2559,94 @@ void test_sack_recovery_retransmits_next_hole() {
     astia::net::unregister_protocol(protocol);
 }
 
+void test_keepalive_probes_and_timeout() {
+    astia::test::timer_reset();
+
+    astia::tcp::tcp_protocol protocol;
+    capture_ipv4             ipv4;
+    capture_link             link;
+
+    assert(astia::net::register_protocol(protocol));
+    assert(astia::net::register_protocol(ipv4));
+
+    auto* listener = protocol.listen(endpoint_of(local_ip, 80));
+
+    assert(listener != nullptr);
+
+    auto* child = establish(protocol, link, *listener);
+
+    protocol.configure_keepalive(*child, true, 1000, 1000, 2);
+
+    assert(child->keepalive_armed);
+
+    const u32 sends = ipv4.sends;
+
+    astia::test::timer_advance(1000);
+
+    assert(ipv4.sends == sends + 1);
+    assert((last_header(ipv4).flags() & astia::tcp::flag_ack) != 0);
+    assert(static_cast<u32>(last_header(ipv4).sequence) == child->snd_nxt - 1);
+    assert(child->keepalive_probes == 1);
+
+    astia::test::timer_advance(1000);
+
+    assert(ipv4.sends == sends + 2);
+    assert(child->keepalive_probes == 2);
+
+    // The third unanswered probe exceeds the configured count.
+    astia::test::timer_advance(1000);
+
+    assert(ipv4.sends == sends + 2);
+    assert(!child->used);
+
+    astia::net::unregister_protocol(ipv4);
+    astia::net::unregister_protocol(protocol);
+}
+
+void test_keepalive_reply_resets_idle() {
+    astia::test::timer_reset();
+
+    astia::tcp::tcp_protocol protocol;
+    capture_ipv4             ipv4;
+    capture_link             link;
+
+    assert(astia::net::register_protocol(protocol));
+    assert(astia::net::register_protocol(ipv4));
+
+    auto* listener = protocol.listen(endpoint_of(local_ip, 80));
+
+    assert(listener != nullptr);
+
+    auto* child = establish(protocol, link, *listener);
+
+    protocol.configure_keepalive(*child, true, 1000, 1000, 2);
+
+    astia::test::timer_advance(1000);
+
+    assert(child->keepalive_probes == 1);
+
+    u8  segment[64]{};
+    usz length = build_segment(segment, 40000, 80, child->rcv_nxt, child->snd_una,
+                               astia::tcp::flag_ack, nullptr, 0, remote_ip, local_ip);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    assert(child->keepalive_probes == 0);
+
+    const u32 sends = ipv4.sends;
+
+    astia::test::timer_advance(999);
+
+    assert(ipv4.sends == sends);
+
+    astia::test::timer_advance(1);
+
+    assert(ipv4.sends == sends + 1);
+
+    astia::net::unregister_protocol(ipv4);
+    astia::net::unregister_protocol(protocol);
+}
+
 int main() {
     test_flags_and_offset();
     test_syn_checksum();
@@ -2596,6 +2684,8 @@ int main() {
     test_sack_sender_marks_blocks();
     test_window_scaling_negotiation();
     test_sack_recovery_retransmits_next_hole();
+    test_keepalive_probes_and_timeout();
+    test_keepalive_reply_resets_idle();
 
     return 0;
 }
