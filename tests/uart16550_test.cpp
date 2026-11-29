@@ -10,7 +10,8 @@
 
 namespace astia::arch {
     namespace {
-        bool interrupts_open = true;
+        bool interrupts_open  = true;
+        u64  timer_tick_count = 0;
     }
 
     void cpu::interrupts() {
@@ -23,6 +24,14 @@ namespace astia::arch {
 
     bool cpu::check_interrupts() {
         return interrupts_open;
+    }
+
+    u64 timer_ticks() {
+        return ++timer_tick_count;
+    }
+
+    u32 timer_hz() {
+        return 100;
     }
 } // namespace astia::arch
 
@@ -54,8 +63,9 @@ namespace {
         astia::u8  divisor_lo = 0;
         astia::u8  divisor_hi = 0;
         astia::u8  rx[rx_capacity]{};
-        astia::u32 head = 0;
-        astia::u32 tail = 0;
+        astia::u32 head           = 0;
+        astia::u32 tail           = 0;
+        bool       break_asserted = false;
 
         void push(astia::u8 byte) {
             if (head - tail == rx_capacity)
@@ -135,6 +145,9 @@ namespace {
 
             break;
         case 3:
+            if ((value & 0x40) != 0)
+                fake.break_asserted = true;
+
             fake.lcr = value;
 
             break;
@@ -480,4 +493,72 @@ ASTIA_TEST(uart16550_tcflsh_reports_port_failure) {
     int selector = TCIFLUSH;
 
     ASTIA_CHECK(uart.ioctl(TCFLSH, &selector, sizeof(selector)) == -EIO);
+}
+
+ASTIA_TEST(uart16550_tcdrain_waits_for_the_transmitter) {
+    fake_uart             fake;
+    astia::dev::pio_bus   bus = fake_bus(fake);
+    astia::dev::irq_line  irq;
+    astia::dev::uart16550 uart("uart-test", bus, irq, fake_base);
+
+    ASTIA_CHECK(uart.init_uart());
+    raw_mode(uart);
+
+    int request = 0;
+
+    ASTIA_CHECK(uart.ioctl(TCSBRK, &request, sizeof(request)) == 0);
+    ASTIA_CHECK(uart.ioctl(TCSBRK, nullptr, sizeof(request)) == -EINVAL);
+    ASTIA_CHECK(uart.ioctl(TCSBRK, &request, sizeof(request) - 1) == -EINVAL);
+
+    fake.lsr = 0x20;
+
+    ASTIA_CHECK(uart.ioctl(TCSBRK, &request, sizeof(request)) == -EIO);
+
+    fake.lsr = 0x60;
+
+    ASTIA_CHECK(uart.ioctl(TCSBRK, &request, sizeof(request)) == 0);
+}
+
+ASTIA_TEST(uart16550_tcsendbreak_asserts_and_releases_the_line) {
+    fake_uart             fake;
+    astia::dev::pio_bus   bus = fake_bus(fake);
+    astia::dev::irq_line  irq;
+    astia::dev::uart16550 uart("uart-test", bus, irq, fake_base);
+
+    ASTIA_CHECK(uart.init_uart());
+    raw_mode(uart);
+
+    int request = 1;
+
+    ASTIA_CHECK(uart.ioctl(TCSBRK, &request, sizeof(request)) == 0);
+    ASTIA_CHECK(fake.break_asserted);
+    ASTIA_CHECK((fake.lcr & 0x40) == 0);
+
+    request             = 0;
+    fake.break_asserted = false;
+
+    ASTIA_CHECK(uart.ioctl(TCSBRK, &request, sizeof(request)) == 0);
+    ASTIA_CHECK(!fake.break_asserted);
+}
+
+ASTIA_TEST(uart16550_tcflow_stops_and_resumes_output) {
+    fake_uart             fake;
+    astia::dev::pio_bus   bus = fake_bus(fake);
+    astia::dev::irq_line  irq;
+    astia::dev::uart16550 uart("uart-test", bus, irq, fake_base);
+
+    ASTIA_CHECK(uart.init_uart());
+    raw_mode(uart);
+
+    int action = TCOOFF;
+
+    ASTIA_CHECK(uart.ioctl(TCXONC, &action, sizeof(action)) == 0);
+    ASTIA_CHECK((uart.poll(POLLOUT, 0) & POLLOUT) == 0);
+    ASTIA_CHECK(uart.write("x", 1, 0) == 0);
+
+    action = TCOON;
+
+    ASTIA_CHECK(uart.ioctl(TCXONC, &action, sizeof(action)) == 0);
+    ASTIA_CHECK((uart.poll(POLLOUT, 0) & POLLOUT) != 0);
+    ASTIA_CHECK(uart.write("x", 1, 0) == 1);
 }

@@ -80,6 +80,8 @@ namespace astia::dev {
         bool tty_output_ready() const override;
         void tty_ready() override;
         long tty_discard_input() override;
+        long tty_drain_output() override;
+        long tty_send_break(int duration) override;
 
         private:
         bool tx_byte(u8 c);

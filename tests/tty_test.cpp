@@ -941,6 +941,103 @@ ASTIA_TEST(tty_background_io_rejects_before_transfer) {
     ASTIA_CHECK(tty.output == "y");
 }
 
+ASTIA_TEST(tty_tcdrain_reports_no_pending_output) {
+    test_tty tty;
+
+    set_termios(tty, 0, 0, 0);
+
+    int request = 0;
+
+    ASTIA_CHECK(tty.ioctl(TCSBRK, &request, sizeof(request)) == 0);
+    ASTIA_CHECK(tty.ioctl(TCSBRK, nullptr, sizeof(request)) == -EINVAL);
+    ASTIA_CHECK(tty.ioctl(TCSBRK, &request, sizeof(request) - 1) == -EINVAL);
+}
+
+ASTIA_TEST(tty_tcsendbreak_is_unsupported_without_a_break_line) {
+    test_tty tty;
+
+    set_termios(tty, 0, 0, 0);
+
+    int request = 1;
+
+    ASTIA_CHECK(tty.ioctl(TCSBRK, &request, sizeof(request)) == -ENOTSUP);
+    ASTIA_CHECK(tty.output.empty());
+}
+
+ASTIA_TEST(tty_tcflow_stops_and_resumes_output) {
+    reset_terminal_access();
+
+    test_tty tty;
+
+    set_termios(tty, 0, 0, 0);
+
+    int action = TCOOFF;
+
+    ASTIA_CHECK(tty.ioctl(TCXONC, &action, sizeof(action)) == 0);
+    ASTIA_CHECK((tty.poll(POLLOUT, 0) & POLLOUT) == 0);
+    ASTIA_CHECK(tty.write("x", 1, 0) == 0);
+    ASTIA_CHECK(tty.output.empty());
+
+    action = TCOON;
+
+    ASTIA_CHECK(tty.ioctl(TCXONC, &action, sizeof(action)) == 0);
+    ASTIA_CHECK((tty.poll(POLLOUT, 0) & POLLOUT) != 0);
+    ASTIA_CHECK(tty.write("x", 1, 0) == 1);
+    ASTIA_CHECK(tty.output == "x");
+}
+
+ASTIA_TEST(tty_tcflow_transmits_software_flow_control_characters) {
+    reset_terminal_access();
+
+    test_tty tty;
+
+    set_termios(tty, 0, 0, 0);
+
+    int action = TCIOFF;
+
+    ASTIA_CHECK(tty.ioctl(TCXONC, &action, sizeof(action)) == 0);
+    ASTIA_CHECK(tty.output.size() == 1);
+    ASTIA_CHECK(tty.output[0] == '\x13');
+
+    action = TCION;
+
+    ASTIA_CHECK(tty.ioctl(TCXONC, &action, sizeof(action)) == 0);
+    ASTIA_CHECK(tty.output.size() == 2);
+    ASTIA_CHECK(tty.output[1] == '\x11');
+}
+
+ASTIA_TEST(tty_tcflow_disables_flow_characters_and_rejects_invalid_actions) {
+    reset_terminal_access();
+
+    test_tty tty;
+
+    struct termios value {};
+
+    set_termios(tty, 0, 0, 0);
+
+    ASTIA_CHECK(tty.ioctl(TCGETS, &value, sizeof(value)) == 0);
+
+    value.c_cc[VSTOP]  = 0;
+    value.c_cc[VSTART] = 0;
+
+    ASTIA_CHECK(tty.ioctl(TCSETS, &value, sizeof(value)) == 0);
+
+    int action = TCIOFF;
+
+    ASTIA_CHECK(tty.ioctl(TCXONC, &action, sizeof(action)) == 0);
+
+    action = TCION;
+
+    ASTIA_CHECK(tty.ioctl(TCXONC, &action, sizeof(action)) == 0);
+    ASTIA_CHECK(tty.output.empty());
+
+    action = 99;
+
+    ASTIA_CHECK(tty.ioctl(TCXONC, &action, sizeof(action)) == -EINVAL);
+    ASTIA_CHECK(tty.ioctl(TCXONC, nullptr, sizeof(action)) == -EINVAL);
+    ASTIA_CHECK(tty.ioctl(TCXONC, &action, sizeof(action) - 1) == -EINVAL);
+}
+
 ASTIA_TEST(tty_background_signal_interrupts_io) {
     reset_terminal_access();
 

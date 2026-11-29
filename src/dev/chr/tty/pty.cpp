@@ -398,4 +398,11 @@ namespace astia::dev {
 
         return 0;
     }
+
+    long pty::tty_drain_output() {
+        // write() already committed every byte to the master's read queue.
+        // There is no line transmitter to wait for, so drain only reports
+        // whether the master is still there to receive.
+        return master_open() ? 0 : -EIO;
+    }
 } // namespace astia::dev

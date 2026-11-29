@@ -438,3 +438,105 @@ ASTIA_TEST(pty_blocking_slave_write_parks_until_master_drains) {
     ASTIA_CHECK(terminal.master_read(&drained, 1) == 1);
     ASTIA_CHECK(terminal.submit(request) == 1);
 }
+
+ASTIA_TEST(pty_tcdrain_preserves_queued_output) {
+    astia::dev::pty terminal(15);
+
+    raw(terminal);
+    ASTIA_CHECK(terminal.open_slave());
+    ASTIA_CHECK(terminal.write("drain", 5, 0) == 5);
+
+    int request = 0;
+
+    ASTIA_CHECK(terminal.ioctl(TCSBRK, &request, sizeof(request)) == 0);
+    ASTIA_CHECK(terminal.ioctl(TCSBRK, nullptr, sizeof(request)) == -EINVAL);
+    ASTIA_CHECK(terminal.ioctl(TCSBRK, &request, sizeof(request) - 1) == -EINVAL);
+
+    char buffer[8]{};
+
+    ASTIA_CHECK(terminal.master_read(buffer, sizeof buffer) == 5);
+    ASTIA_CHECK(memcmp(buffer, "drain", 5) == 0);
+}
+
+ASTIA_TEST(pty_tcdrain_reports_a_hung_up_master) {
+    astia::dev::pty terminal(15);
+
+    raw(terminal);
+    ASTIA_CHECK(terminal.open_slave());
+    terminal.master_closed();
+
+    int request = 0;
+
+    ASTIA_CHECK(terminal.ioctl(TCSBRK, &request, sizeof(request)) == -EIO);
+}
+
+ASTIA_TEST(pty_tcflow_stops_and_resumes_slave_output) {
+    astia::dev::pty terminal(15);
+
+    raw(terminal);
+    ASTIA_CHECK(terminal.open_slave());
+
+    int action = TCOOFF;
+
+    ASTIA_CHECK(terminal.ioctl(TCXONC, &action, sizeof(action)) == 0);
+    ASTIA_CHECK((terminal.poll(POLLOUT, 0) & POLLOUT) == 0);
+    ASTIA_CHECK(terminal.write("x", 1, 0) == 0);
+
+    char buffer[4]{};
+
+    ASTIA_CHECK(terminal.master_read(buffer, sizeof buffer) == 0);
+
+    action = TCOON;
+
+    ASTIA_CHECK(terminal.ioctl(TCXONC, &action, sizeof(action)) == 0);
+    ASTIA_CHECK((terminal.poll(POLLOUT, 0) & POLLOUT) != 0);
+    ASTIA_CHECK(terminal.write("x", 1, 0) == 1);
+    ASTIA_CHECK(terminal.master_read(buffer, sizeof buffer) == 1);
+    ASTIA_CHECK(buffer[0] == 'x');
+
+    action = 99;
+
+    ASTIA_CHECK(terminal.ioctl(TCXONC, &action, sizeof(action)) == -EINVAL);
+    ASTIA_CHECK(terminal.ioctl(TCXONC, nullptr, sizeof(action)) == -EINVAL);
+}
+
+ASTIA_TEST(pty_tcflow_transmits_flow_characters_to_the_master) {
+    astia::dev::pty terminal(15);
+
+    raw(terminal);
+    ASTIA_CHECK(terminal.open_slave());
+
+    int action = TCIOFF;
+
+    ASTIA_CHECK(terminal.ioctl(TCXONC, &action, sizeof(action)) == 0);
+
+    action = TCION;
+
+    ASTIA_CHECK(terminal.ioctl(TCXONC, &action, sizeof(action)) == 0);
+
+    char buffer[4]{};
+
+    ASTIA_CHECK(terminal.master_read(buffer, sizeof buffer) == 2);
+    ASTIA_CHECK(buffer[0] == '\x13' && buffer[1] == '\x11');
+}
+
+ASTIA_TEST(pty_tcsendbreak_is_unsupported_and_preserves_the_stream) {
+    astia::dev::pty terminal(15);
+
+    raw(terminal);
+    ASTIA_CHECK(terminal.open_slave());
+
+    int request = 1;
+
+    ASTIA_CHECK(terminal.ioctl(TCSBRK, &request, sizeof(request)) == -ENOTSUP);
+
+    request = 0;
+
+    ASTIA_CHECK(terminal.ioctl(TCSBRK, &request, sizeof(request)) == 0);
+    ASTIA_CHECK(terminal.write("ok", 2, 0) == 2);
+
+    char buffer[4]{};
+
+    ASTIA_CHECK(terminal.master_read(buffer, sizeof buffer) == 2);
+    ASTIA_CHECK(memcmp(buffer, "ok", 2) == 0);
+}

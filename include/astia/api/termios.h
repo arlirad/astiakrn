@@ -125,10 +125,34 @@ struct astia_tty_name {
 #define TCSETS 0x5402
 #define TCSETSW 0x5403
 #define TCSETSF 0x5404
+#define TCSBRK 0x5409
+#define TCXONC 0x540a
 #define TCFLSH 0x540b
 #define TCIFLUSH 0
 #define TCOFLUSH 1
 #define TCIOFLUSH 2
+
+/* TCXONC actions */
+#define TCOOFF 0
+#define TCOON 1
+#define TCIOFF 2
+#define TCION 3
+
+/*
+ * TCSBRK takes an int: 0 waits for the driver's output queue to drain
+ * (tcdrain), a nonzero value additionally requests a break (tcsendbreak).
+ * The break is a real line condition on the 16550, which holds it for one
+ * timer tick; the duration is advisory because no sub-tick delay exists at
+ * this layer.  A PTY and the framebuffer console have no break line and
+ * report ENOTSUP.  Draining a PTY slave is a no-op: write() already handed
+ * every byte to the master's read queue, so there is no transmitter to wait
+ * for (a hung-up master reports EIO).
+ *
+ * TCXONC takes an int action: TCOOFF/TCOON stop and resume output, while
+ * TCIOFF/TCION transmit VSTOP/VSTART (when bound to a nonzero c_cc entry) to
+ * the far end of the line.  These are software flow-control states; no
+ * driver in the tree drives RTS/CTS.
+ */
 #define TIOCSPGRP 0x5410
 #define TIOCGPGRP 0x540f
 #define TIOCSCTTY 0x540e

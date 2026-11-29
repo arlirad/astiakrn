@@ -516,6 +516,49 @@ namespace astia::dev {
         return 0;
     }
 
+    long tty::tty_drain_output() {
+        return 0;
+    }
+
+    long tty::tty_send_break(int duration) {
+        (void) duration;
+
+        return -ENOTSUP;
+    }
+
+    long tty::tty_flow_control(int action) {
+        if (action != TCOOFF && action != TCOON && action != TCIOFF && action != TCION)
+            return -EINVAL;
+
+        u8 flow_char = 0;
+
+        {
+            arch::interrupt_spinlock_guard guard(_state_lock);
+
+            if (action == TCOOFF)
+                _output_stopped = true;
+            else if (action == TCOON)
+                _output_stopped = false;
+            else
+                flow_char = _termios.c_cc[action == TCIOFF ? VSTOP : VSTART];
+        }
+
+        if (action == TCOOFF)
+            return 0;
+
+        if (action == TCOON) {
+            tty_ready();
+
+            return 0;
+        }
+
+        // A zeroed special character is disabled (_POSIX_VDISABLE).
+        if (flow_char == 0)
+            return 0;
+
+        return tty_putc(flow_char) ? 0 : -EAGAIN;
+    }
+
     void tty::tty_commit_line(bool eof) {
         arch::interrupt_spinlock_guard guard(_state_lock);
 
@@ -621,6 +664,26 @@ namespace astia::dev {
             }
 
             return 0;
+        }
+
+        if (request == TCSBRK) {
+            if (argp == nullptr || size != sizeof(int))
+                return -EINVAL;
+
+            const int  duration = *static_cast<const int*>(argp);
+            const long drained  = tty_drain_output();
+
+            if (drained < 0 || duration == 0)
+                return drained;
+
+            return tty_send_break(duration);
+        }
+
+        if (request == TCXONC) {
+            if (argp == nullptr || size != sizeof(int))
+                return -EINVAL;
+
+            return tty_flow_control(*static_cast<const int*>(argp));
         }
 
         if (request == TCFLSH) {

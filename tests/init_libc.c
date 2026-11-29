@@ -1431,6 +1431,7 @@ static int libc_zsh_io_contract(void) {
     int  flags;
     int  pipe_fds[2];
     int  saved_stdout;
+    int  break_result;
     char result[16];
 
     FILE* stream;
@@ -1561,17 +1562,16 @@ static int libc_zsh_io_contract(void) {
 
     errno = 0;
 
-    if (tcsendbreak(STDIN_FILENO, 0) != -1 || errno != ENOSYS)
+    if (tcdrain(STDIN_FILENO) != 0)
         return 11;
 
-    errno = 0;
-
-    if (tcdrain(STDIN_FILENO) != -1 || errno != ENOSYS)
+    if (tcflow(STDIN_FILENO, TCOOFF) != 0 || tcflow(STDIN_FILENO, TCOON) != 0)
         return 11;
 
-    errno = 0;
+    errno        = 0;
+    break_result = tcsendbreak(STDIN_FILENO, 1);
 
-    if (tcflow(STDIN_FILENO, 0) != -1 || errno != ENOSYS)
+    if (break_result != 0 && !(break_result == -1 && errno == ENOTSUP))
         return 11;
 
     if (pipe(pipe_fds) != 0)
