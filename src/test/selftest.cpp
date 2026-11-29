@@ -9,12 +9,12 @@
 #include <astia/common.hpp>
 #include <astia/error.hpp>
 #include <astia/fs.hpp>
+#include <astia/fs/filesystem.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/frame_allocator.hpp>
 #include <astia/mm/phys_region.hpp>
 
 #include "../dev/chr/tty/uart16550.hpp"
-#include "../fs/filesystem.hpp"
 #include "../proc/task_run.hpp"
 #include "../proc/tls_arena.hpp"
 #include "aio.hpp"

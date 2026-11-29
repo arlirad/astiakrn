@@ -1,10 +1,10 @@
 #include <astia/boot.hpp>
+#include <astia/fs/filesystem.hpp>
 #include <astia/init.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/frame_allocator.hpp>
 
 #include "boot.hpp"
-#include "filesystem.hpp"
 #include "filesystems/initrd/initrd.hpp"
 
 namespace astia::fs {

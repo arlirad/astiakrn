@@ -1,10 +1,10 @@
 #pragma once
 
 #include <astia/core/spinlock.hpp>
+#include <astia/fs/filesystem.hpp>
 #include <astia/mm/phys_region.hpp>
 
 #include "../../../ipc/pipe_buffer.hpp"
-#include "../../filesystem.hpp"
 
 namespace astia::fs::filesystems {
     /// Entry table a tmpfs mount starts with, matching the production node

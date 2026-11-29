@@ -1,8 +1,7 @@
 #pragma once
 
+#include <astia/fs/filesystem.hpp>
 #include <astia/span.hpp>
-
-#include "../../filesystem.hpp"
 
 #include <initrd.hpp>
 
