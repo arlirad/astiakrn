@@ -183,6 +183,15 @@ namespace astia::tcp {
         u64  persist_ticks = initial_persist_ticks;
         bool persisting    = false;
 
+        /// Keepalive (SO_KEEPALIVE): idle probes after the configured idle
+        /// period, giving up after `keepalive_count` unanswered probes.
+        bool keepalive_enabled        = false;
+        bool keepalive_armed          = false;
+        u32  keepalive_idle_ticks     = 7200 * 1000;
+        u32  keepalive_interval_ticks = 75 * 1000;
+        u8   keepalive_count          = 9;
+        u8   keepalive_probes         = 0;
+
         u32 buffered() const {
             arch::interrupt_spinlock_guard guard(rx_lock);
 
@@ -254,6 +263,11 @@ namespace astia::tcp {
 
         void abort(connection& value);
 
+        /// Configure keepalive for one connection.  Times are in timer ticks;
+        /// zero is rounded up to one.
+        void configure_keepalive(connection& value, bool enabled, u32 idle_ticks,
+                                 u32 interval_ticks, u8 count);
+
         /// Keep a closed TCB slot from being recycled while a socket still
         /// holds its address.  `release` is the matching drop; the slot stays
         /// reserved until both `used` is false and `refs` reaches zero.
@@ -295,6 +309,11 @@ namespace astia::tcp {
         void start_persist(connection& value);
         void stop_persist(connection& value);
         void persist(connection& value);
+
+        void restart_keepalive(connection& value);
+        void touch_keepalive(connection& value);
+        void stop_keepalive(connection& value);
+        void keepalive(connection& value);
         void sample_rtt(connection& value, u64 sample);
         void fast_retransmit(connection& value);
         void retransmit_hole(connection& value);
@@ -325,6 +344,7 @@ namespace astia::tcp {
         static void retransmit_trampoline(void* context);
         static void time_wait_trampoline(void* context);
         static void persist_trampoline(void* context);
+        static void keepalive_trampoline(void* context);
 
         connection _connections[max_connections]{};
         u32        _isn_state = 0;

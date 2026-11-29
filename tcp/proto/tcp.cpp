@@ -545,6 +545,8 @@ namespace astia::tcp {
             return;
         }
 
+        touch_keepalive(value);
+
         const tcp_options options = parse_options(payload, header);
 
         if (value.ts_enabled) {
@@ -675,7 +677,9 @@ namespace astia::tcp {
                 if (value.cwnd > ceiling)
                     value.cwnd = ceiling;
 
+                stop_keepalive(value);
                 restart_timer(value);
+                restart_keepalive(value);
             }
             else if (duplicate) {
                 ++value.dup_acks;
@@ -723,6 +727,7 @@ namespace astia::tcp {
                 notify(value, event_established);
 
                 drive(send_segment(value, flag_ack, value.snd_nxt, value.rcv_nxt, {}));
+                restart_keepalive(value);
             }
 
             return;
@@ -739,6 +744,7 @@ namespace astia::tcp {
                     value.rto_ticks = 3000;
 
                 notify(value, event_established);
+                restart_keepalive(value);
             }
 
             return;
@@ -1151,12 +1157,13 @@ namespace astia::tcp {
     }
 
     void tcp_protocol::enter_time_wait(connection& value) {
-        value.state       = connection_state::time_wait;
-        value.retries     = 0;
-        value.dup_acks    = 0;
-        value.in_recovery = false;
-        value.rtt_pending = false;
-        value.persisting  = false;
+        value.state           = connection_state::time_wait;
+        value.retries         = 0;
+        value.dup_acks        = 0;
+        value.in_recovery     = false;
+        value.rtt_pending     = false;
+        value.persisting      = false;
+        value.keepalive_armed = false;
 
         for (connection::unacked_segment& segment : value.unacked) {
             segment.used = false;
@@ -1247,6 +1254,100 @@ namespace astia::tcp {
 
         if (value != nullptr && value->owner != nullptr)
             value->owner->persist(*value);
+    }
+
+    void tcp_protocol::configure_keepalive(connection& value, bool enabled,
+                                           u32 idle_ticks, u32 interval_ticks, u8 count) {
+        stop_keepalive(value);
+
+        value.keepalive_enabled        = enabled;
+        value.keepalive_idle_ticks     = idle_ticks == 0 ? 1 : idle_ticks;
+        value.keepalive_interval_ticks = interval_ticks == 0 ? 1 : interval_ticks;
+        value.keepalive_count          = count;
+        value.keepalive_probes         = 0;
+
+        restart_keepalive(value);
+    }
+
+    void tcp_protocol::restart_keepalive(connection& value) {
+        if (!value.keepalive_enabled || value.keepalive_armed)
+            return;
+
+        if (value.state != connection_state::established &&
+            value.state != connection_state::close_wait)
+            return;
+
+        if (value.timer_armed || value.persisting || value.snd_una != value.snd_nxt)
+            return;
+
+        if (core::detail::arm_timer_callback(&value, keepalive_trampoline,
+                                             value.keepalive_idle_ticks)) {
+            value.timer_armed     = true;
+            value.keepalive_armed = true;
+        }
+    }
+
+    void tcp_protocol::touch_keepalive(connection& value) {
+        value.keepalive_probes = 0;
+
+        if (value.keepalive_armed) {
+            core::detail::disarm_timer(&value);
+
+            value.timer_armed     = false;
+            value.keepalive_armed = false;
+        }
+
+        restart_keepalive(value);
+    }
+
+    void tcp_protocol::stop_keepalive(connection& value) {
+        if (!value.keepalive_armed)
+            return;
+
+        core::detail::disarm_timer(&value);
+
+        value.timer_armed     = false;
+        value.keepalive_armed = false;
+    }
+
+    void tcp_protocol::keepalive(connection& value) {
+        value.timer_armed     = false;
+        value.keepalive_armed = false;
+
+        if (!value.used || !value.keepalive_enabled ||
+            (value.state != connection_state::established &&
+             value.state != connection_state::close_wait))
+            return;
+
+        if (value.snd_una != value.snd_nxt) {
+            restart_keepalive(value);
+
+            return;
+        }
+
+        ++value.keepalive_probes;
+
+        if (value.keepalive_probes > value.keepalive_count) {
+            abort(value);
+
+            return;
+        }
+
+        // One sequence below SND.UNA: the peer must answer with an ACK.
+        drive(send_segment(value, flag_ack, value.snd_nxt - 1, value.rcv_nxt, {}));
+
+        if (core::detail::arm_timer_callback(&value, keepalive_trampoline,
+                                             value.keepalive_interval_ticks)) {
+            value.timer_armed     = true;
+            value.keepalive_armed = true;
+        }
+    }
+
+    void tcp_protocol::keepalive_trampoline(void* context) {
+        auto* value = static_cast<connection*>(context);
+
+        if (value != nullptr && value->owner != nullptr)
+            value->owner->keepalive(*value);
     }
 
     u32 tcp_protocol::queue(connection& value, net::packet_view payload) {
@@ -1375,11 +1476,15 @@ namespace astia::tcp {
             const u32 sendable  = available < capacity ? available : capacity;
 
             if (sendable == 0) {
-                if (value.peer_window == 0 && in_flight == 0)
+                if (value.peer_window == 0 && in_flight == 0) {
+                    stop_keepalive(value);
                     start_persist(value);
+                }
 
                 break;
             }
+
+            stop_keepalive(value);
 
             usz chunk = data.size() - offset;
 
@@ -1409,6 +1514,7 @@ namespace astia::tcp {
     void tcp_protocol::close(connection& value) {
         if (value.state == connection_state::established) {
             stop_persist(value);
+            stop_keepalive(value);
 
             drive(send_segment(value, flag_fin | flag_ack, value.snd_nxt, value.rcv_nxt,
                                {}));
@@ -1421,6 +1527,7 @@ namespace astia::tcp {
 
         if (value.state == connection_state::close_wait) {
             stop_persist(value);
+            stop_keepalive(value);
 
             drive(send_segment(value, flag_fin | flag_ack, value.snd_nxt, value.rcv_nxt,
                                {}));
@@ -1437,8 +1544,9 @@ namespace astia::tcp {
     void tcp_protocol::abort(connection& value) {
         core::detail::disarm_timer(&value);
 
-        value.timer_armed = false;
-        value.persisting  = false;
+        value.timer_armed     = false;
+        value.persisting      = false;
+        value.keepalive_armed = false;
 
         notify(value, event_closed);
 

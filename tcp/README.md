@@ -34,6 +34,9 @@ Loadable `protocol_id::tcp` implementation on the async IPv4 path.
   - graceful FIN_WAIT_1/2, CLOSING (simultaneous close), CLOSE_WAIT,
     LAST_ACK, and a TIME_WAIT linger of 2xMSL (60 s, MSL taken as 30 s);
     a duplicate segment restarts the timer,
+  - SO_KEEPALIVE with TCP_KEEPIDLE/TCP_KEEPINTVL/TCP_KEEPCNT: idle
+    out-of-window probes that reset on any inbound segment and abort after
+    the configured number of unanswered probes,
   - RST for unknown segments and hard abort; sockets retain the TCB so a
     closed connection slot is not recycled under a live descriptor,
   - when the 32-entry table is full, an unreferenced TIME_WAIT TCB is
