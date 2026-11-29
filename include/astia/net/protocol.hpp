@@ -55,6 +55,12 @@ namespace astia::net {
 
             co_return error_t::enosys;
         }
+
+        /// Optional ICMP path-MTU feedback.  Runs in RX context: handlers
+        /// only update connection state, never block or allocate.
+        virtual void path_mtu([[maybe_unused]] const address& source,
+                              [[maybe_unused]] const address& destination,
+                              [[maybe_unused]] u16            mtu) {}
     };
 
     bool register_protocol(protocol& value);
@@ -65,6 +71,11 @@ namespace astia::net {
 
     /// Egress: finds the protocol for `id` and awaits its `send`.
     core::task<void> tx(protocol_id id, const protocol_tx& request);
+
+    /// Deliver ICMP path-MTU feedback for `source -> destination` to the
+    /// transport registered for `id`.
+    void path_mtu(protocol_id id, const address& source, const address& destination,
+                  u16 mtu);
 
     /// L2 convenience: the link-layer source doubles as the protocol source
     /// and there is no protocol destination.
