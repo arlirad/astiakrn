@@ -143,6 +143,8 @@ namespace astia::proc {
         i64  setegid(u32);
         i64  setreuid(u32, u32);
         i64  setregid(u32, u32);
+        i64  setresuid(u32, u32, u32);
+        i64  setresgid(u32, u32, u32);
         i64  getgroups(i32 count, u32* out) const;
         i64  setgroups(i32 count, const u32* values);
         bool in_group(gid_t group) const;

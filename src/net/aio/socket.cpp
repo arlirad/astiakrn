@@ -3,13 +3,33 @@
 #include "common.hpp"
 
 namespace astia::io::aio::operations {
+    namespace {
+        constexpr u32 protocol_tcp = 6;
+        constexpr u32 protocol_udp = 17;
+
+        /// getaddrinfo fills ai_protocol, so accept the protocol that belongs
+        /// to the requested socket type and reject a mismatched one.
+        bool protocol_matches(u32 type, u32 protocol) {
+            if (protocol == 0)
+                return true;
+
+            if (type == SOCK_STREAM)
+                return protocol == protocol_tcp;
+
+            if (type == SOCK_DGRAM)
+                return protocol == protocol_udp;
+
+            return false;
+        }
+    } // namespace
+
     struct socket : handler<socket, opcode::socket> {
         static core::task<aio_result> invoke([[maybe_unused]] ring::ring_slot& slot,
                                              [[maybe_unused]] astia_rings*     ring,
                                              astia_sqe                         sqe,
                                              core::cltoken token) noexcept {
-            if (sqe.aux != 0)
-                co_return -EAFNOSUPPORT;
+            if (!protocol_matches(sqe.op_flags, sqe.aux))
+                co_return -EPROTONOSUPPORT;
 
             proc::process* current = proc::current_process();
             if (current == nullptr)
@@ -25,7 +45,7 @@ namespace astia::io::aio::operations {
             if (!created)
                 co_return static_cast<i32>(error_errno(created.error));
 
-            auto handle = mm::share<fs::open_file>(created.value, 0);
+            auto handle = mm::share<fs::open_file>(created.value, ASTIA_AIO_O_RDWR);
             if (!handle)
                 co_return -ENOMEM;
 

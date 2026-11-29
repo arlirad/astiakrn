@@ -38,6 +38,11 @@ namespace astia::initrd {
         const char* name = nullptr;
         const void* data = nullptr;
         usz         size = 0;
+        /// Permission bits from the cpio header (type bits masked off).
+        u32 mode = 0;
+        /// Whether the header describes a directory rather than a regular
+        /// file.  Directory entries have no data.
+        bool directory = false;
     };
 
     /// An opened archive: a validated view over a cpio image held in place.
@@ -71,6 +76,11 @@ namespace astia::initrd {
     /// early — returning false — if `visit` returns false. Returns true only
     /// if it walked the whole archive without hitting a malformed header.
     bool each(const archive& a, visit_fn visit, void* ctx);
+
+    /// Visit each directory entry in the archive.  Unlike `each` this also
+    /// reports empty directories, which the VFS cannot otherwise infer from
+    /// file paths.
+    bool each_directory(const archive& a, visit_fn visit, void* ctx);
 
     /// Walk the complete archive without visiting files. Returns true only if
     /// every entry parses and the trailer is present. Boot publication uses

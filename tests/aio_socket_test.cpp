@@ -112,7 +112,7 @@ ASTIA_TEST(aio_socket_rejects_unsupported_domain_and_protocol) {
     sqe.aux      = 1;
 
     ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
-    ASTIA_CHECK(capture.result(0) == -EAFNOSUPPORT);
+    ASTIA_CHECK(capture.result(0) == -EPROTONOSUPPORT);
 
     astia_sqe pair = sqe_for(OP_SOCKETPAIR, AF_UNIX);
 

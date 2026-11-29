@@ -7,6 +7,7 @@ unchanged so the kernel still loads it, but the interpreter cannot read the
 bias from the table.
 """
 import struct
+import os
 import sys
 
 
@@ -32,6 +33,7 @@ def main() -> int:
             struct.pack_into("<I", image, offset, 0)  # PT_NULL
             with open(destination, "wb") as handle:
                 handle.write(image)
+            os.chmod(destination, 0o755)
             return 0
     print(f"{source}: no PT_PHDR segment", file=sys.stderr)
     return 1

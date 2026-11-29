@@ -20,6 +20,7 @@ add_library(fs STATIC
         filesystems/tmpfs/tmpfs_metadata.cpp
         filesystems/tmpfs/tmpfs_shared_memory.cpp
         unix_pathname.cpp
+        ready.cpp
         socketer.cpp
         init.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../ipc/pipe.cpp

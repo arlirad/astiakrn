@@ -70,12 +70,20 @@ struct astia_tty_name {
 #define INLCR 0x000040
 #define IGNCR 0x000080
 #define ICRNL 0x000100
+#define IUCLC 0x000200
 #define IXON 0x000400
+#define IXANY 0x000800
 #define IXOFF 0x001000
+#define IMAXBEL 0x002000
+#define IUTF8 0x004000
 
 /* c_oflag */
 #define OPOST 0x000001
+#define OLCUC 0x000002
 #define ONLCR 0x000004
+#define OCRNL 0x000008
+#define ONOCR 0x000020
+#define ONLRET 0x000040
 
 /* c_cflag */
 #define CSIZE 0x000030
@@ -86,17 +94,22 @@ struct astia_tty_name {
 #define CSTOPB 0x000040
 #define CREAD 0x000080
 #define PARENB 0x000100
+#define PARODD 0x000200
 #define CLOCAL 0x000800
 
 /* c_lflag */
 #define ISIG 0x000001
 #define ICANON 0x000002
+#define XCASE 0x000004
 #define ECHO 0x000008
 #define ECHOE 0x000010
 #define ECHOK 0x000020
 #define ECHONL 0x000040
 #define NOFLSH 0x000080
 #define TOSTOP 0x000100
+#define ECHOCTL 0x000200
+#define ECHOKE 0x000800
+#define PENDIN 0x004000
 #define IEXTEN 0x008000
 
 /* baud rate indices (glibc numbering; each device maps them onto its

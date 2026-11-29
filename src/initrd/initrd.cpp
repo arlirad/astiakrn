@@ -6,22 +6,23 @@
 
 namespace astia::initrd {
     namespace {
-        constexpr usz  cpio_header_size  = 110;
-        constexpr char cpio_newc_magic[] = "070701";
-        constexpr char cpio_crc_magic[]  = "070702";
-        constexpr u8   gzip_magic_0      = 0x1f;
-        constexpr u8   gzip_magic_1      = 0x8b;
-        constexpr u8   zstd_magic_0      = 0x28;
-        constexpr u8   zstd_magic_1      = 0xb5;
-        constexpr u8   zstd_magic_2      = 0x2f;
-        constexpr u8   zstd_magic_3      = 0xfd;
-        constexpr u8   zstd_skippable_0  = 0x50;
-        constexpr u8   zstd_skippable_1  = 0x2a;
-        constexpr u8   zstd_skippable_2  = 0x4d;
-        constexpr u8   zstd_skippable_3  = 0x18;
-        constexpr u32  cpio_type_mask    = 0170000;
-        constexpr u32  cpio_type_regular = 0100000;
-        constexpr char cpio_trailer[]    = "TRAILER!!!";
+        constexpr usz  cpio_header_size    = 110;
+        constexpr char cpio_newc_magic[]   = "070701";
+        constexpr char cpio_crc_magic[]    = "070702";
+        constexpr u8   gzip_magic_0        = 0x1f;
+        constexpr u8   gzip_magic_1        = 0x8b;
+        constexpr u8   zstd_magic_0        = 0x28;
+        constexpr u8   zstd_magic_1        = 0xb5;
+        constexpr u8   zstd_magic_2        = 0x2f;
+        constexpr u8   zstd_magic_3        = 0xfd;
+        constexpr u8   zstd_skippable_0    = 0x50;
+        constexpr u8   zstd_skippable_1    = 0x2a;
+        constexpr u8   zstd_skippable_2    = 0x4d;
+        constexpr u8   zstd_skippable_3    = 0x18;
+        constexpr u32  cpio_type_mask      = 0170000;
+        constexpr u32  cpio_type_regular   = 0100000;
+        constexpr u32  cpio_type_directory = 0040000;
+        constexpr char cpio_trailer[]      = "TRAILER!!!";
 
         struct cpio_entry {
             const u8* name      = nullptr;
@@ -249,9 +250,11 @@ namespace astia::initrd {
                     entry.size > 0 && visit != nullptr) {
                     file f;
 
-                    f.name = reinterpret_cast<const char*>(entry.name);
-                    f.data = entry.data;
-                    f.size = entry.size;
+                    f.name      = reinterpret_cast<const char*>(entry.name);
+                    f.data      = entry.data;
+                    f.size      = entry.size;
+                    f.mode      = entry.mode & 07777u;
+                    f.directory = false;
 
                     if (!visit(ctx, f))
                         return false;
@@ -269,6 +272,50 @@ namespace astia::initrd {
 
     bool each(const archive& a, visit_fn visit, void* ctx) {
         return each_cpio(a, visit, ctx);
+    }
+
+    namespace {
+        bool each_directory_cpio(const archive& a, visit_fn visit, void* ctx) {
+            if (a.image.data() == nullptr || a.image.size() < cpio_header_size)
+                return false;
+
+            usz off = 0;
+
+            while (off < a.image.size()) {
+                cpio_entry entry;
+
+                if (!read_cpio_entry(a, off, entry))
+                    return false;
+
+                if (is_cpio_trailer(entry))
+                    return true;
+
+                if ((entry.mode & cpio_type_mask) == cpio_type_directory &&
+                    visit != nullptr) {
+                    file f;
+
+                    f.name      = reinterpret_cast<const char*>(entry.name);
+                    f.data      = entry.data;
+                    f.size      = entry.size;
+                    f.mode      = entry.mode & 07777u;
+                    f.directory = true;
+
+                    if (!visit(ctx, f))
+                        return false;
+                }
+
+                if (entry.next <= off || entry.next > a.image.size())
+                    return false;
+
+                off = entry.next;
+            }
+
+            return false;
+        }
+    } // namespace
+
+    bool each_directory(const archive& a, visit_fn visit, void* ctx) {
+        return each_directory_cpio(a, visit, ctx);
     }
 
     bool validate(const archive& a) {
