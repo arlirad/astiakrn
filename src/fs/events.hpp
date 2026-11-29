@@ -17,4 +17,9 @@ namespace astia::fs::events {
     /// the backend applies the ownership change.  Fault-injection tests swap
     /// the target here to prove the check and the change observe one identity.
     struct chown_checked : core::hook::event<chown_checked, const char*> {};
+
+    /// Emitted after renameat has resolved and checked both pathnames, just
+    /// before the VFS renames the source node.  Fault-injection tests swap the
+    /// source here to prove the check and the rename observe one identity.
+    struct rename_checked : core::hook::event<rename_checked, const char*> {};
 } // namespace astia::fs::events

@@ -76,8 +76,15 @@ namespace astia::fs {
         /// overrides this so a name that changed since the caller checked it
         /// fails with -EAGAIN instead of removing the replacement.  A zero
         /// inode skips the requirement.
-        virtual long      unlink_verified(const char* path, bool directory, u64 inode);
-        virtual long      rename(const char* old_path, const char* new_path);
+        virtual long unlink_verified(const char* path, bool directory, u64 inode);
+        virtual long rename(const char* old_path, const char* new_path);
+        /// Rename `old_path` only when the filesystem still reports `inode`
+        /// for it.  A backend that resolves and renames under one namespace
+        /// lock overrides this so a name that changed since the caller checked
+        /// it fails with -EAGAIN instead of moving the replacement.  A zero
+        /// inode skips the requirement.
+        virtual long      rename_verified(const char* old_path, const char* new_path,
+                                          u64 inode);
         virtual long      link(const char* old_path, const char* new_path);
         virtual file_type node_type(const char* path) const;
         virtual file_mode node_mode(const char* path) const;

@@ -74,6 +74,12 @@ namespace astia::io::aio::test_support {
         bool follow_old = false;
     };
 
+    struct rename_record {
+        bool called = false;
+        char old_path[fs::path_max]{};
+        char new_path[fs::path_max]{};
+    };
+
     void reset_environment();
     void install_current_process();
     void clear_current_process();
@@ -85,6 +91,7 @@ namespace astia::io::aio::test_support {
     const symlink_record&  last_symlink();
     const remove_record&   last_remove_path();
     const link_record&     last_link();
+    const rename_record&   last_rename_path();
     bool                   last_resolve_follow_final();
     void                   set_readlink_target(const char* target);
 

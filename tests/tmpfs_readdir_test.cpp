@@ -675,6 +675,53 @@ ASTIA_TEST(tmpfs_node_path_follows_a_directory_rename) {
     ASTIA_CHECK(mount.node_path(inode, small, sizeof small) == -ENAMETOOLONG);
 }
 
+ASTIA_TEST(tmpfs_rename_verified_moves_only_the_checked_node) {
+    initialize_runtime();
+
+    astia::fs::filesystems::tmpfs_mount mount;
+
+    ASTIA_CHECK(mount.mkdir("/src", directory_mode()) == 0);
+    ASTIA_CHECK(mount.mkdir("/dst", directory_mode()) == 0);
+    ASTIA_CHECK(static_cast<bool>(
+        mount.open("/src/original", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY)));
+
+    const astia::u64 inode = mount.node_inode("/src/original");
+
+    ASTIA_CHECK(inode != 0);
+    ASTIA_CHECK(mount.rename("/src/original", "/src/checked") == 0);
+    ASTIA_CHECK(static_cast<bool>(
+        mount.open("/src/original", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY)));
+
+    ASTIA_CHECK(mount.node_inode("/src/original") != inode);
+    ASTIA_CHECK(mount.rename_verified("/src/original", "/dst/moved", inode) == -EAGAIN);
+    ASTIA_CHECK(mount.node_type("/dst/moved") == astia::fs::directory_unknown);
+    ASTIA_CHECK(mount.node_type("/src/original") == astia::fs::directory_reg);
+    ASTIA_CHECK(mount.rename_verified("/src/checked", "/dst/moved", inode) == 0);
+    ASTIA_CHECK(mount.node_type("/src/checked") == astia::fs::directory_unknown);
+    ASTIA_CHECK(mount.node_type("/dst/moved") == astia::fs::directory_reg);
+}
+
+ASTIA_TEST(fs_rename_rejects_a_destination_on_another_mount) {
+    initialize_filesystem();
+
+    (void) astia::fs::unmount_type("/tmp/exdev-mount");
+    (void) astia::fs::remove_path("/tmp/exdev-mount/dest", false);
+    (void) astia::fs::remove_path("/tmp/exdev-source", false);
+    (void) astia::fs::remove_path("/tmp/exdev-mount", true);
+
+    ASTIA_CHECK(astia::fs::make_directory("/tmp/exdev-mount", directory_mode()) == 0);
+    ASTIA_CHECK(astia::fs::mount_type("tmpfs", "/tmp/exdev-mount") == 0);
+    ASTIA_CHECK(static_cast<bool>(astia::fs::open_creating(
+        "/tmp/exdev-source", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY, {})));
+
+    ASTIA_CHECK(astia::fs::rename_path("/tmp/exdev-source", "/tmp/exdev-mount/dest") ==
+                -EXDEV);
+
+    ASTIA_CHECK(astia::fs::unmount_type("/tmp/exdev-mount") == 0);
+    ASTIA_CHECK(astia::fs::remove_path("/tmp/exdev-source", false) == 0);
+    ASTIA_CHECK(astia::fs::remove_path("/tmp/exdev-mount", true) == 0);
+}
+
 ASTIA_TEST(fs_directory_path_follows_a_renamed_open_directory) {
     initialize_filesystem();
 
