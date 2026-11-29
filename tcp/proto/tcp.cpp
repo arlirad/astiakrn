@@ -6,6 +6,16 @@
 
 #include <new>
 
+#ifdef ASTIA_HOST_TEST
+namespace astia::tcp::test_hooks {
+    bool fail_next = false;
+
+    void fail_next_transmit() {
+        fail_next = true;
+    }
+} // namespace astia::tcp::test_hooks
+#endif
+
 namespace astia::tcp {
     namespace {
         bool is_ipv4(const net::address& value) {
@@ -44,11 +54,16 @@ namespace astia::tcp {
         /// module runs exactly one protocol instance.
         u8 rx_pool[tcp_protocol::max_connections][connection::rx_capacity];
 
-        void drive(core::task<void> operation) {
+        error_t drive(core::task<error_t> operation) {
             while (!operation.done()) {
                 if (!operation.resume())
                     break;
             }
+
+            if (const auto result = operation.value(); result)
+                return *result;
+
+            return operation.error();
         }
 
         u32 read_be32(const u8* bytes) {
@@ -1185,10 +1200,11 @@ namespace astia::tcp {
         if (value.peer_mss != 0 && chunk > value.peer_mss)
             chunk = value.peer_mss;
 
-        drive(send_segment(value, segment.flags, segment.seq, value.rcv_nxt,
-                           span<const u8>(segment.data, chunk), false));
+        const error_t transmitted =
+            drive(send_segment(value, segment.flags, segment.seq, value.rcv_nxt,
+                               span<const u8>(segment.data, chunk), false));
 
-        if (chunk == segment.length)
+        if (transmitted != error_t::enone || chunk == segment.length)
             return;
 
         // PMTU shrank under a queued segment: keep the unsent suffix queued
@@ -1545,8 +1561,13 @@ namespace astia::tcp {
             if (chunk == 0)
                 break;
 
-            drive(send_segment(value, flag_ack | flag_psh, value.snd_nxt, value.rcv_nxt,
-                               span<const u8>(data.data() + offset, chunk)));
+            const error_t transmitted = drive(
+                send_segment(value, flag_ack | flag_psh, value.snd_nxt, value.rcv_nxt,
+                             span<const u8>(data.data() + offset, chunk)));
+
+            if (transmitted != error_t::enone)
+                return offset == 0 ? static_cast<i64>(error_errno(transmitted))
+                                   : static_cast<i64>(offset);
 
             value.snd_nxt += static_cast<u32>(chunk);
             offset += static_cast<u32>(chunk);
@@ -1913,9 +1934,9 @@ namespace astia::tcp {
         }
     }
 
-    core::task<void> tcp_protocol::send_segment(connection& value, u16 flags, u32 seq,
-                                                u32 ack, span<const u8> payload,
-                                                bool track) {
+    core::task<error_t> tcp_protocol::send_segment(connection& value, u16 flags, u32 seq,
+                                                   u32 ack, span<const u8> payload,
+                                                   bool track) {
         struct storage_guard {
             u8* data = nullptr;
 
@@ -1927,11 +1948,19 @@ namespace astia::tcp {
         if (storage.data == nullptr)
             co_return error_t::enomem;
 
+#ifdef ASTIA_HOST_TEST
+        if (test_hooks::fail_next) {
+            test_hooks::fail_next = false;
+
+            co_return error_t::enomem;
+        }
+#endif
+
         net::packet_builder builder(storage.data, net::datagram_capacity);
 
         u8* payload_bytes = builder.prepend(payload.size());
         if (payload_bytes == nullptr)
-            co_return error_t::enone;
+            co_return error_t::e2big;
 
         for (usz index = 0; index < payload.size(); ++index) {
             payload_bytes[index] = payload.data()[index];
@@ -1945,7 +1974,7 @@ namespace astia::tcp {
         if (option_length != 0) {
             options_bytes = builder.prepend(option_length);
             if (options_bytes == nullptr)
-                co_return error_t::enone;
+                co_return error_t::e2big;
 
             for (u32 index = 0; index < option_length; ++index) {
                 options_bytes[index] = option_storage[index];
@@ -1954,7 +1983,7 @@ namespace astia::tcp {
 
         u8* header_bytes = builder.prepend(sizeof(tcp_header));
         if (header_bytes == nullptr)
-            co_return error_t::enone;
+            co_return error_t::e2big;
 
         auto* header = reinterpret_cast<tcp_header*>(header_bytes);
 
@@ -1994,7 +2023,10 @@ namespace astia::tcp {
         request.upper            = net::protocol_id::tcp;
         request.builder          = &builder;
 
-        co_await net::tx(net::protocol_id::ipv4, request);
+        const error_t transmitted = co_await net::tx(net::protocol_id::ipv4, request);
+
+        if (transmitted != error_t::enone)
+            co_return transmitted;
 
         if (track && ((flags & (flag_syn | flag_fin)) != 0 || !payload.empty())) {
             const u64 now = arch::timer_ticks();

@@ -2693,6 +2693,48 @@ void test_path_mtu_shrinks_and_splits() {
     astia::net::unregister_protocol(protocol);
 }
 
+void test_failed_transmit_is_not_counted() {
+    astia::test::timer_reset();
+
+    astia::tcp::tcp_protocol protocol;
+    capture_ipv4             ipv4;
+    capture_link             link;
+
+    assert(astia::net::register_protocol(protocol));
+    assert(astia::net::register_protocol(ipv4));
+
+    auto* listener = protocol.listen(endpoint_of(local_ip, 80));
+
+    assert(listener != nullptr);
+
+    auto* child = establish(protocol, link, *listener);
+
+    const u32 before = child->snd_nxt;
+
+    u8 payload[100]{};
+
+    astia::tcp::test_hooks::fail_next_transmit();
+
+    const i64 sent =
+        protocol.try_send(*child, astia::span<const u8>(payload, sizeof payload));
+
+    assert(sent < 0);
+    assert(child->snd_nxt == before);
+
+    for (const astia::tcp::connection::unacked_segment& segment : child->unacked) {
+        assert(!segment.used);
+    }
+
+    const i64 retried =
+        protocol.try_send(*child, astia::span<const u8>(payload, sizeof payload));
+
+    assert(retried == 100);
+    assert(child->snd_nxt == before + 100);
+
+    astia::net::unregister_protocol(ipv4);
+    astia::net::unregister_protocol(protocol);
+}
+
 int main() {
     test_flags_and_offset();
     test_syn_checksum();
@@ -2733,6 +2775,7 @@ int main() {
     test_keepalive_probes_and_timeout();
     test_keepalive_reply_resets_idle();
     test_path_mtu_shrinks_and_splits();
+    test_failed_transmit_is_not_counted();
 
     return 0;
 }

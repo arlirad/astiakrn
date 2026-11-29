@@ -11,6 +11,13 @@
 #include "../headers/tcp.hpp"
 
 namespace astia::tcp {
+#ifdef ASTIA_HOST_TEST
+    namespace test_hooks {
+        /// Make the next segment transmission fail before it is queued.
+        void fail_next_transmit();
+    } // namespace test_hooks
+#endif
+
     class tcp_protocol;
 
     /// One TCP endpoint address.  The host must be a four-byte INET address.
@@ -341,8 +348,11 @@ namespace astia::tcp {
         /// Mark retransmission entries wholly covered by SACK blocks.
         void apply_sack(connection& value, const u32* blocks, u8 count);
 
-        core::task<void> send_segment(connection& value, u16 flags, u32 seq, u32 ack,
-                                      span<const u8> payload, bool track = true);
+        /// Build and transmit one segment.  Returns enone only when the
+        /// segment was accepted by the egress path; callers must not count a
+        /// failed segment as sent or tracked.
+        core::task<error_t> send_segment(connection& value, u16 flags, u32 seq, u32 ack,
+                                         span<const u8> payload, bool track = true);
 
         connection::waiter* acquire_waiter(connection& value);
         void                release_waiter(connection& value, connection::waiter* waiter);
