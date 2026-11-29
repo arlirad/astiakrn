@@ -149,3 +149,60 @@ ASTIA_TEST(dl_adopt_releases_the_staging_row_when_the_target_is_occupied) {
     ASTIA_CHECK(retained->count == 1);
     ASTIA_CHECK(retained->items[0].value == 7);
 }
+
+ASTIA_TEST(dl_adopt_replace_policy_releases_the_occupied_target_row) {
+    registry_table rows;
+    registry_owner staging{1}, target{2};
+
+    auto* staged = rows.make(&staging);
+
+    ASTIA_CHECK(staged != nullptr);
+
+    staged->items[staged->count++] = registry_binding{42};
+
+    auto* destination = rows.make(&target);
+
+    ASTIA_CHECK(destination != nullptr);
+
+    destination->items[destination->count++] = registry_binding{7};
+
+    astia::u32 released = 0;
+
+    const bool adopted = rows.adopt(
+        &target, &staging, [&released](auto&) { ++released; },
+        astia::dl::detail::adopt_policy::replace_occupied);
+
+    ASTIA_CHECK(adopted);
+    ASTIA_CHECK(released == 1);
+    ASTIA_CHECK(rows.find(&staging) == nullptr);
+
+    auto* adopted_row = rows.find(&target);
+
+    ASTIA_CHECK(adopted_row == destination);
+    ASTIA_CHECK(adopted_row->count == 1);
+    ASTIA_CHECK(adopted_row->items[0].value == 42);
+}
+
+ASTIA_TEST(dl_adopt_replace_policy_clears_the_target_for_an_empty_staging_row) {
+    registry_table rows;
+    registry_owner staging{1}, target{2};
+
+    ASTIA_CHECK(rows.make(&staging) != nullptr);
+
+    auto* destination = rows.make(&target);
+
+    ASTIA_CHECK(destination != nullptr);
+
+    destination->items[destination->count++] = registry_binding{7};
+
+    astia::u32 released = 0;
+
+    const bool adopted = rows.adopt(
+        &target, &staging, [&released](auto&) { ++released; },
+        astia::dl::detail::adopt_policy::replace_occupied);
+
+    ASTIA_CHECK(adopted);
+    ASTIA_CHECK(released == 1);
+    ASTIA_CHECK(rows.find(&target) == nullptr);
+    ASTIA_CHECK(rows.find(&staging) != nullptr);
+}

@@ -20,12 +20,13 @@ namespace astia::proc {
         /// Resolve `path` and map it into `target` as its interpreter.
         core::task<interpreter_info> (*interpreter)(process&    target,
                                                     const char* path) = nullptr;
-        /// Drop the target's old library bindings (before its address space
-        /// is replaced).
+        /// Drop the target's old library bindings when it is torn down
+        /// without being replaced.
         void (*release_bindings)(process& target) = nullptr;
         /// Move the staging process's bindings onto the process that
-        /// replaces it.  Returns false if the handoff failed and the
-        /// staging bindings were released.
+        /// replaces it.  The target's old bindings are released only as
+        /// part of a successful handoff; on false the target is unchanged
+        /// and the staging bindings remain owned by `staging`.
         bool (*adopt_bindings)(process& target, process& staging) = nullptr;
     };
 

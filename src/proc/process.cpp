@@ -8,6 +8,7 @@
 #include <astia/atomic.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/heap.hpp>
 #include <astia/mm/share.hpp>
 
 #include "../fs/path_service.hpp"
@@ -506,6 +507,32 @@ namespace astia::proc {
     }
 
     namespace {
+        /// Tear down an image VMA list.  Segments of one exec image share a
+        /// single phys_region and only the first entry carries its
+        /// reference, so every page-table range is dropped before any
+        /// release_ref can free the backing.
+        void release_region_list(mmap_region* regions) {
+            for (mmap_region* region = regions; region != nullptr;
+                 region              = region->next) {
+                region->backing->unmap_range(region->region_page, region->pages);
+            }
+
+            for (mmap_region* region = regions; region != nullptr;
+                 region              = region->next) {
+                if (region->holds_ref)
+                    region->backing->release_ref();
+            }
+
+            while (regions != nullptr) {
+                mmap_region* next = regions->next;
+
+                regions->~mmap_region();
+                mm::heap::free(regions);
+
+                regions = next;
+            }
+        }
+
         const char* process_state_name(process_state state) {
             switch (state) {
             case process_state::fresh:
@@ -752,19 +779,9 @@ namespace astia::proc {
     }
 
     void process::discard_image() {
-        while (_mmap_regions != nullptr) {
-            mmap_region* victim = _mmap_regions;
+        release_region_list(_mmap_regions);
 
-            _mmap_regions = victim->next;
-
-            victim->backing->unmap_range(victim->region_page, victim->pages);
-
-            if (victim->holds_ref)
-                victim->backing->release_ref();
-
-            delete victim;
-        }
-
+        _mmap_regions = nullptr;
         _tls_tp       = 0;
         _mapped_bytes = 0;
     }
@@ -1584,19 +1601,7 @@ namespace astia::proc {
         if (_address_space.attached())
             _address_space.activate();
 
-        while (old_regions != nullptr) {
-            mmap_region* next = old_regions->next;
-
-            old_regions->backing->unmap_range(old_regions->region_page,
-                                              old_regions->pages);
-
-            if (old_regions->holds_ref)
-                old_regions->backing->release_ref();
-
-            delete old_regions;
-
-            old_regions = next;
-        }
+        release_region_list(old_regions);
     }
 
     void process::reset_signal_stacks_for_exec() {
@@ -1624,8 +1629,10 @@ namespace astia::proc {
             !staging.build_user_stack(argv, envp, &stack))
             return false;
 
-        release_exec_bindings(*this);
-
+        // Nothing above touched this process: the staging image, stack, and
+        // bindings are released with `staging` if any of it fails.  The
+        // handoff replaces the old bindings only once it cannot fail, so a
+        // rejected exec leaves the running image and its resources intact.
         if (!adopt_exec_bindings(*this, staging))
             return false;
 
@@ -1659,19 +1666,27 @@ namespace astia::proc {
         if (!loaded)
             co_return loaded.error;
 
-        if (!loaded.value || !staging.build_user_stack(argv, envp, &stack))
-            co_return error_t::einval;
+        if (!loaded.value)
+            co_return loaded.error;
 
-        release_exec_bindings(*this);
+        if (!staging.build_user_stack(argv, envp, &stack))
+            co_return error_t::e2big;
+
+        // Every fallible prepare step is complete.  The handoff replaces the
+        // old bindings only once it cannot fail; until then the running
+        // image, descriptors, and I/O epoch stay untouched so a rejected
+        // exec leaves the process exactly as it was.
+        if (!adopt_exec_bindings(*this, staging))
+            co_return error_t::enospc;
+
         close_on_exec_descriptors();
         // Retire the old image's tokens and start a fresh epoch: old children
-        // go stale (and abort), new submissions are unaffected.
+        // go stale (and abort), new submissions are unaffected.  This must
+        // happen before the old address space is torn down, or in-flight
+        // operations could still reach its frames.
         _cancellation_root.cancel(core::cancel_reason::shutdown);
         _cancellation_root.reset();
         sys::io_exec_process(this);
-
-        if (!adopt_exec_bindings(*this, staging))
-            co_return error_t::enospc;
 
         replace_image(staging);
         _signals.reset_caught_for_exec();

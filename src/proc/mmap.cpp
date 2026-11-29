@@ -25,6 +25,14 @@ namespace astia::proc {
             return ::new (storage.value) mmap_region{};
         }
 
+        void free_region(mmap_region* value) {
+            if (value == nullptr)
+                return;
+
+            value->~mmap_region();
+            mm::heap::free(value);
+        }
+
         constexpr usz clone_page_batch          = 64;
         constexpr usz clone_saved_writable_unit = 64;
 
@@ -80,7 +88,7 @@ namespace astia::proc {
             while (nodes != nullptr) {
                 mmap_region* next = nodes->next;
 
-                delete nodes;
+                free_region(nodes);
 
                 nodes = next;
             }
@@ -429,7 +437,7 @@ namespace astia::proc {
         }
 
         if (!reserved) {
-            delete entry;
+            free_region(entry);
 
             return false;
         }
@@ -458,7 +466,7 @@ namespace astia::proc {
                     }
                 }
 
-                delete entry;
+                free_region(entry);
 
                 return false;
             }
@@ -486,7 +494,7 @@ namespace astia::proc {
                         }
                     }
 
-                    delete entry;
+                    free_region(entry);
 
                     return false;
                 }
@@ -513,7 +521,7 @@ namespace astia::proc {
 
                 // Free after dropping _mmap_lock: heap locking is deliberately
                 // not nested under this address-space lock.
-                delete entry;
+                free_region(entry);
 
                 return false;
             }
@@ -1566,7 +1574,7 @@ namespace astia::proc {
         }
 
         if (!linked)
-            delete entry;
+            free_region(entry);
 
         return linked;
     }
@@ -1671,7 +1679,7 @@ namespace astia::proc {
                 if (victim->holds_ref)
                     victim->backing->release_ref();
 
-                delete victim;
+                free_region(victim);
             }
 
             free_saved();
@@ -1735,21 +1743,21 @@ namespace astia::proc {
             }
 
             if (pending) {
-                delete entry;
+                free_region(entry);
                 rollback(0);
 
                 co_return false;
             }
 
             if (cow_overflow) {
-                delete entry;
+                free_region(entry);
                 rollback(0);
 
                 co_return false;
             }
 
             if (needs_growth) {
-                delete entry;
+                free_region(entry);
 
                 if (!grow_saved(cow_pages + entry_cow_pages)) {
                     rollback(0);
@@ -1761,14 +1769,14 @@ namespace astia::proc {
             }
 
             if (share_failed) {
-                delete entry;
+                free_region(entry);
                 rollback(0);
 
                 co_return false;
             }
 
             if (source == nullptr) {
-                delete entry;
+                free_region(entry);
 
                 break;
             }
@@ -1956,7 +1964,7 @@ namespace astia::proc {
         if (page + 1 < vma->pages) {
             right = alloc_region();
             if (right == nullptr) {
-                delete middle;
+                free_region(middle);
 
                 return false;
             }
@@ -1964,16 +1972,16 @@ namespace astia::proc {
 
         auto* copy = back->copy_page(backing_page);
         if (copy == nullptr) {
-            delete right;
-            delete middle;
+            free_region(right);
+            free_region(middle);
 
             return false; // out of frames: stay fatal
         }
 
         if (!_address_space.map_4k(virt, copy->base(), flags)) {
             copy->release();
-            delete right;
-            delete middle;
+            free_region(right);
+            free_region(middle);
 
             return false;
         }
@@ -1981,8 +1989,8 @@ namespace astia::proc {
         if (!back->unmap_range(backing_page, 1)) {
             (void) _address_space.map_4k(virt, back->page_base(backing_page), flags);
             copy->release();
-            delete right;
-            delete middle;
+            free_region(right);
+            free_region(middle);
 
             return false;
         }
@@ -2053,7 +2061,7 @@ namespace astia::proc {
             vma->file_offset  = middle->file_offset;
             vma->next         = middle->next;
 
-            delete middle;
+            free_region(middle);
 
             if (held) {
                 // A surviving covering sibling that carries no

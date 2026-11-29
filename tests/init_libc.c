@@ -2728,6 +2728,69 @@ static int exec_argument_limits_check(void) {
             return 348;
     }
 
+    /* A rejected exec must leave the running image and its close-on-exec
+       descriptors untouched.  Repeat it so a failed attempt that leaked
+       frames, bindings, or descriptors would eventually fail outright. */
+    {
+        const int fd = open(probe, O_RDONLY | O_CLOEXEC);
+        if (fd < 0)
+            return 341;
+
+        static char oversized[4097];
+
+        memset(oversized, 'r', 4096);
+
+        oversized[4096] = '\0';
+
+        for (int round = 0; round < 32; ++round) {
+            const pid_t child = fork();
+            if (child < 0) {
+                close(fd);
+
+                return 342;
+            }
+
+            if (child == 0) {
+                char* child_argv[] = {(char*) probe, oversized, NULL};
+
+                errno = 0;
+
+                execv(probe, child_argv);
+
+                if (errno != E2BIG)
+                    _Exit(1);
+
+                if (fcntl(fd, F_GETFD) != FD_CLOEXEC)
+                    _Exit(2);
+
+                char byte = 0;
+
+                if (lseek(fd, 0, SEEK_SET) != 0 || read(fd, &byte, 1) != 1)
+                    _Exit(3);
+
+                _Exit(0);
+            }
+
+            int status = 0;
+
+            if (waitpid(child, &status, 0) != child || status != 0) {
+                close(fd);
+
+                return 343;
+            }
+        }
+
+        if (fcntl(fd, F_GETFD) != FD_CLOEXEC) {
+            close(fd);
+
+            return 344;
+        }
+
+        close(fd);
+
+        printf("astia: exec rollback ok\n");
+    }
+
     printf("astia: exec argv limits ok\n");
 
     return 0;
