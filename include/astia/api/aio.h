@@ -395,6 +395,7 @@ enum {
     SOCK_SEQPACKET = 5,
     SOL_SOCKET     = 1,
     SO_TYPE        = 3,
+    SO_ERROR       = 4,
     SO_SNDBUF      = 7,
     SO_RCVBUF      = 8,
     SHUT_RD        = 0,
