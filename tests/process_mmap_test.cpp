@@ -1,8 +1,11 @@
+#include <astia/api/aio.h>
 #include <astia/arch/page_map.hpp>
+#include <astia/fs.hpp>
 #include <astia/mm/address_space.hpp>
 #include <astia/mm/frame_allocator.hpp>
 #include <astia/mm/heap.hpp>
 #include <astia/mm/memory_map.hpp>
+#include <astia/mm/share.hpp>
 
 #include "../src/proc/process.hpp"
 #include "arena.hpp"
@@ -21,11 +24,31 @@ namespace astia::arch {
     void context_destroy(context*) {}
 } // namespace astia::arch
 
+namespace astia::fs {
+    open_file::~open_file() = default;
+} // namespace astia::fs
+
 namespace {
     using astia::proc::map_flags;
     using astia::proc::map_protection;
 
     constexpr map_protection read_write = map_protection::read | map_protection::write;
+
+    astia::mm::shptr<astia::fs::open_file> make_description(astia::u32 flags) {
+        return astia::mm::share<astia::fs::open_file>(astia::mm::shptr<astia::fs::file>{},
+                                                      flags);
+    }
+
+    void attach_shared_file(astia::proc::process* p, astia::u64 base,
+                            astia::mm::shptr<astia::fs::open_file> file) {
+        auto* vma = p->find_region(base);
+
+        ASTIA_CHECK(vma != nullptr);
+
+        vma->shared    = true;
+        vma->may_write = astia::proc::mapping_may_write(true, file.get());
+        vma->file      = static_cast<astia::mm::shptr<astia::fs::open_file>&&>(file);
+    }
 
     bool fake_map(astia::u64, astia::u64) {
         return true;
@@ -304,4 +327,145 @@ ASTIA_TEST(process_mmap_rlimit_as_blocks_mapping_growth) {
     ASTIA_CHECK(base != 0);
     ASTIA_CHECK(p->map_anonymous(0, page, read_write,
                                  map_flags::priv | map_flags::anonymous) == enomem);
+}
+
+ASTIA_TEST(process_mmap_mapping_may_write_matrix) {
+    using namespace astia;
+
+    init_world();
+
+    ASTIA_CHECK(proc::mapping_may_write(false, nullptr));
+    ASTIA_CHECK(proc::mapping_may_write(true, nullptr));
+
+    auto read_only = make_description(ASTIA_AIO_O_RDONLY);
+
+    ASTIA_CHECK(read_only);
+    ASTIA_CHECK(!proc::mapping_may_write(true, read_only.get()));
+
+    auto readable_writable = make_description(ASTIA_AIO_O_RDWR);
+
+    ASTIA_CHECK(readable_writable);
+    ASTIA_CHECK(proc::mapping_may_write(true, readable_writable.get()));
+}
+
+ASTIA_TEST(process_mmap_protect_shared_read_only_file_denied) {
+    using namespace astia;
+
+    init_world();
+
+    alignas(proc::process) static unsigned char  storage[sizeof(proc::process)];
+    alignas(arch::page_map) static unsigned char map_storage[sizeof(arch::page_map)];
+    auto*                                        p = make_process(storage, map_storage);
+
+    const u64 page = mm::phys_region::frame_size;
+    const u64 base = p->map_anonymous(0, page, map_protection::read,
+                                      map_flags::priv | map_flags::anonymous);
+
+    ASTIA_CHECK(base != 0);
+
+    attach_shared_file(p, base, make_description(ASTIA_AIO_O_RDONLY));
+    ASTIA_CHECK(!p->find_region(base)->may_write);
+
+    ASTIA_CHECK(p->protect(base, page, read_write) == -EACCES);
+    ASTIA_CHECK(!p->memory_space().writable(base));
+    ASTIA_CHECK(!p->cow_fault(base, true));
+    ASTIA_CHECK(p->protect(base, page, map_protection::read) == 0);
+}
+
+ASTIA_TEST(process_mmap_protect_shared_writable_file_allowed) {
+    using namespace astia;
+
+    init_world();
+
+    alignas(proc::process) static unsigned char  storage[sizeof(proc::process)];
+    alignas(arch::page_map) static unsigned char map_storage[sizeof(arch::page_map)];
+    auto*                                        p = make_process(storage, map_storage);
+
+    const u64 page = mm::phys_region::frame_size;
+    const u64 base = p->map_anonymous(0, page, map_protection::read,
+                                      map_flags::priv | map_flags::anonymous);
+
+    ASTIA_CHECK(base != 0);
+
+    attach_shared_file(p, base, make_description(ASTIA_AIO_O_RDWR));
+    ASTIA_CHECK(p->find_region(base)->may_write);
+
+    ASTIA_CHECK(p->protect(base, page, read_write) == 0);
+    ASTIA_CHECK(p->memory_space().writable(base));
+
+    ASTIA_CHECK(p->protect(base, page, map_protection::read) == 0);
+    ASTIA_CHECK(!p->memory_space().writable(base));
+
+    ASTIA_CHECK(p->protect(base, page, read_write) == 0);
+    ASTIA_CHECK(p->memory_space().writable(base));
+}
+
+ASTIA_TEST(process_mmap_protect_private_read_only_file_allowed) {
+    using namespace astia;
+
+    init_world();
+
+    alignas(proc::process) static unsigned char  storage[sizeof(proc::process)];
+    alignas(arch::page_map) static unsigned char map_storage[sizeof(arch::page_map)];
+    auto*                                        p = make_process(storage, map_storage);
+
+    const u64 page = mm::phys_region::frame_size;
+    const u64 base = p->map_anonymous(0, page, map_protection::read,
+                                      map_flags::priv | map_flags::anonymous);
+
+    ASTIA_CHECK(base != 0);
+
+    auto* vma = p->find_region(base);
+
+    vma->file      = make_description(ASTIA_AIO_O_RDONLY);
+    vma->may_write = proc::mapping_may_write(false, vma->file.get());
+
+    ASTIA_CHECK(p->protect(base, page, read_write) == 0);
+    ASTIA_CHECK(p->memory_space().writable(base));
+    ASTIA_CHECK(p->cow_fault(base, true));
+}
+
+ASTIA_TEST(process_mmap_protect_shared_anonymous_allowed) {
+    using namespace astia;
+
+    init_world();
+
+    alignas(proc::process) static unsigned char  storage[sizeof(proc::process)];
+    alignas(arch::page_map) static unsigned char map_storage[sizeof(arch::page_map)];
+    auto*                                        p = make_process(storage, map_storage);
+
+    const u64 page = mm::phys_region::frame_size;
+    const u64 base = p->map_anonymous(0, page, map_protection::read,
+                                      map_flags::priv | map_flags::anonymous);
+
+    ASTIA_CHECK(base != 0);
+
+    auto* vma = p->find_region(base);
+
+    vma->shared    = true;
+    vma->may_write = proc::mapping_may_write(true, nullptr);
+
+    ASTIA_CHECK(p->protect(base, page, read_write) == 0);
+    ASTIA_CHECK(p->memory_space().writable(base));
+}
+
+ASTIA_TEST(process_mmap_protect_none_to_write_shared_read_only_file_denied) {
+    using namespace astia;
+
+    init_world();
+
+    alignas(proc::process) static unsigned char  storage[sizeof(proc::process)];
+    alignas(arch::page_map) static unsigned char map_storage[sizeof(arch::page_map)];
+    auto*                                        p = make_process(storage, map_storage);
+
+    const u64 page = mm::phys_region::frame_size;
+    const u64 base = p->map_anonymous(0, page, map_protection::none,
+                                      map_flags::priv | map_flags::anonymous);
+
+    ASTIA_CHECK(base != 0);
+
+    attach_shared_file(p, base, make_description(ASTIA_AIO_O_RDONLY));
+
+    ASTIA_CHECK(p->protect(base, page, read_write) == -EACCES);
+    ASTIA_CHECK(!p->memory_space().writable(base));
 }

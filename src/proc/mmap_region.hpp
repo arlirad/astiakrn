@@ -73,6 +73,19 @@ namespace astia::proc {
         return (v & f) != map_flags::none;
     }
 
+    /// Whether a mapping may ever gain write access.  Private mappings
+    /// copy-on-write their backing and shared anonymous mappings have no
+    /// file; a shared file mapping is writable only when the open file
+    /// description retained at map time was opened for writing.  This is
+    /// the permission mprotect must not launder from a read-only
+    /// descriptor (POSIX: EACCES).
+    inline bool mapping_may_write(bool shared, const fs::open_file* file) {
+        if (!shared || file == nullptr)
+            return true;
+
+        return fs::open_file_writable(file->flags());
+    }
+
     /// PROT_* word to PTE flags: user and present always; writable when
     /// PROT_WRITE; executable only when PROT_EXEC (x86 defaults to NX).
     /// The arch translates these into its native bits.
@@ -113,6 +126,10 @@ namespace astia::proc {
         usz            pages  = 0;
         map_protection prot   = map_protection::none;
         bool           shared = false;
+        /// Whether this mapping may ever gain write access, decided once
+        /// at map time from the retained file description's access mode.
+        /// protect() consults it before installing writable PTEs.
+        bool may_write = false;
         // A reserved mapping is in the VMA list only to claim its address
         // range.  It is not visible to lookup/fault/pin until page tables
         // have been installed and the transaction publishes it.
