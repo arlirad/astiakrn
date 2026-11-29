@@ -55,11 +55,22 @@ extern unsigned int  module_lifecycle_async_blob_len;
 
 namespace {
     struct loader_state {
-        unsigned mapped          = 0;
-        unsigned unmapped        = 0;
-        bool     resolve_enabled = true;
-        void*    dso             = nullptr;
+        unsigned mapped                  = 0;
+        unsigned unmapped                = 0;
+        bool     resolve_enabled         = true;
+        bool     check_registry_at_unmap = false;
+        bool     registry_empty_at_unmap = true;
+        void*    dso                     = nullptr;
     };
+
+    bool registry_is_empty() {
+        for (astia::u32 i = 0; i < astia::hw::driver_registry::max_drivers; ++i) {
+            if (astia::hw::drivers().valid(astia::hw::driver_handle{i + 1}))
+                return false;
+        }
+
+        return astia::hw::drivers().driver_count() == 0;
+    }
 
     struct observation {
         astia::mod::loaded_module const* current = nullptr;
@@ -216,6 +227,10 @@ namespace {
 
     void unmap_image(void* context, void* image, astia::usz size) {
         auto* state = static_cast<loader_state*>(context);
+
+        if (state->check_registry_at_unmap)
+            state->registry_empty_at_unmap =
+                state->registry_empty_at_unmap && registry_is_empty();
 
         munmap(image, size);
         ++state->unmapped;
@@ -1632,7 +1647,126 @@ ASTIA_TEST(module_lifecycle_close_unbinds_module_owned_drivers) {
     ASTIA_CHECK(driver.remove_calls == 1);
     ASTIA_CHECK(astia::hw::drivers().devices_owned_by(owner) == 0);
     ASTIA_CHECK(!astia::hw::drivers().valid(bound));
-    ASTIA_CHECK(astia::hw::drivers().unregister_driver(registered) == 0);
+    ASTIA_CHECK(astia::hw::drivers().registrations_owned_by(owner) == 0);
+    ASTIA_CHECK(!astia::hw::drivers().valid(registered));
+    ASTIA_CHECK(registry_is_empty());
+}
+
+ASTIA_TEST(module_lifecycle_close_unregisters_unbound_module_drivers) {
+    loader_state state{};
+
+    state.check_registry_at_unmap = true;
+
+    const astia::elf::loader::env env = environment(state);
+    astia::mod::module_id         id{};
+
+    ASTIA_CHECK(astia::mod::load_image(blob(module_lifecycle_no_fini_blob,
+                                            module_lifecycle_no_fini_blob_len),
+                                       env, {}, id) == astia::mod::module_error::ok);
+
+    const astia::hw::owner_id owner = astia::mod::driver_owner(id);
+
+    owner_test_driver        driver;
+    astia::hw::driver_handle registered{};
+
+    ASTIA_CHECK(astia::hw::drivers().register_driver(
+                    driver, registered, owner, astia::hw::driver_resource_async) == 0);
+    ASTIA_CHECK(astia::hw::drivers().registrations_owned_by(owner) == 1);
+    ASTIA_CHECK(astia::hw::drivers().valid(registered));
+
+    // No device is bound, so only the registration points into the image.
+    ASTIA_CHECK(astia::mod::unload(id) == astia::mod::module_error::busy);
+    ASTIA_CHECK(state.unmapped == 0);
+
+    auto closing = astia::mod::close(id);
+
+    closing.resume();
+    ASTIA_CHECK(closing.done());
+    ASTIA_CHECK(closing.value() != nullptr &&
+                *closing.value() == astia::mod::module_error::ok);
+    ASTIA_CHECK(state.unmapped == 1);
+    ASTIA_CHECK(state.registry_empty_at_unmap);
+    ASTIA_CHECK(astia::hw::drivers().registrations_owned_by(owner) == 0);
+    ASTIA_CHECK(!astia::hw::drivers().valid(registered));
+    ASTIA_CHECK(registry_is_empty());
+
+    auto repeated = astia::mod::close(id);
+
+    repeated.resume();
+    ASTIA_CHECK(repeated.done());
+    ASTIA_CHECK(repeated.value() != nullptr &&
+                *repeated.value() == astia::mod::module_error::stale_id);
+    ASTIA_CHECK(state.unmapped == 1);
+    ASTIA_CHECK(registry_is_empty());
+}
+
+ASTIA_TEST(module_lifecycle_repeated_close_is_idempotent) {
+    loader_state                  state{};
+    const astia::elf::loader::env env = environment(state);
+    astia::mod::module_id         id{};
+
+    ASTIA_CHECK(astia::mod::load_image(blob(module_lifecycle_no_fini_blob,
+                                            module_lifecycle_no_fini_blob_len),
+                                       env, {}, id) == astia::mod::module_error::ok);
+
+    auto closing = astia::mod::close(id);
+
+    closing.resume();
+    ASTIA_CHECK(closing.done());
+    ASTIA_CHECK(closing.value() != nullptr &&
+                *closing.value() == astia::mod::module_error::ok);
+    ASTIA_CHECK(state.unmapped == 1);
+
+    auto repeated = astia::mod::close(id);
+
+    repeated.resume();
+    ASTIA_CHECK(repeated.done());
+    ASTIA_CHECK(repeated.value() != nullptr &&
+                *repeated.value() == astia::mod::module_error::stale_id);
+    ASTIA_CHECK(state.unmapped == 1);
+    ASTIA_CHECK(registry_is_empty());
+}
+
+ASTIA_TEST(module_lifecycle_in_flight_reference_defers_unmap_with_registration) {
+    loader_state state{};
+
+    state.check_registry_at_unmap = true;
+
+    const astia::elf::loader::env env = environment(state);
+    astia::mod::module_id         id{};
+
+    ASTIA_CHECK(astia::mod::load_image(blob(module_lifecycle_no_fini_blob,
+                                            module_lifecycle_no_fini_blob_len),
+                                       env, {}, id) == astia::mod::module_error::ok);
+
+    const astia::hw::owner_id owner = astia::mod::driver_owner(id);
+
+    owner_test_driver        driver;
+    astia::hw::driver_handle registered{};
+
+    ASTIA_CHECK(astia::hw::drivers().register_driver(
+                    driver, registered, owner, astia::hw::driver_resource_async) == 0);
+
+    // An in-flight operation (callback or task holding a reference) keeps the
+    // image mapped even once its registrations are gone.
+    ASTIA_CHECK(astia::mod::acquire(id) == astia::mod::module_error::ok);
+
+    auto closing = astia::mod::close(id);
+
+    closing.resume();
+    ASTIA_CHECK(!closing.done());
+    ASTIA_CHECK(state.unmapped == 0);
+    ASTIA_CHECK(astia::hw::drivers().registrations_owned_by(owner) == 0);
+    ASTIA_CHECK(astia::mod::unload(id) == astia::mod::module_error::busy);
+
+    ASTIA_CHECK(astia::mod::release(id) == astia::mod::module_error::ok);
+    ASTIA_CHECK(astia::core::drain_resumes() == 1);
+    ASTIA_CHECK(closing.done());
+    ASTIA_CHECK(closing.value() != nullptr &&
+                *closing.value() == astia::mod::module_error::ok);
+    ASTIA_CHECK(state.unmapped == 1);
+    ASTIA_CHECK(state.registry_empty_at_unmap);
+    ASTIA_CHECK(registry_is_empty());
 }
 
 ASTIA_TEST(module_lifecycle_close_keeps_module_mapped_when_remove_is_refused) {
@@ -1678,6 +1812,7 @@ ASTIA_TEST(module_lifecycle_close_keeps_module_mapped_when_remove_is_refused) {
     ASTIA_CHECK(state.unmapped == 0);
     ASTIA_CHECK(driver.remove_calls == 1);
     ASTIA_CHECK(astia::hw::drivers().devices_owned_by(owner) == 1);
+    ASTIA_CHECK(astia::hw::drivers().registrations_owned_by(owner) == 1);
     ASTIA_CHECK(astia::hw::drivers().valid(bound));
 
     driver.remove_error = astia::error_t::enone;
@@ -1691,5 +1826,7 @@ ASTIA_TEST(module_lifecycle_close_keeps_module_mapped_when_remove_is_refused) {
     ASTIA_CHECK(state.unmapped == 1);
     ASTIA_CHECK(driver.remove_calls == 2);
     ASTIA_CHECK(!astia::hw::drivers().valid(bound));
-    ASTIA_CHECK(astia::hw::drivers().unregister_driver(registered) == 0);
+    ASTIA_CHECK(astia::hw::drivers().registrations_owned_by(owner) == 0);
+    ASTIA_CHECK(!astia::hw::drivers().valid(registered));
+    ASTIA_CHECK(registry_is_empty());
 }

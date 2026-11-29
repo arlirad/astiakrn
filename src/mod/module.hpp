@@ -61,6 +61,13 @@
 // contract. A resident module is permanently non-unloadable. Active references
 // (callbacks/tasks) and dependents both block unload; the final unmap only
 // happens once both counts are zero.
+//
+// `close()` also owns the module's driver registrations: it stops and removes
+// every bound device, then releases every remaining registration the module
+// made, before the image can be unmapped. A registration is a raw `driver*`
+// into module text that any later device discovery can call, so it must never
+// outlive the image. `unload()` and the final unmap decision refuse with
+// `busy` while any registration owned by the module is still registered.
 
 namespace astia::proc {
     class process;

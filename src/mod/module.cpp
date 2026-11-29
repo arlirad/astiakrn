@@ -1175,8 +1175,12 @@ namespace astia::mod {
                 return error;
 
             // A synchronous unload cannot stop drivers; close() must do that
-            // first so the module image outlives its bound callbacks.
-            if (hw::drivers().devices_owned_by(driver_owner(id)) != 0)
+            // first so the module image outlives its bound callbacks and the
+            // registrations that point at its driver objects.
+            const hw::owner_id owner = driver_owner(id);
+
+            if (hw::drivers().devices_owned_by(owner) != 0 ||
+                hw::drivers().registrations_owned_by(owner) != 0)
                 return module_error::busy;
 
             if (!begin_unload_locked(*slot, plan))
@@ -1211,6 +1215,16 @@ namespace astia::mod {
             const auto released = co_await hw::drivers().unbind_owner(owner);
 
             if (!released || released.value < 0)
+                co_return module_error::busy;
+        }
+
+        // A registration with no bound device is still a raw `driver*` into
+        // the image, reachable from every later bind_device() scan.  Drop it
+        // before the image can be unmapped.
+        if (hw::drivers().registrations_owned_by(owner) != 0) {
+            const i64 removed = hw::drivers().unregister_owner(owner);
+
+            if (removed < 0 || hw::drivers().registrations_owned_by(owner) != 0)
                 co_return module_error::busy;
         }
 
@@ -1249,7 +1263,17 @@ namespace astia::mod {
                     if (slot->module.active_refs == 0 &&
                         slot->module.dependent_count == 0 &&
                         slot->module.callback_inflight == 0) {
-                        if (!begin_unload_locked(*slot, plan))
+                        // A callback that ran during teardown may have
+                        // registered another driver.  Every reference is
+                        // drained, so nothing can add one now: this final
+                        // scan closes the window between the teardown above
+                        // and the unmap below.
+                        if (hw::drivers().registrations_owned_by(owner) != 0)
+                            (void) hw::drivers().unregister_owner(owner);
+
+                        if (hw::drivers().registrations_owned_by(owner) != 0)
+                            early = module_error::busy;
+                        else if (!begin_unload_locked(*slot, plan))
                             early = module_error::busy;
                     }
                     else if (slot->close_wait != nullptr) {
