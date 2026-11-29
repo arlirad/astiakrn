@@ -138,6 +138,35 @@ function(astia_add_host_test name)
     astia_add_test_label(${name} "sanitizer-host")
 endfunction()
 
+# Fixed-arena host tests map a fake "RAM" window at 0x08000000 with
+# MAP_FIXED_NOREPLACE. Linux randomizes brk by up to 1 GiB, so a randomized
+# heap can land inside that window and abort the test with errno=17 (EEXIST).
+# Every test that touches the arena must therefore launch through
+# ${ASTIA_ARENA_TEST_LAUNCHER} (setarch -R), and registering it here is the only
+# step a caller takes, so the wrapper cannot be forgotten. Pass NO_ASLR_WRAPPER
+# only for a test that must observe address randomization; such a test cannot
+# use the fixed arena.
+function(astia_add_arena_test name)
+    cmake_parse_arguments(ASTIA_ARENA "NO_ASLR_WRAPPER" "" "" ${ARGN})
+    if (ASTIA_ARENA_NO_ASLR_WRAPPER)
+        set(ASTIA_HOST_TEST_LAUNCHER "")
+    else ()
+        set(ASTIA_HOST_TEST_LAUNCHER ${ASTIA_ARENA_TEST_LAUNCHER})
+    endif ()
+    astia_add_host_test(${name} ${ASTIA_ARENA_UNPARSED_ARGUMENTS})
+    # The __kernel_* values are absolute; build non-PIE so the dynamic loader
+    # does not add the load bias to them (which would move the bitmap far away).
+    target_compile_options(${name} PRIVATE -fno-pie)
+    target_link_options(${name} PRIVATE
+            "-Wl,-no-pie"
+            "-Wl,--defsym=__kernel_start=0x08000000"
+            "-Wl,--defsym=__kernel_end=0x08002000"
+    )
+    # Compiles out the privileged invlpg / mov cr3 in page_map.cpp.
+    target_compile_definitions(${name} PRIVATE ASTIA_HOST_TEST=1)
+    unset(ASTIA_HOST_TEST_LAUNCHER)
+endfunction()
+
 # --- Pure logic: no hardware, no fake memory needed. ------------------------
 astia_add_host_test(acpi_host_test acpi_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/acpi/madt.cpp
@@ -488,8 +517,9 @@ astia_add_host_test(astia_rlimit_policy_test rlimit_policy_test.cpp)
 astia_add_test_label(astia_rlimit_policy_test "deterministic;proc")
 astia_add_host_test(astia_process_path_staging_test process_path_staging_test.cpp)
 astia_add_test_label(astia_process_path_staging_test "deterministic;proc")
-set(ASTIA_HOST_TEST_LAUNCHER ${ASTIA_ARENA_TEST_LAUNCHER})
-astia_add_host_test(astia_cwd_context_test
+# cwd_context reaches the arena through path_service's heap-backed scratch, so
+# it uses the same fixed-window registration as the other arena tests.
+astia_add_arena_test(astia_cwd_context_test
         cwd_context_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/cwd_context.cpp
@@ -499,13 +529,7 @@ astia_add_host_test(astia_cwd_context_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/placement_new.cpp
         support/arena.cpp
         support/resume_queue_host.cpp)
-unset(ASTIA_HOST_TEST_LAUNCHER)
-target_compile_options(astia_cwd_context_test PRIVATE -ffunction-sections -fdata-sections -fno-pie)
-target_link_options(astia_cwd_context_test PRIVATE
-        "-Wl,-no-pie"
-        "-Wl,--defsym=__kernel_start=0x08000000"
-        "-Wl,--defsym=__kernel_end=0x08002000")
-target_compile_definitions(astia_cwd_context_test PRIVATE ASTIA_HOST_TEST=1)
+target_compile_options(astia_cwd_context_test PRIVATE -ffunction-sections -fdata-sections)
 target_link_options(astia_cwd_context_test PRIVATE -Wl,--gc-sections)
 astia_add_host_test(astia_tty_test
         tty_test.cpp
@@ -1147,9 +1171,8 @@ target_link_options(astia_initrd_fs_test PRIVATE
         "-Wl,--defsym=__kernel_start=0x08000000"
         "-Wl,--defsym=__kernel_end=0x08002000")
 astia_apply_host_sanitizers(astia_initrd_fs_test)
-find_program(ASTIA_INITRD_FS_SETARCH setarch REQUIRED)
 add_test(NAME astia_initrd_fs_test
-        COMMAND ${ASTIA_INITRD_FS_SETARCH} -R $<TARGET_FILE:astia_initrd_fs_test>)
+        COMMAND ${ASTIA_ARENA_TEST_LAUNCHER} $<TARGET_FILE:astia_initrd_fs_test>)
 astia_add_test_label(astia_initrd_fs_test "sanitizer-host-partial;filesystem")
 
 # mod: the linked kernel symbol resolver (the ELF loader itself is covered by astia_elf_test).
@@ -1278,48 +1301,6 @@ set_source_files_properties(${ASTIA_KERNEL_SOURCE_DIR}/src/lib/memory.cpp
 # as pointers. Back a fixed mmap'd window with real memory (support/arena.cpp)
 # and inject symbols the allocator reserves. The addresses must match
 # astia_test::arena_base / kernel_image_size in support/arena.hpp.
-set(ASTIA_ARENA_ASLR_TEST_NAMES
-        astia_exec_rollback_test
-        astia_rcu_hashmap_test
-        astia_string_test
-        astia_frame_allocator_test
-        astia_page_map_test
-        astia_address_space_test
-        astia_process_mmap_test
-        astia_process_credentials_test
-        astia_heap_test
-        astia_phys_region_test
-        astia_path_service_test
-        astia_tls_arena_test
-        astia_ext4_vfs_test
-        astia_tmpfs_readdir_test
-        astia_tmpfs_timestamps_test
-        astia_tmpfs_ownership_test
-        astia_tmpfs_create_test
-        astia_tmpfs_sparse_test
-        astia_tmpfs_shared_memory_test
-        astia_devfs_tty_test
-        astia_devfs_device_permissions_test
-        astia_device_registry_test
-        astia_pty_vfs_test)
-
-function(astia_add_arena_test name)
-    if (name IN_LIST ASTIA_ARENA_ASLR_TEST_NAMES)
-        set(ASTIA_HOST_TEST_LAUNCHER ${ASTIA_ARENA_TEST_LAUNCHER})
-    endif ()
-    astia_add_host_test(${name} ${ARGN})
-    unset(ASTIA_HOST_TEST_LAUNCHER)
-    # The __kernel_* values are absolute; build non-PIE so the dynamic loader
-    # does not add the load bias to them (which would move the bitmap far away).
-    target_compile_options(${name} PRIVATE -fno-pie)
-    target_link_options(${name} PRIVATE
-            "-Wl,-no-pie"
-            "-Wl,--defsym=__kernel_start=0x08000000"
-            "-Wl,--defsym=__kernel_end=0x08002000"
-    )
-    # Compiles out the privileged invlpg / mov cr3 in page_map.cpp.
-    target_compile_definitions(${name} PRIVATE ASTIA_HOST_TEST=1)
-endfunction()
 
 astia_add_arena_test(astia_exec_rollback_test
         exec_rollback_test.cpp
