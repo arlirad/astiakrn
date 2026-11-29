@@ -1,5 +1,7 @@
 #pragma once
 
+#include <astia/api/iovec.h>
+
 /*
  * astia/api/aio.h — asynchronous I/O: the submission/completion ring ABI.
  *

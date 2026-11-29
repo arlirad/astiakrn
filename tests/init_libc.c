@@ -7,6 +7,7 @@
  * status and this program's step number in the serial log.
  */
 #include <astia/api/errno.h>
+#include <astia/api/iovec.h>
 #include <astia/api/signal_stack.h>
 #include <astia/api/syscalls.h>
 
@@ -24,7 +25,6 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <limits.h>
 #include <poll.h>
 #include <pthread.h>
 #include <sched.h>
@@ -6955,7 +6955,7 @@ int main(int argc, char** argv) {
        stepped over rather than stopped on.  A further one-byte readv
        comes back 0, which is the descriptor's position having moved by
        exactly what was read.  The last step is the cap the kernel owns:
-       a vector longer than its eight entries is refused whole with
+       a vector longer than ASTIA_IOV_MAX entries is refused whole with
        EINVAL, never truncated into a shorter answer. */
     {
         FILE* out = fopen("/tmp/uio", "w+");
@@ -7007,11 +7007,11 @@ int main(int argc, char** argv) {
         if (readv(fileno(in), &tail, 1) != 0)
             return 58;
 
-        struct iovec too_many[9] = {0}; /* one past the kernel's cap */
+        struct iovec too_many[ASTIA_IOV_MAX + 1] = {0}; /* one past the cap */
 
         errno = 0;
 
-        if (readv(fileno(in), too_many, 9) != -1 || errno != EINVAL)
+        if (readv(fileno(in), too_many, ASTIA_IOV_MAX + 1) != -1 || errno != EINVAL)
             return 59;
 
         if (fclose(in) != 0)

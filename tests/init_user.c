@@ -446,17 +446,17 @@ void c_main(const long* frame) {
 
     /* --- past the entry cap the list is refused whole ----------------- */
     {
-        astia_iovec many[32];
+        astia_iovec many[ASTIA_IOV_MAX + 1];
 
         int i;
 
-        for (i = 0; i < 32; ++i) {
+        for (i = 0; i <= ASTIA_IOV_MAX; ++i) {
             many[i].base = &many[i];
             many[i].len  = 1;
         }
 
-        if (fill(ring, OP_READV, (int32_t) fd, (uint64_t) (uintptr_t) many, 0, 32, tag) ==
-            NULL)
+        if (fill(ring, OP_READV, (int32_t) fd, (uint64_t) (uintptr_t) many, 0,
+                 ASTIA_IOV_MAX + 1, tag) == NULL)
             astia_exit(23);
 
         if (kick(ring, (uint64_t) tag++, &(long){0}) != -EINVAL)

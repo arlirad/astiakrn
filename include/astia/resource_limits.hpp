@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/api/iovec.h>
 #include <astia/common.hpp>
 
 namespace astia::resource_limits {
@@ -26,7 +27,7 @@ namespace astia::resource_limits {
         inline constexpr usz spawn_string_bytes       = 4096;
         inline constexpr usz spawn_argument_bytes     = 131072;
         inline constexpr u32 process_file_descriptors = 64;
-        inline constexpr u32 iovec_segments           = 128;
+        inline constexpr u32 iovec_segments           = ASTIA_IOV_MAX;
         inline constexpr u32 pci_devices              = 256;
         inline constexpr u32 pci_resources            = 256;
         inline constexpr u32 registered_drivers       = 32;
