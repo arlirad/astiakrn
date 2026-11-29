@@ -28,13 +28,16 @@ namespace astia::shutdown {
     ///
     /// When the scheduler provides a dispatch executor, each non-final handler
     /// runs on its own kernel thread and is bounded by handler_timeout_ns and
-    /// handler_max_polls. A handler that exceeds either bound is abandoned: it
-    /// is logged as failed, the remaining tiers still run, and the final
-    /// transition remains reachable. A timed-out handler may still be running
-    /// and may still hold resources; the watchdog makes the dispatch
-    /// deterministic, it does not make an arbitrary handler safe to cancel.
-    /// The final tier (registered or override) always runs on the caller,
-    /// unbounded, because the irreversible transition may not return.
+    /// handler_max_polls. initiate() does not start the next handler until the
+    /// current one reports completion or the watchdog abandons it, so a
+    /// blocking handler delays later tiers but cannot skip them. A handler that
+    /// exceeds either bound is abandoned: it is logged as failed, the remaining
+    /// tiers still run, and the final transition remains reachable. A timed-out
+    /// handler may still be running and may still hold resources; the watchdog
+    /// makes the dispatch deterministic, it does not make an arbitrary handler
+    /// safe to cancel. The final tier (registered or override) always runs on
+    /// the caller, unbounded, because the irreversible transition may not
+    /// return.
     using handler = bool (*)(void* context);
 
     /// Upper bound one non-final handler may consume before the watchdog
