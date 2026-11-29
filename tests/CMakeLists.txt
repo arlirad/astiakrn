@@ -2664,6 +2664,7 @@ if (ARCH STREQUAL "x86_64")
                 "astia: aio deferred backpressure ok"
                 "astia: credentials ok"
                 "astia: waitpid signal ok"
+                "astia: sigchld autoreap ok"
                 "astia: libc ok"
                 "astia: mkdir symlink ok"
                 "astia: open excl symlink ok"
