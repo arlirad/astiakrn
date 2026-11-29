@@ -3,6 +3,7 @@
 #include <astia/core/spinlock.hpp>
 #include <astia/mm/phys_region.hpp>
 
+#include "../../../ipc/pipe_buffer.hpp"
 #include "../../filesystem.hpp"
 
 namespace astia::fs::filesystems {
@@ -14,17 +15,24 @@ namespace astia::fs::filesystems {
     inline constexpr u32 tmpfs_max_entries = max_nodes_limit;
     inline constexpr usz tmpfs_max_pages   = 16;
 
-    class tmpfs_file final : public file,
-                             public readable,
-                             public writable,
-                             public mappable,
-                             public truncatable,
-                             public syncable {
+    class tmpfs_fifo;
+
+    class tmpfs_file : public file,
+                       public readable,
+                       public writable,
+                       public mappable,
+                       public truncatable,
+                       public syncable {
         public:
         explicit tmpfs_file(usz       pages = tmpfs_max_pages,
                             file_mode mode  = file_mode(file_type::regular,
                                                         default_file_permissions));
         ~tmpfs_file();
+
+        /// The FIFO contract, engaged only by a named-FIFO node.  Callers
+        /// that must open an endpoint reach the pipe through this instead of
+        /// knowing the concrete node class.
+        virtual optional<tmpfs_fifo&> as_fifo();
 
         optional<readable&> as_readable() override {
             return *this;
@@ -159,6 +167,53 @@ namespace astia::fs::filesystems {
         mutable core::spinlock _lock;
     };
 
+    /// A named-FIFO node.  Every open endpoint shares this one node, hence
+    /// the one pipe buffer: reading an empty FIFO with a writer still open
+    /// parks exactly like an anonymous pipe.  Metadata (inode, mode, owner,
+    /// links) stays in the tmpfs_file base so a FIFO is a normal directory
+    /// entry; the data path is the pipe buffer instead of page storage.
+    class tmpfs_fifo final : public tmpfs_file, public pollable {
+        public:
+        explicit tmpfs_fifo(file_mode mode);
+
+        optional<tmpfs_fifo&> as_fifo() override {
+            return *this;
+        }
+
+        optional<mappable&> as_mappable() override {
+            return {};
+        }
+
+        optional<truncatable&> as_truncatable() override {
+            return {};
+        }
+
+        optional<syncable&> as_syncable() override {
+            return {};
+        }
+
+        optional<pollable&> as_pollable() override {
+            return *this;
+        }
+
+        /// Publish the endpoints an open binds; `read`/`write` mirror the
+        /// descriptor's access mode so closing it withdraws the same ones.
+        void open_endpoint(bool read, bool write) {
+            _pipe.open_endpoint(read, write);
+        }
+
+        u32  poll(u32 events, u32 flags) override;
+        void close(u32 flags) override;
+        void duplicate(u32 flags) override;
+        long submit(io::request& request) override;
+
+        private:
+        long read_ready(void* buffer, u32 length, u64 offset) override;
+        long write_ready(const void* buffer, u32 length, u64 offset) override;
+
+        pipe_buffer _pipe;
+    };
+
     class tmpfs_mount final : public mount {
         public:
         tmpfs_mount();
@@ -183,6 +238,7 @@ namespace astia::fs::filesystems {
         long      read_directory(const char* path, u64 index, char* name, u32 capacity,
                                  file_type* type, u64* inode) override;
         long      mkdir(const char* path, file_mode mode) override;
+        long      mkfifo(const char* path, file_mode mode) override;
         long      unlink(const char* path, bool directory) override;
         long      unlink_verified(const char* path, bool directory, u64 inode) override;
         long      rename(const char* old_path, const char* new_path) override;
@@ -205,6 +261,9 @@ namespace astia::fs::filesystems {
         mm::shptr<open_file> open_node(const char* path, u32 flags, u64 inode,
                                        const creation_attributes* attributes,
                                        long*                      error);
+        /// Bind an existing node.  A FIFO publishes a read and/or write
+        /// endpoint instead of an ordinary handle, and never truncates.
+        mm::shptr<open_file> open_existing(const mm::shptr<tmpfs_file>& node, u32 flags);
         long                 unlink_node(const char* path, bool directory, u64 inode);
 
         struct entry {

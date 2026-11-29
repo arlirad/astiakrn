@@ -304,6 +304,7 @@ target_link_options(astia_fs_async_test PRIVATE -fno-sanitize=vptr)
 astia_add_host_test(astia_pipe_test
         pipe_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/ipc/pipe.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/ipc/pipe_buffer.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/fs_io.cpp
         support/file_host.cpp
         support/device_ready_host.cpp

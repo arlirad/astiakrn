@@ -454,6 +454,10 @@ namespace astia::fs {
         return -ENOSYS;
     }
 
+    long mount::mkfifo(const char*, file_mode) {
+        return -ENOSYS;
+    }
+
     long mount::unlink(const char*, bool) {
         return -ENOSYS;
     }
@@ -1229,6 +1233,27 @@ namespace astia::fs {
 
         return operation.instance()->mkdir(relative_path(*operation.entry(), resolved),
                                            mode);
+    }
+
+    long make_fifo(const char* path, file_mode mode) {
+        if (path == nullptr || path[0] != '/')
+            return -EINVAL;
+
+        char resolved[path_max]{};
+        long rc = resolve_path(path, resolved, sizeof resolved, false);
+        if (rc < 0)
+            return rc;
+
+        mount_operation operation(resolved);
+
+        if (!operation)
+            return -ENOENT;
+
+        if (operation.instance()->read_only())
+            return -EROFS;
+
+        return operation.instance()->mkfifo(relative_path(*operation.entry(), resolved),
+                                            mode);
     }
 
     namespace {

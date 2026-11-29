@@ -15,6 +15,7 @@ add_library(fs STATIC
         filesystems/ext4/ext4_mount.cpp
         filesystems/ext4/ext4_reader.cpp
         filesystems/tmpfs/tmpfs_file.cpp
+        filesystems/tmpfs/tmpfs_fifo.cpp
         filesystems/tmpfs/tmpfs_mount.cpp
         filesystems/tmpfs/tmpfs_metadata.cpp
         filesystems/tmpfs/tmpfs_shared_memory.cpp
@@ -22,6 +23,7 @@ add_library(fs STATIC
         socketer.cpp
         init.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../ipc/pipe.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../ipc/pipe_buffer.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../ipc/unix_socket.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../ipc/unix_control.cpp
 )

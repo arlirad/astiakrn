@@ -342,6 +342,8 @@ enum {
     OP_GETSOCKOPT     = 41,
     OP_SENDMSG        = 42,
     OP_RECVMSG        = 43,
+    /* Create a named FIFO at address; aux carries S_IFIFO|mode. */
+    OP_MKFIFO = 44,
 };
 
 /* OP_EVENTFD_CREATE flags.  The initial counter is in SQE::offset. */

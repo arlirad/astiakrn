@@ -53,6 +53,21 @@ namespace {
                                               astia::gid_t gid) {
         return {astia::fs::file_permissions{permissions}, uid, gid};
     }
+
+    template <typename T>
+    astia::i64 run_now(astia::core::task<T>& task) {
+        task.resume();
+
+        if (!task.done() || task.failed())
+            return -1;
+
+        return static_cast<astia::i64>(*task.value());
+    }
+
+    astia::fs::file_mode fifo_mode(astia::u16 permissions) {
+        return astia::fs::file_mode(astia::fs::file_type::fifo,
+                                    astia::fs::file_permissions{permissions});
+    }
 } // namespace
 
 ASTIA_TEST(tmpfs_create_publishes_final_permissions_and_owner) {
@@ -191,4 +206,94 @@ ASTIA_TEST(tmpfs_create_failure_rolls_back_namespace_entry) {
 
     ASTIA_CHECK(replacement);
     ASTIA_CHECK(mount.node_type("/three") == astia::fs::directory_reg);
+}
+
+ASTIA_TEST(tmpfs_mkfifo_publishes_fifo_node_with_mode_and_inode) {
+    initialize_runtime();
+
+    astia::fs::filesystems::tmpfs_mount mount;
+
+    ASTIA_CHECK(mount.mkfifo("/control", fifo_mode(0640)) == 0);
+
+    const astia::fs::file_mode mode = mount.node_mode("/control");
+
+    ASTIA_CHECK(mode.is_fifo());
+    ASTIA_CHECK(mode.type() == astia::fs::directory_fifo);
+    ASTIA_CHECK(mode.permissions().raw() == 0640);
+    ASTIA_CHECK(mount.node_type("/control") == astia::fs::directory_fifo);
+    ASTIA_CHECK(mount.node_inode("/control") != 0);
+
+    ASTIA_CHECK(mount.mkfifo("/control", fifo_mode(0600)) == -EEXIST);
+    ASTIA_CHECK(mount.node_mode("/control").permissions().raw() == 0640);
+
+    ASTIA_CHECK(mount.mkfifo("/missing/control", fifo_mode(0600)) == -ENOENT);
+}
+
+ASTIA_TEST(tmpfs_fifo_endpoints_transfer_bytes_through_one_buffer) {
+    initialize_runtime();
+
+    astia::fs::filesystems::tmpfs_mount mount;
+
+    ASTIA_CHECK(mount.mkfifo("/channel", fifo_mode(0666)) == 0);
+
+    auto reader = mount.open("/channel", ASTIA_AIO_O_RDONLY);
+    auto writer = mount.open("/channel", ASTIA_AIO_O_WRONLY);
+
+    ASTIA_CHECK(reader);
+    ASTIA_CHECK(writer);
+    ASTIA_CHECK(reader->mode().is_fifo());
+
+    const astia::u8 record[3]{0x31, 0x32, 0x33};
+
+    auto written = writer->write(astia::span<const astia::u8>(record, sizeof record));
+
+    ASTIA_CHECK(run_now(written) == static_cast<astia::i64>(sizeof record));
+
+    astia::u8 drained[sizeof record]{};
+
+    auto read_task = reader->read(astia::span<astia::u8>(drained, sizeof drained));
+
+    ASTIA_CHECK(run_now(read_task) == static_cast<astia::i64>(sizeof record));
+
+    for (astia::usz i = 0; i < sizeof record; ++i) {
+        ASTIA_CHECK(drained[i] == record[i]);
+    }
+}
+
+ASTIA_TEST(tmpfs_fifo_blocking_read_parks_until_writer_publishes) {
+    initialize_runtime();
+
+    astia::fs::filesystems::tmpfs_mount mount;
+
+    ASTIA_CHECK(mount.mkfifo("/wait", fifo_mode(0666)) == 0);
+
+    auto reader = mount.open("/wait", ASTIA_AIO_O_RDONLY);
+    auto writer = mount.open("/wait", ASTIA_AIO_O_WRONLY);
+
+    ASTIA_CHECK(reader);
+    ASTIA_CHECK(writer);
+
+    astia::u8 buffer[8]{};
+    astia::u8 record[3]{0x41, 0x42, 0x43};
+    auto      pending = reader->read(astia::span<astia::u8>(buffer, sizeof buffer));
+
+    ASTIA_CHECK(pending.resume());
+    ASTIA_CHECK(!pending.done());
+
+    auto written = writer->write(astia::span<const astia::u8>(record, sizeof record));
+
+    ASTIA_CHECK(run_now(written) == static_cast<astia::i64>(sizeof record));
+
+    reader->parent()->pending().service();
+
+    ASTIA_CHECK(pending.done());
+    ASTIA_CHECK(!pending.failed());
+
+    if (pending.done() && !pending.failed()) {
+        ASTIA_CHECK(*pending.value() == static_cast<astia::i64>(sizeof record));
+    }
+
+    ASTIA_CHECK(buffer[0] == record[0]);
+    ASTIA_CHECK(buffer[1] == record[1]);
+    ASTIA_CHECK(buffer[2] == record[2]);
 }

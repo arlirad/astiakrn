@@ -58,7 +58,8 @@ namespace astia::io::aio {
         getsockopt     = OP_GETSOCKOPT,
         sendmsg        = OP_SENDMSG,
         recvmsg        = OP_RECVMSG,
-        count          = OP_RECVMSG + 1,
+        mkfifo         = OP_MKFIFO,
+        count          = OP_MKFIFO + 1,
     };
 
     inline constexpr u32 opcode_count = static_cast<u32>(opcode::count);
