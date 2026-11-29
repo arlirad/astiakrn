@@ -53,9 +53,28 @@ namespace astia::net {
         u32     metric = 0;
     };
 
+    class link;
+
+    /// Where a destination should leave the stack.  `next_hop` is the address
+    /// neighbour discovery must resolve: the gateway when the route has one,
+    /// otherwise the destination itself.  `reject` is set for reject and
+    /// blackhole routes; callers stop before discovery.
+    struct route_decision {
+        link*   egress{};
+        address next_hop{};
+        address source{};
+        bool    reject = false;
+    };
+
     /// Address width in bytes for a family this table understands (0 when it
     /// does not route that family).
     u8 route_address_bytes(address_family family);
+
+    /// Pick the egress link, source address and next hop for `destination`.
+    /// Installed routes win; when none matches, the historical behaviour of
+    /// using the first link with an address of that family is kept so an
+    /// unconfigured stack still works.  Empty when there is no usable egress.
+    optional<route_decision> select_route(const address& destination);
 
     /// Install or replace a route.  The identity is
     /// (family, table, destination/prefix, metric, index); installing the
