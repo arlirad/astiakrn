@@ -9,17 +9,26 @@
 namespace nvme_test {
     inline unsigned    dma_release_count = 0;
     inline const void* released_dma[256]{};
-    inline unsigned    released_dma_count  = 0;
-    inline bool        host_dma            = false;
-    inline astia::u64  bar_mapped          = 0;
-    inline astia::u64  bar_size            = 0x4000;
-    inline unsigned    bus_master_enables  = 0;
-    inline unsigned    bus_master_disables = 0;
-    inline unsigned    bar_unmaps          = 0;
-    inline unsigned    msix_disables       = 0;
-    inline bool        map_bar_result      = true;
-    inline bool        unmap_bar_result    = true;
-    inline bool        disable_msix_result = true;
+    inline unsigned    released_dma_count        = 0;
+    inline bool        host_dma                  = false;
+    inline astia::u64  bar_mapped                = 0;
+    inline astia::u64  bar_size                  = 0x4000;
+    inline unsigned    bus_master_enables        = 0;
+    inline unsigned    bus_master_disables       = 0;
+    inline unsigned    bar_unmaps                = 0;
+    inline unsigned    msix_disables             = 0;
+    inline bool        map_bar_result            = true;
+    inline bool        unmap_bar_result          = true;
+    inline bool        disable_msix_result       = true;
+    inline bool        disable_bus_master_result = true;
+    inline bool (*before_disable_check)()        = nullptr;
+    inline unsigned event_sequence               = 0;
+    inline unsigned dma_release_sequence[256]{};
+    inline unsigned bus_master_disable_sequence = 0;
+
+    inline void reset_release_tracking() {
+        released_dma_count = 0;
+    }
 }
 
 namespace astia::mm {
@@ -74,6 +83,8 @@ namespace astia::mm {
         assert(nvme_test::released_dma_count <
                sizeof nvme_test::released_dma / sizeof nvme_test::released_dma[0]);
 
+        nvme_test::dma_release_sequence[nvme_test::released_dma_count] =
+            ++nvme_test::event_sequence;
         nvme_test::released_dma[nvme_test::released_dma_count++] = this;
 
         ++nvme_test::dma_release_count;
@@ -86,6 +97,7 @@ namespace astia::module {
     msix_route::~msix_route() {}
 
     bool pci_enable_bus_master(hw::pci_device& device) {
+        device.command |= 1u << 2;
         device.bus_master_enabled = true;
 
         ++nvme_test::bus_master_enables;
@@ -94,9 +106,19 @@ namespace astia::module {
     }
 
     bool pci_disable_bus_master(hw::pci_device& device) {
+        ++nvme_test::bus_master_disables;
+
+        if (nvme_test::before_disable_check != nullptr &&
+            !nvme_test::before_disable_check())
+            return false;
+
+        if (!nvme_test::disable_bus_master_result)
+            return false;
+
+        device.command &= ~(1u << 2);
         device.bus_master_enabled = false;
 
-        ++nvme_test::bus_master_disables;
+        nvme_test::bus_master_disable_sequence = ++nvme_test::event_sequence;
 
         return true;
     }

@@ -86,6 +86,7 @@ namespace {
         bool                      quiescing         = false;
         bool                      quiesce_safe      = true;
         bool                      release_pending   = false;
+        bool                      dma_enabled       = false;
         volatile bool             interrupt_pending = false;
         bool                      servicing_cq      = false;
         unsigned                  interrupts_seen   = 0;
@@ -905,6 +906,8 @@ namespace {
             if (!astia::module::pci_enable_bus_master(pci))
                 return false;
 
+            dma_enabled = true;
+
             if (!astia::module::pci_map_bar(pci, 0))
                 return false;
 
@@ -913,7 +916,7 @@ namespace {
 
             if (mapped == 0 || size < register_space) {
                 (void) astia::module::pci_unmap_bar(pci, 0);
-                (void) astia::module::pci_disable_bus_master(pci);
+                (void) disable_dma();
 
                 return false;
             }
@@ -1168,7 +1171,25 @@ namespace {
             }
         }
 
+        bool disable_dma() {
+            if (!dma_enabled)
+                return true;
+
+            if (pci == nullptr || !astia::module::pci_disable_bus_master(pci))
+                return false;
+
+            dma_enabled = false;
+
+            return true;
+        }
+
         void release() {
+            if (!disable_dma()) {
+                release_pending = true;
+
+                return;
+            }
+
             if (!quiesce_safe) {
                 release_pending = true;
 

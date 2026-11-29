@@ -62,9 +62,36 @@ add_custom_command(
 
 add_custom_target(rtl8139_unit_target ALL DEPENDS ${ASTIA_RTL8139_UNIT})
 
+set(ASTIA_RTL8139_TEARDOWN_UNIT ${CMAKE_CURRENT_BINARY_DIR}/rtl8139_teardown_unit)
+add_custom_command(
+        OUTPUT ${ASTIA_RTL8139_TEARDOWN_UNIT}
+        COMMAND ${CMAKE_CXX_COMPILER}
+                -std=c++20 -Wall -Wextra -Werror -pedantic
+                -ffunction-sections -fdata-sections
+                ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${CMAKE_CURRENT_SOURCE_DIR}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/rtl8139_teardown_test.cpp
+                -Wl,--gc-sections
+                ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
+                -o ${ASTIA_RTL8139_TEARDOWN_UNIT}
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/rtl8139_teardown_test.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139_protocol.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139_teardown.hpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/mm/dma_buffer.hpp
+        VERBATIM)
+add_custom_target(rtl8139_teardown_target ALL DEPENDS ${ASTIA_RTL8139_TEARDOWN_UNIT})
+
 if(ASTIA_BUILD_TESTS)
     add_test(NAME rtl8139_protocol_unit COMMAND ${ASTIA_RTL8139_UNIT})
     astia_add_test_label(rtl8139_protocol_unit "sanitizer-host")
+    add_test(NAME rtl8139_teardown_unit COMMAND ${ASTIA_RTL8139_TEARDOWN_UNIT})
+    astia_add_test_label(rtl8139_teardown_unit
+                         "module;rtl8139;host;deterministic;teardown")
+    astia_add_test_label(rtl8139_teardown_unit "sanitizer-host")
 endif()
 
 add_custom_target(rtl8139_qemu_probe_smoke
