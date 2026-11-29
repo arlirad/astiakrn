@@ -102,6 +102,16 @@ namespace astia::tcp {
         u8   backlog  = default_backlog;
         bool accepted = false;
 
+        /// Negotiated extensions.  SACK blocks are generated only when the
+        /// peer advertised SACK-permitted; timestamps are used only when
+        /// both SYN directions carried the option.
+        bool sack_ok         = false;
+        bool ts_enabled      = false;
+        bool ts_recent_valid = false;
+        u32  ts_recent       = 0;
+        u32  sack_recent_seq = 0;
+        bool sack_recent     = false;
+
         bool                   used   = false;
         u16                    parent = 0xffff;
         u32                    refs   = 0;
@@ -133,11 +143,12 @@ namespace astia::tcp {
 
         struct unacked_segment {
             bool used          = false;
+            bool retransmitted = false;
+            bool sacked        = false;
             u32  seq           = 0;
             u16  length        = 0;
             u16  flags         = 0;
             u64  sent_at       = 0;
-            bool retransmitted = false;
             u8   data[retransmit_capacity]{};
         };
 
@@ -277,6 +288,16 @@ namespace astia::tcp {
 
         /// Randomised initial sequence number (RFC 9293, 3.4.1).
         u32 next_isn();
+
+        /// Encode MSS/SACK-permitted/timestamps/SACK options.  Returns the
+        /// option length in bytes (already padded to a multiple of four).
+        u32 build_options(const connection& value, u16 flags, u8* out) const;
+
+        /// Collect coalesced SACK blocks as (left,right) pairs.
+        u8 sack_blocks(const connection& value, u32* out, u8 limit) const;
+
+        /// Mark retransmission entries wholly covered by SACK blocks.
+        void apply_sack(connection& value, const u32* blocks, u8 count);
 
         core::task<void> send_segment(connection& value, u16 flags, u32 seq, u32 ack,
                                       span<const u8> payload, bool track = true);
