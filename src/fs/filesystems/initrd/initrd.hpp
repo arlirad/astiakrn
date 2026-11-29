@@ -6,10 +6,17 @@
 #include <initrd.hpp>
 
 namespace astia::fs::filesystems {
-    inline constexpr u32 initrd_max_entries = 128;
+    /// First heap allocation for the entry table; it grows by doubling.
+    inline constexpr u32 initrd_initial_entries = 64;
 
     class initrd_mount final : public mount {
         public:
+        ~initrd_mount() override;
+
+        initrd_mount()                               = default;
+        initrd_mount(const initrd_mount&)            = delete;
+        initrd_mount& operator=(const initrd_mount&) = delete;
+
         bool attach(const initrd::archive& archive);
         bool add(const char* path, astia::span<const u8> data,
                  file_permissions permissions = readonly_file_permissions);
@@ -42,14 +49,23 @@ namespace astia::fs::filesystems {
 
         private:
         struct entry {
-            bool                  used;
-            char                  path[path_max];
+            char*                 path = nullptr; // heap-owned, NUL terminated
             astia::span<const u8> data;
             file_permissions      permissions;
             file_type             type = file_type::regular;
         };
 
-        entry _entries[initrd_max_entries]{};
+        /// Make room for at least `needed` entries, doubling from
+        /// initrd_initial_entries.  The table lives on the heap because a
+        /// dev initrd can carry far more than a fixed slot count.
+        bool ensure_capacity(u32 needed);
+
+        /// Release every owned path and the table itself.
+        void clear();
+
+        entry* _entries  = nullptr;
+        u32    _count    = 0;
+        u32    _capacity = 0;
         // An attached initrd is immutable for the lifetime of the cached
         // instance.  In particular, attach() must never clear this object
         // while open_file objects can still retain its mount pointer.
