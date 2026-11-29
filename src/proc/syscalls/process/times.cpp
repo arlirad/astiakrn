@@ -1,6 +1,7 @@
 #include <astia/api/errno.h>
 #include <astia/api/syscalls.h>
 #include <astia/arch/timer.hpp>
+#include <astia/memory.hpp>
 
 #include "../../proc.hpp"
 #include "user_mem.hpp"
@@ -20,7 +21,9 @@ namespace astia::proc::syscalls {
             if (hz == 0)
                 return -EIO;
 
-            astia_tms value{};
+            astia_tms value;
+
+            fill_zero(&value, sizeof value);
 
             value.elapsed_ticks = arch::timer_ticks();
             value.utime_ticks   = usage.user_ticks;
