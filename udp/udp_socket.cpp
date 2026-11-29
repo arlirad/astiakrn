@@ -9,7 +9,7 @@
 
 namespace astia::udp {
     namespace {
-        bool is_ipv4(const net::link_address& value) {
+        bool is_ipv4(const net::address& value) {
             return value.family == net::address_family::inet && value.length == 4;
         }
     } // namespace
@@ -253,7 +253,7 @@ namespace astia::udp {
         return _head != nullptr;
     }
 
-    void socket::deliver(const net::link_address& source_host, net::port source_port,
+    void socket::deliver(const net::address& source_host, net::port source_port,
                          net::packet_view payload) {
         if (payload.length > net::datagram_capacity)
             return;

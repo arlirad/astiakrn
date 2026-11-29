@@ -8,7 +8,7 @@
 
 namespace astia::tcp {
     namespace {
-        bool is_ipv4(const net::link_address& value) {
+        bool is_ipv4(const net::address& value) {
             return value.family == net::address_family::inet && value.length == 4;
         }
 
@@ -158,8 +158,8 @@ namespace astia::tcp {
             return options.mss < tcp_protocol::mss ? options.mss : tcp_protocol::mss;
         }
 
-        tcp_pseudo_header pseudo_for(const net::link_address& source,
-                                     const net::link_address& destination, u16 length) {
+        tcp_pseudo_header pseudo_for(const net::address& source,
+                                     const net::address& destination, u16 length) {
             tcp_pseudo_header pseudo{};
 
             for (u32 index = 0; index < 4; ++index) {
@@ -373,7 +373,7 @@ namespace astia::tcp {
     }
 
     namespace {
-        bool wildcard_host(const net::link_address& host) {
+        bool wildcard_host(const net::address& host) {
             if (host.length != 4)
                 return false;
 

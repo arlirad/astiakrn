@@ -4,7 +4,7 @@
 
 namespace astia::udp {
     namespace {
-        bool is_ipv4(const net::link_address& value) {
+        bool is_ipv4(const net::address& value) {
             return value.family == net::address_family::inet && value.length == 4;
         }
     } // namespace

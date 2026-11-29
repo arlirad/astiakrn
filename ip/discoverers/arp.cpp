@@ -38,7 +38,7 @@ namespace astia::ip {
         if (protocol != net::protocol_id::ipv4 || address.size() != ipv4_address::size)
             co_return error_t::einval;
 
-        const net::link_address& local = egress.local_address();
+        const net::address& local = egress.local_address();
 
         if (!local.valid() || local.length != eth::mac::size)
             co_return error_t::enodev;
@@ -77,7 +77,7 @@ namespace astia::ip {
         if (!arp_packet::read(packet.payload, message) || !message.valid())
             return;
 
-        const net::link_address& local = packet.egress->local_address();
+        const net::address& local = packet.egress->local_address();
 
         if (!local.valid())
             return;
@@ -88,7 +88,7 @@ namespace astia::ip {
             message.header.protocol_length != ipv4_address::size)
             return;
 
-        const net::link_address sender = net::link_address::from_address(
+        const net::address sender = net::address::from_address(
             net::address_family::packet, message.sender_hardware().data(),
             message.header.hardware_length);
 

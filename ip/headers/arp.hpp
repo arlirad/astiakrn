@@ -39,11 +39,11 @@ namespace astia::ip {
     /// wire length.
     struct arp_packet {
         static constexpr u32 max_length = sizeof(arp_header) +
-                                          2 * net::link_address::max_length +
+                                          2 * net::address::max_length +
                                           2 * net::protocol_address::max_length;
 
         arp_header header{};
-        u8         payload[2 * net::link_address::max_length +
+        u8         payload[2 * net::address::max_length +
                    2 * net::protocol_address::max_length]{};
 
         /// Copies a wire message into `out`; false when the declared address
@@ -68,7 +68,7 @@ namespace astia::ip {
         }
 
         bool valid() const {
-            return header.hardware_length <= net::link_address::max_length &&
+            return header.hardware_length <= net::address::max_length &&
                    header.protocol_length <= net::protocol_address::max_length &&
                    length() <= max_length;
         }

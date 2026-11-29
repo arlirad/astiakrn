@@ -62,7 +62,7 @@ namespace astia::eth {
         return net::hardware_type::ethernet;
     }
 
-    const net::link_address& link::local_address() const {
+    const net::address& link::local_address() const {
         return _address;
     }
 
@@ -98,7 +98,7 @@ namespace astia::eth {
             slot->owner->release_slot(*slot);
     }
 
-    core::task<void> link::send(const net::link_address& dst, net::protocol_id protocol,
+    core::task<void> link::send(const net::address& dst, net::protocol_id protocol,
                                 span<const u8> payload, core::cltoken token) {
         if (token.canceled())
             co_return error_t::ecanceled;
@@ -114,7 +114,7 @@ namespace astia::eth {
         if (dst.family != net::address_family::packet || dst.length != 6)
             co_return error_t::einval;
 
-        const net::link_address& local = local_address();
+        const net::address& local = local_address();
 
         if (!local.valid() || local.length != 6)
             co_return error_t::einval;
@@ -193,7 +193,7 @@ namespace astia::eth {
         if (!packet.copy_to(reinterpret_cast<u8*>(&header), sizeof header))
             return;
 
-        const net::link_address& local = local_address();
+        const net::address& local = local_address();
 
         if (local.valid() && local.length == 6) {
             const bool broadcast = header.destination.broadcast();
@@ -212,7 +212,7 @@ namespace astia::eth {
         if (!packet.advance(14))
             return;
 
-        const net::link_address source = header.source.to_link_address();
+        const net::address source = header.source.to_link_address();
 
         net::rx(protocol.value, *this, source, packet);
     }

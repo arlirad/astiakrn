@@ -35,8 +35,7 @@ namespace astia::tcp {
             const u8 host[4] = {address.data[2], address.data[3], address.data[4],
                                 address.data[5]};
 
-            out.host =
-                net::link_address::from_address(net::address_family::inet, host, 4);
+            out.host = net::address::from_address(net::address_family::inet, host, 4);
             out.port = static_cast<u16>((static_cast<u16>(address.data[0]) << 8) |
                                         address.data[1]);
 
@@ -94,8 +93,8 @@ namespace astia::tcp {
 
             out.egress           = link;
             out.link_destination = resolved.value;
-            out.source      = net::link_address::from_address(net::address_family::inet,
-                                                              local->bytes, 4);
+            out.source =
+                net::address::from_address(net::address_family::inet, local->bytes, 4);
             out.destination = destination.host;
 
             co_return 0;

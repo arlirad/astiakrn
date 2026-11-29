@@ -150,12 +150,12 @@ namespace {
     struct capture_link final : astia::net::link {
         static constexpr u32 capture_size = 2048;
 
-        u8                       capture[capture_size]{};
-        u32                      captured = 0;
-        u32                      sends    = 0;
-        astia::net::protocol_id  protocol = astia::net::protocol_id::none;
-        astia::net::link_address destination{};
-        astia::net::link_address address{};
+        u8                      capture[capture_size]{};
+        u32                     captured = 0;
+        u32                     sends    = 0;
+        astia::net::protocol_id protocol = astia::net::protocol_id::none;
+        astia::net::address     destination{};
+        astia::net::address     address{};
 
         astia::net::link_kind kind() const override {
             return astia::net::link_kind::ethernet;
@@ -165,11 +165,11 @@ namespace {
             return astia::net::hardware_type::ethernet;
         }
 
-        const astia::net::link_address& local_address() const override {
+        const astia::net::address& local_address() const override {
             return address;
         }
 
-        astia::core::task<void> send(const astia::net::link_address& dst,
+        astia::core::task<void> send(const astia::net::address& dst,
                                      astia::net::protocol_id id, span<const u8> payload,
                                      astia::core::cltoken token) override {
             (void) token;
@@ -192,7 +192,7 @@ namespace {
     void receive(capture_link& link, const u8* datagram, usz length) {
         const astia::ip::ipv4_address local{astia::ip::default_local_address};
 
-        link.address = astia::net::link_address::from_packet(local_mac, 6);
+        link.address = astia::net::address::from_packet(local_mac, 6);
 
         (void) link.assign_address(
             astia::net::protocol_id::ipv4,
@@ -201,7 +201,7 @@ namespace {
         astia::net::protocol_packet packet{};
 
         packet.egress         = &link;
-        packet.link_source    = astia::net::link_address::from_packet(source_mac, 6);
+        packet.link_source    = astia::net::address::from_packet(source_mac, 6);
         packet.payload.first  = span<const u8>(datagram, length);
         packet.payload.length = static_cast<u32>(length);
 
@@ -357,7 +357,7 @@ namespace {
         astia::net::protocol_packet packet{};
 
         packet.egress         = &link;
-        packet.link_source    = astia::net::link_address::from_packet(peer_mac, 6);
+        packet.link_source    = astia::net::address::from_packet(peer_mac, 6);
         packet.payload.first  = span<const u8>(message, length);
         packet.payload.length = static_cast<u32>(length);
 
@@ -370,7 +370,7 @@ namespace {
 
         capture_link link;
 
-        link.address = astia::net::link_address::from_packet(local_mac, 6);
+        link.address = astia::net::address::from_packet(local_mac, 6);
 
         (void) link.assign_address(astia::net::protocol_id::ipv4,
                                    span<const u8>(our_ip, 4));
@@ -380,7 +380,7 @@ namespace {
         receive_arp(link, message, length);
 
         assert(link.protocol == astia::net::protocol_id::arp);
-        assert(link.destination == astia::net::link_address::from_packet(peer_mac, 6));
+        assert(link.destination == astia::net::address::from_packet(peer_mac, 6));
         assert(link.captured == length);
         assert(get16(link.capture + 6) == 2); // reply
 
@@ -407,7 +407,7 @@ namespace {
 
         capture_link link;
 
-        link.address = astia::net::link_address::from_packet(local_mac, 6);
+        link.address = astia::net::address::from_packet(local_mac, 6);
 
         (void) link.assign_address(astia::net::protocol_id::ipv4,
                                    span<const u8>(our_ip, 4));
@@ -423,7 +423,7 @@ namespace {
 
         assert(!operation.failed());
         assert(operation.value() != nullptr);
-        assert(*operation.value() == astia::net::link_address::from_packet(peer_mac, 6));
+        assert(*operation.value() == astia::net::address::from_packet(peer_mac, 6));
 
         astia::net::forget(link);
     }
@@ -431,7 +431,7 @@ namespace {
     void test_arp_discover_request() {
         capture_link link;
 
-        link.address = astia::net::link_address::from_packet(local_mac, 6);
+        link.address = astia::net::address::from_packet(local_mac, 6);
 
         (void) link.assign_address(astia::net::protocol_id::ipv4,
                                    span<const u8>(our_ip, 4));
