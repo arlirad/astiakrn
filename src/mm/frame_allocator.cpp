@@ -27,13 +27,12 @@ namespace astia::mm {
         class occupied_ranges {
             public:
             void add(u64 base, u64 size) {
-                if (size == 0 || _count == max_ranges)
+                u64 end = 0;
+
+                if (size == 0 || _count == max_ranges || !range_end(base, size, end))
                     return;
 
-                if (base > ~u64{0} - size)
-                    return;
-
-                _ranges[_count++] = {base, base + size};
+                _ranges[_count++] = {base, end};
             }
 
             const occupied_range* begin() const {
@@ -95,7 +94,15 @@ namespace astia::mm {
 
                 cursor = base;
 
-                if (end - cursor < size) {
+                u64 request_end = 0;
+
+                if (!range_end(cursor, size, request_end)) {
+                    cursor = end;
+
+                    continue;
+                }
+
+                if (end < request_end) {
                     cursor = end;
 
                     continue;
@@ -104,7 +111,7 @@ namespace astia::mm {
                 bool blocked = false;
 
                 for (const auto& range : occupied) {
-                    if (range.end <= cursor || range.base >= cursor + size)
+                    if (range.end <= cursor || range.base >= request_end)
                         continue;
 
                     cursor  = align_up(range.end, frame);
@@ -138,7 +145,11 @@ namespace astia::mm {
             if (region.type != memory_type::usable)
                 continue;
 
-            const u64 top = region.base + region.size;
+            u64 top = 0;
+
+            if (!region_end(region, top))
+                continue;
+
             if (top > limit)
                 limit = top;
         }
@@ -287,11 +298,13 @@ namespace astia::mm {
     }
 
     void frame_allocator::mark_range(u64 base, u64 size, bool used) {
-        if (size == 0)
+        u64 end = 0;
+
+        if (size == 0 || !range_end(base, size, end))
             return;
 
         const u64 first = base / frame_size;
-        const u64 last  = (base + size + frame_size - 1) / frame_size;
+        const u64 last  = end / frame_size + (end % frame_size != 0);
         const u64 stop  = last < _frame_count ? last : _frame_count;
 
         for (u64 index = first; index < stop; ++index) {

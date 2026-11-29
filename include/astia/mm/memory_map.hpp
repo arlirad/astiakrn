@@ -22,14 +22,19 @@ namespace astia::mm {
         memory_type type = memory_type::reserved;
     };
 
-    /// End address of a region. False when `base + size` wraps.
-    inline bool region_end(const memory_region& region, u64& end) {
-        if (region.base > ~u64{0} - region.size)
+    /// End address of a range. False when `base + size` wraps.
+    inline bool range_end(u64 base, u64 size, u64& end) {
+        if (base > ~u64{0} - size)
             return false;
 
-        end = region.base + region.size;
+        end = base + size;
 
         return true;
+    }
+
+    /// End address of a region. False when `base + size` wraps.
+    inline bool region_end(const memory_region& region, u64& end) {
+        return range_end(region.base, region.size, end);
     }
 
     /// True when the region is part of the direct-map contract: every
@@ -45,9 +50,13 @@ namespace astia::mm {
         public:
         static constexpr usz max_regions = 128;
 
-        /// Append a region, reporting whether there was room for it.
+        /// Append a region, reporting whether it was stored. False when the
+        /// range is empty, wraps, or the map is full. A region whose end is
+        /// below its base is never stored.
         bool try_add(u64 base, u64 size, memory_type type) {
-            if (_count >= max_regions)
+            u64 end = 0;
+
+            if (size == 0 || _count >= max_regions || !range_end(base, size, end))
                 return false;
 
             _regions[_count++] = {base, size, type};
@@ -80,8 +89,10 @@ namespace astia::mm {
         usz           _count = 0;
     };
 
-    /// Highest end address of a usable region. False when any usable region
-    /// wraps past the end of the address space.
+    /// Highest end address of a usable region. False when a stored usable
+    /// region wraps past the end of the address space. `add()` rejects such
+    /// ranges, so the false branch is an invariant check rather than a path
+    /// reachable through the public API.
     inline bool usable_top(const memory_map& map, u64& top) {
         top = 0;
 
@@ -101,8 +112,9 @@ namespace astia::mm {
         return true;
     }
 
-    /// Highest end address of a directly mappable region. False when any such
-    /// region wraps past the end of the address space.
+    /// Highest end address of a directly mappable region. False when a stored
+    /// such region wraps past the end of the address space; `add()` rejects
+    /// those, so the branch guards the invariant for consumers.
     inline bool direct_map_top(const memory_map& map, u64& top) {
         top = 0;
 

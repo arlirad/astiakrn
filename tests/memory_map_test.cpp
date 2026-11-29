@@ -33,6 +33,25 @@ ASTIA_TEST(memory_map_iteration) {
     ASTIA_CHECK(total == 3);
 }
 
+ASTIA_TEST(memory_map_rejects_unrepresentable_ranges) {
+    astia::mm::memory_map map;
+
+    ASTIA_CHECK(!map.try_add(0xffffffffffffffffull, 1, astia::mm::memory_type::usable));
+    ASTIA_CHECK(
+        !map.try_add(0xfffffffffffff000ull, 0x1000, astia::mm::memory_type::usable));
+    ASTIA_CHECK(!map.try_add(0x100000, 0, astia::mm::memory_type::usable));
+    ASTIA_CHECK(map.count() == 0);
+
+    ASTIA_CHECK(map.try_add(0x100000, 0x400000, astia::mm::memory_type::usable));
+    ASTIA_CHECK(map.count() == 1);
+
+    astia::u64 end = 0;
+
+    ASTIA_CHECK(astia::mm::region_end(map[0], end));
+    ASTIA_CHECK(end == 0x500000);
+    ASTIA_CHECK(!astia::mm::range_end(0xfffffffffffff000ull, 0x1000, end));
+}
+
 ASTIA_TEST(memory_map_ignores_overflow) {
     astia::mm::memory_map map;
 

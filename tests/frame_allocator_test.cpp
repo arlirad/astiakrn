@@ -223,6 +223,24 @@ ASTIA_TEST(frame_allocator_bitmap_avoids_boot_ranges) {
     ASTIA_CHECK(checked.available_frames() == 0);
 }
 
+ASTIA_TEST(frame_allocator_ignores_wrapping_usable_region) {
+    frame_allocator alloc;
+
+    astia_test::map_arena();
+
+    memory_map map;
+
+    map.add(astia_test::arena_base, astia_test::arena_size, memory_type::usable);
+    ASTIA_CHECK(!map.try_add(0xffffffffffffffffull, 1, memory_type::usable));
+
+    alloc.init(map);
+
+    // The rejected region never widened the extent used to size the bitmap.
+    ASTIA_CHECK(alloc.initialized());
+    ASTIA_CHECK(alloc.total_frames() == astia_test::arena_end / frame_size);
+    ASTIA_CHECK(alloc.available_frames() == astia_test::arena_size / frame_size - 4);
+}
+
 ASTIA_TEST(frame_allocator_uses_minimum_free_block_for_bitmap) {
     frame_allocator alloc;
 
