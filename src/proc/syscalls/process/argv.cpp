@@ -57,7 +57,7 @@ namespace astia::proc::syscalls::detail {
             return 0;
         }
 
-        for (usz i = 0; i < vec_max; ++i) {
+        for (usz i = 0; i <= vec_max; ++i) {
             char* element = nullptr;
 
             const u64 delta = static_cast<u64>(i) * sizeof(char*);
@@ -75,6 +75,9 @@ namespace astia::proc::syscalls::detail {
 
                 return 0;
             }
+
+            if (i == vec_max)
+                return -E2BIG;
 
             const usz budget_left = pool_cap - _pool_used;
             if (budget_left == 0)
