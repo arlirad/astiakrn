@@ -1663,10 +1663,12 @@ if (ARCH STREQUAL "x86_64")
             -ffreestanding -fno-pic -fno-pie -fno-builtin -fno-stack-protector
             -fno-asynchronous-unwind-tables -mno-red-zone)
     if (ASTIA_QEMU)
-        add_test(NAME astia_kernel_boot
+        astia_add_qemu_boot_test(astia_kernel_boot
+                TIMEOUT 300
+                ENVIRONMENT "ASTIA_EXPECT_ONCE_PATTERN=core: version=${ASTIA_VERSION_version}"
                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_boot_test.sh
                 ${ASTIA_QEMU} $<TARGET_FILE:astiakrn_test>
-                ""
+                ASTIA_NO_INITRD
                 "core: version=${ASTIA_VERSION_version}"
                 "devfs: mounted /dev"
                 "mod: devfs resident rc=0"
@@ -1677,25 +1679,25 @@ if (ARCH STREQUAL "x86_64")
                 "selftest: uname ok"
                 "selftest: statx ok"
         )
-        set_tests_properties(astia_kernel_boot PROPERTIES TIMEOUT 300
-                ENVIRONMENT "ASTIA_EXPECT_ONCE_PATTERN=core: version=${ASTIA_VERSION_version}")
 
-        add_test(NAME astia_fs_registry_boot
+        astia_add_qemu_boot_test(astia_fs_registry_boot
+                TIMEOUT 300
                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_boot_test.sh
                 ${ASTIA_QEMU} $<TARGET_FILE:astiakrn_test>
-                ""
+                ASTIA_NO_INITRD
                 "filesystem registry ok"
         )
-        set_tests_properties(astia_fs_registry_boot PROPERTIES TIMEOUT 300)
 
         # Repeat the process/thread/ring lifecycle with two virtual CPUs. The
         # kernel still has one scheduling domain; this deliberately changes
         # only QEMU's interrupt topology so teardown paths are exercised under
         # the multi-vCPU configuration without broad SMP policy changes.
-        add_test(NAME astia_kernel_lifecycle_smp2
+        astia_add_qemu_boot_test(astia_kernel_lifecycle_smp2
+                TIMEOUT 300
+                ENVIRONMENT "ASTIA_QEMU_SMP=2"
                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_boot_test.sh
                 ${ASTIA_QEMU} $<TARGET_FILE:astiakrn_test>
-                ""
+                ASTIA_NO_INITRD
                 "selftest: interrupts ok (lapic)"
                 "selftest: clock ok"
                 "selftest: uname ok"
@@ -1703,28 +1705,26 @@ if (ARCH STREQUAL "x86_64")
                 "smp: discovered=2 online=1"
                 "smp: reschedule IPI armed"
         )
-        set_tests_properties(astia_kernel_lifecycle_smp2 PROPERTIES
-                TIMEOUT 300 ENVIRONMENT "ASTIA_QEMU_SMP=2")
 
         # Keep a focused SMP boot assertion in addition to the lifecycle run.
-        add_test(NAME astia_kernel_smp_boot
+        astia_add_qemu_boot_test(astia_kernel_smp_boot
+                TIMEOUT 300
+                ENVIRONMENT "ASTIA_QEMU_SMP=2"
                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_boot_test.sh
                 ${ASTIA_QEMU} $<TARGET_FILE:astiakrn_test>
-                ""
+                ASTIA_NO_INITRD
                 "smp: discovered=2 online=1"
                 "smp: reschedule IPI armed"
         )
-        set_tests_properties(astia_kernel_smp_boot PROPERTIES
-                TIMEOUT 300 ENVIRONMENT "ASTIA_QEMU_SMP=2")
 
-        add_test(NAME astia_kernel_scheduler_smp2
+        astia_add_qemu_boot_test(astia_kernel_scheduler_smp2
+                TIMEOUT 300
+                ENVIRONMENT "ASTIA_QEMU_SMP=2;ASTIA_QEMU_MACHINE=q35"
                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_boot_test.sh
                 ${ASTIA_QEMU} $<TARGET_FILE:astiakrn_test>
-                ""
+                ASTIA_NO_INITRD
                 "selftest: scheduler ok"
                 "smp: discovered=2")
-        set_tests_properties(astia_kernel_scheduler_smp2 PROPERTIES
-                TIMEOUT 300 ENVIRONMENT "ASTIA_QEMU_SMP=2;ASTIA_QEMU_MACHINE=q35")
 
         # End-to-end initrd: the same kernel, but the boot module is a cpio image
         # carrying a self-contained ET_REL module. QEMU's PVH path puts -initrd in
@@ -2389,7 +2389,8 @@ if (ARCH STREQUAL "x86_64")
         add_custom_target(astia_module_syscall_initrd ALL
                 DEPENDS ${_fix_dir}/module_syscall_initrd.cpio)
 
-        add_test(NAME astia_module_syscall_boot
+        astia_add_qemu_boot_test(astia_module_syscall_boot
+                TIMEOUT 300
                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_boot_test.sh
                 ${ASTIA_QEMU} $<TARGET_FILE:astiakrn_test>
                 ${_fix_dir}/module_syscall_initrd.cpio
@@ -2398,7 +2399,6 @@ if (ARCH STREQUAL "x86_64")
                 "path=/bin/init_libc"
                 "core: selftest ok"
         )
-        set_tests_properties(astia_module_syscall_boot PROPERTIES TIMEOUT 300)
 
         add_custom_command(
                 OUTPUT ${_fix_dir}/production_exit_initrd.cpio
@@ -2421,7 +2421,8 @@ if (ARCH STREQUAL "x86_64")
         add_custom_target(astia_production_exit_initrd ALL
                 DEPENDS ${_fix_dir}/production_exit_initrd.cpio)
 
-        add_test(NAME astia_initrd_boot
+        astia_add_qemu_boot_test(astia_initrd_boot
+                TIMEOUT 300
                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_boot_test.sh
                 ${ASTIA_QEMU} $<TARGET_FILE:astiakrn_test>
                 ${_fix_dir}/boot_initrd.cpio
@@ -2468,9 +2469,9 @@ if (ARCH STREQUAL "x86_64")
                 "astia: libc.so ok"
                 "astia: dlopen ok"
         )
-        set_tests_properties(astia_initrd_boot PROPERTIES TIMEOUT 300)
 
-        add_test(NAME astia_chroot
+        astia_add_qemu_boot_test(astia_chroot
+                TIMEOUT 300
                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_boot_test.sh
                 ${ASTIA_QEMU} $<TARGET_FILE:astiakrn_test>
                 ${_fix_dir}/boot_initrd.cpio
@@ -2478,15 +2479,15 @@ if (ARCH STREQUAL "x86_64")
                 "astia: chroot exec ok"
                 "astia: libc ok"
         )
-        set_tests_properties(astia_chroot PROPERTIES TIMEOUT 300)
 
-        add_test(NAME astia_urandom_fresh_boot
+        astia_add_qemu_boot_test(astia_urandom_fresh_boot
+                TIMEOUT 360
                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_urandom_boot_test.sh
                 ${ASTIA_QEMU} $<TARGET_FILE:astiakrn_test>
                 ${_fix_dir}/boot_initrd.cpio)
-        set_tests_properties(astia_urandom_fresh_boot PROPERTIES TIMEOUT 360)
 
-        add_test(NAME astia_initrd_boot_gzip
+        astia_add_qemu_boot_test(astia_initrd_boot_gzip
+                TIMEOUT 300
                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_boot_test.sh
                 ${ASTIA_QEMU} $<TARGET_FILE:astiakrn_test>
                 ${_fix_dir}/boot_initrd.cpio.gz
@@ -2503,9 +2504,9 @@ if (ARCH STREQUAL "x86_64")
                 "astia: dyn tls clone ok"
                 "astia: dl binding enospc ok"
         )
-        set_tests_properties(astia_initrd_boot_gzip PROPERTIES TIMEOUT 300)
 
-        add_test(NAME astia_initrd_boot_zstd
+        astia_add_qemu_boot_test(astia_initrd_boot_zstd
+                TIMEOUT 300
                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_boot_test.sh
                 ${ASTIA_QEMU} $<TARGET_FILE:astiakrn_test>
                 ${_fix_dir}/boot_initrd.cpio.zst
@@ -2522,17 +2523,16 @@ if (ARCH STREQUAL "x86_64")
                 "astia: dyn tls clone ok"
                 "astia: dl binding enospc ok"
         )
-        set_tests_properties(astia_initrd_boot_zstd PROPERTIES TIMEOUT 300)
 
-        add_test(NAME astia_production_init_exit
+        astia_add_qemu_boot_test(astia_production_init_exit
+                TIMEOUT 30
+                FIXTURES_REQUIRED astia-qemu-artifacts
                 COMMAND ${CMAKE_COMMAND} -E env
                 QEMU=${ASTIA_QEMU}
                 ASTIA_KERNEL=$<TARGET_FILE:astiakrn>
                 ASTIA_INITRD=${_fix_dir}/production_exit_initrd.cpio
                 PYTHON=${Python3_EXECUTABLE}
                 sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_init_exit.sh)
-        set_tests_properties(astia_production_init_exit PROPERTIES TIMEOUT 30
-                FIXTURES_REQUIRED astia-qemu-artifacts)
 
         # Native PID-1 split: init only bootstraps/waits for daemond; daemond owns
         # the fixed-capacity, non-shell rc file.  Keep this as a separate image
@@ -2641,7 +2641,8 @@ if (ARCH STREQUAL "x86_64")
         # instead of exiting and taking PID 1 down, so the kernel never
         # finishes its lifecycle; the bounded timeout is the expected
         # outcome and the patterns pin the reason.
-        add_test(NAME astia_native_daemond_idle
+        astia_add_qemu_boot_test(astia_native_daemond_idle
+                TIMEOUT 60
                 COMMAND env
                 ASTIA_EXPECT_TIMEOUT=1
                 ASTIA_REQUIRE_SELFTEST=0
@@ -2652,8 +2653,7 @@ if (ARCH STREQUAL "x86_64")
                 ${_fix_dir}/native_boot_initrd.cpio
                 "init: daemond started"
                 "daemond: started"
-                "daemond: no services configured; idling")
-        set_tests_properties(astia_native_daemond_idle PROPERTIES TIMEOUT 60)
+                "daemond: no services configured$<SEMICOLON> idling")
 
         add_custom_command(
                 OUTPUT ${_fix_dir}/native_service_boot_initrd.cpio
@@ -2683,7 +2683,8 @@ if (ARCH STREQUAL "x86_64")
                 ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/tests/units/service/true.yaml
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                 COMMENT "Packing native service supervision initrd")
-        add_test(NAME astia_native_daemond_service
+        astia_add_qemu_boot_test(astia_native_daemond_service
+                TIMEOUT 300
                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_boot_test.sh
                 ${ASTIA_QEMU} $<TARGET_FILE:astiakrn_test>
                 ${_fix_dir}/native_service_boot_initrd.cpio
@@ -2692,7 +2693,6 @@ if (ARCH STREQUAL "x86_64")
                 "daemond: restarting service: true attempt=1"
                 "daemond: clean shutdown"
                 "init: clean shutdown")
-        set_tests_properties(astia_native_daemond_service PROPERTIES TIMEOUT 300)
         add_custom_target(astia_native_service_boot_initrd ALL
                 DEPENDS ${_fix_dir}/native_service_boot_initrd.cpio)
 
@@ -2730,16 +2730,16 @@ if (ARCH STREQUAL "x86_64")
                 astia_userspace_libc_shared
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                 COMMENT "Packing native daemond SIGKILL escalation initrd")
-        add_test(NAME astia_native_daemond_escalation
+        astia_add_qemu_boot_test(astia_native_daemond_escalation
+                TIMEOUT 300
                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_boot_test.sh
                 ${ASTIA_QEMU} $<TARGET_FILE:astiakrn_test>
                 ${_fix_dir}/native_escalation_boot_initrd.cpio
                 "init: daemond started"
                 "daemond: reaped service pid="
-                "ignored SIGTERM; sent SIGKILL"
+                "ignored SIGTERM$<SEMICOLON> sent SIGKILL"
                 "daemond: clean shutdown"
                 "init: clean shutdown")
-        set_tests_properties(astia_native_daemond_escalation PROPERTIES TIMEOUT 300)
         add_custom_target(astia_native_escalation_boot_initrd ALL
                 DEPENDS ${_fix_dir}/native_escalation_boot_initrd.cpio)
 
@@ -2773,7 +2773,8 @@ if (ARCH STREQUAL "x86_64")
                 astia_userspace_libc_shared
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                 COMMENT "Packing failing native daemond initrd")
-        add_test(NAME astia_native_daemond_failure
+        astia_add_qemu_boot_test(astia_native_daemond_failure
+                TIMEOUT 300
                 COMMAND env
                 ASTIA_EXPECT_QEMU_STATUS=3
                 ASTIA_REQUIRE_SELFTEST=0
@@ -2784,7 +2785,6 @@ if (ARCH STREQUAL "x86_64")
                 "daemond: unit malformed:"
                 "init: daemond exited status="
                 "init: daemond failed")
-        set_tests_properties(astia_native_daemond_failure PROPERTIES TIMEOUT 300)
         add_custom_target(astia_native_failure_boot_initrd ALL
                 DEPENDS ${_fix_dir}/native_failure_boot_initrd.cpio)
 
@@ -2825,7 +2825,8 @@ if (ARCH STREQUAL "x86_64")
                 COMMENT "Packing native daemond visibility initrd")
         add_custom_target(astia_native_visibility_boot_initrd
                 DEPENDS ${_fix_dir}/native_visibility_boot_initrd.cpio)
-        add_test(NAME astia_native_daemond_visibility
+        astia_add_qemu_boot_test(astia_native_daemond_visibility
+                TIMEOUT 300
                 COMMAND env
                 "ASTIA_EXPECT_ONCE_PATTERN=daemond: started"
                 "ASTIA_EXPECT_ONCE_REGEX=^[0-9]+[[:space:]]+1[[:space:]]+.*[[:space:]]/sbin/daemond[[:space:]]*$"
@@ -2838,7 +2839,6 @@ if (ARCH STREQUAL "x86_64")
                 "daemond: reaped service pid="
                 "daemond: clean shutdown"
                 "init: clean shutdown")
-        set_tests_properties(astia_native_daemond_visibility PROPERTIES TIMEOUT 300)
 
         # A missing unit directory must be reported and must not terminate
         # the supervisor: PID 1 still has a live child.
@@ -2866,7 +2866,8 @@ if (ARCH STREQUAL "x86_64")
                 COMMENT "Packing native daemond missing-rc initrd")
         add_custom_target(astia_native_missing_rc_boot_initrd
                 DEPENDS ${_fix_dir}/native_missing_rc_boot_initrd.cpio)
-        add_test(NAME astia_native_daemond_missing_rc
+        astia_add_qemu_boot_test(astia_native_daemond_missing_rc
+                TIMEOUT 60
                 COMMAND env
                 ASTIA_EXPECT_TIMEOUT=1
                 ASTIA_REQUIRE_SELFTEST=0
@@ -2875,9 +2876,8 @@ if (ARCH STREQUAL "x86_64")
                 ${ASTIA_QEMU} $<TARGET_FILE:astiakrn_test>
                 ${_fix_dir}/native_missing_rc_boot_initrd.cpio
                 "init: daemond started"
-                "daemond: no unit directory /etc/daemond; starting with no services"
-                "daemond: no services configured; idling")
-        set_tests_properties(astia_native_daemond_missing_rc PROPERTIES TIMEOUT 60)
+                "daemond: no unit directory /etc/daemond$<SEMICOLON> starting with no services"
+                "daemond: no services configured$<SEMICOLON> idling")
 
         # Launch failure is diagnosed by init itself, before the kernel panics.
         add_custom_command(
@@ -2900,7 +2900,8 @@ if (ARCH STREQUAL "x86_64")
                 COMMENT "Packing native init launch-failure initrd")
         add_custom_target(astia_native_launch_failure_boot_initrd
                 DEPENDS ${_fix_dir}/native_launch_failure_boot_initrd.cpio)
-        add_test(NAME astia_native_daemond_launch_failure
+        astia_add_qemu_boot_test(astia_native_daemond_launch_failure
+                TIMEOUT 300
                 COMMAND env
                 ASTIA_EXPECT_QEMU_STATUS=3
                 ASTIA_REQUIRE_SELFTEST=0
@@ -2909,7 +2910,6 @@ if (ARCH STREQUAL "x86_64")
                 ${ASTIA_QEMU} $<TARGET_FILE:astiakrn_test>
                 ${_fix_dir}/native_launch_failure_boot_initrd.cpio
                 "init: cannot start /sbin/daemond: errno=2")
-        set_tests_properties(astia_native_daemond_launch_failure PROPERTIES TIMEOUT 300)
 
         add_custom_target(astia_native_initrd_fixtures ALL
                 DEPENDS astia_native_boot_initrd
@@ -2956,21 +2956,24 @@ if (ARCH STREQUAL "x86_64")
                     DEPENDS astiakrn_test
                     WORKING_DIRECTORY ${ASTIA_KERNEL_SOURCE_DIR}
                     COMMENT "Building GRUB Multiboot2 ISO")
-            add_test(NAME astia_grub_smp_boot
+            astia_add_qemu_boot_test(astia_grub_smp_boot
+                    TIMEOUT 30
+                    LABELS grub
                     COMMAND env ASTIA_GRUB_EXPECT_AP_WORK=1 ASTIA_GRUB_EXPECT_APIC_TOPOLOGY=1
                             sh ${ASTIA_KERNEL_SOURCE_DIR}/scripts/test-grub-smp.sh
                     ${CMAKE_BINARY_DIR}/astia-grub.iso)
-            set_tests_properties(astia_grub_smp_boot PROPERTIES TIMEOUT 30)
-            add_test(NAME astia_grub_framebuffer_boot
+            astia_add_qemu_boot_test(astia_grub_framebuffer_boot
+                    TIMEOUT 30
+                    LABELS grub
                     COMMAND env ASTIA_GRUB_EXPECT_FRAMEBUFFER=ready sh ${ASTIA_KERNEL_SOURCE_DIR}/scripts/test-grub-smp.sh
                     ${CMAKE_BINARY_DIR}/astia-grub.iso)
-            set_tests_properties(astia_grub_framebuffer_boot PROPERTIES TIMEOUT 30)
-            add_test(NAME astia_grub_smp4_boot
+            astia_add_qemu_boot_test(astia_grub_smp4_boot
+                    TIMEOUT 30
+                    LABELS grub
                     COMMAND env ASTIA_SMP=4 ASTIA_GRUB_EXPECT_AP_WORK=1
                             ASTIA_GRUB_EXPECT_APIC_TOPOLOGY=1
                             sh ${ASTIA_KERNEL_SOURCE_DIR}/scripts/test-grub-smp.sh
                             ${CMAKE_BINARY_DIR}/astia-grub.iso)
-            set_tests_properties(astia_grub_smp4_boot PROPERTIES TIMEOUT 30)
         endif ()
 
         if (GRUB_FILE AND GRUB_MKRESCUE AND XORRISO)
@@ -2991,34 +2994,25 @@ if (ARCH STREQUAL "x86_64")
                     DEPENDS astiakrn_acpi
                     COMMENT "Building ACPI GRUB Multiboot2 ISO")
 
-            add_test(NAME acpi_q35_shutdown
+            astia_add_qemu_boot_test(acpi_q35_shutdown
+                    TIMEOUT 300
+                    LABELS "acpi;deterministic"
                     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_acpi_q35.sh
                     shutdown ${ASTIA_QEMU} ${CMAKE_BINARY_DIR}/astia-acpi.iso)
-            set_tests_properties(acpi_q35_shutdown PROPERTIES
-                    TIMEOUT 300
-                    LABELS "acpi;qemu;deterministic"
-                    RESOURCE_LOCK astia-qemu
-                    RUN_SERIAL TRUE)
 
-            add_test(NAME acpi_q35_malformed_rsdp
+            astia_add_qemu_boot_test(acpi_q35_malformed_rsdp
+                    TIMEOUT 40
+                    LABELS "acpi;deterministic"
                     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_acpi_q35.sh
                     reject-rsdp ${ASTIA_QEMU}
                     $<TARGET_FILE:astiakrn_acpi_reject>)
-            set_tests_properties(acpi_q35_malformed_rsdp PROPERTIES
-                    TIMEOUT 40
-                    LABELS "acpi;qemu;deterministic"
-                    RESOURCE_LOCK astia-qemu
-                    RUN_SERIAL TRUE)
 
-            add_test(NAME acpi_q35_malformed_aml
+            astia_add_qemu_boot_test(acpi_q35_malformed_aml
+                    TIMEOUT 40
+                    LABELS "acpi;deterministic"
                     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_acpi_q35.sh
                     reject-aml ${ASTIA_QEMU}
                     $<TARGET_FILE:astiakrn_acpi_reject>)
-            set_tests_properties(acpi_q35_malformed_aml PROPERTIES
-                    TIMEOUT 40
-                    LABELS "acpi;qemu;deterministic"
-                    RESOURCE_LOCK astia-qemu
-                    RUN_SERIAL TRUE)
 
             function(astia_add_power_syscall_iso target fixture iso_name)
                 add_custom_target(${target}
@@ -3047,25 +3041,19 @@ if (ARCH STREQUAL "x86_64")
             astia_add_power_syscall_iso(astia_power_shutdown_iso power_shutdown
                     astia-power-shutdown.iso)
 
-            add_test(NAME acpi_q35_power_reboot
+            astia_add_qemu_boot_test(acpi_q35_power_reboot
+                    TIMEOUT 300
+                    LABELS "acpi;deterministic"
                     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_acpi_q35.sh
                     syscall-reboot ${ASTIA_QEMU}
                     ${CMAKE_BINARY_DIR}/astia-power-reboot.iso)
-            set_tests_properties(acpi_q35_power_reboot PROPERTIES
-                    TIMEOUT 300
-                    LABELS "acpi;qemu;deterministic"
-                    RESOURCE_LOCK astia-qemu
-                    RUN_SERIAL TRUE)
 
-            add_test(NAME acpi_q35_power_shutdown
+            astia_add_qemu_boot_test(acpi_q35_power_shutdown
+                    TIMEOUT 300
+                    LABELS "acpi;deterministic"
                     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_acpi_q35.sh
                     syscall-shutdown ${ASTIA_QEMU}
                     ${CMAKE_BINARY_DIR}/astia-power-shutdown.iso)
-            set_tests_properties(acpi_q35_power_shutdown PROPERTIES
-                    TIMEOUT 300
-                    LABELS "acpi;qemu;deterministic"
-                    RESOURCE_LOCK astia-qemu
-                    RUN_SERIAL TRUE)
         endif ()
     else ()
         message(STATUS "astia: qemu-system-x86_64 not found; skipping astia_kernel_boot")
@@ -3073,29 +3061,6 @@ if (ARCH STREQUAL "x86_64")
 endif ()
 
 astia_append_test_label("kernel;deterministic")
-foreach (_astia_boot_test IN ITEMS
-        astia_kernel_boot astia_fs_registry_boot astia_kernel_lifecycle_smp2
-        astia_kernel_smp_boot astia_kernel_scheduler_smp2 astia_initrd_boot
-        astia_module_syscall_boot astia_urandom_fresh_boot
-        astia_production_init_exit
-        astia_native_daemond_idle astia_native_daemond_service
-        astia_native_daemond_visibility astia_native_daemond_missing_rc
-        astia_native_daemond_launch_failure astia_native_daemond_failure
-        astia_native_daemond_escalation)
-    if(TEST ${_astia_boot_test})
-        astia_add_test_label(${_astia_boot_test} "boot;qemu")
-        set_tests_properties(${_astia_boot_test}
-                PROPERTIES RESOURCE_LOCK astia-qemu RUN_SERIAL TRUE)
-    endif()
-endforeach()
-foreach (_astia_grub_test IN ITEMS
-        astia_grub_smp_boot astia_grub_framebuffer_boot astia_grub_smp4_boot)
-    if(TEST ${_astia_grub_test})
-        astia_add_test_label(${_astia_grub_test} "boot;grub;qemu")
-        set_tests_properties(${_astia_grub_test}
-                PROPERTIES RESOURCE_LOCK astia-qemu RUN_SERIAL TRUE)
-    endif()
-endforeach()
 foreach (_astia_vga_test IN ITEMS astia_pvh_test astia_framebuffer_test astia_virtual_tty_test)
     if(TEST ${_astia_vga_test})
         astia_add_test_label(${_astia_vga_test} "vga;pvh;ttv0")
