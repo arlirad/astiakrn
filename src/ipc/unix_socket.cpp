@@ -305,37 +305,47 @@ namespace astia::fs {
             }
 
             long write_ready(const void* b, u32 n, u64) override {
-                state                   kind;
-                mm::shptr<channel>      channel;
-                mm::shptr<unix_file>    peer_owner;
-                mm::shptr<unix_control> control;
-                u32                     side;
+                return write_buffer(b, n, nullptr);
+            }
+
+            /// Queue one write call's bytes.  `control` belongs to that call
+            /// alone: concurrent sendmsg(2) calls each hand in their own, so
+            /// attaching it and publishing the first byte happen together
+            /// under the channel lock.  A plain write passes nullptr and can
+            /// never pick up another call's ancillary data.
+            long write_buffer(const void* b, u32 n,
+                              const mm::shptr<unix_control>* control) {
+                state                kind;
+                mm::shptr<channel>   channel;
+                mm::shptr<unix_file> peer_owner;
+
+                u32 side;
+
                 {
                     core::spinlock_guard guard(_lock);
 
                     kind       = _state;
                     channel    = _ch;
                     peer_owner = _peer_owner;
-                    control    = _send_control;
                     side       = _side;
                 }
-                if (kind == state::dgram) {
-                    const long result = send_dgram(
-                        astia::span<const u8>(static_cast<const u8*>(b), n), control);
-                    if (result >= 0) {
-                        core::spinlock_guard guard(_lock);
 
-                        _send_control = {};
-                    }
+                const mm::shptr<unix_control> attachment =
+                    control != nullptr ? *control : mm::shptr<unix_control>{};
 
-                    return result;
-                }
+                if (kind == state::dgram)
+                    return send_dgram(astia::span<const u8>(static_cast<const u8*>(b), n),
+                                      attachment);
+
                 if (kind != state::connected)
                     return -ENOTCONN;
+
                 if (!channel)
                     return -ENOTCONN;
+
                 const u32 peer = socket_peer_side(side);
                 u32       count;
+
                 {
                     core::spinlock_guard channel_guard(channel->lock);
 
@@ -353,14 +363,14 @@ namespace astia::fs {
 
                     count = free < n ? free : n;
 
-                    if (control) {
+                    if (attachment) {
                         if (channel->control_count[side] >= socket_control_queue_capacity)
                             return 0;
 
                         const u32 index = channel->control_tail[side];
 
-                        control->offset               = h;
-                        channel->control[side][index] = control;
+                        attachment->offset            = h;
+                        channel->control[side][index] = attachment;
                         channel->control_tail[side] =
                             (index + 1) % socket_control_queue_capacity;
 
@@ -378,23 +388,12 @@ namespace astia::fs {
                     astia::atomic_ref<u32>(channel->head[side])
                         .store(h + count, astia::memory_order::release);
                 }
-                if (control) {
-                    core::spinlock_guard guard(_lock);
 
-                    _send_control = {};
-                }
                 // As above, readiness callbacks must run after channel unlock.
                 if (peer_owner)
                     sys::io_device_ready_context(peer_owner.get());
+
                 return count;
-            }
-
-            long set_send_control(const mm::shptr<unix_control>& control) {
-                core::spinlock_guard guard(_lock);
-
-                _send_control = control;
-
-                return 0;
             }
 
             u32 stream_control_read_limit(const channel& c, u32 peer, u32 begin,
@@ -588,18 +587,13 @@ namespace astia::fs {
                 }
                 if (kind == state::dgram) {
                     if (r.direction() == io::direction::output) {
-                        mm::shptr<unix_control> control;
-
-                        {
-                            core::spinlock_guard guard(_lock);
-
-                            control = _send_control;
-                        }
+                        const auto* control =
+                            static_cast<const mm::shptr<unix_control>*>(r.call_context());
 
                         const long n = send_dgram(
                             astia::span<const u8>(static_cast<const u8*>(r.buffer()),
                                                   r.length()),
-                            control);
+                            control != nullptr ? *control : mm::shptr<unix_control>{});
 
                         // A full queue parks a blocking sender and fails a
                         // non-blocking one; 0 is only a queued empty datagram.
@@ -607,12 +601,6 @@ namespace astia::fs {
                             r.stage(1);
 
                             return 0;
-                        }
-
-                        if (n >= 0) {
-                            core::spinlock_guard guard(_lock);
-
-                            _send_control = {};
                         }
 
                         if (n == 0)
@@ -636,10 +624,15 @@ namespace astia::fs {
 
                     return 0;
                 }
-                const bool input    = r.direction() == io::direction::input;
-                long       n        = input ? read_ready(r.buffer(), r.length(), 0)
-                                            : write_ready(r.buffer(), r.length(), 0);
-                bool       read_eof = false;
+                const bool input = r.direction() == io::direction::input;
+                long       n;
+                if (input)
+                    n = read_ready(r.buffer(), r.length(), 0);
+                else
+                    n = write_buffer(
+                        r.buffer(), r.length(),
+                        static_cast<const mm::shptr<unix_control>*>(r.call_context()));
+                bool read_eof = false;
                 if (channel) {
                     core::spinlock_guard channel_guard(channel->lock);
 
@@ -1042,13 +1035,15 @@ namespace astia::fs {
                         co_return queued;
                 }
 
-                set_send_control(control);
+                // The control belongs to this call, so it travels in the
+                // coroutine frame and reaches the queueing path with the
+                // bytes.  Nothing is stored on the socket for another call
+                // (or a plain write) to pick up.
+                mm::shptr<unix_control> pending_control = control;
 
                 buffer     entry{const_cast<u8*>(data.data()), data.size()};
-                const auto result = co_await submit_writev(span<const buffer>(&entry, 1),
-                                                           0, token, nonblock);
-
-                set_send_control({});
+                const auto result = co_await submit_writev(
+                    span<const buffer>(&entry, 1), 0, token, nonblock, &pending_control);
 
                 co_return result ? result.value : error_errno(result.error);
             }
@@ -1599,7 +1594,6 @@ namespace astia::fs {
             mm::shptr<unix_file>    _dgram_target_owner;
             astia_sockaddr          _dgram_out_value{};
             bool                    _dgram_out_pending{};
-            mm::shptr<unix_control> _send_control;
             mm::shptr<unix_control> _dgram_control_out;
             bool                    _want_control{};
             u32                     _last_read_begin{};

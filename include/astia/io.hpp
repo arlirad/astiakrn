@@ -228,6 +228,18 @@ namespace astia::io {
             _device_state = value;
         }
 
+        /// Per-call state the submitting file attaches to this request.  The
+        /// engine never inspects it; it rides along while the request is
+        /// parked, so a re-drive sees the call that submitted it instead of
+        /// whatever the device field holds at that moment.
+        const void* call_context() const {
+            return _call_context;
+        }
+
+        void call_context(const void* value) {
+            _call_context = value;
+        }
+
         bool stable() const {
             return _operation != nullptr;
         }
@@ -240,6 +252,7 @@ namespace astia::io {
             _length          = length;
             _offset          = offset;
             _device_state    = nullptr;
+            _call_context    = nullptr;
             _complete        = false;
             _timeout_expired = false;
             _poll_wakeup     = false;
@@ -354,6 +367,7 @@ namespace astia::io {
         u64                  _user_data               = 0;
         u64                  _generation              = 0;
         void*                _device_state            = nullptr;
+        const void*          _call_context            = nullptr;
         astia::io::direction _direction               = astia::io::direction::input;
         bool                 _nonblock                = false;
         bool                 _updates_position        = true;

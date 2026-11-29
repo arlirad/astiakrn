@@ -54,7 +54,7 @@ namespace astia::fs {
         /// its completion resumes this coroutine when the device has data.
         core::task<i64> submit_vector(file* node, span<const buffer> buffers, u64 offset,
                                       io::direction direction, bool nonblock,
-                                      core::cltoken token) {
+                                      core::cltoken token, const void* call_context) {
             i64 total = 0;
 
             for (usz i = 0; i < buffers.size(); ++i) {
@@ -104,6 +104,7 @@ namespace astia::fs {
                 auto& request = operation->request();
 
                 request.nonblock(nonblock);
+                request.call_context(call_context);
                 request.wake_handler_set(wake_file, node);
 
                 if (!request.park_device()) {
@@ -183,14 +184,15 @@ namespace astia::fs {
 
     core::task<i64> file::submit_readv(span<const buffer> buffers, u64 offset,
                                        core::cltoken token, bool nonblock) {
-        return submit_vector(this, buffers, offset, io::direction::input, nonblock,
-                             token);
+        return submit_vector(this, buffers, offset, io::direction::input, nonblock, token,
+                             nullptr);
     }
 
     core::task<i64> file::submit_writev(span<const buffer> buffers, u64 offset,
-                                        core::cltoken token, bool nonblock) {
+                                        core::cltoken token, bool nonblock,
+                                        const void* call_context) {
         return submit_vector(this, buffers, offset, io::direction::output, nonblock,
-                             token);
+                             token, call_context);
     }
 
     core::task<i64> open_file::readv(span<const buffer> buffers, u64 offset,
