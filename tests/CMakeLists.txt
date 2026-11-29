@@ -535,6 +535,7 @@ astia_add_host_test(astia_aio_readiness_test
         aio_readiness_test.cpp ${ASTIA_AIO_REGISTRY_TEST_SOURCES})
 astia_add_host_test(astia_aio_socket_test
         aio_socket_test.cpp ${ASTIA_AIO_REGISTRY_TEST_SOURCES})
+target_link_libraries(astia_aio_socket_test PRIVATE Threads::Threads)
 astia_add_host_test(astia_unix_socket_accept_test
         unix_socket_accept_test.cpp ${ASTIA_AIO_REGISTRY_TEST_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/ipc/unix_socket.cpp)
