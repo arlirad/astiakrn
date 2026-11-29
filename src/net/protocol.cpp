@@ -129,6 +129,21 @@ namespace astia::net {
         co_return co_await value->send(request);
     }
 
+    void path_mtu(protocol_id id, const address& source, const address& destination,
+                  u16 mtu) {
+        mm::shptr<protocol> value{};
+
+        {
+            const protocol_vector::reader view{registry};
+
+            if (const protocol_slot* found = find_id(view, id); found != nullptr)
+                value = found->value;
+        }
+
+        if (value)
+            value->path_mtu(source, destination, mtu);
+    }
+
     void rx(protocol_id id, link& egress, const address& source, packet_view payload) {
         protocol_packet packet{};
 
