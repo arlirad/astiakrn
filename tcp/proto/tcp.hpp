@@ -50,7 +50,11 @@ namespace astia::tcp {
     /// One TCB.  The fixed receive buffer keeps RX context allocation-free;
     /// a full buffer drops the segment and advertises a zero window.
     struct connection {
-        static constexpr u32 rx_capacity = 65500;
+        static constexpr u32 rx_capacity = 128 * 1024;
+
+        /// Our window-scale shift: the 16-bit field is multiplied by 2 when
+        /// the peer negotiates scaling.
+        static constexpr u8 window_shift = 1;
 
         /// MSL is taken as 30 s (RFC 9293 allows an engineering choice), so an
         /// active closer lingers for 2xMSL = 60 s in TIME-WAIT.
@@ -75,7 +79,7 @@ namespace astia::tcp {
         u32 snd_nxt     = 0;
         u32 rcv_nxt     = 0;
         u16 window      = 4096;
-        u16 peer_window = 4096;
+        u32 peer_window = 4096;
         u16 peer_mss    = 536;
 
         /// Congestion state (RFC 5681).  `cwnd` and `ssthresh` are byte
@@ -112,14 +116,19 @@ namespace astia::tcp {
         u32  sack_recent_seq = 0;
         bool sack_recent     = false;
 
-        bool                   used   = false;
-        u16                    parent = 0xffff;
-        u32                    refs   = 0;
-        u8                     rx_buffer[rx_capacity]{};
+        /// Window scaling (RFC 7323, section 2): negotiated in the handshake;
+        /// `snd_wscale` is the peer's shift applied to its advertised window.
+        bool ws_enabled = false;
+        u8   snd_wscale = 0;
+
+        bool                   used              = false;
+        u16                    parent            = 0xffff;
+        u32                    refs              = 0;
+        u8*                    rx_buffer         = nullptr;
         u32                    rx_head           = 0;
         u32                    rx_tail           = 0;
         u32                    rx_count          = 0;
-        u16                    advertised_window = 4096;
+        u32                    advertised_window = 4096;
         mutable core::spinlock rx_lock{};
 
         enum class waiter_state : u8 {

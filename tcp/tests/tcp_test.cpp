@@ -233,11 +233,13 @@ namespace {
     };
 
     struct test_options {
-        u16             mss       = 0;
-        bool            sack      = false;
-        bool            timestamp = false;
-        u32             tsval     = 0;
-        u32             tsecr     = 0;
+        u16             mss          = 0;
+        bool            sack         = false;
+        bool            window_scale = false;
+        u8              ws_shift     = 0;
+        bool            timestamp    = false;
+        u32             tsval        = 0;
+        u32             tsecr        = 0;
         test_sack_block blocks[4]{};
         u8              block_count = 0;
     };
@@ -255,6 +257,12 @@ namespace {
             encoded[encoded_length++] = 4;
             encoded[encoded_length++] = static_cast<u8>(options.mss >> 8);
             encoded[encoded_length++] = static_cast<u8>(options.mss & 0xff);
+        }
+
+        if (options.window_scale) {
+            encoded[encoded_length++] = 3;
+            encoded[encoded_length++] = 3;
+            encoded[encoded_length++] = options.ws_shift;
         }
 
         if (options.sack) {
@@ -366,6 +374,10 @@ namespace {
             else if (kind == 4 && option_length == 2) {
                 result.sack = true;
             }
+            else if (kind == 3 && option_length == 3) {
+                result.window_scale = true;
+                result.ws_shift     = segment[offset + 2] > 14 ? 14 : segment[offset + 2];
+            }
             else if (kind == 8 && option_length == 10) {
                 result.timestamp = true;
                 result.tsval     = read_option_u32(segment + offset + 2);
@@ -461,6 +473,10 @@ namespace {
         packet.payload.length = static_cast<u32>(length);
 
         protocol.receive(packet);
+    }
+
+    u16 advertised(u32 free_space) {
+        return static_cast<u16>(free_space > 65535 ? 65535 : free_space);
     }
 
     const astia::tcp::tcp_header& last_header(capture_ipv4& ipv4) {
@@ -945,7 +961,8 @@ void test_out_of_order_reassembly() {
 
     assert(child->buffered() == 10);
     assert(static_cast<u32>(last_header(ipv4).acknowledgement) == base + 10);
-    assert(last_header(ipv4).window == astia::tcp::connection::rx_capacity - 10);
+    assert(last_header(ipv4).window ==
+           advertised(astia::tcp::connection::rx_capacity - 10));
 
     u8  output[16]{};
     i64 received = protocol.try_receive(*child, astia::span<u8>(output, sizeof output));
@@ -1026,7 +1043,7 @@ void test_receive_queue_overflow() {
     assert(child->rcv_nxt == accepted_nxt + sizeof extra);
     assert(static_cast<u32>(last_header(ipv4).acknowledgement) == child->rcv_nxt);
     assert(last_header(ipv4).window ==
-           static_cast<u16>(capacity - static_cast<u32>(sizeof extra)));
+           advertised(capacity - static_cast<u32>(sizeof extra)));
 
     received = protocol.try_receive(*child, astia::span<u8>(drained, sizeof extra));
 
@@ -1107,7 +1124,7 @@ void test_receive_queue_partial_window() {
 
     assert(child->buffered() == remaining);
     assert(static_cast<u32>(last_header(ipv4).acknowledgement) == child->rcv_nxt);
-    assert(last_header(ipv4).window == static_cast<u16>(capacity - remaining));
+    assert(last_header(ipv4).window == advertised(capacity - remaining));
 
     received = protocol.try_receive(*child, astia::span<u8>(drained, sizeof drained));
 
@@ -1821,16 +1838,26 @@ void test_window_update_on_read() {
 
     auto* child = establish(protocol, link, *listener);
 
-    u8 payload[astia::tcp::connection::rx_capacity]{};
+    constexpr u32 capacity = astia::tcp::connection::rx_capacity;
 
-    u8  segment[astia::tcp::connection::rx_capacity + 64]{};
-    usz length = build_segment(segment, 40000, 80, child->rcv_nxt, child->snd_una,
-                               astia::tcp::flag_psh | astia::tcp::flag_ack, payload,
-                               sizeof payload, remote_ip, local_ip);
+    u8 payload[1400]{};
 
-    receive(protocol, link, segment, length, remote_ip, local_ip);
+    for (u32 offset = 0; offset < capacity;) {
+        const u32 chunk = capacity - offset < sizeof payload
+                              ? capacity - offset
+                              : static_cast<u32>(sizeof payload);
 
-    assert(child->rx_count == astia::tcp::connection::rx_capacity);
+        u8  segment[2048]{};
+        usz length = build_segment(segment, 40000, 80, child->rcv_nxt, child->snd_una,
+                                   astia::tcp::flag_psh | astia::tcp::flag_ack, payload,
+                                   chunk, remote_ip, local_ip);
+
+        receive(protocol, link, segment, length, remote_ip, local_ip);
+
+        offset += chunk;
+    }
+
+    assert(child->rx_count == capacity);
     assert(last_header(ipv4).window == 0);
 
     u8 output[1000]{};
@@ -1844,8 +1871,9 @@ void test_window_update_on_read() {
 
     // A zero-window probe (an empty segment) unlocks the peer immediately:
     // the ACK must advertise the space the application just freed.
-    length = build_segment(segment, 40000, 80, child->rcv_nxt, child->snd_una,
-                           astia::tcp::flag_ack, nullptr, 0, remote_ip, local_ip);
+    u8  segment[64]{};
+    usz length = build_segment(segment, 40000, 80, child->rcv_nxt, child->snd_una,
+                               astia::tcp::flag_ack, nullptr, 0, remote_ip, local_ip);
 
     receive(protocol, link, segment, length, remote_ip, local_ip);
 
@@ -2377,6 +2405,75 @@ void test_sack_sender_marks_blocks() {
     astia::net::unregister_protocol(protocol);
 }
 
+void test_window_scaling_negotiation() {
+    astia::test::timer_reset();
+
+    astia::tcp::tcp_protocol protocol;
+    capture_ipv4             ipv4;
+    capture_link             link;
+
+    assert(astia::net::register_protocol(protocol));
+    assert(astia::net::register_protocol(ipv4));
+
+    astia::tcp::route path{};
+
+    path.egress           = &link;
+    path.link_destination = astia::net::link_address::from_packet(peer_mac, 6);
+    path.source           = address_of(local_ip);
+    path.destination      = address_of(remote_ip);
+
+    auto* value =
+        protocol.connect(endpoint_of(local_ip, 40000), endpoint_of(remote_ip, 80), path);
+
+    assert(value != nullptr);
+
+    const test_options syn = read_options(ipv4.segment, ipv4.length);
+
+    assert(syn.window_scale);
+    assert(syn.ws_shift == astia::tcp::connection::window_shift);
+
+    test_options reply{};
+
+    reply.mss          = 536;
+    reply.sack         = true;
+    reply.window_scale = true;
+    reply.ws_shift     = 2;
+
+    u8  segment[2048]{};
+    usz length = build_segment_with_options(segment, 80, 40000, 500, value->snd_nxt,
+                                            astia::tcp::flag_syn | astia::tcp::flag_ack,
+                                            nullptr, 0, remote_ip, local_ip, 4096, reply);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    assert(value->ws_enabled);
+    assert(value->snd_wscale == 2);
+
+    test_options ack{};
+
+    length = build_segment_with_options(segment, 80, 40000, value->rcv_nxt,
+                                        value->snd_nxt, astia::tcp::flag_ack, nullptr, 0,
+                                        remote_ip, local_ip, 1000, ack);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    assert(value->peer_window == 4000);
+
+    u8 data[1000]{};
+
+    length = build_segment(segment, 80, 40000, value->rcv_nxt, value->snd_una,
+                           astia::tcp::flag_psh | astia::tcp::flag_ack, data, sizeof data,
+                           remote_ip, local_ip);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    assert(last_header(ipv4).window == (astia::tcp::connection::rx_capacity - 1000) >>
+                                           astia::tcp::connection::window_shift);
+
+    astia::net::unregister_protocol(ipv4);
+    astia::net::unregister_protocol(protocol);
+}
+
 int main() {
     test_flags_and_offset();
     test_syn_checksum();
@@ -2412,6 +2509,7 @@ int main() {
     test_timestamp_negotiation_and_rtt();
     test_sack_receiver_reports_blocks();
     test_sack_sender_marks_blocks();
+    test_window_scaling_negotiation();
 
     return 0;
 }

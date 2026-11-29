@@ -13,6 +13,9 @@ Loadable `protocol_id::tcp` implementation on the async IPv4 path.
     (1 s doubling to 60 s) until the window reopens,
   - in-order receive ring with out-of-order reassembly; a zero-window
     probe is answered with the space the application has drained,
+  - a 128 KiB receive ring advertised with RFC 7323 window scaling
+    (shift 1) when the peer negotiates it, falling back to the 16-bit
+    window otherwise,
   - peer window tracking and blocking async send,
   - RFC 5681 slow start, congestion avoidance, and fast retransmit/fast
     recovery on three duplicate ACKs,
