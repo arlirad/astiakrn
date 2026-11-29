@@ -862,7 +862,7 @@ ASTIA_TEST(acpi_usable_top_ignores_non_usable_regions) {
     map.add(0x1000, 0x1000, astia::mm::memory_type::usable);
     map.add(0x5000, 0x1000, astia::mm::memory_type::reserved);
     map.add(0x2000, 0x1000, astia::mm::memory_type::usable);
-    map.add(~u64{0}, 1, astia::mm::memory_type::reserved);
+    ASTIA_CHECK(map.try_add(~u64{0} - 0x10, 0x10, astia::mm::memory_type::reserved));
 
     u64 top = 0;
 
@@ -870,15 +870,20 @@ ASTIA_TEST(acpi_usable_top_ignores_non_usable_regions) {
     ASTIA_CHECK(top == 0x3000);
 }
 
-ASTIA_TEST(acpi_usable_top_rejects_overflowing_region) {
+ASTIA_TEST(acpi_usable_top_sees_only_stored_regions) {
     astia::mm::memory_map map;
 
-    map.add(0x1000, 0x1000, astia::mm::memory_type::usable);
-    map.add(~u64{0} - 0x10, 0x20, astia::mm::memory_type::usable);
+    ASTIA_CHECK(map.try_add(0x1000, 0x1000, astia::mm::memory_type::usable));
+
+    // The overflowing range is refused at insertion, so no consumer ever
+    // sees an inverted region. usable_top() folds the valid entry alone.
+    ASTIA_CHECK(!map.try_add(~u64{0} - 0x10, 0x20, astia::mm::memory_type::usable));
+    ASTIA_CHECK(map.count() == 1);
 
     u64 top = 0;
 
-    ASTIA_CHECK(!astia::acpi::detail::usable_top(map, top));
+    ASTIA_CHECK(astia::acpi::detail::usable_top(map, top));
+    ASTIA_CHECK(top == 0x2000);
 }
 
 ASTIA_TEST(acpi_direct_map_limit_uses_aligned_usable_top) {

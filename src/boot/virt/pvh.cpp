@@ -14,6 +14,15 @@ namespace astia::boot::virt {
         constexpr usz memmap_entry_size  = 24;
         constexpr usz modlist_entry_size = 32;
 
+        // x86-64 page-table entries encode physical bits 51:12, so no byte
+        // at or above 2^52 can ever be mapped by the kernel.
+        constexpr u64 max_physical_end = 1ull << 52;
+
+        bool valid_memmap_entry(u64 base, u64 size) {
+            return size != 0 && base < max_physical_end &&
+                   size <= max_physical_end - base;
+        }
+
         template <typename T>
         T load(const u8* bytes) {
             T value{};
@@ -116,9 +125,20 @@ namespace astia::boot::virt {
         for (u32 i = 0; i < memory_map_count; ++i) {
             const u8* entry = entries + static_cast<usz>(i) * memmap_entry_size;
 
-            parsed.memory.add(load<u64>(entry), load<u64>(entry + 8),
+            const u64 base = load<u64>(entry);
+            const u64 size = load<u64>(entry + 8);
+
+            if (!valid_memmap_entry(base, size))
+                continue;
+
+            parsed.memory.add(base, size,
                               static_cast<mm::memory_type>(load<u32>(entry + 16)));
         }
+
+        // A map that lost every entry to validation describes no RAM at all;
+        // fail the handoff instead of publishing an empty map.
+        if (parsed.memory.count() == 0)
+            return false;
 
         if (cmdline != 0) {
             parsed.cmdline = terminated_string(physical_memory, cmdline);
