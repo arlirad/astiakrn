@@ -20,8 +20,8 @@
  * Return convention: >= 0 on success, or a negative value from
  * <astia/api/errno.h>.  Public syscall numbers are architecture-independent.
  * This tree is a deliberate, repository-only breaking migration: the table is
- * contiguous 0..80 and uname moved from 82 to 70.  There is no legacy 82
- * alias; new public calls append from 71.  The API_VERSION constant below
+ * contiguous 0..82 and uname moved from 82 to 70.  There is no legacy 82
+ * alias; new public calls append from 83.  The API_VERSION constant below
  * versions the AIO ring layout, not the syscall table, and is unchanged by
  * this migration.
  *
