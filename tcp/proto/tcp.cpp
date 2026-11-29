@@ -1,5 +1,6 @@
 #include "tcp.hpp"
 
+#include <astia/arch/spinlock_guard.hpp>
 #include <astia/arch/timer.hpp>
 #include <astia/core/timer.hpp>
 #include <astia/net/builder.hpp>
@@ -17,6 +18,32 @@ namespace astia::tcp::test_hooks {
 #endif
 
 namespace astia::tcp {
+    /// Locks the protocol state, and delivers any wakeups only after the
+    /// lock is released: completions may resume a waiter inline, and that
+    /// waiter is allowed to re-enter the protocol.
+    struct state_scope {
+        explicit state_scope(tcp_protocol& owner) : _owner(owner) {
+            _owner._state_lock.lock();
+        }
+
+        ~state_scope() {
+            connection::waiter* list = _owner._wake_head;
+
+            _owner._wake_head = nullptr;
+
+            _owner._state_lock.unlock();
+            _gate.unlock();
+            _owner.deliver_wakes(list);
+        }
+
+        state_scope(const state_scope&)            = delete;
+        state_scope& operator=(const state_scope&) = delete;
+
+        private:
+        tcp_protocol&         _owner;
+        arch::interrupt_guard _gate;
+    };
+
     namespace {
         bool is_ipv4(const net::address& value) {
             return value.family == net::address_family::inet && value.length == 4;
@@ -194,13 +221,14 @@ namespace astia::tcp {
 
     void tcp_protocol::path_mtu(const net::address& source,
                                 const net::address& destination, u16 mtu) {
+        state_scope scope(*this);
+
         // 20-byte IPv4 header plus our 32-byte TCP header ceiling (20 bytes
         // plus the timestamp option).  Keep a sane floor for tiny MTUs.
         if (mtu <= 52)
             return;
 
         const u16 limit = static_cast<u16>(mtu - 52);
-
         if (limit < 64)
             return;
 
@@ -275,7 +303,7 @@ namespace astia::tcp {
                 value.state != connection_state::time_wait)
                 continue;
 
-            abort(value);
+            abort_locked(value);
 
             return true;
         }
@@ -284,6 +312,8 @@ namespace astia::tcp {
     }
 
     connection* tcp_protocol::listen(endpoint local, u32 backlog) {
+        state_scope scope(*this);
+
         if (!local.valid())
             return nullptr;
 
@@ -318,6 +348,8 @@ namespace astia::tcp {
     }
 
     connection* tcp_protocol::connect(endpoint local, endpoint remote, route path) {
+        state_scope scope(*this);
+
         if (!local.valid() || !remote.valid() || path.egress == nullptr ||
             !is_ipv4(path.source) || !is_ipv4(path.destination) ||
             !path.link_destination.valid())
@@ -346,6 +378,8 @@ namespace astia::tcp {
     }
 
     connection* tcp_protocol::accept(connection& listener) {
+        state_scope scope(*this);
+
         if (listener.state != connection_state::listen || !listener.used)
             return nullptr;
 
@@ -382,7 +416,15 @@ namespace astia::tcp {
         return count;
     }
 
+    connection_state tcp_protocol::state_of(connection& value) const {
+        arch::interrupt_spinlock_guard guard(_state_lock);
+
+        return value.state;
+    }
+
     u32 tcp_protocol::connection_count() const {
+        arch::interrupt_spinlock_guard guard(_state_lock);
+
         u32 count = 0;
 
         for (const connection& value : _connections) {
@@ -444,6 +486,8 @@ namespace astia::tcp {
     }
 
     void tcp_protocol::receive(const net::protocol_packet& packet) {
+        state_scope scope(*this);
+
         if (packet.egress == nullptr || packet.payload.length < header_bytes)
             return;
 
@@ -579,7 +623,7 @@ namespace astia::tcp {
         const u32 ack   = static_cast<u32>(header.acknowledgement);
 
         if (flags & flag_rst) {
-            abort(value);
+            abort_locked(value);
 
             return;
         }
@@ -844,7 +888,7 @@ namespace astia::tcp {
 
         if (value.state == connection_state::last_ack) {
             if ((flags & flag_ack) && ack == value.snd_nxt)
-                abort(value);
+                abort_locked(value);
 
             return;
         }
@@ -860,7 +904,7 @@ namespace astia::tcp {
                                                  connection::time_wait_ticks))
                 value.timer_armed = true;
             else
-                abort(value);
+                abort_locked(value);
 
             if (flags & (flag_syn | flag_fin))
                 drive(send_segment(value, flag_ack, value.snd_nxt, value.rcv_nxt, {}));
@@ -1243,12 +1287,14 @@ namespace astia::tcp {
                                              connection::time_wait_ticks))
             value.timer_armed = true;
         else
-            abort(value);
+            abort_locked(value);
     }
 
     void tcp_protocol::expire_time_wait(connection& value) {
+        state_scope scope(*this);
+
         if (value.used && value.state == connection_state::time_wait)
-            abort(value);
+            abort_locked(value);
     }
 
     void tcp_protocol::time_wait_trampoline(void* context) {
@@ -1284,6 +1330,8 @@ namespace astia::tcp {
     }
 
     void tcp_protocol::persist(connection& value) {
+        state_scope scope(*this);
+
         value.timer_armed = false;
 
         if (!value.used || !value.persisting)
@@ -1322,6 +1370,8 @@ namespace astia::tcp {
 
     void tcp_protocol::configure_keepalive(connection& value, bool enabled,
                                            u32 idle_ticks, u32 interval_ticks, u8 count) {
+        state_scope scope(*this);
+
         stop_keepalive(value);
 
         value.keepalive_enabled        = enabled;
@@ -1375,6 +1425,8 @@ namespace astia::tcp {
     }
 
     void tcp_protocol::keepalive(connection& value) {
+        state_scope scope(*this);
+
         value.timer_armed     = false;
         value.keepalive_armed = false;
 
@@ -1392,7 +1444,7 @@ namespace astia::tcp {
         ++value.keepalive_probes;
 
         if (value.keepalive_probes > value.keepalive_count) {
-            abort(value);
+            abort_locked(value);
 
             return;
         }
@@ -1511,6 +1563,8 @@ namespace astia::tcp {
     }
 
     i64 tcp_protocol::try_send(connection& value, span<const u8> data) {
+        state_scope scope(*this);
+
         if (value.state != connection_state::established)
             return -ENOTCONN;
 
@@ -1581,6 +1635,8 @@ namespace astia::tcp {
     }
 
     void tcp_protocol::close(connection& value) {
+        state_scope scope(*this);
+
         if (value.state == connection_state::established) {
             stop_persist(value);
             stop_keepalive(value);
@@ -1607,10 +1663,16 @@ namespace astia::tcp {
             return;
         }
 
-        abort(value);
+        abort_locked(value);
     }
 
     void tcp_protocol::abort(connection& value) {
+        state_scope scope(*this);
+
+        abort_locked(value);
+    }
+
+    void tcp_protocol::abort_locked(connection& value) {
         core::detail::disarm_timer(&value);
 
         value.timer_armed     = false;
@@ -1624,10 +1686,14 @@ namespace astia::tcp {
     }
 
     void tcp_protocol::retain(connection& value) {
+        state_scope scope(*this);
+
         ++value.refs;
     }
 
     void tcp_protocol::release(connection& value) {
+        state_scope scope(*this);
+
         if (value.refs != 0)
             --value.refs;
     }
@@ -1652,6 +1718,8 @@ namespace astia::tcp {
     }
 
     void tcp_protocol::retransmit(connection& value) {
+        state_scope scope(*this);
+
         if (!value.used || value.state == connection_state::closed ||
             value.state == connection_state::time_wait)
             return;
@@ -1680,7 +1748,7 @@ namespace astia::tcp {
         }
 
         if (value.retries >= connection::max_retries) {
-            abort(value);
+            abort_locked(value);
 
             return;
         }
@@ -1724,6 +1792,7 @@ namespace astia::tcp {
             new (&waiter.done) core::completion<u8>();
 
             waiter.next  = nullptr;
+            waiter.conn  = &value;
             waiter.refs  = 1;
             waiter.state = connection::waiter_state::free;
 
@@ -1751,18 +1820,14 @@ namespace astia::tcp {
     }
 
     void tcp_protocol::notify(connection& value, u32 events) {
-        connection::waiter* list      = nullptr;
-        void (*ready_notifier)(void*) = nullptr;
-        void* ready_context           = nullptr;
+        connection::waiter* list = nullptr;
 
         {
             core::spinlock_guard guard(value.wait_lock);
 
             value.events |= events;
-            list           = value.waiting;
-            value.waiting  = nullptr;
-            ready_notifier = value.ready_notifier;
-            ready_context  = value.ready_context;
+            list          = value.waiting;
+            value.waiting = nullptr;
 
             for (connection::waiter* cursor = list; cursor != nullptr;
                  cursor                     = cursor->next) {
@@ -1772,8 +1837,39 @@ namespace astia::tcp {
             }
         }
 
-        if (ready_notifier != nullptr)
-            ready_notifier(ready_context);
+        if (list == nullptr)
+            return;
+
+        if (value.wake_pending == 0)
+            ++value.refs;
+
+        u32 delivered = 0;
+
+        for (connection::waiter* cursor = list; cursor != nullptr;
+             cursor                     = cursor->next) {
+            ++delivered;
+        }
+
+        value.wake_pending += delivered;
+
+        connection::waiter** tail = &_wake_head;
+
+        while (*tail != nullptr) {
+            tail = &(*tail)->next;
+        }
+
+        *tail = list;
+    }
+
+    void tcp_protocol::deliver_wakes(connection::waiter* list) {
+        struct released_connection {
+            connection* value = nullptr;
+            u32         count = 0;
+        };
+
+        released_connection released[tcp_protocol::max_connections]{};
+
+        u8 released_count = 0;
 
         while (list != nullptr) {
             connection::waiter* next = list->next;
@@ -1782,9 +1878,44 @@ namespace astia::tcp {
 
             list->done.complete_deferred(1);
 
-            release_waiter(value, list);
+            if (list->conn != nullptr) {
+                release_waiter(*list->conn, list);
+
+                bool merged = false;
+
+                for (u8 index = 0; index < released_count; ++index) {
+                    if (released[index].value != list->conn)
+                        continue;
+
+                    ++released[index].count;
+
+                    merged = true;
+
+                    break;
+                }
+
+                if (!merged && released_count < tcp_protocol::max_connections) {
+                    released[released_count] = {list->conn, 1};
+
+                    ++released_count;
+                }
+            }
 
             list = next;
+        }
+
+        arch::interrupt_spinlock_guard guard(_state_lock);
+
+        for (u8 index = 0; index < released_count; ++index) {
+            connection& value = *released[index].value;
+
+            if (value.wake_pending < released[index].count)
+                value.wake_pending = 0;
+            else
+                value.wake_pending -= released[index].count;
+
+            if (value.wake_pending == 0 && value.refs != 0)
+                --value.refs;
         }
     }
 
@@ -1841,10 +1972,13 @@ namespace astia::tcp {
             co_return -ENODEV;
 
         while (true) {
-            if (state == connection_state::established)
+            const connection_state current = owner->state_of(*this);
+
+            if (current == connection_state::established)
                 co_return 0;
 
-            if (state == connection_state::closed || state == connection_state::listen)
+            if (current == connection_state::closed ||
+                current == connection_state::listen)
                 co_return -ECONNRESET;
 
             const auto result = co_await owner->wait(
@@ -1902,8 +2036,10 @@ namespace astia::tcp {
             if (result != -EAGAIN)
                 co_return result;
 
-            if (state == connection_state::closed ||
-                state == connection_state::close_wait)
+            const connection_state current = owner->state_of(*this);
+
+            if (current == connection_state::closed ||
+                current == connection_state::close_wait)
                 co_return 0;
 
             const auto waited = co_await owner->wait(
@@ -1918,7 +2054,7 @@ namespace astia::tcp {
     }
 
     core::task<connection*> connection::accept(core::cltoken token) {
-        if (owner == nullptr || state != connection_state::listen)
+        if (owner == nullptr || owner->state_of(*this) != connection_state::listen)
             co_return nullptr;
 
         while (true) {

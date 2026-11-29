@@ -426,6 +426,22 @@ namespace {
         void rx(astia::net::packet_view) override {}
     };
 
+    struct sink_ipv4 final : astia::net::protocol {
+        std::atomic<u32> sends{0};
+
+        astia::net::protocol_id id() const override {
+            return astia::net::protocol_id::ipv4;
+        }
+
+        void receive(const astia::net::protocol_packet&) override {}
+
+        astia::core::task<void> send(const astia::net::protocol_tx&) override {
+            ++sends;
+
+            co_return astia::error_t::enone;
+        }
+    };
+
     struct capture_ipv4 final : astia::net::protocol {
         alignas(8) u8 segment[2048]{};
         u32                 length  = 0;
@@ -2735,6 +2751,79 @@ void test_failed_transmit_is_not_counted() {
     astia::net::unregister_protocol(protocol);
 }
 
+void test_concurrent_send_serialises() {
+    astia::test::timer_reset();
+
+    astia::tcp::tcp_protocol protocol;
+    sink_ipv4                ipv4;
+    capture_link             link;
+
+    assert(astia::net::register_protocol(protocol));
+    assert(astia::net::register_protocol(ipv4));
+
+    auto* listener = protocol.listen(endpoint_of(local_ip, 80));
+
+    assert(listener != nullptr);
+
+    auto* child = establish(protocol, link, *listener);
+
+    child->peer_window = 8192;
+    child->cwnd        = 8192;
+
+    const u32 before = child->snd_nxt;
+
+    constexpr u32 threads = 4;
+    constexpr u32 amount  = 100;
+
+    std::barrier     start(threads);
+    std::atomic<i64> total{0};
+
+    auto worker = [&] {
+        u8 payload[amount]{};
+
+        start.arrive_and_wait();
+
+        total += protocol.try_send(*child, astia::span<const u8>(payload, amount));
+    };
+
+    std::thread first(worker);
+    std::thread second(worker);
+    std::thread third(worker);
+    std::thread stop(worker);
+
+    // Concurrent RX/ACK processing contends for the same state lock.
+    std::thread receiver([&] {
+        u8  segment[64]{};
+        usz length = build_segment(segment, 40000, 80, child->rcv_nxt, 0,
+                                   astia::tcp::flag_ack, nullptr, 0, remote_ip, local_ip);
+
+        for (u32 index = 0; index < 500; ++index) {
+            receive(protocol, link, segment, length, remote_ip, local_ip);
+        }
+    });
+
+    first.join();
+    second.join();
+    third.join();
+    stop.join();
+    receiver.join();
+
+    assert(total == threads * amount);
+    assert(child->snd_nxt == before + threads * amount);
+
+    u32 used = 0;
+
+    for (const astia::tcp::connection::unacked_segment& segment : child->unacked) {
+        if (segment.used)
+            ++used;
+    }
+
+    assert(used == threads);
+
+    astia::net::unregister_protocol(ipv4);
+    astia::net::unregister_protocol(protocol);
+}
+
 int main() {
     test_flags_and_offset();
     test_syn_checksum();
@@ -2776,6 +2865,7 @@ int main() {
     test_keepalive_reply_resets_idle();
     test_path_mtu_shrinks_and_splits();
     test_failed_transmit_is_not_counted();
+    test_concurrent_send_serialises();
 
     return 0;
 }
