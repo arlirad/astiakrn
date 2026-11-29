@@ -20,12 +20,20 @@ kernel filesystem registry from `module_main.cpp`.
   `filetype` feature mount read-write, including legacy ext2/ext3 layouts
   without the extents feature: ext3 (`has_journal`) replays and attaches its
   journal exactly like ext4, while ext2 without a journal writes through the
-  direct block path. Bigalloc images are accepted read-only: a dirty journal is
-  replayed first, then the mount is declared read-only without journal attach
-  or orphan processing. `inline_data` images are accepted read-only too: small
-  files and directories stored in the inode (`i_block` plus the inode-body
-  `system.data` attribute) are readable, and every write returns `-EROFS`.
-  A filesystem without `filetype` remains read-only.
+  direct block path. Bigalloc images (`RO_COMPAT_BIGALLOC`) mount read-write
+  when `filetype` and `extents` are present: the block bitmap, allocator and
+  group free counts work in clusters, the superblock free count stays in
+  blocks (clusters × ratio), and the extent tree stays in block units.
+  Inline-data images (`INCOMPAT_INLINE_DATA`) mount read-write when the
+  `filetype` and `extents` features are present: reads use the inode-body
+  layout (`i_block` plus the `system.data` attribute) directly,
+  and the first mutation of an inline inode de-inlines it before the normal
+  extent paths run. A filesystem without `filetype` remains read-only, and so
+  does inline data without `extents`. MMP images
+  (`INCOMPAT_MMP`) mount read-write: the mount takes over a clean
+  `s_mmp_block`, refuses an active foreign writer, refreshes the block from
+  filesystem activity (no idle timer) and releases it clean on unmount. A
+  read-only source skips acquisition.
 - Unloading calls `astia::ext4::unregister_filesystem()` (from a destructor),
   which refuses to unregister while any mount or in-flight registry operation
   still references the type.
@@ -151,12 +159,19 @@ table of 64 open inodes; opening another inode when it is full fails.
   never silently continues after a mid-split write failure. Journaled volumes
   stage the sequence and apply it atomically.
 - No xattrs, ACLs, or encryption. Inline data (`INCOMPAT_INLINE_DATA`) is
-  read-only: a regular file keeps the first 60 bytes in `i_block` and the rest
+  read-write. A regular file keeps the first 60 bytes in `i_block` and the rest
   in the inode-body `system.data` extended attribute, while an inline directory
   keeps the parent inode in `i_block[0]` and its dirents in the following 56
-  bytes plus the `system.data` value. Inline files and directories are read
-  through those two regions; the mount is forced read-only after journal
-  replay, and inline write paths remain unsupported.
+  bytes plus the `system.data` value. Reads and directory lookups/iteration use
+  those two regions. The first mutation de-inlines the inode inside the
+  caller's transaction: a file copies its bytes into a freshly allocated
+  logical block 0 (the extent root then replaces `i_block`), and a directory
+  materialises `.`, `..` and its entries into a classic dirent block before the
+  normal linear/HTree paths take over. Truncating an inline file to zero drops
+  its inline payload for an empty extent tree without allocating a block. The
+  stale `system.data` attribute is
+  left in place as an ordinary xattr; `e2fsck -fn` accepts it. Moving an inline
+  directory across parents only rewrites its inline parent in `i_block[0]`.
 - Extents and legacy indirect blocks are both writable layouts. Legacy
   indirect-block inodes (12 direct pointers, single/double/triple indirect) are
   mapped, allocated, truncated and freed through the block-size-derived
@@ -172,16 +187,24 @@ table of 64 open inodes; opening another inode when it is full fails.
   allocated for `e2fsck`. Truncate clears and writes the parent pointer (or
   the inode) before freeing children, so a failed parent write can never
   leave a reachable pointer to a freed block.
-- Bigalloc images mount read-only. `RO_COMPAT_BIGALLOC` is accepted and the
+- Bigalloc images mount read-write. `RO_COMPAT_BIGALLOC` is accepted and the
   cluster geometry is validated: `s_log_cluster_size` is at least
   `s_log_block_size` with a ratio of at most 2^16,
   `s_blocks_per_group` is an exact multiple of that ratio, and
   `s_clusters_per_group == s_blocks_per_group / ratio`. `cluster_ratio()`
-  exposes that ratio. The on-disk extent tree remains in block units (the
-  cluster-unit extent proposal never landed in ext4 or e2fsprogs), so reads
-  reuse the existing block mapper, including directory and journal inodes;
-  cluster allocation, truncate and free are refused and writes return
-  `-EROFS`.
+  exposes that ratio and `allocation_unit()` the number of blocks one
+  allocation owns. Space is cluster-granular: one block-bitmap bit covers a
+  cluster, the bitmap checksum covers `s_clusters_per_group / 8` bytes, group
+  descriptors count free clusters and the superblock keeps its free count in
+  blocks (clusters × ratio). `free_block` rejects an unaligned block and
+  refuses a cluster that contains reserved metadata; a lazy `BLOCK_UNINIT`
+  group is rebuilt in cluster units. The on-disk extent tree remains in block
+  units (the cluster-unit extent proposal never landed in ext4 or e2fsprogs)
+  and stores exact, contiguously merged block lengths. `i_blocks` charges one
+  whole cluster per cluster the inode touches, extent-tree nodes included, and
+  a truncate frees whole clusters while keeping the partial tail cluster
+  allocated and charged. Writes and frees through an indirect-pointer inode
+  are refused, because only extents can describe cluster ownership.
 - Stock `mke2fs` layouts mount read-write: `flex_bg` allocation, 64-byte group
   descriptors with the `64bit` feature, and `metadata_csum_seed` are supported.
   `RO_COMPAT_ORPHAN_PRESENT` is accepted and its pending orphans are cleaned up
@@ -270,15 +293,28 @@ table of 64 open inodes; opening another inode when it is full fails.
   200 KiB indirect-block file and compares it byte for byte, then unmounts
   with `e2fsck -fn` over both the fixture and the written image. A
   filetype-less phase reads `plain.txt` read-only. A bigalloc phase
-  (`-b 4096 -O bigalloc -C 16384`)
-  mounts read-only, reads the same 200 KiB patterned file and `plain.txt`,
-  asserts the image is byte-identical after the mount, and runs `e2fsck -fn`
-  on both images. An `inline_data` phase (`-O inline_data`) creates a 30-byte
+  (`-b 4096 -O bigalloc -C 16384`) mounts read-write and reads the same
+  200 KiB patterned file and `plain.txt`; a second run creates a 200 KiB
+  patterned file (spanning clusters), appends 50 KiB, rereads the 250 KiB,
+  truncates to 100 KiB and verifies the prefix, then exercises
+  `mkdir`/create/read/unlink in a new directory. `e2fsck -fn` accepts every
+  written image, `debugfs stat` shows a cluster-aligned extent and an
+  `i_blocks` count of seven 16 KiB clusters, and the dumped 100 KiB file
+  compares equal to the expected pattern.
+  An `inline_data` phase (`-O inline_data`) creates a 30-byte
   inline file, a 100-byte inline file whose tail lives in `system.data`, a
   200-byte file that spills to normal blocks, and the inline directories
   `/inl` and `/dir`; `debugfs` checks the inline flag and value size, the tool
-  reads all three files and both nested files and enumerates `/inl`, and the
-  unchanged image passes `e2fsck -fn`. A final phase clears an ext4 inode's
+  reads all three files and both nested files and enumerates `/inl`. A second
+  run mounts the result read-write: it overwrites the 100-byte file with 300
+  patterned bytes, truncates the 30-byte file to zero and rewrites 10 patterned
+  bytes, creates and rereads
+  `/inl/new.txt` (de-inlining the directory), appends to `/block.txt` and
+  unlinks `/dir/nested.txt`. `e2fsck -fn` accepts the written image, and
+  `debugfs` proves the inline flags are gone, the sizes/content match, `/inl`
+  lists both entries and the output differs from its input. A separate
+  truncate-to-zero run must also leave an fsck-clean image with no inline flag.
+  A final phase clears an ext4 inode's
   extents flag with `debugfs`, mounts read-write, reads the file and unlinks
   it, then checks the freed image with `e2fsck -fn` and `debugfs`.
 - `ext4_ext3_rw_test` mounts a 32 MiB `mke2fs -t ext3 -b 1024 -I 128` image

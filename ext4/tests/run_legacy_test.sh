@@ -114,9 +114,10 @@ if [ "$plain" != 'filetype-less ext2 payload' ]; then
     exit 1
 fi
 
-echo "== ext4: bigalloc cluster read =="
+echo "== ext4: bigalloc cluster read and write =="
 bigalloc=${work}/legacy-bigalloc.img
 bigalloc_out=${work}/legacy-bigalloc-out.img
+bigalloc_rw=${work}/legacy-bigalloc-rw.img
 
 if E2FSPROGS_FAKE_TIME=1700000000 mke2fs -q -F -t ext4 -b 4096 \
     -O bigalloc -C 16384 -I 256 -d "$root" "$bigalloc" 64M; then
@@ -128,14 +129,63 @@ if E2FSPROGS_FAKE_TIME=1700000000 mke2fs -q -F -t ext4 -b 4096 \
         exit 1
     fi
 
-    run_tool legacy-read "$bigalloc" "$bigalloc_out" \
+    run_tool legacy-rw-read "$bigalloc" "$bigalloc_out" \
         "${work}/legacy-bigalloc.log"
 
-    e2fsck -fn "$bigalloc"
     e2fsck -fn "$bigalloc_out"
 
-    if ! cmp -s "$bigalloc" "$bigalloc_out"; then
-        echo "bigalloc image changed during a read-only mount" >&2
+    run_tool bigalloc-rw "$bigalloc_out" "$bigalloc_rw" \
+        "${work}/legacy-bigalloc-rw.log"
+
+    e2fsck -fn "$bigalloc_rw"
+
+    cluster_stat=$(debugfs -R 'stat /cluster.bin' "$bigalloc_rw" 2>/dev/null)
+    printf '%s\n' "$cluster_stat"
+
+    if ! printf '%s\n' "$cluster_stat" | grep -q 'Size: 102400'; then
+        echo "/cluster.bin was not truncated to 100 KiB" >&2
+        exit 1
+    fi
+
+    if ! printf '%s\n' "$cluster_stat" | grep -q 'Blockcount: 224'; then
+        echo "/cluster.bin i_blocks does not charge seven 16 KiB clusters" >&2
+        exit 1
+    fi
+
+    if ! printf '%s\n' "$cluster_stat" | grep -q '(0-24):'; then
+        echo "/cluster.bin extents do not cover its 25 blocks" >&2
+        exit 1
+    fi
+
+    cluster_start=$(printf '%s\n' "$cluster_stat" |
+        sed -n 's/.*(0-24):\([0-9]*\)-[0-9]*.*/\1/p')
+
+    case "$cluster_start" in
+    '' | *[!0-9]*)
+        echo "could not read /cluster.bin's first physical block" >&2
+        exit 1
+        ;;
+    esac
+
+    if [ $((cluster_start % 4)) -ne 0 ]; then
+        echo "/cluster.bin extent is not cluster aligned: ${cluster_start}" >&2
+        exit 1
+    fi
+
+    write_pattern "${work}/bigalloc-truncated.expected" $((100 * 1024))
+
+    debugfs -R "dump /cluster.bin ${work}/bigalloc-truncated.actual" "$bigalloc_rw" \
+        >/dev/null 2>&1
+
+    if ! cmp -s "${work}/bigalloc-truncated.expected" \
+        "${work}/bigalloc-truncated.actual"; then
+        echo "/cluster.bin content mismatch after cluster truncate" >&2
+        exit 1
+    fi
+
+    if ! debugfs -R 'ls -l /' "$bigalloc_rw" 2>/dev/null | grep -Eq \
+        '(^|[[:space:]])clusterdir([[:space:]]|$)'; then
+        echo "/clusterdir is missing after the bigalloc write phase" >&2
         exit 1
     fi
 else
@@ -154,7 +204,9 @@ printf 'inline nested payload\n' >"$inline_root/inl/nested.txt"
 printf 'dir nested payload\n' >"$inline_root/dir/nested.txt"
 
 inline=${work}/inline.img
+inline_read=${work}/inline-read.img
 inline_out=${work}/inline-out.img
+inline_zero=${work}/inline-zero.img
 
 E2FSPROGS_FAKE_TIME=1700000000 mke2fs -q -F -t ext4 -b 1024 -I 256 \
     -O inline_data -d "$inline_root" "$inline" 16M
@@ -186,13 +238,131 @@ if debugfs -R 'stat /block.txt' "$inline" 2>/dev/null |
     exit 1
 fi
 
-run_tool inline-read "$inline" "$inline_out" "${work}/inline.log"
+run_tool inline-read "$inline" "$inline_read" "${work}/inline.log"
 
 e2fsck -fn "$inline"
+e2fsck -fn "$inline_read"
+
+run_tool inline-rw "$inline_read" "$inline_out" "${work}/inline-rw.log"
+
 e2fsck -fn "$inline_out"
 
-if ! cmp -s "$inline" "$inline_out"; then
-    echo "inline_data image changed during a read-only mount" >&2
+if cmp -s "$inline_read" "$inline_out"; then
+    echo "inline_data mutations did not change the image" >&2
+    exit 1
+fi
+
+write_pattern "${work}/inline-small.expected" 300
+write_pattern "${work}/inline-tiny.expected" 10
+write_pattern "${work}/inline-block.expected" 200
+
+python3 - "${work}/inline-block.expected" <<'PY'
+import sys
+
+path = sys.argv[1]
+
+with open(path, 'ab') as handle:
+    handle.write(bytes((i * 37 + 11) & 0xFF for i in range(200, 250)))
+PY
+
+small_stat=$(debugfs -R 'stat /small.txt' "$inline_out" 2>/dev/null)
+printf '%s\n' "$small_stat"
+
+if printf '%s\n' "$small_stat" | grep -q 'Flags: 0x10000000'; then
+    echo "/small.txt still carries the inline-data flag" >&2
+    exit 1
+fi
+
+if ! printf '%s\n' "$small_stat" | grep -q 'Size: 300'; then
+    echo "/small.txt was not grown to 300 bytes" >&2
+    exit 1
+fi
+
+debugfs -R "dump /small.txt ${work}/inline-small.actual" "$inline_out" \
+    >/dev/null 2>&1
+
+if ! cmp -s "${work}/inline-small.expected" "${work}/inline-small.actual"; then
+    echo "/small.txt content mismatch after de-inline" >&2
+    exit 1
+fi
+
+tiny_stat=$(debugfs -R 'stat /tiny.txt' "$inline_out" 2>/dev/null)
+printf '%s\n' "$tiny_stat"
+
+if ! printf '%s\n' "$tiny_stat" | grep -q 'Size: 10'; then
+    echo "/tiny.txt was not truncated to 10 bytes" >&2
+    exit 1
+fi
+
+debugfs -R "dump /tiny.txt ${work}/inline-tiny.actual" "$inline_out" \
+    >/dev/null 2>&1
+
+if ! cmp -s "${work}/inline-tiny.expected" "${work}/inline-tiny.actual"; then
+    echo "/tiny.txt prefix mismatch after truncate" >&2
+    exit 1
+fi
+
+inl_stat=$(debugfs -R 'stat /inl' "$inline_out" 2>/dev/null)
+printf '%s\n' "$inl_stat"
+
+if printf '%s\n' "$inl_stat" | grep -q 'Flags: 0x10000000'; then
+    echo "/inl still carries the inline-data flag" >&2
+    exit 1
+fi
+
+inl_listing=$(debugfs -R 'ls -l /inl' "$inline_out" 2>/dev/null)
+printf '%s\n' "$inl_listing"
+
+if ! printf '%s\n' "$inl_listing" | grep -Eq '(^|[[:space:]])new\.txt$'; then
+    echo "/inl does not list new.txt after de-inline" >&2
+    exit 1
+fi
+
+if ! printf '%s\n' "$inl_listing" | grep -Eq '(^|[[:space:]])nested\.txt$'; then
+    echo "/inl lost nested.txt during de-inline" >&2
+    exit 1
+fi
+
+printf 'inline child payload\n' >"${work}/inline-new.expected"
+
+debugfs -R "dump /inl/new.txt ${work}/inline-new.actual" "$inline_out" \
+    >/dev/null 2>&1
+
+if ! cmp -s "${work}/inline-new.expected" "${work}/inline-new.actual"; then
+    echo "/inl/new.txt content mismatch" >&2
+    exit 1
+fi
+
+debugfs -R "dump /block.txt ${work}/inline-block.actual" "$inline_out" \
+    >/dev/null 2>&1
+
+if ! cmp -s "${work}/inline-block.expected" "${work}/inline-block.actual"; then
+    echo "/block.txt content mismatch after append" >&2
+    exit 1
+fi
+
+if debugfs -R 'stat /dir/nested.txt' "$inline_out" 2>/dev/null |
+    grep -q 'Inode:'; then
+    echo "/dir/nested.txt survived the de-inlined unlink" >&2
+    exit 1
+fi
+
+echo "== ext4: inline file truncated to zero =="
+run_tool inline-truncate-zero "$inline_read" "$inline_zero" \
+    "${work}/inline-zero.log"
+
+e2fsck -fn "$inline_zero"
+
+zero_stat=$(debugfs -R 'stat /small.txt' "$inline_zero" 2>/dev/null)
+printf '%s\n' "$zero_stat"
+
+if printf '%s\n' "$zero_stat" | grep -q 'Flags: 0x10000000'; then
+    echo "/small.txt still carries the inline-data flag after truncate(0)" >&2
+    exit 1
+fi
+
+if ! printf '%s\n' "$zero_stat" | grep -q 'Size: 0'; then
+    echo "/small.txt was not truncated to zero bytes" >&2
     exit 1
 fi
 

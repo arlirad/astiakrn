@@ -22,6 +22,11 @@ namespace astia::ext4 {
         bool alloc_block(u64& block);
         bool alloc_block_in_group(u32 group, u64& block);
         bool free_block(u64 block);
+        /// Free the allocation unit that holds `block`, reporting whether the
+        /// unit was still allocated.  An already-free unit is not an error, so
+        /// a truncate that visits the same cluster through two extents frees it
+        /// once.
+        bool release_block(u64 block, bool& released);
 
         bool alloc_inode(node_type type, inode_record& out);
         bool free_inode(inode_record& node);

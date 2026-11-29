@@ -164,6 +164,7 @@ namespace astia::ext4 {
                           u64 offset) const;
         long read_inline(const inode_record& node, void* buffer, u32 count,
                          u64 offset) const;
+        long deinline(inode_record& node);
         long do_write_file(inode_record& node, const void* buffer, u32 length,
                            u64 offset);
         long do_truncate_file(inode_record& node, u64 size);

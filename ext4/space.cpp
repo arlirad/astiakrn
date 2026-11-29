@@ -38,13 +38,19 @@ namespace astia::ext4 {
             }
         }
 
+        /// Bits in one group's block bitmap: clusters on a bigalloc volume,
+        /// plain blocks otherwise.
+        u32 bitmap_bit_count(const volume& v) {
+            return v.blocks_per_group() / v.allocation_unit();
+        }
+
         void refresh_block_bitmap_checksum(volume& v, group_descriptor& descriptor,
                                            const u8* bitmap) {
             if (!v.metadata_csum())
                 return;
 
             const u32 value = group_descriptor::block_bitmap_checksum(
-                v.checksum_seed(), bitmap, v.blocks_per_group() / 8);
+                v.checksum_seed(), bitmap, bitmap_bit_count(v) / 8);
 
             descriptor.set_block_bitmap_csum_lo(static_cast<u16>(value));
 
@@ -73,7 +79,7 @@ namespace astia::ext4 {
                 return true;
 
             const u32 value = group_descriptor::block_bitmap_checksum(
-                v.checksum_seed(), bitmap, v.blocks_per_group() / 8);
+                v.checksum_seed(), bitmap, bitmap_bit_count(v) / 8);
 
             if (static_cast<u16>(value) != descriptor.block_bitmap_csum_lo())
                 return false;
@@ -197,11 +203,14 @@ namespace astia::ext4 {
             return group == first || group == first + 1 || group == last;
         }
 
-        void mark_group_block(u8* bitmap, u64 base, u64 span, u64 block) {
+        void mark_group_block(const volume& v, u8* bitmap, u64 base, u64 span,
+                              u64 block) {
             if (block < base || block - base >= span)
                 return;
 
-            bit_assign(bitmap, static_cast<u32>(block - base), true);
+            const u32 unit = v.allocation_unit();
+
+            bit_assign(bitmap, static_cast<u32>((block - base) / unit), true);
         }
 
         /// A block that carries group metadata: the two bitmaps, the inode
@@ -263,14 +272,17 @@ namespace astia::ext4 {
             return count;
         }
 
+        /// Convert a group-level free count (clusters on a bigalloc volume) to
+        /// the superblock's block count.
         bool adjust_superblock_free_blocks(volume& v, u32 previous, u32 current) {
-            u64 total = v.sb().free_blocks_count();
+            const u64 unit  = v.allocation_unit();
+            u64       total = v.sb().free_blocks_count();
 
             if (current >= previous) {
-                total += current - previous;
+                total += static_cast<u64>(current - previous) * unit;
             }
             else {
-                const u32 released = previous - current;
+                const u64 released = static_cast<u64>(previous - current) * unit;
 
                 if (total < released)
                     return false;
@@ -286,12 +298,15 @@ namespace astia::ext4 {
 
         // A BG_BLOCK_UNINIT group has no meaningful block bitmap: rebuild it
         // from the group's own metadata, reserve the padding beyond the last
-        // block and let first-fit run over the result.
+        // allocation unit and let first-fit run over the result.
         bool initialise_block_bitmap(volume& v, u32 group, group_descriptor& descriptor) {
             const u32 per_group        = v.blocks_per_group();
             const u32 block_size_value = v.block_size();
+            const u32 unit             = v.allocation_unit();
+            const u32 units_per_group  = per_group / unit;
 
-            if (per_group == 0 || per_group % 8 != 0 || per_group / 8 > 4096u)
+            if (per_group == 0 || units_per_group == 0 || units_per_group % 8 != 0 ||
+                units_per_group / 8 > 4096u)
                 return false;
 
             const u64 base = static_cast<u64>(v.first_data_block()) +
@@ -315,12 +330,14 @@ namespace astia::ext4 {
 
             u8 bitmap[4096]{};
 
-            for (u32 index = static_cast<u32>(span); index < per_group; ++index) {
+            const u32 valid_units = static_cast<u32>((span + unit - 1) / unit);
+
+            for (u32 index = valid_units; index < units_per_group; ++index) {
                 bit_assign(bitmap, index, true);
             }
 
-            mark_group_block(bitmap, base, span, bitmap_block);
-            mark_group_block(bitmap, base, span, descriptor.inode_bitmap());
+            mark_group_block(v, bitmap, base, span, bitmap_block);
+            mark_group_block(v, bitmap, base, span, descriptor.inode_bitmap());
 
             const u64 inode_table = descriptor.inode_table();
             const u64 table_bytes =
@@ -333,17 +350,18 @@ namespace astia::ext4 {
                 (table_bytes + block_size_value - 1) / block_size_value;
 
             for (u64 index = 0; index < table_blocks; ++index) {
-                mark_group_block(bitmap, base, span, inode_table + index);
+                mark_group_block(v, bitmap, base, span, inode_table + index);
             }
 
             if (uses_meta_descriptor_layout(v, group)) {
                 if (v.has_backup_super(group))
-                    mark_group_block(bitmap, base, span, base);
+                    mark_group_block(v, bitmap, base, span, base);
 
                 if (hosts_meta_descriptor_block(v, group)) {
-                    const u64 descriptor = base + (v.has_backup_super(group) ? 1u : 0u);
+                    const u64 descriptor_block =
+                        base + (v.has_backup_super(group) ? 1u : 0u);
 
-                    mark_group_block(bitmap, base, span, descriptor);
+                    mark_group_block(v, bitmap, base, span, descriptor_block);
                 }
             }
             else if (v.has_backup_super(group)) {
@@ -352,19 +370,16 @@ namespace astia::ext4 {
                     (gdt_bytes + block_size_value - 1) / block_size_value +
                     v.sb().reserved_gdt_blocks();
 
-                mark_group_block(bitmap, base, span, base);
-
-                for (u64 index = 1; index < gdt_blocks; ++index) {
-                    mark_group_block(bitmap, base, span, base + index);
+                for (u64 index = 0; index < gdt_blocks; ++index) {
+                    mark_group_block(v, bitmap, base, span, base + index);
                 }
             }
 
             const u32 previous = descriptor.free_blocks_count();
-            if (previous > per_group)
+            if (previous > units_per_group)
                 return false;
 
-            const u32 free =
-                static_cast<u32>(span) - popcount(bitmap, static_cast<u32>(span));
+            const u32 free = valid_units - popcount(bitmap, valid_units);
 
             if (!v.write_block(bitmap_block, bitmap))
                 return false;
@@ -500,14 +515,7 @@ namespace astia::ext4 {
             if ((type == node_type::regular || type == node_type::directory) &&
                 v.has_extents_feature()) {
                 out.set_flags(inode_extents);
-
-                u8* area = out.block_area();
-
-                store16(area, extent_magic);
-                store16(area + 2, 0);
-                store16(area + 4, 4);
-                store16(area + 6, 0);
-                store32(area + 8, 0);
+                out.init_extent_root();
             }
 
             return v.write_inode(out);
@@ -552,18 +560,23 @@ namespace astia::ext4 {
         if (!verify_block_bitmap_checksum(_v, descriptor, bitmap))
             return false;
 
-        const u32 per_group = _v.blocks_per_group();
+        const u32 per_group       = _v.blocks_per_group();
+        const u32 unit            = _v.allocation_unit();
+        const u32 units_per_group = per_group / unit;
         const u64 base =
             static_cast<u64>(_v.first_data_block()) + static_cast<u64>(group) * per_group;
 
-        for (u32 index = 0; index < per_group; ++index) {
-            const u64 candidate = base + index;
+        for (u32 index = 0; index < units_per_group; ++index) {
+            const u64 candidate = base + static_cast<u64>(index) * unit;
 
             if (candidate >= _v.blocks_count())
                 break;
 
             if (candidate == 0 || bit_test(bitmap, index))
                 continue;
+
+            if (candidate + unit > _v.blocks_count())
+                break;
 
             bit_assign(bitmap, index, true);
 
@@ -577,7 +590,7 @@ namespace astia::ext4 {
 
             const u64 super_free = _v.sb().free_blocks_count();
 
-            _v.sb().set_free_blocks_count(super_free == 0 ? 0 : super_free - 1);
+            _v.sb().set_free_blocks_count(super_free < unit ? 0 : super_free - unit);
             _v.mark_superblock_dirty();
 
             block = candidate;
@@ -589,10 +602,23 @@ namespace astia::ext4 {
     }
 
     bool space::free_block(u64 block) {
+        bool released = false;
+
+        return release_block(block, released) && released;
+    }
+
+    bool space::release_block(u64 block, bool& released) {
+        released = false;
+
         u32 group = 0;
         u32 index = 0;
 
         if (!_v.writable() || !locate_block(_v, block, group, index))
+            return false;
+
+        const u32 unit = _v.allocation_unit();
+
+        if (index % unit != 0)
             return false;
 
         group_descriptor descriptor;
@@ -607,8 +633,10 @@ namespace astia::ext4 {
                                   ? remaining
                                   : static_cast<u64>(_v.blocks_per_group());
 
-        if (group_metadata_block(_v, group, descriptor, block, base, span))
-            return false;
+        for (u32 offset = 0; offset < unit; ++offset) {
+            if (group_metadata_block(_v, group, descriptor, block + offset, base, span))
+                return false;
+        }
 
         if ((descriptor.flags() & group_flag_block_uninit) != 0)
             return false;
@@ -626,18 +654,21 @@ namespace astia::ext4 {
         if (!verify_block_bitmap_checksum(_v, descriptor, bitmap))
             return false;
 
-        if (!bit_test(bitmap, index))
-            return false;
+        const u32 bit = index / unit;
 
-        bit_assign(bitmap, index, false);
+        if (!bit_test(bitmap, bit))
+            return true;
+
+        bit_assign(bitmap, bit, false);
         descriptor.set_free_blocks_count(descriptor.free_blocks_count() + 1);
 
-        if (!commit_bitmap(_v, group, descriptor, bitmap_block, bitmap, index, false,
-                           true))
+        if (!commit_bitmap(_v, group, descriptor, bitmap_block, bitmap, bit, false, true))
             return false;
 
-        _v.sb().set_free_blocks_count(_v.sb().free_blocks_count() + 1);
+        _v.sb().set_free_blocks_count(_v.sb().free_blocks_count() + unit);
         _v.mark_superblock_dirty();
+
+        released = true;
 
         return true;
     }

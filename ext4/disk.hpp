@@ -32,6 +32,7 @@ namespace astia::ext4 {
     inline constexpr u32 incompat_recover        = 0x0004;
     inline constexpr u32 incompat_journal_device = 0x0008;
     inline constexpr u32 incompat_meta_bg        = 0x0010;
+    inline constexpr u32 incompat_mmp            = 0x0100;
     inline constexpr u32 incompat_extents        = 0x0040;
     inline constexpr u32 incompat_64bit          = 0x0080;
     inline constexpr u32 incompat_flex_bg        = 0x0200;
@@ -53,6 +54,18 @@ namespace astia::ext4 {
     inline constexpr u32 ro_orphan_present       = 0x10000;
 
     inline constexpr u32 orphan_file_magic = 0x0B10CA04;
+
+    inline constexpr u32 mmp_magic            = 0x004D4D50;
+    inline constexpr u32 mmp_seq_clean        = 0xFF4D4D50;
+    inline constexpr u32 mmp_seq_fsck         = 0xE24D4D50;
+    inline constexpr u32 mmp_sequence_limit   = 0xE24D4D50;
+    inline constexpr u32 mmp_checksum_offset  = 0x3FC;
+    inline constexpr u32 mmp_nodename_offset  = 0x010;
+    inline constexpr u32 mmp_bdevname_offset  = 0x050;
+    inline constexpr u32 mmp_interval_offset  = 0x070;
+    inline constexpr u32 mmp_nodename_size    = 64;
+    inline constexpr u32 mmp_bdevname_size    = 32;
+    inline constexpr u16 mmp_default_interval = 5;
 
     inline constexpr u32 inode_extents      = 0x00080000;
     inline constexpr u32 inode_index        = 0x00001000;
@@ -112,6 +125,23 @@ namespace astia::ext4 {
 
     u32 orphan_block_checksum(u32 seed, u32 inode_number, u32 generation, u64 physical,
                               const void* block, u32 block_size);
+
+    /// CRC32C over the MMP block up to (not including) its checksum field.
+    u32 mmp_block_checksum(u32 seed, const void* block);
+
+    /// Fill a zeroed MMP block with `sequence`, `time`, the fixed node and
+    /// device names, and the check interval.  The checksum is written only for
+    /// a metadata_csum filesystem.
+    void mmp_encode(void* block, u32 block_size, u32 sequence, u64 time, u16 interval,
+                    const char* nodename, const char* bdevname, u32 seed,
+                    bool metadata_csum);
+
+    /// True when the block has the MMP magic and, on a metadata_csum
+    /// filesystem, a matching checksum.
+    bool mmp_valid(const void* block, u32 block_size, u32 seed, bool metadata_csum);
+
+    /// True when `sequence`/`time` look like a writer that is still mounted.
+    bool mmp_writer_active(u32 sequence, u64 time, u16 interval, u64 now, bool have_now);
 
     using io_read_fn  = core::task<i64> (*)(void* context, void* buffer, u32 length,
                                            u64 offset, core::cltoken token);
@@ -229,6 +259,10 @@ namespace astia::ext4 {
         void      set_checksum_seed(u32 value);
         u32       checksum() const;
         void      set_checksum(u32 value);
+        u16       mmp_update_interval() const;
+        void      set_mmp_update_interval(u16 value);
+        u64       mmp_block() const;
+        void      set_mmp_block(u64 value);
 
         u8   raw[1024]{};
         bool valid = false;
@@ -310,6 +344,8 @@ namespace astia::ext4 {
         bool      set_block_pointer(u32 index, u64 block);
         u8*       block_area();
         const u8* block_area() const;
+        /// Zero the 60 inline/block area and write an empty extent root.
+        void init_extent_root();
 
         void compute_checksum(u32 seed);
         bool verify_checksum(u32 seed) const;
@@ -387,6 +423,36 @@ namespace astia::ext4 {
         bool       has_checksum_hi() const;
     };
 
+    /// State for the ext4 multi-mount protection block.  MMP is owned by the
+    /// kernel's mount, not by a journal transaction: acquisition, activity
+    /// refresh and the clean release all write the home block directly.
+    class multi_mount_protection {
+        public:
+        using clock_fn = bool (*)(u64& seconds, u64& nanoseconds);
+
+        void set_clock(clock_fn clock) {
+            _clock = clock;
+        }
+
+        bool acquire(volume& target);
+        bool release(volume& target);
+        bool refresh(volume& target);
+
+        bool acquired() const {
+            return _acquired;
+        }
+
+        private:
+        bool write(volume& target, u32 sequence, u64 time);
+        bool now(u64& seconds) const;
+
+        clock_fn _clock      = nullptr;
+        bool     _acquired   = false;
+        u32      _sequence   = 0;
+        u64      _last_write = 0;
+        u16      _interval   = mmp_default_interval;
+    };
+
     class volume {
         public:
         bool open(const device_io& io, bool writable);
@@ -425,18 +491,36 @@ namespace astia::ext4 {
         u32  checksum_seed() const;
         bool metadata_csum() const;
 
-        bool      has_journal() const;
-        bool      has_bigalloc() const;
-        bool      has_inline_data() const;
-        bool      has_meta_bg() const;
-        u32       first_meta_bg() const;
-        bool      has_backup_super(u32 group) const;
-        u32       cluster_ratio() const;
+        bool has_journal() const;
+        bool has_bigalloc() const;
+        bool has_inline_data() const;
+        bool has_meta_bg() const;
+        u32  first_meta_bg() const;
+        bool has_backup_super(u32 group) const;
+        u32  cluster_ratio() const;
+        /// Blocks covered by one allocation unit: one cluster on a bigalloc
+        /// volume, otherwise one block.
+        u32       allocation_unit() const;
         u32       journal_inum() const;
         const u8* journal_uuid() const;
         bool      journal_clean() const;
         bool      has_extents_feature() const;
         bool      has_filetype_feature() const;
+        bool      has_mmp() const;
+        u64       mmp_block() const;
+
+        /// Acquire, refresh and release the multi-mount protection block.
+        /// Acquisition refuses a foreign active writer or a corrupt block.
+        /// The clock is supplied by the mount so the on-disk layer has no VFS
+        /// dependency; a null clock means "no realtime source".
+        bool acquire_mmp(multi_mount_protection::clock_fn clock);
+        bool refresh_mmp();
+        bool release_mmp();
+        void set_mmp_clock(multi_mount_protection::clock_fn clock);
+
+        bool mmp_acquired() const {
+            return _mmp.acquired();
+        }
 
         bool orphan_present() const;
 
@@ -520,15 +604,16 @@ namespace astia::ext4 {
         u64              descriptor_block(u32 group) const;
         u32              descriptor_offset(u32 group) const;
 
-        device_io     _io{};
-        superblock    _sb{};
-        journal*      _journal = nullptr;
-        journal_hooks _hooks{};
-        bool          _writable      = false;
-        bool          _dirty         = false;
-        bool          _failed        = false;
-        bool          _metadata_csum = false;
-        u32           _checksum_seed = 0;
-        u32           _group_count   = 0;
+        device_io              _io{};
+        superblock             _sb{};
+        multi_mount_protection _mmp{};
+        journal*               _journal = nullptr;
+        journal_hooks          _hooks{};
+        bool                   _writable      = false;
+        bool                   _dirty         = false;
+        bool                   _failed        = false;
+        bool                   _metadata_csum = false;
+        u32                    _checksum_seed = 0;
+        u32                    _group_count   = 0;
     };
 } // namespace astia::ext4

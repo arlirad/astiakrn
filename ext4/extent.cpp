@@ -50,6 +50,26 @@ namespace astia::ext4 {
             return static_cast<u64>(load16(entry + 6)) << 32 | load32(entry + 8);
         }
 
+        /// Physical block that starts the allocation unit containing `block`.
+        u64 unit_first(const volume& v, u64 block) {
+            const u32 unit  = v.allocation_unit();
+            const u64 first = v.first_data_block();
+
+            if (block < first || unit == 1)
+                return block;
+
+            return first + (block - first) / unit * unit;
+        }
+
+        bool same_unit(const volume& v, u64 left, u64 right) {
+            return unit_first(v, left) == unit_first(v, right);
+        }
+
+        /// 512-byte sectors charged for one allocation unit.
+        u64 unit_sectors(const volume& v) {
+            return static_cast<u64>(v.block_size() / 512) * v.allocation_unit();
+        }
+
         u64 index_child(const u8* entry) {
             return static_cast<u64>(load16(entry + 8)) << 32 | load32(entry + 4);
         }
@@ -832,18 +852,50 @@ namespace astia::ext4 {
             u32           _count = 0;
         };
 
-        bool free_range(space& alloc, u64 start, u32 length, u32& freed) {
-            for (u32 i = 0; i < length; ++i) {
-                if (!alloc.free_block(start + i))
+        // Release the allocation units covered by `[start + from, start + length)`
+        // and count them in `freed`.  A bigalloc unit is freed once even when
+        // two extents share its blocks; the trailing partial unit that still
+        // holds a kept block stays allocated.
+        bool free_range(const volume& v, space& alloc, u64 start, u32 from, u32 length,
+                        u32& freed) {
+            if (from >= length)
+                return true;
+
+            const u32 unit  = v.allocation_unit();
+            const u64 begin = start + from;
+            const u64 end   = start + length;
+
+            if (unit == 1) {
+                for (u64 block = begin; block < end; ++block) {
+                    if (!alloc.free_block(block))
+                        return false;
+
+                    ++freed;
+                }
+
+                return true;
+            }
+
+            u64 cluster = unit_first(v, begin);
+
+            if (from != 0 && begin != cluster)
+                cluster += unit;
+
+            for (; cluster < end; cluster += unit) {
+                bool released = false;
+
+                if (!alloc.release_block(cluster, released))
                     return false;
 
-                ++freed;
+                if (released)
+                    ++freed;
             }
 
             return true;
         }
 
-        bool release_extent(space& alloc, const u8* entry, u32 from, u32& freed) {
+        bool release_extent(const volume& v, space& alloc, const u8* entry, u32 from,
+                            u32& freed) {
             const u16 encoded = load16(entry + 4);
             const u32 length  = extent_length(encoded);
             const u64 start   = extent_start(entry);
@@ -853,10 +905,11 @@ namespace astia::ext4 {
             if (start == 0 || from >= length)
                 return true;
 
-            return free_range(alloc, start + from, length - from, freed);
+            return free_range(v, alloc, start, from, length, freed);
         }
 
-        bool prune_leaf(space& alloc, u8* block, u32 keep, u32& freed, bool& changed) {
+        bool prune_leaf(const volume& v, space& alloc, u8* block, u32 keep, u32& freed,
+                        bool& changed) {
             u16 entries = load16(block + 2);
 
             changed = false;
@@ -871,7 +924,7 @@ namespace astia::ext4 {
                 const u32 length  = extent_length(encoded);
 
                 if (first >= keep) {
-                    if (!release_extent(alloc, entry, 0, freed))
+                    if (!release_extent(v, alloc, entry, 0, freed))
                         return false;
 
                     for (u16 i = position; i + 1 < entries; ++i) {
@@ -890,7 +943,7 @@ namespace astia::ext4 {
                 if (static_cast<u64>(first) + length > keep) {
                     const u32 keep_length = keep - first;
 
-                    if (!release_extent(alloc, entry, keep_length, freed))
+                    if (!release_extent(v, alloc, entry, keep_length, freed))
                         return false;
 
                     store16(entry + 4, static_cast<u16>(keep_length));
@@ -916,7 +969,7 @@ namespace astia::ext4 {
             if (depth == 0) {
                 bool changed = false;
 
-                if (!prune_leaf(alloc, block, keep, freed, changed))
+                if (!prune_leaf(v, alloc, block, keep, freed, changed))
                     return false;
 
                 if (changed && !root) {
@@ -1053,17 +1106,20 @@ namespace astia::ext4 {
 
     bool extent::map_or_alloc(volume& v, space& alloc, inode_record& node, u32 logical,
                               u64& physical) {
-        if (v.has_bigalloc())
-            return false;
-
         if (!v.writable())
             return false;
 
         if ((node.flags() & inode_inline_data) != 0)
             return false;
 
-        if ((node.flags() & inode_extents) == 0)
+        if ((node.flags() & inode_extents) == 0) {
+            // Indirect pointers cannot describe cluster ownership; a
+            // bigalloc inode always carries the extents flag.
+            if (v.has_bigalloc())
+                return false;
+
             return indirect::map_or_alloc(v, alloc, node, logical, physical);
+        }
 
         const geometry g    = make_geometry(v);
         const u8*      root = node.block_area();
@@ -1085,30 +1141,66 @@ namespace astia::ext4 {
             return true;
         }
 
-        u64 block = 0;
+        const u64 unit    = unit_sectors(v);
+        u64       charge  = unit;
+        u64       block   = 0;
+        u64       release = 0;
 
-        if (!alloc.alloc_block(block))
-            return false;
+        if (v.has_bigalloc()) {
+            // A cluster already owned by the previous logical block covers
+            // this one: reuse it instead of allocating a second cluster.
+            charge = 0;
+
+            if (logical != 0) {
+                u64  previous       = 0;
+                bool previous_found = false;
+
+                if (!locate_node(v, g, node, root, true, depth, 0, logical - 1, previous,
+                                 previous_found))
+                    return false;
+
+                if (previous_found && previous != 0 && previous + 1 < v.blocks_count() &&
+                    same_unit(v, previous, previous + 1))
+                    block = previous + 1;
+            }
+
+            if (block == 0) {
+                u64 cluster = 0;
+
+                if (!alloc.alloc_block(cluster))
+                    return false;
+
+                block   = cluster + (logical % v.allocation_unit());
+                charge  = unit;
+                release = cluster;
+            }
+        }
+        else {
+            if (!alloc.alloc_block(block))
+                return false;
+
+            release = block;
+        }
 
         editor edit(v, node, alloc);
 
         bool merged = false;
 
         if (!edit.try_merge(logical, block, merged)) {
-            (void) alloc.free_block(block);
+            if (release != 0)
+                (void) alloc.free_block(release);
 
             return false;
         }
 
         if (!merged && !edit.insert(logical, block)) {
-            (void) alloc.free_block(block);
+            if (release != 0)
+                (void) alloc.free_block(release);
 
             return false;
         }
 
-        const u64 sectors = static_cast<u64>(v.block_size() / 512);
-
-        node.set_blocks(node.blocks() + sectors * (1 + edit.new_count()));
+        node.set_blocks(node.blocks() + charge + unit * edit.new_count());
 
         physical = block;
 
@@ -1116,17 +1208,18 @@ namespace astia::ext4 {
     }
 
     bool extent::truncate(volume& v, space& alloc, inode_record& node, u64 new_size) {
-        if (v.has_bigalloc())
-            return false;
-
         if (!v.writable())
             return false;
 
         if ((node.flags() & inode_inline_data) != 0)
             return false;
 
-        if ((node.flags() & inode_extents) == 0)
+        if ((node.flags() & inode_extents) == 0) {
+            if (v.has_bigalloc())
+                return false;
+
             return indirect::truncate(v, alloc, node, new_size);
+        }
 
         const u64 block_size = v.block_size();
         if (block_size == 0)
@@ -1158,8 +1251,7 @@ namespace astia::ext4 {
                         static_cast<u32>(keep_wide), freed))
             return false;
 
-        const u64 sectors   = block_size / 512;
-        const u64 reclaimed = static_cast<u64>(freed) * sectors;
+        const u64 reclaimed = static_cast<u64>(freed) * unit_sectors(v);
 
         node.set_blocks(node.blocks() > reclaimed ? node.blocks() - reclaimed : 0);
         node.set_size(new_size);
@@ -1171,14 +1263,17 @@ namespace astia::ext4 {
     }
 
     bool extent::free_all(volume& v, space& alloc, inode_record& node) {
-        if (v.has_bigalloc())
-            return false;
-
+        // Inline inodes keep their payload in i_block and the inode body, so
+        // there are no data or pointer blocks to free.
         if ((node.flags() & inode_inline_data) != 0)
-            return false;
+            return true;
 
-        if ((node.flags() & inode_extents) == 0)
+        if ((node.flags() & inode_extents) == 0) {
+            if (v.has_bigalloc())
+                return false;
+
             return indirect::free_all(v, alloc, node);
+        }
 
         return truncate(v, alloc, node, 0);
     }

@@ -54,6 +54,29 @@ namespace astia::ext4 {
             return value != 0 && (value & (value - 1)) == 0;
         }
 
+        void copy_text(u8* destination, u32 capacity, const char* source) {
+            u32 index = 0;
+
+            if (source != nullptr) {
+                while (index < capacity && source[index] != '\0') {
+                    destination[index] = static_cast<u8>(source[index]);
+
+                    ++index;
+                }
+            }
+
+            while (index < capacity) {
+                destination[index++] = 0;
+            }
+        }
+
+        u32 next_mmp_sequence(u32 current) {
+            if (current == mmp_seq_clean || current >= mmp_sequence_limit - 1)
+                return 1;
+
+            return current + 1;
+        }
+
         bool has_backup_superblock(const superblock& sb, u32 group) {
             if ((sb.feature_compat() & compat_sparse_super2) != 0)
                 return group == 0 || group == sb.backup_bgs(0) ||
@@ -115,6 +138,71 @@ namespace astia::ext4 {
         crc = crc32c(crc, header + 8, 8);
 
         return crc32c(crc, block, block_size - 8);
+    }
+
+    u32 mmp_block_checksum(u32 seed, const void* block) {
+        if (block == nullptr)
+            return 0;
+
+        return crc32c(seed, block, mmp_checksum_offset);
+    }
+
+    void mmp_encode(void* block, u32 block_size, u32 sequence, u64 time, u16 interval,
+                    const char* nodename, const char* bdevname, u32 seed,
+                    bool metadata_csum) {
+        if (block == nullptr || block_size < mmp_checksum_offset + 4)
+            return;
+
+        auto* bytes = static_cast<u8*>(block);
+
+        for (u32 index = 0; index < block_size; ++index) {
+            bytes[index] = 0;
+        }
+
+        store32(bytes, mmp_magic);
+        store32(bytes + 4, sequence);
+        store64(bytes + 8, time);
+        copy_text(bytes + mmp_nodename_offset, mmp_nodename_size, nodename);
+        copy_text(bytes + mmp_bdevname_offset, mmp_bdevname_size, bdevname);
+        store16(bytes + mmp_interval_offset, interval);
+
+        if (metadata_csum) {
+            store32(bytes + mmp_checksum_offset, 0);
+            store32(bytes + mmp_checksum_offset, mmp_block_checksum(seed, bytes));
+        }
+    }
+
+    bool mmp_valid(const void* block, u32 block_size, u32 seed, bool metadata_csum) {
+        if (block == nullptr || block_size < mmp_checksum_offset + 4)
+            return false;
+
+        const auto* bytes = static_cast<const u8*>(block);
+
+        if (load32(bytes) != mmp_magic)
+            return false;
+
+        if (!metadata_csum)
+            return true;
+
+        return load32(bytes + mmp_checksum_offset) == mmp_block_checksum(seed, bytes);
+    }
+
+    bool mmp_writer_active(u32 sequence, u64 time, u16 interval, u64 now, bool have_now) {
+        if (sequence == mmp_seq_clean)
+            return false;
+
+        if (sequence == mmp_seq_fsck)
+            return true;
+
+        // Without a wall clock a non-clean sequence cannot be aged out, and a
+        // zero or future timestamp means the writer never completed a
+        // heartbeat: treat both as an active mount.
+        if (!have_now || time == 0 || now < time)
+            return true;
+
+        const u64 limit = interval == 0 ? mmp_default_interval : interval;
+
+        return now - time <= limit;
     }
 
     bool superblock::parse(const u8* bytes) {
@@ -549,6 +637,22 @@ namespace astia::ext4 {
         set32(superblock_checksum, value);
     }
 
+    u16 superblock::mmp_update_interval() const {
+        return get16(0x166);
+    }
+
+    void superblock::set_mmp_update_interval(u16 value) {
+        set16(0x166, value);
+    }
+
+    u64 superblock::mmp_block() const {
+        return get64(0x168);
+    }
+
+    void superblock::set_mmp_block(u64 value) {
+        set64(0x168, value);
+    }
+
     u16 superblock::get16(u32 offset) const {
         return load16(raw + offset);
     }
@@ -918,6 +1022,20 @@ namespace astia::ext4 {
 
     const u8* inode_record::block_area() const {
         return raw + 0x28;
+    }
+
+    void inode_record::init_extent_root() {
+        u8* area = block_area();
+
+        for (u32 i = 0; i < 60; ++i) {
+            area[i] = 0;
+        }
+
+        store16(area, extent_magic);
+        store16(area + 2, 0);
+        store16(area + 4, 4);
+        store16(area + 6, 0);
+        store32(area + 8, 0);
     }
 
     bool inode_record::has_checksum_hi() const {
@@ -1301,6 +1419,7 @@ namespace astia::ext4 {
         _metadata_csum = false;
         _checksum_seed = 0;
         _group_count   = 0;
+        _mmp           = multi_mount_protection{};
 
         if (_io.read == nullptr || !valid_sector_size(_io.sector_size))
             return false;
@@ -1314,7 +1433,7 @@ namespace astia::ext4 {
         const u32 allowed_incompat =
             incompat_filetype | incompat_recover | incompat_extents | incompat_64bit |
             incompat_csum_seed | incompat_largedir | incompat_flex_bg |
-            incompat_inline_data | incompat_meta_bg;
+            incompat_inline_data | incompat_meta_bg | incompat_mmp;
         const u32 allowed_ro = ro_sparse_super | ro_large_file | ro_huge_file |
                                ro_gdt_csum | ro_dir_nlink | ro_extra_isize | ro_quota |
                                ro_bigalloc | ro_metadata_csum | ro_project | ro_verity |
@@ -1398,6 +1517,19 @@ namespace astia::ext4 {
         const u64 blocks = _sb.blocks_count();
         if (blocks <= first_data_block_value)
             return false;
+
+        if ((incompat & incompat_mmp) != 0) {
+            const u64 mmp_start = _sb.mmp_block();
+
+            if (mmp_start < first_data_block_value || mmp_start >= blocks)
+                return false;
+
+            u64 mmp_end = 0;
+
+            if (mul_overflow(mmp_start, static_cast<u64>(block_size_value), mmp_end) ||
+                add_overflow(mmp_end, block_size_value, mmp_end) || mmp_end > _io.size)
+                return false;
+        }
 
         u64 group_bytes = 0;
 
@@ -1542,6 +1674,14 @@ namespace astia::ext4 {
         return (_sb.feature_incompat() & incompat_inline_data) != 0;
     }
 
+    bool volume::has_mmp() const {
+        return (_sb.feature_incompat() & incompat_mmp) != 0;
+    }
+
+    u64 volume::mmp_block() const {
+        return _sb.mmp_block();
+    }
+
     bool volume::has_meta_bg() const {
         return (_sb.feature_incompat() & incompat_meta_bg) != 0;
     }
@@ -1563,6 +1703,10 @@ namespace astia::ext4 {
             return 1;
 
         return 1u << (log_cluster_size_value - log_block_size_value);
+    }
+
+    u32 volume::allocation_unit() const {
+        return has_bigalloc() ? cluster_ratio() : 1;
     }
 
     bool volume::has_extents_feature() const {
@@ -1945,13 +2089,35 @@ namespace astia::ext4 {
                 return false;
             }
 
+            (void) _mmp.refresh(*this);
+
             return true;
         }
 
-        if (_dirty)
-            return write_superblock_home();
+        if (_dirty && !write_superblock_home())
+            return false;
+
+        (void) _mmp.refresh(*this);
 
         return true;
+    }
+
+    bool volume::acquire_mmp(multi_mount_protection::clock_fn clock) {
+        _mmp.set_clock(clock);
+
+        return _mmp.acquire(*this);
+    }
+
+    bool volume::refresh_mmp() {
+        return _mmp.refresh(*this);
+    }
+
+    bool volume::release_mmp() {
+        return _mmp.release(*this);
+    }
+
+    void volume::set_mmp_clock(multi_mount_protection::clock_fn clock) {
+        _mmp.set_clock(clock);
     }
 
     bool volume::abort_transaction() {
@@ -2191,5 +2357,109 @@ namespace astia::ext4 {
             return false;
 
         return static_cast<volume*>(context)->write_bytes(offset, buffer, length);
+    }
+
+    bool multi_mount_protection::write(volume& target, u32 sequence, u64 time) {
+        const u32 block_size = target.block_size();
+
+        if (block_size < mmp_checksum_offset + 4 || block_size > sector_size_max)
+            return false;
+
+        u8 block[sector_size_max]{};
+
+        mmp_encode(block, block_size, sequence, time, _interval, "astia", "ext4",
+                   target.checksum_seed(), target.metadata_csum());
+
+        return target.write_home_block(target.mmp_block(), block);
+    }
+
+    bool multi_mount_protection::now(u64& seconds) const {
+        u64 nsec = 0;
+
+        seconds = 0;
+
+        return _clock != nullptr && _clock(seconds, nsec);
+    }
+
+    bool multi_mount_protection::acquire(volume& target) {
+        if (_acquired)
+            return true;
+
+        if (!target.writable() || !target.has_mmp())
+            return false;
+
+        const u32 block_size = target.block_size();
+
+        if (block_size < mmp_checksum_offset + 4 || block_size > sector_size_max)
+            return false;
+
+        u8 block[sector_size_max]{};
+
+        if (!target.read_home_block(target.mmp_block(), block) ||
+            !mmp_valid(block, block_size, target.checksum_seed(), target.metadata_csum()))
+            return false;
+
+        const u32  sequence = load32(block + 4);
+        const u64  time     = load64(block + 8);
+        const u16  interval = load16(block + mmp_interval_offset);
+        u64        current  = 0;
+        const bool have_now = now(current);
+
+        if (mmp_writer_active(sequence, time, interval, current, have_now))
+            return false;
+
+        const u16 update = target.sb().mmp_update_interval();
+
+        _interval = update == 0 ? mmp_default_interval : update;
+        _sequence = next_mmp_sequence(sequence);
+
+        if (!write(target, _sequence, have_now ? current : 0))
+            return false;
+
+        _last_write = have_now ? current : 0;
+        _acquired   = true;
+
+        return true;
+    }
+
+    bool multi_mount_protection::refresh(volume& target) {
+        if (!_acquired)
+            return true;
+
+        // There is no idle timer: the module owns no scheduler timer, so a
+        // heartbeat can only ride on filesystem activity.  Every successful
+        // commit/sync rewrites the block once half the check interval has
+        // elapsed; that is the bounded refresh this mount can promise.
+        u64       current = 0;
+        const u64 due     = _interval / 2 > 1 ? _interval / 2 : 1;
+
+        if (!now(current))
+            return true;
+
+        if (current < _last_write || current - _last_write < due)
+            return true;
+
+        const u32 sequence = next_mmp_sequence(_sequence);
+
+        if (!write(target, sequence, current))
+            return false;
+
+        _sequence   = sequence;
+        _last_write = current;
+
+        return true;
+    }
+
+    bool multi_mount_protection::release(volume& target) {
+        if (!_acquired)
+            return true;
+
+        u64        current  = 0;
+        const bool have_now = now(current);
+        const bool written  = write(target, mmp_seq_clean, have_now ? current : 0);
+
+        _acquired = false;
+
+        return written;
     }
 } // namespace astia::ext4

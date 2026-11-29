@@ -95,6 +95,105 @@ namespace astia::ext4 {
             return static_cast<u32>(fs::current_timestamps().mtime_sec);
         }
 
+        constexpr u32 inline_file_bytes = 60;
+
+        /// Bounded copy of an inline directory's dirents: the two inline
+        /// regions hold at most a few hundred bytes, so 32 entries and 1 KiB
+        /// of names cover any valid layout.
+        struct inline_directory_entries {
+            static constexpr u32 max_entries    = 32;
+            static constexpr u32 max_name_bytes = 1024;
+
+            struct entry {
+                u32 inode;
+                u8  type;
+                u8  name_len;
+                u16 name_offset;
+            };
+
+            entry entries[max_entries]{};
+            u8    names[max_name_bytes]{};
+            u32   count    = 0;
+            u32   used     = 0;
+            bool  overflow = false;
+        };
+
+        bool collect_inline_dirent(void* context, const dirent_view& view) {
+            auto& collected = *static_cast<inline_directory_entries*>(context);
+
+            if (view.inode == 0)
+                return true;
+
+            if ((view.name_len == 1 && view.name[0] == '.') ||
+                (view.name_len == 2 && view.name[0] == '.' && view.name[1] == '.'))
+                return true;
+
+            if (collected.count >= inline_directory_entries::max_entries ||
+                collected.used + view.name_len >
+                    inline_directory_entries::max_name_bytes) {
+                collected.overflow = true;
+
+                return false;
+            }
+
+            inline_directory_entries::entry& slot = collected.entries[collected.count++];
+
+            slot.inode       = view.inode;
+            slot.type        = view.type;
+            slot.name_len    = view.name_len;
+            slot.name_offset = static_cast<u16>(collected.used);
+
+            for (u8 i = 0; i < view.name_len; ++i) {
+                collected.names[collected.used + i] = view.name[i];
+            }
+
+            collected.used += view.name_len;
+
+            return true;
+        }
+
+        /// Replace an inline directory's two dirent regions with a classic
+        /// block: ".", ".." and every collected entry, using the linear
+        /// insertion and checksum helpers.
+        long materialize_inline_directory(volume& v, space& alloc, inode_record& node) {
+            if (!node.is_directory())
+                return -EINVAL;
+
+            const u32 parent = node.inline_parent();
+            if (parent == 0)
+                return -EIO;
+
+            inline_directory_entries collected{};
+
+            if (!directory::iterate(v, node, collect_inline_dirent, &collected) ||
+                collected.overflow)
+                return -EIO;
+
+            node.set_flags((node.flags() & ~inode_inline_data) | inode_extents);
+            node.init_extent_root();
+
+            const long rc = directory::initialize(v, alloc, node, node.number, parent);
+            if (rc < 0)
+                return rc;
+
+            for (u32 i = 0; i < collected.count; ++i) {
+                const inline_directory_entries::entry& slot = collected.entries[i];
+
+                char name[max_name_length + 1]{};
+
+                for (u32 j = 0; j < slot.name_len; ++j) {
+                    name[j] = static_cast<char>(collected.names[slot.name_offset + j]);
+                }
+
+                const long add_rc =
+                    directory::add(v, alloc, node, name, slot.inode, slot.type);
+                if (add_rc < 0)
+                    return add_rc;
+            }
+
+            return 0;
+        }
+
         /// Count a read-write mount: bump `s_mnt_count`, wrapping to 1 at
         /// `s_max_mnt_count` (or the field width), and stamp `s_mtime` and
         /// `s_wtime`.
@@ -269,6 +368,9 @@ namespace astia::ext4 {
         if (_writable && !_journal.crashed() && _volume.sync())
             (void) record_unmount(_volume);
 
+        if (_volume.mmp_acquired() && !_journal.crashed())
+            (void) _volume.release_mmp();
+
         _volume.attach_journal(nullptr);
     }
 
@@ -302,9 +404,25 @@ namespace astia::ext4 {
         if (!_volume.open(io, requested_writable))
             return false;
 
+        if (_volume.has_mmp()) {
+            if (_volume.writable()) {
+                // Acquire before any journal replay or superblock write: a
+                // foreign active writer must cost this mount nothing.
+                if (!_volume.acquire_mmp(&fs::realtime_now)) {
+                    logs::error("mmp block is held by an active writer or corrupt; "
+                                "refusing mount");
+
+                    return false;
+                }
+            }
+            else {
+                logs::warning("mmp feature present on a read-only source; "
+                              "mounting read-only without acquiring");
+            }
+        }
+
         const bool has_journal   = _volume.has_journal();
         const bool has_filetype  = _volume.has_filetype_feature();
-        const bool has_bigalloc  = _volume.has_bigalloc();
         const bool has_inline    = _volume.has_inline_data();
         bool       journal_ready = false;
 
@@ -336,8 +454,8 @@ namespace astia::ext4 {
             }
         }
 
-        if (_volume.writable() && has_filetype && !has_bigalloc && !has_inline &&
-            journal_ready && !_journal.requires_recovery() &&
+        if (_volume.writable() && has_filetype && journal_ready &&
+            !_journal.requires_recovery() &&
             (_volume.feature_incompat() & incompat_recover) != 0) {
             _volume.sb().set_feature_incompat(_volume.feature_incompat() &
                                               ~incompat_recover);
@@ -355,11 +473,8 @@ namespace astia::ext4 {
         if (!has_filetype) {
             logs::warning("dirent filetype feature missing; mounting read-only");
         }
-        else if (has_bigalloc) {
-            logs::warning("bigalloc volume; mounting read-only");
-        }
-        else if (has_inline) {
-            logs::warning("inline_data volume; mounting read-only");
+        else if (has_inline && !_volume.has_extents_feature()) {
+            logs::warning("inline_data without extents; mounting read-only");
         }
         else if (_volume.writable()) {
             if (!has_journal) {
@@ -392,6 +507,13 @@ namespace astia::ext4 {
         }
 
         _writable = writable;
+
+        if (!writable && _volume.mmp_acquired()) {
+            logs::warning("mmp acquired but the mount fell back to read-only; "
+                          "releasing");
+
+            (void) _volume.release_mmp();
+        }
 
         if (_volume.blocks_count() == 0 ||
             _volume.blocks_count() * static_cast<u64>(_volume.block_size()) >
@@ -1028,6 +1150,84 @@ namespace astia::ext4 {
         return static_cast<long>(count);
     }
 
+    long mount::deinline(inode_record& node) {
+        if (!node.is_inline())
+            return 0;
+
+        if (!_writable)
+            return -EROFS;
+
+        if (!_volume.has_extents_feature()) {
+            (void) _volume.abort_transaction();
+
+            return -EOPNOTSUPP;
+        }
+
+        long rc = 0;
+
+        if (node.is_directory()) {
+            rc = materialize_inline_directory(_volume, _space, node);
+        }
+        else if (node.is_regular()) {
+            const u32 block_size = _volume.block_size();
+
+            if (block_size == 0 || block_size > sector_size_max) {
+                rc = -EIO;
+            }
+            else {
+                const u64 size = node.size();
+                const u32 in_block =
+                    size < inline_file_bytes ? static_cast<u32>(size) : inline_file_bytes;
+                u32 ea_offset = 0;
+                u32 ea_size   = 0;
+
+                const u8* ea_data = nullptr;
+
+                if (size > inline_file_bytes) {
+                    if (!node.inline_system_data(ea_offset, ea_size) ||
+                        size - inline_file_bytes > ea_size)
+                        rc = -EIO;
+                    else
+                        ea_data = node.raw + ea_offset;
+                }
+
+                if (rc == 0) {
+                    u8 data[sector_size_max]{};
+
+                    for (u32 i = 0; i < in_block; ++i) {
+                        data[i] = node.block_area()[i];
+                    }
+
+                    const u32 tail = ea_data == nullptr
+                                         ? 0
+                                         : static_cast<u32>(size - inline_file_bytes);
+
+                    for (u32 i = 0; i < tail; ++i) {
+                        data[in_block + i] = ea_data[i];
+                    }
+
+                    node.set_flags((node.flags() & ~inode_inline_data) | inode_extents);
+                    node.init_extent_root();
+
+                    u64 physical = 0;
+
+                    if (!extent::map_or_alloc(_volume, _space, node, 0, physical))
+                        rc = -ENOSPC;
+                    else if (!_volume.write_data_block(physical, data))
+                        rc = -EIO;
+                }
+            }
+        }
+        else {
+            rc = -EOPNOTSUPP;
+        }
+
+        if (rc < 0)
+            (void) _volume.abort_transaction();
+
+        return rc;
+    }
+
     long mount::do_write_file(inode_record& node, const void* buffer, u32 length,
                               u64 offset) {
         if (!_writable)
@@ -1053,8 +1253,14 @@ namespace astia::ext4 {
         if (offset > limit || length > limit - offset)
             return -EFBIG;
 
-        if (node.is_inline())
-            return -EOPNOTSUPP;
+        if (node.is_inline()) {
+            const long rc = deinline(node);
+            if (rc < 0) {
+                (void) reload_inode(node);
+
+                return rc;
+            }
+        }
 
         auto* input = static_cast<const u8*>(buffer);
 
@@ -1257,8 +1463,21 @@ namespace astia::ext4 {
         if (offset > limit || length > limit - offset)
             co_return static_cast<i64>(-EFBIG);
 
-        if (node.is_inline())
-            co_return static_cast<i64>(-EOPNOTSUPP);
+        if (node.is_inline()) {
+            long rc = 0;
+
+            {
+                core::spinlock_guard guard(_lock);
+
+                rc = deinline(node);
+            }
+
+            if (rc < 0) {
+                (void) refresh_inode(node);
+
+                co_return static_cast<i64>(rc);
+            }
+        }
 
         auto* input = static_cast<const u8*>(buffer);
 
@@ -1410,8 +1629,36 @@ namespace astia::ext4 {
         if (size > max_blocks * static_cast<u64>(block_size))
             return -EFBIG;
 
-        if (node.is_inline())
-            return -EOPNOTSUPP;
+        if (node.is_inline()) {
+            if (size == 0) {
+                // An empty inline inode is not a layout e2fsprogs accepts:
+                // drop the inline payload and keep an empty extent tree
+                // instead of allocating block 0.
+                if (!_volume.has_extents_feature())
+                    return -EOPNOTSUPP;
+
+                node.set_flags((node.flags() & ~inode_inline_data) | inode_extents);
+                node.init_extent_root();
+                node.set_size(0);
+                node.set_blocks(0);
+                stamp_now(node, false, true, true);
+
+                if (!_volume.write_inode(node)) {
+                    (void) reload_inode(node);
+
+                    return -EIO;
+                }
+
+                return 0;
+            }
+
+            const long rc = deinline(node);
+            if (rc < 0) {
+                (void) reload_inode(node);
+
+                return rc;
+            }
+        }
 
         if (!extent::truncate(_volume, _space, node, size)) {
             (void) reload_inode(node);
@@ -1717,6 +1964,12 @@ namespace astia::ext4 {
         if (directory::find(_volume, parent, name, existing, type))
             return {};
 
+        if (parent.is_inline() && deinline(parent) < 0) {
+            (void) _volume.abort_transaction();
+
+            return {};
+        }
+
         inode_record created;
 
         if (!_space.alloc_inode(ext4::node_type::regular, created)) {
@@ -1972,6 +2225,12 @@ namespace astia::ext4 {
         if (parent.links_count() == 0xFFFF)
             return finish(-EMLINK);
 
+        if (parent.is_inline()) {
+            rc = deinline(parent);
+            if (rc < 0)
+                return finish(rc);
+        }
+
         inode_record directory_node;
 
         if (!_space.alloc_inode(ext4::node_type::directory, directory_node))
@@ -2100,6 +2359,12 @@ namespace astia::ext4 {
             return finish(-EISDIR);
         }
 
+        if (parent.is_inline()) {
+            rc = deinline(parent);
+            if (rc < 0)
+                return finish(rc);
+        }
+
         rc = remove_entry(parent, name, node);
         if (rc < 0)
             return finish(rc);
@@ -2141,8 +2406,8 @@ namespace astia::ext4 {
         if (!directory_node.is_directory())
             return -EINVAL;
 
-        if ((directory_node.flags() & inode_inline_data) != 0)
-            return -EOPNOTSUPP;
+        if (directory_node.is_inline())
+            return directory_node.set_block_pointer(0, parent) ? 0 : -EIO;
 
         return directory::set_parent(_volume, directory_node, parent) ? 0 : -EIO;
     }
@@ -2225,6 +2490,20 @@ namespace astia::ext4 {
 
             if (projected > 0xFFFFu)
                 return finish(-EMLINK);
+        }
+
+        // De-inline whichever parents will be mutated; the reads above used
+        // the inline view, and directory::add/remove need classic blocks.
+        if (old_parent.is_inline() && !same_parent) {
+            rc = deinline(old_parent);
+            if (rc < 0)
+                return finish(rc);
+        }
+
+        if (new_parent.is_inline()) {
+            rc = deinline(new_parent);
+            if (rc < 0)
+                return finish(rc);
         }
 
         // Remove only the destination name first; its inode and blocks are
@@ -2342,6 +2621,12 @@ namespace astia::ext4 {
         if (node.links_count() == 0xFFFF)
             return finish(-EMLINK);
 
+        if (parent.is_inline()) {
+            rc = deinline(parent);
+            if (rc < 0)
+                return finish(rc);
+        }
+
         rc = directory::add(_volume, _space, parent, name, node.number,
                             dirent_for(node.type()));
         if (rc < 0)
@@ -2384,6 +2669,12 @@ namespace astia::ext4 {
         if (directory::find(_volume, parent, name, existing, type))
             return finish(-EEXIST);
 
+        if (parent.is_inline()) {
+            rc = deinline(parent);
+            if (rc < 0)
+                return finish(rc);
+        }
+
         inode_record node;
 
         if (!_space.alloc_inode(ext4::node_type::symlink, node))
@@ -2407,22 +2698,17 @@ namespace astia::ext4 {
             node.set_flags(node.flags() & ~inode_extents);
         }
         else {
-            u8* area = node.block_area();
-
-            for (u32 i = 0; i < inline_symlink_max; ++i) {
-                area[i] = 0;
-            }
-
             if (_volume.has_extents_feature()) {
                 node.set_flags(node.flags() | inode_extents);
-
-                store16(area, extent_magic);
-                store16(area + 2, 0);
-                store16(area + 4, 4);
-                store16(area + 6, 0);
-                store32(area + 8, 0);
+                node.init_extent_root();
             }
             else {
+                u8* area = node.block_area();
+
+                for (u32 i = 0; i < inline_symlink_max; ++i) {
+                    area[i] = 0;
+                }
+
                 node.set_flags(node.flags() & ~inode_extents);
             }
 
