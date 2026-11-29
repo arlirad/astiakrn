@@ -2474,6 +2474,92 @@ void test_window_scaling_negotiation() {
     astia::net::unregister_protocol(protocol);
 }
 
+void test_sack_recovery_retransmits_next_hole() {
+    astia::test::timer_reset();
+
+    astia::tcp::tcp_protocol protocol;
+    capture_ipv4             ipv4;
+    capture_link             link;
+
+    assert(astia::net::register_protocol(protocol));
+    assert(astia::net::register_protocol(ipv4));
+
+    astia::tcp::route path{};
+
+    path.egress           = &link;
+    path.link_destination = astia::net::link_address::from_packet(peer_mac, 6);
+    path.source           = address_of(local_ip);
+    path.destination      = address_of(remote_ip);
+
+    auto* value =
+        protocol.connect(endpoint_of(local_ip, 40000), endpoint_of(remote_ip, 80), path);
+
+    assert(value != nullptr);
+
+    test_options reply{};
+
+    reply.mss  = 536;
+    reply.sack = true;
+
+    u8  segment[256]{};
+    usz length = build_segment_with_options(segment, 80, 40000, 500, value->snd_nxt,
+                                            astia::tcp::flag_syn | astia::tcp::flag_ack,
+                                            nullptr, 0, remote_ip, local_ip, 4096, reply);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    assert(value->sack_ok);
+
+    value->peer_window = 8000;
+    value->cwnd        = 5 * 536;
+
+    const u32 first = value->snd_nxt;
+
+    u8 payload[5 * 536]{};
+
+    assert(protocol.try_send(*value, astia::span<const u8>(payload, sizeof payload)) ==
+           5 * 536);
+
+    test_options sack{};
+
+    sack.block_count     = 1;
+    sack.blocks[0].left  = first + 3 * 536;
+    sack.blocks[0].right = first + 5 * 536;
+
+    const u32 acked = first + 536;
+
+    length = build_segment_with_options(segment, 80, 40000, value->rcv_nxt, acked,
+                                        astia::tcp::flag_ack, nullptr, 0, remote_ip,
+                                        local_ip, 4096, sack);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    for (u32 index = 0; index < 3; ++index) {
+        length = build_segment_with_options(segment, 80, 40000, value->rcv_nxt, acked,
+                                            astia::tcp::flag_ack, nullptr, 0, remote_ip,
+                                            local_ip, 4096, sack);
+
+        receive(protocol, link, segment, length, remote_ip, local_ip);
+    }
+
+    // Fast retransmit repairs the left edge.
+    assert(value->in_recovery);
+    assert(static_cast<u32>(last_header(ipv4).sequence) == first + 536);
+
+    // A partial ACK advances past that hole; SACK says segments four and
+    // five arrived, so the next repair must be segment three.
+    length = build_segment_with_options(segment, 80, 40000, value->rcv_nxt,
+                                        first + 2 * 536, astia::tcp::flag_ack, nullptr, 0,
+                                        remote_ip, local_ip, 4096, sack);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    assert(static_cast<u32>(last_header(ipv4).sequence) == first + 2 * 536);
+
+    astia::net::unregister_protocol(ipv4);
+    astia::net::unregister_protocol(protocol);
+}
+
 int main() {
     test_flags_and_offset();
     test_syn_checksum();
@@ -2510,6 +2596,7 @@ int main() {
     test_sack_receiver_reports_blocks();
     test_sack_sender_marks_blocks();
     test_window_scaling_negotiation();
+    test_sack_recovery_retransmits_next_hole();
 
     return 0;
 }
