@@ -134,10 +134,12 @@ namespace astia::fs {
         /// task context.  `call_context` is opaque to the engine and reaches
         /// the backend through `io::request::call_context()`.
         core::task<i64> submit_readv(span<const buffer> buffers, u64 offset,
-                                     core::cltoken token, bool nonblock);
+                                     core::cltoken token, bool nonblock,
+                                     bool include_empty = false);
         core::task<i64> submit_writev(span<const buffer> buffers, u64 offset,
                                       core::cltoken token, bool nonblock,
-                                      const void* call_context = nullptr);
+                                      const void* call_context  = nullptr,
+                                      bool        include_empty = false);
 
         private:
         io::request_queue _pending{*this};

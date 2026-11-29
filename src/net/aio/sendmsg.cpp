@@ -93,16 +93,16 @@ namespace astia::io::aio::operations {
                     co_return static_cast<i32>(parsed);
             }
 
-            if (sqe.length == 0)
+            if (sqe.length == 0 && dgram == nullptr)
                 co_return control ? -EOPNOTSUPP : 0;
 
-            auto storage = mm::heap::alloc(sqe.length);
+            auto storage = mm::heap::alloc(sqe.length == 0 ? 1 : sqe.length);
             if (!storage)
                 co_return -ENOMEM;
 
             span<u8> kernel(storage.value, sqe.length);
 
-            if (!memory::copy_in(kernel.data(), data)) {
+            if (sqe.length != 0 && !memory::copy_in(kernel.data(), data)) {
                 mm::heap::free(storage.value);
 
                 co_return -EFAULT;

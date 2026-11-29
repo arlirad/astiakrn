@@ -67,6 +67,22 @@ namespace {
         return *task.value();
     }
 
+    i64 send_empty_datagram(fs::open_file& socket) {
+        auto ops = socket.parent()->as_dgram_sock();
+        if (!ops)
+            return -1;
+
+        return drive_task(ops->sendmsg(span<const u8>{}, nullptr, {}));
+    }
+
+    fs::message receive_datagram(fs::open_file& socket, span<u8> output) {
+        auto ops = socket.parent()->as_dgram_sock();
+        if (!ops)
+            return fs::message{-1};
+
+        return drive_task(ops->recvfrom(output));
+    }
+
     bool make_stream_pair(mm::shptr<fs::open_file>& left,
                           mm::shptr<fs::open_file>& right) {
         return fs::unix_socketpair(left, right, SOCK_STREAM) == 0 && left && right;
@@ -1332,6 +1348,138 @@ ASTIA_TEST(unix_dgram_sendto_recvfrom_roundtrip) {
     ASTIA_CHECK(output[0] == 'p' && output[1] == 'i' && output[2] == 'n' &&
                 output[3] == 'g');
     ASTIA_CHECK(message.source.family == AF_UNIX);
+}
+
+ASTIA_TEST(unix_dgram_empty_datagram_is_consumed_once) {
+    using namespace astia::io::aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    mm::shptr<fs::open_file> sender;
+    mm::shptr<fs::open_file> receiver;
+
+    if (!make_dgram_pair(sender, receiver))
+        return;
+
+    ASTIA_CHECK(send_empty_datagram(*sender) == 0);
+
+    const fs::message empty = receive_datagram(*receiver, span<u8>());
+
+    ASTIA_CHECK(empty.length == 0);
+
+    receiver->set_status_flags(static_cast<u32>(fs::open_file_status_flags::nonblock));
+
+    u8 value = 0;
+
+    auto next = receiver->read(span<u8>(&value, 1));
+
+    ASTIA_CHECK(next.resume());
+    ASTIA_CHECK(next.done());
+    ASTIA_CHECK(next.failed());
+    ASTIA_CHECK(next.error() == astia::error_t::eagain);
+}
+
+ASTIA_TEST(unix_dgram_empty_then_payload_preserves_order) {
+    using namespace astia::io::aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    mm::shptr<fs::open_file> sender;
+    mm::shptr<fs::open_file> receiver;
+
+    if (!make_dgram_pair(sender, receiver))
+        return;
+
+    ASTIA_CHECK(send_empty_datagram(*sender) == 0);
+    ASTIA_CHECK(write_datagram(*sender, 0x33) == 1);
+
+    u8 output[1]{};
+
+    const fs::message empty =
+        receive_datagram(*receiver, span<u8>(output, sizeof output));
+
+    ASTIA_CHECK(empty.length == 0);
+
+    u8 value = 0;
+
+    ASTIA_CHECK(read_datagram(*receiver, value) == 1);
+    ASTIA_CHECK(value == 0x33);
+}
+
+ASTIA_TEST(unix_dgram_empty_message_delivers_control) {
+    using namespace astia::io::aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    dgram_aio_pair pair;
+
+    if (!prepare_dgram_aio(pair))
+        return;
+
+    const auto gifted = aio_test::make_open_file(new aio_test::fake_file);
+
+    const i32 source_fd = install_descriptor(gifted);
+
+    ASTIA_CHECK(source_fd >= 3);
+
+    const u32 baseline = descriptor_count();
+
+    ASTIA_CHECK(send_rights_datagram(pair.sender_fd, nullptr, 0, source_fd) == 0);
+
+    u8 control[fs::unix_control_max_bytes]{};
+
+    received_rights rights;
+
+    ASTIA_CHECK(recv_rights_datagram(pair.receiver_fd, nullptr, 0, control,
+                                     sizeof control, rights) == 0);
+    ASTIA_CHECK(rights.controllen == rights_control_bytes);
+    ASTIA_CHECK((rights.msg_flags & ASTIA_MSG_CTRUNC) == 0);
+    ASTIA_CHECK(rights.fd >= 3);
+
+    if (rights.fd >= 3) {
+        ASTIA_CHECK(proc::current_process()->descriptor(fd_t{rights.fd}).get() ==
+                    gifted.get());
+
+        clear_descriptor(rights.fd);
+    }
+
+    ASTIA_CHECK(descriptor_count() == baseline);
+}
+
+ASTIA_TEST(unix_dgram_blocking_empty_receive_parks_and_wakes) {
+    using namespace astia::io::aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    mm::shptr<fs::open_file> sender;
+    mm::shptr<fs::open_file> receiver;
+
+    if (!make_dgram_pair(sender, receiver))
+        return;
+
+    auto ops = receiver->parent()->as_dgram_sock();
+
+    ASTIA_CHECK(ops.has_value);
+
+    if (!ops)
+        return;
+
+    auto blocked = ops->recvfrom(span<u8>());
+
+    ASTIA_CHECK(blocked.resume());
+    ASTIA_CHECK(!blocked.done());
+
+    ASTIA_CHECK(send_empty_datagram(*sender) == 0);
+
+    receiver->parent()->pending().service();
+
+    ASTIA_CHECK(blocked.done());
+    ASTIA_CHECK(!blocked.failed());
+    ASTIA_CHECK(blocked.value()->length == 0);
 }
 
 ASTIA_TEST(unix_dgram_nonblocking_full_queue_returns_eagain) {

@@ -54,13 +54,14 @@ namespace astia::fs {
         /// its completion resumes this coroutine when the device has data.
         core::task<i64> submit_vector(file* node, span<const buffer> buffers, u64 offset,
                                       io::direction direction, bool nonblock,
-                                      core::cltoken token, const void* call_context) {
+                                      core::cltoken token, const void* call_context,
+                                      bool include_empty) {
             i64 total = 0;
 
             for (usz i = 0; i < buffers.size(); ++i) {
                 const buffer& entry = buffers[i];
 
-                if (entry.length == 0)
+                if (entry.length == 0 && !include_empty)
                     continue;
 
                 if (token.canceled()) {
@@ -183,16 +184,17 @@ namespace astia::fs {
     } // namespace
 
     core::task<i64> file::submit_readv(span<const buffer> buffers, u64 offset,
-                                       core::cltoken token, bool nonblock) {
+                                       core::cltoken token, bool nonblock,
+                                       bool include_empty) {
         return submit_vector(this, buffers, offset, io::direction::input, nonblock, token,
-                             nullptr);
+                             nullptr, include_empty);
     }
 
     core::task<i64> file::submit_writev(span<const buffer> buffers, u64 offset,
                                         core::cltoken token, bool nonblock,
-                                        const void* call_context) {
+                                        const void* call_context, bool include_empty) {
         return submit_vector(this, buffers, offset, io::direction::output, nonblock,
-                             token, call_context);
+                             token, call_context, include_empty);
     }
 
     core::task<i64> open_file::readv(span<const buffer> buffers, u64 offset,
