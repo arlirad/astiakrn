@@ -90,3 +90,10 @@ if (ASTIA_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
 endif ()
+
+# UEFI (UKI) boot stub.  Built independently of the kernel toolchain because
+# it is a PE32+ EFI application, not kernel code.
+option(ASTIA_BUILD_UKI "Build the standalone UEFI (UKI) boot stub" OFF)
+if (ASTIA_BUILD_UKI)
+    add_subdirectory(efi/uki)
+endif ()
