@@ -4,6 +4,7 @@
 #include <astia/init.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/frame_allocator.hpp>
+#include <astia/net/driver.hpp>
 
 #include "boot.hpp"
 #include "initrd.hpp"
@@ -154,6 +155,33 @@ namespace astia::mod {
 
             return true;
         }
+
+        net::driver_owner resolve_net_owner() {
+            const module_id id = active_module_id();
+
+            if (!id.valid())
+                return {};
+
+            return {static_cast<u64>(id.slot), id.generation, true};
+        }
+
+        module_id owner_module(const net::driver_owner& owner) {
+            return {static_cast<u32>(owner.identity), owner.generation};
+        }
+
+        bool acquire_net_owner(net::driver_owner owner) {
+            if (!owner.module)
+                return true;
+
+            return acquire(owner_module(owner)) == module_error::ok;
+        }
+
+        void release_net_owner(net::driver_owner owner) {
+            if (!owner.module)
+                return;
+
+            (void) release(owner_module(owner));
+        }
     } // namespace
 
     static bool step_mod(init::context& ctx) {
@@ -163,6 +191,12 @@ namespace astia::mod {
         // Module code registers drivers through the kernel registry; resolve
         // those registrations to the module that is running.
         hw::set_owner_resolver(&active_driver_owner);
+
+        // Network link drivers use the same owner resolution, and every bind
+        // lease holds a module reference so unload waits for in-flight
+        // callbacks before unmapping the image.
+        net::set_driver_lifetime_hooks(
+            {&resolve_net_owner, &acquire_net_owner, &release_net_owner});
 
         if (!load_required_devfs())
             return false;

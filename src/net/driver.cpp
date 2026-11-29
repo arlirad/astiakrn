@@ -14,20 +14,48 @@ namespace astia::net {
         struct binding {
             mm::shptr<netdev> device{};
             mm::shptr<link>   value{};
-            driver*           owner = nullptr;
+            driver*           owner        = nullptr;
+            u32               driver_index = max_drivers;
         };
 
-        driver*        drivers[max_drivers]{};
-        binding        bindings[max_bindings]{};
-        core::spinlock bus_lock;
+        /// One registration plus the callbacks currently executing against it.
+        /// A retired slot stays addressable until its last lease drops so the
+        /// deferred teardown runs while the driver's image is still mapped.
+        struct driver_slot {
+            driver*      value = nullptr;
+            driver_owner owner{};
+            u32          inflight = 0;
+            bool         retired  = false;
+        };
 
-        driver* find_driver_locked(driver& value) {
-            for (driver* slot : drivers) {
-                if (slot == &value)
-                    return slot;
+        driver_slot           drivers[max_drivers]{};
+        binding               bindings[max_bindings]{};
+        core::spinlock        bus_lock;
+        driver_lifetime_hooks lifetime_hooks{};
+
+        bool retain_owner(const driver_owner& owner) {
+            if (!owner.module || lifetime_hooks.acquire == nullptr)
+                return true;
+
+            return lifetime_hooks.acquire(owner);
+        }
+
+        void drop_owner(const driver_owner& owner) {
+            if (owner.module && lifetime_hooks.release != nullptr)
+                lifetime_hooks.release(owner);
+        }
+
+        driver_slot* find_slot_locked(driver& value) {
+            for (driver_slot& slot : drivers) {
+                if (slot.value == &value)
+                    return &slot;
             }
 
             return nullptr;
+        }
+
+        u32 slot_index(const driver_slot* slot) {
+            return static_cast<u32>(slot - drivers);
         }
 
         binding* find_binding_locked(netdev& device) {
@@ -38,36 +66,201 @@ namespace astia::net {
 
             return nullptr;
         }
-    } // namespace
 
-    core::task<bool> bus::bind(netdev& device) {
-        driver* candidates[max_drivers]{};
+        struct retirement {
+            binding removed[max_bindings]{};
+            u32     count = 0;
+        };
 
-        u32 count = 0;
+        void retire_bindings_locked(driver* value, u32 index, retirement& out) {
+            for (binding& entry : bindings) {
+                if (entry.owner != value || entry.driver_index != index)
+                    continue;
 
-        {
-            core::spinlock_guard guard(bus_lock);
+                if (entry.value && entry.device &&
+                    entry.device->attached() == entry.value.get())
+                    entry.device->detach();
 
-            if (find_binding_locked(device) != nullptr || device.attached() != nullptr)
-                co_return true;
-
-            for (driver* value : drivers) {
-                if (value != nullptr)
-                    candidates[count++] = value;
+                out.removed[out.count++] = entry;
+                entry                    = {};
             }
         }
 
-        for (u32 i = 0; i < count; ++i) {
-            driver* selected = candidates[i];
+        void destroy_retired(retirement& out, driver* value) {
+            for (u32 i = 0; i < out.count; ++i) {
+                if (!out.removed[i].value)
+                    continue;
 
-            if (!selected->match(device))
+                forget(*out.removed[i].value.get());
+                value->destroy_now(*out.removed[i].value.get());
+            }
+        }
+
+        /// Holds one in-flight callback reference for a registration.  The
+        /// module reference (when the module layer installed its hooks) is
+        /// acquired before any driver text runs and released after the last
+        /// deferred teardown callback, so unload waits for the whole lease.
+        class driver_lease final {
+            public:
+            driver_lease()                               = default;
+            driver_lease(const driver_lease&)            = delete;
+            driver_lease& operator=(const driver_lease&) = delete;
+
+            ~driver_lease() {
+                release();
+            }
+
+            bool acquire(u32 index, driver* expected) {
+                driver_owner owner{};
+
+                {
+                    core::spinlock_guard guard(bus_lock);
+
+                    const driver_slot& slot = drivers[index];
+
+                    if (slot.value != expected || slot.retired)
+                        return false;
+
+                    owner = slot.owner;
+                }
+
+                if (!retain_owner(owner))
+                    return false;
+
+                {
+                    core::spinlock_guard guard(bus_lock);
+
+                    driver_slot& slot = drivers[index];
+
+                    if (slot.value == expected && !slot.retired) {
+                        ++slot.inflight;
+
+                        _index  = index;
+                        _driver = expected;
+                        _owner  = owner;
+                        _held   = true;
+
+                        return true;
+                    }
+                }
+
+                drop_owner(owner);
+
+                return false;
+            }
+
+            /// Adopts a reference the caller retained and accounted (unbind
+            /// resolves the owner before touching the binding table).
+            void adopt(u32 index, driver* value, const driver_owner& owner) {
+                _index  = index;
+                _driver = value;
+                _owner  = owner;
+                _held   = true;
+            }
+
+            u32 index() const {
+                return _index;
+            }
+
+            void release() {
+                if (_index == max_drivers)
+                    return;
+
+                retirement removed{};
+
+                bool finalize = false;
+
+                {
+                    core::spinlock_guard guard(bus_lock);
+
+                    driver_slot& slot = drivers[_index];
+
+                    if (slot.value == _driver) {
+                        if (slot.inflight > 0)
+                            --slot.inflight;
+
+                        if (slot.retired && slot.inflight == 0) {
+                            retire_bindings_locked(_driver, _index, removed);
+
+                            slot     = {};
+                            finalize = true;
+                        }
+                    }
+                }
+
+                if (finalize)
+                    destroy_retired(removed, _driver);
+
+                if (_held)
+                    drop_owner(_owner);
+
+                _index  = max_drivers;
+                _driver = nullptr;
+                _owner  = {};
+                _held   = false;
+            }
+
+            private:
+            u32          _index  = max_drivers;
+            driver*      _driver = nullptr;
+            driver_owner _owner{};
+            bool         _held = false;
+        };
+    } // namespace
+
+    void set_driver_lifetime_hooks(const driver_lifetime_hooks& hooks) {
+        lifetime_hooks = hooks;
+    }
+
+    core::task<bool> bus::bind(netdev& device) {
+        bool tried[max_drivers]{};
+
+        while (true) {
+            driver* selected = nullptr;
+
+            u32 index = max_drivers;
+
+            {
+                core::spinlock_guard guard(bus_lock);
+
+                if (find_binding_locked(device) != nullptr ||
+                    device.attached() != nullptr)
+                    co_return true;
+
+                for (u32 i = 0; i < max_drivers; ++i) {
+                    if (drivers[i].value == nullptr || drivers[i].retired || tried[i])
+                        continue;
+
+                    tried[i] = true;
+                    selected = drivers[i].value;
+                    index    = i;
+
+                    break;
+                }
+            }
+
+            if (selected == nullptr)
+                co_return false;
+
+            driver_lease lease;
+
+            if (!lease.acquire(index, selected))
                 continue;
+
+            if (!selected->match(device)) {
+                lease.release();
+
+                continue;
+            }
 
             auto reference      = mm::shptr<netdev>::borrowed(&device);
             auto created_result = co_await selected->create(device, reference);
 
-            if (!created_result.has_value || !created_result.value)
+            if (!created_result.has_value || !created_result.value) {
+                lease.release();
+
                 continue;
+            }
 
             mm::shptr<link> created = created_result.value;
 
@@ -76,18 +269,23 @@ namespace astia::net {
             {
                 core::spinlock_guard guard(bus_lock);
 
-                // Another bind won the race while this driver was creating its
-                // link.  It owns the device now; leave its binding untouched.
-                if (find_binding_locked(device) == nullptr &&
+                driver_slot& slot = drivers[lease.index()];
+
+                // Another bind may have won while this driver was creating
+                // its link, or the driver may have been unregistered.  In
+                // either case the created link must not be published.
+                if (slot.value == selected && !slot.retired &&
+                    find_binding_locked(device) == nullptr &&
                     device.attached() == nullptr && device.attach(created)) {
                     for (binding& value : bindings) {
                         if (value.device)
                             continue;
 
-                        value.device = reference;
-                        value.value  = created;
-                        value.owner  = selected;
-                        stored       = true;
+                        value.device       = reference;
+                        value.value        = created;
+                        value.owner        = selected;
+                        value.driver_index = lease.index();
+                        stored             = true;
 
                         break;
                     }
@@ -100,35 +298,74 @@ namespace astia::net {
             if (!stored) {
                 co_await selected->destroy(*created.get());
 
+                lease.release();
+
                 co_return false;
             }
 
             events::link_bound::emit(*created.get());
 
+            lease.release();
+
             co_return true;
         }
-
-        co_return false;
     }
 
     core::task<void> bus::unbind(netdev& device) {
-        binding removed{};
+        binding      removed{};
+        driver_owner owner{};
+
+        u32 index = max_drivers;
 
         {
             core::spinlock_guard guard(bus_lock);
 
             binding* value = find_binding_locked(device);
 
-            if (value == nullptr)
+            if (value == nullptr || value->driver_index >= max_drivers)
                 co_return error_t::enoent;
 
             removed = *value;
-            *value  = {};
+            owner   = drivers[value->driver_index].owner;
+            index   = value->driver_index;
+        }
 
-            // Only clear the device link if it is the one this binding
-            // published; a racing bind may already own the device again.
-            if (removed.value && device.attached() == removed.value.get())
-                device.detach();
+        if (removed.owner == nullptr || index >= max_drivers || !retain_owner(owner))
+            co_return error_t::ebusy;
+
+        driver_lease lease;
+
+        bool taken = false;
+
+        {
+            core::spinlock_guard guard(bus_lock);
+
+            binding* value = find_binding_locked(device);
+
+            if (value != nullptr && value->owner == removed.owner &&
+                value->driver_index == index &&
+                value->value.get() == removed.value.get()) {
+                driver_slot& slot = drivers[index];
+
+                if (slot.value == removed.owner) {
+                    if (removed.value && device.attached() == removed.value.get())
+                        device.detach();
+
+                    *value = {};
+
+                    ++slot.inflight;
+
+                    lease.adopt(index, removed.owner, owner);
+
+                    taken = true;
+                }
+            }
+        }
+
+        if (!taken) {
+            drop_owner(owner);
+
+            co_return error_t::enoent;
         }
 
         if (removed.value)
@@ -136,6 +373,8 @@ namespace astia::net {
 
         if (removed.value)
             co_await removed.owner->destroy(*removed.value.get());
+
+        lease.release();
 
         co_return error_t::enone;
     }
@@ -156,18 +395,23 @@ namespace astia::net {
         {
             core::spinlock_guard guard(bus_lock);
 
-            if (find_driver_locked(value) != nullptr)
+            if (find_slot_locked(value) != nullptr)
                 co_return true;
 
             bool stored = false;
 
-            for (driver*& slot : drivers) {
-                if (slot == nullptr) {
-                    slot   = &value;
-                    stored = true;
+            for (driver_slot& slot : drivers) {
+                if (slot.value != nullptr)
+                    continue;
 
-                    break;
-                }
+                slot.value = &value;
+                slot.owner = lifetime_hooks.resolve != nullptr ? lifetime_hooks.resolve()
+                                                               : driver_owner{};
+                slot.inflight = 0;
+                slot.retired  = false;
+                stored        = true;
+
+                break;
             }
 
             if (!stored)
@@ -180,47 +424,32 @@ namespace astia::net {
     }
 
     void unregister_driver_now(driver& value) {
-        binding removed[max_bindings]{};
+        retirement removed{};
 
-        u32 count = 0;
+        bool finalize = false;
 
         {
             core::spinlock_guard guard(bus_lock);
 
-            bool found = false;
+            driver_slot* slot = find_slot_locked(value);
 
-            for (driver*& slot : drivers) {
-                if (slot == &value) {
-                    slot  = nullptr;
-                    found = true;
-
-                    break;
-                }
-            }
-
-            if (!found)
+            if (slot == nullptr)
                 return;
 
-            for (binding& entry : bindings) {
-                if (entry.owner != &value)
-                    continue;
+            slot->retired = true;
 
-                removed[count++] = entry;
+            // An in-flight callback still owns the driver.  Keep the slot
+            // addressable; its last lease drains the bindings below.
+            if (slot->inflight != 0)
+                return;
 
-                if (entry.value && entry.device &&
-                    entry.device->attached() == entry.value.get())
-                    entry.device->detach();
+            retire_bindings_locked(&value, slot_index(slot), removed);
 
-                entry = {};
-            }
+            *slot    = {};
+            finalize = true;
         }
 
-        for (u32 i = 0; i < count; ++i) {
-            if (removed[i].value)
-                forget(*removed[i].value.get());
-
-            if (removed[i].value)
-                value.destroy_now(*removed[i].value.get());
-        }
+        if (finalize)
+            destroy_retired(removed, &value);
     }
 } // namespace astia::net
