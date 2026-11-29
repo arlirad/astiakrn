@@ -84,7 +84,7 @@ namespace astia::io::aio::runner {
             [state, slot_ptr = &slot, ring, sqe](optional<aio_result> completed) {
                 aio_result result =
                     completed ? completed.value : aio_result(completed.error);
-                const core::cltoken token = state->cancel->token();
+                const core::cltoken token = runner::token(state.get());
 
                 if (token.canceled() &&
                     !state->result_sealed.load(astia::memory_order::acquire))
