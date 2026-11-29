@@ -102,10 +102,12 @@ namespace astia::tcp {
 
         bool                   used   = false;
         u16                    parent = 0xffff;
+        u32                    refs   = 0;
         u8                     rx_buffer[rx_capacity]{};
-        u32                    rx_head  = 0;
-        u32                    rx_tail  = 0;
-        u32                    rx_count = 0;
+        u32                    rx_head           = 0;
+        u32                    rx_tail           = 0;
+        u32                    rx_count          = 0;
+        u16                    advertised_window = 4096;
         mutable core::spinlock rx_lock{};
 
         enum class waiter_state : u8 {
@@ -124,7 +126,7 @@ namespace astia::tcp {
         static constexpr u32 waiter_limit = 4;
 
         static constexpr u16 retransmit_capacity = 1500;
-        static constexpr u32 unacked_limit       = 4;
+        static constexpr u32 unacked_limit       = 8;
         static constexpr u32 pending_limit       = 4;
 
         struct unacked_segment {
@@ -215,6 +217,12 @@ namespace astia::tcp {
         void close(connection& value);
 
         void abort(connection& value);
+
+        /// Keep a closed TCB slot from being recycled while a socket still
+        /// holds its address.  `release` is the matching drop; the slot stays
+        /// reserved until both `used` is false and `refs` reaches zero.
+        void retain(connection& value);
+        void release(connection& value);
 
         void retransmit(connection& value);
 

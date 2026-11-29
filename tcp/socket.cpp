@@ -105,8 +105,10 @@ namespace astia::tcp {
             explicit tcp_socket(tcp_protocol& owner) : _owner(owner) {}
 
             ~tcp_socket() override {
-                if (_connection != nullptr)
+                if (_connection != nullptr) {
                     _owner.close(*_connection);
+                    _owner.release(*_connection);
+                }
             }
 
             tcp_socket(tcp_protocol& owner, connection& child)
@@ -137,9 +139,18 @@ namespace astia::tcp {
                 if (!_bound)
                     return -EINVAL;
 
-                _connection = _owner.listen(_local, backlog);
+                connection* listener = _owner.listen(_local, backlog);
 
-                return _connection == nullptr ? -EADDRINUSE : 0;
+                if (listener == nullptr)
+                    return -EADDRINUSE;
+
+                if (_connection == nullptr) {
+                    _owner.retain(*listener);
+
+                    _connection = listener;
+                }
+
+                return 0;
             }
 
             core::task<fs::accepted> accept(core::cltoken token) override {
@@ -162,8 +173,19 @@ namespace astia::tcp {
 
                 connection* child = accepted_child.value;
 
+                _owner.retain(*child);
+
                 result.handle = mm::share<tcp_socket>(_owner, *child);
-                result.peer   = to_sockaddr_value(child->remote);
+
+                if (!result.handle) {
+                    _owner.release(*child);
+
+                    result.fd = -ENOMEM;
+
+                    co_return result;
+                }
+
+                result.peer = to_sockaddr_value(child->remote);
 
                 co_return result;
             }
@@ -185,10 +207,16 @@ namespace astia::tcp {
                     _bound      = true;
                 }
 
-                _connection = _owner.connect(_local, remote, path);
+                connection* created = _owner.connect(_local, remote, path);
 
-                if (_connection == nullptr)
+                if (created == nullptr)
                     return -EADDRINUSE;
+
+                if (_connection == nullptr) {
+                    _owner.retain(*created);
+
+                    _connection = created;
+                }
 
                 return drive_value(_connection->wait_established());
             }

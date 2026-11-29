@@ -110,7 +110,7 @@ namespace astia::tcp {
 
     connection* tcp_protocol::allocate() {
         for (connection& value : _connections) {
-            if (value.used)
+            if (value.used || value.refs != 0)
                 continue;
 
             new (&value) connection();
@@ -480,6 +480,12 @@ namespace astia::tcp {
                     }
                 }
 
+                const u32 ceiling =
+                    connection::unacked_limit * static_cast<u32>(value.peer_mss);
+
+                if (value.cwnd > ceiling)
+                    value.cwnd = ceiling;
+
                 restart_timer(value);
             }
             else if (duplicate) {
@@ -544,8 +550,30 @@ namespace astia::tcp {
 
                 drive(send_segment(value, flag_ack, value.snd_nxt, value.rcv_nxt, {}));
 
-                enter_time_wait(value);
+                // Our FIN may still be unacknowledged (simultaneous close):
+                // that is CLOSING, not TIME-WAIT, until the ACK arrives.
+                if (value.snd_una == value.snd_nxt) {
+                    enter_time_wait(value);
+                }
+                else {
+                    value.state = connection_state::closing;
+
+                    restart_timer(value);
+                }
             }
+
+            return;
+        }
+
+        if (value.state == connection_state::closing) {
+            if (value.snd_una == value.snd_nxt) {
+                enter_time_wait(value);
+
+                return;
+            }
+
+            if (flags & flag_fin)
+                drive(send_segment(value, flag_ack, value.snd_nxt, value.rcv_nxt, {}));
 
             return;
         }
@@ -611,6 +639,13 @@ namespace astia::tcp {
                 store_pending(value, seq, data);
             }
 
+            drive(send_segment(value, flag_ack, value.snd_nxt, value.rcv_nxt, {}));
+        }
+        else if (!(flags & (flag_syn | flag_fin)) &&
+                 value.rx_space() > value.advertised_window) {
+            // The application drained the ring, so an empty segment (a
+            // zero-window probe or a stale ACK) must carry the reopened
+            // window; otherwise the peer waits for its next probe.
             drive(send_segment(value, flag_ack, value.snd_nxt, value.rcv_nxt, {}));
         }
 
@@ -703,6 +738,11 @@ namespace astia::tcp {
         value.recovery_point = value.snd_nxt;
         value.in_recovery    = true;
         value.rtt_pending    = false;
+
+        const u32 ceiling = connection::unacked_limit * static_cast<u32>(value.peer_mss);
+
+        if (value.cwnd > ceiling)
+            value.cwnd = ceiling;
 
         if (lost == nullptr)
             return;
@@ -851,17 +891,36 @@ namespace astia::tcp {
         u32 offset = 0;
 
         while (offset < data.size()) {
+            u32 tracked = 0;
+
+            for (const connection::unacked_segment& segment : value.unacked) {
+                if (segment.used)
+                    ++tracked;
+            }
+
+            // Every byte must land in a retransmission slot; otherwise a
+            // lost untracked segment could never be repaired.
+            const u32 capacity = (connection::unacked_limit - tracked) * value.peer_mss;
+            if (capacity == 0)
+                break;
+
             const u32 in_flight = value.snd_nxt - value.snd_una;
             const u32 limit =
                 value.cwnd < value.peer_window ? value.cwnd : value.peer_window;
             const u32 available = limit > in_flight ? limit - in_flight : 0;
+            const u32 sendable  = available < capacity ? available : capacity;
 
-            if (available == 0)
+            if (sendable == 0)
                 break;
 
-            const usz chunk = data.size() - offset < value.peer_mss ? data.size() - offset
-                              : available < value.peer_mss          ? available
-                                                                    : value.peer_mss;
+            usz chunk = data.size() - offset;
+
+            if (chunk > value.peer_mss)
+                chunk = value.peer_mss;
+
+            if (chunk > sendable)
+                chunk = sendable;
+
             if (chunk == 0)
                 break;
 
@@ -912,6 +971,15 @@ namespace astia::tcp {
 
         value.state = connection_state::closed;
         value.used  = false;
+    }
+
+    void tcp_protocol::retain(connection& value) {
+        ++value.refs;
+    }
+
+    void tcp_protocol::release(connection& value) {
+        if (value.refs != 0)
+            --value.refs;
     }
 
     void tcp_protocol::retransmit_trampoline(void* context) {
@@ -1254,6 +1322,8 @@ namespace astia::tcp {
         header->window         = static_cast<u16>(value.rx_space());
         header->checksum_value = 0;
         header->urgent         = 0;
+
+        value.advertised_window = header->window;
 
         if (options_bytes != nullptr) {
             options_bytes[0] = 2;
