@@ -36,6 +36,15 @@ namespace {
 
         ready = true;
     }
+
+    void check_string(const astia::strings::string& value, astia::string_view expected) {
+        ASTIA_CHECK(value.view().valid());
+        ASTIA_CHECK(value.view().size == value.size());
+        ASTIA_CHECK(value.view().equals(expected));
+        ASTIA_CHECK(value.c_str() != nullptr);
+        ASTIA_CHECK(value.c_str()[value.size()] == '\0');
+        ASTIA_CHECK(value.empty() == expected.empty());
+    }
 } // namespace
 
 ASTIA_TEST(string_default_is_empty_and_non_owning) {
@@ -251,6 +260,124 @@ ASTIA_TEST(string_append_self_survives_growth) {
 
     ASTIA_CHECK(value);
     ASTIA_CHECK(value.value.append(value.value.view()));
-    ASTIA_CHECK(value.value.view().equals({"abab", 4}));
-    ASTIA_CHECK(value.value.c_str()[4] == '\0');
+    check_string(value.value, {"abab", 4});
+}
+
+ASTIA_TEST(string_append_self_with_spare_capacity) {
+    init_heap();
+
+    auto value = astia::strings::string::try_from("abcdef");
+
+    ASTIA_CHECK(value);
+    ASTIA_CHECK(value.value.assign({"ab", 2}));
+    ASTIA_CHECK(value.value.append(value.value.view()));
+    check_string(value.value, {"abab", 4});
+}
+
+ASTIA_TEST(string_append_suffix_view_into_self_survives_growth) {
+    init_heap();
+
+    auto value = astia::strings::string::try_from("abcdef");
+
+    ASTIA_CHECK(value);
+
+    const astia::string_view suffix{value.value.c_str() + 1, 5};
+
+    ASTIA_CHECK(value.value.append(suffix));
+    check_string(value.value, {"abcdefbcdef", 11});
+}
+
+ASTIA_TEST(string_append_suffix_view_into_self_with_spare_capacity) {
+    init_heap();
+
+    auto value = astia::strings::string::try_from("abcdef");
+
+    ASTIA_CHECK(value);
+    ASTIA_CHECK(value.value.assign({"abc", 3}));
+
+    const astia::string_view suffix{value.value.c_str() + 1, 2};
+
+    ASTIA_CHECK(value.value.append(suffix));
+    check_string(value.value, {"abcbc", 5});
+}
+
+ASTIA_TEST(string_append_self_repeated_growth) {
+    init_heap();
+
+    auto value = astia::strings::string::try_from("ab");
+
+    ASTIA_CHECK(value);
+
+    char expected[64];
+
+    for (astia::usz i = 0; i < sizeof(expected); i += 2) {
+        expected[i]     = 'a';
+        expected[i + 1] = 'b';
+    }
+
+    astia::usz expected_size = 2;
+
+    for (astia::usz round = 0; round < 5; ++round) {
+        ASTIA_CHECK(value.value.append(value.value.view()));
+
+        expected_size *= 2;
+
+        ASTIA_CHECK(value.value.size() == expected_size);
+    }
+
+    check_string(value.value, {expected, sizeof(expected)});
+}
+
+ASTIA_TEST(string_append_empty_self_view_is_noop) {
+    init_heap();
+
+    astia::strings::string empty;
+
+    ASTIA_CHECK(empty.append(empty.view()));
+    check_string(empty, {});
+
+    auto value = astia::strings::string::try_from("value");
+
+    ASTIA_CHECK(value);
+    value.value.clear();
+    ASTIA_CHECK(value.value.append(value.value.view()));
+    check_string(value.value, {});
+    ASTIA_CHECK(value.value.append({"!", 1}));
+    check_string(value.value, {"!", 1});
+}
+
+ASTIA_TEST(string_append_self_oom_preserves_contents) {
+    init_heap();
+
+    auto value = astia::strings::string::try_from("seed");
+
+    ASTIA_CHECK(value);
+
+    {
+        astia_test::heap_exhaustion exhaustion;
+
+        ASTIA_CHECK(exhaustion.acquire());
+        ASTIA_CHECK(!value.value.append(value.value.view()));
+        check_string(value.value, {"seed", 4});
+        ASTIA_CHECK(!value.value.append({value.value.c_str() + 1, 3}));
+        check_string(value.value, {"seed", 4});
+        ASTIA_CHECK(value.value.assign(value.value.view()));
+        check_string(value.value, {"seed", 4});
+    }
+
+    ASTIA_CHECK(value.value.append(value.value.view()));
+    check_string(value.value, {"seedseed", 8});
+}
+
+ASTIA_TEST(string_assign_overlapping_view_preserves_contents) {
+    init_heap();
+
+    auto value = astia::strings::string::try_from("abcdef");
+
+    ASTIA_CHECK(value);
+
+    const astia::string_view overlap{value.value.c_str() + 2, 3};
+
+    ASTIA_CHECK(value.value.assign(overlap));
+    check_string(value.value, {"cde", 3});
 }
