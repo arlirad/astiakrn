@@ -51,6 +51,15 @@ namespace {
         }
     }
 
+    void write_header(uint8_t* ring, uint16_t offset, uint16_t status,
+                      uint16_t wire_length) {
+        const uint8_t header[] = {
+            static_cast<uint8_t>(status), static_cast<uint8_t>(status >> 8),
+            static_cast<uint8_t>(wire_length), static_cast<uint8_t>(wire_length >> 8)};
+
+        write_ring(ring, offset, header, sizeof header);
+    }
+
     void reclaim(void*, const tx_request*, int) {}
 
     void test_rx_ownership() {
@@ -156,6 +165,216 @@ namespace {
         assert(claim.release(fake_ops));
         assert(irq_state.unregister_calls == 0);
     }
+
+    void test_malformed_invalid_length_is_dropped_and_advanced() {
+        const uint32_t lengths[] = {0, 3, rx_ring_size, rx_ring_size + 1, 0xffffu};
+
+        for (uint32_t length : lengths) {
+            uint8_t        storage[rx_ring_allocation]{};
+            rx_ring        ring;
+            const uint16_t hardware_cursor = 64;
+
+            ring.reset(storage, 0);
+            write_header(storage, 0, rx_status_ok, static_cast<uint16_t>(length));
+
+            unsigned       deliveries = 0;
+            unsigned       drops      = 0;
+            const unsigned serviced   = drain_rx(
+                ring, hardware_cursor, rx_drain_limit,
+                [&deliveries](const rx_packet&) { ++deliveries; },
+                [&drops](uint16_t cursor, bool dropped) {
+                    assert(dropped);
+                    assert(cursor == hardware_cursor);
+
+                    ++drops;
+                });
+
+            assert(serviced == 1);
+            assert(drops == 1);
+            assert(deliveries == 0);
+            assert(ring.cursor() == hardware_cursor);
+            assert(!ring.pending(hardware_cursor));
+        }
+    }
+
+    void test_malformed_status_skips_to_aligned_next() {
+        const uint16_t statuses[] = {
+            0,
+            static_cast<uint16_t>(rx_status_ok | rx_status_frame_alignment),
+        };
+
+        for (uint16_t status : statuses) {
+            uint8_t        storage[rx_ring_allocation]{};
+            rx_ring        ring;
+            const uint16_t malformed_cursor = 32;
+            const uint16_t valid_cursor     = 48;
+            const uint16_t hardware_cursor  = 64;
+            const uint8_t  payload[]        = {1, 2, 3, 4, 5, 6, 7, 8};
+            const uint8_t  crc[]            = {9, 10, 11, 12};
+
+            ring.reset(storage, malformed_cursor);
+            write_header(storage, malformed_cursor, status, 12);
+            write_header(storage, valid_cursor, rx_status_ok, 12);
+            write_ring(storage, static_cast<uint16_t>(valid_cursor + rx_header_size),
+                       payload, sizeof payload);
+            write_ring(
+                storage,
+                static_cast<uint16_t>(valid_cursor + rx_header_size + sizeof payload),
+                crc, sizeof crc);
+
+            unsigned       deliveries = 0;
+            unsigned       drops      = 0;
+            const unsigned serviced   = drain_rx(
+                ring, hardware_cursor, rx_drain_limit,
+                [&deliveries, &payload, &storage](const rx_packet& packet) {
+                    assert(packet.view.ring_offset == valid_cursor);
+                    assert(packet.view.length == sizeof payload);
+                    assert(packet.view.first.data ==
+                             storage + valid_cursor + rx_header_size);
+
+                    for (uint16_t index = 0; index < sizeof payload; ++index) {
+                        assert(packet.view.first.data[index] == payload[index]);
+                    }
+
+                    ++deliveries;
+                },
+                [&drops](uint16_t cursor, bool dropped) {
+                    if (dropped) {
+                        assert(cursor == valid_cursor);
+
+                        ++drops;
+                    }
+                });
+
+            assert(serviced == 2);
+            assert(drops == 1);
+            assert(deliveries == 1);
+            assert(ring.cursor() == hardware_cursor);
+        }
+    }
+
+    void test_malformed_skip_spanning_wrap_preserves_following_packet() {
+        uint8_t        storage[rx_ring_allocation]{};
+        rx_ring        ring;
+        const uint16_t malformed_cursor  = static_cast<uint16_t>(rx_ring_size - 8);
+        const uint16_t valid_cursor      = 8;
+        const uint16_t hardware_cursor   = 20;
+        const uint8_t  wrapped_payload[] = {0x10, 0x11, 0x12, 0x13,
+                                            0x14, 0x15, 0x16, 0x17};
+        const uint8_t  valid_payload[]   = {0x20, 0x21, 0x22, 0x23};
+        const uint8_t  crc[]             = {9, 10, 11, 12};
+
+        ring.reset(storage, malformed_cursor);
+        write_header(storage, malformed_cursor, 0, 12);
+        write_ring(storage, static_cast<uint16_t>(malformed_cursor + rx_header_size),
+                   wrapped_payload, sizeof wrapped_payload);
+        write_header(storage, valid_cursor, rx_status_ok, 8);
+        write_ring(storage, static_cast<uint16_t>(valid_cursor + rx_header_size),
+                   valid_payload, sizeof valid_payload);
+        write_ring(
+            storage,
+            static_cast<uint16_t>(valid_cursor + rx_header_size + sizeof valid_payload),
+            crc, sizeof crc);
+
+        unsigned       deliveries = 0;
+        unsigned       drops      = 0;
+        const unsigned serviced   = drain_rx(
+            ring, hardware_cursor, rx_drain_limit,
+            [&deliveries, &valid_payload](const rx_packet& packet) {
+                assert(packet.view.length == sizeof valid_payload);
+
+                for (uint16_t index = 0; index < sizeof valid_payload; ++index) {
+                    assert(packet.view.first.data[index] == valid_payload[index]);
+                }
+
+                ++deliveries;
+            },
+            [&drops](uint16_t cursor, bool dropped) {
+                if (dropped) {
+                    assert(cursor == 8);
+
+                    ++drops;
+                }
+            });
+
+        assert(serviced == 2);
+        assert(drops == 1);
+        assert(deliveries == 1);
+        assert(ring.cursor() == hardware_cursor);
+    }
+
+    void test_malformed_recovery_publishes_capr() {
+        uint8_t        storage[rx_ring_allocation]{};
+        uint8_t        registers[0x100]{};
+        register_file  device_registers(registers, sizeof registers);
+        rx_ring        ring;
+        const uint16_t hardware_cursor = 64;
+
+        ring.reset(storage, 0);
+        write_header(storage, 0, rx_status_ok, 0);
+
+        auto publish = [&device_registers](uint16_t cursor, bool dropped) {
+            assert(dropped);
+            device_registers.write16(register_offset::current_address,
+                                     capr_for_cursor(cursor));
+        };
+
+        (void) drain_rx(
+            ring, hardware_cursor, rx_drain_limit,
+            [](const rx_packet&) { assert(false); }, publish);
+
+        assert(ring.cursor() == hardware_cursor);
+        assert(device_registers.read16(register_offset::current_address) ==
+               capr_for_cursor(hardware_cursor));
+    }
+
+    void test_malformed_without_hardware_progress_advances_header() {
+        uint8_t storage[rx_ring_allocation]{};
+        rx_ring ring;
+
+        ring.reset(storage, 0);
+        write_header(storage, 0, rx_status_ok, 0);
+
+        assert(ring.recover_malformed(0) == rx_recovery_result::reset);
+        assert(ring.cursor() == rx_header_size);
+    }
+
+    void test_repeated_malformed_drain_is_bounded() {
+        uint8_t        storage[rx_ring_allocation]{};
+        rx_ring        ring;
+        const uint16_t hardware_cursor = static_cast<uint16_t>(rx_ring_size - 4);
+
+        ring.reset(storage, 0);
+
+        for (uint32_t offset = 0; offset < rx_ring_size; offset += 16) {
+            write_header(storage, static_cast<uint16_t>(offset), 0, 12);
+        }
+
+        unsigned deliveries = 0;
+        unsigned drops      = 0;
+
+        auto deliver = [&deliveries](const rx_packet&) { ++deliveries; };
+        auto drop    = [&drops](uint16_t, bool dropped) {
+            assert(dropped);
+
+            ++drops;
+        };
+
+        const unsigned first =
+            drain_rx(ring, hardware_cursor, rx_drain_limit, deliver, drop);
+
+        assert(first == rx_drain_limit);
+        assert(drops == rx_drain_limit);
+        assert(deliveries == 0);
+        assert(ring.cursor() == rx_drain_limit * 16);
+
+        const unsigned second =
+            drain_rx(ring, hardware_cursor, rx_drain_limit, deliver, drop);
+
+        assert(second == rx_drain_limit);
+        assert(drops == 2 * rx_drain_limit);
+        assert(ring.cursor() == 2 * rx_drain_limit * 16);
+    }
 }
 
 int main() {
@@ -164,6 +383,12 @@ int main() {
 
     assert(pci_match(nullptr) == false);
     test_rx_ownership();
+    test_malformed_invalid_length_is_dropped_and_advanced();
+    test_malformed_status_skips_to_aligned_next();
+    test_malformed_skip_spanning_wrap_preserves_following_packet();
+    test_malformed_recovery_publishes_capr();
+    test_malformed_without_hardware_progress_advances_header();
+    test_repeated_malformed_drain_is_bounded();
     test_tx_ownership();
     test_intx_teardown_refusal_is_sticky();
     test_intx_claim_rejects_invalid_line();
