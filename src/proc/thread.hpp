@@ -34,6 +34,14 @@ namespace astia::proc {
 
     using kernel_entry = void (*)(void*);
 
+    /// Per-process CPU time accumulated from timer ticks, in kernel ticks.
+    /// cutime/cstime have no analogue here: a reaped child's records are
+    /// released, so the kernel retains no cumulative child accounting.
+    struct cpu_usage {
+        u64 user_ticks   = 0;
+        u64 system_ticks = 0;
+    };
+
     /// Architecture-neutral thread record.  The context/stack fields
     /// remain descriptive until the architecture context/TSS port lands.
     class thread {
@@ -138,6 +146,24 @@ namespace astia::proc {
 
         void charge_runtime(u64 amount) {
             _vruntime += amount;
+        }
+
+        u64 user_ticks() const {
+            return astia::atomic_ref<u64>(_user_ticks).load(astia::memory_order::relaxed);
+        }
+
+        u64 system_ticks() const {
+            return astia::atomic_ref<u64>(_system_ticks)
+                .load(astia::memory_order::relaxed);
+        }
+
+        /// Charge one timer tick to the mode the interrupted context ran in.
+        /// Only the tick's own CPU writes its thread's counter; readers see a
+        /// relaxed snapshot that can lag by at most one tick.
+        void charge_cpu_tick(bool from_user) {
+            u64& counter = from_user ? _user_ticks : _system_ticks;
+
+            astia::atomic_ref<u64>(counter).fetch_add(1, astia::memory_order::relaxed);
         }
 
         u64 entry() const {
@@ -375,6 +401,8 @@ namespace astia::proc {
         i32                     _nice                          = 0;
         u8                      _rt_priority                   = 0;
         u64                     _vruntime                      = 0;
+        mutable u64             _user_ticks                    = 0;
+        mutable u64             _system_ticks                  = 0;
         u64                     _entry                         = 0;
         u64                     _kernel_stack_top              = 0;
         u64                     _user_stack_top                = 0;
@@ -422,4 +450,9 @@ namespace astia::proc {
         i32                     _signal_stack_flags  = ASTIA_SS_DISABLE;
         bool                    _signal_stack_on_alt = false;
     };
+
+    /// Aggregate the counters of `count` thread slots.  Null slots are
+    /// skipped, so callers can pass a process's bounded thread table
+    /// directly without compacting it first.
+    cpu_usage sum_cpu_usage(thread* const* threads, u32 count);
 } // namespace astia::proc

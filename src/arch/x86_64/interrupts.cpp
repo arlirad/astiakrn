@@ -238,7 +238,7 @@ namespace astia::arch {
             pic::eoi(vector);
 
             if (tick_hook != nullptr)
-                tick_hook();
+                tick_hook((frame->cs & 3) != 0);
 
             return;
         }
@@ -248,7 +248,7 @@ namespace astia::arch {
             lapic::eoi();
 
             if (tick_hook != nullptr)
-                tick_hook();
+                tick_hook((frame->cs & 3) != 0);
 
             return;
         }

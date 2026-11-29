@@ -718,9 +718,9 @@ namespace astia::test {
 
             arch::syscall_return unassigned{};
 
-            if (sys::dispatch(static_cast<sys::syscall_id>(83), 0, 0, 0, 0, 0, 0,
+            if (sys::dispatch(static_cast<sys::syscall_id>(84), 0, 0, 0, 0, 0, 0,
                               unassigned) != -ENOSYS) {
-                logs::error("syscall id 83 is not unassigned");
+                logs::error("syscall id 84 is not unassigned");
 
                 return false;
             }

@@ -185,6 +185,16 @@ namespace astia::proc {
         return index < arch::platform::max_cpu_count ? current[index] : nullptr;
     }
 
+    bool current_cpu_usage(cpu_usage& usage) {
+        process* self = current_process();
+        if (self == nullptr)
+            return false;
+
+        usage = self->cpu_accounting();
+
+        return true;
+    }
+
     void terminate_current_if_killed() {
         auto* self = current_thread();
 

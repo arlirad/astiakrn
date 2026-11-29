@@ -19,11 +19,9 @@
  *
  * Return convention: >= 0 on success, or a negative value from
  * <astia/api/errno.h>.  Public syscall numbers are architecture-independent.
- * This tree is a deliberate, repository-only breaking migration: the table is
- * contiguous 0..82 and uname moved from 82 to 70.  There is no legacy 82
- * alias; new public calls append from 83.  The API_VERSION constant below
- * versions the AIO ring layout, not the syscall table, and is unchanged by
- * this migration.
+ * The table is contiguous 0..83; uname lives at 70 and new public calls append
+ * from 84.  The API_VERSION constant below versions the AIO ring layout, not
+ * the syscall table.
  *
  * Naming: constants are unprefixed — the astia/api/ include path is the
  * namespace — while types and functions keep the astia_ prefix because
@@ -70,7 +68,7 @@ extern "C" {
 enum { API_VERSION = 1 };
 
 /* ------------------------------------------------------------------ */
-/* syscall numbers — architecture-independent, contiguous 0..82.      */
+/* syscall numbers — architecture-independent, contiguous 0..83.      */
 /* ------------------------------------------------------------------ */
 
 enum {
@@ -159,6 +157,7 @@ enum {
     SYS_THREAD_COUNT          = 80,
     SYS_SETRESUID             = 81,
     SYS_SETRESGID             = 82,
+    SYS_TIMES                 = 83,
 };
 
 /* System power operations for astia_power().  These values are part of the
@@ -250,6 +249,20 @@ enum {
 };
 
 enum { ASTIA_PROCESS_SNAPSHOT_MAX = 64 };
+
+/* CPU accounting for the calling process, sampled by the 100 Hz timer.  All
+ * counters are in kernel ticks (tick_hz per second).  cutime_ticks and
+ * cstime_ticks are always zero: the kernel discards a reaped child's thread
+ * records and does not retain cumulative child accounting. */
+typedef struct astia_tms {
+    uint64_t elapsed_ticks;
+    uint64_t utime_ticks;
+    uint64_t stime_ticks;
+    uint64_t cutime_ticks;
+    uint64_t cstime_ticks;
+    uint32_t tick_hz;
+    uint32_t reserved;
+} astia_tms;
 
 /* ------------------------------------------------------------------ */
 /* dynamic library mapping                                             */
@@ -678,6 +691,12 @@ static inline long astia_setresuid(uint32_t r, uint32_t e, uint32_t s) {
 
 static inline long astia_setresgid(uint32_t r, uint32_t e, uint32_t s) {
     return astia_raw6(SYS_SETRESGID, r, e, s, 0, 0, 0);
+}
+
+/* Read elapsed ticks and this process's accumulated user/system CPU ticks.
+ * NULL is a valid output for callers that only want the elapsed value. */
+static inline long astia_times(astia_tms* output) {
+    return astia_raw6(SYS_TIMES, (long) output, 0, 0, 0, 0, 0);
 }
 
 static inline long astia_getgroups(int32_t n, uint32_t* g) {

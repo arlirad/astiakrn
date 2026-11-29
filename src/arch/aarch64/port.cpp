@@ -235,6 +235,6 @@ namespace astia::arch {
 namespace astia::arch::aarch64 {
     void notify_timer_tick() {
         if (tick_hook != nullptr)
-            tick_hook();
+            tick_hook(false);
     }
 } // namespace astia::arch::aarch64

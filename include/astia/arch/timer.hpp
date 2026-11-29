@@ -29,8 +29,9 @@ namespace astia::arch {
     timer_source current_timer_source();
 
     /// Callback invoked from the timer interrupt with interrupts masked.
-    /// The scheduler owns the policy; the architecture only delivers the
-    /// periodic event.
-    using timer_hook = void (*)();
+    /// `from_user` says whether the interrupted context was a userspace
+    /// thread; the scheduler uses it to split CPU accounting into user and
+    /// system time.  The architecture only delivers the periodic event.
+    using timer_hook = void (*)(bool from_user);
     bool register_timer_hook(timer_hook hook);
 } // namespace astia::arch

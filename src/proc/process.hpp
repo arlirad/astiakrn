@@ -452,6 +452,11 @@ namespace astia::proc {
             return count;
         }
 
+        /// Sum the CPU ticks charged to this process's live threads.  The
+        /// thread table's owning references are held under the lifecycle
+        /// lock, so a thread cannot be freed while its counters are read.
+        cpu_usage cpu_accounting();
+
         bool                     install_standard_streams();
         mm::shptr<fs::open_file> descriptor(fd_t fd) const;
         bool set_descriptor(fd_t fd, const mm::shptr<fs::open_file>& value);

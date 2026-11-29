@@ -533,4 +533,22 @@ namespace astia::proc {
             arch::cpu::halt();
         }
     }
+
+    cpu_usage sum_cpu_usage(thread* const* threads, u32 count) {
+        cpu_usage total{};
+
+        if (threads == nullptr)
+            return total;
+
+        for (u32 i = 0; i < count; ++i) {
+            thread* value = threads[i];
+            if (value == nullptr)
+                continue;
+
+            total.user_ticks += value->user_ticks();
+            total.system_ticks += value->system_ticks();
+        }
+
+        return total;
+    }
 } // namespace astia::proc

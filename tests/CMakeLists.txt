@@ -313,6 +313,14 @@ target_compile_options(astia_thread_park_test PRIVATE
         -ffunction-sections -fdata-sections)
 target_link_options(astia_thread_park_test PRIVATE -Wl,--gc-sections)
 astia_add_test_label(astia_thread_park_test "deterministic;proc")
+astia_add_host_test(astia_thread_cpu_accounting_test
+        thread_cpu_accounting_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/thread.cpp
+)
+target_compile_options(astia_thread_cpu_accounting_test PRIVATE
+        -ffunction-sections -fdata-sections)
+target_link_options(astia_thread_cpu_accounting_test PRIVATE -Wl,--gc-sections)
+astia_add_test_label(astia_thread_cpu_accounting_test "deterministic;proc")
 astia_add_host_test(astia_waiter_registry_test
         waiter_registry_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/thread.cpp
@@ -428,6 +436,11 @@ target_compile_options(astia_clock_syscalls_test PRIVATE
         -ffunction-sections -fdata-sections)
 target_link_options(astia_clock_syscalls_test PRIVATE -Wl,--gc-sections)
 astia_add_test_label(astia_clock_syscalls_test "deterministic;sys")
+astia_add_host_test(astia_times_syscall_test times_syscall_test.cpp)
+target_compile_options(astia_times_syscall_test PRIVATE
+        -ffunction-sections -fdata-sections)
+target_link_options(astia_times_syscall_test PRIVATE -Wl,--gc-sections)
+astia_add_test_label(astia_times_syscall_test "deterministic;sys")
 astia_add_host_test(astia_syscall_handler_prototype_test
         syscall_handler_prototype_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp

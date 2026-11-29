@@ -198,7 +198,7 @@ namespace astia::boot::aarch64::virt::sched {
         yield();
     }
 
-    void timer_tick() {
+    void timer_tick(bool) {
         if (!active)
             return;
 

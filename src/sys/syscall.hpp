@@ -100,6 +100,7 @@ namespace astia::sys {
         thread_count          = 80,
         setresuid             = 81,
         setresgid             = 82,
+        times                 = 83,
     };
 
     /// How many registers the ABI hands every trap — and so the most

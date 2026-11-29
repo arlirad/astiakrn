@@ -37,7 +37,7 @@ namespace astia::proc::scheduler {
     /// Move a queued runnable thread to another initialized CPU.
     bool migrate(thread* value, u32 cpu_index);
     bool wake(thread* value);
-    void tick();
+    void tick(bool from_user);
     bool runnable_ready();
     void yield();
     bool ready();

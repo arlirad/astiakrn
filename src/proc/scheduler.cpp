@@ -476,7 +476,7 @@ namespace astia::proc::scheduler {
         });
     }
 
-    void tick() {
+    void tick(bool from_user) {
         core::run_timers(arch::timer_ticks());
 
         sys::io_poll_tick();
@@ -485,9 +485,12 @@ namespace astia::proc::scheduler {
         proc::expire_alarms();
 
         thread* current = proc::current_thread();
+        if (current != nullptr) {
+            if (current->sched_class() == scheduling_class::normal)
+                current->charge_runtime(nice_charge(current->nice()));
 
-        if (current != nullptr && current->sched_class() == scheduling_class::normal)
-            current->charge_runtime(nice_charge(current->nice()));
+            current->charge_cpu_tick(from_user);
+        }
 
         // The timer handler must not switch stacks from inside IRQ dispatch.
         // The ISR epilogue consumes this request after dispatch has returned.

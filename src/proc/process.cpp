@@ -853,6 +853,18 @@ namespace astia::proc {
         return index < max_threads_per_process ? _threads[index] : mm::shptr<thread>{};
     }
 
+    cpu_usage process::cpu_accounting() {
+        arch::interrupt_spinlock_guard guard(_lifecycle_lock);
+
+        thread* threads[max_threads_per_process];
+
+        for (u32 i = 0; i < max_threads_per_process; ++i) {
+            threads[i] = _threads[i].get();
+        }
+
+        return sum_cpu_usage(threads, max_threads_per_process);
+    }
+
     void process::request_exit(thread* caller, i32 status) {
         thread* wake_list[max_threads_per_process];
 

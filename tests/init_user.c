@@ -9,6 +9,7 @@
  *
  *   1  getpid
  *   2-5   clock_gettime: read, range, wall-clock origin, no regression
+ *   30    times(): elapsed and CPU ticks grow under a busy loop
  *   6-7   io_setup + the ring's magic read *from ring 3* — proof that
  *         the ring is mapped user-accessible rather than kernel-only
  *   8-10  OPENAT /sbin/init through the ring
@@ -215,6 +216,35 @@ void c_main(const long* frame) {
     if (second.tv_sec < first.tv_sec ||
         (second.tv_sec == first.tv_sec && second.tv_nsec < first.tv_nsec))
         astia_exit(5);
+
+    /* --- times(): elapsed and CPU ticks ----------------------------- */
+    {
+        astia_tms before;
+        astia_tms after;
+
+        volatile unsigned long sink = 0;
+
+        if (astia_times(&before) != 0 || before.tick_hz != 100 ||
+            before.cutime_ticks != 0 || before.cstime_ticks != 0)
+            astia_exit(30);
+
+        do {
+            for (unsigned long i = 0; i < 10000; ++i) {
+                sink += i;
+            }
+
+            if (astia_times(&after) != 0)
+                astia_exit(30);
+        } while (after.elapsed_ticks < before.elapsed_ticks + 5);
+
+        if (after.elapsed_ticks < before.elapsed_ticks ||
+            after.utime_ticks < before.utime_ticks ||
+            after.stime_ticks < before.stime_ticks ||
+            after.utime_ticks + after.stime_ticks <=
+                before.utime_ticks + before.stime_ticks ||
+            after.utime_ticks + after.stime_ticks > after.elapsed_ticks)
+            astia_exit(30);
+    }
 
     /* --- the ring must be *our* memory ------------------------------ */
     if (astia_io_setup(8, 0, &ring) != 0 || ring == NULL)
