@@ -177,13 +177,22 @@ namespace astia::fs {
             explicit shared_position(u64 initial) : value(initial) {}
 
             u64            value;
+            u64            reserve_serial     = 0;
             u64            append_position    = 0;
             bool           append_initialized = false;
             u32            append_inflight    = 0;
-            core::spinlock append_lock;
+            core::spinlock lock;
+        };
+
+        struct position_reservation {
+            u64 base   = 0;
+            u64 length = 0;
+            u64 serial = 0;
         };
 
         mm::shptr<shared_position> position_state() const {
+            core::spinlock_guard guard(_position_init_lock);
+
             if (!_position_state) {
                 auto state = mm::share<shared_position>(_position);
                 if (state)
@@ -193,15 +202,98 @@ namespace astia::fs {
             return _position_state;
         }
 
+        /// Reserve a range of the shared position before the transfer starts.
+        /// Every concurrent caller on this description gets a disjoint range,
+        /// so no two reads or writes can resolve to the same bytes.
+        bool reserve_position(u64 length, position_reservation& reservation) {
+            auto state = position_state();
+            if (!state) {
+                if (length > ~u64{0} - _position)
+                    return false;
+
+                reservation.base   = _position;
+                reservation.length = length;
+                reservation.serial = 0;
+                _position += length;
+
+                return true;
+            }
+
+            core::spinlock_guard guard(state->lock);
+
+            if (length > ~u64{0} - state->value)
+                return false;
+
+            reservation.base   = state->value;
+            reservation.length = length;
+            reservation.serial = ++state->reserve_serial;
+            state->value += length;
+
+            return true;
+        }
+
+        /// Return the unused tail of a reservation.  Only the most recent
+        /// reservation owns the position's tail, so an earlier short
+        /// completion leaves the offset where the later range put it.
+        void commit_position(const position_reservation& reservation, i64 moved) {
+            const u64 used = moved > 0 ? static_cast<u64>(moved) : 0;
+
+            if (used >= reservation.length)
+                return;
+
+            auto state = position_state();
+            if (!state) {
+                _position = reservation.base + used;
+
+                return;
+            }
+
+            core::spinlock_guard guard(state->lock);
+
+            if (reservation.serial != state->reserve_serial)
+                return;
+
+            state->value = reservation.base + used;
+        }
+
+        /// Publish an append result without ever moving the position back:
+        /// reservations are handed out in ascending order.
+        void publish_position(u64 end) {
+            auto state = position_state();
+            if (!state) {
+                if (end > _position)
+                    _position = end;
+
+                return;
+            }
+
+            core::spinlock_guard guard(state->lock);
+
+            if (end > state->value)
+                state->value = end;
+        }
+
         u64 current_position() const {
-            return _position_state ? _position_state->value : _position;
+            auto state = position_state();
+            if (!state)
+                return _position;
+
+            core::spinlock_guard guard(state->lock);
+
+            return state->value;
         }
 
         void set_position(u64 value) {
-            if (_position_state)
-                _position_state->value = value;
-            else
+            auto state = position_state();
+            if (!state) {
                 _position = value;
+
+                return;
+            }
+
+            core::spinlock_guard guard(state->lock);
+
+            state->value = value;
         }
 
         long reserve_append(u32 length, u64* offset);
@@ -222,6 +314,7 @@ namespace astia::fs {
         mm::shptr<file>                    _parent;
         u64                                _position = 0;
         mutable mm::shptr<shared_position> _position_state;
+        mutable core::spinlock             _position_init_lock;
         u32                                _flags;
         file_mode                          _mode{};
         bool                               _has_path = false;

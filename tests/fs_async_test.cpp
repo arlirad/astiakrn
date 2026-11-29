@@ -6,7 +6,25 @@
 #include <astia/fs.hpp>
 
 #include <atomic>
+#include <cstdlib>
 #include <thread>
+
+namespace astia::mm::heap {
+    optional<u8*> alloc(usz bytes) {
+        if (bytes == 0)
+            return error_t::einval;
+
+        void* memory = std::malloc(bytes);
+        if (memory == nullptr)
+            return error_t::enomem;
+
+        return static_cast<u8*>(memory);
+    }
+
+    void free(void* pointer) {
+        std::free(pointer);
+    }
+} // namespace astia::mm::heap
 
 namespace {
     enum class submit_mode {
