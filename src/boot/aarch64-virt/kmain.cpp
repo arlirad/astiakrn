@@ -401,6 +401,26 @@ namespace {
         return false;
     }
 
+    [[nodiscard]] bool ranges_exclude(const astia::mm::memory_map& usable,
+                                      const astia::mm::memory_map& reserved) {
+        for (astia::usz index = 0; index < usable.count(); ++index) {
+            const astia::mm::memory_region& region = usable[index];
+
+            if (region.type != astia::mm::memory_type::usable)
+                continue;
+
+            for (astia::usz other = 0; other < reserved.count(); ++other) {
+                const astia::mm::memory_region& excluded = reserved[other];
+
+                if (ranges_overlap(region.base, region.size, excluded.base,
+                                   excluded.size))
+                    return false;
+            }
+        }
+
+        return true;
+    }
+
     [[nodiscard]] bool gic_conflicts_with_ram(const astia::mm::memory_map& regions,
                                               astia::u64 base, astia::u64 size) {
         for (astia::usz index = 0; index < regions.count(); ++index) {
@@ -546,13 +566,38 @@ extern "C" [[noreturn]] void astia_aarch64_early_main(astia::u64 entry_x0) {
     if (!range_within(info.memory, image_start, image_size))
         fail(console, "kernel image is outside usable RAM");
 
+    if (!range_within(info.memory, dtb_address, dtb_size))
+        fail(console, "DTB is outside usable RAM");
+
+    // The usable set handed onward must not contain firmware reservations or
+    // boot data the kernel still owns. Build it once, before anything maps or
+    // allocates from it, so a reservation can never be mapped as normal RAM.
+    astia::mm::memory_map boot_reserved = info.reserved;
+
+    if (!boot_reserved.try_add(image_start, image_size,
+                               astia::mm::memory_type::reserved) ||
+        !boot_reserved.try_add(dtb_address, dtb_size, astia::mm::memory_type::reserved))
+        fail(console, "boot reservation map is full");
+
+    astia::mm::memory_map usable;
+
+    if (!astia::mm::usable_without_reserved(info.memory, boot_reserved, usable) ||
+        usable.count() == 0)
+        fail(console, "usable RAM map is empty after exclusions");
+
+    if (!ranges_exclude(usable, boot_reserved))
+        fail(console, "usable RAM overlaps a reserved range");
+
+    print_memory(console, usable, "usable: ");
+    console.write_line("usable: reserved-excluded=1");
+
     page_map map = page_map::create();
 
     if (!map.valid())
         fail(console, "page-table arena allocation failed");
 
-    for (astia::usz index = 0; index < info.memory.count(); ++index) {
-        const astia::mm::memory_region& region = info.memory[index];
+    for (astia::usz index = 0; index < usable.count(); ++index) {
+        const astia::mm::memory_region& region = usable[index];
 
         if (region.type != astia::mm::memory_type::usable)
             continue;
@@ -582,9 +627,9 @@ extern "C" [[noreturn]] void astia_aarch64_early_main(astia::u64 entry_x0) {
                                   info.gic.redistributor_size))
         fail(console, "GICv3 range exceeds the address policy");
 
-    if (gic_conflicts_with_ram(info.memory, info.gic.distributor_base,
+    if (gic_conflicts_with_ram(usable, info.gic.distributor_base,
                                info.gic.distributor_size) ||
-        gic_conflicts_with_ram(info.memory, info.gic.redistributor_base,
+        gic_conflicts_with_ram(usable, info.gic.redistributor_base,
                                info.gic.redistributor_size))
         fail(console, "GICv3 range overlaps usable RAM");
 
