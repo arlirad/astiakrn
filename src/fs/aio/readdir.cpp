@@ -8,8 +8,8 @@ namespace astia::io::aio::operations {
                astia_sqe sqe, [[maybe_unused]] core::cltoken token) noexcept {
             const bool by_handle = (sqe.op_flags & ASTIA_AIO_READDIR_FD) != 0;
 
-            char path[256];
-            char resolved[256];
+            char path[fs::path_max];
+            char resolved[fs::path_max];
 
             fs::file_type type = fs::directory_unknown;
             astia_dirent  result{};
@@ -28,9 +28,10 @@ namespace astia::io::aio::operations {
                 index = sqe.offset;
             }
             else {
-                if (!memory::copy_in_string(span<char>(path, sizeof path),
-                                            memory::user_ptr<char>(sqe.offset)))
-                    co_return -EFAULT;
+                long copy_rc = copy_user_string(path, sizeof path,
+                                                memory::user_ptr<char>(sqe.offset));
+                if (copy_rc < 0)
+                    co_return static_cast<i32>(copy_rc);
 
                 auto* current = proc::current_process();
                 if (current == nullptr)

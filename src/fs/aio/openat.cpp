@@ -24,11 +24,12 @@ namespace astia::io::aio::operations {
                astia_sqe sqe, [[maybe_unused]] core::cltoken token) noexcept {
             // The pathname is user memory: copy it into the kernel rather
             // than letting the VFS walk a raw user pointer.
-            char path[256];
+            char path[fs::path_max];
 
-            if (!memory::copy_in_string(span<char>(path, sizeof path),
-                                        memory::user_ptr<char>(sqe.address)))
-                co_return -EFAULT;
+            long copy_rc =
+                copy_user_string(path, sizeof path, memory::user_ptr<char>(sqe.address));
+            if (copy_rc < 0)
+                co_return static_cast<i32>(copy_rc);
 
             // A directory-only open cannot also demand creation: the create
             // branch publishes regular files, so the combination is invalid
@@ -39,7 +40,7 @@ namespace astia::io::aio::operations {
 
             auto* current = proc::current_process();
 
-            char resolved[256];
+            char resolved[fs::path_max];
 
             if (current == nullptr)
                 co_return -EINVAL;

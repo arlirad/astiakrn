@@ -166,6 +166,22 @@ namespace {
         return capture.result(0);
     }
 
+    i32 submit_mkfifo(char* path, u32 mode) {
+        using namespace aio::test_support;
+
+        cq_capture           capture;
+        aio::ring::ring_slot slot{};
+        astia_sqe            sqe = sqe_for(OP_MKFIFO);
+
+        sqe.address = reinterpret_cast<u64>(path);
+        sqe.aux     = mode;
+
+        if (!aio::registry::dispatch(slot, &capture.ring, sqe))
+            return -EIO;
+
+        return capture.result(0);
+    }
+
     i32 submit_symlinkat(char* target, char* path) {
         using namespace aio::test_support;
 
@@ -350,6 +366,45 @@ namespace {
         }
 
         return *left == *right;
+    }
+
+    void make_tmp_path(char* buffer, usz length, char fill = 'a') {
+        constexpr char prefix[] = "/tmp/";
+
+        usz at = 0;
+
+        for (; prefix[at] != '\0' && at < length; ++at) {
+            buffer[at] = prefix[at];
+        }
+
+        while (at < length) {
+            buffer[at++] = fill;
+        }
+
+        buffer[length] = '\0';
+    }
+
+    void expect_path_handlers_reject(char* path) {
+        char target[] = "t";
+
+        ASTIA_CHECK(submit_openat(path, 0) == -ENAMETOOLONG);
+        ASTIA_CHECK(submit_chmod_path(path, 0644) == -ENAMETOOLONG);
+        ASTIA_CHECK(submit_chown_path(path, 0, 0) == -ENAMETOOLONG);
+        ASTIA_CHECK(submit_utimensat(path) == -ENAMETOOLONG);
+        ASTIA_CHECK(submit_mkdirat(path, 0755) == -ENAMETOOLONG);
+        ASTIA_CHECK(submit_mkfifo(path, 0010644u) == -ENAMETOOLONG);
+        ASTIA_CHECK(submit_unlinkat(path) == -ENAMETOOLONG);
+        ASTIA_CHECK(submit_renameat(path, path) == -ENAMETOOLONG);
+        ASTIA_CHECK(submit_linkat(path, path) == -ENAMETOOLONG);
+        ASTIA_CHECK(submit_symlinkat(target, path) == -ENAMETOOLONG);
+
+        astia_stat stat_out{};
+
+        ASTIA_CHECK(submit_statx(path, AT_FDCWD, 0, &stat_out) == -ENAMETOOLONG);
+
+        astia_dirent entry{};
+
+        ASTIA_CHECK(submit_readdir_path(path, 0, &entry) == -ENAMETOOLONG);
     }
 
     core::hook::outcome swap_open_target(const char* path) {
@@ -1535,6 +1590,94 @@ ASTIA_TEST(aio_filesystem_readlinkat_rejects_overlong_path) {
     path[sizeof path - 1] = '\0';
 
     ASTIA_CHECK(submit_readlinkat(path, buffer, sizeof buffer) == -ENAMETOOLONG);
+}
+
+ASTIA_TEST(aio_filesystem_300_byte_path_reaches_handler) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_directory("/tmp", 0777, uid_t{0}, gid_t{0});
+    set_node_mode(astia::fs::file_mode(astia::fs::file_type::regular,
+                                       astia::fs::default_file_permissions));
+    set_open_file(aio_test::make_open_file(new aio_test::fake_file));
+
+    char path[301];
+
+    make_tmp_path(path, 300);
+
+    ASTIA_CHECK(submit_openat(path, 0) == 3);
+    ASTIA_CHECK(descriptor_present(3));
+}
+
+ASTIA_TEST(aio_filesystem_max_path_minus_one_is_accepted) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_directory("/tmp", 0777, uid_t{0}, gid_t{0});
+    set_node_mode(astia::fs::file_mode(astia::fs::file_type::regular,
+                                       astia::fs::default_file_permissions));
+
+    char path[fs::path_max];
+    char other[fs::path_max];
+
+    make_tmp_path(path, fs::path_max - 1, 'a');
+    make_tmp_path(other, fs::path_max - 1, 'b');
+
+    set_open_file(mm::share<fs::open_file>(
+        path, astia::fs::file_mode(astia::fs::file_type::regular,
+                                   astia::fs::default_file_permissions)));
+
+    ASTIA_CHECK(submit_openat(path, 0) == 3);
+    ASTIA_CHECK(submit_chmod_path(path, 0644) == 0);
+    ASTIA_CHECK(submit_chown_path(path, 0, 0) == 0);
+    ASTIA_CHECK(submit_utimensat(path) == 0);
+    ASTIA_CHECK(submit_mkdirat(path, 0755) == 0);
+    ASTIA_CHECK(submit_unlinkat(path) == 0);
+    ASTIA_CHECK(submit_renameat(path, other) == 0);
+    ASTIA_CHECK(submit_linkat(path, other) == 0);
+
+    astia_dirent entry{};
+
+    ASTIA_CHECK(submit_readdir_path(path, 0, &entry) == 1);
+
+    astia_stat info{};
+
+    ASTIA_CHECK(submit_statx(path, AT_FDCWD, 0, &info) == 0);
+}
+
+ASTIA_TEST(aio_filesystem_path_handlers_reject_overlong_path) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    char at_limit[fs::path_max + 1];
+    char beyond[fs::path_max + 2];
+
+    make_tmp_path(at_limit, fs::path_max, 'x');
+    make_tmp_path(beyond, fs::path_max + 1, 'y');
+
+    expect_path_handlers_reject(at_limit);
+    expect_path_handlers_reject(beyond);
+}
+
+ASTIA_TEST(aio_filesystem_unreadable_path_stays_efault) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    char path[301];
+
+    make_tmp_path(path, 300);
+
+    set_memory_allowed(false);
+
+    ASTIA_CHECK(submit_openat(path, 0) == -EFAULT);
+
+    set_memory_allowed(true);
 }
 
 ASTIA_TEST(aio_filesystem_utimensat_requires_owner_or_write) {

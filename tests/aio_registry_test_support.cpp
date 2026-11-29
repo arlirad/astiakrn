@@ -83,18 +83,6 @@ namespace astia::io::aio::test_support {
             return *left == *right;
         }
 
-        void copy_path(char* destination, const char* source) {
-            usz length = 0;
-
-            while (length + 1 < node_override_path_max && source[length] != '\0') {
-                destination[length] = source[length];
-
-                ++length;
-            }
-
-            destination[length] = '\0';
-        }
-
         void copy_text(char* destination, usz capacity, const char* source) {
             usz length = 0;
 
@@ -105,6 +93,11 @@ namespace astia::io::aio::test_support {
             }
 
             destination[length] = '\0';
+        }
+
+        template <usz Capacity>
+        void copy_path(char (&destination)[Capacity], const char* source) {
+            copy_text(destination, Capacity, source);
         }
 
         char process_root_value[fs::path_max] = "/";
@@ -342,10 +335,10 @@ namespace astia::io::aio::test_support {
                 source.null())
                 return false;
 
-            const usz limit = source.empty() ? destination.length() - 1 : source.length();
+            const usz limit  = source.empty() ? destination.length() : source.length();
             usz       length = 0;
 
-            while (length < limit && length + 1 < destination.length()) {
+            while (length < limit && length < destination.length()) {
                 const char value = static_cast<char>(source[length]);
 
                 destination[length] = value;
