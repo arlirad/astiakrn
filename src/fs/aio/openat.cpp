@@ -127,7 +127,7 @@ namespace astia::io::aio::operations {
             mm::shptr<fs::open_file> handle;
 
             if (existing_mode.is_directory()) {
-                handle = fs::open_directory_verified(resolved, checked);
+                handle = fs::open_directory_verified(resolved, checked, &open_error);
             }
             else if (creating) {
                 const auto requested = mapper<fs::file_permissions>::from(
@@ -147,12 +147,9 @@ namespace astia::io::aio::operations {
                 handle = fs::open_verified(resolved, sqe.op_flags, checked, &open_error);
             }
 
-            if (!handle) {
-                if (exclusive)
-                    co_return -EEXIST;
-
-                co_return open_error != 0 ? open_error : -ENOENT;
-            }
+            if (!handle)
+                co_return open_error != 0 ? static_cast<i32>(open_error)
+                                          : (creating ? -EIO : -ENOENT);
 
             // The decisive check runs on the object that was actually bound,
             // so a metadata read that raced the replacement cannot authorize

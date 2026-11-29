@@ -82,6 +82,9 @@ namespace astia::io::aio::test_support {
     void clear_copy_out_fault();
 
     void set_open_file(const mm::shptr<fs::open_file>& file);
+    void set_open_error(long error);
+    void set_read_only(bool read_only);
+    void set_resolve_error(long error);
     void set_pipe_files(const mm::shptr<fs::open_file>& read_end,
                         const mm::shptr<fs::open_file>& write_end);
     void set_socket_file(const mm::shptr<fs::open_file>& file);

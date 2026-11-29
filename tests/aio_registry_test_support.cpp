@@ -36,6 +36,9 @@ namespace astia::io::aio::test_support {
         proc::process*       current = nullptr;
         descriptor_entry     descriptors[proc::max_process_fds];
         mm::shptr<open_file> open_file_value;
+        long                 open_error_value    = 0;
+        bool                 read_only_value     = false;
+        long                 resolve_error_value = 0;
         mm::shptr<open_file> pipe_read_value;
         mm::shptr<open_file> pipe_write_value;
         mm::shptr<open_file> socket_value;
@@ -437,6 +440,9 @@ namespace astia::io::aio::test_support {
         readlink_target[0]         = '\0';
         readlink_target_length     = 0;
         open_file_value            = {};
+        open_error_value           = 0;
+        read_only_value            = false;
+        resolve_error_value        = 0;
         pipe_read_value            = {};
         pipe_write_value           = {};
         socket_value               = {};
@@ -582,6 +588,18 @@ namespace astia::io::aio::test_support {
 
     void set_open_file(const mm::shptr<open_file>& file) {
         open_file_value = file;
+    }
+
+    void set_open_error(long error) {
+        detail::open_error_value = error;
+    }
+
+    void set_read_only(bool read_only) {
+        detail::read_only_value = read_only;
+    }
+
+    void set_resolve_error(long error) {
+        detail::resolve_error_value = error;
     }
 
     void set_pipe_files(const mm::shptr<open_file>& read_end,
@@ -1237,6 +1255,9 @@ namespace astia::proc {
         if (buffer.null() || buffer.empty())
             return -EINVAL;
 
+        if (::astia::io::aio::test_support::detail::resolve_error_value != 0)
+            return ::astia::io::aio::test_support::detail::resolve_error_value;
+
         return ::astia::io::aio::test_support::detail::resolve_in_root(
             ::astia::io::aio::test_support::detail::process_root_value,
             ::astia::io::aio::test_support::detail::process_cwd_value, path,
@@ -1252,6 +1273,9 @@ namespace astia::proc {
             return -ENOENT;
 
         ::astia::io::aio::test_support::detail::resolve_follow_final_value = follow_final;
+
+        if (::astia::io::aio::test_support::detail::resolve_error_value != 0)
+            return ::astia::io::aio::test_support::detail::resolve_error_value;
 
         if (path[0] == '/' || dirfd.value == AT_FDCWD)
             return compose_path(path, buffer);
@@ -1406,16 +1430,26 @@ namespace astia::fs {
         return _parent ? _parent->chmod(permissions) : -EBADF;
     }
 
-    mm::shptr<open_file> open(const char*, u32, long*) {
+    mm::shptr<open_file> open(const char*, u32, long* error) {
+        if (::astia::io::aio::test_support::detail::open_error_value != 0) {
+            if (error != nullptr)
+                *error = ::astia::io::aio::test_support::detail::open_error_value;
+
+            return {};
+        }
+
         return ::astia::io::aio::test_support::open_file_value;
     }
 
     mm::shptr<open_file> open_directory(const char*) {
+        if (::astia::io::aio::test_support::detail::open_error_value != 0)
+            return {};
+
         return ::astia::io::aio::test_support::open_file_value;
     }
 
-    mm::shptr<open_file> open_path(const char*, u32, long*) {
-        return ::astia::io::aio::test_support::open_file_value;
+    mm::shptr<open_file> open_path(const char* path, u32 flags, long* error) {
+        return open(path, flags, error);
     }
 
     mm::shptr<open_file> open_verified(const char* path, u32 flags,
@@ -1446,21 +1480,40 @@ namespace astia::fs {
     }
 
     mm::shptr<open_file> open_directory_verified(const char*          path,
-                                                 const node_identity& expected) {
-        if (node_type(path) != file_type::directory)
+                                                 const node_identity& expected,
+                                                 long*                error) {
+        if (node_type(path) != file_type::directory) {
+            if (error != nullptr)
+                *error = -ENOTDIR;
+
             return {};
+        }
 
         auto result = open_directory(path);
-        if (!result)
+        if (!result) {
+            if (error != nullptr && *error == 0)
+                *error = ::astia::io::aio::test_support::detail::open_error_value != 0
+                             ? ::astia::io::aio::test_support::detail::open_error_value
+                             : -EIO;
+
             return {};
+        }
 
         const node_identity current = node_identity_of(path);
 
-        if (expected.device != 0 && current.device != expected.device)
-            return {};
+        if (expected.device != 0 && current.device != expected.device) {
+            if (error != nullptr)
+                *error = -EAGAIN;
 
-        if (expected.inode != 0 && current.inode != expected.inode)
             return {};
+        }
+
+        if (expected.inode != 0 && current.inode != expected.inode) {
+            if (error != nullptr)
+                *error = -EAGAIN;
+
+            return {};
+        }
 
         return result;
     }
@@ -1497,7 +1550,7 @@ namespace astia::fs {
     }
 
     bool read_only_path(const char*) {
-        return false;
+        return ::astia::io::aio::test_support::detail::read_only_value;
     }
 
     long resolve_path(const char* path, char* buffer, u32 capacity, bool) {

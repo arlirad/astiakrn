@@ -1007,13 +1007,21 @@ namespace astia::fs {
 
     mm::shptr<open_file> open_verified(const char* path, u32 flags,
                                        const node_identity& expected, long* error) {
-        if (path == nullptr || path[0] != '/')
+        if (path == nullptr || path[0] != '/') {
+            if (error != nullptr)
+                *error = -EINVAL;
+
             return {};
+        }
 
         mount_operation operation(path);
 
-        if (!operation)
+        if (!operation) {
+            if (error != nullptr)
+                *error = -ENOENT;
+
             return {};
+        }
 
         if (expected.device != 0 && operation.instance()->device() != expected.device) {
             if (error != nullptr)
@@ -1030,6 +1038,9 @@ namespace astia::fs {
                 result->set_path(path);
                 result->attach_mount(operation.instance());
             }
+            else if (error != nullptr) {
+                *error = -ENOMEM;
+            }
 
             return result;
         }
@@ -1040,6 +1051,9 @@ namespace astia::fs {
             result->set_path(path);
             result->attach_mount(operation.instance());
         }
+        else if (error != nullptr && *error == 0) {
+            *error = -ENOENT;
+        }
 
         return result;
     }
@@ -1048,13 +1062,21 @@ namespace astia::fs {
                                                 const node_identity&       expected,
                                                 const creation_attributes& attributes,
                                                 long*                      error) {
-        if (path == nullptr || path[0] != '/')
+        if (path == nullptr || path[0] != '/') {
+            if (error != nullptr)
+                *error = -EINVAL;
+
             return {};
+        }
 
         mount_operation operation(path);
 
-        if (!operation)
+        if (!operation) {
+            if (error != nullptr)
+                *error = -ENOENT;
+
             return {};
+        }
 
         if (expected.device != 0 && operation.instance()->device() != expected.device) {
             if (error != nullptr)
@@ -1070,6 +1092,9 @@ namespace astia::fs {
             if (result) {
                 result->set_path(path);
                 result->attach_mount(operation.instance());
+            }
+            else if (error != nullptr) {
+                *error = -ENOMEM;
             }
 
             return result;
@@ -1082,42 +1107,90 @@ namespace astia::fs {
             result->set_path(path);
             result->attach_mount(operation.instance());
         }
+        else if (error != nullptr && *error == 0) {
+            *error = -EIO;
+        }
 
         return result;
     }
 
     mm::shptr<open_file> open_directory_verified(const char*          path,
-                                                 const node_identity& expected) {
-        if (path == nullptr || path[0] != '/' || node_type(path) != directory_dir)
+                                                 const node_identity& expected,
+                                                 long*                error) {
+        if (path == nullptr || path[0] != '/') {
+            if (error != nullptr)
+                *error = -EINVAL;
+
             return {};
+        }
+
+        const file_type initial_type = node_type(path);
+
+        if (initial_type != directory_dir) {
+            if (error != nullptr)
+                *error = initial_type == directory_unknown ? -ENOENT : -ENOTDIR;
+
+            return {};
+        }
 
         mount_operation operation(path);
 
-        if (!operation)
-            return {};
+        if (!operation) {
+            if (error != nullptr)
+                *error = -ENOENT;
 
-        if (expected.device != 0 && operation.instance()->device() != expected.device)
             return {};
+        }
+
+        if (expected.device != 0 && operation.instance()->device() != expected.device) {
+            if (error != nullptr)
+                *error = -EAGAIN;
+
+            return {};
+        }
 
         auto result = operation.instance()->open_verified(
             relative_path(*operation.entry(), path), ASTIA_AIO_O_DIRECTORY,
-            expected.inode, nullptr);
+            expected.inode, error);
         if (!result) {
+            if (error != nullptr && *error != 0 && *error != -ENOENT)
+                return {};
+
             const node_identity current = node_identity_of(path);
 
-            if (expected.device != 0 && current.device != expected.device)
-                return {};
+            if (expected.device != 0 && current.device != expected.device) {
+                if (error != nullptr)
+                    *error = -EAGAIN;
 
-            if (expected.inode != 0 && current.inode != expected.inode)
                 return {};
+            }
 
-            if (node_type(path) != directory_dir)
+            if (expected.inode != 0 && current.inode != expected.inode) {
+                if (error != nullptr)
+                    *error = -EAGAIN;
+
                 return {};
+            }
+
+            const file_type current_type = node_type(path);
+
+            if (current_type != directory_dir) {
+                if (error != nullptr)
+                    *error = current_type == directory_unknown ? -ENOENT : -ENOTDIR;
+
+                return {};
+            }
 
             result = mm::share<open_file>(path, node_mode(path));
+
+            if (!result && error != nullptr)
+                *error = -ENOMEM;
         }
 
         if (result) {
+            if (error != nullptr)
+                *error = 0;
+
             result->set_path(path);
             result->attach_mount(operation.instance());
         }

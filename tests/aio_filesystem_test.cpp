@@ -850,6 +850,107 @@ ASTIA_TEST(aio_filesystem_openat_directory_alone_rejects_existing_file) {
     ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_DIRECTORY) == -ENOTDIR);
 }
 
+ASTIA_TEST(aio_filesystem_openat_write_directory_is_eisdir) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_directory("/shared", 0755, uid_t{0}, gid_t{0});
+
+    char path[] = "/shared";
+
+    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_WRONLY) == -EISDIR);
+}
+
+ASTIA_TEST(aio_filesystem_openat_non_directory_component_is_enotdir) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_resolve_error(-ENOTDIR);
+
+    char path[] = "/tmp/file/child";
+
+    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_RDONLY) == -ENOTDIR);
+
+    set_resolve_error(0);
+}
+
+ASTIA_TEST(aio_filesystem_openat_missing_file_is_enoent) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_node_mode("/tmp/missing", fs::file_mode{});
+
+    char path[] = "/tmp/missing";
+
+    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_RDONLY) == -ENOENT);
+}
+
+ASTIA_TEST(aio_filesystem_openat_create_on_read_only_mount_is_erofs) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_directory("/rom", 0777, uid_t{0}, gid_t{0});
+    set_node_mode("/rom/new", fs::file_mode{});
+    set_read_only(true);
+
+    char path[] = "/rom/new";
+
+    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY) == -EROFS);
+
+    set_read_only(false);
+}
+
+ASTIA_TEST(aio_filesystem_openat_create_reports_backend_error) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_directory("/shared", 0777, uid_t{0}, gid_t{0});
+    set_node_mode("/shared/new", fs::file_mode{});
+    set_open_error(-ENOSPC);
+
+    char path[] = "/shared/new";
+
+    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY) == -ENOSPC);
+
+    set_open_error(0);
+}
+
+ASTIA_TEST(aio_filesystem_openat_create_excl_existing_file_is_eexist) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_directory("/shared", 0777, uid_t{0}, gid_t{0});
+    set_file("/shared/existing", 0666, uid_t{0}, gid_t{0});
+
+    char path[] = "/shared/existing";
+
+    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_CREAT | ASTIA_AIO_O_EXCL |
+                                        ASTIA_AIO_O_WRONLY) == -EEXIST);
+}
+
+ASTIA_TEST(aio_filesystem_openat_unsearchable_parent_is_eacces) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_process_credentials(uid_t{1000}, gid_t{1000});
+    set_directory("/private", 0700, uid_t{0}, gid_t{0});
+    set_file("/private/file", 0644, uid_t{0}, gid_t{0});
+    set_open_file(aio_test::make_open_file(new aio_test::fake_file));
+
+    char path[] = "/private/file";
+
+    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_RDONLY) == -EACCES);
+
+    restore_credentials();
+}
+
 ASTIA_TEST(aio_filesystem_openat_requires_search_on_parent) {
     using namespace aio::test_support;
 
