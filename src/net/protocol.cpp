@@ -129,8 +129,7 @@ namespace astia::net {
         co_return co_await value->send(request);
     }
 
-    void rx(protocol_id id, link& egress, const link_address& source,
-            packet_view payload) {
+    void rx(protocol_id id, link& egress, const address& source, packet_view payload) {
         protocol_packet packet{};
 
         packet.egress      = &egress;

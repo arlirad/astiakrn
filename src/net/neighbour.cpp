@@ -20,7 +20,7 @@ namespace astia::net {
             protocol_id  protocol = protocol_id::none;
             u8           length   = 0;
             u8           address[protocol_address::max_length]{};
-            link_address resolved{};
+            net::address resolved{};
             bool         used = false;
         };
 
@@ -36,7 +36,7 @@ namespace astia::net {
             protocol_id                    protocol = protocol_id::none;
             u8                             length   = 0;
             u8                             address[protocol_address::max_length]{};
-            core::completion<link_address> done{};
+            core::completion<net::address> done{};
             u8                             refs       = 0;
             bool                           registered = false;
         };
@@ -273,9 +273,9 @@ namespace astia::net {
         }
     }
 
-    core::task<link_address> discover(link& egress, protocol_id protocol,
-                                      span<const u8> address, core::cltoken token,
-                                      bool nonblock) {
+    core::task<address> discover(link& egress, protocol_id protocol,
+                                 span<const u8> address, core::cltoken token,
+                                 bool nonblock) {
         if (token.canceled())
             co_return error_t::ecanceled;
 
@@ -337,7 +337,7 @@ namespace astia::net {
     }
 
     void learn(link& egress, protocol_id protocol, span<const u8> address,
-               const link_address& resolved) {
+               const net::address& resolved) {
         if (protocol == protocol_id::none || address.empty() ||
             address.size() > protocol_address::max_length || !resolved.valid())
             return;
