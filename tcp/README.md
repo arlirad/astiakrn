@@ -8,6 +8,9 @@ Loadable `protocol_id::tcp` implementation on the async IPv4 path.
   - passive/active open (SYN, SYN-ACK, ACK) with a listener backlog
     (`listen(..., backlog)`); an accepted child is handed out once and a
     full backlog drops new SYNs,
+  - per-connection randomised initial sequence numbers,
+  - a persist timer probes a zero peer window with an out-of-window ACK
+    (1 s doubling to 60 s) until the window reopens,
   - in-order receive ring with out-of-order reassembly; a zero-window
     probe is answered with the space the application has drained,
   - peer window tracking and blocking async send,
@@ -21,7 +24,9 @@ Loadable `protocol_id::tcp` implementation on the async IPv4 path.
     LAST_ACK, and a TIME_WAIT linger of 2xMSL (60 s, MSL taken as 30 s);
     a duplicate segment restarts the timer,
   - RST for unknown segments and hard abort; sockets retain the TCB so a
-    closed connection slot is not recycled under a live descriptor.
+    closed connection slot is not recycled under a live descriptor,
+  - when the 32-entry table is full, an unreferenced TIME_WAIT TCB is
+    reclaimed for the new connection.
 - MSS is negotiated in SYN/SYN-ACK and caps outgoing segments.
 
 `connection` exposes the async-native surface:

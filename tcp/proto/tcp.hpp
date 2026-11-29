@@ -54,11 +54,13 @@ namespace astia::tcp {
 
         /// MSL is taken as 30 s (RFC 9293 allows an engineering choice), so an
         /// active closer lingers for 2xMSL = 60 s in TIME-WAIT.
-        static constexpr u64 time_wait_ticks   = 60 * 1000;
-        static constexpr u64 initial_rto_ticks = 1000;
-        static constexpr u64 min_rto_ticks     = 1000;
-        static constexpr u64 max_rto_ticks     = 60 * 1000;
-        static constexpr u8  default_backlog   = 8;
+        static constexpr u64 time_wait_ticks       = 60 * 1000;
+        static constexpr u64 initial_rto_ticks     = 1000;
+        static constexpr u64 min_rto_ticks         = 1000;
+        static constexpr u64 max_rto_ticks         = 60 * 1000;
+        static constexpr u64 initial_persist_ticks = 1000;
+        static constexpr u64 max_persist_ticks     = 60 * 1000;
+        static constexpr u8  default_backlog       = 8;
 
         connection_state state = connection_state::closed;
         endpoint         local{};
@@ -155,6 +157,11 @@ namespace astia::tcp {
         u64  rto_ticks   = initial_rto_ticks;
         bool timer_armed = false;
 
+        /// Persist timer: a zero peer window with no data in flight is probed
+        /// with an out-of-window ACK until the window opens again.
+        u64  persist_ticks = initial_persist_ticks;
+        bool persisting    = false;
+
         u32 buffered() const {
             arch::interrupt_spinlock_guard guard(rx_lock);
 
@@ -184,6 +191,8 @@ namespace astia::tcp {
     /// ACK and FIN.  Retransmission and out-of-order reassembly are separate.
     class tcp_protocol final : public net::protocol {
         public:
+        tcp_protocol();
+
         static constexpr u16 max_connections = 32;
         static constexpr u16 mss             = 1400;
 
@@ -256,9 +265,18 @@ namespace astia::tcp {
         void enter_time_wait(connection& value);
         void expire_time_wait(connection& value);
         void restart_timer(connection& value);
+        void start_persist(connection& value);
+        void stop_persist(connection& value);
+        void persist(connection& value);
         void sample_rtt(connection& value, u64 sample);
         void fast_retransmit(connection& value);
         u32  flight_size(const connection& value) const;
+
+        /// Recycle a TIME_WAIT TCB when the fixed table is exhausted.
+        bool evict();
+
+        /// Randomised initial sequence number (RFC 9293, 3.4.1).
+        u32 next_isn();
 
         core::task<void> send_segment(connection& value, u16 flags, u32 seq, u32 ack,
                                       span<const u8> payload, bool track = true);
@@ -268,8 +286,9 @@ namespace astia::tcp {
 
         static void retransmit_trampoline(void* context);
         static void time_wait_trampoline(void* context);
+        static void persist_trampoline(void* context);
 
         connection _connections[max_connections]{};
-        u32        _next_sequence = 0x1000;
+        u32        _isn_state = 0;
     };
 } // namespace astia::tcp
