@@ -31,7 +31,7 @@ namespace astia::boot::aarch64::virt::sched {
     bool                 sleep_until(u64 deadline_ms);
     void                 yield();
     void                 reschedule_from_irq();
-    void                 timer_tick();
+    void                 timer_tick(bool from_user);
     const evidence&      stats();
     policy::thread_state thread_state(i32 id);
     u32                  wake_count(i32 id);

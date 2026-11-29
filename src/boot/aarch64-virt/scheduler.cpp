@@ -198,7 +198,10 @@ namespace astia::boot::aarch64::virt::sched {
         yield();
     }
 
-    void timer_tick(bool) {
+    void timer_tick(bool from_user) {
+        // AArch64 has no userspace yet: every tick is kernel (system) time.
+        (void) from_user;
+
         if (!active)
             return;
 
