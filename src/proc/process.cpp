@@ -1273,18 +1273,17 @@ namespace astia::proc {
             !value->claim_owned_user_stack())
             return;
 
-        const u64 stack_top = value->user_stack_top();
+        u64 base  = value->user_stack_base();
+        usz bytes = value->user_stack_size();
 
-        value->clear_user_stack_metadata();
+        if (!value->user_stack_metadata_supported()) {
+            base  = 0;
+            bytes = 0;
 
-        u64 base  = 0;
-        usz bytes = 0;
-
-        {
             arch::interrupt_spinlock_guard guard(_mmap_lock);
 
             for (mmap_region* it = _mmap_regions; it != nullptr; it = it->next) {
-                if (it->stack && it->covers(stack_top - 1)) {
+                if (it->stack && it->covers(value->user_stack_top() - 1)) {
                     base  = it->base;
                     bytes = static_cast<usz>(it->size());
 
@@ -1293,10 +1292,17 @@ namespace astia::proc {
             }
         }
 
-        if (base != 0 && bytes != 0)
-            (void) unmap(base, bytes);
+        value->clear_user_stack_metadata();
 
-        value->owns_user_stack(false);
+        if (base == 0 || bytes == 0)
+            return;
+
+        const u64 page_bytes = mm::phys_region::frame_size;
+        const u64 first      = (base + page_bytes - 1) & ~(page_bytes - 1);
+        const u64 last       = (base + bytes) & ~(page_bytes - 1);
+
+        if (last > first)
+            (void) unmap(first, last - first);
     }
 
     bool process::add_waiter(thread* value) {
@@ -1864,8 +1870,9 @@ namespace astia::proc {
             value->user_stack_metadata_unsupported();
 
         if (!scheduler::wake(value.get())) {
-            release_thread(value.get());
+            release_thread_stack(value.get());
             release_thread_tls(value.get());
+            release_thread(value.get());
 
             return {};
         }
