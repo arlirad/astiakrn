@@ -201,6 +201,7 @@ astia_add_test_label(acpi_corpus_test "acpi;host;deterministic")
 astia_add_host_test(astia_shutdown_host_test shutdown_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/shutdown.cpp)
 target_compile_definitions(astia_shutdown_host_test PRIVATE ASTIA_HOST_TEST=1)
+target_link_libraries(astia_shutdown_host_test PRIVATE Threads::Threads)
 astia_add_test_label(astia_shutdown_host_test "core;shutdown;host;deterministic")
 astia_add_host_test(astia_memory_map_test memory_map_test.cpp)
 astia_add_host_test(astia_pvh_test pvh_test.cpp ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/virt/pvh.cpp)
