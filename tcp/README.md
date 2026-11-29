@@ -24,6 +24,9 @@ Loadable `protocol_id::tcp` implementation on the async IPv4 path.
     negotiated every ACK provides a sample,
   - RFC 7323 timestamps: negotiation in SYN/SYN-ACK, TSecr echoing,
     PAWS duplicate rejection and per-ACK RTT measurement,
+  - ICMP frag-needed feedback shrinks the path MSS for matching
+    connections; a queued segment larger than the new MSS is retransmitted
+    in MSS-sized pieces with the remainder kept at the advanced sequence,
   - RFC 2018 SACK: SACK-permitted negotiation, receiver SACK blocks
     (recent block first, up to three with timestamps), sender-side
     marking of selectively acknowledged segments, and next-hole repair
