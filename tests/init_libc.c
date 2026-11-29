@@ -484,6 +484,8 @@ static void* libc_cross_futex_worker(void* opaque) {
 
 static volatile unsigned int libc_futex_cancel_word;
 static volatile int          libc_futex_cancel_ready;
+static volatile int          libc_futex_cancel_go;
+static volatile int          libc_futex_cancel_observed;
 static volatile int          libc_futex_cancel_returned;
 static volatile int          libc_futex_cancel_result;
 
@@ -494,6 +496,12 @@ static void* libc_futex_cancel_worker(void* opaque) {
 
     libc_futex_cancel_result   = futex_wait((unsigned int*) &libc_futex_cancel_word, 0);
     libc_futex_cancel_returned = 1;
+
+    while (!libc_futex_cancel_go) {
+        sched_yield();
+    }
+
+    libc_futex_cancel_observed = astia_thread_cancel_pending() > 0;
 
     pthread_testcancel();
 
@@ -5944,15 +5952,24 @@ int main(int argc, char** argv) {
             return 157;
     }
 
-    /* A pending cancellation must not tear down a futex wait that did not
-       opt in to cancellation.  The waiter stays parked until a real wake,
-       and the request is delivered at the thread's next cancellation point. */
+    /* A non-cancelable futex wait registers, stays parked until a real wake,
+       and completes with zero; a later cancellation request is then
+       delivered at the thread's next cancellation point.  The main proves
+       the worker's registration with FUTEX_WAKE: the syscall reports only
+       waiters it removed, so a nonzero result cannot be produced until the
+       worker has parked.  The request is sent after that wake, so the wait
+       has already completed and no scheduling window decides the outcome.
+       (A request that is already pending when a non-cancelable wait starts
+       is the kernel gap tracked in #1199; the deferred-while-parked logic is
+       pinned deterministically by astia_futex_test.) */
     {
         pthread_t worker;
         void*     result = NULL;
 
         libc_futex_cancel_word     = 0;
         libc_futex_cancel_ready    = 0;
+        libc_futex_cancel_go       = 0;
+        libc_futex_cancel_observed = 0;
         libc_futex_cancel_returned = 0;
         libc_futex_cancel_result   = -1;
 
@@ -5963,29 +5980,29 @@ int main(int argc, char** argv) {
             sched_yield();
         }
 
-        /* Let the worker publish its waiter before the request lands. */
-        for (int i = 0; i < 8; ++i) {
-            sched_yield();
+        int wake_result = 0;
+
+        /* A zero result only means the worker is still on its way into the
+           wait; the bound is a safety net for a wait that never registers. */
+        for (int i = 0; i < 4096 && wake_result == 0; ++i) {
+            wake_result = futex_wake((unsigned int*) &libc_futex_cancel_word, 1);
+            if (wake_result == 0)
+                sched_yield();
         }
+
+        if (wake_result != 1)
+            return 382;
 
         if (pthread_cancel(worker) != 0)
             return 380;
 
-        /* Bounded proof that the request did not complete the wait. */
-        for (int i = 0; i < 64; ++i) {
-            sched_yield();
-        }
-
-        if (libc_futex_cancel_returned || libc_futex_cancel_result != -1)
-            return 381;
-
-        libc_futex_cancel_word = 1;
-
-        if (futex_wake((unsigned int*) &libc_futex_cancel_word, 1) != 1)
-            return 382;
+        libc_futex_cancel_go = 1;
 
         if (pthread_join(worker, &result) != 0 || result != PTHREAD_CANCELED)
             return 383;
+
+        if (!libc_futex_cancel_observed || !libc_futex_cancel_returned)
+            return 385;
 
         if (libc_futex_cancel_result != 0)
             return 384;
