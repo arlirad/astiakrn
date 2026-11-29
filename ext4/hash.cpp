@@ -1,4 +1,4 @@
-#include "ext4_hash.hpp"
+#include "hash.hpp"
 
 namespace astia::ext4 {
     namespace {

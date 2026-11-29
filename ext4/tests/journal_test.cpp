@@ -1,6 +1,6 @@
-#include "ext4_dir.hpp"
-#include "ext4_extent.hpp"
-#include "ext4_journal.hpp"
+#include "dir.hpp"
+#include "extent.hpp"
+#include "journal.hpp"
 
 #include <cstdio>
 #include <cstring>

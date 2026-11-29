@@ -1,7 +1,7 @@
 #pragma once
 
-#include "ext4_disk.hpp"
-#include "ext4_extent.hpp"
+#include "disk.hpp"
+#include "extent.hpp"
 
 namespace astia::ext4 {
     inline constexpr u32 journal_magic = 0xC03B3998;

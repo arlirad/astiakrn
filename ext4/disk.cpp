@@ -1,4 +1,4 @@
-#include "ext4_disk.hpp"
+#include "disk.hpp"
 
 #include <astia/arch/cpu.hpp>
 

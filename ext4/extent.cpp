@@ -1,6 +1,6 @@
-#include "ext4_extent.hpp"
+#include "extent.hpp"
 
-#include "ext4_indirect.hpp"
+#include "indirect.hpp"
 
 namespace astia::ext4 {
     namespace {

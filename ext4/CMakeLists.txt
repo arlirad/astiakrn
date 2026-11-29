@@ -2,27 +2,27 @@
 
 set(ASTIA_EXT4_SOURCES
         module_main.cpp
-        ext4_mount.cpp
-        ext4_file.cpp
-        ext4_reader.cpp
-        ext4_disk.cpp
-        ext4_space.cpp
-        ext4_extent.cpp
-        ext4_indirect.cpp
-        ext4_dir.cpp
-        ext4_hash.cpp
-        ext4_journal.cpp)
+        mount.cpp
+        file.cpp
+        reader.cpp
+        disk.cpp
+        space.cpp
+        extent.cpp
+        indirect.cpp
+        dir.cpp
+        hash.cpp
+        journal.cpp)
 
 set(ASTIA_EXT4_LOCAL_HEADERS
         ${CMAKE_CURRENT_SOURCE_DIR}/ext4.hpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/ext4_reader.hpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/ext4_disk.hpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/ext4_space.hpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/ext4_extent.hpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/ext4_indirect.hpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/ext4_dir.hpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/ext4_hash.hpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/ext4_journal.hpp)
+        ${CMAKE_CURRENT_SOURCE_DIR}/reader.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/disk.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/space.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/extent.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/indirect.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/dir.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/hash.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/journal.hpp)
 
 set(ASTIA_EXT4_ABI_HEADERS
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/api/aio.h
@@ -110,16 +110,16 @@ add_custom_command(
                 -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/tests/support
                 -I${CMAKE_CURRENT_SOURCE_DIR}
-                ${CMAKE_CURRENT_SOURCE_DIR}/tests/ext4_test.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_reader.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_disk.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/test.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/reader.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/disk.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/main.cpp
                 ${ASTIA_EXT4_TASK_RUNTIME}
                 ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
                 -o ${ASTIA_EXT4_UNIT}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/ext4_test.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_reader.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_disk.cpp
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/test.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/reader.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/disk.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/main.cpp
                 ${ASTIA_EXT4_TASK_RUNTIME}
                 ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/test.hpp
@@ -139,19 +139,19 @@ add_custom_command(
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${CMAKE_CURRENT_SOURCE_DIR}
-                ${CMAKE_CURRENT_SOURCE_DIR}/tests/ext4_disk_test.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_disk.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_reader.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_space.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_indirect.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/disk_test.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/disk.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/reader.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/space.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/indirect.cpp
                 ${ASTIA_EXT4_TASK_RUNTIME}
                 ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
                 -o ${ASTIA_EXT4_DISK_UNIT}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/ext4_disk_test.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_disk.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_reader.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_space.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_indirect.cpp
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/disk_test.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/disk.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/reader.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/space.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/indirect.cpp
                 ${ASTIA_EXT4_TASK_RUNTIME}
                 ${ASTIA_EXT4_LOCAL_HEADERS}
                 ${ASTIA_EXT4_ABI_HEADERS}
@@ -169,21 +169,21 @@ add_custom_command(
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${CMAKE_CURRENT_SOURCE_DIR}
-                ${CMAKE_CURRENT_SOURCE_DIR}/tests/ext4_extent_test.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_disk.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_reader.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_space.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_extent.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_indirect.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/extent_test.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/disk.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/reader.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/space.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/extent.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/indirect.cpp
                 ${ASTIA_EXT4_TASK_RUNTIME}
                 ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
                 -o ${ASTIA_EXT4_EXTENT_UNIT}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/ext4_extent_test.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_disk.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_reader.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_space.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_extent.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_indirect.cpp
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/extent_test.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/disk.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/reader.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/space.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/extent.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/indirect.cpp
                 ${ASTIA_EXT4_TASK_RUNTIME}
                 ${ASTIA_EXT4_LOCAL_HEADERS}
                 ${ASTIA_EXT4_ABI_HEADERS}
@@ -201,25 +201,25 @@ add_custom_command(
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${CMAKE_CURRENT_SOURCE_DIR}
-                ${CMAKE_CURRENT_SOURCE_DIR}/tests/ext4_dir_test.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_disk.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_reader.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_space.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_extent.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_indirect.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_dir.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_hash.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/dir_test.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/disk.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/reader.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/space.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/extent.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/indirect.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/dir.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/hash.cpp
                 ${ASTIA_EXT4_TASK_RUNTIME}
                 ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
                 -o ${ASTIA_EXT4_DIR_UNIT}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/ext4_dir_test.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_disk.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_reader.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_space.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_extent.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_indirect.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_dir.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_hash.cpp
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/dir_test.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/disk.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/reader.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/space.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/extent.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/indirect.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/dir.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/hash.cpp
                 ${ASTIA_EXT4_TASK_RUNTIME}
                 ${ASTIA_EXT4_LOCAL_HEADERS}
                 ${ASTIA_EXT4_ABI_HEADERS}
@@ -238,26 +238,26 @@ add_custom_command(
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${CMAKE_CURRENT_SOURCE_DIR}
-                ${CMAKE_CURRENT_SOURCE_DIR}/tests/ext4_journal_test.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_disk.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_reader.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_space.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_extent.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_indirect.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_dir.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_hash.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_journal.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/journal_test.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/disk.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/reader.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/space.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/extent.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/indirect.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/dir.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/hash.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/journal.cpp
                 ${ASTIA_EXT4_TASK_RUNTIME}
                 ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
                 -o ${ASTIA_EXT4_JOURNAL_UNIT}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/ext4_journal_test.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_disk.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_reader.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_space.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_extent.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_indirect.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_dir.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/ext4_journal.cpp
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/journal_test.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/disk.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/reader.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/space.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/extent.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/indirect.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/dir.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/journal.cpp
                 ${ASTIA_EXT4_TASK_RUNTIME}
                 ${ASTIA_EXT4_LOCAL_HEADERS}
                 ${ASTIA_EXT4_ABI_HEADERS}

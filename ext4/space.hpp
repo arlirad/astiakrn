@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ext4_disk.hpp"
+#include "disk.hpp"
 
 namespace astia::ext4 {
     /// Number of inode numbers that belong to `group`; a tail group may be

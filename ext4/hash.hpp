@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ext4_disk.hpp"
+#include "disk.hpp"
 
 namespace astia::ext4 {
     inline constexpr u32 superblock_flag_signed_hash   = 0x0001;

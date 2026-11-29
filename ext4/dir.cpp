@@ -1,4 +1,4 @@
-#include "ext4_dir.hpp"
+#include "dir.hpp"
 
 #include <astia/api/errno.h>
 
@@ -6,8 +6,8 @@
 #include <astia/log.hpp>
 #endif
 
-#include "ext4_extent.hpp"
-#include "ext4_hash.hpp"
+#include "extent.hpp"
+#include "hash.hpp"
 
 namespace astia::ext4 {
 #if !defined(ASTIA_HOST_TEST)

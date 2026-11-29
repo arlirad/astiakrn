@@ -1,7 +1,7 @@
 #pragma once
 
-#include "ext4_disk.hpp"
-#include "ext4_space.hpp"
+#include "disk.hpp"
+#include "space.hpp"
 
 namespace astia::ext4 {
     class extent {

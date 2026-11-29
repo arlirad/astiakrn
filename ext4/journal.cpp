@@ -1,4 +1,4 @@
-#include "ext4_journal.hpp"
+#include "journal.hpp"
 
 namespace astia::ext4 {
     namespace {

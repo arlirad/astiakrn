@@ -6,11 +6,11 @@
 #include <astia/mm/share.hpp>
 #include <astia/mm/shptr.hpp>
 
-#include "ext4_dir.hpp"
-#include "ext4_disk.hpp"
-#include "ext4_extent.hpp"
-#include "ext4_journal.hpp"
-#include "ext4_space.hpp"
+#include "dir.hpp"
+#include "disk.hpp"
+#include "extent.hpp"
+#include "journal.hpp"
+#include "space.hpp"
 
 namespace astia::ext4 {
     class mount;

@@ -5,7 +5,7 @@
 #include <astia/core/task.hpp>
 #include <astia/optional.hpp>
 
-#include "ext4_reader.hpp"
+#include "reader.hpp"
 
 namespace astia::ext4 {
     class journal;

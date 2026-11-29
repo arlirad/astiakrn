@@ -1,6 +1,6 @@
-#include "ext4_disk.hpp"
-#include "ext4_indirect.hpp"
-#include "ext4_space.hpp"
+#include "disk.hpp"
+#include "indirect.hpp"
+#include "space.hpp"
 
 #include <cstdio>
 #include <cstring>

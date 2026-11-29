@@ -10,7 +10,7 @@
 #include "arena.hpp"
 #include "devfs.hpp"
 #include "ext4.hpp"
-#include "ext4_space.hpp"
+#include "space.hpp"
 #include <sys/stat.h>
 
 #include <cerrno>

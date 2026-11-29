@@ -1,9 +1,9 @@
 # ext4 module
 
 A loadable ext4 filesystem for Astia. The module owns the on-disk layer
-(`ext4_reader.*`, `ext4_disk.*`, `ext4_space.*`, `ext4_extent.*`,
-`ext4_dir.*`) and the VFS adapter (`ext4.hpp`, `ext4_mount.cpp`,
-`ext4_file.cpp`), and registers one `astia::ext4::filesystem` factory with the
+(`reader.*`, `disk.*`, `space.*`, `extent.*`,
+`dir.*`) and the VFS adapter (`ext4.hpp`, `mount.cpp`,
+`file.cpp`), and registers one `astia::ext4::filesystem` factory with the
 kernel filesystem registry from `module_main.cpp`.
 
 ## Contract
@@ -218,7 +218,7 @@ table of 64 open inodes; opening another inode when it is full fails.
 
 ## Tests
 
-- `ext4_unit` builds `tests/ext4_test.cpp` against the reader on the host.
+- `ext4_unit` builds `tests/test.cpp` against the reader on the host.
 - `ext4_disk_test` runs the volume and allocator layers against `mke2fs`
   fixtures and injects device write failures through `tests/run_disk_test.sh`.
   Its `fail` phase performs one successful write, fails the next device write,
