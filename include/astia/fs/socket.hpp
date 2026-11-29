@@ -48,6 +48,13 @@ namespace astia::fs {
 
         virtual long getsockopt(u32 level, u32 name, u32* value) = 0;
 
+        /// Apply one integer socket option.  Backends that do not implement
+        /// an option keep the default (or return -EINVAL for unknown names).
+        virtual long setsockopt([[maybe_unused]] u32 level, [[maybe_unused]] u32 name,
+                                [[maybe_unused]] u32 value) {
+            return -ENOPROTOOPT;
+        }
+
         /// Report the bound local or connected peer address in the same
         /// wire layout bind() accepts.  Backends that cannot report it keep
         /// the default -EOPNOTSUPP.
