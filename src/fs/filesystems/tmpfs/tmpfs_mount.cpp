@@ -843,8 +843,10 @@ namespace astia::fs::filesystems {
             if (old_path == nullptr || new_path == nullptr)
                 return -EINVAL;
 
-            if (node_type_unlocked(old_path) != directory_reg)
-                return node_type_unlocked(old_path) == directory_dir ? -EPERM : -ENOENT;
+            const file_type source_type = node_type_unlocked(old_path);
+
+            if (source_type != directory_reg && source_type != directory_lnk)
+                return source_type == directory_dir ? -EPERM : -ENOENT;
 
             if (node_type_unlocked(new_path) != directory_unknown)
                 return -EEXIST;

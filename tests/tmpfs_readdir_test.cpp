@@ -480,6 +480,87 @@ ASTIA_TEST(tmpfs_mkdir_rejects_symlink_entries_without_following) {
     ASTIA_CHECK(mount.node_type("/plain") == astia::fs::directory_dir);
 }
 
+ASTIA_TEST(fs_link_path_links_a_symlink_without_following) {
+    initialize_filesystem();
+
+    (void) astia::fs::remove_path("/tmp/link-alias", false);
+    (void) astia::fs::remove_path("/tmp/link-src", false);
+
+    ASTIA_CHECK(astia::fs::make_symlink("/tmp/link-missing", "/tmp/link-src") == 0);
+    ASTIA_CHECK(astia::fs::link_path("/tmp/link-src", "/tmp/link-alias") == 0);
+
+    ASTIA_CHECK(astia::fs::node_type("/tmp/link-alias") == astia::fs::directory_lnk);
+    ASTIA_CHECK(astia::fs::node_inode("/tmp/link-alias") ==
+                astia::fs::node_inode("/tmp/link-src"));
+    ASTIA_CHECK(astia::fs::node_type("/tmp/link-missing") ==
+                astia::fs::directory_unknown);
+
+    char target[64]{};
+
+    ASTIA_CHECK(astia::fs::read_symlink("/tmp/link-alias", target, sizeof target) ==
+                static_cast<long>(__builtin_strlen("/tmp/link-missing")));
+    ASTIA_CHECK(std::strcmp(target, "/tmp/link-missing") == 0);
+
+    (void) astia::fs::remove_path("/tmp/link-alias", false);
+    (void) astia::fs::remove_path("/tmp/link-src", false);
+}
+
+ASTIA_TEST(fs_link_path_follows_a_symlink_only_when_requested) {
+    initialize_filesystem();
+
+    (void) astia::fs::remove_path("/tmp/follow-alias", false);
+    (void) astia::fs::remove_path("/tmp/follow-link", false);
+    (void) astia::fs::remove_path("/tmp/follow-target", false);
+
+    auto target = astia::fs::open_creating("/tmp/follow-target",
+                                           ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY, {});
+
+    ASTIA_CHECK(target);
+    ASTIA_CHECK(astia::fs::make_symlink("/tmp/follow-target", "/tmp/follow-link") == 0);
+    ASTIA_CHECK(astia::fs::link_path("/tmp/follow-link", "/tmp/follow-alias", true) == 0);
+
+    ASTIA_CHECK(astia::fs::node_type("/tmp/follow-alias") == astia::fs::directory_reg);
+    ASTIA_CHECK(astia::fs::node_inode("/tmp/follow-alias") ==
+                astia::fs::node_inode("/tmp/follow-target"));
+    ASTIA_CHECK(astia::fs::node_type("/tmp/follow-link") == astia::fs::directory_lnk);
+
+    (void) astia::fs::remove_path("/tmp/follow-alias", false);
+    (void) astia::fs::remove_path("/tmp/follow-link", false);
+    (void) astia::fs::remove_path("/tmp/follow-target", false);
+}
+
+ASTIA_TEST(fs_link_path_rejects_an_existing_new_path_without_following_it) {
+    initialize_filesystem();
+
+    (void) astia::fs::remove_path("/tmp/exists-src", false);
+    (void) astia::fs::remove_path("/tmp/exists-new", false);
+
+    auto source = astia::fs::open_creating("/tmp/exists-src",
+                                           ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY, {});
+
+    ASTIA_CHECK(source);
+    ASTIA_CHECK(astia::fs::make_symlink("/tmp/exists-missing", "/tmp/exists-new") == 0);
+    ASTIA_CHECK(astia::fs::link_path("/tmp/exists-src", "/tmp/exists-new") == -EEXIST);
+    ASTIA_CHECK(astia::fs::node_type("/tmp/exists-new") == astia::fs::directory_lnk);
+
+    (void) astia::fs::remove_path("/tmp/exists-new", false);
+    (void) astia::fs::remove_path("/tmp/exists-src", false);
+}
+
+ASTIA_TEST(fs_link_path_rejects_a_directory_old_path) {
+    initialize_filesystem();
+
+    (void) astia::fs::remove_path("/tmp/link-dir-alias", false);
+    (void) astia::fs::remove_path("/tmp/link-dir", true);
+
+    ASTIA_CHECK(astia::fs::make_directory("/tmp/link-dir", directory_mode()) == 0);
+    ASTIA_CHECK(astia::fs::link_path("/tmp/link-dir", "/tmp/link-dir-alias") == -EPERM);
+    ASTIA_CHECK(astia::fs::node_type("/tmp/link-dir-alias") ==
+                astia::fs::directory_unknown);
+
+    (void) astia::fs::remove_path("/tmp/link-dir", true);
+}
+
 ASTIA_TEST(tmpfs_node_limit_reports_enospc_for_a_new_file) {
     initialize_runtime();
 
