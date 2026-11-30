@@ -610,6 +610,81 @@ namespace {
         astia::net::unregister_protocol(protocol);
     }
 
+    void test_peek_and_readiness_notifier() {
+        astia::tcp::tcp_protocol protocol;
+        capture_ipv4             ipv4;
+        capture_link             link;
+
+        assert(astia::net::register_protocol(protocol));
+        assert(astia::net::register_protocol(ipv4));
+
+        auto* listener = protocol.listen(endpoint_of(local_ip, 80));
+
+        assert(listener != nullptr);
+
+        auto* child = establish(protocol, link, *listener);
+
+        assert(child != nullptr);
+
+        static u32 ready_calls;
+
+        ready_calls = 0;
+
+        // This is the callback the socket adapter installs so poll()/select()
+        // parked on the AIO ring wake when the connection makes progress.
+        child->ready_notifier = [](void*) { ++ready_calls; };
+        child->ready_context  = child;
+
+        const char payload[] = "hello";
+
+        deliver(protocol, link, *child, child->rcv_nxt,
+                reinterpret_cast<const u8*>(payload), 5);
+
+        assert(child->buffered() == 5);
+        assert(ready_calls != 0);
+
+        u8  output[8]{};
+        i64 peeked = protocol.try_peek(*child, astia::span<u8>(output, sizeof output));
+
+        assert(peeked == 5);
+        assert(std::memcmp(output, "hello", 5) == 0);
+
+        // A peek must not consume: a second peek sees the same bytes.
+        std::memset(output, 0, sizeof output);
+
+        peeked = protocol.try_peek(*child, astia::span<u8>(output, sizeof output));
+
+        assert(peeked == 5);
+        assert(std::memcmp(output, "hello", 5) == 0);
+        assert(child->buffered() == 5);
+
+        std::memset(output, 0, sizeof output);
+
+        const i64 received =
+            protocol.try_receive(*child, astia::span<u8>(output, sizeof output));
+
+        assert(received == 5);
+        assert(std::memcmp(output, "hello", 5) == 0);
+        assert(child->buffered() == 0);
+
+        // A data-free FIN is still a readiness change: a poller parked for
+        // EOF has no bytes to observe.
+        const u32 before_close = ready_calls;
+
+        u8        segment[128]{};
+        const usz length = build_segment(
+            segment, 40000, 80, child->rcv_nxt, child->snd_una,
+            astia::tcp::flag_fin | astia::tcp::flag_ack, nullptr, 0, remote_ip, local_ip);
+
+        receive(protocol, link, segment, length, remote_ip, local_ip);
+
+        assert(child->state == astia::tcp::connection_state::close_wait);
+        assert(ready_calls > before_close);
+
+        astia::net::unregister_protocol(ipv4);
+        astia::net::unregister_protocol(protocol);
+    }
+
     void test_active_handshake() {
         astia::tcp::tcp_protocol protocol;
         capture_ipv4             ipv4;
@@ -3638,6 +3713,7 @@ int main() {
     test_syn_checksum();
     test_payload_checksum();
     test_passive_handshake_and_data();
+    test_peek_and_readiness_notifier();
     test_active_handshake();
     test_bad_checksum_is_dropped();
     test_zero_checksum_is_dropped();

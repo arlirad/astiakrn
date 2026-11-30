@@ -539,6 +539,32 @@ namespace astia::tcp {
                 co_return result;
             }
 
+            core::task<fs::message> peekmsg(span<u8> data, core::cltoken token) override {
+                fs::message result{};
+
+                if (_connection == nullptr) {
+                    result.length = -ENOTCONN;
+
+                    co_return result;
+                }
+
+                const auto peeked =
+                    co_await _connection->peek(data, token, receive_timeout_ns());
+
+                if (!peeked) {
+                    result.length = error_errno(peeked.error);
+
+                    co_return result;
+                }
+
+                result.length = peeked.value;
+
+                if (result.length >= 0)
+                    to_sockaddr(_connection->remote, result.source);
+
+                co_return result;
+            }
+
             private:
             void inherit(tcp_socket& parent) {
                 _keepalive          = parent._keepalive;

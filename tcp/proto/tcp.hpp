@@ -241,11 +241,13 @@ namespace astia::tcp {
             return rx_count < rx_capacity ? rx_capacity - rx_count : 0;
         }
 
-        core::task<i64>         wait_established(core::cltoken token = {});
-        core::task<i64>         send(span<const u8> data, core::cltoken token = {},
-                                     u64 timeout_ns = 0);
-        core::task<i64>         receive(span<u8> data, core::cltoken token = {},
-                                        u64 timeout_ns = 0);
+        core::task<i64> wait_established(core::cltoken token = {});
+        core::task<i64> send(span<const u8> data, core::cltoken token = {},
+                             u64 timeout_ns = 0);
+        core::task<i64> receive(span<u8> data, core::cltoken token = {},
+                                u64 timeout_ns = 0);
+        /// Copy buffered bytes without consuming them (MSG_PEEK).
+        core::task<i64> peek(span<u8> data, core::cltoken token = {}, u64 timeout_ns = 0);
         core::task<connection*> accept(core::cltoken token = {});
 
         tcp_protocol*  owner  = nullptr;
@@ -302,6 +304,9 @@ namespace astia::tcp {
 
         /// Pop received bytes; -EAGAIN when the receive buffer is empty.
         i64 try_receive(connection& value, span<u8> data);
+
+        /// Copy received bytes without popping them; -EAGAIN when empty.
+        i64 try_peek(connection& value, span<u8> data);
 
         void close(connection& value);
 

@@ -1146,6 +1146,11 @@ namespace astia::tcp {
                 value.rcv_nxt += 1;
                 value.state = connection_state::close_wait;
 
+                // EOF is a readiness event like any other: a reader or a
+                // poll/select waiter parked on this connection must learn the
+                // peer closed even when the FIN carried no data.
+                notify(value, event_closed);
+
                 drive(send_segment(value, flag_ack, value.snd_nxt, value.rcv_nxt, {}));
             }
         }
@@ -1902,6 +1907,24 @@ namespace astia::tcp {
         return static_cast<i64>(offset);
     }
 
+    i64 tcp_protocol::try_peek(connection& value, span<u8> data) {
+        arch::interrupt_spinlock_guard guard(value.rx_lock);
+
+        if (value.rx_count == 0)
+            return -EAGAIN;
+
+        const u32 count =
+            value.rx_count < data.size() ? value.rx_count : static_cast<u32>(data.size());
+
+        for (u32 index = 0; index < count; ++index) {
+            const u32 position = (value.rx_tail + index) % connection::rx_capacity;
+
+            data.data()[index] = value.rx_buffer[position];
+        }
+
+        return count;
+    }
+
     i64 tcp_protocol::try_receive(connection& value, span<u8> data) {
         const i64 result = pop(value, data);
         if (result <= 0)
@@ -2185,6 +2208,9 @@ namespace astia::tcp {
     }
 
     void tcp_protocol::notify(connection& value, u32 events) {
+        void (*const ready)(void*) = value.ready_notifier;
+        void* const ready_context  = value.ready_context;
+
         connection::waiter* list = nullptr;
 
         {
@@ -2201,6 +2227,14 @@ namespace astia::tcp {
                 ++cursor->refs;
             }
         }
+
+        // A socket's poll()/select() parks a POLL_ADD operation that only this
+        // callback can resume: without it data sits in the receive buffer,
+        // acknowledged on the wire but never reported readable.  Report every
+        // transition; the readiness layer re-tests poll() and re-parks when the
+        // event the caller asked for is still missing.
+        if (ready != nullptr)
+            ready(ready_context);
 
         if (list == nullptr)
             return;
@@ -2432,6 +2466,36 @@ namespace astia::tcp {
 
         while (true) {
             const i64 result = owner->try_receive(*this, data);
+
+            if (result != -EAGAIN)
+                co_return result;
+
+            const connection_state current = owner->state_of(*this);
+
+            if (current == connection_state::closed ||
+                current == connection_state::close_wait)
+                co_return 0;
+
+            const auto waited = co_await owner->wait(
+                *this, tcp_protocol::event_data | tcp_protocol::event_closed,
+                timeout.token());
+
+            if (!waited.has_value)
+                co_return timeout.expired() ? -EAGAIN : -ECANCELED;
+
+            if (waited.value < 0)
+                co_return timeout.expired() ? -EAGAIN : waited.value;
+        }
+    }
+
+    core::task<i64> connection::peek(span<u8> data, core::cltoken token, u64 timeout_ns) {
+        if (owner == nullptr)
+            co_return -ENODEV;
+
+        core::timeout_source timeout(token, timeout_ns);
+
+        while (true) {
+            const i64 result = owner->try_peek(*this, data);
 
             if (result != -EAGAIN)
                 co_return result;
