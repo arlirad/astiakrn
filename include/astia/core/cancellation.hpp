@@ -79,7 +79,12 @@ namespace astia::core {
         public:
         clsource() = default;
 
+        struct child_tag {};
+
         explicit clsource(clsource& parent)
+            : _parent(&parent), _parent_generation(parent.generation()) {}
+
+        clsource(const clsource& parent, child_tag)
             : _parent(&parent), _parent_generation(parent.generation()) {}
 
         clsource(const clsource&)            = delete;
