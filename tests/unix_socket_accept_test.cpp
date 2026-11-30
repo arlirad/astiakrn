@@ -370,7 +370,11 @@ namespace astia::fs {
         }
     }
 
-    long rename_unix_path(const char* old_path, const char* new_path, mount*) {
+    long rename_unix_path(const char* old_path, const char* new_path, mount*,
+                          unix_rename_record* record) {
+        if (record)
+            record->count = 0;
+
         if (astia::string_equal(old_path, new_path))
             return 0;
 
