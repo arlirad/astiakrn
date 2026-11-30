@@ -43,5 +43,5 @@ set -e
 
 cat "$log"
 test "$status" -eq 1
+sh "$root/modules/assert-module-load.sh" "$log" mod/ext4.km
 grep -qF 'ext4: ready' "$log"
-grep -qF 'mod: mod/ext4.km rc=0' "$log"

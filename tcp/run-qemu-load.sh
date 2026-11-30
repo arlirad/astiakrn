@@ -43,6 +43,6 @@ set -e
 
 cat "$log"
 test "$status" -eq 1
+sh "$root/modules/assert-module-load.sh" "$log" mod/tcp.km
 grep -qF 'tcp: socketer registered' "$log"
 grep -qF 'tcp: ready' "$log"
-grep -qF 'mod: mod/tcp.km rc=0' "$log"

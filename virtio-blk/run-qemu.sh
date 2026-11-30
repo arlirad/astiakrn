@@ -55,6 +55,7 @@ set -e
 
 cat "$log"
 test "$status" -eq 1
+sh "$root/modules/assert-module-load.sh" "$log" mod/virtio_blk.km
 grep -qF 'vblk: sectors=' "$log"
 grep -qF 'vblk: known sector ok' "$log"
 grep -qF 'vblk: invalid geometry rejected' "$log"

@@ -44,5 +44,6 @@ set -e
 
 cat "$log"
 test "$status" -eq 1
+sh "$root/modules/assert-module-load.sh" "$log" mod/rtl8139.km
 grep -qF 'rtl8139: probe ok' "$log"
 grep -qF 'rtl8139: public tx selftest ok' "$log"

@@ -70,6 +70,12 @@ astia_add_module_object(
 add_custom_target(astia_arch_context_module ALL
         DEPENDS ${ASTIA_ARCH_CONTEXT_MODULE_OBJECT})
 if(ASTIA_BUILD_TESTS)
+    add_test(NAME module_load_line_harness
+             COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/assert_module_load_test.sh
+                     ${CMAKE_CURRENT_SOURCE_DIR}/../assert-module-load.sh)
+    astia_add_test_label(module_load_line_harness
+            "module;host;deterministic;harness")
+
     add_test(NAME astia_arch_context_module_build
              COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR}
                      --target astia_arch_context_module)

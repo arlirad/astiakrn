@@ -43,6 +43,6 @@ set -e
 
 cat "$log"
 test "$status" -eq 1
+sh "$root/modules/assert-module-load.sh" "$log" mod/udp.km
 grep -qF 'udp: socketer registered' "$log"
 grep -qF 'udp: ready' "$log"
-grep -qF 'mod: mod/udp.km rc=0' "$log"

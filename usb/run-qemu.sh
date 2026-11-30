@@ -66,7 +66,7 @@ if test "${ASTIA_USB_ROLLBACK_TEST:-0}" = 1; then
     printf '%s\n' 'QEMU xHCI PCI rollback smoke passed'
     exit 0
 fi
-grep -qF 'mod: mod/usb.km rc=0' "$log"
+sh "$root/modules/assert-module-load.sh" "$log" mod/usb.km
 grep -qF 'usb: xhci started' "$log"
 cmd_ring=$(sed -n 's/.*usb: xhci cmd ring=\([0-9][0-9]*\).*/\1/p' "$log" | head -n 1)
 crcr=$(sed -n 's/.*usb: xhci crcr=\([0-9][0-9]*\).*/\1/p' "$log" | head -n 1)

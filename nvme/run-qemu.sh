@@ -78,6 +78,7 @@ run_case() {
 
     cat "$case_log"
     test "$status" -eq 1
+    sh "$root/modules/assert-module-load.sh" "$case_log" mod/nvme.km
     grep -qF 'nvme: namespace count=2' "$case_log"
     grep -qF 'nvme: namespace 1 ok' "$case_log"
     grep -qF 'nvme: namespace 2 ok' "$case_log"

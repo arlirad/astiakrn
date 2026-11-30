@@ -44,5 +44,5 @@ set -e
 
 cat "$log"
 test "$status" -eq 1
+sh "$root/modules/assert-module-load.sh" "$log" mod/ip.km
 grep -qF 'ip: ready' "$log"
-grep -qF 'mod: mod/ip.km rc=0' "$log"
