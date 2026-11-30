@@ -12,15 +12,12 @@ add_custom_command(
                 -Wall -Wextra -Werror -pedantic
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
+                -MMD -MF ${ASTIA_DEVFS_OBJECT}.d
                 -c ${CMAKE_CURRENT_SOURCE_DIR}/devfs.cpp -o ${ASTIA_DEVFS_OBJECT}
+        DEPFILE ${ASTIA_DEVFS_OBJECT}.d
         DEPENDS
                 ${CMAKE_CURRENT_SOURCE_DIR}/devfs.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/devfs.hpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/fs/device_node.hpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/fs/filesystem.hpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/fs/mount.hpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/dev/pty.hpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/proc/terminal.hpp
         COMMENT "Compiling devfs resident boot module"
         VERBATIM)
 add_custom_target(devfs_module ALL DEPENDS ${ASTIA_DEVFS_OBJECT})
