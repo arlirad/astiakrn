@@ -16,9 +16,34 @@ namespace astia::fs {
 
     constexpr u32 open_file_access_mask = 0x0003;
 
-    /// A descriptor's access mode permits reading unless it is write-only.
+    /// The validated access mode selected by O_ACCMODE.  `invalid` is the
+    /// reserved value 3, which callers must reject with EINVAL.
+    enum class access_mode : u32 {
+        read_only  = ASTIA_AIO_O_RDONLY,
+        write_only = ASTIA_AIO_O_WRONLY,
+        read_write = ASTIA_AIO_O_RDWR,
+        invalid    = ASTIA_AIO_O_ACCMODE,
+    };
+
+    constexpr access_mode access_mode_from_flags(u32 flags) {
+        switch (flags & open_file_access_mask) {
+        case ASTIA_AIO_O_RDONLY:
+            return access_mode::read_only;
+        case ASTIA_AIO_O_WRONLY:
+            return access_mode::write_only;
+        case ASTIA_AIO_O_RDWR:
+            return access_mode::read_write;
+        default:
+            return access_mode::invalid;
+        }
+    }
+
+    /// A descriptor's access mode permits reading only for an explicit
+    /// read-capable mode; the reserved value 3 grants nothing.
     constexpr bool open_file_readable(u32 flags) {
-        return (flags & open_file_access_mask) != ASTIA_AIO_O_WRONLY;
+        const access_mode access = access_mode_from_flags(flags);
+
+        return access == access_mode::read_only || access == access_mode::read_write;
     }
 
     // Pipe endpoints use private high bits in open_file::_flags so that the
@@ -29,11 +54,13 @@ namespace astia::fs {
     inline constexpr u32 open_file_private_mask =
         pipe_read_endpoint_flag | pipe_write_endpoint_flag;
 
-    /// A descriptor's access mode permits writing unless it is read-only.
-    /// Pipe write endpoints carry no access bits, so their private flag is
-    /// the mode.
+    /// A descriptor's access mode permits writing only for an explicit
+    /// write-capable mode; the reserved value 3 grants nothing.  Pipe write
+    /// endpoints carry no access bits, so their private flag is the mode.
     constexpr bool open_file_writable(u32 flags) {
-        return (flags & open_file_access_mask) != ASTIA_AIO_O_RDONLY ||
+        const access_mode access = access_mode_from_flags(flags);
+
+        return access == access_mode::write_only || access == access_mode::read_write ||
                (flags & pipe_write_endpoint_flag) != 0;
     }
 

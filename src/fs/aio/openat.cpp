@@ -5,12 +5,17 @@
 namespace astia::io::aio::operations {
     namespace {
         bool access_allowed(const proc::process& cred, const fs::file_mode& mode,
-                            uid_t owner, gid_t group, u32 access) {
-            if ((access == ASTIA_AIO_O_WRONLY || access == ASTIA_AIO_O_RDWR) &&
+                            uid_t owner, gid_t group, fs::access_mode access) {
+            if (access == fs::access_mode::invalid)
+                return false;
+
+            if ((access == fs::access_mode::write_only ||
+                 access == fs::access_mode::read_write) &&
                 !cred.can_access(mode, owner, group, fs::permission_bits::write))
                 return false;
 
-            if ((access == ASTIA_AIO_O_RDONLY || access == ASTIA_AIO_O_RDWR) &&
+            if ((access == fs::access_mode::read_only ||
+                 access == fs::access_mode::read_write) &&
                 !cred.can_access(mode, owner, group, fs::permission_bits::read))
                 return false;
 
@@ -22,6 +27,13 @@ namespace astia::io::aio::operations {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
                astia_sqe sqe, [[maybe_unused]] core::cltoken token) noexcept {
+            // O_ACCMODE value 3 is reserved; reject it before touching the
+            // pathname or the namespace so it never behaves like O_RDWR.
+            const fs::access_mode access = fs::access_mode_from_flags(sqe.op_flags);
+
+            if (access == fs::access_mode::invalid)
+                co_return -EINVAL;
+
             // The pathname is user memory: copy it into the kernel rather
             // than letting the VFS walk a raw user pointer.
             char path[fs::path_max];
@@ -116,8 +128,6 @@ namespace astia::io::aio::operations {
                 existing_mode.exists() ? fs::node_uid(resolved) : uid_t{};
             const gid_t existing_gid =
                 existing_mode.exists() ? fs::node_gid(resolved) : gid_t{};
-
-            const u32 access = sqe.op_flags & ASTIA_AIO_O_ACCMODE;
 
             if (existing_mode.exists() &&
                 !access_allowed(*current, existing_mode, existing_uid, existing_gid,
