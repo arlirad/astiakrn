@@ -173,11 +173,12 @@ namespace astia::tcp {
         };
 
         struct waiter {
-            waiter*              next = nullptr;
-            connection*          conn = nullptr;
-            core::completion<u8> done{};
-            u32                  refs  = 0;
-            waiter_state         state = waiter_state::free;
+            waiter*               next = nullptr;
+            connection*           conn = nullptr;
+            core::completion<u8>  done{};
+            core::completion<u8>* signal = nullptr;
+            u32                   refs   = 0;
+            waiter_state          state  = waiter_state::free;
         };
 
         static constexpr u32 waiter_limit = 4;
@@ -241,8 +242,10 @@ namespace astia::tcp {
         }
 
         core::task<i64>         wait_established(core::cltoken token = {});
-        core::task<i64>         send(span<const u8> data, core::cltoken token = {});
-        core::task<i64>         receive(span<u8> data, core::cltoken token = {});
+        core::task<i64>         send(span<const u8> data, core::cltoken token = {},
+                                     u64 timeout_ns = 0);
+        core::task<i64>         receive(span<u8> data, core::cltoken token = {},
+                                        u64 timeout_ns = 0);
         core::task<connection*> accept(core::cltoken token = {});
 
         tcp_protocol*  owner  = nullptr;
@@ -303,6 +306,10 @@ namespace astia::tcp {
         void close(connection& value);
 
         void abort(connection& value);
+
+        /// Abortive close: send RST when the peer can still receive it, then
+        /// release the TCB without the graceful FIN exchange.
+        void reset(connection& value);
 
         private:
         /// `abort` variant for callers that already hold the protocol lock.

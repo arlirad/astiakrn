@@ -7,6 +7,7 @@
 #include "../proto/udp.hpp"
 #include "../udp_socket.hpp"
 #include "support/address_helper_host.hpp"
+#include "support/timer_host.hpp"
 
 #include <cassert>
 #include <cstring>
@@ -388,6 +389,36 @@ namespace {
         assert(pending.value()->length == -ECANCELED);
     }
 
+    void test_receive_timeout(astia::udp::udp_protocol& protocol) {
+        astia::test::timer_reset();
+
+        astia::udp::socket* socket = protocol.create();
+
+        assert(socket != nullptr);
+        assert(drive(socket->bind(endpoint_of(local_ip, 4600))) == 0);
+
+        u8 payload[8]{};
+
+        astia::udp::endpoint source{};
+
+        auto pending =
+            socket->receive(span<u8>(payload, sizeof payload), source, {}, 100);
+
+        assert(pending.resume());
+        assert(!pending.done());
+
+        astia::test::timer_advance(100);
+
+        while (!pending.done()) {
+            assert(pending.resume());
+        }
+
+        assert(pending.value() != nullptr);
+        assert(pending.value()->length == -EAGAIN);
+
+        protocol.destroy(socket);
+    }
+
     void test_receive_rejects(astia::udp::udp_protocol& protocol) {
         capture_link link;
 
@@ -587,6 +618,7 @@ int main() {
     test_receive_demux(protocol);
     test_receive_truncation(protocol);
     test_receive_cancel(protocol);
+    test_receive_timeout(protocol);
     test_receive_rejects(protocol);
     test_bind_and_ports(protocol);
     test_transmit(protocol, ipv4);

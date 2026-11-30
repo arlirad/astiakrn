@@ -873,6 +873,97 @@ void test_accept_and_receive() {
     astia::net::unregister_protocol(protocol);
 }
 
+void test_receive_timeout() {
+    astia::test::timer_reset();
+
+    astia::tcp::tcp_protocol protocol;
+    capture_ipv4             ipv4;
+    capture_link             link;
+
+    assert(astia::net::register_protocol(protocol));
+    assert(astia::net::register_protocol(ipv4));
+
+    astia::tcp::route path{};
+
+    path.egress           = &link;
+    path.link_destination = astia::net::address::from_packet(peer_mac, 6);
+    path.source           = address_of(local_ip);
+    path.destination      = address_of(remote_ip);
+
+    auto* value =
+        protocol.connect(endpoint_of(local_ip, 40000), endpoint_of(remote_ip, 80), path);
+
+    assert(value != nullptr);
+
+    u8  segment[64]{};
+    usz length = build_segment(segment, 80, 40000, 500, value->snd_nxt,
+                               astia::tcp::flag_syn | astia::tcp::flag_ack, nullptr, 0,
+                               remote_ip, local_ip);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    assert(value->state == astia::tcp::connection_state::established);
+
+    u8 buffer[8]{};
+
+    auto pending = value->receive(astia::span<u8>(buffer, sizeof buffer), {}, 100);
+
+    assert(pending.resume());
+    assert(!pending.done());
+
+    astia::test::timer_advance(100);
+
+    while (!pending.done()) {
+        assert(pending.resume());
+    }
+
+    assert(pending.value() != nullptr);
+    assert(*pending.value() == -EAGAIN);
+
+    astia::net::unregister_protocol(ipv4);
+    astia::net::unregister_protocol(protocol);
+}
+
+void test_reset_sends_rst() {
+    astia::test::timer_reset();
+
+    astia::tcp::tcp_protocol protocol;
+    capture_ipv4             ipv4;
+    capture_link             link;
+
+    assert(astia::net::register_protocol(protocol));
+    assert(astia::net::register_protocol(ipv4));
+
+    astia::tcp::route path{};
+
+    path.egress           = &link;
+    path.link_destination = astia::net::address::from_packet(peer_mac, 6);
+    path.source           = address_of(local_ip);
+    path.destination      = address_of(remote_ip);
+
+    auto* value =
+        protocol.connect(endpoint_of(local_ip, 40000), endpoint_of(remote_ip, 80), path);
+
+    assert(value != nullptr);
+
+    u8  segment[64]{};
+    usz length = build_segment(segment, 80, 40000, 500, value->snd_nxt,
+                               astia::tcp::flag_syn | astia::tcp::flag_ack, nullptr, 0,
+                               remote_ip, local_ip);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    assert(value->state == astia::tcp::connection_state::established);
+
+    protocol.reset(*value);
+
+    assert((last_header(ipv4).flags() & astia::tcp::flag_rst) != 0);
+    assert(value->state == astia::tcp::connection_state::closed);
+
+    astia::net::unregister_protocol(ipv4);
+    astia::net::unregister_protocol(protocol);
+}
+
 void test_retransmit_syn_and_data() {
     astia::test::timer_reset();
 
@@ -3494,6 +3585,8 @@ int main() {
     test_truncated_segment_is_dropped();
     test_connect_wait();
     test_accept_and_receive();
+    test_receive_timeout();
+    test_reset_sends_rst();
     test_retransmit_syn_and_data();
     test_active_close();
     test_out_of_order_reassembly();

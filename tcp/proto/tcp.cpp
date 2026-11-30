@@ -2,6 +2,7 @@
 
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/arch/timer.hpp>
+#include <astia/core/timeout.hpp>
 #include <astia/core/timer.hpp>
 #include <astia/net/builder.hpp>
 
@@ -1970,6 +1971,20 @@ namespace astia::tcp {
         abort_locked(value);
     }
 
+    void tcp_protocol::reset(connection& value) {
+        state_scope scope(*this);
+
+        if (value.state == connection_state::established ||
+            value.state == connection_state::close_wait ||
+            value.state == connection_state::fin_wait_1 ||
+            value.state == connection_state::fin_wait_2 ||
+            value.state == connection_state::closing)
+            drive(send_segment(value, flag_rst | flag_ack, value.snd_nxt, value.rcv_nxt,
+                               {}));
+
+        abort_locked(value);
+    }
+
     void tcp_protocol::abort_locked(connection& value) {
         core::detail::disarm_timer(&value);
 
@@ -2111,10 +2126,11 @@ namespace astia::tcp {
 
             new (&waiter.done) core::completion<u8>();
 
-            waiter.next  = nullptr;
-            waiter.conn  = &value;
-            waiter.refs  = 1;
-            waiter.state = connection::waiter_state::free;
+            waiter.next   = nullptr;
+            waiter.conn   = &value;
+            waiter.signal = &waiter.done;
+            waiter.refs   = 1;
+            waiter.state  = connection::waiter_state::free;
 
             return &waiter;
         }
@@ -2133,10 +2149,26 @@ namespace astia::tcp {
 
         --waiter->refs;
 
-        if (waiter->refs == 0) {
-            waiter->next  = nullptr;
-            waiter->state = connection::waiter_state::free;
+        if (waiter->refs != 0)
+            return;
+
+        if (waiter->state == connection::waiter_state::waiting) {
+            connection::waiter** link = &value.waiting;
+
+            while (*link != nullptr) {
+                if (*link == waiter) {
+                    *link = waiter->next;
+
+                    break;
+                }
+
+                link = &(*link)->next;
+            }
         }
+
+        waiter->next   = nullptr;
+        waiter->signal = &waiter->done;
+        waiter->state  = connection::waiter_state::free;
     }
 
     void tcp_protocol::notify(connection& value, u32 events) {
@@ -2196,7 +2228,7 @@ namespace astia::tcp {
 
             list->next = nullptr;
 
-            list->done.complete_deferred(1);
+            list->signal->complete_deferred(1);
 
             if (list->conn != nullptr) {
                 release_waiter(*list->conn, list);
@@ -2241,6 +2273,11 @@ namespace astia::tcp {
 
     core::task<i64> tcp_protocol::wait(connection& value, u32 events,
                                        core::cltoken token) {
+        core::completion<u8>* wake =
+            token.source() != nullptr ? token.source()->wake_signal() : nullptr;
+
+        bool waited = false;
+
         while (true) {
             if (token.canceled())
                 co_return -ECANCELED;
@@ -2259,16 +2296,36 @@ namespace astia::tcp {
             if (waiter == nullptr)
                 co_return -EAGAIN;
 
+            core::completion<u8>* signal = wake != nullptr ? wake : &waiter->done;
+
+            if (wake != nullptr && waited) {
+                if (!wake->rearm()) {
+                    release_waiter(value, waiter);
+
+                    if (token.canceled())
+                        co_return -ECANCELED;
+
+                    continue;
+                }
+
+                if (token.canceled()) {
+                    release_waiter(value, waiter);
+
+                    co_return -ECANCELED;
+                }
+            }
+
             bool armed = false;
 
             {
                 core::spinlock_guard guard(value.wait_lock);
 
                 if ((value.events & events) == 0) {
-                    waiter->next  = value.waiting;
-                    value.waiting = waiter;
-                    waiter->state = connection::waiter_state::waiting;
-                    armed         = true;
+                    waiter->next   = value.waiting;
+                    waiter->signal = signal;
+                    value.waiting  = waiter;
+                    waiter->state  = connection::waiter_state::waiting;
+                    armed          = true;
                 }
             }
 
@@ -2278,7 +2335,10 @@ namespace astia::tcp {
                 continue;
             }
 
-            const auto result = co_await waiter->done;
+            if (wake != nullptr)
+                waited = true;
+
+            const auto result = co_await *signal;
 
             release_waiter(value, waiter);
 
@@ -2313,15 +2373,18 @@ namespace astia::tcp {
         }
     }
 
-    core::task<i64> connection::send(span<const u8> data, core::cltoken token) {
+    core::task<i64> connection::send(span<const u8> data, core::cltoken token,
+                                     u64 timeout_ns) {
         if (owner == nullptr)
             co_return -ENODEV;
+
+        core::timeout_source timeout(token, timeout_ns);
 
         u32 offset = 0;
 
         while (offset < data.size()) {
-            if (token.canceled())
-                co_return -ECANCELED;
+            if (timeout.token().canceled())
+                co_return timeout.expired() ? -EAGAIN : -ECANCELED;
 
             const i64 sent = owner->try_send(
                 *this, span<const u8>(data.data() + offset, data.size() - offset));
@@ -2334,21 +2397,25 @@ namespace astia::tcp {
                 break;
 
             const auto waited = co_await owner->wait(
-                *this, tcp_protocol::event_window | tcp_protocol::event_closed, token);
+                *this, tcp_protocol::event_window | tcp_protocol::event_closed,
+                timeout.token());
 
             if (!waited.has_value)
-                co_return -ECANCELED;
+                co_return timeout.expired() ? -EAGAIN : -ECANCELED;
 
             if (waited.value < 0)
-                co_return waited.value;
+                co_return timeout.expired() ? -EAGAIN : waited.value;
         }
 
         co_return static_cast<i64>(offset);
     }
 
-    core::task<i64> connection::receive(span<u8> data, core::cltoken token) {
+    core::task<i64> connection::receive(span<u8> data, core::cltoken token,
+                                        u64 timeout_ns) {
         if (owner == nullptr)
             co_return -ENODEV;
+
+        core::timeout_source timeout(token, timeout_ns);
 
         while (true) {
             const i64 result = owner->try_receive(*this, data);
@@ -2363,13 +2430,14 @@ namespace astia::tcp {
                 co_return 0;
 
             const auto waited = co_await owner->wait(
-                *this, tcp_protocol::event_data | tcp_protocol::event_closed, token);
+                *this, tcp_protocol::event_data | tcp_protocol::event_closed,
+                timeout.token());
 
             if (!waited.has_value)
-                co_return -ECANCELED;
+                co_return timeout.expired() ? -EAGAIN : -ECANCELED;
 
             if (waited.value < 0)
-                co_return waited.value;
+                co_return timeout.expired() ? -EAGAIN : waited.value;
         }
     }
 

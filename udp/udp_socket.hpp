@@ -82,7 +82,7 @@ namespace astia::udp {
         /// reports the bytes copied and `datagram_length` the full size of
         /// the datagram.  The datagram is consumed either way.
         core::task<receive_result> receive(span<u8> buffer, endpoint& source,
-                                           core::cltoken token = {});
+                                           core::cltoken token = {}, u64 timeout_ns = 0);
 
         /// Non-blocking variant used by polling consumers and tests.
         receive_result try_receive(span<u8> buffer, endpoint& source);
@@ -130,9 +130,10 @@ namespace astia::udp {
 
         struct waiter final {
             waiter*               next = nullptr;
-            core::completion<i64> done{};
-            u32                   refs  = 0;
-            waiter_state          state = waiter_state::free;
+            core::completion<u8>  done{};
+            core::completion<u8>* signal = nullptr;
+            u32                   refs   = 0;
+            waiter_state          state  = waiter_state::free;
         };
 
         /// Keeps a waiter slot alive across a suspend point and returns it to
@@ -160,7 +161,7 @@ namespace astia::udp {
         datagram* pop();
 
         waiter* acquire_waiter();
-        bool    arm_waiter(waiter* value);
+        bool    arm_waiter(waiter* value, core::completion<u8>* signal);
         void    release_waiter(waiter* value);
         void    wake_one();
         void    cancel_waiters();

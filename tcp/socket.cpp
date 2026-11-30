@@ -88,7 +88,11 @@ namespace astia::tcp {
                 detach();
 
                 if (_connection != nullptr) {
-                    _owner.close(*_connection);
+                    if (linger_abort())
+                        _owner.reset(*_connection);
+                    else
+                        _owner.close(*_connection);
+
                     _owner.release(*_connection);
                 }
             }
@@ -134,7 +138,8 @@ namespace astia::tcp {
                         continue;
 
                     const auto received = co_await _connection->receive(
-                        span<u8>(static_cast<u8*>(buffer.data), buffer.length), token);
+                        span<u8>(static_cast<u8*>(buffer.data), buffer.length), token,
+                        receive_timeout_ns());
 
                     co_return received ? received.value : error_errno(received.error);
                 }
@@ -158,7 +163,7 @@ namespace astia::tcp {
                     const auto sent = co_await _connection->send(
                         span<const u8>(static_cast<const u8*>(buffer.data),
                                        buffer.length),
-                        token);
+                        token, send_timeout_ns());
                     if (!sent) {
                         if (total != 0)
                             break;
@@ -498,7 +503,8 @@ namespace astia::tcp {
                 if (_connection == nullptr)
                     co_return -ENOTCONN;
 
-                const auto sent = co_await _connection->send(data, token);
+                const auto sent =
+                    co_await _connection->send(data, token, send_timeout_ns());
 
                 co_return sent ? sent.value : error_errno(sent.error);
             }
@@ -512,7 +518,8 @@ namespace astia::tcp {
                     co_return result;
                 }
 
-                const auto received = co_await _connection->receive(data, token);
+                const auto received =
+                    co_await _connection->receive(data, token, receive_timeout_ns());
 
                 if (!received) {
                     result.length = error_errno(received.error);
