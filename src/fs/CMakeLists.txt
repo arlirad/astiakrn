@@ -7,6 +7,8 @@ add_library(fs STATIC
         ${ASTIA_FS_SYSCALL_SOURCES}
         fs_io.cpp
         fs.cpp
+        file.cpp
+        mount.cpp
         device_registry.cpp
         path_service.cpp
         filesystems/initrd/initrd.cpp

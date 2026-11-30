@@ -17,7 +17,7 @@ namespace astia::fs {
         public:
         mount() : _device(detail::allocate_mount_device()) {}
 
-        virtual ~mount() = default;
+        virtual ~mount();
 
         /// Identity the mount reports as st_dev: nonzero and unique among
         /// live mounts, and shared by every object the mount backs.
