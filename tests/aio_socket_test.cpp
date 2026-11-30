@@ -304,7 +304,9 @@ namespace {
             last_length = static_cast<u32>(value.size());
             last_value  = 0;
 
-            for (usz index = 0; index < value.size(); ++index) {
+            const usz copied = value.size() < sizeof(u32) ? value.size() : sizeof(u32);
+
+            for (usz index = 0; index < copied; ++index) {
                 last_value |= static_cast<u32>(value.data()[index]) << (index * 8);
             }
 
@@ -404,7 +406,9 @@ namespace {
             last_length = static_cast<u32>(value.size());
             last_value  = 0;
 
-            for (usz index = 0; index < value.size(); ++index) {
+            const usz copied = value.size() < sizeof(u32) ? value.size() : sizeof(u32);
+
+            for (usz index = 0; index < copied; ++index) {
                 last_value |= static_cast<u32>(value.data()[index]) << (index * 8);
             }
 
