@@ -1,0 +1,21 @@
+#include <astia/arch/entropy.hpp>
+#include <astia/init.hpp>
+
+#include "time.hpp"
+
+namespace astia::sys {
+    namespace {
+        bool step_realtime(init::context&) {
+            u64 stamp = 0;
+
+            // No RTC (AArch64, or an unreadable CMOS): keep the fallback epoch
+            // rather than reporting 1970 to every caller.
+            if (arch::wall_clock(stamp))
+                set_realtime_epoch(static_cast<i64>(stamp));
+
+            return true;
+        }
+    } // namespace
+} // namespace astia::sys
+
+ASTIA_INIT_STEP(subsystems, realtime, astia::sys::step_realtime)

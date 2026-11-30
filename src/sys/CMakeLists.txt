@@ -5,6 +5,7 @@ add_library(sys STATIC
         syscall.cpp
         dispatch.cpp
         time.cpp
+        init.cpp
         arch_syscall.cpp)
 
 target_include_directories(sys PUBLIC

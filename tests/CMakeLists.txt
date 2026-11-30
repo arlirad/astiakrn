@@ -248,6 +248,10 @@ astia_add_host_test(astia_random_seed_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/crypto/random.cpp
         support/entropy_weak_host.cpp)
 astia_add_test_label(astia_random_seed_test "crypto;host;deterministic")
+astia_add_host_test(rtc_time_test
+        rtc_time_test.cpp)
+astia_add_test_label(rtc_time_test "arch;host;deterministic")
+
 astia_add_host_test(astia_aarch64_exception_frame_test
         aarch64_exception_frame_test.cpp)
 target_include_directories(astia_aarch64_exception_frame_test PRIVATE
@@ -449,7 +453,8 @@ astia_add_host_test(astia_time_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/sys/time.cpp)
 target_compile_options(astia_time_test PRIVATE -ffunction-sections -fdata-sections)
 target_link_options(astia_time_test PRIVATE -Wl,--gc-sections)
-astia_add_host_test(astia_clock_syscalls_test clock_syscalls_test.cpp)
+astia_add_host_test(astia_clock_syscalls_test clock_syscalls_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/sys/time.cpp)
 target_compile_options(astia_clock_syscalls_test PRIVATE
         -ffunction-sections -fdata-sections)
 target_link_options(astia_clock_syscalls_test PRIVATE -Wl,--gc-sections)

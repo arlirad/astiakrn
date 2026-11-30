@@ -23,16 +23,24 @@ namespace astia::sys::syscalls {
 
             const u64 ticks = arch::timer_ticks();
             i64       sec   = static_cast<i64>(ticks / hz);
-            const i64 nsec = static_cast<i64>((ticks % hz) * nanoseconds_per_second / hz);
+            i64       nsec = static_cast<i64>((ticks % hz) * nanoseconds_per_second / hz);
 
             switch (clock_id) {
             case CLOCK_MONOTONIC:
             case CLOCK_BOOTTIME:
                 break;
-            case CLOCK_REALTIME:
-                sec += realtime_epoch_sec;
+            case CLOCK_REALTIME: {
+                u64 wall_sec  = 0;
+                u64 wall_nsec = 0;
+
+                if (!realtime_now(wall_sec, wall_nsec))
+                    return -EIO;
+
+                sec  = static_cast<i64>(wall_sec);
+                nsec = static_cast<i64>(wall_nsec);
 
                 break;
+            }
             default:
                 return -EINVAL;
             }
