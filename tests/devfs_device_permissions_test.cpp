@@ -201,6 +201,9 @@ ASTIA_TEST(root_opens_block_device_and_access_mode_is_enforced) {
     ASTIA_CHECK(readonly);
     ASTIA_CHECK(writeonly);
 
+    if (!readonly || !writeonly)
+        return;
+
     char byte = 0;
 
     ASTIA_CHECK(readonly->write(&byte, 1) == -EBADF);
