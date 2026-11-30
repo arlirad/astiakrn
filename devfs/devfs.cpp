@@ -15,20 +15,82 @@
 
 namespace astia::fs::filesystems {
     namespace {
+        /// Device registrations report a generation-tagged inode so a caller
+        /// can capture the node it inspected and require the open to bind that
+        /// same registration.  The tag bit keeps the value clear of the VFS
+        /// synthetic inode, which sets the top bit.
+        constexpr u64 device_inode_tag       = u64{1} << 62;
+        constexpr u64 device_inode_slot_bits = 8;
+        constexpr u64 device_inode_slot_mask = (u64{1} << device_inode_slot_bits) - 1;
+        constexpr u64 device_inode_generation_mask = (u64{1} << 54) - 1;
+
         const char* node_name(const char* path) {
             if (path == nullptr)
                 return nullptr;
 
             return path[0] == '/' ? path + 1 : path;
         }
+
+        u64 device_inode(const device_node_handle& handle) {
+            return device_inode_tag |
+                   ((handle.generation & device_inode_generation_mask)
+                    << device_inode_slot_bits) |
+                   (static_cast<u64>(handle.slot) & device_inode_slot_mask);
+        }
+
+        bool decode_device_inode(u64 inode, device_node_handle& handle) {
+            if ((inode & device_inode_tag) == 0)
+                return false;
+
+            const u32 slot = static_cast<u32>(inode & device_inode_slot_mask);
+            const u64 generation =
+                (inode >> device_inode_slot_bits) & device_inode_generation_mask;
+
+            if (slot >= max_device_nodes || generation == 0)
+                return false;
+
+            handle = {slot, generation};
+
+            return true;
+        }
+
+        bool access_allowed(const device_node_info& info, u32 flags) {
+            const file_mode mode = file_mode(info.type, info.permissions);
+
+            const u32 access = flags & ASTIA_AIO_O_ACCMODE;
+
+            bool allowed = true;
+
+            if (access == ASTIA_AIO_O_RDONLY || access == ASTIA_AIO_O_RDWR)
+                allowed = fs::caller_can_access(mode, info.uid, info.gid,
+                                                permission_bits::read);
+
+            if (allowed && (access == ASTIA_AIO_O_WRONLY || access == ASTIA_AIO_O_RDWR))
+                allowed = fs::caller_can_access(mode, info.uid, info.gid,
+                                                permission_bits::write);
+
+            return allowed;
+        }
     } // namespace
 
     mm::shptr<open_file> devfs_mount::open(const char* path, u32 flags, long* error) {
-        (void) error;
+        return open_node(path, flags, 0, false, error);
+    }
 
+    mm::shptr<open_file> devfs_mount::open_verified(const char* path, u32 flags,
+                                                    u64 inode, long* error) {
+        return open_node(path, flags, inode, true, error);
+    }
+
+    mm::shptr<open_file> devfs_mount::open_node(const char* path, u32 flags, u64 inode,
+                                                bool verified, long* error) {
         const char* name = node_name(path);
-        if (name == nullptr)
+        if (name == nullptr) {
+            if (error != nullptr)
+                *error = -EINVAL;
+
             return {};
+        }
 
         if (string_equal(name, "ptmx"))
             return dev::pty_open_master(flags);
@@ -51,41 +113,63 @@ namespace astia::fs::filesystems {
             return mm::share<open_file>(terminal->parent(), flags);
         }
 
-        device_node_info info{};
+        mm::shptr<file>              target;
+        mm::shptr<device_node_lease> lease;
+        device_node_info             info{};
 
-        if (fs::lookup_device_node(name, info) < 0)
+        long rc = 0;
+
+        if (verified && inode != 0) {
+            device_node_handle expected{};
+
+            if (!decode_device_inode(inode, expected)) {
+                device_node_info current{};
+
+                if (fs::lookup_device_node(name, current) == 0) {
+                    if (error != nullptr)
+                        *error = -EAGAIN;
+
+                    return {};
+                }
+
+                if (error != nullptr)
+                    *error = -ENOENT;
+
+                return {};
+            }
+
+            rc = fs::open_device_node_verified(name, expected, target, lease, &info);
+        }
+        else {
+            rc = fs::open_device_node(name, target, lease, &info);
+        }
+
+        if (rc < 0) {
+            if (error != nullptr)
+                *error = rc;
+
             return {};
+        }
 
-        const file_mode mode = file_mode(info.type, info.permissions);
-
-        const u32 access = flags & ASTIA_AIO_O_ACCMODE;
-
-        bool allowed = true;
-
-        if (access == ASTIA_AIO_O_RDONLY || access == ASTIA_AIO_O_RDWR)
-            allowed =
-                fs::caller_can_access(mode, info.uid, info.gid, permission_bits::read);
-
-        if (allowed && (access == ASTIA_AIO_O_WRONLY || access == ASTIA_AIO_O_RDWR))
-            allowed =
-                fs::caller_can_access(mode, info.uid, info.gid, permission_bits::write);
-
-        if (!allowed) {
+        // The permission decision uses the metadata returned with the bound
+        // node, not a second lookup, so a re-registration between the check
+        // and the open cannot authorize a different object.
+        if (!access_allowed(info, flags)) {
             if (error != nullptr)
                 *error = -EACCES;
 
             return {};
         }
 
-        mm::shptr<file>              target;
-        mm::shptr<device_node_lease> lease;
-
-        if (fs::open_device_node(name, target, lease) < 0)
-            return {};
-
         auto result = mm::share<open_file>(target, flags);
-        if (result)
-            result->attach_node_lease(static_cast<mm::shptr<device_node_lease>&&>(lease));
+        if (!result) {
+            if (error != nullptr)
+                *error = -ENOMEM;
+
+            return {};
+        }
+
+        result->attach_node_lease(static_cast<mm::shptr<device_node_lease>&&>(lease));
 
         return result;
     }
@@ -132,6 +216,23 @@ namespace astia::fs::filesystems {
             return {};
 
         return file_mode(info.type, info.permissions);
+    }
+
+    u64 devfs_mount::node_inode(const char* path) const {
+        const char* name = node_name(path);
+        if (name == nullptr)
+            return 0;
+
+        if (string_equal(name, "tty") || dev::pty_node_is_directory(name) ||
+            dev::pty_node_exists(name) || string_equal(name, "ptmx"))
+            return 0;
+
+        device_node_info info{};
+
+        if (fs::lookup_device_node(name, info) < 0)
+            return 0;
+
+        return device_inode(info.handle);
     }
 
     uid_t devfs_mount::node_uid(const char* path) const {
