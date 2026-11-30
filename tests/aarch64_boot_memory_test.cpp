@@ -62,7 +62,7 @@ ASTIA_TEST(aarch64_reserved_ranges_leave_the_usable_set) {
     }
 }
 
-ASTIA_TEST(aarch64_unaligned_reservation_removes_whole_frames) {
+ASTIA_TEST(aarch64_unaligned_reservation_is_subtracted_exactly) {
     memory_map usable;
     memory_map reserved;
 
@@ -74,11 +74,12 @@ ASTIA_TEST(aarch64_unaligned_reservation_removes_whole_frames) {
     ASTIA_CHECK(astia::mm::usable_without_reserved(usable, reserved, sanitized));
     ASTIA_CHECK(sanitized.count() == 2);
     ASTIA_CHECK(sanitized[0].base == 0x40000000ULL);
-    ASTIA_CHECK(sanitized[0].size == 0x08000000ULL);
-    ASTIA_CHECK(sanitized[1].base == 0x48002000ULL);
+    ASTIA_CHECK(sanitized[0].size == 0x08000ff8ULL);
+    ASTIA_CHECK(sanitized[1].base == 0x48001008ULL);
+    ASTIA_CHECK(sanitized[1].size == 0x07ffeff8ULL);
 
     for (const auto& region : sanitized) {
-        ASTIA_CHECK(!intersects(region.base, region.size, 0x48000000ULL, 0x2000));
+        ASTIA_CHECK(!intersects(region.base, region.size, 0x48000ff8ULL, 0x10));
     }
 }
 

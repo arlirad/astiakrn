@@ -71,6 +71,23 @@ namespace {
         return base < other_base + other_size && other_base < base + size;
     }
 
+    // Whole frames inside a span. Mirrors frame_allocator::mark_range(..., false):
+    // ceil the start and floor the end, so partial edge frames are not counted.
+    astia::u64 whole_frames(const memory_map& map) {
+        astia::u64 frames = 0;
+
+        for (const auto& region : map) {
+            const astia::u64 start = astia::align_up(region.base, frame_size);
+            const astia::u64 end =
+                astia::align_down(region.base + region.size, frame_size);
+
+            if (end > start)
+                frames += (end - start) / frame_size;
+        }
+
+        return frames;
+    }
+
     void check_unaligned_usable_region(const memory_map& map, astia::u64 base,
                                        astia::u64 size) {
         frame_allocator alloc;
@@ -398,6 +415,130 @@ ASTIA_TEST(frame_allocator_aligned_region_is_unchanged) {
     frame_allocator alloc;
 
     alloc.init(map);
+
+    ASTIA_CHECK(alloc.initialized());
+    ASTIA_CHECK(alloc.available_frames() == size / frame_size - bitmap_frames(alloc));
+    ASTIA_CHECK(alloc.alloc(1) == base + bitmap_frames(alloc) * frame_size);
+}
+
+ASTIA_TEST(frame_allocator_does_not_free_partially_reserved_frame) {
+    astia_test::map_arena();
+
+    // The exact ingestion contract from the issue in host coordinates: the
+    // usable span starts inside a frame that a reservation also touches.
+    const astia::u64 target      = astia_test::arena_base + 0x100000;
+    const astia::u64 usable_base = target + 0x100;
+    const astia::u64 usable_size = 0x1000;
+    const astia::u64 work_base   = astia_test::arena_base + 0x200000;
+    const astia::u64 work_size   = 0x200000;
+
+    memory_map usable;
+    memory_map reserved;
+
+    usable.add(usable_base, usable_size, memory_type::usable);
+    usable.add(work_base, work_size, memory_type::usable);
+    reserved.add(target, 0x200, memory_type::reserved);
+
+    memory_map sanitized;
+
+    ASTIA_CHECK(astia::mm::usable_without_reserved(usable, reserved, sanitized));
+    ASTIA_CHECK(sanitized.count() == 2);
+    ASTIA_CHECK(sanitized[0].base == target + 0x200);
+    ASTIA_CHECK(sanitized[0].size == 0xf00);
+
+    frame_allocator alloc;
+
+    alloc.init(sanitized, reserved);
+
+    ASTIA_CHECK(alloc.initialized());
+    ASTIA_CHECK(alloc.total_frames() == (work_base + work_size) / frame_size);
+    ASTIA_CHECK(alloc.available_frames() ==
+                whole_frames(sanitized) - bitmap_frames(alloc));
+
+    const astia::usz total = alloc.available_frames();
+
+    for (astia::usz index = 0; index < total; ++index) {
+        const astia::u64 frame = alloc.alloc(1);
+
+        ASTIA_CHECK(frame != frame_allocator::invalid_frame);
+        ASTIA_CHECK(frame >= work_base);
+        ASTIA_CHECK(frame < work_base + work_size);
+    }
+
+    ASTIA_CHECK(alloc.available_frames() == 0);
+}
+
+ASTIA_TEST(frame_allocator_does_not_widen_usable_region_to_frame_edge) {
+    astia_test::map_arena();
+
+    // Two sub-frame usable spans, one at each edge of a frame. Widening either
+    // outward would free a frame the map never described as usable.
+    const astia::u64 target    = astia_test::arena_base + 0x100000;
+    const astia::u64 head_base = target + 0x100;
+    const astia::u64 head_size = 0x800;
+    const astia::u64 tail_base = target + 0x2000;
+    const astia::u64 tail_size = 0x100;
+    const astia::u64 work_base = astia_test::arena_base + 0x200000;
+    const astia::u64 work_size = 0x200000;
+
+    memory_map usable;
+
+    usable.add(head_base, head_size, memory_type::usable);
+    usable.add(tail_base, tail_size, memory_type::usable);
+    usable.add(work_base, work_size, memory_type::usable);
+
+    memory_map reserved;
+    memory_map sanitized;
+
+    ASTIA_CHECK(astia::mm::usable_without_reserved(usable, reserved, sanitized));
+    ASTIA_CHECK(sanitized.count() == 3);
+    ASTIA_CHECK(sanitized[0].base == head_base);
+    ASTIA_CHECK(sanitized[0].size == head_size);
+    ASTIA_CHECK(sanitized[1].base == tail_base);
+    ASTIA_CHECK(sanitized[1].size == tail_size);
+
+    frame_allocator alloc;
+
+    alloc.init(sanitized, reserved);
+
+    ASTIA_CHECK(alloc.initialized());
+    ASTIA_CHECK(alloc.available_frames() ==
+                whole_frames(sanitized) - bitmap_frames(alloc));
+
+    const astia::usz total = alloc.available_frames();
+
+    for (astia::usz index = 0; index < total; ++index) {
+        const astia::u64 frame = alloc.alloc(1);
+
+        ASTIA_CHECK(frame != frame_allocator::invalid_frame);
+        ASTIA_CHECK(frame >= work_base);
+        ASTIA_CHECK(frame < work_base + work_size);
+    }
+
+    ASTIA_CHECK(alloc.available_frames() == 0);
+}
+
+ASTIA_TEST(frame_allocator_aligned_sanitized_range_is_unchanged) {
+    astia_test::map_arena();
+
+    const astia::u64 base = astia_test::arena_base + 0x100000;
+    const astia::u64 size = 0x10000;
+
+    memory_map usable;
+
+    usable.add(base, size, memory_type::usable);
+
+    memory_map reserved;
+    memory_map sanitized;
+
+    ASTIA_CHECK(astia::mm::usable_without_reserved(usable, reserved, sanitized));
+    ASTIA_CHECK(sanitized.count() == 1);
+    ASTIA_CHECK(sanitized[0].base == base);
+    ASTIA_CHECK(sanitized[0].size == size);
+
+    frame_allocator alloc;
+
+    alloc.init(sanitized, reserved);
 
     ASTIA_CHECK(alloc.initialized());
     ASTIA_CHECK(alloc.available_frames() == size / frame_size - bitmap_frames(alloc));

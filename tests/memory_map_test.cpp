@@ -61,3 +61,65 @@ ASTIA_TEST(memory_map_ignores_overflow) {
 
     ASTIA_CHECK(map.count() == astia::mm::memory_map::max_regions);
 }
+
+// The allocator owns frame granularity. Ingestion must pass the exact bytes
+// through so a range that only partly covers a frame is not widened into one.
+ASTIA_TEST(usable_without_reserved_keeps_exact_unaligned_bounds) {
+    astia::mm::memory_map usable;
+
+    usable.add(0x100, 0xf00, astia::mm::memory_type::usable);
+
+    astia::mm::memory_map reserved;
+    astia::mm::memory_map sanitized;
+
+    ASTIA_CHECK(astia::mm::usable_without_reserved(usable, reserved, sanitized));
+    ASTIA_CHECK(sanitized.count() == 1);
+    ASTIA_CHECK(sanitized[0].base == 0x100);
+    ASTIA_CHECK(sanitized[0].size == 0xf00);
+}
+
+ASTIA_TEST(usable_without_reserved_subtracts_unaligned_reservation_exactly) {
+    astia::mm::memory_map usable;
+    astia::mm::memory_map reserved;
+
+    usable.add(0x100, 0x1000, astia::mm::memory_type::usable);
+    reserved.add(0x0, 0x200, astia::mm::memory_type::reserved);
+
+    astia::mm::memory_map sanitized;
+
+    ASTIA_CHECK(astia::mm::usable_without_reserved(usable, reserved, sanitized));
+    ASTIA_CHECK(sanitized.count() == 1);
+    ASTIA_CHECK(sanitized[0].base == 0x200);
+    ASTIA_CHECK(sanitized[0].size == 0xf00);
+}
+
+ASTIA_TEST(usable_without_reserved_keeps_aligned_ranges_unchanged) {
+    astia::mm::memory_map usable;
+    astia::mm::memory_map reserved;
+
+    usable.add(0x1000, 0x3000, astia::mm::memory_type::usable);
+    reserved.add(0x2000, 0x1000, astia::mm::memory_type::reserved);
+
+    astia::mm::memory_map sanitized;
+
+    ASTIA_CHECK(astia::mm::usable_without_reserved(usable, reserved, sanitized));
+    ASTIA_CHECK(sanitized.count() == 2);
+    ASTIA_CHECK(sanitized[0].base == 0x1000);
+    ASTIA_CHECK(sanitized[0].size == 0x1000);
+    ASTIA_CHECK(sanitized[1].base == 0x3000);
+    ASTIA_CHECK(sanitized[1].size == 0x1000);
+}
+
+ASTIA_TEST(usable_without_reserved_keeps_sub_frame_region) {
+    astia::mm::memory_map usable;
+
+    usable.add(0x1234, 0x4c, astia::mm::memory_type::usable);
+
+    astia::mm::memory_map reserved;
+    astia::mm::memory_map sanitized;
+
+    ASTIA_CHECK(astia::mm::usable_without_reserved(usable, reserved, sanitized));
+    ASTIA_CHECK(sanitized.count() == 1);
+    ASTIA_CHECK(sanitized[0].base == 0x1234);
+    ASTIA_CHECK(sanitized[0].size == 0x4c);
+}
