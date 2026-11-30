@@ -31,79 +31,11 @@ namespace {
     using astia::rtl8139::tx_ring;
     using astia::rtl8139::tx_slot_state;
 
+    using astia::module::pci_mmio_region;
+
     register_offset offset_for(uint16_t offset) {
         return static_cast<register_offset>(offset);
     }
-
-    /// Move-only owner of one mapped PCI BAR. `release` only drops ownership
-    /// after the kernel confirms the unmap, so a refused unmap can be retried
-    /// without losing track of the region.
-    struct bar_mapping {
-        bar_mapping() = default;
-
-        ~bar_mapping() {
-            (void) release();
-        }
-
-        bar_mapping(const bar_mapping&)            = delete;
-        bar_mapping& operator=(const bar_mapping&) = delete;
-
-        bar_mapping(bar_mapping&& other) noexcept
-            : _device(other._device), _index(other._index), _owned(other._owned) {
-            other._device = nullptr;
-            other._index  = 0;
-            other._owned  = false;
-        }
-
-        bar_mapping& operator=(bar_mapping&& other) noexcept {
-            if (this != &other) {
-                (void) release();
-
-                _device       = other._device;
-                _index        = other._index;
-                _owned        = other._owned;
-                other._device = nullptr;
-                other._index  = 0;
-                other._owned  = false;
-            }
-
-            return *this;
-        }
-
-        bool acquire(astia::hw::pci_device& device, astia::u8 index) {
-            if (_owned || !astia::module::pci_map_bar(device, index))
-                return false;
-
-            _device = &device;
-            _index  = index;
-            _owned  = true;
-
-            return true;
-        }
-
-        bool release() {
-            if (!_owned)
-                return true;
-
-            if (!astia::module::pci_unmap_bar(*_device, _index))
-                return false;
-
-            _device = nullptr;
-            _index  = 0;
-            _owned  = false;
-
-            return true;
-        }
-
-        bool owned() const {
-            return _owned;
-        }
-
-        private:
-        astia::hw::pci_device* _device = nullptr;
-        astia::u8              _index  = 0;
-        bool                   _owned  = false;
-    };
 
 #if defined(ASTIA_RTL8139_TEARDOWN_TEST) || defined(ASTIA_RTL8139_START_TEST)
     struct rtl8139_test_access;
@@ -116,7 +48,7 @@ namespace {
 
         astia::hw::pci_device*    _pci        = nullptr;
         bool                      _bus_master = false;
-        bar_mapping               _bar;
+        pci_mmio_region           _bar;
         register_file             _registers;
         dma_buffer                _rx_ring_dma;
         rx_ring                   _rx_ring;
@@ -536,8 +468,8 @@ namespace {
                 }
             } guard{*this};
 
-            const uint64_t mapped = astia::module::pci_bar_mapped(device, bar);
-            const uint64_t size   = astia::module::pci_bar_size(device, bar);
+            const uint64_t mapped = _bar.base();
+            const uint64_t size   = _bar.length();
 
             if (mapped == 0 || size < 0x100)
                 return -19;
@@ -717,7 +649,7 @@ namespace {
         }
 
         int detach_process() {
-            if (_state == device_state::detached && !_bar.owned())
+            if (_state == device_state::detached && !_bar)
                 return 0;
 
             if (_state != device_state::detached) {

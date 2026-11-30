@@ -285,7 +285,7 @@ namespace {
         }
 
         static bool bar_owned(const rtl8139_controller& value) {
-            return value._bar.owned();
+            return value._bar.valid();
         }
 
         static bool dma_owned(const rtl8139_controller& value) {
@@ -552,11 +552,11 @@ namespace {
         make_device(device);
 
         {
-            bar_mapping mapping{};
+            pci_mmio_region mapping{};
 
-            assert(!mapping.owned());
+            assert(!mapping.valid());
             assert(mapping.acquire(device, 0));
-            assert(mapping.owned());
+            assert(mapping.valid());
             assert(device.bars[0].mapped_valid);
             assert(!mapping.acquire(device, 0));
         }
@@ -565,12 +565,12 @@ namespace {
         assert(bar_maps == 1);
         assert(bar_unmaps == 1);
 
-        bar_mapping mapping{};
+        pci_mmio_region mapping{};
 
         assert(mapping.acquire(device, 0));
         assert(mapping.release());
         assert(mapping.release());
-        assert(!mapping.owned());
+        assert(!mapping.valid());
         assert(!device.bars[0].mapped_valid);
         assert(bar_unmaps == 2);
     }
