@@ -510,6 +510,18 @@ namespace astia::ext4 {
         set32(0x280, value);
     }
 
+    u32 superblock::user_quota_inum() const {
+        return get32(0x240);
+    }
+
+    u32 superblock::group_quota_inum() const {
+        return get32(0x244);
+    }
+
+    u32 superblock::project_quota_inum() const {
+        return get32(0x26C);
+    }
+
     const u8* superblock::journal_uuid() const {
         return raw + 0xD0;
     }

@@ -11,7 +11,8 @@ set(ASTIA_EXT4_SOURCES
         indirect.cpp
         dir.cpp
         hash.cpp
-        journal.cpp)
+        journal.cpp
+        quota.cpp)
 
 set(ASTIA_EXT4_LOCAL_HEADERS
         ${CMAKE_CURRENT_SOURCE_DIR}/ext4.hpp
@@ -22,7 +23,8 @@ set(ASTIA_EXT4_LOCAL_HEADERS
         ${CMAKE_CURRENT_SOURCE_DIR}/indirect.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/dir.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/hash.hpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/journal.hpp)
+        ${CMAKE_CURRENT_SOURCE_DIR}/journal.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/quota.hpp)
 
 set(ASTIA_EXT4_ABI_HEADERS
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/api/aio.h

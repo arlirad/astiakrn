@@ -1,11 +1,19 @@
 #include <astia/api/errno.h>
 #include <astia/log.hpp>
+#include <astia/mm/heap.hpp>
 #include <astia/strings.hpp>
 
 #include "ext4.hpp"
+#include "quota.hpp"
 
 namespace astia::ext4 {
     using logs = astia::log::context<"ext4">;
+
+#if defined(ASTIA_EXT4_TEST_HOOKS)
+    namespace {
+        bool quota_reconcile_failure = false;
+    }
+#endif
 
     namespace {
         constexpr u32 inline_symlink_max = 60;
@@ -223,6 +231,149 @@ namespace astia::ext4 {
             return v.write_superblock_home();
         }
 
+        constexpr u32 quota_reconcile_capacity = 1024;
+        constexpr u32 quota_reconcile_types    = 3;
+        constexpr u32 quota_project_extra_size = 0x20;
+
+        struct quota_transaction_guard {
+            volume& v;
+            bool    committed = false;
+
+            ~quota_transaction_guard() {
+                if (!committed)
+                    (void) v.abort_transaction();
+            }
+        };
+
+        struct quota_reconcile_set {
+            quota_dquot* preserved       = nullptr;
+            u32          preserved_count = 0;
+            quota_dquot* usage           = nullptr;
+            u32          usage_count     = 0;
+            quota_dquot* entries         = nullptr;
+            u32          entry_count     = 0;
+            u32          inode_number    = 0;
+            bool         active          = false;
+
+            ~quota_reconcile_set() {
+                if (preserved != nullptr)
+                    mm::heap::free(preserved);
+
+                if (usage != nullptr)
+                    mm::heap::free(usage);
+
+                if (entries != nullptr)
+                    mm::heap::free(entries);
+            }
+        };
+
+        struct quota_limit_collector {
+            quota_dquot* entries  = nullptr;
+            u32          count    = 0;
+            u32          capacity = 0;
+        };
+
+        bool collect_quota_limit(void* context, const quota_dquot& value) {
+            auto& collector = *static_cast<quota_limit_collector*>(context);
+
+            if (collector.count >= collector.capacity)
+                return false;
+
+            collector.entries[collector.count++] = value;
+
+            return true;
+        }
+
+        quota_dquot* allocate_quota_dquots(u32 count) {
+            if (count == 0)
+                return nullptr;
+
+            auto memory =
+                mm::heap::alloc_zeroed(static_cast<usz>(count) * sizeof(quota_dquot));
+            if (!memory)
+                return nullptr;
+
+            return reinterpret_cast<quota_dquot*>(memory.value);
+        }
+
+        quota_dquot* find_quota_entry(quota_dquot* entries, u32 count, u32 id) {
+            u32 low  = 0;
+            u32 high = count;
+
+            while (low < high) {
+                const u32 middle = low + (high - low) / 2;
+
+                if (entries[middle].id < id)
+                    low = middle + 1;
+                else
+                    high = middle;
+            }
+
+            if (low < count && entries[low].id == id)
+                return &entries[low];
+
+            return nullptr;
+        }
+
+        bool insert_quota_id(quota_dquot* entries, u32& count, u32 capacity, u32 id) {
+            u32 low  = 0;
+            u32 high = count;
+
+            while (low < high) {
+                const u32 middle = low + (high - low) / 2;
+
+                if (entries[middle].id < id)
+                    low = middle + 1;
+                else
+                    high = middle;
+            }
+
+            if (low < count && entries[low].id == id)
+                return true;
+
+            if (count >= capacity)
+                return false;
+
+            for (u32 i = count; i > low; --i) {
+                entries[i] = entries[i - 1];
+            }
+
+            entries[low]    = quota_dquot{};
+            entries[low].id = id;
+
+            ++count;
+
+            return true;
+        }
+
+        bool quota_inode_charged(const volume& v, const inode_record& node) {
+            if (node.links_count() == 0)
+                return false;
+
+            if (node.number == 2)
+                return true;
+
+            if (node.number < v.sb().first_ino())
+                return false;
+
+            if (node.number == v.sb().project_quota_inum())
+                return false;
+
+            if (node.number == v.sb().orphan_file_inum())
+                return false;
+
+            return true;
+        }
+
+        bool inode_covers_projid(const inode_record& node) {
+            return node.inode_size >= 0xA0 &&
+                   node.extra_isize() >= quota_project_extra_size;
+        }
+
+        u32 inode_project_id(const inode_record& node) {
+            return inode_covers_projid(node) ? node.projid() : 0;
+        }
+
         u32 deletion_time() {
             // dtime == 0 means "still linked"; hosts without a realtime clock
             // report 0, so keep the deletion marker nonzero.
@@ -365,13 +516,344 @@ namespace astia::ext4 {
     mount::~mount() {
         // unmount_type() drops the mount without a VFS sync hook, so flush the
         // mounted journal here. A simulated power loss must not write anything.
-        if (_writable && !_journal.crashed() && _volume.sync())
-            (void) record_unmount(_volume);
+        if (_writable && !_journal.crashed()) {
+            if (reconcile_quota() < 0)
+                logs::error("quota usage reconciliation failed; leaving the "
+                            "filesystem dirty for the next mount");
+            else if (_volume.sync())
+                (void) record_unmount(_volume);
+        }
 
         if (_volume.mmp_acquired() && !_journal.crashed())
             (void) _volume.release_mmp();
 
         _volume.attach_journal(nullptr);
+    }
+
+#if defined(ASTIA_EXT4_TEST_HOOKS)
+    bool mount::test_set_quota_reconcile_failure(bool enabled) {
+        quota_reconcile_failure = enabled;
+
+        return true;
+    }
+#endif
+
+    long mount::reconcile_quota() {
+        if (!_writable)
+            return 0;
+
+        if ((_volume.feature_ro_compat() & ro_quota) == 0)
+            return 0;
+
+        const quota_type types[quota_reconcile_types] = {
+            quota_type::user,
+            quota_type::group,
+            quota_type::project,
+        };
+
+        quota_reconcile_set sets[quota_reconcile_types];
+        inode_record        nodes[quota_reconcile_types];
+
+        bool any_active = false;
+
+        for (u32 i = 0; i < quota_reconcile_types; ++i) {
+            const u32 inode_number = quota_inode_number(_volume, types[i]);
+            if (inode_number == 0)
+                continue;
+
+            sets[i].active       = true;
+            sets[i].inode_number = inode_number;
+            any_active           = true;
+        }
+
+        if (!any_active)
+            return 0;
+
+        if (_journal.crashed() || _volume.failed())
+            return 0;
+
+        _volume.sb().set_state(static_cast<u16>(_volume.sb().state() & ~u16{1}));
+        _volume.mark_superblock_dirty();
+
+        if (!_volume.commit()) {
+            logs::error("cannot mark the filesystem dirty for quota reconcile");
+
+            return -EIO;
+        }
+
+        quota_transaction_guard guard{_volume};
+
+#if defined(ASTIA_EXT4_TEST_HOOKS)
+        if (quota_reconcile_failure) {
+            quota_reconcile_failure = false;
+
+            logs::error("injected quota reconciliation failure");
+
+            return -EIO;
+        }
+#endif
+
+        // First inode-table pass: collect the owner ids.  The second pass runs
+        // after the quota files grow so their own i_blocks are charged too.
+        for (u32 i = 0; i < quota_reconcile_types; ++i) {
+            if (!sets[i].active)
+                continue;
+
+            if (!_volume.read_inode(sets[i].inode_number, nodes[i])) {
+                logs::error("cannot read quota inode %u",
+                            static_cast<unsigned>(sets[i].inode_number));
+
+                return -EIO;
+            }
+
+            quota_file file(_volume, _space, nodes[i]);
+
+            if (!file.open()) {
+                logs::error("cannot open quota inode %u",
+                            static_cast<unsigned>(sets[i].inode_number));
+
+                return -EIO;
+            }
+
+            sets[i].preserved = allocate_quota_dquots(quota_reconcile_capacity);
+
+            if (sets[i].preserved == nullptr) {
+                logs::error("cannot allocate preserved quota entries for type %u",
+                            static_cast<unsigned>(i));
+
+                return -ENOMEM;
+            }
+
+            quota_limit_collector collector{sets[i].preserved, 0,
+                                            quota_reconcile_capacity};
+
+            if (!file.scan(collect_quota_limit, &collector)) {
+                logs::error("cannot scan quota inode %u",
+                            static_cast<unsigned>(sets[i].inode_number));
+
+                return -EIO;
+            }
+
+            sets[i].preserved_count = collector.count;
+
+            for (u32 entry = 1; entry < sets[i].preserved_count; ++entry) {
+                if (sets[i].preserved[entry].id <= sets[i].preserved[entry - 1].id) {
+                    logs::error("quota inode %u has unordered entries",
+                                static_cast<unsigned>(sets[i].inode_number));
+
+                    return -EIO;
+                }
+            }
+
+            sets[i].usage = allocate_quota_dquots(quota_reconcile_capacity);
+
+            if (sets[i].usage == nullptr) {
+                logs::error("cannot allocate quota ids for type %u",
+                            static_cast<unsigned>(i));
+
+                return -ENOMEM;
+            }
+        }
+
+        for (u32 number = 1; number <= _volume.inodes_count(); ++number) {
+            inode_record node;
+
+            if (!_volume.read_inode(number, node, false)) {
+                logs::error("cannot read inode %u during quota reconcile",
+                            static_cast<unsigned>(number));
+
+                return -EIO;
+            }
+
+            if (node.links_count() == 0)
+                continue;
+
+            if (!quota_inode_charged(_volume, node))
+                continue;
+
+            const u32 uid    = node.uid();
+            const u32 gid    = node.gid();
+            const u32 projid = inode_project_id(node);
+
+            for (u32 i = 0; i < quota_reconcile_types; ++i) {
+                if (!sets[i].active)
+                    continue;
+
+                if (types[i] == quota_type::project && _volume.inode_size() <= 128)
+                    continue;
+
+                u32 id = uid;
+
+                if (types[i] == quota_type::group)
+                    id = gid;
+                else if (types[i] == quota_type::project)
+                    id = projid;
+
+                if (!insert_quota_id(sets[i].usage, sets[i].usage_count,
+                                     quota_reconcile_capacity, id)) {
+                    logs::error("too many quota ids for type %u",
+                                static_cast<unsigned>(i));
+
+                    return -ENOMEM;
+                }
+            }
+        }
+
+        for (u32 i = 0; i < quota_reconcile_types; ++i) {
+            if (!sets[i].active)
+                continue;
+
+            const u32 total = sets[i].preserved_count + sets[i].usage_count;
+
+            sets[i].entries = allocate_quota_dquots(total);
+
+            if (total != 0 && sets[i].entries == nullptr) {
+                logs::error("cannot allocate reconciled quota entries for type %u",
+                            static_cast<unsigned>(i));
+
+                return -ENOMEM;
+            }
+
+            u32 preserved = 0;
+            u32 usage     = 0;
+            u32 merged    = 0;
+
+            while (preserved < sets[i].preserved_count || usage < sets[i].usage_count) {
+                if (usage < sets[i].usage_count &&
+                    (preserved >= sets[i].preserved_count ||
+                     sets[i].usage[usage].id < sets[i].preserved[preserved].id)) {
+                    sets[i].entries[merged]    = quota_dquot{};
+                    sets[i].entries[merged].id = sets[i].usage[usage].id;
+
+                    ++usage;
+                }
+                else {
+                    sets[i].entries[merged]           = sets[i].preserved[preserved];
+                    sets[i].entries[merged].curspace  = 0;
+                    sets[i].entries[merged].curinodes = 0;
+
+                    if (usage < sets[i].usage_count &&
+                        sets[i].usage[usage].id == sets[i].preserved[preserved].id)
+                        ++usage;
+
+                    ++preserved;
+                }
+
+                ++merged;
+            }
+
+            sets[i].entry_count = merged;
+
+            mm::heap::free(sets[i].preserved);
+
+            sets[i].preserved = nullptr;
+
+            mm::heap::free(sets[i].usage);
+
+            sets[i].usage = nullptr;
+
+            quota_file file(_volume, _space, nodes[i]);
+
+            if (!file.open()) {
+                logs::error("cannot reopen quota inode %u",
+                            static_cast<unsigned>(sets[i].inode_number));
+
+                return -EIO;
+            }
+
+            const u32 blocks = file.required_blocks(sets[i].entries, sets[i].entry_count);
+
+            if (blocks == 0 || !file.grow(blocks)) {
+                logs::error("cannot grow quota inode %u to %u blocks",
+                            static_cast<unsigned>(sets[i].inode_number),
+                            static_cast<unsigned>(blocks));
+
+                return -EIO;
+            }
+        }
+
+        for (u32 number = 1; number <= _volume.inodes_count(); ++number) {
+            inode_record node;
+
+            if (!_volume.read_inode(number, node, false)) {
+                logs::error("cannot read inode %u during quota usage scan",
+                            static_cast<unsigned>(number));
+
+                return -EIO;
+            }
+
+            if (node.links_count() == 0)
+                continue;
+
+            if (!quota_inode_charged(_volume, node))
+                continue;
+
+            const u32 uid    = node.uid();
+            const u32 gid    = node.gid();
+            const u32 projid = inode_project_id(node);
+
+            for (u32 i = 0; i < quota_reconcile_types; ++i) {
+                if (!sets[i].active)
+                    continue;
+
+                if (types[i] == quota_type::project && _volume.inode_size() <= 128)
+                    continue;
+
+                u32 id = uid;
+
+                if (types[i] == quota_type::group)
+                    id = gid;
+                else if (types[i] == quota_type::project)
+                    id = projid;
+
+                quota_dquot* entry =
+                    find_quota_entry(sets[i].entries, sets[i].entry_count, id);
+                if (entry == nullptr) {
+                    logs::error("quota id %u missing from type %u",
+                                static_cast<unsigned>(id), static_cast<unsigned>(i));
+
+                    return -EIO;
+                }
+
+                entry->curspace += node.blocks() * 512;
+                entry->curinodes += 1;
+            }
+        }
+
+        for (u32 i = 0; i < quota_reconcile_types; ++i) {
+            if (!sets[i].active)
+                continue;
+
+            quota_file file(_volume, _space, nodes[i]);
+
+            if (!file.open() || !file.rebuild(sets[i].entries, sets[i].entry_count)) {
+                logs::error("cannot rebuild quota inode %u",
+                            static_cast<unsigned>(sets[i].inode_number));
+
+                return -EIO;
+            }
+        }
+
+        if (!_volume.commit()) {
+            logs::error("quota reconciliation commit failed");
+
+            return -EIO;
+        }
+
+        guard.committed = true;
+
+        _volume.sb().set_state(1);
+        _volume.mark_superblock_dirty();
+
+        if (!_volume.commit()) {
+            logs::error("cannot mark the filesystem clean after quota reconcile");
+
+            return -EIO;
+        }
+
+        logs::info("quota usage reconciled");
+
+        return 0;
     }
 
     bool mount::initialize() {
@@ -404,6 +886,8 @@ namespace astia::ext4 {
         if (!_volume.open(io, requested_writable))
             return false;
 
+        const bool quota_dirty = (_volume.sb().state() & 1u) == 0;
+
         if (_volume.has_mmp()) {
             if (_volume.writable()) {
                 // Acquire before any journal replay or superblock write: a
@@ -421,10 +905,11 @@ namespace astia::ext4 {
             }
         }
 
-        const bool has_journal   = _volume.has_journal();
-        const bool has_filetype  = _volume.has_filetype_feature();
-        const bool has_inline    = _volume.has_inline_data();
-        bool       journal_ready = false;
+        const bool has_journal    = _volume.has_journal();
+        const bool has_filetype   = _volume.has_filetype_feature();
+        const bool has_inline     = _volume.has_inline_data();
+        bool       journal_ready  = false;
+        bool       quota_recovery = (_volume.feature_incompat() & incompat_recover) != 0;
 
         if (has_journal) {
             if (_journal.open(_volume, _volume.journal_inum())) {
@@ -452,6 +937,8 @@ namespace astia::ext4 {
 
                 return false;
             }
+
+            quota_recovery = true;
         }
 
         if (_volume.writable() && has_filetype && journal_ready &&
@@ -530,6 +1017,9 @@ namespace astia::ext4 {
 
             return false;
         }
+
+        if (_writable && (quota_recovery || quota_dirty) && reconcile_quota() < 0)
+            logs::error("quota reconciliation failed; leaving the filesystem dirty");
 
         if (writable) {
             const u32 unenforced = _volume.feature_ro_compat() & (ro_quota | ro_verity);

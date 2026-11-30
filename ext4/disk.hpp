@@ -231,6 +231,9 @@ namespace astia::ext4 {
         void      set_last_orphan(u32 value);
         u32       orphan_file_inum() const;
         void      set_orphan_file_inum(u32 value);
+        u32       user_quota_inum() const;
+        u32       group_quota_inum() const;
+        u32       project_quota_inum() const;
         const u8* journal_uuid() const;
         void      set_journal_uuid(const u8* value);
         u32       hash_seed(u32 index) const;

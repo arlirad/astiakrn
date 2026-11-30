@@ -227,16 +227,22 @@ table of 64 open inodes; opening another inode when it is full fails.
   descriptors with the `64bit` feature, and `metadata_csum_seed` are supported.
   `RO_COMPAT_ORPHAN_PRESENT` is accepted and its pending orphans are cleaned up
   before the mount is usable. `RO_COMPAT_QUOTA`, `RO_COMPAT_PROJECT` and
-  `RO_COMPAT_VERITY` are accepted too and never force a read-only mount: quota
-  accounting and verity verification are not performed (the mount logs once
-  when either feature is present on a read-write mount), while `i_projid` is
-  read and written back as part of the raw inode record. Verity metadata and
-  its Merkle tree live in data blocks past EOF and are neither maintained nor
-  verified, so reads of a verity inode are unverified. Content changes
-  (`write`, `truncate`, an `O_TRUNC` open) are refused with `-EPERM` when the
-  inode carries `EXT4_VERITY_FL` (`0x00100000` in `i_flags`), because the
-  module cannot maintain the tree. Metadata operations (`unlink`, `rename`,
-  `link`, `chmod`, `chown`) remain allowed.
+  `RO_COMPAT_VERITY` are accepted too and never force a read-only mount. Quota
+  usage is reconciled from the inode table when a writable mount is destroyed
+  and after journal replay on a recovered mount, so an accepted quota image
+  stays fsck-clean; while mounted the quota files are not updated, and an
+  unclean shutdown is reconciled at the next mount or by `e2fsck`. Limits and
+  grace times are preserved, but quota enforcement is not implemented. At most
+  1024 distinct ids per quota type are reconciled; a failed reconciliation
+  aborts its transaction and leaves the filesystem dirty so the next mount
+  retries. Verity
+  metadata and its Merkle tree live in data blocks past EOF and are neither
+  maintained nor verified, so reads of a verity inode are unverified. Content
+  changes (`write`, `truncate`, an `O_TRUNC` open) are refused with `-EPERM`
+  when the inode carries `EXT4_VERITY_FL` (`0x00100000` in `i_flags`), because
+  the module cannot maintain the tree. Metadata operations (`unlink`, `rename`,
+  `link`, `chmod`, `chown`) remain allowed. `i_projid` is read and written back
+  as part of the raw inode record.
 - `INCOMPAT_META_BG` images mount read-write. For descriptor block index
   `i = group / (block_size / desc_size)`, the meta layout stores the block at
   the first block of group `i * desc_per_block` when `i >= s_first_meta_bg`,
@@ -270,7 +276,6 @@ The following need kernel support that the module cannot supply on its own:
 | xattrs and ACLs | no VFS xattr/ACL syscall surface |
 | encryption and case folding | fscrypt keys and keyring |
 | external journal | second-device mount option |
-| quota accounting | quota-file maintenance |
 | named FIFOs on disk filesystems | the pipe buffer is tmpfs-private |
 | SipHash directory hashing (v6) | fscrypt directory key; refused with `-EOPNOTSUPP` |
 | legacy indirect inodes above 2^32 | 32-bit on-disk block pointers |
@@ -306,9 +311,16 @@ The following need kernel support that the module cannot supply on its own:
   default features) through the same tool in `normal` mode and checks the
   output with `e2fsck -fn`, `dumpe2fs` and `debugfs`. It also runs 16 MiB
   fixtures made with `-O quota`, `-O project` and `-O verity`, verifies the
-  feature survives on the output, and checks mounted writes, `i_projid`
-  preservation and, for quota, that the only pre-reconcile fsck finding is the
-  expected quota-usage drift.
+  feature survives on the output, and checks mounted writes and `i_projid`
+  preservation. Quota usage is reconciled at unmount, so the quota images are
+  fsck-clean without a pre-reconcile drift warning.
+- `ext4_quota_test` reads and rebuilds v2 user, group and project quota files
+  directly, then mounts a `-O quota,project` image through the VFS, writes,
+  chowns, truncates and unlinks files, and requires an fsck-clean output with
+  no quota warnings plus an unchanged dump after `e2fsck -fy`. A
+  crash/recover phase drops a mount without reconciliation, replays the
+  journal on the next mount, and checks that recovery reconciliation leaves
+  the image clean.
 - `ext4_meta_bg_test` mounts 16 MiB (1 KiB blocks) and 64 MiB (4 KiB blocks)
   `mke2fs -O meta_bg,^resize_inode` images through the RW tool in `normal`
   mode. It asserts `dumpe2fs -h` reports `meta_bg` and a clean state, checks
