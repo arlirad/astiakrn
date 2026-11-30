@@ -43,6 +43,8 @@ extern long __astia_process_futex(unsigned int* address, unsigned int operation,
 int futex_wait(uint32_t* address, uint32_t expected);
 int futex_wake(uint32_t* address, uint32_t count);
 
+static char uio_cap_bytes[ASTIA_IOV_MAX];
+
 #ifndef O_NOCTTY
 #define O_NOCTTY 0
 #endif
@@ -8088,6 +8090,36 @@ int main(int argc, char** argv) {
 
         if (fclose(in) != 0)
             return 60;
+    }
+
+    /* The same cap pointed the other way: a writev() at the limit is
+       accepted whole, and one past it is refused with EINVAL rather than
+       writing a prefix. */
+    {
+        struct iovec at_cap[ASTIA_IOV_MAX];
+
+        for (int i = 0; i < ASTIA_IOV_MAX; ++i) {
+            uio_cap_bytes[i]   = (char) i;
+            at_cap[i].iov_base = &uio_cap_bytes[i];
+            at_cap[i].iov_len  = 1;
+        }
+
+        FILE* capped = fopen("/tmp/uio-cap", "w");
+        if (capped == NULL)
+            return 231;
+
+        if (writev(fileno(capped), at_cap, ASTIA_IOV_MAX) != ASTIA_IOV_MAX)
+            return 232;
+
+        struct iovec too_many[ASTIA_IOV_MAX + 1] = {0};
+
+        errno = 0;
+
+        if (writev(fileno(capped), too_many, ASTIA_IOV_MAX + 1) != -1 || errno != EINVAL)
+            return 233;
+
+        if (fclose(capped) != 0)
+            return 234;
     }
 
     {
