@@ -563,6 +563,27 @@ target_compile_definitions(astia_unix_socket_accept_test PRIVATE
 astia_add_host_test(astia_unix_pathname_test
         unix_pathname_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/unix_pathname.cpp)
+astia_add_arena_test(astia_unix_stat_binding_test
+        unix_stat_binding_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/process.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/cwd_context.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/fd_table.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/io/aio/dispatch.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/address_space.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/page_map.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/layout.cpp
+        support/device_ready_host.cpp
+        support/resume_queue_host.cpp
+        support/interrupts_host.cpp)
+target_link_libraries(astia_unix_stat_binding_test PRIVATE fs Threads::Threads)
+target_compile_options(astia_unix_stat_binding_test PRIVATE
+        -ffunction-sections -fdata-sections -fno-rtti)
+target_link_options(astia_unix_stat_binding_test PRIVATE -Wl,--gc-sections)
+astia_add_test_label(astia_unix_stat_binding_test "deterministic;fs;unix")
 astia_add_host_test(astia_unix_control_test
         unix_control_test.cpp
         ${ASTIA_AIO_REGISTRY_TEST_SOURCES})
