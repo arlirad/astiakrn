@@ -38,6 +38,33 @@ namespace astia::fs {
         astia_sockaddr  peer{};
     };
 
+    inline long read_option_word(span<const u8> value, u32& out) {
+        if (value.size() != sizeof(u32))
+            return -EINVAL;
+
+        u32 result = 0;
+
+        for (u32 index = 0; index < sizeof result; ++index) {
+            result |= static_cast<u32>(value.data()[index]) << (index * 8);
+        }
+
+        out = result;
+
+        return 0;
+    }
+
+    inline long write_option_word(span<u8> value, u32 input, u32& length) {
+        length = sizeof input;
+
+        const usz copied = value.size() < sizeof input ? value.size() : sizeof input;
+
+        for (usz index = 0; index < copied; ++index) {
+            value.data()[index] = static_cast<u8>(input >> (index * 8));
+        }
+
+        return 0;
+    }
+
     /// Common socket identity.  Both concrete bases below derive from
     /// `file`, so an `open_file` can hand out a socket through the stable
     /// `as_dgram_sock()` / `as_stream_sock()` capability without RTTI.
@@ -46,12 +73,15 @@ namespace astia::fs {
         virtual u16 family() const      = 0;
         virtual u32 socket_type() const = 0;
 
-        virtual long getsockopt(u32 level, u32 name, u32* value) = 0;
+        /// Read one option into the caller's buffer.  `length` starts at the
+        /// buffer capacity and returns the bytes the backend wrote; a short
+        /// buffer truncates, matching the caller-visible getsockopt rule.
+        virtual long getsockopt(u32 level, u32 name, span<u8> value, u32& length) = 0;
 
-        /// Apply one integer socket option.  Backends that do not implement
-        /// an option keep the default (or return -EINVAL for unknown names).
+        /// Apply one option from the caller's wire bytes.  Backends that do
+        /// not implement an option keep the default -ENOPROTOOPT.
         virtual long setsockopt([[maybe_unused]] u32 level, [[maybe_unused]] u32 name,
-                                [[maybe_unused]] u32 value) {
+                                [[maybe_unused]] span<const u8> value) {
             return -ENOPROTOOPT;
         }
 

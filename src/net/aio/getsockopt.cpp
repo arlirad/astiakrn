@@ -1,3 +1,5 @@
+#include <astia/mm/heap.hpp>
+
 #include "../../io/aio/handler.hpp"
 #include "common.hpp"
 
@@ -24,24 +26,38 @@ namespace astia::io::aio::operations {
             if (capacity > max_operation_bytes)
                 co_return -EINVAL;
 
-            u32  value = 0;
-            long rc    = -ENOTSOCK;
+            auto storage = mm::heap::alloc(capacity == 0 ? 1 : capacity);
+            if (!storage)
+                co_return -ENOMEM;
+
+            u32  actual = capacity;
+            long rc     = -ENOTSOCK;
 
             if (auto* socket = dgram_for(handle))
-                rc = socket->getsockopt(sqe.op_flags, sqe.aux, &value);
+                rc = socket->getsockopt(sqe.op_flags, sqe.aux,
+                                        span<u8>(storage.value, capacity), actual);
             else if (auto* socket = stream_for(handle))
-                rc = socket->getsockopt(sqe.op_flags, sqe.aux, &value);
+                rc = socket->getsockopt(sqe.op_flags, sqe.aux,
+                                        span<u8>(storage.value, capacity), actual);
 
-            if (rc < 0)
+            if (rc < 0) {
+                mm::heap::free(storage.value);
+
                 co_return static_cast<i32>(rc);
+            }
 
-            const u32 result_length = capacity < sizeof value ? capacity : sizeof value;
+            const u32 result_length = capacity < actual ? capacity : actual;
 
-            if (!memory::copy_out_for(proc::current_process(),
-                                      span<u8>::bytes(sqe.address, result_length),
-                                      &value) ||
-                !memory::copy_out_for(proc::current_process(), length.value.bytes(),
-                                      &result_length))
+            const bool copied =
+                memory::copy_out_for(proc::current_process(),
+                                     span<u8>::bytes(sqe.address, result_length),
+                                     storage.value) &&
+                memory::copy_out_for(proc::current_process(), length.value.bytes(),
+                                     &actual);
+
+            mm::heap::free(storage.value);
+
+            if (!copied)
                 co_return -EFAULT;
 
             co_return 0;

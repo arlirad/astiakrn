@@ -275,6 +275,7 @@ namespace {
         u32            last_level     = 0;
         u32            last_name      = 0;
         u32            last_value     = 0;
+        u32            last_length    = 0;
         u32            option_count   = 0;
 
         u16 family() const override {
@@ -285,14 +286,19 @@ namespace {
             return SOCK_DGRAM;
         }
 
-        long getsockopt(u32, u32, u32*) override {
+        long getsockopt(u32, u32, astia::span<u8>, u32&) override {
             return -ENOPROTOOPT;
         }
 
-        long setsockopt(u32 level, u32 name, u32 value) override {
-            last_level = level;
-            last_name  = name;
-            last_value = value;
+        long setsockopt(u32 level, u32 name, astia::span<const u8> value) override {
+            last_level  = level;
+            last_name   = name;
+            last_length = static_cast<u32>(value.size());
+            last_value  = 0;
+
+            for (usz index = 0; index < value.size(); ++index) {
+                last_value |= static_cast<u32>(value.data()[index]) << (index * 8);
+            }
 
             ++option_count;
 
@@ -369,6 +375,7 @@ namespace {
         u32            last_level     = 0;
         u32            last_name      = 0;
         u32            last_value     = 0;
+        u32            last_length    = 0;
         u32            option_count   = 0;
 
         u16 family() const override {
@@ -379,14 +386,19 @@ namespace {
             return SOCK_STREAM;
         }
 
-        long getsockopt(u32, u32, u32*) override {
+        long getsockopt(u32, u32, astia::span<u8>, u32&) override {
             return -ENOPROTOOPT;
         }
 
-        long setsockopt(u32 level, u32 name, u32 value) override {
-            last_level = level;
-            last_name  = name;
-            last_value = value;
+        long setsockopt(u32 level, u32 name, astia::span<const u8> value) override {
+            last_level  = level;
+            last_name   = name;
+            last_length = static_cast<u32>(value.size());
+            last_value  = 0;
+
+            for (usz index = 0; index < value.size(); ++index) {
+                last_value |= static_cast<u32>(value.data()[index]) << (index * 8);
+            }
 
             ++option_count;
 
@@ -862,7 +874,7 @@ ASTIA_TEST(aio_socket_setsockopt_forwards_word_option) {
     ASTIA_CHECK(dgram->last_value == 7);
 }
 
-ASTIA_TEST(aio_socket_setsockopt_rejects_wide_option) {
+ASTIA_TEST(aio_socket_setsockopt_forwards_wide_option) {
     using namespace aio::test_support;
 
     reset_environment();
@@ -884,11 +896,14 @@ ASTIA_TEST(aio_socket_setsockopt_rejects_wide_option) {
     sqe.address  = reinterpret_cast<u64>(&value);
     sqe.length   = sizeof value;
     sqe.op_flags = SOL_SOCKET;
-    sqe.aux      = SO_SNDBUF;
+    sqe.aux      = SO_LINGER;
 
     ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
-    ASTIA_CHECK(capture.result(0) == -ENOPROTOOPT);
-    ASTIA_CHECK(stream->option_count == 0);
+    ASTIA_CHECK(capture.result(0) == 0);
+    ASTIA_CHECK(stream->option_count == 1);
+    ASTIA_CHECK(stream->last_level == SOL_SOCKET);
+    ASTIA_CHECK(stream->last_name == SO_LINGER);
+    ASTIA_CHECK(stream->last_length == sizeof value);
 }
 
 ASTIA_TEST(aio_socket_setsockopt_rejects_empty_option) {

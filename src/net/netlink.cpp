@@ -238,7 +238,7 @@ namespace astia::net {
                 return SOCK_DGRAM;
             }
 
-            long getsockopt(u32, u32, u32*) override {
+            long getsockopt(u32, u32, span<u8>, u32&) override {
                 return -ENOPROTOOPT;
             }
 

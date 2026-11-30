@@ -1,3 +1,5 @@
+#include <astia/mm/heap.hpp>
+
 #include "../../io/aio/handler.hpp"
 #include "common.hpp"
 
@@ -19,32 +21,29 @@ namespace astia::io::aio::operations {
             if (sqe.length == 0 || sqe.length > max_operation_bytes)
                 co_return -EINVAL;
 
-            /* No backend accepts an option wider than one word yet.  Validate
-             * the caller's buffer so a bad pointer still reports EFAULT, then
-             * answer ENOPROTOOPT instead of EINVAL for a well-formed option. */
-            if (sqe.length != sizeof(u32)) {
-                auto bytes = memory::user_ptr<u8>(sqe.address).validate(sqe.length);
-                if (!bytes)
-                    co_return -EFAULT;
+            auto bytes = memory::user_ptr<u8>(sqe.address).validate(sqe.length);
+            if (!bytes)
+                co_return -EFAULT;
 
-                co_return -ENOPROTOOPT;
+            auto storage = mm::heap::alloc(sqe.length);
+            if (!storage)
+                co_return -ENOMEM;
+
+            if (!memory::copy_in(storage.value, bytes.value.bytes(sqe.length))) {
+                mm::heap::free(storage.value);
+
+                co_return -EFAULT;
             }
 
-            auto address = memory::user_ptr<u32>(sqe.address).validate();
-            if (!address)
-                co_return -EFAULT;
+            const span<const u8> value(storage.value, sqe.length);
 
-            u32 setting = 0;
+            const long result = dgram != nullptr
+                                    ? dgram->setsockopt(sqe.op_flags, sqe.aux, value)
+                                    : stream->setsockopt(sqe.op_flags, sqe.aux, value);
 
-            if (!memory::copy_in(&setting, address.value.bytes()))
-                co_return -EFAULT;
+            mm::heap::free(storage.value);
 
-            if (dgram != nullptr)
-                co_return static_cast<i32>(
-                    dgram->setsockopt(sqe.op_flags, sqe.aux, setting));
-
-            co_return static_cast<i32>(
-                stream->setsockopt(sqe.op_flags, sqe.aux, setting));
+            co_return static_cast<i32>(result);
         }
     };
 
