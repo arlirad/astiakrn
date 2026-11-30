@@ -117,7 +117,7 @@ namespace astia::mm {
         // A non-lazy region is one contiguous run, so its page arithmetic is
         // still the whole answer and the hot path stays unchanged.
         if (!_region->lazy())
-            return _region->base() + static_cast<u64>(page) * phys_region::frame_size;
+            return _region->page_base(page);
 
         u64 frame = _region->page_base(page);
 

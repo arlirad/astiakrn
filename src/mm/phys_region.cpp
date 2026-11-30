@@ -9,7 +9,7 @@ namespace astia::mm {
     } // namespace
 
     bool phys_region::initialize(u64 base, usz pages, bool lazy) {
-        if (pages > (~usz{0}) / sizeof(u16))
+        if (!extent_fits(base, pages) || pages > (~usz{0}) / sizeof(u16))
             return false;
 
         shptr<phys_region_identity> identity(new phys_region_identity{});
@@ -110,7 +110,8 @@ namespace astia::mm {
     }
 
     phys_region* phys_region::adopt(u64 base, usz page_count) {
-        if (base == 0 || (base % frame_size) != 0 || page_count == 0)
+        if (base == 0 || (base % frame_size) != 0 || page_count == 0 ||
+            !extent_fits(base, page_count))
             return nullptr;
 
         auto* region = new phys_region{};
@@ -251,7 +252,7 @@ namespace astia::mm {
     }
 
     u64 phys_region::page_base(usz index) const {
-        if (index >= _pages)
+        if (index >= _pages || !extent_fits(_base, index))
             return frame_allocator::invalid_frame;
 
         if (_page_bases != nullptr)
