@@ -161,7 +161,7 @@ namespace astia::udp {
                 case SO_BROADCAST:
                     return fs::write_option_word(value, _broadcast ? 1 : 0, length);
                 default:
-                    return -ENOPROTOOPT;
+                    return fs::socket::getsockopt(level, name, value, length);
                 }
             }
 

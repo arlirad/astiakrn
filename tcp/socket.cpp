@@ -263,7 +263,10 @@ namespace astia::tcp {
             long setsockopt(u32 level, u32 name, span<const u8> value) override {
                 u32 setting = 0;
 
-                if (level == SOL_SOCKET && name == SO_KEEPALIVE) {
+                if (level == SOL_SOCKET) {
+                    if (name != SO_KEEPALIVE)
+                        return fs::socket::setsockopt(level, name, value);
+
                     if (fs::read_option_word(value, setting) < 0)
                         return -EINVAL;
 
@@ -317,7 +320,7 @@ namespace astia::tcp {
                     case SO_KEEPALIVE:
                         return fs::write_option_word(value, _keepalive ? 1u : 0u, length);
                     default:
-                        return -ENOPROTOOPT;
+                        return fs::socket::getsockopt(level, name, value, length);
                     }
                 }
 
