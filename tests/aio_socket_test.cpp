@@ -272,6 +272,10 @@ namespace {
         u8             payload[256]{};
         u32            payload_length = 0;
         u32            received       = 0;
+        u32            last_level     = 0;
+        u32            last_name      = 0;
+        u32            last_value     = 0;
+        u32            option_count   = 0;
 
         u16 family() const override {
             return AF_INET;
@@ -283,6 +287,16 @@ namespace {
 
         long getsockopt(u32, u32, u32*) override {
             return -ENOPROTOOPT;
+        }
+
+        long setsockopt(u32 level, u32 name, u32 value) override {
+            last_level = level;
+            last_name  = name;
+            last_value = value;
+
+            ++option_count;
+
+            return 0;
         }
 
         long bind(const astia_sockaddr&, const char*) override {
@@ -352,6 +366,10 @@ namespace {
         u8             payload[256]{};
         u32            payload_length = 0;
         u32            received       = 0;
+        u32            last_level     = 0;
+        u32            last_name      = 0;
+        u32            last_value     = 0;
+        u32            option_count   = 0;
 
         u16 family() const override {
             return AF_INET;
@@ -363,6 +381,16 @@ namespace {
 
         long getsockopt(u32, u32, u32*) override {
             return -ENOPROTOOPT;
+        }
+
+        long setsockopt(u32 level, u32 name, u32 value) override {
+            last_level = level;
+            last_name  = name;
+            last_value = value;
+
+            ++option_count;
+
+            return 0;
         }
 
         long bind(const astia_sockaddr&, const char*) override {
@@ -803,4 +831,132 @@ ASTIA_TEST(aio_socket_recvmsg_without_name_still_receives) {
     ASTIA_CHECK(capture.result(0) == 4);
     ASTIA_CHECK(buffer[0] == 0 && buffer[3] == 3);
     ASTIA_CHECK(dgram->received == 1);
+}
+
+ASTIA_TEST(aio_socket_setsockopt_forwards_word_option) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    auto* dgram = new fake_dgram_sock;
+
+    const i32 fd = install_dgram(dgram, 0);
+
+    u32 value = 7;
+
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+    astia_sqe            sqe = sqe_for(OP_SETSOCKOPT, fd);
+
+    sqe.address  = reinterpret_cast<u64>(&value);
+    sqe.length   = sizeof value;
+    sqe.op_flags = SOL_SOCKET;
+    sqe.aux      = SO_KEEPALIVE;
+
+    ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
+    ASTIA_CHECK(capture.result(0) == 0);
+    ASTIA_CHECK(dgram->option_count == 1);
+    ASTIA_CHECK(dgram->last_level == SOL_SOCKET);
+    ASTIA_CHECK(dgram->last_name == SO_KEEPALIVE);
+    ASTIA_CHECK(dgram->last_value == 7);
+}
+
+ASTIA_TEST(aio_socket_setsockopt_rejects_wide_option) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    auto* stream = new fake_stream_sock;
+
+    const i32 fd = install_stream(stream, 0);
+
+    struct {
+        u32 on_off;
+        u32 linger;
+    } value{1, 0};
+
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+    astia_sqe            sqe = sqe_for(OP_SETSOCKOPT, fd);
+
+    sqe.address  = reinterpret_cast<u64>(&value);
+    sqe.length   = sizeof value;
+    sqe.op_flags = SOL_SOCKET;
+    sqe.aux      = SO_SNDBUF;
+
+    ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
+    ASTIA_CHECK(capture.result(0) == -ENOPROTOOPT);
+    ASTIA_CHECK(stream->option_count == 0);
+}
+
+ASTIA_TEST(aio_socket_setsockopt_rejects_empty_option) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    auto* dgram = new fake_dgram_sock;
+
+    const i32 fd = install_dgram(dgram, 0);
+
+    u32 value = 1;
+
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+    astia_sqe            sqe = sqe_for(OP_SETSOCKOPT, fd);
+
+    sqe.address  = reinterpret_cast<u64>(&value);
+    sqe.length   = 0;
+    sqe.op_flags = SOL_SOCKET;
+    sqe.aux      = SO_KEEPALIVE;
+
+    ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
+    ASTIA_CHECK(capture.result(0) == -EINVAL);
+    ASTIA_CHECK(dgram->option_count == 0);
+}
+
+ASTIA_TEST(aio_socket_setsockopt_rejects_non_socket) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    const i32 fd = install_descriptor(aio_test::make_open_file(new aio_test::fake_file));
+
+    u32 value = 1;
+
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+    astia_sqe            sqe = sqe_for(OP_SETSOCKOPT, fd);
+
+    sqe.address  = reinterpret_cast<u64>(&value);
+    sqe.length   = sizeof value;
+    sqe.op_flags = SOL_SOCKET;
+    sqe.aux      = SO_SNDBUF;
+
+    ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
+    ASTIA_CHECK(capture.result(0) == -ENOTSOCK);
+}
+
+ASTIA_TEST(aio_socket_setsockopt_rejects_closed_descriptor) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    u32 value = 1;
+
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+    astia_sqe            sqe = sqe_for(OP_SETSOCKOPT, 9999);
+
+    sqe.address  = reinterpret_cast<u64>(&value);
+    sqe.length   = sizeof value;
+    sqe.op_flags = SOL_SOCKET;
+    sqe.aux      = SO_SNDBUF;
+
+    ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
+    ASTIA_CHECK(capture.result(0) == -EBADF);
 }
