@@ -25,6 +25,12 @@ namespace astia::io::aio::operations {
                 if (!handle)
                     co_return -EBADF;
 
+                if (!handle->mode().is_directory())
+                    co_return -ENOTDIR;
+
+                if (!fs::open_file_readable(handle->flags()))
+                    co_return -EBADF;
+
                 index = sqe.offset;
             }
             else {
