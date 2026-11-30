@@ -269,7 +269,7 @@ namespace astia::net {
 
             route_decision decision{};
 
-            decision.egress   = egress;
+            decision.egress   = link_ref::of(*egress);
             decision.next_hop = destination;
 
             if (const protocol_address* local = choose_source(
@@ -292,7 +292,7 @@ namespace astia::net {
 
         if (best) {
             if ((best.value.flags & (route_reject | route_blackhole)) != 0)
-                return route_decision{nullptr, {}, {}, true};
+                return route_decision{{}, {}, {}, true};
 
             netdev* device = find_device(best.value.index);
             if (device == nullptr)
@@ -327,7 +327,7 @@ namespace astia::net {
 
         route_decision decision{};
 
-        decision.egress   = egress;
+        decision.egress   = link_ref::of(*egress);
         decision.next_hop = next_hop;
         decision.source =
             address::from_address(destination.family, local->bytes, local->length);
@@ -336,6 +336,29 @@ namespace astia::net {
             return {};
 
         return decision;
+    }
+
+    void forget_routes(u32 index) {
+        if (index == 0)
+            return;
+
+        rcu::vector<route, 8>::writer writer{routes};
+
+        route staging[route_capacity];
+
+        const u32 count = snapshot_routes(staging);
+
+        u32 kept = 0;
+
+        for (u32 i = 0; i < count; ++i) {
+            if (staging[i].index == index)
+                continue;
+
+            staging[kept++] = staging[i];
+        }
+
+        if (kept != count)
+            (void) writer.assign(span<const route>(staging, kept));
     }
 
     bool route_at(u32 index, route& out) {

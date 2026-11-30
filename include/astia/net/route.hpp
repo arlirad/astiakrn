@@ -2,6 +2,7 @@
 
 #include <astia/common.hpp>
 #include <astia/net/address.hpp>
+#include <astia/net/link.hpp>
 #include <astia/optional.hpp>
 #include <astia/span.hpp>
 
@@ -54,17 +55,17 @@ namespace astia::net {
         u32     metric = 0;
     };
 
-    class link;
-
     /// Where a destination should leave the stack.  `next_hop` is the address
     /// neighbour discovery must resolve: the gateway when the route has one,
     /// otherwise the destination itself.  `reject` is set for reject and
-    /// blackhole routes; callers stop before discovery.
+    /// blackhole routes; callers stop before discovery.  `egress` is a handle
+    /// that must be re-resolved at use time; it fails cleanly if the device
+    /// detaches between selection and transmission.
     struct route_decision {
-        link*   egress{};
-        address next_hop{};
-        address source{};
-        bool    reject = false;
+        link_ref egress{};
+        address  next_hop{};
+        address  source{};
+        bool     reject = false;
     };
 
     /// Address width in bytes for a family this table understands (0 when it
@@ -91,6 +92,11 @@ namespace astia::net {
     optional<resolved_route> lookup_route(address_family family,
                                           span<const u8> destination,
                                           u32            table = route_table_main);
+
+    /// Drop every route whose egress interface index is `index`.  Called when
+    /// an interface disappears so a later lookup cannot bind the stale index
+    /// to a different device.
+    void forget_routes(u32 index);
 
     /// Copy the route at `index` (dump order), false when out of range.
     bool route_at(u32 index, route& out);

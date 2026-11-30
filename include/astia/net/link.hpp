@@ -80,6 +80,30 @@ namespace astia::net {
 
     class link;
 
+    /// Stable handle for a live link.  A handle is captured from a link while
+    /// it is attached and re-resolved through the link registry at use time,
+    /// so state that outlives a device never dereferences the old object.
+    /// Zero is the invalid handle.
+    using link_identity = u64;
+
+    inline constexpr link_identity no_link_identity = 0;
+
+    struct link_ref {
+        link_identity identity = no_link_identity;
+
+        static link_ref of(const link& value);
+
+        explicit operator bool() const {
+            return identity != no_link_identity;
+        }
+
+        bool operator==(const link_ref&) const = default;
+    };
+
+    /// Resolves `value` to the live link, or nullptr once the device detached
+    /// or the link object went away.  Never dereferences a stale pointer.
+    link* resolve_link(const link_ref& value);
+
     /// One protocol address assigned to a link (IPv4, IPv6, ...).  Bounded so
     /// a link never allocates; bytes stay in protocol order.  `prefix` is the
     /// on-link prefix length in bits and is zero when the layer has no mask.
@@ -96,7 +120,24 @@ namespace astia::net {
     /// link owns the medium-specific framing and protocol demux.
     class link {
         public:
-        virtual ~link() = default;
+        link();
+        virtual ~link();
+
+        link(const link&)            = delete;
+        link& operator=(const link&) = delete;
+
+        /// Identity of the current attach generation; zero when detached.
+        link_identity identity() const {
+            return _identity;
+        }
+
+        /// Starts a fresh attach generation.  Called by the bus before a link
+        /// is published, so a recycled link object never answers an old
+        /// handle.  False when the registry has no free slot.
+        bool reidentify();
+
+        /// Drops the current generation; later lookups of its handle fail.
+        void invalidate_identity();
 
         virtual link_kind kind() const = 0;
 
@@ -333,5 +374,6 @@ namespace astia::net {
 
         protocol_address _addresses[max_addresses]{};
         protocol_gateway _gateways[max_gateways]{};
+        link_identity    _identity = no_link_identity;
     };
 } // namespace astia::net

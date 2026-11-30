@@ -149,7 +149,7 @@ ASTIA_TEST(route_select_uses_the_gateway_for_off_link_traffic) {
         astia::net::address_family::inet, remote_bytes, sizeof remote_bytes));
 
     ASTIA_CHECK(decision.has_value);
-    ASTIA_CHECK(decision.value.egress == &link);
+    ASTIA_CHECK(astia::net::resolve_link(decision.value.egress) == &link);
     ASTIA_CHECK(decision.value.next_hop == table.gateway);
     ASTIA_CHECK(decision.value.source ==
                 astia::net::address::from_address(astia::net::address_family::inet,
@@ -185,7 +185,7 @@ ASTIA_TEST(route_select_falls_back_to_the_first_link_without_routes) {
     const auto decision = astia::net::select_route(peer);
 
     ASTIA_CHECK(decision.has_value);
-    ASTIA_CHECK(decision.value.egress == &link);
+    ASTIA_CHECK(astia::net::resolve_link(decision.value.egress) == &link);
     ASTIA_CHECK(decision.value.next_hop == peer);
     ASTIA_CHECK(decision.value.source ==
                 astia::net::address::from_address(astia::net::address_family::inet,
@@ -225,7 +225,7 @@ ASTIA_TEST(route_select_reports_reject_routes) {
 
     ASTIA_CHECK(decision.has_value);
     ASTIA_CHECK(decision.value.reject);
-    ASTIA_CHECK(decision.value.egress == nullptr);
+    ASTIA_CHECK(!decision.value.egress);
 
     astia::net::clear_routes();
     ASTIA_CHECK(astia::net::devices().unregister_device(device));
