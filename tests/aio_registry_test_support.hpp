@@ -86,6 +86,7 @@ namespace astia::io::aio::test_support {
     void install_current_process();
     void clear_current_process();
 
+    u32                    open_path_calls();
     const chown_record&    last_chown_path();
     const chmod_record&    last_chmod_path();
     const creation_record& last_creation();

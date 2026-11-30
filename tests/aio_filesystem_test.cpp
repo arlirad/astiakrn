@@ -2823,6 +2823,32 @@ ASTIA_TEST(aio_filesystem_statx_reports_symlink_identity) {
     ASTIA_CHECK(stat.ino == 77);
 }
 
+ASTIA_TEST(aio_filesystem_statx_socket_node_never_opens_endpoint) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_node_mode(fs::file_mode(fs::file_type::socket, fs::file_permissions(0777)));
+    set_node_identity("/tmp/stat_socket", 5, 91);
+
+    char path[] = "/tmp/stat_socket";
+
+    astia_stat followed{};
+    astia_stat unfollowed{};
+
+    ASTIA_CHECK(submit_statx(path, -1, 0, &followed) == 0);
+    ASTIA_CHECK(submit_statx(path, -1, STATX_NOFOLLOW, &unfollowed) == 0);
+    ASTIA_CHECK(open_path_calls() == 0);
+
+    ASTIA_CHECK((followed.mode & 0170000u) == 0140000u);
+    ASTIA_CHECK((followed.mode & 0777u) == 0777u);
+    ASTIA_CHECK(followed.dev == 5);
+    ASTIA_CHECK(followed.ino == 91);
+    ASTIA_CHECK(unfollowed.mode == followed.mode);
+    ASTIA_CHECK(unfollowed.dev == followed.dev);
+    ASTIA_CHECK(unfollowed.ino == followed.ino);
+}
+
 ASTIA_TEST(aio_filesystem_statx_fstat_uses_handle_device) {
     using namespace aio::test_support;
 

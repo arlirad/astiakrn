@@ -2,6 +2,28 @@
 #include "common.hpp"
 
 namespace astia::io::aio::operations {
+    namespace {
+        void fill_socket_stat(const char* path, astia_stat* out) {
+            __builtin_memset(out, 0, sizeof *out);
+
+            out->dev   = fs::node_device(path);
+            out->ino   = fs::node_inode(path);
+            out->nlink = 1;
+            out->mode  = mapper<fs::file_mode>::to(fs::node_mode(path));
+            out->uid   = static_cast<u32>(fs::node_uid(path));
+            out->gid   = static_cast<u32>(fs::node_gid(path));
+
+            const fs::file_timestamps times = fs::node_timestamps(path);
+
+            out->atime_sec  = times.atime_sec;
+            out->atime_nsec = times.atime_nsec;
+            out->mtime_sec  = times.mtime_sec;
+            out->mtime_nsec = times.mtime_nsec;
+            out->ctime_sec  = times.ctime_sec;
+            out->ctime_nsec = times.ctime_nsec;
+        }
+    } // namespace
+
     struct statx : handler<statx, opcode::statx> {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
@@ -80,7 +102,17 @@ namespace astia::io::aio::operations {
                     co_return 0;
                 }
 
-                handle = fs::open_path(resolved);
+                // A socket's metadata lives in the binding registry, not in
+                // an open endpoint.  Opening the path here would take and
+                // release a handle on the bound socket, and releasing the
+                // last handle unregisters the name.  A query must not mutate
+                // the binding, so fill its stat directly from the node.
+                if (type == fs::directory_sock) {
+                    fill_socket_stat(resolved,
+                                     reinterpret_cast<astia_stat*>(out.value.get()));
+
+                    co_return 0;
+                }
 
                 if (type == fs::directory_dir) {
                     __builtin_memset(reinterpret_cast<void*>(out.value.get()), 0,
@@ -106,6 +138,8 @@ namespace astia::io::aio::operations {
 
                     co_return 0;
                 }
+
+                handle = fs::open_path(resolved);
 
                 if (!handle) {
                     char child[256]{};

@@ -660,6 +660,12 @@ namespace astia::fs {
                                                          astia::memory_order::acq_rel);
             }
 
+            // One reference per open_file that wraps this endpoint.  The
+            // factory that creates the unix_file starts it at one for the
+            // handle it returns; a second handle taken on an existing endpoint
+            // must call duplicate() before construction, so each close()
+            // releases exactly the reference that open_file owns.  Only the
+            // last close may unregister the bound name.
             void close(u32) override {
                 if (astia::atomic_ref<u32>(_opens).fetch_sub(
                         1u, astia::memory_order::acq_rel) != 1)
