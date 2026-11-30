@@ -278,8 +278,6 @@ namespace astia::tcp {
                         _keepalive_count = value == 0 ? 1 : value;
 
                         break;
-                    case TCP_NODELAY:
-                        break;
                     default:
                         return -ENOPROTOOPT;
                     }
@@ -296,27 +294,51 @@ namespace astia::tcp {
                 if (value == nullptr)
                     return -EINVAL;
 
-                if (level != SOL_SOCKET)
-                    return -ENOPROTOOPT;
+                if (level == SOL_SOCKET) {
+                    switch (name) {
+                    case SO_ERROR:
+                        // connect() already waits for the handshake, so an
+                        // established socket reports no pending error.  A closed
+                        // connection reports the reset that ended it.
+                        *value = _connection != nullptr &&
+                                         _connection->state == connection_state::closed
+                                     ? static_cast<u32>(ECONNRESET)
+                                     : 0u;
 
-                switch (name) {
-                case SO_ERROR:
-                    // connect() already waits for the handshake, so an
-                    // established socket reports no pending error.  A closed
-                    // connection reports the reset that ended it.
-                    *value = _connection != nullptr &&
-                                     _connection->state == connection_state::closed
-                                 ? static_cast<u32>(ECONNRESET)
-                                 : 0u;
+                        return 0;
+                    case SO_TYPE:
+                        *value = SOCK_STREAM;
 
-                    return 0;
-                case SO_TYPE:
-                    *value = SOCK_STREAM;
+                        return 0;
+                    case SO_KEEPALIVE:
+                        *value = _keepalive ? 1u : 0u;
 
-                    return 0;
-                default:
-                    return -ENOPROTOOPT;
+                        return 0;
+                    default:
+                        return -ENOPROTOOPT;
+                    }
                 }
+
+                if (level == IPPROTO_TCP) {
+                    switch (name) {
+                    case TCP_KEEPIDLE:
+                        *value = _keepalive_idle;
+
+                        return 0;
+                    case TCP_KEEPINTVL:
+                        *value = _keepalive_interval;
+
+                        return 0;
+                    case TCP_KEEPCNT:
+                        *value = _keepalive_count;
+
+                        return 0;
+                    default:
+                        return -ENOPROTOOPT;
+                    }
+                }
+
+                return -ENOPROTOOPT;
             }
 
             long local_address(astia_sockaddr& out) const override {
