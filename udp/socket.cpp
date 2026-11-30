@@ -64,6 +64,10 @@ namespace astia::udp {
             if (!decision || decision.value.reject)
                 co_return -ENETUNREACH;
 
+            net::link* egress = net::resolve_link(decision.value.egress);
+            if (egress == nullptr)
+                co_return -ENODEV;
+
             net::address link_destination{};
 
             if (net::is_limited_broadcast(decision.value.next_hop)) {
@@ -74,11 +78,11 @@ namespace astia::udp {
                 }
 
                 link_destination = net::address::from_packet(
-                    bytes, decision.value.egress->local_address().length);
+                    bytes, egress->local_address().length);
             }
             else {
                 const auto resolved = co_await net::discover(
-                    *decision.value.egress, net::protocol_id::ipv4,
+                    *egress, net::protocol_id::ipv4,
                     span<const u8>(decision.value.next_hop.bytes, 4), token, nonblock);
                 if (!resolved)
                     co_return error_errno(resolved.error);
@@ -86,7 +90,7 @@ namespace astia::udp {
                 link_destination = resolved.value;
             }
 
-            out.egress           = decision.value.egress;
+            out.egress           = egress;
             out.link_destination = link_destination;
             out.source           = decision.value.source;
             out.destination      = destination.host;

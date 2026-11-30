@@ -103,6 +103,7 @@ add_custom_command(
                 ${CMAKE_CURRENT_SOURCE_DIR}/discoverers/arp.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/net/protocol.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/net/neighbour.cpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/src/net/net.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/core/rcu_runtime.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/cpu_relax_host.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/interrupts_host.cpp
@@ -116,6 +117,7 @@ add_custom_command(
                 ${CMAKE_CURRENT_SOURCE_DIR}/discoverers/arp.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/net/protocol.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/net/neighbour.cpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/src/net/net.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/core/rcu_runtime.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/cpu_relax_host.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/interrupts_host.cpp
