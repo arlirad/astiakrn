@@ -24,6 +24,7 @@ namespace astia::mm {
                 add_boot_range(reserved, framebuffer.physical_address,
                                static_cast<u64>(framebuffer.pitch) * framebuffer.height);
 
+            add_boot_range(reserved, info.boot_data.paddr, info.boot_data.size);
             add_boot_range(reserved, info.initrd.paddr, info.initrd.size);
 
             for (usz i = 0; i < info.module_count; ++i) {
