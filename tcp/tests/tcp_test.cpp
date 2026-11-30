@@ -21,6 +21,22 @@ namespace astia::core {
     void cancel_resume(std::coroutine_handle<>, astia::u64) {}
 } // namespace astia::core
 
+namespace astia::arch {
+    u64 cycle_counter() {
+        static u64 value = 0;
+
+        return (++value) * 0x9e3779b97f4a7c15ull;
+    }
+} // namespace astia::arch
+
+namespace astia::crypto {
+    // No CSPRNG in the host build: the constructor must fall back to the
+    // clock-derived material and still give each protocol a distinct ISN.
+    bool random_bytes(void*, astia::usz) {
+        return false;
+    }
+} // namespace astia::crypto
+
 namespace {
     using astia::i64;
     using astia::u16;
