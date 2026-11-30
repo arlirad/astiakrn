@@ -42,15 +42,11 @@ namespace astia::proc {
         if (path == nullptr)
             return -ENOENT;
 
-        const auto parent = directory.parent();
-
-        if (parent && !can_search(mode, parent->uid(), parent->gid()))
+        if (!directory_searchable(*this, directory))
             return -EACCES;
 
-        const u64 inode = parent ? parent->inode() : 0;
-
-        return _cwd.bind_directory(path,
-                                   directory_anchor{directory.mount_reference(), inode});
+        return _cwd.bind_directory(
+            path, directory_anchor{directory.mount_reference(), directory.inode()});
     }
 
     i64 process::copy_cwd(span<char> buffer) const {

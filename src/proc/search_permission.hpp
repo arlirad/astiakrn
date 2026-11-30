@@ -5,6 +5,15 @@
 #include "process.hpp"
 
 namespace astia::proc {
+    /// The access decision for entering an already-open directory: execute
+    /// permission on the directory itself, decided against the caller's
+    /// effective credentials.  Root bypasses the mode bits, matching the
+    /// path-based search policy in process_search_permission.
+    inline bool directory_searchable(const process&       caller,
+                                     const fs::open_file& directory) {
+        return caller.can_search(directory.mode(), directory.uid(), directory.gid());
+    }
+
     class process_search_permission final : public fs::search_permission {
         public:
         explicit process_search_permission(const process& owner) : _owner(owner) {}

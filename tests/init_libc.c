@@ -5258,6 +5258,122 @@ int main(int argc, char** argv) {
 
     /* 4: process working directory state through chdir/getcwd. */
     {
+        /* fchdir makes the same access decision as chdir: execute permission on
+           the directory itself, against the caller's effective credentials. */
+        if (geteuid() == 0) {
+            const char* access_parent  = "/tmp/fchdir-access";
+            const char* access_denied  = "/tmp/fchdir-access/denied";
+            const char* access_allowed = "/tmp/fchdir-access/allowed";
+            const char* access_plain   = "/tmp/fchdir-access/plain";
+
+            char access_cwd[64];
+            int  denied_fd;
+            int  allowed_fd;
+            int  plain_fd;
+            int  status = 0;
+
+            pid_t child;
+
+            (void) unlink(access_plain);
+            (void) rmdir(access_allowed);
+            (void) rmdir(access_denied);
+            (void) rmdir(access_parent);
+
+            if (direct_chdir("/") != 0 || mkdir(access_parent, 0755) != 0 ||
+                mkdir(access_denied, 0704) != 0 || mkdir(access_allowed, 0711) != 0)
+                return 650;
+
+            /* The parent belongs to the caller; the children belong to another
+               user.  A decision made from the parent's owner would wrongly grant
+               search through the denied child. */
+            if (chown(access_parent, 1000, 1000) != 0 ||
+                chown(access_denied, 4242, 4242) != 0 ||
+                chown(access_allowed, 4242, 4242) != 0)
+                return 651;
+
+            plain_fd   = open(access_plain, O_CREAT | O_RDWR, 0644);
+            denied_fd  = open(access_denied, O_RDONLY | O_DIRECTORY);
+            allowed_fd = open(access_allowed, O_RDONLY | O_DIRECTORY);
+
+            if (plain_fd < 0 || denied_fd < 0 || allowed_fd < 0)
+                return 652;
+
+            /* Root bypasses the execute bit, as the path-based policy does. */
+            if (fchdir(denied_fd) != 0 || getcwd(access_cwd, sizeof access_cwd) == NULL ||
+                strcmp(access_cwd, access_denied) != 0)
+                return 653;
+
+            if (direct_chdir("/") != 0)
+                return 654;
+
+            errno = 0;
+
+            if (fchdir(plain_fd) != -1 || errno != ENOTDIR)
+                return 655;
+
+            child = fork();
+            if (child < 0)
+                return 657;
+
+            if (child == 0) {
+                if (setgid(1000) != 0 || setuid(1000) != 0 || direct_chdir("/") != 0)
+                    _Exit(1);
+
+                errno = 0;
+
+                if (fchdir(denied_fd) != -1 || errno != EACCES)
+                    _Exit(2);
+
+                errno = 0;
+
+                if (chdir(access_denied) != -1 || errno != EACCES)
+                    _Exit(3);
+
+                if (getcwd(access_cwd, sizeof access_cwd) == NULL ||
+                    strcmp(access_cwd, "/") != 0)
+                    _Exit(4);
+
+                errno = 0;
+
+                if (fchdir(plain_fd) != -1 || errno != ENOTDIR)
+                    _Exit(5);
+
+                if (fchdir(allowed_fd) != 0 ||
+                    getcwd(access_cwd, sizeof access_cwd) == NULL ||
+                    strcmp(access_cwd, access_allowed) != 0)
+                    _Exit(6);
+
+                close(allowed_fd);
+
+                errno = 0;
+
+                if (fchdir(allowed_fd) != -1 || errno != EBADF)
+                    _Exit(7);
+
+                _Exit(0);
+            }
+
+            if (waitpid(child, &status, 0) != child || status != 0)
+                return 658;
+
+            close(plain_fd);
+
+            errno = 0;
+
+            if (fchdir(plain_fd) != -1 || errno != EBADF)
+                return 659;
+
+            if (direct_chdir("/") != 0 || close(denied_fd) != 0 || close(allowed_fd) != 0)
+                return 656;
+
+            if (unlink(access_plain) != 0 || rmdir(access_denied) != 0 ||
+                rmdir(access_allowed) != 0 || rmdir(access_parent) != 0)
+                return 660;
+
+            printf("astia: fchdir access ok\n");
+            fflush(NULL);
+        }
+
         char cwd[64];
         char long_relative[PATH_MAX - 4];
 
