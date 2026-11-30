@@ -576,6 +576,8 @@ astia_add_host_test(astia_rlimit_policy_test rlimit_policy_test.cpp)
 astia_add_test_label(astia_rlimit_policy_test "deterministic;proc")
 astia_add_host_test(astia_process_path_staging_test process_path_staging_test.cpp)
 astia_add_test_label(astia_process_path_staging_test "deterministic;proc")
+astia_add_host_test(astia_fchdir_access_test fchdir_access_test.cpp)
+astia_add_test_label(astia_fchdir_access_test "deterministic;proc;fs")
 # cwd_context reaches the arena through path_service's heap-backed scratch, so
 # it uses the same fixed-window registration as the other arena tests.
 astia_add_arena_test(astia_cwd_context_test

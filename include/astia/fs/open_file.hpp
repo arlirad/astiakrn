@@ -171,6 +171,24 @@ namespace astia::fs {
         mm::phys_region* mapping() const;
         file_mode        mode() const;
 
+        /// Metadata of the node this description is bound to.  Every accessor
+        /// reads the same backing object as mode(), so an access decision can
+        /// take its mode, owner, group, and identity from one subject instead
+        /// of reaching for parent().  A path-only handle has no backing node;
+        /// it reports the neutral owner and identity, so callers still apply
+        /// the other-permission bits rather than skipping the decision.
+        uid_t uid() const {
+            return _parent ? _parent->uid() : uid_t{};
+        }
+
+        gid_t gid() const {
+            return _parent ? _parent->gid() : gid_t{};
+        }
+
+        u64 inode() const {
+            return _parent ? _parent->inode() : 0;
+        }
+
         const char* path() const {
             return _has_path ? _path : nullptr;
         }
