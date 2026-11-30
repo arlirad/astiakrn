@@ -8,7 +8,6 @@ set(ASTIA_IP_SOURCES
         types/address_helper.cpp)
 
 set(ASTIA_IP_LOCAL_HEADERS
-        ${CMAKE_CURRENT_SOURCE_DIR}/config.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/discoverers/arp.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/proto/icmp.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/proto/ipv4.hpp

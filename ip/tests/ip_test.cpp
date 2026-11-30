@@ -3,7 +3,6 @@
 #include <astia/net/link.hpp>
 #include <astia/net/neighbour.hpp>
 
-#include "../config.hpp"
 #include "../discoverers/arp.hpp"
 #include "../headers/icmp.hpp"
 #include "../headers/ipv4.hpp"
@@ -33,14 +32,15 @@ namespace {
     constexpr usz payload_size  = 32;
     constexpr usz datagram_size = 20 + 8 + payload_size;
 
-    constexpr u8 source_mac[6] = {0x52, 0x54, 0x00, 0x12, 0x34, 0x56};
-    constexpr u8 local_mac[6]  = {0x52, 0x54, 0x00, 0xaa, 0xbb, 0xcc};
-    constexpr u8 peer_mac[6]   = {0x52, 0x55, 0x0a, 0x00, 0x02, 0x02};
-    constexpr u8 peer_ip[4]    = {10, 0, 2, 2};
-    constexpr u8 our_ip[4]     = {static_cast<u8>(astia::ip::default_local_address >> 24),
-                                  static_cast<u8>(astia::ip::default_local_address >> 16),
-                                  static_cast<u8>(astia::ip::default_local_address >> 8),
-                                  static_cast<u8>(astia::ip::default_local_address)};
+    constexpr u8         source_mac[6]      = {0x52, 0x54, 0x00, 0x12, 0x34, 0x56};
+    constexpr u8         local_mac[6]       = {0x52, 0x54, 0x00, 0xaa, 0xbb, 0xcc};
+    constexpr u8         peer_mac[6]        = {0x52, 0x55, 0x0a, 0x00, 0x02, 0x02};
+    constexpr u8         peer_ip[4]         = {10, 0, 2, 2};
+    constexpr astia::u32 test_local_address = 0x0A00020Fu; // 10.0.2.15
+    constexpr u8         our_ip[4]          = {static_cast<u8>(test_local_address >> 24),
+                                               static_cast<u8>(test_local_address >> 16),
+                                               static_cast<u8>(test_local_address >> 8),
+                                               static_cast<u8>(test_local_address)};
 
     void put16(u8* data, u16 value) {
         data[0] = static_cast<u8>(value >> 8);
@@ -190,7 +190,7 @@ namespace {
     };
 
     void receive(capture_link& link, const u8* datagram, usz length) {
-        const astia::ip::ipv4_address local{astia::ip::default_local_address};
+        const astia::ip::ipv4_address local{test_local_address};
 
         link.address = astia::net::address::from_packet(local_mac, 6);
 
