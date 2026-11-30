@@ -1,7 +1,9 @@
 #include "socket.hpp"
 
 #include <astia/api/errno.h>
+#include <astia/fs/ready.hpp>
 #include <astia/mm/share.hpp>
+#include <astia/net/address_helper.hpp>
 #include <astia/net/neighbour.hpp>
 #include <astia/net/registry.hpp>
 #include <astia/net/route.hpp>
@@ -61,27 +63,73 @@ namespace astia::udp {
             if (!decision || decision.value.reject)
                 co_return -ENETUNREACH;
 
-            const auto resolved = co_await net::discover(
-                *decision.value.egress, net::protocol_id::ipv4,
-                span<const u8>(decision.value.next_hop.bytes, 4), token, nonblock);
-            if (!resolved)
-                co_return error_errno(resolved.error);
+            net::address link_destination{};
+
+            if (net::is_limited_broadcast(decision.value.next_hop)) {
+                u8 bytes[6];
+
+                for (u8& byte : bytes) {
+                    byte = 0xff;
+                }
+
+                link_destination = net::address::from_packet(
+                    bytes, decision.value.egress->local_address().length);
+            }
+            else {
+                const auto resolved = co_await net::discover(
+                    *decision.value.egress, net::protocol_id::ipv4,
+                    span<const u8>(decision.value.next_hop.bytes, 4), token, nonblock);
+                if (!resolved)
+                    co_return error_errno(resolved.error);
+
+                link_destination = resolved.value;
+            }
 
             out.egress           = decision.value.egress;
-            out.link_destination = resolved.value;
+            out.link_destination = link_destination;
             out.source           = decision.value.source;
             out.destination      = destination.host;
 
             co_return 0;
         }
 
-        class udp_socket final : public fs::dgram_sock {
+        class udp_socket final : public fs::dgram_sock, public fs::pollable {
             public:
             udp_socket(udp_protocol& owner, udp::socket& value)
-                : _owner(owner), _socket(value) {}
+                : _owner(owner), _socket(value) {
+                _socket.set_ready_notifier(&udp_socket::on_ready, this);
+            }
 
             ~udp_socket() override {
+                _socket.set_ready_notifier(nullptr, nullptr);
                 _owner.destroy(&_socket);
+            }
+
+            optional<fs::pollable&> as_pollable() override {
+                return *this;
+            }
+
+            u32 poll(u32 events, u32) override {
+                u32 ready = POLLOUT;
+
+                if (_socket.readable())
+                    ready |= POLLIN;
+
+                return ready & (events | POLLERR | POLLHUP);
+            }
+
+            long setsockopt(u32 level, u32 name, u32 value) override {
+                if (level != SOL_SOCKET)
+                    return -ENOPROTOOPT;
+
+                switch (name) {
+                case SO_BROADCAST:
+                    _broadcast = value != 0;
+
+                    return 0;
+                default:
+                    return -ENOPROTOOPT;
+                }
             }
 
             u16 family() const override {
@@ -110,6 +158,10 @@ namespace astia::udp {
                     return 0;
                 case SO_TYPE:
                     *value = SOCK_DGRAM;
+
+                    return 0;
+                case SO_BROADCAST:
+                    *value = _broadcast ? 1 : 0;
 
                     return 0;
                 default:
@@ -170,6 +222,14 @@ namespace astia::udp {
                     co_return resolved.value;
 
                 path.token = token;
+
+                if (net::is_limited_broadcast(remote.host) &&
+                    net::is_unspecified(_socket.local().host)) {
+                    const u8 any[4] = {0, 0, 0, 0};
+
+                    path.source = net::address::from_address(net::address_family::inet,
+                                                             any, sizeof any);
+                }
 
                 storage_guard storage{new (std::nothrow) u8[net::datagram_capacity]};
                 if (storage.data == nullptr)
@@ -232,8 +292,13 @@ namespace astia::udp {
             }
 
             private:
+            static void on_ready(void* context) {
+                fs::notify_ready(static_cast<udp_socket*>(context));
+            }
+
             udp_protocol& _owner;
             udp::socket&  _socket;
+            bool          _broadcast = false;
         };
     } // namespace
 

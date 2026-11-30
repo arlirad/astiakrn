@@ -6,6 +6,7 @@
 #include "../headers/udp.hpp"
 #include "../proto/udp.hpp"
 #include "../udp_socket.hpp"
+#include "support/address_helper_host.hpp"
 
 #include <cassert>
 #include <cstring>

@@ -1,5 +1,7 @@
 #include "udp.hpp"
 
+#include <astia/net/address_helper.hpp>
+
 #include "../headers/udp.hpp"
 
 namespace astia::udp {
@@ -67,7 +69,8 @@ namespace astia::udp {
             if (value._local.port.value() != header.destination_port.value())
                 continue;
 
-            if (value._local.host.valid() && value._local.host != packet.destination)
+            if (value._local.host.valid() && !net::is_unspecified(value._local.host) &&
+                value._local.host != packet.destination)
                 continue;
 
             if (value._connected &&

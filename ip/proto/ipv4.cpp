@@ -36,7 +36,18 @@ namespace astia::ip {
 
         const span<const u8> destination(header.destination.bytes(), ipv4_address::size);
 
-        if (!packet.egress->contains_address(net::protocol_id::ipv4, destination))
+        // BOOTP/DHCP runs before the interface owns the offered address and
+        // answers through the limited broadcast address; both must reach UDP.
+        bool broadcast   = true;
+        bool unspecified = true;
+
+        for (u32 byte = 0; byte < destination.size(); ++byte) {
+            broadcast   = broadcast && destination[byte] == 0xff;
+            unspecified = unspecified && destination[byte] == 0x00;
+        }
+
+        if (!broadcast && !unspecified &&
+            !packet.egress->contains_address(net::protocol_id::ipv4, destination))
             return;
 
         const auto protocol =

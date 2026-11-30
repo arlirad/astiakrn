@@ -89,6 +89,13 @@ namespace astia::udp {
 
         bool readable() const;
 
+        /// Kernel wake-up installed by the fs adapter, so poll()/select()
+        /// see a datagram without the module depending on kernel internals.
+        void set_ready_notifier(void (*fn)(void*), void* context) {
+            _ready_notifier = fn;
+            _ready_context  = context;
+        }
+
         const endpoint& local() const {
             return _local;
         }
@@ -103,6 +110,9 @@ namespace astia::udp {
 
         private:
         friend class udp_protocol;
+
+        void (*_ready_notifier)(void*) = nullptr;
+        void* _ready_context           = nullptr;
 
         struct datagram final {
             datagram*    next = nullptr;
