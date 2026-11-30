@@ -150,6 +150,54 @@ ASTIA_TEST(initrd_accepts_paths_at_path_max) {
     ASTIA_CHECK(listed_inode == 0);
 }
 
+ASTIA_TEST(initrd_lookups_are_bounded_by_stored_name_lengths) {
+    astia::fs::filesystems::initrd_mount mount;
+    const astia::u8                      data[] = {0x42};
+
+    ASTIA_CHECK(mount.add("a", astia::span<const astia::u8>(data, sizeof data)));
+
+    ASTIA_CHECK(mount.node_type("/a") == astia::fs::file_type::regular);
+    ASTIA_CHECK(mount.node_type("/x") == astia::fs::directory_unknown);
+    ASTIA_CHECK(mount.node_type("/ab") == astia::fs::directory_unknown);
+    ASTIA_CHECK(mount.node_type("/abcdef") == astia::fs::directory_unknown);
+    ASTIA_CHECK(mount.node_type("/a/b") == astia::fs::directory_unknown);
+    ASTIA_CHECK(!mount.node_mode("/abcdef").exists());
+    ASTIA_CHECK(!mount.open("/abcdef", 0));
+    ASTIA_CHECK(mount.open("/a", 0));
+}
+
+ASTIA_TEST(initrd_implicit_directory_prefix_checks_are_bounded) {
+    astia::fs::filesystems::initrd_mount mount;
+    const astia::u8                      data[] = {0x42};
+
+    ASTIA_CHECK(mount.add("dir/child", astia::span<const astia::u8>(data, sizeof data)));
+
+    ASTIA_CHECK(mount.node_type("/dir") == astia::fs::file_type::directory);
+    ASTIA_CHECK(mount.node_mode("/dir").is_directory());
+    ASTIA_CHECK(mount.node_type("/dirx") == astia::fs::directory_unknown);
+    ASTIA_CHECK(mount.node_type("/directory/with/a/long/name") ==
+                astia::fs::directory_unknown);
+    ASTIA_CHECK(!mount.node_mode("/directory/with/a/long/name").exists());
+}
+
+ASTIA_TEST(initrd_read_directory_reports_short_names) {
+    astia::fs::filesystems::initrd_mount mount;
+    const astia::u8                      data[] = {0x7a};
+
+    char name[4]{};
+
+    astia::fs::file_type type  = astia::fs::directory_unknown;
+    astia::u64           inode = 1;
+
+    ASTIA_CHECK(mount.add("a", astia::span<const astia::u8>(data, sizeof data)));
+
+    ASTIA_CHECK(mount.read_directory("/", 0, name, sizeof name, &type, &inode) == 1);
+    ASTIA_CHECK(std::strcmp(name, "a") == 0);
+    ASTIA_CHECK(type == astia::fs::file_type::regular);
+    ASTIA_CHECK(inode == 0);
+    ASTIA_CHECK(mount.read_directory("/", 1, name, sizeof name, &type, &inode) == 0);
+}
+
 ASTIA_TEST(initrd_mount_is_read_only) {
     astia::fs::filesystems::initrd_mount mount;
 
