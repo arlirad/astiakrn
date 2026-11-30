@@ -11,10 +11,17 @@ namespace astia::fs::filesystems {
         public:
         mm::shptr<open_file> open(const char* path, u32 flags,
                                   long* error = nullptr) override;
+        mm::shptr<open_file> open_verified(const char* path, u32 flags, u64 inode,
+                                           long* error = nullptr) override;
         file_type            node_type(const char* path) const override;
         file_mode            node_mode(const char* path) const override;
+        u64                  node_inode(const char* path) const override;
         uid_t                node_uid(const char* path) const override;
         gid_t                node_gid(const char* path) const override;
+
+        private:
+        mm::shptr<open_file> open_node(const char* path, u32 flags, u64 inode,
+                                       bool verified, long* error);
     };
 
     class devfs final : public filesystem {
