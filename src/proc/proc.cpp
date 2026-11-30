@@ -531,7 +531,7 @@ namespace astia::proc {
             // When the owner is not the running process its own mask decides
             // whether the signal can be delivered; the mask of whichever
             // thread services the parked operation is unrelated.
-            auto*             self = owner == current_process() ? current_thread() : nullptr;
+            auto* self = owner == current_process() ? current_thread() : nullptr;
             const signal_mask blocked =
                 self == nullptr ? owner->signals().blocked() : self->signals().blocked();
 
@@ -551,7 +551,8 @@ namespace astia::proc {
     terminal_access_result terminal_read_allowed(const io::submitter& submitter,
                                                  pgrp_t               foreground) {
         mm::shptr<process> retained;
-        bool               expired = false;
+
+        bool expired = false;
 
         process* owner = resolve_submitter(submitter, retained, expired);
 
@@ -564,7 +565,8 @@ namespace astia::proc {
     terminal_access_result terminal_write_allowed(const io::submitter& submitter,
                                                   pgrp_t foreground, bool tostop) {
         mm::shptr<process> retained;
-        bool               expired = false;
+
+        bool expired = false;
 
         process* owner = resolve_submitter(submitter, retained, expired);
 

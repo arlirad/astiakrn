@@ -4170,6 +4170,140 @@ static int credential_checks(void) {
     return 0;
 }
 
+/* A parked tty read belongs to the process that submitted it.  Any other
+   process touching a descriptor wakes the deferred I/O service pass; if that
+   pass judged the parked read with the waker's credentials a background
+   process would fail a foreground read with EIO. */
+static int libc_tty_aio_owner_contract(void) {
+    char slave_name[64];
+
+    int ready[2];
+
+    int master = posix_openpt(O_RDWR | O_NOCTTY);
+
+    if (master < 0 || grantpt(master) != 0 || unlockpt(master) != 0 ||
+        ptsname_r(master, slave_name, sizeof slave_name) != 0) {
+        if (master >= 0)
+            (void) close(master);
+
+        return 700;
+    }
+
+    if (pipe(ready) != 0) {
+        (void) close(master);
+
+        return 701;
+    }
+
+    /* The resumer ignores SIGTTIN so a buggy check reports EIO instead of
+       stopping this process group, exactly as a service daemon would. */
+    struct sigaction ignore = {0};
+    struct sigaction previous;
+
+    ignore.sa_handler = SIG_IGN;
+
+    if (sigemptyset(&ignore.sa_mask) != 0 ||
+        sigaction(SIGTTIN, &ignore, &previous) != 0) {
+        (void) close(ready[0]);
+        (void) close(ready[1]);
+        (void) close(master);
+
+        return 702;
+    }
+
+    const pid_t child = fork();
+    if (child < 0) {
+        (void) sigaction(SIGTTIN, &previous, NULL);
+        (void) close(ready[0]);
+        (void) close(ready[1]);
+        (void) close(master);
+
+        return 703;
+    }
+
+    if (child == 0) {
+        char marker = 'p';
+        char byte   = 0;
+
+        (void) close(ready[0]);
+
+        if (setsid() != getpid())
+            _Exit(704);
+
+        int slave = open(slave_name, O_RDWR | O_NOCTTY);
+        if (slave < 0)
+            _Exit(705);
+
+        if (ioctl(slave, TIOCSCTTY, NULL) != 0)
+            _Exit(706);
+
+        if (tcgetpgrp(slave) != getpgrp())
+            _Exit(707);
+
+        if (write(ready[1], &marker, 1) != 1)
+            _Exit(708);
+
+        const ssize_t result = read(slave, &byte, 1);
+
+        if (result == 1 && byte == '\n')
+            _Exit(0);
+
+        _Exit(result < 0 && errno == EIO ? 709 : 710);
+    }
+
+    (void) close(ready[1]);
+
+    char marker = 0;
+
+    int status = 0;
+
+    if (read(ready[0], &marker, 1) != 1 || marker != 'p') {
+        (void) kill(child, SIGKILL);
+        (void) waitpid(child, &status, 0);
+        (void) sigaction(SIGTTIN, &previous, NULL);
+        (void) close(ready[0]);
+        (void) close(master);
+
+        return 711;
+    }
+
+    /* Let the child reach its parked read, then make this background process
+       drive the readiness pass. */
+    libc_sleep_ms(100);
+
+    {
+        int probe = open("/tmp/tty-aio-owner-probe", O_CREAT | O_RDWR, 0600);
+        int pipe_fds[2];
+
+        if (probe >= 0)
+            (void) close(probe);
+
+        if (pipe(pipe_fds) == 0) {
+            (void) close(pipe_fds[0]);
+            (void) close(pipe_fds[1]);
+        }
+    }
+
+    libc_sleep_ms(100);
+
+    (void) write(master, "\n", 1);
+
+    if (waitpid(child, &status, 0) != child) {
+        (void) sigaction(SIGTTIN, &previous, NULL);
+        (void) close(ready[0]);
+        (void) close(master);
+
+        return 712;
+    }
+
+    (void) sigaction(SIGTTIN, &previous, NULL);
+    (void) close(ready[0]);
+    (void) close(master);
+    (void) unlink("/tmp/tty-aio-owner-probe");
+
+    return status == 0 ? 0 : 713;
+}
+
 int main(int argc, char** argv) {
     if (argc > 1 && strcmp(argv[1], "--term-thread-check") == 0) {
         if (argc != 2)
@@ -9857,6 +9991,16 @@ int main(int argc, char** argv) {
             return aio_result;
 
         printf("astia: aio deferred backpressure ok\n");
+    }
+
+    /* A parked tty read must be resumed under the process that submitted
+       it, not under whichever process drives the readiness pass. */
+    {
+        int tty_aio_result = libc_tty_aio_owner_contract();
+        if (tty_aio_result != 0)
+            return tty_aio_result;
+
+        printf("astia: tty aio owner ok\n");
     }
 
     {
