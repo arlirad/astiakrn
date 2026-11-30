@@ -228,9 +228,10 @@ namespace astia::tcp {
         if (mtu <= 52)
             return;
 
-        const u16 limit = static_cast<u16>(mtu - 52);
-        if (limit < 64)
-            return;
+        u16 limit = static_cast<u16>(mtu - 52);
+
+        if (limit < connection::min_mss)
+            limit = connection::min_mss;
 
         for (connection& value : _connections) {
             if (!value.used || value.state == connection_state::listen)
@@ -239,8 +240,18 @@ namespace astia::tcp {
             if (value.source != source || value.destination != destination)
                 continue;
 
-            if (value.peer_mss > limit)
-                value.peer_mss = limit;
+            if (value.max_mss > limit)
+                value.max_mss = limit;
+
+            if (value.peer_mss > value.max_mss)
+                value.peer_mss = value.max_mss;
+
+            value.mtu_successes = 0;
+
+            const u32 ceiling = connection::unacked_limit * value.peer_mss;
+
+            if (value.cwnd > ceiling)
+                value.cwnd = ceiling;
         }
     }
 
@@ -556,6 +567,7 @@ namespace astia::tcp {
         value->snd_nxt          = value->snd_una;
         value->rcv_nxt          = static_cast<u32>(header.sequence) + 1;
         value->peer_mss         = negotiated_mss(options);
+        value->max_mss          = value->peer_mss;
         value->ws_enabled       = options.window_scale;
         value->snd_wscale       = options.window_scale ? options.ws_shift : 0;
         value->peer_window      = scaled_window(*value, header.window);
@@ -703,6 +715,19 @@ namespace astia::tcp {
                 value.dup_acks = 0;
                 value.retries  = 0;
 
+                ++value.mtu_successes;
+
+                if (value.mtu_successes >= connection::mss_probe_acks &&
+                    value.peer_mss < value.max_mss) {
+                    u32 next = value.peer_mss + connection::mss_probe_step;
+
+                    if (next > value.max_mss)
+                        next = value.max_mss;
+
+                    value.peer_mss      = static_cast<u16>(next);
+                    value.mtu_successes = 0;
+                }
+
                 for (connection::unacked_segment& segment : value.unacked) {
                     if (!segment.used)
                         continue;
@@ -789,6 +814,7 @@ namespace astia::tcp {
 
                 value.rcv_nxt          = seq + 1;
                 value.peer_mss         = negotiated_mss(options);
+                value.max_mss          = value.peer_mss;
                 value.ws_enabled       = options.window_scale;
                 value.snd_wscale       = options.window_scale ? options.ws_shift : 0;
                 value.peer_window      = scaled_window(value, header.window);
@@ -1796,6 +1822,24 @@ namespace astia::tcp {
         }
 
         ++value.retries;
+
+        value.mtu_successes = 0;
+
+        // Two consecutive timeouts at the same size look like a black hole:
+        // step down so the split retransmission fits the real path.
+        if ((value.retries % 2) == 0 && value.peer_mss > connection::min_mss) {
+            u32 reduced = value.peer_mss / 2;
+
+            if (reduced < connection::min_mss)
+                reduced = connection::min_mss;
+
+            value.peer_mss = static_cast<u16>(reduced);
+
+            const u32 ceiling = connection::unacked_limit * value.peer_mss;
+
+            if (value.cwnd > ceiling)
+                value.cwnd = ceiling;
+        }
 
         if ((oldest->flags & flag_syn) != 0)
             value.syn_retransmitted = true;

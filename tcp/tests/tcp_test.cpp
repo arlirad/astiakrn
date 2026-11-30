@@ -2699,6 +2699,7 @@ void test_path_mtu_shrinks_and_splits() {
                          address_of(remote_ip), 300);
 
     assert(child->peer_mss == 248);
+    assert(child->max_mss == 248);
 
     const u32 sends = ipv4.sends;
 
@@ -3026,6 +3027,109 @@ void test_sack_pipe_allows_new_data() {
     astia::net::unregister_protocol(protocol);
 }
 
+void test_mtu_black_hole_collapses() {
+    astia::test::timer_reset();
+
+    astia::tcp::tcp_protocol protocol;
+    capture_ipv4             ipv4;
+    capture_link             link;
+
+    assert(astia::net::register_protocol(protocol));
+    assert(astia::net::register_protocol(ipv4));
+
+    auto* listener = protocol.listen(endpoint_of(local_ip, 80));
+
+    assert(listener != nullptr);
+
+    u8  segment[256]{};
+    usz length = build_syn_with_mss(segment, 40000, 80, 100, 1200, remote_ip, local_ip);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    auto* child = protocol.accept(*listener);
+
+    assert(child != nullptr);
+    assert(child->peer_mss == 1200);
+    assert(child->max_mss == 1200);
+
+    length = build_segment(segment, 40000, 80, child->rcv_nxt, child->snd_nxt,
+                           astia::tcp::flag_ack, nullptr, 0, remote_ip, local_ip);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    child->peer_window = 8000;
+    child->cwnd        = 4 * 1200;
+
+    u8 payload[1200]{};
+
+    assert(protocol.try_send(*child, astia::span<const u8>(payload, sizeof payload)) ==
+           1200);
+
+    astia::test::timer_advance(child->rto_ticks);
+
+    assert(child->peer_mss == 1200);
+
+    astia::test::timer_advance(child->rto_ticks);
+
+    // A second timeout at the same size halves the path MSS and the split
+    // retransmission fits it.
+    assert(child->peer_mss == 600);
+    assert(ipv4.length == sizeof(astia::tcp::tcp_header) + 600);
+
+    astia::net::unregister_protocol(ipv4);
+    astia::net::unregister_protocol(protocol);
+}
+
+void test_mtu_recovers_upward() {
+    astia::test::timer_reset();
+
+    astia::tcp::tcp_protocol protocol;
+    capture_ipv4             ipv4;
+    capture_link             link;
+
+    assert(astia::net::register_protocol(protocol));
+    assert(astia::net::register_protocol(ipv4));
+
+    auto* listener = protocol.listen(endpoint_of(local_ip, 80));
+
+    assert(listener != nullptr);
+
+    u8  segment[256]{};
+    usz length = build_syn_with_mss(segment, 40000, 80, 100, 1200, remote_ip, local_ip);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    auto* child = protocol.accept(*listener);
+
+    assert(child != nullptr);
+
+    length = build_segment(segment, 40000, 80, child->rcv_nxt, child->snd_nxt,
+                           astia::tcp::flag_ack, nullptr, 0, remote_ip, local_ip);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    child->peer_mss      = 500;
+    child->max_mss       = 1200;
+    child->mtu_successes = 0;
+
+    u8 payload[100]{};
+
+    for (u32 index = 0; index < astia::tcp::connection::mss_probe_acks; ++index) {
+        assert(protocol.try_send(*child,
+                                 astia::span<const u8>(payload, sizeof payload)) == 100);
+
+        length = build_segment(segment, 40000, 80, child->rcv_nxt, child->snd_nxt,
+                               astia::tcp::flag_ack, nullptr, 0, remote_ip, local_ip);
+
+        receive(protocol, link, segment, length, remote_ip, local_ip);
+    }
+
+    assert(child->peer_mss == 600);
+
+    astia::net::unregister_protocol(ipv4);
+    astia::net::unregister_protocol(protocol);
+}
+
 int main() {
     test_flags_and_offset();
     test_syn_checksum();
@@ -3071,6 +3175,8 @@ int main() {
     test_sack_receiver_reports_many_blocks();
     test_sack_partial_block_does_not_mark();
     test_sack_pipe_allows_new_data();
+    test_mtu_black_hole_collapses();
+    test_mtu_recovers_upward();
 
     return 0;
 }
