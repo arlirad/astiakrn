@@ -35,17 +35,88 @@ namespace {
         return static_cast<register_offset>(offset);
     }
 
-#ifdef ASTIA_RTL8139_TEARDOWN_TEST
+    /// Move-only owner of one mapped PCI BAR. `release` only drops ownership
+    /// after the kernel confirms the unmap, so a refused unmap can be retried
+    /// without losing track of the region.
+    struct bar_mapping {
+        bar_mapping() = default;
+
+        ~bar_mapping() {
+            (void) release();
+        }
+
+        bar_mapping(const bar_mapping&)            = delete;
+        bar_mapping& operator=(const bar_mapping&) = delete;
+
+        bar_mapping(bar_mapping&& other) noexcept
+            : _device(other._device), _index(other._index), _owned(other._owned) {
+            other._device = nullptr;
+            other._index  = 0;
+            other._owned  = false;
+        }
+
+        bar_mapping& operator=(bar_mapping&& other) noexcept {
+            if (this != &other) {
+                (void) release();
+
+                _device       = other._device;
+                _index        = other._index;
+                _owned        = other._owned;
+                other._device = nullptr;
+                other._index  = 0;
+                other._owned  = false;
+            }
+
+            return *this;
+        }
+
+        bool acquire(astia::hw::pci_device& device, astia::u8 index) {
+            if (_owned || !astia::module::pci_map_bar(device, index))
+                return false;
+
+            _device = &device;
+            _index  = index;
+            _owned  = true;
+
+            return true;
+        }
+
+        bool release() {
+            if (!_owned)
+                return true;
+
+            if (!astia::module::pci_unmap_bar(*_device, _index))
+                return false;
+
+            _device = nullptr;
+            _index  = 0;
+            _owned  = false;
+
+            return true;
+        }
+
+        bool owned() const {
+            return _owned;
+        }
+
+        private:
+        astia::hw::pci_device* _device = nullptr;
+        astia::u8              _index  = 0;
+        bool                   _owned  = false;
+    };
+
+#if defined(ASTIA_RTL8139_TEARDOWN_TEST) || defined(ASTIA_RTL8139_START_TEST)
     struct rtl8139_test_access;
 #endif
 
     class rtl8139_controller final {
-#ifdef ASTIA_RTL8139_TEARDOWN_TEST
+#if defined(ASTIA_RTL8139_TEARDOWN_TEST) || defined(ASTIA_RTL8139_START_TEST)
         friend struct rtl8139_test_access;
 #endif
 
         astia::hw::pci_device*    _pci        = nullptr;
         bool                      _bus_master = false;
+        bar_mapping               _bar;
         register_file             _registers;
         dma_buffer                _rx_ring_dma;
         rx_ring                   _rx_ring;
@@ -54,6 +125,9 @@ namespace {
         net_device                _net_device{"rtl8139", this};
         device_state              _state           = device_state::detached;
         static constexpr unsigned poll_interval_ms = 1;
+#ifdef ASTIA_RTL8139_START_TEST
+        static inline bool (*_reset_hook)() = nullptr;
+#endif
 
         bool                              _irq_active = false;
         intx_claim                        _intx;
@@ -81,6 +155,10 @@ namespace {
         }
 
         bool reset_hardware() {
+#ifdef ASTIA_RTL8139_START_TEST
+            if (_reset_hook != nullptr)
+                return _reset_hook();
+#endif
             _registers.write8(register_offset::command, astia::rtl8139::command_reset);
 
             for (uint32_t spin = 0; spin < 1000000; ++spin) {
@@ -411,6 +489,18 @@ namespace {
             (void) _registers.read8(register_offset::command);
         }
 
+        void fail_attach() {
+            stop_device();
+            (void) disable_dma();
+            _rx_ring_dma.release();
+            (void) _bar.release();
+
+            _registers = {};
+            _pci       = nullptr;
+            _tx_next   = 0;
+            _state     = device_state::detached;
+        }
+
         int attach(astia::hw::pci_device* device) {
             if (!pci_match(device) || _state != device_state::detached)
                 return -19;
@@ -428,38 +518,35 @@ namespace {
             if (bar == 0xff)
                 return -19;
 
-            if (!enable_dma(device) || !astia::module::pci_map_bar(device, bar)) {
+            if (!enable_dma(device) || !_bar.acquire(*device, bar)) {
                 (void) disable_dma();
 
                 _pci = nullptr;
 
                 return -19;
             }
+
+            struct attach_rollback {
+                rtl8139_controller& owner;
+                bool                committed = false;
+
+                ~attach_rollback() {
+                    if (!committed)
+                        owner.fail_attach();
+                }
+            } guard{*this};
 
             const uint64_t mapped = astia::module::pci_bar_mapped(device, bar);
             const uint64_t size   = astia::module::pci_bar_size(device, bar);
 
-            if (mapped == 0 || size < 0x100) {
-                (void) disable_dma();
-
-                _pci = nullptr;
-
+            if (mapped == 0 || size < 0x100)
                 return -19;
-            }
 
             _registers = register_file(reinterpret_cast<volatile uint8_t*>(mapped), size);
 
             if (!_rx_ring_dma.allocate(astia::rtl8139::rx_ring_pages, true) ||
-                !reset_hardware() || !configure_hardware()) {
-                stop_device();
-                (void) disable_dma();
-                _rx_ring_dma.release();
-
-                _pci       = nullptr;
-                _registers = {};
-
+                !reset_hardware() || !configure_hardware())
                 return -12;
-            }
 
             _rx_ring.reset(rx_buffer());
 
@@ -484,6 +571,8 @@ namespace {
                 astia::module::log("rtl8139", "polling rx fallback");
                 start_polling();
             }
+
+            guard.committed = true;
 
             astia::module::log("rtl8139", "probe ok");
 
@@ -628,25 +717,30 @@ namespace {
         }
 
         int detach_process() {
-            if (_state == device_state::detached)
+            if (_state == device_state::detached && !_bar.owned())
                 return 0;
 
-            {
-                astia::arch::interrupt_spinlock_guard guard(_process);
+            if (_state != device_state::detached) {
+                {
+                    astia::arch::interrupt_spinlock_guard guard(_process);
 
-                stop_device();
+                    stop_device();
 
-                if (!disable_dma())
+                    if (!disable_dma())
+                        return -16;
+
+                    _state = device_state::stopping;
+                }
+
+                if (!release_irq())
                     return -16;
 
-                _state = device_state::stopping;
+                _net_device.tx().set_kick(nullptr, nullptr);
+                _net_device.tx().reset();
             }
 
-            if (!release_irq())
+            if (!_bar.release())
                 return -16;
-
-            _net_device.tx().set_kick(nullptr, nullptr);
-            _net_device.tx().reset();
 
             {
                 astia::arch::interrupt_spinlock_guard guard(_process);
@@ -768,13 +862,18 @@ class rtl8139_driver final : public astia::hw::driver {
         const auto generated =
             astia::core::name::get_network<astia::core::name::network::ethernet>();
 
-        if (!generated)
+        if (!generated) {
+            if (controller.detach_process() != 0)
+                co_return -EBUSY;
+
             co_return -ENOMEM;
+        }
 
         controller.device()->set_name(generated.c_str());
 
         if (!astia::net::devices().register_device(*controller.device())) {
-            controller.detach_process();
+            if (controller.detach_process() != 0)
+                co_return -EBUSY;
 
             co_return -ENODEV;
         }
@@ -813,7 +912,7 @@ class rtl8139_driver final : public astia::hw::driver {
     }
 };
 
-#ifndef ASTIA_RTL8139_TEARDOWN_TEST
+#if !defined(ASTIA_RTL8139_TEARDOWN_TEST) && !defined(ASTIA_RTL8139_START_TEST)
 rtl8139_driver driver;
 
 astia::core::task<void> module_main() {
