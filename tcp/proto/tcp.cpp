@@ -504,13 +504,11 @@ namespace astia::tcp {
         if (packet.payload.length > 65535)
             return;
 
-        if (header.checksum_value.value() != 0) {
-            const auto pseudo = pseudo_for(packet.source, packet.destination,
-                                           static_cast<u16>(packet.payload.length));
+        const auto pseudo = pseudo_for(packet.source, packet.destination,
+                                       static_cast<u16>(packet.payload.length));
 
-            if (tcp::checksum(pseudo, packet.payload) != 0)
-                return;
-        }
+        if (tcp::checksum(pseudo, packet.payload) != 0)
+            return;
 
         const endpoint local{packet.destination,
                              net::port{header.destination_port.value()}};

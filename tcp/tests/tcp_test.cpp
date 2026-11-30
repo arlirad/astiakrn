@@ -9,6 +9,7 @@
 #include <atomic>
 #include <barrier>
 #include <cassert>
+#include <cstddef>
 #include <cstring>
 #include <thread>
 
@@ -189,6 +190,13 @@ namespace {
         std::memcpy(segment, &header, sizeof header);
 
         return length;
+    }
+
+    void clear_checksum(u8* segment) {
+        const u16 zero = 0;
+
+        std::memcpy(segment + offsetof(astia::tcp::tcp_header, checksum_value), &zero,
+                    sizeof zero);
     }
 
     usz build_syn_with_mss(u8* segment, u16 source_port, u16 destination_port, u32 seq,
@@ -656,6 +664,94 @@ namespace {
         receive(protocol, link, segment, length, remote_ip, local_ip);
 
         assert(protocol.accept(*listener) == nullptr);
+        assert(ipv4.sends == 0);
+
+        astia::net::unregister_protocol(ipv4);
+        astia::net::unregister_protocol(protocol);
+    }
+
+    void test_zero_checksum_is_dropped() {
+        astia::tcp::tcp_protocol protocol;
+        capture_ipv4             ipv4;
+        capture_link             link;
+
+        assert(astia::net::register_protocol(protocol));
+        assert(astia::net::register_protocol(ipv4));
+
+        auto* listener = protocol.listen(endpoint_of(local_ip, 80));
+
+        assert(listener != nullptr);
+
+        u8  segment[64]{};
+        usz length = build_segment(segment, 40000, 80, 100, 0, astia::tcp::flag_syn,
+                                   nullptr, 0, remote_ip, local_ip);
+
+        clear_checksum(segment);
+
+        assert(astia::tcp::checksum(
+                   pseudo_for(remote_ip, local_ip, static_cast<u16>(length)),
+                   astia::span<const u8>(segment, length)) != 0);
+
+        receive(protocol, link, segment, length, remote_ip, local_ip);
+
+        assert(protocol.accept(*listener) == nullptr);
+        assert(ipv4.sends == 0);
+
+        astia::net::unregister_protocol(ipv4);
+        astia::net::unregister_protocol(protocol);
+    }
+
+    void test_valid_checksum_and_odd_payload_accepted() {
+        astia::tcp::tcp_protocol protocol;
+        capture_ipv4             ipv4;
+        capture_link             link;
+
+        assert(astia::net::register_protocol(protocol));
+        assert(astia::net::register_protocol(ipv4));
+
+        auto* listener = protocol.listen(endpoint_of(local_ip, 80));
+
+        assert(listener != nullptr);
+
+        auto* child = establish(protocol, link, *listener);
+
+        const u8 payload[] = {'h', 'e', 'l', 'l', 'o'};
+
+        deliver(protocol, link, *child, child->rcv_nxt, payload, sizeof payload);
+
+        assert(child->buffered() == sizeof payload);
+
+        astia::net::unregister_protocol(ipv4);
+        astia::net::unregister_protocol(protocol);
+    }
+
+    void test_truncated_segment_is_dropped() {
+        astia::tcp::tcp_protocol protocol;
+        capture_ipv4             ipv4;
+        capture_link             link;
+
+        assert(astia::net::register_protocol(protocol));
+        assert(astia::net::register_protocol(ipv4));
+
+        auto* listener = protocol.listen(endpoint_of(local_ip, 80));
+
+        assert(listener != nullptr);
+
+        test_options options{};
+
+        options.mss = 1460;
+
+        u8  segment[64]{};
+        usz length =
+            build_segment_with_options(segment, 40000, 80, 100, 0, astia::tcp::flag_syn,
+                                       nullptr, 0, remote_ip, local_ip, 4096, options);
+
+        assert(length == 24);
+
+        receive(protocol, link, segment, length - 4, remote_ip, local_ip);
+
+        assert(protocol.accept(*listener) == nullptr);
+        assert(ipv4.sends == 0);
 
         astia::net::unregister_protocol(ipv4);
         astia::net::unregister_protocol(protocol);
@@ -3033,6 +3129,9 @@ int main() {
     test_passive_handshake_and_data();
     test_active_handshake();
     test_bad_checksum_is_dropped();
+    test_zero_checksum_is_dropped();
+    test_valid_checksum_and_odd_payload_accepted();
+    test_truncated_segment_is_dropped();
     test_connect_wait();
     test_accept_and_receive();
     test_retransmit_syn_and_data();

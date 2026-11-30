@@ -3,7 +3,11 @@
 Loadable `protocol_id::tcp` implementation on the async IPv4 path.
 
 - `headers/tcp.hpp` owns the RFC 9293 header, flag helpers, the IPv4
-  pseudo-header and the checksum (via `net::acc_checksum`).
+  pseudo-header and the checksum (via `net::acc_checksum`). The receive path
+  always verifies the checksum over the pseudo-header and segment: unlike
+  UDP there is no zero-checksum omission encoding, so a zero field is
+  verified like any other value. An invalid segment is dropped silently,
+  without a RST.
 - `proto/tcp.cpp` keeps a fixed TCB table plus listeners and implements:
   - passive/active open (SYN, SYN-ACK, ACK) with a listener backlog
     (`listen(..., backlog)`); an accepted child is handed out once and a
