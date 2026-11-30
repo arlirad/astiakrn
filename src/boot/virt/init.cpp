@@ -1,4 +1,5 @@
 #include <astia/boot.hpp>
+#include <astia/boot/virt/efi.hpp>
 #include <astia/boot/virt/multiboot2.hpp>
 #include <astia/boot/virt/pvh.hpp>
 #include <astia/init.hpp>
@@ -31,9 +32,14 @@ namespace astia::boot::virt {
             span<const u8>::bytes(0, static_cast<usz>(identity_map_limit));
         const span<const u8> pvh_start(start_info.data(), 56);
 
-        if (!parse_start_info(pvh_start, physical_memory, info) &&
-            !parse_multiboot2_info(start_info, info))
+        if (is_efi_handoff(start_info)) {
+            if (!parse_efi_handoff(start_info, info))
+                return false;
+        }
+        else if (!parse_start_info(pvh_start, physical_memory, info) &&
+                 !parse_multiboot2_info(start_info, info)) {
             return false;
+        }
 
         if (info.framebuffer.valid())
             astia::log::info("boot framebuffer: paddr=%llx %ux%u pitch=%u format=%u",

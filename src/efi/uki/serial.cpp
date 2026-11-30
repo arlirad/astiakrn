@@ -1,3 +1,5 @@
+// COM1 helpers for the UKI stub; see serial.hpp for why output is direct.
+
 #include "serial.hpp"
 
 namespace astia::uki {

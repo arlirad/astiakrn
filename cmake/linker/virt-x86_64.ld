@@ -1,4 +1,6 @@
-ENTRY(_start)
+/* The UKI stub jumps to e_entry; PVH and Multiboot2 use their own entry
+ * fields (.note.Xen and the multiboot2 entry-address tag). */
+ENTRY(_start_efi)
 
 /* Virtual base of the kernel image; every section below carries an explicit
  * AT() so its physical (LMA) address is the same offset from 0. Must match

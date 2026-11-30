@@ -95,5 +95,5 @@ endif ()
 # it is a PE32+ EFI application, not kernel code.
 option(ASTIA_BUILD_UKI "Build the standalone UEFI (UKI) boot stub" OFF)
 if (ASTIA_BUILD_UKI)
-    add_subdirectory(efi/uki)
+    add_subdirectory(src/efi/uki)
 endif ()
