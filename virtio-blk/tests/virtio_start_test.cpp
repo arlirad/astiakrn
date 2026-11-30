@@ -255,11 +255,11 @@ namespace {
         astia::hw::pci_device pci{};
 
         {
-            bar_mapping mapping{};
+            pci_mmio_region mapping{};
 
-            assert(!mapping.owned());
+            assert(!mapping.valid());
             assert(mapping.acquire(pci, 0));
-            assert(mapping.owned());
+            assert(mapping.valid());
             assert(pci.bars[0].mapped_valid);
             assert(!mapping.acquire(pci, 0));
         }
@@ -273,12 +273,12 @@ namespace {
         reset();
 
         astia::hw::pci_device pci{};
-        bar_mapping           mapping{};
+        pci_mmio_region       mapping{};
 
         assert(mapping.acquire(pci, 0));
         assert(mapping.release());
         assert(mapping.release());
-        assert(!mapping.owned());
+        assert(!mapping.valid());
         assert(!pci.bars[0].mapped_valid);
         assert(virtio_test::bar_unmaps == 1);
     }

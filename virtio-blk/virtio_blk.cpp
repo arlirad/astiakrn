@@ -255,72 +255,7 @@ namespace {
         return astia::module::pci_read32(pci, static_cast<uint16_t>(offset & ~3u));
     }
 
-    struct bar_mapping {
-        bar_mapping() = default;
-
-        ~bar_mapping() {
-            (void) release();
-        }
-
-        bar_mapping(const bar_mapping&)            = delete;
-        bar_mapping& operator=(const bar_mapping&) = delete;
-
-        bar_mapping(bar_mapping&& other) noexcept
-            : _device(other._device), _index(other._index), _owned(other._owned) {
-            other._device = nullptr;
-            other._index  = 0;
-            other._owned  = false;
-        }
-
-        bar_mapping& operator=(bar_mapping&& other) noexcept {
-            if (this != &other) {
-                (void) release();
-
-                _device       = other._device;
-                _index        = other._index;
-                _owned        = other._owned;
-                other._device = nullptr;
-                other._index  = 0;
-                other._owned  = false;
-            }
-
-            return *this;
-        }
-
-        bool acquire(astia::hw::pci_device& device, astia::u8 index) {
-            if (_owned || !astia::module::pci_map_bar(device, index))
-                return false;
-
-            _device = &device;
-            _index  = index;
-            _owned  = true;
-
-            return true;
-        }
-
-        bool release() {
-            if (!_owned)
-                return true;
-
-            if (!astia::module::pci_unmap_bar(*_device, _index))
-                return false;
-
-            _device = nullptr;
-            _index  = 0;
-            _owned  = false;
-
-            return true;
-        }
-
-        bool owned() const {
-            return _owned;
-        }
-
-        private:
-        astia::hw::pci_device* _device = nullptr;
-        astia::u8              _index  = 0;
-        bool                   _owned  = false;
-    };
+    using astia::module::pci_mmio_region;
 
     class bar_set {
         public:
@@ -352,11 +287,17 @@ namespace {
 
         bool owned(astia::u8 index) const {
             return index < astia::resource_limits::abi::pci_bar_count &&
-                   _bars[index].owned();
+                   _bars[index].valid();
+        }
+
+        astia::u64 base(astia::u8 index) const {
+            return index < astia::resource_limits::abi::pci_bar_count
+                       ? _bars[index].base()
+                       : 0;
         }
 
         private:
-        bar_mapping _bars[astia::resource_limits::abi::pci_bar_count];
+        pci_mmio_region _bars[astia::resource_limits::abi::pci_bar_count];
     };
 
     struct controller {
@@ -400,12 +341,12 @@ namespace {
                     astia::module::pci_bar_size(pci, region.bar))
                 return false;
 
-            uint64_t mapped = astia::module::pci_bar_mapped(pci, region.bar);
+            uint64_t mapped = bars.base(region.bar);
             if (mapped == 0) {
                 if (!bars.acquire(*pci, region.bar))
                     return false;
 
-                mapped = astia::module::pci_bar_mapped(pci, region.bar);
+                mapped = bars.base(region.bar);
             }
 
             if (mapped == 0)
