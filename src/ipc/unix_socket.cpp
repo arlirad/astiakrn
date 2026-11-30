@@ -1642,9 +1642,6 @@ namespace astia::fs {
             if (level == SOL_SOCKET && (name == SO_RCVTIMEO || name == SO_SNDTIMEO))
                 return -ENOPROTOOPT;
 
-            if (level == SOL_SOCKET && name == SO_SNDBUF)
-                return write_option_word(value, socket_stream_capacity_bytes, length);
-
             return fs::socket::getsockopt(level, name, value, length);
         }
 
@@ -1711,9 +1708,6 @@ namespace astia::fs {
                                           u32& length) {
             if (level == SOL_SOCKET && (name == SO_RCVTIMEO || name == SO_SNDTIMEO))
                 return -ENOPROTOOPT;
-
-            if (level == SOL_SOCKET && name == SO_SNDBUF)
-                return write_option_word(value, socket_stream_capacity_bytes, length);
 
             return fs::socket::getsockopt(level, name, value, length);
         }
