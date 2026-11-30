@@ -658,7 +658,14 @@ static inline long astia_io_destroy(astia_rings* ring) {
    Each accepted, published SQE is consumed exactly once as the kernel
    advances SQ head; repeating this kick without publishing does not resubmit
    it. Distinct duplicate SQEs remain distinct operations. The CQ is the
-   source of truth for operation completion. */
+   source of truth for operation completion.
+
+   Capacity contract: a published SQE is never executed twice.  When the
+   ring's detached completion records are exhausted the operation is not
+   started and its SQE is completed with -EBUSY instead.  Only a ring that
+   also has a completely full CQ (so not even the -EBUSY completion fits)
+   leaves the SQE at SQ head and returns a short count below to_submit;
+   reaping the CQ and calling again then submits it normally. */
 static inline long astia_io_submit(astia_rings* ring, uint32_t to_submit) {
     return astia_raw6(SYS_IO_SUBMIT, (long) ring, (long) to_submit, 0, 0, 0, 0);
 }

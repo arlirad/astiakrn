@@ -171,6 +171,7 @@ namespace astia::io::aio::ring {
             u64  user_data;
             i32  result;
             bool used;
+            bool ready;
         };
 
         pending_detached_cqe pending_detached[aio::kernel_ring_max_entries];
@@ -187,6 +188,41 @@ namespace astia::io::aio::ring {
         alignas(mm::page_size) u8 map[mapping_pages * mm::page_size];
     };
 
+    /// A dispatched detached operation owns one pending_detached entry from
+    /// launch until its completion is published.  The entry is reserved
+    /// (used and not ready) before the operation body runs, so an operation
+    /// that has already executed can never lose its completion to a full CQ.
+    /// An exhausted table refuses to run the SQE and completes it with
+    /// -EBUSY when the CQ has room; a completely full CQ leaves the SQE
+    /// queued instead of replaying it.  `ready` entries are completions
+    /// waiting for CQ space.
+    inline bool reserve_detached_cqe(ring_slot& slot, u64 user_data, u32& index) {
+        for (u32 i = 0; i < aio::kernel_ring_max_entries; ++i) {
+            if (slot.pending_detached[i].used)
+                continue;
+
+            slot.pending_detached[i] = {user_data, 0, true, false};
+            index                    = i;
+
+            return true;
+        }
+
+        return false;
+    }
+
+    inline void publish_detached_cqe(ring_slot& slot, u32 index, i32 result) {
+        if (index >= aio::kernel_ring_max_entries)
+            return;
+
+        slot.pending_detached[index].result = result;
+        slot.pending_detached[index].ready  = true;
+    }
+
+    inline void release_detached_cqe(ring_slot& slot, u32 index) {
+        if (index < aio::kernel_ring_max_entries)
+            slot.pending_detached[index] = {};
+    }
+
     extern ring_slot* g_slots[slot_count];
     extern ring_lock  g_ring_pool_lock;
     extern u8         slot_storage[slot_count][sizeof(ring_slot)];
@@ -200,7 +236,6 @@ namespace astia::io::aio::ring {
     void detach_parked(ring_slot& slot, parked_cleanup& cleanup,
                        bool completed_only = false);
     void clear_slot(ring_slot& slot, parked_cleanup& cleanup);
-    bool park_detached_cqe(ring_slot& slot, u64 user_data, i32 result);
     void reap_completed(ring_slot& slot, parked_cleanup& cleanup);
 
     bool cq_post(astia_rings* ring, u64 user_data, i32 result);

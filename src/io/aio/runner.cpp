@@ -72,6 +72,22 @@ namespace astia::io::aio::runner {
         if (!operation.valid() || !state)
             return false;
 
+        u32 completion_index = 0;
+
+        // Claim the completion record before the body can run.  Once the
+        // operation has executed, its result must land in either the CQ or
+        // this entry, so the SQE may only fail to be accepted while nothing
+        // has happened yet.
+        if (!ring::reserve_detached_cqe(slot, sqe.user_data, completion_index)) {
+            // No detached record is free.  Preserve the documented
+            // submission contract: refuse the operation (it never runs) but
+            // still consume the SQE with an -EBUSY completion when the CQ
+            // can accept one.  A caller that has room for neither this CQE
+            // nor a detached record gets a short submit return with the SQE
+            // left queued, never a replayed side effect.
+            return ring::cq_post(ring, sqe.user_data, -EBUSY);
+        }
+
         // The submit batch holds the ring lock, so registration is serialized
         // against io_cancel and io_destroy.
         state->next        = slot.detached_head;
@@ -81,7 +97,8 @@ namespace astia::io::aio::runner {
 
         const core::det_task driver = core::det_task::then(
             static_cast<core::task<aio_result>&&>(operation),
-            [state, slot_ptr = &slot, ring, sqe](optional<aio_result> completed) {
+            [state, slot_ptr = &slot, ring, sqe,
+             completion_index](optional<aio_result> completed) {
                 aio_result result =
                     completed ? completed.value : aio_result(completed.error);
                 const core::cltoken token = runner::token(state.get());
@@ -90,8 +107,6 @@ namespace astia::io::aio::runner {
                     !state->result_sealed.load(astia::memory_order::acquire))
                     result = aio_result(-ECANCELED);
 
-                bool consumed = true;
-
                 {
                     // The continuation resumes outside the submit batch, so
                     // the ring is re-locked only for publication.
@@ -99,24 +114,30 @@ namespace astia::io::aio::runner {
 
                     unlink(*slot_ptr, state.get());
 
-                    if (result.kind() == aio_result::state::complete)
-                        consumed = ring::cq_post(ring, sqe.user_data, result.value());
-
-                    if (!consumed && result.kind() == aio_result::state::complete)
-                        consumed = ring::park_detached_cqe(*slot_ptr, sqe.user_data,
-                                                           result.value());
+                    if (result.kind() == aio_result::state::complete) {
+                        if (ring::cq_post(ring, sqe.user_data, result.value()))
+                            ring::release_detached_cqe(*slot_ptr, completion_index);
+                        else
+                            ring::publish_detached_cqe(*slot_ptr, completion_index,
+                                                       result.value());
+                    }
+                    else {
+                        // A parked completion is published by the parked-op
+                        // machinery, which owns its own pending record.
+                        ring::release_detached_cqe(*slot_ptr, completion_index);
+                    }
 
                     slot_ptr->detached_ops.fetch_sub(1, astia::memory_order::acq_rel);
                 }
 
-                state->consumed.store(consumed &&
-                                          result.kind() != aio_result::state::retry,
+                state->consumed.store(result.kind() != aio_result::state::retry,
                                       astia::memory_order::release);
             });
 
         if (!driver.started) {
             // launch runs under the ring lock, so the rollback needs no guard.
             unlink(slot, state.get());
+            ring::release_detached_cqe(slot, completion_index);
             slot.detached_ops.fetch_sub(1, astia::memory_order::acq_rel);
 
             return false;

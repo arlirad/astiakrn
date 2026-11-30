@@ -515,7 +515,9 @@ namespace astia::io::aio::dispatch {
             for (u32 i = 0; i < kernel_ring_max_entries; ++i) {
                 auto& pending = slot.pending_detached[i];
 
-                if (!pending.used)
+                // A used entry without `ready` still belongs to an operation
+                // that has not produced its result yet.
+                if (!pending.used || !pending.ready)
                     continue;
 
                 if (!cq_post(ring, pending.user_data, pending.result))

@@ -535,6 +535,8 @@ astia_add_host_test(astia_aio_filesystem_test
         aio_filesystem_test.cpp ${ASTIA_AIO_REGISTRY_TEST_SOURCES})
 astia_add_host_test(astia_aio_readiness_test
         aio_readiness_test.cpp ${ASTIA_AIO_REGISTRY_TEST_SOURCES})
+astia_add_host_test(astia_aio_completion_idempotence_test
+        aio_completion_idempotence_test.cpp ${ASTIA_AIO_REGISTRY_TEST_SOURCES})
 astia_add_host_test(astia_aio_deferred_lifetime_test
         aio_deferred_lifetime_test.cpp)
 astia_add_host_test(astia_aio_socket_test
@@ -552,7 +554,8 @@ astia_add_host_test(astia_unix_control_test
         unix_control_test.cpp
         ${ASTIA_AIO_REGISTRY_TEST_SOURCES})
 foreach(_astia_aio_test IN ITEMS astia_aio_static_handlers_test astia_aio_filesystem_test
-        astia_aio_readiness_test astia_aio_socket_test astia_unix_socket_accept_test)
+        astia_aio_readiness_test astia_aio_completion_idempotence_test
+        astia_aio_socket_test astia_unix_socket_accept_test)
     target_compile_options(${_astia_aio_test} PRIVATE -fno-pie)
     target_link_options(${_astia_aio_test} PRIVATE
             "-Wl,-no-pie"
