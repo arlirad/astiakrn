@@ -88,6 +88,15 @@ namespace astia::tcp {
         u16 window      = 4096;
         u32 peer_window = 4096;
         u16 peer_mss    = 536;
+        u16 max_mss     = 536;
+
+        /// Path-MTU recovery: collapse after repeated timeouts, then probe
+        /// back up toward `max_mss` after a run of successful ACKs.
+        static constexpr u16 min_mss        = 216;
+        static constexpr u16 mss_probe_step = 100;
+        static constexpr u8  mss_probe_acks = 8;
+
+        u8 mtu_successes = 0;
 
         /// Congestion state (RFC 5681).  `cwnd` and `ssthresh` are byte
         /// counts; `dup_acks` counts consecutive duplicate ACKs and
