@@ -106,8 +106,8 @@ namespace astia::fs {
         return -ENOENT;
     }
 
-    void unregister_unix_path(const char* canonical, file* endpoint) {
-        if (!canonical || !endpoint)
+    void unregister_unix_path(file* endpoint) {
+        if (!endpoint)
             return;
 
         mount* owner = nullptr;

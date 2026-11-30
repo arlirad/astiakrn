@@ -32,15 +32,6 @@ namespace astia::fs {
             return side == socket_side_first ? socket_side_second : socket_side_first;
         }
 
-        void copy_path(char (&destination)[path_max], const char* source) {
-            for (u32 i = 0; i < path_max; ++i) {
-                destination[i] = source[i];
-
-                if (!source[i])
-                    break;
-            }
-        }
-
         struct datagram {
             u32                     len{};
             astia_sockaddr          from{};
@@ -675,7 +666,6 @@ namespace astia::fs {
                 cancel_accept_waiters();
 
                 bool                 bound;
-                char                 path[path_max]{};
                 mm::shptr<unix_file> peer;
                 mm::shptr<unix_file> target;
                 mm::shptr<channel>   channel;
@@ -684,8 +674,6 @@ namespace astia::fs {
                     core::spinlock_guard guard(_lock);
 
                     bound = _bound;
-
-                    copy_path(path, _bound_path);
 
                     _bound              = false;
                     _closed             = true;
@@ -697,7 +685,7 @@ namespace astia::fs {
                     side                = _side;
                 }
                 if (bound)
-                    unregister_unix_path(path, this);
+                    unregister_unix_path(this);
                 if (channel) {
                     {
                         core::spinlock_guard guard(channel->lock);
@@ -722,7 +710,7 @@ namespace astia::fs {
                 _state = state::dgram;
             }
 
-            long reserve_bind(const astia_sockaddr& a, const char* path) {
+            long reserve_bind(const astia_sockaddr& a) {
                 core::spinlock_guard guard(_lock);
 
                 if (_bound || (_state != state::fresh && _state != state::dgram))
@@ -731,23 +719,14 @@ namespace astia::fs {
                 _bound_addr = a;
                 _bound      = true;
 
-                copy_path(_bound_path, path);
-
                 return 0;
             }
 
             void abort_bind() {
                 core::spinlock_guard guard(_lock);
 
-                _bound         = false;
-                _bound_addr    = {};
-                _bound_path[0] = '\0';
-            }
-
-            void commit_bind(const char* path) {
-                core::spinlock_guard guard(_lock);
-
-                copy_path(_bound_path, path);
+                _bound      = false;
+                _bound_addr = {};
             }
 
             astia_sockaddr bound_address() const {
@@ -857,7 +836,7 @@ namespace astia::fs {
 
                 auto* current = proc::current_process();
 
-                rc = reserve_bind(a, n);
+                rc = reserve_bind(a);
                 if (rc < 0)
                     return rc;
 
@@ -870,8 +849,6 @@ namespace astia::fs {
 
                     return rc;
                 }
-
-                commit_bind(n);
 
                 return 0;
             }
@@ -1278,19 +1255,6 @@ namespace astia::fs {
                 _backlog = b;
             }
 
-            void mark_bound(const char* path) {
-                core::spinlock_guard guard(_lock);
-
-                _bound = true;
-
-                for (u32 i = 0; i < path_max; ++i) {
-                    _bound_path[i] = path[i];
-
-                    if (!path[i])
-                        break;
-                }
-            }
-
             long shutdown(u32 how) {
                 mm::shptr<unix_file> peer;
                 mm::shptr<channel>   channel;
@@ -1610,7 +1574,6 @@ namespace astia::fs {
             bool                    _closed{};
             u32                     _backlog{};
             bool                    _bound{};
-            char                    _bound_path[path_max]{};
             mm::shptr<unix_file>    _dgram_target_owner;
             astia_sockaddr          _dgram_out_value{};
             bool                    _dgram_out_pending{};
