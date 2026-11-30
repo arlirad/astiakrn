@@ -25,12 +25,14 @@ namespace astia::net {
     /// Egress counterpart: the payload already sits at the back of
     /// `builder`; each layer prepends its header and passes the request on.
     struct protocol_tx {
-        link*           egress = nullptr;
-        address         link_destination{};
-        address         source{};
-        address         destination{};
-        protocol_id     upper   = protocol_id::none;
-        packet_builder* builder = nullptr;
+        link*       egress = nullptr;
+        address     link_destination{};
+        address     source{};
+        address     destination{};
+        protocol_id upper = protocol_id::none;
+        /// IP traffic class / ECN bits requested by the transport.
+        u8              traffic_class = 0;
+        packet_builder* builder       = nullptr;
         core::cltoken   token{};
         u32             depth = 0;
     };
