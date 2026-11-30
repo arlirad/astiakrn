@@ -24,6 +24,11 @@ namespace astia::proc {
 }
 
 namespace {
+    astia::fs::creation_attributes directory_attributes() {
+        return astia::fs::creation_attributes{astia::fs::file_permissions(0755),
+                                              astia::uid_t{}, astia::gid_t{}};
+    }
+
     using astia::i32;
     using astia::i64;
     using astia::u16;
@@ -459,10 +464,7 @@ namespace {
                    "register fake device"))
             return false;
 
-        if (!check(astia::fs::make_directory(
-                       "/tmp/ext4",
-                       astia::fs::file_mode(astia::fs::directory_dir,
-                                            astia::fs::file_permissions(0755))) == 0,
+        if (!check(astia::fs::make_directory("/tmp/ext4", directory_attributes()) == 0,
                    "create mount point"))
             return false;
 
@@ -524,11 +526,8 @@ namespace {
         if (!writable &&
             (!check(astia::fs::remove_path("/tmp/ext4/big.bin", false) == -EROFS,
                     "legacy unlink is read-only") ||
-             !check(astia::fs::make_directory(
-                        "/tmp/ext4/newdir",
-                        astia::fs::file_mode(astia::fs::directory_dir,
-                                             astia::fs::file_permissions(0755))) ==
-                        -EROFS,
+             !check(astia::fs::make_directory("/tmp/ext4/newdir",
+                                              directory_attributes()) == -EROFS,
                     "legacy mkdir is read-only")))
             return false;
 
@@ -563,11 +562,6 @@ namespace {
         return check_handle(handle, description) && handle.get() != nullptr &&
                handle->read(text, sizeof text) == static_cast<long>(length) &&
                check(std::strcmp(text, expected) == 0, description);
-    }
-
-    astia::fs::file_mode directory_mode() {
-        return astia::fs::file_mode(astia::fs::directory_dir,
-                                    astia::fs::file_permissions(0755));
     }
 } // namespace
 
@@ -769,10 +763,8 @@ int main(int argc, char** argv) {
 
         prefix = {};
 
-        if (!check(astia::fs::make_directory(
-                       "/tmp/ext4/sub2",
-                       astia::fs::file_mode(astia::fs::directory_dir,
-                                            astia::fs::file_permissions(0755))) == 0,
+        if (!check(astia::fs::make_directory("/tmp/ext4/sub2", directory_attributes()) ==
+                       0,
                    "mkdir sub2"))
             return 1;
 
@@ -1244,10 +1236,8 @@ int main(int argc, char** argv) {
 
         prefix = {};
 
-        if (!check(astia::fs::make_directory(
-                       "/tmp/ext4/clusterdir",
-                       astia::fs::file_mode(astia::fs::directory_dir,
-                                            astia::fs::file_permissions(0755))) == 0,
+        if (!check(astia::fs::make_directory("/tmp/ext4/clusterdir",
+                                             directory_attributes()) == 0,
                    "mkdir clusterdir"))
             return 1;
 
@@ -1594,10 +1584,8 @@ int main(int argc, char** argv) {
     }
 
     if (std::strcmp(mode, "crash") == 0 || std::strcmp(mode, "crash-checkpoint") == 0) {
-        if (!check(astia::fs::make_directory(
-                       "/tmp/ext4/crash",
-                       astia::fs::file_mode(astia::fs::directory_dir,
-                                            astia::fs::file_permissions(0755))) == 0,
+        if (!check(astia::fs::make_directory("/tmp/ext4/crash", directory_attributes()) ==
+                       0,
                    "mkdir crash"))
             return 1;
 
@@ -1736,10 +1724,8 @@ int main(int argc, char** argv) {
     }
 
     if (std::strcmp(mode, "indexed") == 0) {
-        if (!check(astia::fs::make_directory(
-                       "/tmp/ext4/other",
-                       astia::fs::file_mode(astia::fs::directory_dir,
-                                            astia::fs::file_permissions(0755))) == 0,
+        if (!check(astia::fs::make_directory("/tmp/ext4/other", directory_attributes()) ==
+                       0,
                    "mkdir /other") ||
             !check(astia::fs::rename_path("/tmp/ext4/big", "/tmp/ext4/other/big") == 0,
                    "rename indexed /big into /other"))
@@ -2033,7 +2019,8 @@ int main(int argc, char** argv) {
 
         const char* inside_text = "inside the moved directory\n";
 
-        if (!check(astia::fs::make_directory("/tmp/ext4/movein", directory_mode()) == 0,
+        if (!check(astia::fs::make_directory("/tmp/ext4/movein",
+                                             directory_attributes()) == 0,
                    "mkdir /movein") ||
             !write_text_file("/tmp/ext4/movein/inside.txt", inside_text))
             return 1;
@@ -2055,7 +2042,7 @@ int main(int argc, char** argv) {
             return 1;
 
         if (!check(astia::fs::make_directory("/tmp/ext4/other/leafdir",
-                                             directory_mode()) == 0,
+                                             directory_attributes()) == 0,
                    "mkdir /other/leafdir") ||
             !write_text_file("/tmp/ext4/other/leafdir/nested.txt", "leaf payload\n"))
             return 1;
@@ -2178,11 +2165,14 @@ int main(int argc, char** argv) {
     }
 
     if (std::strcmp(mode, "same-parent-setup") == 0) {
-        if (!check(astia::fs::make_directory("/tmp/ext4/same", directory_mode()) == 0,
+        if (!check(astia::fs::make_directory("/tmp/ext4/same", directory_attributes()) ==
+                       0,
                    "mkdir /same") ||
-            !check(astia::fs::make_directory("/tmp/ext4/same/a", directory_mode()) == 0,
+            !check(astia::fs::make_directory("/tmp/ext4/same/a",
+                                             directory_attributes()) == 0,
                    "mkdir /same/a") ||
-            !check(astia::fs::make_directory("/tmp/ext4/same/b", directory_mode()) == 0,
+            !check(astia::fs::make_directory("/tmp/ext4/same/b",
+                                             directory_attributes()) == 0,
                    "mkdir /same/b"))
             return 1;
 
@@ -2268,10 +2258,7 @@ int main(int argc, char** argv) {
     grow  = {};
     stale = {};
 
-    if (!check(astia::fs::make_directory(
-                   "/tmp/ext4/sub",
-                   astia::fs::file_mode(astia::fs::directory_dir,
-                                        astia::fs::file_permissions(0755))) == 0,
+    if (!check(astia::fs::make_directory("/tmp/ext4/sub", directory_attributes()) == 0,
                "mkdir sub"))
         return 1;
 
@@ -2469,10 +2456,7 @@ int main(int argc, char** argv) {
         root_links_before = root_handle->parent()->nlink();
     }
 
-    if (!check(astia::fs::make_directory(
-                   "/tmp/ext4/ren1",
-                   astia::fs::file_mode(astia::fs::directory_dir,
-                                        astia::fs::file_permissions(0755))) == 0,
+    if (!check(astia::fs::make_directory("/tmp/ext4/ren1", directory_attributes()) == 0,
                "mkdir ren1"))
         return 1;
 
@@ -2516,10 +2500,7 @@ int main(int argc, char** argv) {
         !check(astia::fs::remove_path("/tmp/ext4/ren3", true) == 0, "rmdir ren3"))
         return 1;
 
-    if (!check(astia::fs::make_directory(
-                   "/tmp/ext4/result",
-                   astia::fs::file_mode(astia::fs::directory_dir,
-                                        astia::fs::file_permissions(0755))) == 0,
+    if (!check(astia::fs::make_directory("/tmp/ext4/result", directory_attributes()) == 0,
                "mkdir result"))
         return 1;
 
@@ -2558,10 +2539,7 @@ int main(int argc, char** argv) {
 
     verify = {};
 
-    if (!check(astia::fs::make_directory(
-                   "/tmp/ext4/times",
-                   astia::fs::file_mode(astia::fs::directory_dir,
-                                        astia::fs::file_permissions(0755))) == 0,
+    if (!check(astia::fs::make_directory("/tmp/ext4/times", directory_attributes()) == 0,
                "mkdir times"))
         return 1;
 
