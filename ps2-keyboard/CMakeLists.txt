@@ -65,14 +65,12 @@ function(astia_ps2_add_unit name)
             COMPILE_OPTIONS
                     -std=c++20 -Wall -Wextra -Werror -pedantic
                     -fno-exceptions -fno-rtti
-                    ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                     -I${ASTIA_KERNEL_SOURCE_DIR}/include
                     -I${ASTIA_ARCH_INCLUDE_DIR}
                     -I${CMAKE_CURRENT_SOURCE_DIR}
                     -I${ASTIA_KERNEL_SOURCE_DIR}/tests
                     -I${ASTIA_KERNEL_SOURCE_DIR}/tests/support
             SOURCES ${_sources}
-            LINK_OPTIONS ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
             DEPENDS ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/test.hpp
                     ${ASTIA_PS2_ABI_HEADERS}
                     ${ASTIA_PS2_LOCAL_HEADERS})

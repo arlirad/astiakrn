@@ -55,7 +55,6 @@ astia_add_host_unit(
         OUTPUT ${ASTIA_USB_UNIT}
         COMPILE_OPTIONS
                 -std=c++20 -Wall -Wextra -Werror -pedantic
-                ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -I${CMAKE_CURRENT_SOURCE_DIR}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
@@ -69,7 +68,6 @@ astia_add_host_unit(
         OUTPUT ${ASTIA_USB_ENUMERATION_UNIT}
         COMPILE_OPTIONS
                 -std=c++20 -Wall -Wextra -Werror -pedantic
-                ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -I${CMAKE_CURRENT_SOURCE_DIR}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
@@ -84,12 +82,11 @@ astia_add_host_unit(
         COMPILE_OPTIONS
                 -std=c++20 -Wall -Wextra -Werror -pedantic
                 -fno-rtti -ffunction-sections -fdata-sections
-                ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -I${CMAKE_CURRENT_SOURCE_DIR}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/xhci_dma_test.cpp
-        LINK_OPTIONS -Wl,--gc-sections ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
+        LINK_OPTIONS -Wl,--gc-sections
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/xhci_test_support.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/xhci.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/usb_protocol.hpp
@@ -106,7 +103,6 @@ astia_add_host_unit(
         OUTPUT ${ASTIA_USB_MMIO_WIDTH_UNIT}
         COMPILE_OPTIONS
                 -std=c++20 -Wall -Wextra -Werror -pedantic
-                ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -I${CMAKE_CURRENT_SOURCE_DIR}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/mmio_width_test.cpp

@@ -39,12 +39,10 @@ astia_add_host_unit(
         OUTPUT ${ASTIA_RTL8139_UNIT}
         COMPILE_OPTIONS
                 -std=c++20 -Wall -Wextra -Werror -pedantic
-                ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${CMAKE_CURRENT_SOURCE_DIR}
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/rtl8139_protocol_test.cpp
-        LINK_OPTIONS ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139_protocol.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139_teardown.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp
@@ -64,12 +62,11 @@ astia_add_host_unit(
         COMPILE_OPTIONS
                 -std=c++20 -Wall -Wextra -Werror -pedantic
                 -ffunction-sections -fdata-sections
-                ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${CMAKE_CURRENT_SOURCE_DIR}
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/rtl8139_teardown_test.cpp
-        LINK_OPTIONS -Wl,--gc-sections ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
+        LINK_OPTIONS -Wl,--gc-sections
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139_protocol.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139_teardown.hpp

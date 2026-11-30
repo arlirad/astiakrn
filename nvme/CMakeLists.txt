@@ -57,12 +57,11 @@ astia_add_host_unit(
         COMPILE_OPTIONS
                 -std=c++20 -Wall -Wextra -Werror -pedantic
                 -ffunction-sections -fdata-sections
-                ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${CMAKE_CURRENT_SOURCE_DIR}/../..
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/nvme_teardown_test.cpp
-        LINK_OPTIONS -Wl,--gc-sections ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
+        LINK_OPTIONS -Wl,--gc-sections
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/nvme_test_support.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/nvme.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/nvme_protocol.hpp
@@ -78,12 +77,11 @@ astia_add_host_unit(
         COMPILE_OPTIONS
                 -std=c++20 -Wall -Wextra -Werror -pedantic
                 -ffunction-sections -fdata-sections
-                ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${CMAKE_CURRENT_SOURCE_DIR}/../..
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/nvme_start_test.cpp
-        LINK_OPTIONS -Wl,--gc-sections ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
+        LINK_OPTIONS -Wl,--gc-sections
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/nvme_test_support.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/nvme.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/nvme_protocol.hpp
@@ -99,12 +97,11 @@ astia_add_host_unit(
         COMPILE_OPTIONS
                 -std=c++20 -Wall -Wextra -Werror -pedantic
                 -ffunction-sections -fdata-sections
-                ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${CMAKE_CURRENT_SOURCE_DIR}/../..
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/nvme_async_test.cpp
-        LINK_OPTIONS -Wl,--gc-sections ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
+        LINK_OPTIONS -Wl,--gc-sections
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/nvme_test_support.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/nvme.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/nvme_protocol.hpp

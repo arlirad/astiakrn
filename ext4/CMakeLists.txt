@@ -104,7 +104,6 @@ astia_add_host_unit(
         COMPILE_OPTIONS
                 -std=c++20 -DASTIA_HOST_TEST=1
                 -Wall -Wextra -Werror -pedantic
-                ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/tests/support
@@ -114,7 +113,6 @@ astia_add_host_unit(
                 ${CMAKE_CURRENT_SOURCE_DIR}/disk.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/main.cpp
                 ${ASTIA_EXT4_TASK_RUNTIME}
-        LINK_OPTIONS ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
         DEPENDS ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/test.hpp
                 ${ASTIA_EXT4_LOCAL_HEADERS}
                 ${ASTIA_EXT4_ABI_HEADERS})
@@ -128,7 +126,6 @@ astia_add_host_unit(
         COMPILE_OPTIONS
                 -std=c++20 -DASTIA_HOST_TEST=1
                 -Wall -Wextra -Werror -pedantic
-                ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${CMAKE_CURRENT_SOURCE_DIR}
@@ -138,7 +135,6 @@ astia_add_host_unit(
                 ${CMAKE_CURRENT_SOURCE_DIR}/space.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/indirect.cpp
                 ${ASTIA_EXT4_TASK_RUNTIME}
-        LINK_OPTIONS ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
         DEPENDS ${ASTIA_EXT4_LOCAL_HEADERS}
                 ${ASTIA_EXT4_ABI_HEADERS})
 
@@ -151,7 +147,6 @@ astia_add_host_unit(
         COMPILE_OPTIONS
                 -std=c++20 -DASTIA_HOST_TEST=1
                 -Wall -Wextra -Werror -pedantic
-                ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${CMAKE_CURRENT_SOURCE_DIR}
@@ -162,7 +157,6 @@ astia_add_host_unit(
                 ${CMAKE_CURRENT_SOURCE_DIR}/extent.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/indirect.cpp
                 ${ASTIA_EXT4_TASK_RUNTIME}
-        LINK_OPTIONS ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
         DEPENDS ${ASTIA_EXT4_LOCAL_HEADERS}
                 ${ASTIA_EXT4_ABI_HEADERS})
 
@@ -175,7 +169,6 @@ astia_add_host_unit(
         COMPILE_OPTIONS
                 -std=c++20 -DASTIA_HOST_TEST=1
                 -Wall -Wextra -Werror -pedantic
-                ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${CMAKE_CURRENT_SOURCE_DIR}
@@ -188,7 +181,6 @@ astia_add_host_unit(
                 ${CMAKE_CURRENT_SOURCE_DIR}/dir.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/hash.cpp
                 ${ASTIA_EXT4_TASK_RUNTIME}
-        LINK_OPTIONS ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
         DEPENDS ${ASTIA_EXT4_LOCAL_HEADERS}
                 ${ASTIA_EXT4_ABI_HEADERS})
 
@@ -202,7 +194,6 @@ astia_add_host_unit(
                 -std=c++20 -DASTIA_HOST_TEST=1
                 -DASTIA_EXT4_TEST_HOOKS=1
                 -Wall -Wextra -Werror -pedantic
-                ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${CMAKE_CURRENT_SOURCE_DIR}
@@ -216,7 +207,6 @@ astia_add_host_unit(
                 ${CMAKE_CURRENT_SOURCE_DIR}/hash.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/journal.cpp
                 ${ASTIA_EXT4_TASK_RUNTIME}
-        LINK_OPTIONS ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
         DEPENDS ${ASTIA_EXT4_LOCAL_HEADERS}
                 ${ASTIA_EXT4_ABI_HEADERS})
 

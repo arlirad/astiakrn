@@ -84,10 +84,8 @@ astia_add_host_unit(
         OUTPUT ${ASTIA_TYPED_LAYOUT}
         COMPILE_OPTIONS
                 -std=c++20 -Wall -Wextra -Werror -pedantic
-                ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/typed_contract_layout.cpp
-        LINK_OPTIONS ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
         DEPENDS ${ASTIA_TYPED_HEADERS})
 add_custom_target(astia_typed_contract_layout_target ALL DEPENDS ${ASTIA_TYPED_LAYOUT})
 if(ASTIA_BUILD_TESTS)

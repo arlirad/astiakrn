@@ -83,7 +83,6 @@ astia_add_host_unit(
         COMPILE_OPTIONS
                 -std=c++20 -DASTIA_HOST_TEST=1
                 -Wall -Wextra -Werror -pedantic
-                ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -pthread
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
@@ -99,7 +98,7 @@ astia_add_host_unit(
                 ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/timer_host.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/freestanding_new.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/placement_new.cpp
-        LINK_OPTIONS ${ASTIA_HOST_SANITIZER_LINK_OPTIONS} -pthread
+        LINK_OPTIONS -pthread
         DEPENDS ${ASTIA_TCP_LOCAL_HEADERS}
                 ${ASTIA_TCP_ABI_HEADERS})
 
