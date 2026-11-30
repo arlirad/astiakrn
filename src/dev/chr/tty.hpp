@@ -107,8 +107,7 @@ namespace astia::dev {
         /// Access-checked read/write with the process that submitted the
         /// operation.  An empty submitter means "the running process".
         long read_for(const io::submitter& submitter, void* buf, u32 len, u64 off);
-        long write_for(const io::submitter& submitter, const void* buf, u32 len,
-                       u64 off);
+        long write_for(const io::submitter& submitter, const void* buf, u32 len, u64 off);
         bool onlcr_lf_pending();
         void set_onlcr_lf_pending(bool pending);
         long park_request(io::request& request);

@@ -162,7 +162,8 @@ namespace astia::dev {
         }
 
         if (proc::terminal_write_allowed != nullptr) {
-            const auto access = proc::terminal_write_allowed(submitter, foreground, tostop);
+            const auto access =
+                proc::terminal_write_allowed(submitter, foreground, tostop);
 
             const long error = terminal_access_error(access, -EIO);
             if (error != 0)
@@ -234,8 +235,8 @@ namespace astia::dev {
         }
 
         if (request.direction() == io::direction::output) {
-            const long result =
-                write_for(submitter, request.buffer(), request.length(), request.offset());
+            const long result = write_for(submitter, request.buffer(), request.length(),
+                                          request.offset());
 
             if (result == 0 && request.length() != 0 && request.nonblock())
                 return -EAGAIN;
@@ -255,11 +256,11 @@ namespace astia::dev {
         }
 
         const bool timeout_read = request.timeout_expired();
-        const long count =
-            timeout_read ? read_available(request.buffer(), request.length(),
-                                          request.offset(), true, submitter)
-                         : read_for(submitter, request.buffer(), request.length(),
-                                    request.offset());
+        const long count        = timeout_read
+                                      ? read_available(request.buffer(), request.length(),
+                                                       request.offset(), true, submitter)
+                                      : read_for(submitter, request.buffer(), request.length(),
+                                                 request.offset());
         if (count < 0)
             return count;
 
