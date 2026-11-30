@@ -95,6 +95,24 @@ namespace astia::module {
     bool pci_disable_bus_master(hw::pci_device&) {
         return true;
     }
+
+    bool pci_map_bar(hw::pci_device& device, u8 index) {
+        if (device.bars[index].mapped_valid)
+            return false;
+
+        device.bars[index].mapped_valid = true;
+
+        return true;
+    }
+
+    bool pci_unmap_bar(hw::pci_device& device, u8 index) {
+        if (!device.bars[index].mapped_valid)
+            return false;
+
+        device.bars[index].mapped_valid = false;
+
+        return true;
+    }
 }
 
 namespace {
