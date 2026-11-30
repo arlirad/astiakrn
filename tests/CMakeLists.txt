@@ -93,4 +93,22 @@ if(ASTIA_BUILD_TESTS)
     astia_add_test_label(astia_typed_contract_layout "sanitizer-host")
 endif()
 
+set(ASTIA_PCI_BAR_CONFORMANCE
+        ${CMAKE_CURRENT_BINARY_DIR}/pci_bar_ownership_conformance)
+astia_add_host_unit(
+        OUTPUT ${ASTIA_PCI_BAR_CONFORMANCE}
+        COMPILE_OPTIONS
+                -std=c++20 -Wall -Wextra -Werror -pedantic
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/pci_bar_ownership_conformance_test.cpp
+        DEPENDS ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp)
+add_custom_target(pci_bar_ownership_conformance_target ALL
+        DEPENDS ${ASTIA_PCI_BAR_CONFORMANCE})
+if(ASTIA_BUILD_TESTS)
+    add_test(NAME pci_bar_ownership_conformance COMMAND ${ASTIA_PCI_BAR_CONFORMANCE})
+    astia_add_test_label(pci_bar_ownership_conformance
+            "module;host;deterministic;pci")
+    astia_add_test_label(pci_bar_ownership_conformance "sanitizer-host")
+endif()
+
 astia_append_test_label("module;abi;deterministic")
