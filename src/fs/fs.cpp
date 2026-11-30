@@ -1278,18 +1278,32 @@ namespace astia::fs {
                 old_operation.instance()->device() != expected->device)
                 return -EAGAIN;
 
-            long unix_rc = rename_unix_path(old_path, new_path, old_operation.instance());
-            if (unix_rc != 0)
-                return unix_rc > 0 ? 0 : unix_rc;
+            unix_rename_record record;
+
+            long unix_rc =
+                rename_unix_path(old_path, new_path, old_operation.instance(), &record);
+            if (unix_rc < 0)
+                return unix_rc;
+
+            // A bound socket has no backend node; only the registry moved.
+            if (unix_rc == 1)
+                return 0;
 
             const char* old_relative = relative_path(*old_operation.entry(), old_path);
             const char* new_relative = relative_path(*new_operation.entry(), new_path);
 
-            if (expected == nullptr)
-                return old_operation.instance()->rename(old_relative, new_relative);
+            long renamed = 0;
 
-            return old_operation.instance()->rename_verified(old_relative, new_relative,
-                                                             expected->inode);
+            if (expected == nullptr)
+                renamed = old_operation.instance()->rename(old_relative, new_relative);
+            else
+                renamed = old_operation.instance()->rename_verified(
+                    old_relative, new_relative, expected->inode);
+
+            if (renamed < 0 && unix_rc == 2)
+                restore_unix_path(new_path, old_path, old_operation.instance(), record);
+
+            return renamed;
         }
     } // namespace
 
