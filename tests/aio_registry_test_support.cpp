@@ -36,9 +36,10 @@ namespace astia::io::aio::test_support {
         proc::process*       current = nullptr;
         descriptor_entry     descriptors[proc::max_process_fds];
         mm::shptr<open_file> open_file_value;
-        long                 open_error_value    = 0;
-        bool                 read_only_value     = false;
-        long                 resolve_error_value = 0;
+        u32                  open_path_call_count = 0;
+        long                 open_error_value     = 0;
+        bool                 read_only_value      = false;
+        long                 resolve_error_value  = 0;
         mm::shptr<open_file> pipe_read_value;
         mm::shptr<open_file> pipe_write_value;
         mm::shptr<open_file> socket_value;
@@ -446,6 +447,7 @@ namespace astia::io::aio::test_support {
         readlink_target[0]         = '\0';
         readlink_target_length     = 0;
         open_file_value            = {};
+        open_path_call_count       = 0;
         open_error_value           = 0;
         read_only_value            = false;
         resolve_error_value        = 0;
@@ -490,6 +492,10 @@ namespace astia::io::aio::test_support {
 
     void set_process_cwd(const char* cwd) {
         copy_text(detail::process_cwd_value, fs::path_max, cwd == nullptr ? "/" : cwd);
+    }
+
+    u32 open_path_calls() {
+        return detail::open_path_call_count;
     }
 
     const chown_record& last_chown_path() {
@@ -1473,6 +1479,8 @@ namespace astia::fs {
     }
 
     mm::shptr<open_file> open_path(const char* path, u32 flags, long* error) {
+        ++::astia::io::aio::test_support::detail::open_path_call_count;
+
         return open(path, flags, error);
     }
 

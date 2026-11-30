@@ -782,6 +782,23 @@ namespace astia::fs {
     }
 
     namespace {
+        // Every open_file owns one reference on its backing file.  A unix_file
+        // starts with one reference for the handle its factory returns, so a
+        // second handle taken on a bound endpoint must take another one.
+        // Without this increment, closing the second handle would drop the
+        // first handle's reference and unregister the binding.  Metadata
+        // queries never reach here: they must not open a socket endpoint.
+        mm::shptr<open_file> open_unix_endpoint(const mm::shptr<file>& endpoint,
+                                                u32                    flags) {
+            endpoint->duplicate(flags);
+
+            auto result = mm::share<open_file>(endpoint, flags);
+            if (!result)
+                endpoint->close(flags);
+
+            return result;
+        }
+
         mm::shptr<open_file> open_resolved(const char* path, u32 flags,
                                            const creation_attributes* attributes,
                                            long*                      error) {
@@ -806,7 +823,7 @@ namespace astia::fs {
             mm::shptr<file> unix_endpoint;
 
             if (lookup_unix_path(resolved, unix_endpoint) == 0) {
-                auto result = mm::share<open_file>(unix_endpoint, flags);
+                auto result = open_unix_endpoint(unix_endpoint, flags);
                 if (result) {
                     result->set_path(resolved);
                     result->attach_mount(operation.instance());
@@ -872,7 +889,7 @@ namespace astia::fs {
         mm::shptr<file> unix_endpoint;
 
         if (lookup_unix_path(path, unix_endpoint) == 0) {
-            auto result = mm::share<open_file>(unix_endpoint, flags);
+            auto result = open_unix_endpoint(unix_endpoint, flags);
             if (result) {
                 result->set_path(path);
                 result->attach_mount(operation.instance());
@@ -927,7 +944,7 @@ namespace astia::fs {
         mm::shptr<file> unix_endpoint;
 
         if (lookup_unix_path(path, unix_endpoint) == 0) {
-            auto result = mm::share<open_file>(unix_endpoint, flags);
+            auto result = open_unix_endpoint(unix_endpoint, flags);
             if (result) {
                 result->set_path(path);
                 result->attach_mount(operation.instance());
