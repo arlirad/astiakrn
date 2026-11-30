@@ -94,7 +94,7 @@ namespace astia::proc::syscalls {
             }
 
             if (!next_ptr.null() &&
-                !owner->signals().change_disposition(signal, next_disposition))
+                !owner->change_signal_disposition(signal, next_disposition))
                 return -EINVAL;
 
             return 0;

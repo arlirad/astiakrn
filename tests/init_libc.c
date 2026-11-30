@@ -1583,6 +1583,68 @@ static int libc_waitpid_ignored_signal(void) {
     return 0;
 }
 
+static volatile int libc_sigign_pending_calls;
+
+static void libc_sigign_pending_handler(int signal_number) {
+    (void) signal_number;
+
+    ++libc_sigign_pending_calls;
+}
+
+static int libc_sigign_discards_pending(void) {
+    sigset_t         block;
+    sigset_t         pending;
+    struct sigaction action = {0};
+
+    if (sigemptyset(&block) != 0 || sigaddset(&block, SIGUSR1) != 0 ||
+        sigemptyset(&action.sa_mask) != 0)
+        return 430;
+
+    action.sa_handler = SIG_DFL;
+
+    if (sigaction(SIGUSR1, &action, NULL) != 0 ||
+        sigprocmask(SIG_BLOCK, &block, NULL) != 0)
+        return 431;
+
+    if (raise(SIGUSR1) != 0)
+        return 432;
+
+    if (sigpending(&pending) != 0 || !sigismember(&pending, SIGUSR1))
+        return 433;
+
+    action.sa_handler = SIG_IGN;
+
+    if (sigaction(SIGUSR1, &action, NULL) != 0 || sigpending(&pending) != 0 ||
+        sigismember(&pending, SIGUSR1))
+        return 434;
+
+    if (sigprocmask(SIG_UNBLOCK, &block, NULL) != 0 || sigpending(&pending) != 0 ||
+        sigismember(&pending, SIGUSR1))
+        return 435;
+
+    libc_sigign_pending_calls = 0;
+    action.sa_handler         = libc_sigign_pending_handler;
+
+    if (sigaction(SIGUSR1, &action, NULL) != 0 ||
+        sigprocmask(SIG_BLOCK, &block, NULL) != 0 || raise(SIGUSR1) != 0 ||
+        sigprocmask(SIG_UNBLOCK, &block, NULL) != 0)
+        return 436;
+
+    for (int i = 0; i < 64 && libc_sigign_pending_calls == 0; ++i) {
+        sched_yield();
+    }
+
+    if (libc_sigign_pending_calls != 1)
+        return 437;
+
+    action.sa_handler = SIG_DFL;
+
+    if (sigaction(SIGUSR1, &action, NULL) != 0)
+        return 438;
+
+    return 0;
+}
+
 static volatile int libc_wait_race_child;
 static volatile int libc_wait_race_iterations;
 static volatile int libc_wait_race_published;
@@ -9307,7 +9369,12 @@ int main(int argc, char** argv) {
         if (waitpid_result != 0)
             return waitpid_result;
 
+        waitpid_result = libc_sigign_discards_pending();
+        if (waitpid_result != 0)
+            return waitpid_result;
+
         printf("astia: waitpid signal ok\n");
+        printf("astia: sigign pending ok\n");
     }
 
     /* 51: stdio over the rings; argc/argv arrived through CRT0 from

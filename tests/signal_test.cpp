@@ -205,6 +205,98 @@ ASTIA_TEST(signal_state_repeated_wait_preserves_unmatched_signal) {
     ASTIA_CHECK(state.pending() == 0);
 }
 
+ASTIA_TEST(signal_state_ignore_discards_pending_instance) {
+    astia::signal_state state;
+    const auto          bit = astia::signal_bit(astia::signal_number::usr1);
+
+    state.block(bit);
+    ASTIA_CHECK(state.send(astia::signal_number::usr1));
+    ASTIA_CHECK(state.pending() == bit);
+
+    ASTIA_CHECK(state.change_disposition(astia::signal_number::usr1,
+                                         {astia::signal_action::ignore, nullptr}));
+    ASTIA_CHECK(state.pending() == 0);
+
+    state.unblock(bit);
+    ASTIA_CHECK(state.take_unblocked() == static_cast<astia::signal_number>(0));
+    ASTIA_CHECK(state.pending() == 0);
+}
+
+ASTIA_TEST(signal_state_handler_after_pending_still_delivers) {
+    astia::signal_state state;
+    const auto          bit     = astia::signal_bit(astia::signal_number::usr1);
+    const auto          handler = reinterpret_cast<astia::signal_handler>(0x400123);
+
+    state.block(bit);
+    ASTIA_CHECK(state.send(astia::signal_number::usr1));
+    ASTIA_CHECK(state.change_disposition(astia::signal_number::usr1,
+                                         {astia::signal_action::handler, handler}));
+    ASTIA_CHECK(state.pending() == bit);
+
+    state.unblock(bit);
+    ASTIA_CHECK(state.take_unblocked() == astia::signal_number::usr1);
+    ASTIA_CHECK(state.pending() == 0);
+}
+
+ASTIA_TEST(signal_state_ignore_without_pending_is_a_noop) {
+    astia::signal_state state;
+    const auto          bit = astia::signal_bit(astia::signal_number::usr2);
+
+    ASTIA_CHECK(state.change_disposition(astia::signal_number::usr2,
+                                         {astia::signal_action::ignore, nullptr}));
+    state.unblock(bit);
+    ASTIA_CHECK(state.pending() == 0);
+    ASTIA_CHECK(state.take_unblocked() == static_cast<astia::signal_number>(0));
+}
+
+ASTIA_TEST(signal_state_ignore_discards_only_the_named_signal) {
+    astia::signal_state state;
+    const auto          first  = astia::signal_bit(astia::signal_number::usr1);
+    const auto          second = astia::signal_bit(astia::signal_number::usr2);
+
+    state.block(first | second);
+    ASTIA_CHECK(state.send(astia::signal_number::usr1));
+    ASTIA_CHECK(state.send(astia::signal_number::usr2));
+
+    ASTIA_CHECK(state.change_disposition(astia::signal_number::usr1,
+                                         {astia::signal_action::ignore, nullptr}));
+    ASTIA_CHECK(state.pending() == second);
+
+    state.unblock(first | second);
+    ASTIA_CHECK(state.take_unblocked() == astia::signal_number::usr2);
+    ASTIA_CHECK(state.pending() == 0);
+}
+
+ASTIA_TEST(signal_state_ignore_discards_every_coalesced_instance) {
+    astia::signal_state state;
+    const auto          bit = astia::signal_bit(astia::signal_number::usr1);
+
+    state.block(bit);
+    ASTIA_CHECK(state.send(astia::signal_number::usr1));
+    ASTIA_CHECK(state.send(astia::signal_number::usr1));
+
+    ASTIA_CHECK(state.change_disposition(astia::signal_number::usr1,
+                                         {astia::signal_action::ignore, nullptr}));
+    ASTIA_CHECK(state.pending() == 0);
+
+    state.unblock(bit);
+    ASTIA_CHECK(state.take_matching(bit) == static_cast<astia::signal_number>(0));
+}
+
+ASTIA_TEST(signal_state_default_disposition_keeps_pending_instance) {
+    astia::signal_state state;
+    const auto          bit     = astia::signal_bit(astia::signal_number::usr1);
+    const auto          handler = reinterpret_cast<astia::signal_handler>(0x400123);
+
+    ASTIA_CHECK(state.disposition(astia::signal_number::usr1,
+                                  {astia::signal_action::handler, handler}));
+    state.block(bit);
+    ASTIA_CHECK(state.send(astia::signal_number::usr1));
+
+    ASTIA_CHECK(state.change_disposition(astia::signal_number::usr1, {}));
+    ASTIA_CHECK(state.pending() == bit);
+}
+
 ASTIA_TEST(signal_state_preserves_user_signal_metadata) {
     astia::signal_state state;
     astia::signal_info  sent{static_cast<astia::i32>(astia::signal_number::usr1),
