@@ -605,6 +605,68 @@ namespace {
 
         protocol.destroy(socket);
     }
+    void test_transmit_stale_link(astia::udp::udp_protocol& protocol) {
+        auto* transient = new capture_link;
+
+        const astia::net::link_ref stale = astia::net::link_ref::of(*transient);
+
+        assert(astia::net::resolve_link(stale) == transient);
+
+        delete transient;
+
+        assert(astia::net::resolve_link(stale) == nullptr);
+
+        astia::udp::socket* socket = protocol.create();
+
+        assert(socket != nullptr);
+        assert(drive(socket->bind(endpoint_of(local_ip, 4700))) == 0);
+
+        u8 storage[64]{};
+
+        astia::net::packet_builder builder(storage, sizeof storage);
+
+        astia::udp::route path{};
+
+        path.egress           = stale;
+        path.link_destination = astia::net::address::from_packet(peer_mac, 6);
+        path.source           = address_of(local_ip);
+        path.destination      = address_of(source_ip);
+
+        const char payload[] = "ping";
+
+        auto dead =
+            socket->send(builder, span<const u8>(reinterpret_cast<const u8*>(payload), 4),
+                         endpoint_of(source_ip, 53), path);
+
+        while (!dead.done()) {
+            dead.resume();
+        }
+
+        assert(!dead.failed());
+        assert(dead.value() != nullptr);
+        assert(*dead.value() == -ENODEV);
+
+        capture_link live;
+
+        path.egress = astia::net::link_ref::of(live);
+
+        live.invalidate_identity();
+
+        auto detached =
+            socket->send(builder, span<const u8>(reinterpret_cast<const u8*>(payload), 4),
+                         endpoint_of(source_ip, 53), path);
+
+        while (!detached.done()) {
+            detached.resume();
+        }
+
+        assert(!detached.failed());
+        assert(detached.value() != nullptr);
+        assert(*detached.value() == -ENODEV);
+
+        protocol.destroy(socket);
+    }
+
 } // namespace
 
 int main() {
@@ -622,6 +684,7 @@ int main() {
     test_receive_rejects(protocol);
     test_bind_and_ports(protocol);
     test_transmit(protocol, ipv4);
+    test_transmit_stale_link(protocol);
 
     astia::net::unregister_protocol(ipv4);
     astia::net::unregister_protocol(protocol);

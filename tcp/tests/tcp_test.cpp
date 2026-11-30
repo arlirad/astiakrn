@@ -3573,6 +3573,67 @@ void test_delayed_ack_rules() {
     astia::net::unregister_protocol(protocol);
 }
 
+void test_link_teardown_aborts_connection() {
+    astia::tcp::tcp_protocol protocol;
+    capture_ipv4             ipv4;
+    capture_link             link;
+
+    assert(astia::net::register_protocol(protocol));
+    assert(astia::net::register_protocol(ipv4));
+
+    astia::tcp::route path{};
+
+    path.egress           = astia::net::link_ref::of(link);
+    path.link_destination = astia::net::address::from_packet(peer_mac, 6);
+    path.source           = address_of(local_ip);
+    path.destination      = address_of(remote_ip);
+
+    auto* value = protocol.connect(endpoint_of(local_ip, 40000),
+                                   endpoint_of(remote_ip, 80), path);
+
+    assert(value != nullptr);
+
+    u8  segment[128]{};
+    usz length = build_segment(segment, 80, 40000, 500, value->snd_nxt,
+                               astia::tcp::flag_syn | astia::tcp::flag_ack, nullptr, 0,
+                               remote_ip, local_ip);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    assert(value->state == astia::tcp::connection_state::established);
+
+    const astia::net::link_ref handle = astia::net::link_ref::of(link);
+
+    link.invalidate_identity();
+
+    assert(astia::net::resolve_link(handle) == nullptr);
+
+    protocol.link_down(handle);
+
+    assert(value->state == astia::tcp::connection_state::closed);
+
+    const u8 payload[] = "lost";
+
+    assert(protocol.try_send(*value,
+                             astia::span<const u8>(payload, sizeof payload - 1)) ==
+           -ENOTCONN);
+
+    astia::net::unregister_protocol(ipv4);
+    astia::net::unregister_protocol(protocol);
+}
+
+void test_stale_link_handle_does_not_dereference() {
+    auto* transient = new capture_link;
+
+    const astia::net::link_ref stale = astia::net::link_ref::of(*transient);
+
+    assert(astia::net::resolve_link(stale) == transient);
+
+    delete transient;
+
+    assert(astia::net::resolve_link(stale) == nullptr);
+}
+
 int main() {
     test_flags_and_offset();
     test_syn_checksum();
@@ -3628,6 +3689,8 @@ int main() {
     test_syn_cookie_preserves_negotiation();
     test_ecn_negotiation_and_response();
     test_delayed_ack_rules();
+    test_link_teardown_aborts_connection();
+    test_stale_link_handle_does_not_dereference();
 
     return 0;
 }
