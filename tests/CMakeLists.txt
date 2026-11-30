@@ -1173,7 +1173,7 @@ add_custom_command(
         COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/compress_initrd.sh gzip
                 ${ASTIA_GZIP} ${_fix_dir}/initrd_newc.cpio
                 ${_fix_dir}/initrd_newc.cpio.gz
-        DEPENDS astia_fixture_initrd_newc
+        DEPENDS ${_fix_dir}/initrd_newc.cpio
                 ${CMAKE_CURRENT_SOURCE_DIR}/compress_initrd.sh
         COMMENT "Building gzip initrd fixture"
 )
@@ -1185,7 +1185,7 @@ add_custom_command(
         COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/compress_initrd.sh zstd
                 ${ASTIA_ZSTD} ${_fix_dir}/initrd_newc.cpio
                 ${_fix_dir}/initrd_newc.cpio.zst
-        DEPENDS astia_fixture_initrd_newc
+        DEPENDS ${_fix_dir}/initrd_newc.cpio
                 ${CMAKE_CURRENT_SOURCE_DIR}/compress_initrd.sh
         COMMENT "Building zstd initrd fixture"
 )
@@ -1197,7 +1197,7 @@ add_custom_command(
         COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/compress_initrd.sh zstd-nosize
                 ${ASTIA_ZSTD} ${_fix_dir}/initrd_newc.cpio
                 ${_fix_dir}/initrd_newc_nosize.cpio.zst
-        DEPENDS astia_fixture_initrd_newc
+        DEPENDS ${_fix_dir}/initrd_newc.cpio
                 ${CMAKE_CURRENT_SOURCE_DIR}/compress_initrd.sh
         COMMENT "Building zstd initrd fixture without a content size"
 )
@@ -2730,7 +2730,7 @@ if (ARCH STREQUAL "x86_64")
                 COMMAND ${CMAKE_COMMAND} -E copy
                 $<TARGET_OBJECTS:astia_module_missing_dependency_object>
                 ${_fix_dir}/module_missing_dependency.km
-                DEPENDS astia_module_missing_dependency_object
+                DEPENDS $<TARGET_OBJECTS:astia_module_missing_dependency_object>
                 COMMENT "Copying invalid-dependency ET_REL fixture")
         astia_add_fixture_producer(astia_fixture_module_missing_dependency
                 ${_fix_dir}/module_missing_dependency.km)
@@ -2741,7 +2741,7 @@ if (ARCH STREQUAL "x86_64")
                 -Wl,-e,_start -Wl,-Ttext-segment=0x40000000
                 -o ${_fix_dir}/module_syscall_init
                 $<TARGET_OBJECTS:astia_module_syscall_init_object>
-                DEPENDS astia_module_syscall_init_object
+                DEPENDS $<TARGET_OBJECTS:astia_module_syscall_init_object>
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/api/syscalls.h
                 COMMENT "Linking module syscall userspace fixture")
 
@@ -2776,7 +2776,7 @@ if (ARCH STREQUAL "x86_64")
                 ${_fix_dir}/module_syscall_initrd.cpio
                 mod sbin/init bin/init_libc etc/passwd
                 DEPENDS ${_fix_dir}/module_syscall_init
-                astia_fixture_hello_initrd astia_fixture_module_missing_dependency
+                ${_fix_dir}/hello_initrd.km ${_fix_dir}/module_missing_dependency.km
                 ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/passwd
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                 COMMENT "Packing module syscall initrd")
@@ -2809,7 +2809,8 @@ if (ARCH STREQUAL "x86_64")
                 ${_fix_dir}/production_exit_stage
                 ${_fix_dir}/production_exit_initrd.cpio
                 sbin/init
-                DEPENDS astia_production_exit_init
+                DEPENDS $<TARGET_OBJECTS:astia_production_exit_init>
+                ${CMAKE_CURRENT_SOURCE_DIR}/init_exit.c
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                 COMMENT "Packing production init exit initrd")
         add_custom_target(astia_production_exit_initrd ALL
@@ -2978,6 +2979,7 @@ if (ARCH STREQUAL "x86_64")
                     -o ${_fix_dir}/${name} ${_fix_dir}/crt0.o ${_native_objects}
                     ${_libc_shared_so} -lgcc
                     DEPENDS ${_native_sources} ${_native_extra_objects}
+                    ${_fix_dir}/crt0.o ${_init_libc_dep}
                     ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/daemond.h
                     ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/reply.h
                     ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/units.h
@@ -3032,11 +3034,10 @@ if (ARCH STREQUAL "x86_64")
                 ${_fix_dir}/native_stage ${_fix_dir}/native_boot_initrd.cpio
                 sbin/init sbin/daemond bin/daemonctl bin/ps bin/init_libc etc/daemond
                 lib/libc.so lib/ld.astia.so
-                DEPENDS astia_build_native_init astia_build_native_daemond
-                astia_build_native_daemondctl astia_build_native_ps
-                ${_init_libc_dep}
-                astia_boot_initrd ${_libc_shared_target}
-                astia_userspace_libc_shared
+                DEPENDS ${_fix_dir}/native_init ${_fix_dir}/native_daemond
+                ${_fix_dir}/native_daemondctl ${_fix_dir}/native_ps
+                ${_init_libc_dep} ${_fix_dir}/boot_initrd.cpio
+                ${_libc_shared_target} astia_userspace_libc_shared
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                 COMMENT "Packing native init/daemond initrd")
         add_custom_target(astia_native_boot_initrd
@@ -3080,10 +3081,10 @@ if (ARCH STREQUAL "x86_64")
                 ${_fix_dir}/native_service_stage ${_fix_dir}/native_service_boot_initrd.cpio
                 sbin/init sbin/daemond bin/true bin/init_libc etc/daemond
                 lib/libc.so lib/ld.astia.so
-                DEPENDS astia_build_native_init astia_build_native_daemond
-                astia_build_native_true ${_init_libc_dep}
-                astia_boot_initrd ${_libc_shared_target}
-                astia_userspace_libc_shared
+                DEPENDS ${_fix_dir}/native_init ${_fix_dir}/native_daemond
+                ${_fix_dir}/native_true
+                ${_init_libc_dep} ${_fix_dir}/boot_initrd.cpio
+                ${_libc_shared_target} astia_userspace_libc_shared
                 ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/tests/units/service/true.yaml
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                 COMMENT "Packing native service supervision initrd")
@@ -3126,12 +3127,11 @@ if (ARCH STREQUAL "x86_64")
                 ${_fix_dir}/native_escalation_stage ${_fix_dir}/native_escalation_boot_initrd.cpio
                 sbin/init sbin/daemond bin/daemonctl bin/stop-client bin/init_libc etc/daemond
                 lib/libc.so lib/ld.astia.so
-                DEPENDS astia_build_native_init astia_build_native_daemond
-                astia_build_native_daemondctl astia_build_native_stop_client
-                ${_init_libc_dep}
+                DEPENDS ${_fix_dir}/native_init ${_fix_dir}/native_daemond
+                ${_fix_dir}/native_daemondctl ${_fix_dir}/native_stop_client
+                ${_init_libc_dep} ${_fix_dir}/boot_initrd.cpio
                 ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/tests/units/escalation/stop-client.yaml
-                astia_boot_initrd ${_libc_shared_target}
-                astia_userspace_libc_shared
+                ${_libc_shared_target} astia_userspace_libc_shared
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                 COMMENT "Packing native daemond SIGKILL escalation initrd")
         astia_add_qemu_boot_test(astia_native_daemond_escalation
@@ -3169,12 +3169,11 @@ if (ARCH STREQUAL "x86_64")
                 ${_fix_dir}/native_failure_stage ${_fix_dir}/native_failure_boot_initrd.cpio
                 sbin/init sbin/daemond bin/daemonctl bin/ps bin/init_libc etc/daemond
                 lib/libc.so lib/ld.astia.so
-                DEPENDS astia_build_native_init astia_build_native_daemond
-                astia_build_native_daemondctl astia_build_native_ps
-                ${_init_libc_dep}
+                DEPENDS ${_fix_dir}/native_init ${_fix_dir}/native_daemond
+                ${_fix_dir}/native_daemondctl ${_fix_dir}/native_ps
+                ${_init_libc_dep} ${_fix_dir}/boot_initrd.cpio
                 ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/tests/units/failure/malformed.yaml
-                astia_boot_initrd ${_libc_shared_target}
-                astia_userspace_libc_shared
+                ${_libc_shared_target} astia_userspace_libc_shared
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                 COMMENT "Packing failing native daemond initrd")
         astia_add_qemu_boot_test(astia_native_daemond_failure
@@ -3218,13 +3217,12 @@ if (ARCH STREQUAL "x86_64")
                 ${_fix_dir}/native_visibility_stage ${_fix_dir}/native_visibility_boot_initrd.cpio
                 sbin/init sbin/daemond bin/daemonctl bin/ps bin/init_libc etc/daemond
                 lib/libc.so lib/ld.astia.so
-                DEPENDS astia_build_native_init astia_build_native_daemond
-                astia_build_native_daemondctl astia_build_native_ps
-                ${_init_libc_dep}
+                DEPENDS ${_fix_dir}/native_init ${_fix_dir}/native_daemond
+                ${_fix_dir}/native_daemondctl ${_fix_dir}/native_ps
+                ${_init_libc_dep} ${_fix_dir}/boot_initrd.cpio
                 ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/tests/units/visibility/ps.yaml
                 ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/tests/units/visibility/daemonctl.yaml
-                astia_boot_initrd ${_libc_shared_target}
-                astia_userspace_libc_shared
+                ${_libc_shared_target} astia_userspace_libc_shared
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                 COMMENT "Packing native daemond visibility initrd")
         add_custom_target(astia_native_visibility_boot_initrd
@@ -3263,8 +3261,9 @@ if (ARCH STREQUAL "x86_64")
                 ${_fix_dir}/native_missing_rc_stage ${_fix_dir}/native_missing_rc_boot_initrd.cpio
                 sbin/init sbin/daemond bin/daemonctl
                 lib/libc.so lib/ld.astia.so
-                DEPENDS astia_build_native_init astia_build_native_daemond
-                astia_build_native_daemondctl astia_boot_initrd
+                DEPENDS ${_fix_dir}/native_init ${_fix_dir}/native_daemond
+                ${_fix_dir}/native_daemondctl
+                ${_init_libc_dep} ${_fix_dir}/boot_initrd.cpio
                 ${_libc_shared_target} astia_userspace_libc_shared
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                 COMMENT "Packing native daemond missing-rc initrd")
@@ -3298,7 +3297,8 @@ if (ARCH STREQUAL "x86_64")
                 ${_fix_dir}/native_launch_failure_stage ${_fix_dir}/native_launch_failure_boot_initrd.cpio
                 sbin/init
                 lib/libc.so lib/ld.astia.so
-                DEPENDS astia_build_native_init astia_boot_initrd
+                DEPENDS ${_fix_dir}/native_init
+                ${_init_libc_dep} ${_fix_dir}/boot_initrd.cpio
                 ${_libc_shared_target} astia_userspace_libc_shared
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                 COMMENT "Packing native init launch-failure initrd")
@@ -3322,6 +3322,32 @@ if (ARCH STREQUAL "x86_64")
                 astia_native_visibility_boot_initrd
                 astia_native_missing_rc_boot_initrd
                 astia_native_launch_failure_boot_initrd)
+
+        # Touch one packaged binary and assert the archive content moves.  The
+        # extra targets repack every archive that consumed the touched file so
+        # the build tree is left consistent.
+        function(astia_add_initrd_rebuild_guard name archive input)
+            add_test(NAME ${name}
+                    COMMAND ${CMAKE_COMMAND}
+                    "-DASTIA_BUILD_DIR=${CMAKE_BINARY_DIR}"
+                    "-DASTIA_ARCHIVE=${archive}"
+                    "-DASTIA_TOUCH_INPUT=${input}"
+                    "-DASTIA_BUILD_TARGETS=${ARGN}"
+                    -P ${ASTIA_KERNEL_SOURCE_DIR}/../cmake/initrd_rebuild_guard.cmake)
+            set_tests_properties(${name} PROPERTIES
+                    LABELS "build;initrd;deterministic"
+                    FIXTURES_REQUIRED astia-qemu-artifacts
+                    RUN_SERIAL TRUE
+                    TIMEOUT 300)
+        endfunction()
+        astia_add_initrd_rebuild_guard(astia_initrd_rebuild_native_daemond
+                ${_fix_dir}/native_boot_initrd.cpio ${_fix_dir}/native_daemond
+                astia_native_initrd_fixtures astia_native_escalation_boot_initrd)
+        astia_add_initrd_rebuild_guard(astia_initrd_rebuild_boot_initrd
+                ${_fix_dir}/boot_initrd.cpio ${_init_libc_image}
+                astia_boot_initrd astia_boot_initrd_gzip astia_boot_initrd_zstd
+                astia_native_initrd_fixtures
+                astia_native_escalation_boot_initrd)
 
         function(astia_add_power_syscall_fixture name operation)
             add_custom_command(
