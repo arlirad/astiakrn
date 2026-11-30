@@ -30,6 +30,7 @@
 #include <sched.h>
 #include <semaphore.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -48,6 +49,31 @@ static char uio_cap_bytes[ASTIA_IOV_MAX];
 #ifndef O_NOCTTY
 #define O_NOCTTY 0
 #endif
+
+/*
+ * Print a lifecycle line with the same monotonic clock the kernel log uses
+ * (CLOCK_MONOTONIC is arch::timer_ticks()), so a failure can be placed
+ * between two kernel records without a second time base.
+ */
+static void mark(const char* format, ...) {
+    char buffer[1024];
+
+    struct timespec now;
+
+    int used = 0;
+
+    va_list arguments;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &now) == 0)
+        used = snprintf(buffer, sizeof buffer, "[%5ld.%06ld] ", (long) now.tv_sec,
+                        (long) (now.tv_nsec / 1000));
+
+    va_start(arguments, format);
+    vsnprintf(buffer + used, sizeof buffer - (size_t) used, format, arguments);
+    va_end(arguments);
+
+    fputs(buffer, stdout);
+}
 
 static int utsname_field_padded(const char* field, size_t size) {
     size_t i;
@@ -2800,7 +2826,7 @@ static int run_staged_fixture(const char* path) {
         char* child_argv[] = {(char*) path, NULL};
 
         execv(path, child_argv);
-        printf("astia: fixture exec failed path=%s errno=%d\n", path, errno);
+        mark("astia: fixture exec failed path=%s errno=%d\n", path, errno);
         _Exit(144);
     }
 
@@ -2951,7 +2977,7 @@ static int exec_long_path_check(const char* path) {
     if (WEXITSTATUS(status) == ENOENT)
         return ENOENT;
 
-    printf("astia: exec long path failed errno=%d\n", WEXITSTATUS(status));
+    mark("astia: exec long path failed errno=%d\n", WEXITSTATUS(status));
 
     return -1;
 }
@@ -3006,7 +3032,7 @@ static int exec_search_permission_check(void) {
 
     if (stat(source, &metadata) != 0 || stat(interp_source, &metadata) != 0 ||
         stat(stub_source, &metadata) != 0) {
-        printf("astia: exec search permission skipped\n");
+        mark("astia: exec search permission skipped\n");
 
         return 0;
     }
@@ -3053,7 +3079,7 @@ static int exec_search_permission_check(void) {
         unlink(interp_path) != 0 || rmdir(exec_dir) != 0 || rmdir(interp_dir) != 0)
         return 296;
 
-    printf("astia: exec search permission ok");
+    mark("astia: exec search permission ok");
 
     return 0;
 }
@@ -3072,7 +3098,7 @@ static int interp_exec_permission_check(void) {
         if (errno != ENOENT || payload_present != source_present)
             return 273;
 
-        printf("astia: interp exec permission skipped\n");
+        mark("astia: interp exec permission skipped\n");
 
         return 0;
     }
@@ -3199,7 +3225,7 @@ static int interp_exec_permission_check(void) {
     if (unlink(interp) != 0)
         return 286;
 
-    printf("astia: interp exec permission ok\n");
+    mark("astia: interp exec permission ok\n");
 
     return 0;
 }
@@ -3502,10 +3528,10 @@ static int exec_argument_limits_check(void) {
 
         close(fd);
 
-        printf("astia: exec rollback ok\n");
+        mark("astia: exec rollback ok\n");
     }
 
-    printf("astia: exec argv limits ok\n");
+    mark("astia: exec argv limits ok\n");
 
     return 0;
 }
@@ -4165,7 +4191,7 @@ static int credential_checks(void) {
             return errors[i];
     }
 
-    printf("astia: effective credentials ok\n");
+    mark("astia: effective credentials ok\n");
 
     return 0;
 }
@@ -4409,7 +4435,7 @@ int main(int argc, char** argv) {
         if (chdir("..") != 0 || getcwd(cwd, sizeof(cwd)) == NULL || strcmp(cwd, "/") != 0)
             _Exit(205);
 
-        printf("astia: chroot exec ok\n");
+        mark("astia: chroot exec ok\n");
         /* Flush every stream instead of naming stdout: referencing the
            stdout object from the PIE makes the linker emit an
            R_X86_64_COPY relocation, which the loader does not handle. */
@@ -5099,7 +5125,7 @@ int main(int argc, char** argv) {
         if (sigchld_result != 0)
             return sigchld_result;
 
-        printf("astia: sigchld autoreap ok\n");
+        mark("astia: sigchld autoreap ok\n");
     }
 
     {
@@ -5504,7 +5530,7 @@ int main(int argc, char** argv) {
                 rmdir(access_allowed) != 0 || rmdir(access_parent) != 0)
                 return 660;
 
-            printf("astia: fchdir access ok\n");
+            mark("astia: fchdir access ok\n");
             fflush(NULL);
         }
 
@@ -5894,7 +5920,7 @@ int main(int argc, char** argv) {
         if (direct_chdir("/") != 0 || rmdir(long_directory) != 0)
             return 229;
 
-        printf("astia: getcwd alloc ok\n");
+        mark("astia: getcwd alloc ok\n");
         fflush(NULL);
     }
 
@@ -6138,7 +6164,7 @@ int main(int argc, char** argv) {
             return 281;
     }
 
-    printf("astia: w^x ok\n");
+    mark("astia: w^x ok\n");
 
     /* 9-15: file-backed mmap — /sbin/init's bytes captured into a
        private mapping that outlives the descriptor */
@@ -7418,7 +7444,7 @@ int main(int argc, char** argv) {
             return 252;
     }
 
-    printf("astia: sigsuspend mask ok\n");
+    mark("astia: sigsuspend mask ok\n");
 
     /* Cancelling a sigwait waiter must resume it instead of leaving it
        parked with the request pending. */
@@ -7839,7 +7865,7 @@ int main(int argc, char** argv) {
         if (result != 0)
             return result;
 
-        printf("astia: setitimer ok\n");
+        mark("astia: setitimer ok\n");
     }
 
     {
@@ -8643,7 +8669,7 @@ int main(int argc, char** argv) {
                 return 245;
 
             if (WIFSIGNALED(status) && WTERMSIG(status) == SIGSEGV)
-                printf("astia: relro ok\n");
+                mark("astia: relro ok\n");
             else
                 return 245; /* the RELRO write did not fault */
         }
@@ -8658,7 +8684,7 @@ int main(int argc, char** argv) {
             return 88;
 
         if (fixture == 0)
-            printf("astia: interp ok\n");
+            mark("astia: interp ok\n");
     }
 
     /* GNU IFUNC: ifunc_value's resolver calls into libfixture_base, so it can
@@ -8686,7 +8712,7 @@ int main(int argc, char** argv) {
         else if (status != 0)
             return 99;
         else
-            printf("astia: ifunc ok\n");
+            mark("astia: ifunc ok\n");
     }
 
     /* Unversioned call binds the default VERS_2 definition; the .symver
@@ -8713,7 +8739,7 @@ int main(int argc, char** argv) {
         else if (status != 0)
             return 206;
         else
-            printf("astia: ver ok\n");
+            mark("astia: ver ok\n");
     }
 
     /* /bin/interp_badver needs bad_value@VERS_1 but /lib/libverstub.so only
@@ -8741,7 +8767,7 @@ int main(int argc, char** argv) {
         else if (status == 0)
             return 207;
         else if (WIFEXITED(status) && WEXITSTATUS(status) != 0)
-            printf("astia: ver reject ok\n");
+            mark("astia: ver reject ok\n");
         else
             return 207;
     }
@@ -8754,7 +8780,7 @@ int main(int argc, char** argv) {
             return 89;
 
         if (fixture == 0)
-            printf("astia: ld ok\n");
+            mark("astia: ld ok\n");
     }
 
     /* R_X86_64_COPY: the non-PIE payload owns a copy-relocated data object.
@@ -8766,7 +8792,7 @@ int main(int argc, char** argv) {
             return 246;
 
         if (fixture == 0)
-            printf("astia: copy reloc ok\n");
+            mark("astia: copy reloc ok\n");
     }
 
     /* Global-dynamic TLS: the DSO's __tls_get_addr calls resolve against the
@@ -8793,7 +8819,7 @@ int main(int argc, char** argv) {
         else if (status != 0)
             return 99;
         else
-            printf("astia: dyntls ok\n");
+            mark("astia: dyntls ok\n");
     }
 
     /* Same payload linked -z now: DT_BIND_NOW must keep the eager path, so
@@ -8820,7 +8846,7 @@ int main(int argc, char** argv) {
         else if (status != 0)
             return 90;
         else
-            printf("astia: ld eager ok\n");
+            mark("astia: ld eager ok\n");
     }
 
     /* Same payload with PT_PHDR turned into PT_NULL: the interpreter must
@@ -8831,7 +8857,7 @@ int main(int argc, char** argv) {
             return 89;
 
         if (fixture == 0)
-            printf("astia: ld nophdr ok\n");
+            mark("astia: ld nophdr ok\n");
     }
 
     /* GNU-hash-only images: the payload and libfixture_gnu.so have no
@@ -8845,7 +8871,7 @@ int main(int argc, char** argv) {
             return 210;
 
         if (fixture == 0)
-            printf("astia: gnu-hash ok\n");
+            mark("astia: gnu-hash ok\n");
     }
 
     /* R_X86_64_TPOFF32: one slot names the defining library's own TLS block
@@ -8856,7 +8882,7 @@ int main(int argc, char** argv) {
             return 211;
 
         if (fixture == 0)
-            printf("astia: tpoff32 ok\n");
+            mark("astia: tpoff32 ok\n");
     }
 
     /* A dynamic R_X86_64_RELATIVE whose slot lives in a read-only PT_LOAD:
@@ -8867,7 +8893,7 @@ int main(int argc, char** argv) {
             return 212;
 
         if (fixture == 0)
-            printf("astia: relative ro ok\n");
+            mark("astia: relative ro ok\n");
     }
 
     /* execve() of the same dynamic image is repeatable: every run builds a
@@ -8884,7 +8910,7 @@ int main(int argc, char** argv) {
             return 213;
 
         if (fixture == 0)
-            printf("astia: exec repeat ok\n");
+            mark("astia: exec repeat ok\n");
     }
 
     /* 56: dlmap enforces the descriptor access mode.  A write-only
@@ -8964,7 +8990,7 @@ int main(int argc, char** argv) {
         if (unlink(target) != 0)
             return 227;
 
-        printf("astia: dlmap access ok\n");
+        mark("astia: dlmap access ok\n");
     }
 
     /* 58: a full binding table reports ENOSPC instead of wedging on the
@@ -9083,7 +9109,7 @@ int main(int argc, char** argv) {
                 (void) unlink(paths[i]);
             }
 
-            printf("astia: dl binding enospc ok\n");
+            mark("astia: dl binding enospc ok\n");
         }
     }
 
@@ -9203,7 +9229,7 @@ int main(int argc, char** argv) {
         if (unlink(target) != 0)
             return 214;
 
-        printf("astia: exec permission ok\n");
+        mark("astia: exec permission ok\n");
     }
 
     /* execvp must remember EACCES and keep searching PATH: a non-executable
@@ -9269,7 +9295,7 @@ int main(int argc, char** argv) {
         if (unlink(noexec) != 0 || rmdir(noexec_dir) != 0)
             return 287;
 
-        printf("astia: execvp search ok\n");
+        mark("astia: execvp search ok\n");
     }
 
     /* execve stages the pathname at PATH_MAX instead of a 256-byte buffer:
@@ -9286,7 +9312,7 @@ int main(int argc, char** argv) {
             return 315;
 
         if (long_path_result == 0)
-            printf("astia: exec long path ok\n");
+            mark("astia: exec long path ok\n");
     }
 
     {
@@ -9310,7 +9336,7 @@ int main(int argc, char** argv) {
         if (unreadable != -EFAULT)
             return 317;
 
-        printf("astia: exec path limit ok\n");
+        mark("astia: exec path limit ok\n");
     }
 
     /* execve must enforce the interpreter image's execute bit too: the same
@@ -9411,7 +9437,7 @@ int main(int argc, char** argv) {
         close(pipe_fds[1]);
 
         (void) signal(SIGPIPE, SIG_IGN);
-        printf("astia: sigpipe ok\n");
+        mark("astia: sigpipe ok\n");
     }
 
     /* 55: kernel CSPRNG: getrandom, getentropy, arc4random, /dev/urandom,
@@ -9563,8 +9589,8 @@ int main(int argc, char** argv) {
             probe = (probe << 8) | a[i];
         }
 
-        printf("astia: urandom %016llx\n", probe);
-        printf("astia: random ok\n");
+        mark("astia: urandom %016llx\n", probe);
+        mark("astia: random ok\n");
     }
 
     /* 59: POSIX keeps a parent out of a child's process group once that
@@ -9629,7 +9655,7 @@ int main(int argc, char** argv) {
         if (kill(child, SIGKILL) != 0 || waitpid(child, &status, 0) != child)
             return 267;
 
-        printf("astia: setpgid exec ok\n");
+        mark("astia: setpgid exec ok\n");
     }
 
     /* 54: open(O_CREAT) and mkdir honor the process umask. */
@@ -9726,7 +9752,7 @@ int main(int argc, char** argv) {
             return 207;
 
         if (fixture == 0)
-            printf("astia: dlopen ok\n");
+            mark("astia: dlopen ok\n");
     }
 
     /* 57: symlink targets round-trip up to PATH_MAX - 1 bytes through the
@@ -9828,7 +9854,7 @@ int main(int argc, char** argv) {
         if (unlink(dangling) != 0 || unlink(dir_link) != 0 || rmdir(plain) != 0)
             return 282;
 
-        printf("astia: mkdir symlink ok\n");
+        mark("astia: mkdir symlink ok\n");
     }
 
     /* 60: O_CREAT|O_EXCL reports EEXIST for every existing final entry,
@@ -9902,7 +9928,7 @@ int main(int argc, char** argv) {
             unlink(plain) != 0)
             return 310;
 
-        printf("astia: open excl symlink ok\n");
+        mark("astia: open excl symlink ok\n");
     }
 
     /* 61: named FIFOs on tmpfs.  mkfifo carries S_IFIFO|mode through the
@@ -9974,7 +10000,7 @@ int main(int argc, char** argv) {
         if (umask(previous) != 0077)
             return 324;
 
-        printf("astia: mkfifo ok\n");
+        mark("astia: mkfifo ok\n");
     }
 
     {
@@ -9982,7 +10008,7 @@ int main(int argc, char** argv) {
         if (aio_result != 0)
             return aio_result;
 
-        printf("astia: aio deferred ok\n");
+        mark("astia: aio deferred ok\n");
     }
 
     {
@@ -9990,7 +10016,7 @@ int main(int argc, char** argv) {
         if (aio_result != 0)
             return aio_result;
 
-        printf("astia: aio deferred backpressure ok\n");
+        mark("astia: aio deferred backpressure ok\n");
     }
 
     /* A parked tty read must be resumed under the process that submitted
@@ -10000,7 +10026,7 @@ int main(int argc, char** argv) {
         if (tty_aio_result != 0)
             return tty_aio_result;
 
-        printf("astia: tty aio owner ok\n");
+        mark("astia: tty aio owner ok\n");
     }
 
     {
@@ -10008,7 +10034,7 @@ int main(int argc, char** argv) {
         if (credential_result != 0)
             return credential_result;
 
-        printf("astia: credentials ok\n");
+        mark("astia: credentials ok\n");
     }
 
     /* 52: chroot and privilege-separation sequence.  chroot does not
@@ -10077,7 +10103,7 @@ int main(int argc, char** argv) {
             if (waitpid(child, &status, 0) != child || status != 0)
                 return 220;
 
-            printf("astia: chroot ok\n");
+            mark("astia: chroot ok\n");
         }
     }
 
@@ -10098,21 +10124,20 @@ int main(int argc, char** argv) {
         if (waitpid_result != 0)
             return waitpid_result;
 
-        printf("astia: waitpid signal ok\n");
-        printf("astia: sigign pending ok\n");
+        mark("astia: waitpid signal ok\n");
+        mark("astia: sigign pending ok\n");
     }
 
     /* 51: stdio over the rings; argc/argv arrived through CRT0 from
        the frame the kernel built. */
-    printf("astia: libc ok pid=%d argc=%d argv0=%s\n", pid, argc,
-           argc > 0 ? argv[0] : "-");
+    mark("astia: libc ok pid=%d argc=%d argv0=%s\n", pid, argc, argc > 0 ? argv[0] : "-");
 
     /* 52: process exit must terminate threads parked in waitpid and a
        signal wait, otherwise the process never becomes a zombie. */
     if (libc_exit_parked_waiters() != 0)
         return 230;
 
-    printf("astia: exit parked waiters start\n");
+    mark("astia: exit parked waiters start\n");
     fflush(NULL);
 
     exit(0);
