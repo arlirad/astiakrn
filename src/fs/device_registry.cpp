@@ -165,6 +165,110 @@ namespace astia::fs {
             entry.unregister_inflight = false;
             entry.name[0]             = '\0';
         }
+
+        void fill_info_locked(node_entry& entry, u32 slot, u64 generation,
+                              device_node_info& info) {
+            info              = {};
+            info.handle       = {slot, generation};
+            info.type         = entry.type;
+            info.permissions  = entry.permissions;
+            info.uid          = entry.uid;
+            info.gid          = entry.gid;
+            info.capabilities = entry.capabilities;
+            info.state        = entry.state;
+            info.open_count   = entry.open_count;
+
+            copy_name(info.name, entry.name);
+        }
+
+        long open_resolved_device_node(const char*                   canonical,
+                                       const device_node_handle*     expected,
+                                       mm::shptr<file>&              node,
+                                       mm::shptr<device_node_lease>& lease,
+                                       device_node_info*             info) {
+            node  = {};
+            lease = {};
+
+            if (info != nullptr)
+                *info = {};
+
+            if (!canonical_name(canonical))
+                return -EINVAL;
+
+            if (!device_namespace_ready())
+                return -ENODEV;
+
+            u32 slot       = ~u32{0};
+            u64 generation = 0;
+
+            {
+                core::spinlock_guard guard(registry_lock);
+
+                const u32 index = find_name_locked(canonical);
+
+                if (index == max_device_names)
+                    return -ENOENT;
+
+                slot       = names[index].slot;
+                generation = names[index].generation;
+
+                if (expected != nullptr &&
+                    !(device_node_handle{slot, generation} == *expected))
+                    return -EAGAIN;
+
+                node_entry* entry = find_node_locked(slot, generation);
+                if (entry == nullptr)
+                    return -ENOENT;
+
+                if (entry->state != device_node_state::active)
+                    return -EBUSY;
+
+                node = entry->node;
+
+                ++entry->open_count;
+
+                if (info != nullptr)
+                    fill_info_locked(*entry, slot, generation, *info);
+            }
+
+            lease = mm::share<device_node_lease>(slot, generation);
+            if (!lease) {
+                device_node_lifetime lifetime{};
+                mm::shptr<file>      released;
+
+                {
+                    core::spinlock_guard guard(registry_lock);
+
+                    node_entry* entry = find_node_locked(slot, generation);
+
+                    if (entry != nullptr) {
+                        if (entry->open_count != 0)
+                            --entry->open_count;
+
+                        if (entry->state == device_node_state::retired &&
+                            entry->open_count == 0) {
+                            lifetime = entry->lifetime;
+
+                            clear_node_locked(*entry);
+                        }
+                    }
+
+                    released = static_cast<mm::shptr<file>&&>(node);
+                }
+
+                released = {};
+
+                if (lifetime.release != nullptr)
+                    lifetime.release(lifetime.context);
+
+                if (info != nullptr)
+                    *info = {};
+
+                return -ENOMEM;
+            }
+
+            return 0;
+        }
     } // namespace
 
     device_node_lease::device_node_lease(u32 slot, u64 generation)
@@ -447,92 +551,21 @@ namespace astia::fs {
         if (entry->state != device_node_state::active)
             return -EBUSY;
 
-        info.handle       = {names[index].slot, names[index].generation};
-        info.type         = entry->type;
-        info.permissions  = entry->permissions;
-        info.uid          = entry->uid;
-        info.gid          = entry->gid;
-        info.capabilities = entry->capabilities;
-        info.state        = entry->state;
-        info.open_count   = entry->open_count;
-
-        copy_name(info.name, entry->name);
+        fill_info_locked(*entry, names[index].slot, names[index].generation, info);
 
         return 0;
     }
 
     long open_device_node(const char* canonical, mm::shptr<file>& node,
-                          mm::shptr<device_node_lease>& lease) {
-        node  = {};
-        lease = {};
+                          mm::shptr<device_node_lease>& lease, device_node_info* info) {
+        return open_resolved_device_node(canonical, nullptr, node, lease, info);
+    }
 
-        if (!canonical_name(canonical))
-            return -EINVAL;
-
-        if (!device_namespace_ready())
-            return -ENODEV;
-
-        u32 slot       = ~u32{0};
-        u64 generation = 0;
-
-        {
-            core::spinlock_guard guard(registry_lock);
-
-            const u32 index = find_name_locked(canonical);
-
-            if (index == max_device_names)
-                return -ENOENT;
-
-            node_entry* entry =
-                find_node_locked(names[index].slot, names[index].generation);
-            if (entry == nullptr)
-                return -ENOENT;
-
-            if (entry->state != device_node_state::active)
-                return -EBUSY;
-
-            node = entry->node;
-
-            ++entry->open_count;
-
-            slot       = names[index].slot;
-            generation = names[index].generation;
-        }
-
-        lease = mm::share<device_node_lease>(slot, generation);
-        if (!lease) {
-            device_node_lifetime lifetime{};
-            mm::shptr<file>      released;
-
-            {
-                core::spinlock_guard guard(registry_lock);
-
-                node_entry* entry = find_node_locked(slot, generation);
-
-                if (entry != nullptr) {
-                    if (entry->open_count != 0)
-                        --entry->open_count;
-
-                    if (entry->state == device_node_state::retired &&
-                        entry->open_count == 0) {
-                        lifetime = entry->lifetime;
-
-                        clear_node_locked(*entry);
-                    }
-                }
-
-                released = static_cast<mm::shptr<file>&&>(node);
-            }
-
-            released = {};
-
-            if (lifetime.release != nullptr)
-                lifetime.release(lifetime.context);
-
-            return -ENOMEM;
-        }
-
-        return 0;
+    long open_device_node_verified(const char* canonical, device_node_handle expected,
+                                   mm::shptr<file>&              node,
+                                   mm::shptr<device_node_lease>& lease,
+                                   device_node_info*             info) {
+        return open_resolved_device_node(canonical, &expected, node, lease, info);
     }
 
     bool device_namespace_ready() {

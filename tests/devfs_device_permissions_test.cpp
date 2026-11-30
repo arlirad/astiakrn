@@ -108,6 +108,27 @@ namespace {
         caller_euid = uid;
         caller_egid = gid;
     }
+
+    astia::fs::device_node_handle register_device(const char* name, astia::fs::file* node,
+                                                  astia::fs::file_type        type,
+                                                  astia::fs::file_permissions permissions,
+                                                  astia::uid_t                uid = {},
+                                                  astia::gid_t                gid = {}) {
+        astia::fs::device_node_descriptor descriptor{};
+
+        descriptor.name        = name;
+        descriptor.node        = astia::mm::shptr<astia::fs::file>::borrowed(node);
+        descriptor.type        = type;
+        descriptor.permissions = permissions;
+        descriptor.uid         = uid;
+        descriptor.gid         = gid;
+
+        astia::fs::device_node_handle handle{};
+
+        ASTIA_CHECK(astia::fs::register_device_node(descriptor, handle) == 0);
+
+        return handle;
+    }
 } // namespace
 
 namespace astia::proc {
@@ -184,6 +205,146 @@ ASTIA_TEST(root_opens_block_device_and_access_mode_is_enforced) {
 
     ASTIA_CHECK(readonly->write(&byte, 1) == -EBADF);
     ASTIA_CHECK(writeonly->read(&byte, 1) == -EBADF);
+}
+
+ASTIA_TEST(open_verified_binds_the_checked_device_registration) {
+    initialize_runtime();
+    register_devices();
+
+    set_caller(0, 0);
+
+    constexpr char path[] = "/dev/verify-normal";
+
+    ASTIA_CHECK(register_device(path + 5, &default_file, astia::fs::file_type::block,
+                                astia::fs::default_block_device_permissions)
+                    .valid());
+
+    const astia::fs::node_identity checked = astia::fs::node_identity_of(path);
+
+    ASTIA_CHECK(checked.device != 0);
+    ASTIA_CHECK(checked.inode != 0);
+
+    auto handle = astia::fs::open_verified(path, ASTIA_AIO_O_RDONLY, checked);
+
+    ASTIA_CHECK(handle);
+}
+
+ASTIA_TEST(open_verified_rejects_a_reregistered_device_with_eagain) {
+    initialize_runtime();
+    register_devices();
+
+    set_caller(0, 0);
+
+    constexpr char path[] = "/dev/verify-replaced";
+
+    const auto first =
+        register_device(path + 5, &default_file, astia::fs::file_type::block,
+                        astia::fs::default_block_device_permissions);
+
+    const astia::fs::node_identity checked = astia::fs::node_identity_of(path);
+
+    ASTIA_CHECK(astia::fs::unregister_device_node(first) == 0);
+
+    const auto second = register_device(
+        path + 5, &explicit_file, astia::fs::file_type::block,
+        astia::fs::file_permissions{0640}, astia::uid_t{7}, astia::gid_t{8});
+
+    const astia::fs::node_identity replacement = astia::fs::node_identity_of(path);
+
+    ASTIA_CHECK(replacement.inode != checked.inode);
+
+    long error = 0;
+
+    ASTIA_CHECK(!astia::fs::open_verified(path, ASTIA_AIO_O_RDONLY, checked, &error));
+    ASTIA_CHECK(error == -EAGAIN);
+
+    astia::fs::device_node_info info{};
+
+    ASTIA_CHECK(astia::fs::lookup_device_node(path + 5, info) == 0);
+    ASTIA_CHECK(info.handle == second);
+    ASTIA_CHECK(info.open_count == 0);
+
+    ASTIA_CHECK(astia::fs::open_verified(path, ASTIA_AIO_O_RDONLY, replacement));
+}
+
+ASTIA_TEST(open_verified_denies_access_to_the_bound_device) {
+    initialize_runtime();
+    register_devices();
+
+    set_caller(0, 0);
+
+    constexpr char path[] = "/dev/verify-denied";
+
+    ASTIA_CHECK(register_device(path + 5, &explicit_file, astia::fs::file_type::block,
+                                astia::fs::file_permissions{0640}, astia::uid_t{7},
+                                astia::gid_t{8})
+                    .valid());
+
+    const astia::fs::node_identity checked = astia::fs::node_identity_of(path);
+
+    set_caller(1000, 1000);
+
+    long error = 0;
+
+    ASTIA_CHECK(!astia::fs::open_verified(path, ASTIA_AIO_O_RDONLY, checked, &error));
+    ASTIA_CHECK(error == -EACCES);
+
+    astia::fs::device_node_info info{};
+
+    ASTIA_CHECK(astia::fs::lookup_device_node(path + 5, info) == 0);
+    ASTIA_CHECK(info.open_count == 0);
+}
+
+ASTIA_TEST(open_verified_ignores_reregistration_of_a_different_name) {
+    initialize_runtime();
+    register_devices();
+
+    set_caller(0, 0);
+
+    constexpr char stable_path[] = "/dev/verify-stable";
+    constexpr char churn_path[]  = "/dev/verify-churn";
+
+    ASTIA_CHECK(register_device(stable_path + 5, &default_file,
+                                astia::fs::file_type::block,
+                                astia::fs::default_block_device_permissions)
+                    .valid());
+
+    const astia::fs::node_identity checked = astia::fs::node_identity_of(stable_path);
+
+    const auto churn =
+        register_device(churn_path + 5, &default_file, astia::fs::file_type::block,
+                        astia::fs::default_block_device_permissions);
+
+    ASTIA_CHECK(astia::fs::unregister_device_node(churn) == 0);
+
+    ASTIA_CHECK(register_device(churn_path + 5, &default_file,
+                                astia::fs::file_type::block,
+                                astia::fs::default_block_device_permissions)
+                    .valid());
+
+    ASTIA_CHECK(astia::fs::open_verified(stable_path, ASTIA_AIO_O_RDONLY, checked));
+}
+
+ASTIA_TEST(open_verified_reports_enoent_after_unregistration) {
+    initialize_runtime();
+    register_devices();
+
+    set_caller(0, 0);
+
+    constexpr char path[] = "/dev/verify-gone";
+
+    const auto handle =
+        register_device(path + 5, &default_file, astia::fs::file_type::block,
+                        astia::fs::default_block_device_permissions);
+
+    const astia::fs::node_identity checked = astia::fs::node_identity_of(path);
+
+    ASTIA_CHECK(astia::fs::unregister_device_node(handle) == 0);
+
+    long error = 0;
+
+    ASTIA_CHECK(!astia::fs::open_verified(path, ASTIA_AIO_O_RDONLY, checked, &error));
+    ASTIA_CHECK(error == -ENOENT);
 }
 
 ASTIA_TEST(registration_supplied_mode_and_owner_are_preserved) {
