@@ -13,7 +13,11 @@ namespace astia::fs::filesystems {
     /// Largest entry table a mount may ask for.  The table is only heap
     /// allocated above the default budget.
     inline constexpr u32 tmpfs_max_entries = max_nodes_limit;
-    inline constexpr usz tmpfs_max_pages   = 16;
+    /// A tmpfs regular file reserves its whole storage at creation, so this
+    /// ceiling is also the eager per-file frame cost.  256 KiB is large
+    /// enough for the development initrd's writable overlay to copy up
+    /// scripts and small sources while keeping that eager cost modest.
+    inline constexpr usz tmpfs_max_pages = 64;
 
     class tmpfs_fifo;
 

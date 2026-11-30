@@ -12,6 +12,7 @@ add_library(fs STATIC
         device_registry.cpp
         path_service.cpp
         filesystems/initrd/initrd.cpp
+        filesystems/overlay/overlay.cpp
         initrd_init.cpp
         filesystems/tmpfs/tmpfs_file.cpp
         filesystems/tmpfs/tmpfs_fifo.cpp

@@ -6,6 +6,7 @@
 
 #include "boot.hpp"
 #include "filesystems/initrd/initrd.hpp"
+#include "filesystems/overlay/overlay.hpp"
 
 namespace astia::fs {
     namespace {
@@ -54,6 +55,37 @@ namespace astia::fs {
                         "malformed entry)");
 
             return false;
+        }
+
+        // A development initrd opts into a writable root by carrying this
+        // marker.  The archive stays the immutable lower layer; every change
+        // lands in an overlay-owned tmpfs, so the production and test images
+        // (which do not ship the marker) keep their read-only root.
+        constexpr char dev_root_marker[]     = "etc/astia/dev-root";
+        constexpr char dev_root_marker_abs[] = "/etc/astia/dev-root";
+
+        initrd::file marker;
+
+        const bool writable_root = initrd::find(archive, dev_root_marker, marker) ||
+                                   initrd::find(archive, dev_root_marker_abs, marker);
+
+        if (writable_root) {
+            if (!filesystems::overlay_type().attach(
+                    filesystems::initrd_type().mount(nullptr))) {
+                logs::error("initrd: overlay lower attach failed");
+
+                return false;
+            }
+
+            if (mount_type("overlay", "/") != 0) {
+                logs::error("initrd: overlay mount failed");
+
+                return false;
+            }
+
+            logs::info("initrd: writable root (overlay on tmpfs)");
+
+            return true;
         }
 
         if (mount_type("initrd", "/") != 0) {

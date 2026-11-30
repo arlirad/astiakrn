@@ -2016,6 +2016,23 @@ target_include_directories(astia_tmpfs_ownership_test PRIVATE
 astia_remove_test_label(astia_tmpfs_ownership_test "sanitizer-host")
 astia_add_test_label(astia_tmpfs_ownership_test "sanitizer-host-partial")
 
+astia_add_arena_test(astia_overlay_fs_test
+        overlay_fs_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
+        support/device_ready_host.cpp
+        support/pty_vfs_host.cpp
+        support/interrupts_host.cpp
+)
+target_link_libraries(astia_overlay_fs_test PRIVATE fs Threads::Threads)
+target_compile_options(astia_overlay_fs_test PRIVATE -fno-rtti)
+target_include_directories(astia_overlay_fs_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev)
+astia_remove_test_label(astia_overlay_fs_test "sanitizer-host")
+astia_add_test_label(astia_overlay_fs_test "sanitizer-host-partial")
+
 astia_add_arena_test(astia_tmpfs_create_test
         tmpfs_create_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
