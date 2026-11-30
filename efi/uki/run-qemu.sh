@@ -16,7 +16,10 @@ work=${ASTIA_UKI_RUN:-/tmp/astia-uki-run}
 qemu=${QEMU:-qemu-system-x86_64}
 ovmf_code=${OVMF_CODE:-/usr/share/ovmf/x64/OVMF_CODE.4m.fd}
 ovmf_vars=${OVMF_VARS:-/usr/share/ovmf/x64/OVMF_VARS.4m.fd}
-marker=${ASTIA_UKI_MARKER:-Astia UKI: EFI application entered}
+markers="Astia UKI: EFI application entered
+UKI: memory descriptors=
+UKI: rsdp=0x
+UKI: framebuffer=0x"
 timeout_seconds=${ASTIA_UKI_TIMEOUT:-30}
 
 command -v mformat >/dev/null 2>&1 || {
@@ -56,11 +59,24 @@ timeout "$timeout_seconds" "$qemu" \
     -drive if=virtio,format=raw,file="$work/esp.img" \
     -serial "file:$work/serial.log" || status=$?
 
-if grep -qF "$marker" "$work/serial.log" 2>/dev/null; then
+failed=0
+while IFS= read -r marker; do
+    [ -n "$marker" ] || continue
+    if grep -qF "$marker" "$work/serial.log" 2>/dev/null; then
+        printf '  found: %s\n' "$marker"
+    else
+        printf '  missing: %s\n' "$marker" >&2
+        failed=1
+    fi
+done <<EOF
+$markers
+EOF
+
+if [ "$failed" -eq 0 ]; then
     echo "UKI stub boot: PASS"
     exit 0
 fi
 
-echo "UKI stub boot: FAIL (qemu status $status, marker not seen)" >&2
+echo "UKI stub boot: FAIL (qemu status $status)" >&2
 tail -20 "$work/serial.log" 2>/dev/null >&2 || true
 exit 1
