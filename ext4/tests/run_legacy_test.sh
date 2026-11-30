@@ -45,11 +45,12 @@ run_tool() {
     input=$2
     output=$3
     log=$4
+    shift 4
 
     if [ -n "$launcher" ]; then
-        $launcher "$tool" "$input" "$output" "$mode" >"$log" 2>&1
+        $launcher "$tool" "$input" "$output" "$mode" "$@" >"$log" 2>&1
     else
-        "$tool" "$input" "$output" "$mode" >"$log" 2>&1
+        "$tool" "$input" "$output" "$mode" "$@" >"$log" 2>&1
     fi
 
     cat "$log"
@@ -190,6 +191,207 @@ if E2FSPROGS_FAKE_TIME=1700000000 mke2fs -q -F -t ext4 -b 4096 \
     fi
 else
     echo "bigalloc fixture could not be created; skipping bigalloc phase" >&2
+fi
+
+echo "== ext4: verity inode content gate =="
+verity=${work}/legacy-verity.img
+verity_out=${work}/legacy-verity-out.img
+verity_log=${work}/legacy-verity.log
+
+E2FSPROGS_FAKE_TIME=1700000000 mke2fs -q -F -t ext4 -b 1024 -I 256 \
+    -O verity -d "$root" "$verity" 32M
+e2fsck -fn "$verity"
+
+run_tool verity-gate "$verity" "$verity_out" "$verity_log"
+
+for expected in 'VERITY_WRITE -EPERM' 'VERITY_TRUNCATE -EPERM' \
+    'VERITY_OPEN_TRUNC -EPERM' 'VERITY_ASYNC_WRITE -EPERM' 'VERITY_CHMOD 0'; do
+    if ! grep -qx "$expected" "$verity_log"; then
+        echo "verity gate did not report ${expected}" >&2
+        exit 1
+    fi
+done
+
+if ! grep -qx 'VERITY_READ 4096' "$verity_log"; then
+    echo "verity read did not return the written bytes" >&2
+    exit 1
+fi
+
+verity_fsck=${work}/legacy-verity-fsck.log
+
+if ! e2fsck -fn "$verity_out" >"$verity_fsck" 2>&1; then
+    cat "$verity_fsck"
+    echo "e2fsck rejected the verity output image" >&2
+    exit 1
+fi
+
+cat "$verity_fsck"
+
+if ! grep -q 'Pass 5:' "$verity_fsck"; then
+    echo "verity fsck did not reach Pass 5" >&2
+    exit 1
+fi
+
+verity_stat=$(debugfs -R 'stat /verity.bin' "$verity_out" 2>/dev/null || true)
+printf '%s\n' "$verity_stat"
+
+if ! printf '%s\n' "$verity_stat" | grep -q 'Size: 4096'; then
+    echo "/verity.bin size changed across the refused writes" >&2
+    exit 1
+fi
+
+if ! printf '%s\n' "$verity_stat" | grep -q 'Flags: 0x180000'; then
+    echo "/verity.bin does not carry EXT4_VERITY_FL with extents" >&2
+    exit 1
+fi
+
+if printf '%s\n' "$verity_stat" | grep -q 'Extended attributes:'; then
+    echo "/verity.bin unexpectedly carries extended attributes" >&2
+    exit 1
+fi
+
+if debugfs -R 'ea_list /verity.bin' "$verity_out" 2>/dev/null |
+    grep -q 'system\.'; then
+    echo "/verity.bin unexpectedly carries a system xattr" >&2
+    exit 1
+fi
+
+echo "== ext4: bigalloc lazy BLOCK_UNINIT rebuild =="
+uninit=${work}/legacy-bigalloc-uninit.img
+uninit_marked=${work}/legacy-bigalloc-uninit-marked.img
+uninit_filled=${work}/legacy-bigalloc-uninit-filled.img
+
+if E2FSPROGS_FAKE_TIME=1700000000 mke2fs -q -F -t ext4 -b 2048 -I 256 \
+    -O bigalloc,^flex_bg -C 4096 -d "$root" "$uninit" 192M; then
+    e2fsck -fn "$uninit"
+
+    uninit_header=$(dumpe2fs -h "$uninit" 2>/dev/null)
+
+    if ! printf '%s\n' "$uninit_header" |
+        sed -n 's/^Filesystem features: *//p' | grep -qw 'bigalloc'; then
+        echo "BLOCK_UNINIT fixture does not advertise bigalloc" >&2
+        exit 1
+    fi
+
+    group1_before=$(dumpe2fs "$uninit" 2>/dev/null |
+        sed -n '/^Group 1:/,/^Group 2:/p')
+    printf '%s\n' "$group1_before"
+
+    if ! printf '%s\n' "$group1_before" | grep -q 'INODE_UNINIT'; then
+        echo "group 1 is not lazy-initialised as expected" >&2
+        exit 1
+    fi
+
+    if printf '%s\n' "$group1_before" | grep -q 'BLOCK_UNINIT'; then
+        echo "group 1 already carries BLOCK_UNINIT; skipping the mark step"
+        uninit_marked=$uninit
+    else
+        run_tool bigalloc-mark-uninit "$uninit" "$uninit_marked" \
+            "${work}/legacy-bigalloc-uninit-mark.log" 1
+    fi
+
+    group1_marked=$(dumpe2fs "$uninit_marked" 2>/dev/null |
+        sed -n '/^Group 1:/,/^Group 2:/p')
+    printf '%s\n' "$group1_marked"
+
+    if ! printf '%s\n' "$group1_marked" | grep -q 'BLOCK_UNINIT'; then
+        echo "group 1 does not carry BLOCK_UNINIT before the fill" >&2
+        exit 1
+    fi
+
+    e2fsck -fn "$uninit_marked"
+
+    run_tool bigalloc-fill "$uninit_marked" "$uninit_filled" \
+        "${work}/legacy-bigalloc-uninit-fill.log"
+
+    uninit_fsck=${work}/legacy-bigalloc-uninit-fsck.log
+
+    if ! e2fsck -fn "$uninit_filled" >"$uninit_fsck" 2>&1; then
+        cat "$uninit_fsck"
+        echo "e2fsck rejected the rebuilt BLOCK_UNINIT image" >&2
+        exit 1
+    fi
+
+    cat "$uninit_fsck"
+
+    if ! grep -q 'Pass 5:' "$uninit_fsck"; then
+        echo "BLOCK_UNINIT fsck did not reach Pass 5" >&2
+        exit 1
+    fi
+
+    group1_after=$(dumpe2fs "$uninit_filled" 2>/dev/null |
+        sed -n '/^Group 1:/,/^Group 2:/p')
+    printf '%s\n' "$group1_after"
+
+    if printf '%s\n' "$group1_after" | grep -q 'BLOCK_UNINIT'; then
+        echo "BLOCK_UNINIT was not cleared after the rebuild" >&2
+        exit 1
+    fi
+
+    sb_free=$(dumpe2fs -h "$uninit_filled" 2>/dev/null |
+        sed -n 's/^Free blocks: *//p')
+    group_free_sum=$(dumpe2fs "$uninit_filled" 2>/dev/null |
+        awk '/free clusters/ { sum += $1 } END { print sum }')
+
+    printf 'superblock free blocks %s, group free clusters %s\n' \
+        "$sb_free" "$group_free_sum"
+
+    if [ "$sb_free" -ne $((group_free_sum * 2)) ]; then
+        echo "superblock and group free counts disagree" >&2
+        exit 1
+    fi
+
+    for metadata_block in 32768 32769 32864 32865 32866 32867; do
+        printf 'testb %s: ' "$metadata_block"
+
+        if debugfs -R "testb $metadata_block" "$uninit_filled" 2>/dev/null |
+            grep -q 'marked in use'; then
+            echo 'marked in use'
+        else
+            echo 'free'
+            echo "group 1 metadata block ${metadata_block} is not reserved" >&2
+            exit 1
+        fi
+    done
+
+    printf 'testb 65535: '
+
+    if debugfs -R 'testb 65535' "$uninit_filled" 2>/dev/null |
+        grep -q 'marked in use'; then
+        echo 'marked in use'
+        echo "free block 65535 was reserved by the rebuild" >&2
+        exit 1
+    fi
+
+    echo 'free'
+
+    uninit_stat=$(debugfs -R 'stat /uninit.bin' "$uninit_filled" 2>/dev/null ||
+        true)
+    printf '%s\n' "$uninit_stat"
+
+    if ! printf '%s\n' "$uninit_stat" |
+        grep -q 'Size: 67108864'; then
+        echo "/uninit.bin size is wrong after the rebuild" >&2
+        exit 1
+    fi
+
+    second_extent_start=$(printf '%s\n' "$uninit_stat" |
+        grep -oE '\):[0-9]+-[0-9]+' |
+        sed 's/):\([0-9]*\)-.*/\1/' | sort -n | tail -1)
+
+    case "$second_extent_start" in
+    '' | *[!0-9]*)
+        echo "could not read /uninit.bin's extents" >&2
+        exit 1
+        ;;
+    esac
+
+    if [ "$second_extent_start" -lt 32768 ]; then
+        echo "/uninit.bin did not allocate inside the rebuilt group" >&2
+        exit 1
+    fi
+else
+    echo "BLOCK_UNINIT fixture could not be created; skipping rebuild phase" >&2
 fi
 
 echo "== ext4: inline_data file and directory read =="

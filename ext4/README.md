@@ -176,7 +176,7 @@ table of 64 open inodes; opening another inode when it is full fails.
   be left with duplicate or partially split entries for `e2fsck`; the mount
   never silently continues after a mid-split write failure. Journaled volumes
   stage the sequence and apply it atomically.
-- No xattrs, ACLs, or encryption. Inline data (`INCOMPAT_INLINE_DATA`) is
+- No VFS xattrs, ACLs, or encryption. Inline data (`INCOMPAT_INLINE_DATA`) is
   read-write. A regular file keeps the first 60 bytes in `i_block` and the rest
   in the inode-body `system.data` extended attribute, while an inline directory
   keeps the parent inode in `i_block[0]` and its dirents in the following 56
@@ -230,7 +230,13 @@ table of 64 open inodes; opening another inode when it is full fails.
   `RO_COMPAT_VERITY` are accepted too and never force a read-only mount: quota
   accounting and verity verification are not performed (the mount logs once
   when either feature is present on a read-write mount), while `i_projid` is
-  read and written back as part of the raw inode record.
+  read and written back as part of the raw inode record. Verity metadata and
+  its Merkle tree live in data blocks past EOF and are neither maintained nor
+  verified, so reads of a verity inode are unverified. Content changes
+  (`write`, `truncate`, an `O_TRUNC` open) are refused with `-EPERM` when the
+  inode carries `EXT4_VERITY_FL` (`0x00100000` in `i_flags`), because the
+  module cannot maintain the tree. Metadata operations (`unlink`, `rename`,
+  `link`, `chmod`, `chown`) remain allowed.
 - `INCOMPAT_META_BG` images mount read-write. For descriptor block index
   `i = group / (block_size / desc_size)`, the meta layout stores the block at
   the first block of group `i * desc_per_block` when `i >= s_first_meta_bg`,
@@ -256,6 +262,19 @@ table of 64 open inodes; opening another inode when it is full fails.
   through a bounded service pump (`service_ready()`) because the metadata ABI
   is synchronous. A device whose completion needs the scheduler works through
   that pump.
+
+The following need kernel support that the module cannot supply on its own:
+
+| Gap | Why |
+| --- | --- |
+| xattrs and ACLs | no VFS xattr/ACL syscall surface |
+| encryption and case folding | fscrypt keys and keyring |
+| external journal | second-device mount option |
+| quota accounting | quota-file maintenance |
+| named FIFOs on disk filesystems | the pipe buffer is tmpfs-private |
+| SipHash directory hashing (v6) | fscrypt directory key; refused with `-EOPNOTSUPP` |
+| legacy indirect inodes above 2^32 | 32-bit on-disk block pointers |
+| parallel journal transactions | the journal commits one transaction at a time |
 
 ## Tests
 
@@ -318,7 +337,13 @@ table of 64 open inodes; opening another inode when it is full fails.
   `mkdir`/create/read/unlink in a new directory. `e2fsck -fn` accepts every
   written image, `debugfs stat` shows a cluster-aligned extent and an
   `i_blocks` count of seven 16 KiB clusters, and the dumped 100 KiB file
-  compares equal to the expected pattern.
+  compares equal to the expected pattern. A verity phase writes
+  `/verity.bin`, sets `EXT4_VERITY_FL` on the inode, and checks that `write`,
+  `truncate` and `O_TRUNC` all return `-EPERM` while reads and `chmod` still
+  succeed. A lazy `BLOCK_UNINIT` phase on a 192 MiB, three-group bigalloc
+  image marks group 1 uninitialised, fills it across the group-0 boundary,
+  and verifies the rebuilt bitmap, free counts and cleared flag with
+  `e2fsck -fn` and `debugfs`.
   An `inline_data` phase (`-O inline_data`) creates a 30-byte
   inline file, a 100-byte inline file whose tail lives in `system.data`, a
   200-byte file that spills to normal blocks, and the inline directories

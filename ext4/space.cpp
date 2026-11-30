@@ -254,7 +254,7 @@ namespace astia::ext4 {
                 const u64 gdt_blocks = (gdt_bytes + v.block_size() - 1) / v.block_size() +
                                        v.sb().reserved_gdt_blocks();
 
-                if (block >= base && block - base < gdt_blocks)
+                if (block >= base && block - base <= gdt_blocks)
                     return true;
             }
 
@@ -370,7 +370,9 @@ namespace astia::ext4 {
                     (gdt_bytes + block_size_value - 1) / block_size_value +
                     v.sb().reserved_gdt_blocks();
 
-                for (u64 index = 0; index < gdt_blocks; ++index) {
+                // The backup superblock itself occupies base; the GDT copy and
+                // its reserved growth area follow it.
+                for (u64 index = 0; index <= gdt_blocks; ++index) {
                     mark_group_block(v, bitmap, base, span, base + index);
                 }
             }

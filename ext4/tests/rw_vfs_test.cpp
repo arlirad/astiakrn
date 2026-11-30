@@ -47,6 +47,10 @@ namespace {
     constexpr u32 bigalloc_initial_size      = 200 * 1024;
     constexpr u32 bigalloc_appended_size     = 250 * 1024;
     constexpr u32 bigalloc_truncated_size    = 100 * 1024;
+    constexpr u32 verity_pattern_size        = 4096;
+    constexpr u32 bigalloc_uninit_file_size  = 64 * 1024 * 1024;
+    constexpr u32 bigalloc_uninit_chunk_size = 256 * 1024;
+    constexpr u32 verity_inode_flag          = 0x00100000;
 
     u8 payload[payload_size];
     u8 readback[payload_size];
@@ -55,6 +59,8 @@ namespace {
     u8 ext3_buffer[ext3_payload_size];
     u8 ext3_readback[ext3_payload_size];
     u8 inline_rw_buffer[512];
+    u8 verity_buffer[verity_pattern_size];
+    u8 bigalloc_uninit_buffer[bigalloc_uninit_chunk_size];
 
     u32 parking_events = 0;
 
@@ -232,6 +238,39 @@ namespace {
                                   nullptr,    fake_device.size(), sector_size};
 
         return v.open(io, writable);
+    }
+
+    bool set_verity_flag(astia::ext4::volume& v, u32 inode_number) {
+        astia::ext4::inode_record node;
+
+        if (!v.read_inode(inode_number, node))
+            return false;
+
+        node.set_flags(node.flags() | verity_inode_flag);
+
+        return v.write_inode(node);
+    }
+
+    bool write_pattern_chunk(astia::fs::open_file& target, u64 offset, u32 length) {
+        for (u32 i = 0; i < length; ++i) {
+            bigalloc_uninit_buffer[i] = pattern_byte(static_cast<u32>(offset + i));
+        }
+
+        return target.write(bigalloc_uninit_buffer, length, offset) ==
+               static_cast<long>(length);
+    }
+
+    bool verify_pattern_chunk(astia::fs::open_file& target, u64 offset, u32 length) {
+        if (target.read(bigalloc_uninit_buffer, length, offset) !=
+            static_cast<long>(length))
+            return false;
+
+        for (u32 i = 0; i < length; ++i) {
+            if (bigalloc_uninit_buffer[i] != pattern_byte(static_cast<u32>(offset + i)))
+                return false;
+        }
+
+        return true;
     }
 
     bool make_orphan_list(astia::ext4::volume& v, u32 inode_number, u32 next_number) {
@@ -1252,6 +1291,249 @@ int main(int argc, char** argv) {
 
         if (!check(astia::fs::unmount_type("/tmp/ext4") == 0, "unmount bigalloc image") ||
             !check(fake_device.store(output), "store bigalloc image"))
+            return 1;
+
+        std::printf("OK\n");
+
+        return 0;
+    }
+
+    if (std::strcmp(mode, "verity-gate") == 0) {
+        if (!initialize_runtime())
+            return 1;
+
+        auto created =
+            astia::fs::open("/tmp/ext4/verity.bin", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
+
+        if (!check_handle(created, "create verity.bin") ||
+            !check(created.get() != nullptr &&
+                       write_pattern(*created, verity_buffer, verity_pattern_size, 0),
+                   "write verity.bin"))
+            return 1;
+
+        created = {};
+
+        const u32 inode_number =
+            static_cast<u32>(astia::fs::node_inode("/tmp/ext4/verity.bin"));
+
+        if (!check(inode_number != 0, "verity.bin inode") ||
+            !check(astia::fs::unmount_type("/tmp/ext4") == 0, "unmount verity fixture"))
+            return 1;
+
+        astia::ext4::volume volume;
+
+        if (!check(open_volume(volume, true), "open verity fixture volume") ||
+            !check(set_verity_flag(volume, inode_number), "set verity inode flag"))
+            return 1;
+
+        if (!check(astia::fs::mount_type("ext4", "/tmp/ext4", "/dev/fake-ext4") == 0,
+                   "remount verity fixture"))
+            return 1;
+
+        auto reader = astia::fs::open("/tmp/ext4/verity.bin", ASTIA_AIO_O_RDONLY);
+
+        const long read_result = reader.get() != nullptr
+                                     ? reader->read(verity_buffer, verity_pattern_size)
+                                     : -1;
+
+        std::printf("VERITY_READ %ld\n", read_result);
+
+        if (!check_handle(reader, "reopen verity.bin") ||
+            !check(read_result == static_cast<long>(verity_pattern_size),
+                   "read verity.bin") ||
+            !check(verify_payload_prefix(verity_buffer, verity_pattern_size),
+                   "verity.bin content"))
+            return 1;
+
+        reader = {};
+
+        auto writer = astia::fs::open("/tmp/ext4/verity.bin", ASTIA_AIO_O_RDWR);
+
+        const u8   marker = 0x5A;
+        const long write_result =
+            writer.get() != nullptr ? writer->write(&marker, 1, 0) : 0;
+        const long truncate_result = writer.get() != nullptr ? writer->truncate(0) : 0;
+
+        std::printf("VERITY_WRITE %s\n",
+                    write_result == -EPERM ? "-EPERM" : "unexpected");
+        std::printf("VERITY_TRUNCATE %s\n",
+                    truncate_result == -EPERM ? "-EPERM" : "unexpected");
+
+        if (!check_handle(writer, "open verity.bin for write") ||
+            !check(write_result == -EPERM, "write on verity inode returns EPERM") ||
+            !check(truncate_result == -EPERM, "truncate on verity inode returns EPERM"))
+            return 1;
+
+        auto* owner = static_cast<astia::ext4::mount*>(writer->mount_owner());
+
+        astia::ext4::volume       view;
+        astia::ext4::inode_record record;
+
+        if (!check(owner != nullptr, "verity mount owner") ||
+            !check(open_volume(view, false), "open verity volume for async check") ||
+            !check(view.read_inode(inode_number, record), "read verity inode record"))
+            return 1;
+
+        auto async = owner->write_file_async(record, &marker, 1, 0, {});
+
+        for (u32 i = 0; i < 64 && !async.done(); ++i) {
+            async.resume();
+        }
+
+        const long async_result =
+            async.done() && async.value() != nullptr ? *async.value() : 0;
+
+        std::printf("VERITY_ASYNC_WRITE %s\n",
+                    async_result == -EPERM ? "-EPERM" : "unexpected");
+
+        if (!check(async_result == -EPERM, "async write on verity inode returns EPERM"))
+            return 1;
+
+        writer = {};
+
+        long open_error = 0;
+
+        auto truncating = astia::fs::open(
+            "/tmp/ext4/verity.bin", ASTIA_AIO_O_TRUNC | ASTIA_AIO_O_RDWR, &open_error);
+
+        std::printf("VERITY_OPEN_TRUNC %s\n",
+                    open_error == -EPERM ? "-EPERM" : "unexpected");
+
+        if (!check(truncating.get() == nullptr && open_error == -EPERM,
+                   "O_TRUNC open on verity inode returns EPERM"))
+            return 1;
+
+        auto after = astia::fs::open("/tmp/ext4/verity.bin", ASTIA_AIO_O_RDONLY);
+
+        const long after_size = after.get() != nullptr ? after->size() : -1;
+
+        if (!check_handle(after, "reopen verity.bin after refused truncate") ||
+            !check(after_size == static_cast<long>(verity_pattern_size),
+                   "verity.bin size unchanged") ||
+            !check(after.get() != nullptr &&
+                       after->read(verity_buffer, verity_pattern_size) ==
+                           static_cast<long>(verity_pattern_size) &&
+                       verify_payload_prefix(verity_buffer, verity_pattern_size),
+                   "verity.bin content unchanged"))
+            return 1;
+
+        after = {};
+
+        const long chmod_result = astia::fs::chmod_path(
+            "/tmp/ext4/verity.bin", astia::fs::file_permissions(0600));
+
+        std::printf("VERITY_CHMOD %ld\n", chmod_result);
+
+        if (!check(chmod_result == 0, "chmod on verity inode succeeds"))
+            return 1;
+
+        if (!check(astia::fs::unmount_type("/tmp/ext4") == 0,
+                   "unmount verity fixture output") ||
+            !check(fake_device.store(output), "store verity fixture output"))
+            return 1;
+
+        std::printf("OK\n");
+
+        return 0;
+    }
+
+    if (std::strcmp(mode, "bigalloc-mark-uninit") == 0) {
+        if (argc < 5) {
+            std::printf("usage: %s INPUT OUTPUT %s GROUP\n", argv[0], mode);
+
+            return 2;
+        }
+
+        const u32 group = static_cast<u32>(std::strtoul(argv[4], nullptr, 10));
+
+        astia::ext4::volume volume;
+
+        if (!check(open_volume(volume, true), "open volume for BLOCK_UNINIT marking") ||
+            !check(group < volume.group_count(), "BLOCK_UNINIT group in range"))
+            return 1;
+
+        astia::ext4::group_descriptor descriptor;
+
+        if (!check(volume.read_group(group, descriptor), "read BLOCK_UNINIT group") ||
+            !check((descriptor.flags() & astia::ext4::group_flag_block_uninit) == 0,
+                   "group is not already BLOCK_UNINIT"))
+            return 1;
+
+        const u16 flags_before = descriptor.flags();
+
+        descriptor.set_flags(
+            static_cast<u16>(descriptor.flags() | astia::ext4::group_flag_block_uninit));
+
+        if (!check(volume.write_group(group, descriptor), "write BLOCK_UNINIT group"))
+            return 1;
+
+        std::printf("GROUP %u FLAGS 0x%04x -> 0x%04x\n", group, flags_before,
+                    descriptor.flags());
+
+        if (!check(fake_device.store(output), "store BLOCK_UNINIT image"))
+            return 1;
+
+        std::printf("OK\n");
+
+        return 0;
+    }
+
+    if (std::strcmp(mode, "bigalloc-fill") == 0) {
+        if (!initialize_runtime())
+            return 1;
+
+        auto handle =
+            astia::fs::open("/tmp/ext4/uninit.bin", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
+
+        if (!check_handle(handle, "create uninit.bin") || handle.get() == nullptr)
+            return 1;
+
+        u64 offset = 0;
+
+        while (offset < bigalloc_uninit_file_size) {
+            const u32 remaining = static_cast<u32>(bigalloc_uninit_file_size - offset);
+            const u32 amount    = remaining < bigalloc_uninit_chunk_size
+                                      ? remaining
+                                      : bigalloc_uninit_chunk_size;
+
+            if (!check(write_pattern_chunk(*handle, offset, amount),
+                       "write uninit.bin chunk"))
+                return 1;
+
+            offset += amount;
+        }
+
+        if (!check(handle->size() == static_cast<long>(bigalloc_uninit_file_size),
+                   "uninit.bin size"))
+            return 1;
+
+        handle = {};
+
+        auto reader = astia::fs::open("/tmp/ext4/uninit.bin", ASTIA_AIO_O_RDONLY);
+
+        if (!check_handle(reader, "reopen uninit.bin") || reader.get() == nullptr)
+            return 1;
+
+        offset = 0;
+
+        while (offset < bigalloc_uninit_file_size) {
+            const u32 remaining = static_cast<u32>(bigalloc_uninit_file_size - offset);
+            const u32 amount    = remaining < bigalloc_uninit_chunk_size
+                                      ? remaining
+                                      : bigalloc_uninit_chunk_size;
+
+            if (!check(verify_pattern_chunk(*reader, offset, amount),
+                       "uninit.bin chunk content"))
+                return 1;
+
+            offset += amount;
+        }
+
+        reader = {};
+
+        if (!check(astia::fs::unmount_type("/tmp/ext4") == 0,
+                   "unmount BLOCK_UNINIT image") ||
+            !check(fake_device.store(output), "store BLOCK_UNINIT output"))
             return 1;
 
         std::printf("OK\n");

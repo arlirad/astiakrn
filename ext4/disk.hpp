@@ -68,6 +68,7 @@ namespace astia::ext4 {
     inline constexpr u16 mmp_default_interval = 5;
 
     inline constexpr u32 inode_extents      = 0x00080000;
+    inline constexpr u32 inode_verity       = 0x00100000;
     inline constexpr u32 inode_index        = 0x00001000;
     inline constexpr u32 inode_inline_data  = 0x10000000;
     inline constexpr u32 inode_immutable    = 0x00000010;

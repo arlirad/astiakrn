@@ -169,6 +169,7 @@ namespace astia::ext4 {
         long do_write_file(inode_record& node, const void* buffer, u32 length,
                            u64 offset);
         long do_truncate_file(inode_record& node, u64 size);
+        bool refuses_verity_write(const inode_record& node) const;
         long do_chmod_node(inode_record& node, fs::file_permissions permissions);
         long do_chown_node(inode_record& node, uid_t uid, gid_t gid);
         long do_touch_node(inode_record& node, const fs::file_timestamps& times);
