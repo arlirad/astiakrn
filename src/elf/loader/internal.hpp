@@ -284,7 +284,8 @@ namespace astia::elf::loader::detail {
 
     bool symbol_name(const view& v, const elf64_sym& sym, const char*& out);
     bool section_name(const view& v, u16 index, const char*& out, usz& out_size);
-    bool parse_relocatable(span<const u8> bytes, view& v);
+    bool parse_relocatable(span<const u8> bytes, view& v,
+                           relocatable_diagnostic* diagnostic = nullptr);
     bool sym_addr(const view& v, const env& e, const void* const* sec_base, u32 index,
                   u64& out);
 } // namespace astia::elf::loader::detail

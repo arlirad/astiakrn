@@ -145,8 +145,12 @@ namespace astia::elf::loader {
     //  Relocatable (ET_REL) loader
     // ========================================================================
 
-    bool load_relocatable(span<const u8> bytes, const env& e, image& out) {
+    bool load_relocatable(span<const u8> bytes, const env& e, image& out,
+                          relocatable_diagnostic* diagnostic) {
         const usz len = bytes.size();
+
+        if (diagnostic != nullptr)
+            *diagnostic = {};
 
         if (e.map == nullptr || e.unmap == nullptr)
             return false;
@@ -154,14 +158,14 @@ namespace astia::elf::loader {
         // Defence in depth: every ET_REL entry point re-checks the relocation
         // contract, so a direct caller cannot map an image the registry would
         // have refused.
-        if (audit_relocatable(bytes) != relocatable_problem::none)
+        if (audit_relocatable(bytes, diagnostic) != relocatable_problem::none)
             return false;
 
         out = {};
 
         view v;
 
-        if (!parse_relocatable(bytes, v))
+        if (!parse_relocatable(bytes, v, diagnostic))
             return false;
 
         // --- Pass 1: compute a contiguous layout for the SHF_ALLOC sections.
@@ -491,8 +495,15 @@ namespace astia::elf::loader {
                 section.sh_type == sht_init_array ? &init_entry_count : &fini_entry_count;
 
             if (*section_count == max_init_array_entries ||
-                count > max_init_array_entries - *entry_count)
+                count > max_init_array_entries - *entry_count) {
+                if (diagnostic != nullptr) {
+                    diagnostic->problem  = relocatable_problem::init_array_limit;
+                    diagnostic->observed = *entry_count + count;
+                    diagnostic->limit    = max_init_array_entries;
+                }
+
                 return false;
+            }
 
             sections[*section_count] = {static_cast<const u8*>(sec_base[i]), count, i,
                                         priority};

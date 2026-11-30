@@ -38,6 +38,14 @@ namespace astia::elf::loader {
     /// a task-shaped entry can take a hardware driver past 320 headers. The
     /// shared PCI BAR owner adds one COMDAT group per inline method, so the
     /// NVMe driver needs headroom above 640.
+    ///
+    /// Policy for `max_sections`: the cap stays fixed rather than proportional
+    /// to the module size, because the loader keeps one pointer per section on
+    /// the stack and a sized cap makes the failure identical everywhere. Keep
+    /// at least 15% headroom above the largest shipped module; `nvme-msix.km`
+    /// currently uses 644 of 768. A module over the cap is rejected with a
+    /// named diagnostic: trim sections (merge COMDAT groups, drop unused inline
+    /// helpers) or raise the cap deliberately with the measured section count.
     inline constexpr usz max_sections           = 768;
     inline constexpr usz max_program_headers    = 64;
     inline constexpr usz max_init_array_entries = 64;
@@ -46,16 +54,37 @@ namespace astia::elf::loader {
     enum class relocatable_problem : u8 {
         none,                    ///< Only direct-map-safe relocations.
         not_relocatable,         ///< Not a well-formed ET_REL image.
+        section_limit,           ///< Section count exceeds `max_sections`.
+        program_header_limit,    ///< Program header count exceeds its cap.
+        init_array_limit,        ///< Init/fini entry count exceeds its cap.
+        string_table_limit,      ///< A string table extends past the image.
+        relocation_limit,        ///< A relocation table extends past the image.
         incompatible_code_model, ///< R_X86_64_32/32S cannot address the image.
         unsupported_relocation,  ///< Relocation type outside the module ABI.
+    };
+
+    /// Numeric detail for a rejected image. `observed` is the value the image
+    /// declared and `limit` is the loader cap or the bytes available in the
+    /// image; both are zero for problems that have no comparable numbers.
+    struct relocatable_diagnostic {
+        relocatable_problem problem  = relocatable_problem::none;
+        usz                 observed = 0;
+        usz                 limit    = 0;
     };
 
     /// Validate an ET_REL image's relocation contract before any memory is
     /// mapped. Kernel modules are placed above 4 GiB through the direct map,
     /// so 32-bit absolute relocations are rejected rather than applied with a
     /// truncated address. Build modules with `-mcmodel=large`.
-    relocatable_problem audit_relocatable(span<const u8> bytes);
+    relocatable_problem audit_relocatable(span<const u8>          bytes,
+                                          relocatable_diagnostic* diagnostic = nullptr);
     const char*         relocatable_problem_text(relocatable_problem problem);
+
+    /// Render `diagnostic` as the detail text of a module rejection log line.
+    /// Writes at most `capacity` bytes, NUL-terminating when `capacity` is
+    /// nonzero, and returns the length written without the terminator.
+    usz relocatable_diagnostic_text(const relocatable_diagnostic& diagnostic, char* out,
+                                    usz capacity);
 
     /// What kind of ELF image this is (from the header's e_type, after
     /// validating the ELF64/x86-64 identity).
@@ -186,12 +215,15 @@ namespace astia::elf::loader {
     /// apply the section relocations, and set `entry` to the defined
     /// `module_main` symbol. Requires `env::map` and `env::unmap`; failed
     /// loads release the mapped block, while successful loads transfer
-    /// ownership to the caller.
-    bool load_relocatable(span<const u8> bytes, const env& e, image& out);
+    /// ownership to the caller. When `diagnostic` is non-null it receives the
+    /// named reason and numeric detail of a rejected image.
+    bool load_relocatable(span<const u8> bytes, const env& e, image& out,
+                          relocatable_diagnostic* diagnostic = nullptr);
 
-    inline bool load_relocatable(const void* bytes, usz len, const env& e, image& out) {
+    inline bool load_relocatable(const void* bytes, usz len, const env& e, image& out,
+                                 relocatable_diagnostic* diagnostic = nullptr) {
         return load_relocatable(span<const u8>(static_cast<const u8*>(bytes), len), e,
-                                out);
+                                out, diagnostic);
     }
 
     /// Load a linked executable (ET_EXEC or ET_DYN): map the PT_LOAD segments

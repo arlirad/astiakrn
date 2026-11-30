@@ -13,6 +13,27 @@ namespace astia::elf::loader {
     using namespace detail;
 
     namespace detail {
+        namespace {
+            relocatable_problem note(relocatable_diagnostic* diagnostic,
+                                     relocatable_problem problem, usz observed = 0,
+                                     usz limit = 0) {
+                if (diagnostic != nullptr) {
+                    diagnostic->problem  = problem;
+                    diagnostic->observed = observed;
+                    diagnostic->limit    = limit;
+                }
+
+                return problem;
+            }
+
+            bool reject(relocatable_diagnostic* diagnostic, relocatable_problem problem,
+                        usz observed = 0, usz limit = 0) {
+                (void) note(diagnostic, problem, observed, limit);
+
+                return false;
+            }
+        } // namespace
+
         // ====================================================================
         //  Relocatable (ET_REL) path
         // ====================================================================
@@ -56,12 +77,13 @@ namespace astia::elf::loader {
         // Validate the section table, then locate the symbol table and its
         // linked string table. Returns false on anything malformed or
         // truncated.
-        bool parse_relocatable(span<const u8> bytes, view& v) {
+        bool parse_relocatable(span<const u8> bytes, view& v,
+                               relocatable_diagnostic* diagnostic) {
             const usz len  = bytes.size();
             u16       type = 0;
 
             if (!ident_type(bytes, type) || type != et_rel)
-                return false;
+                return reject(diagnostic, relocatable_problem::not_relocatable);
 
             v.base = bytes.data();
             v.len  = bytes.size();
@@ -69,27 +91,39 @@ namespace astia::elf::loader {
 
             const elf64_ehdr& eh = *v.eh;
 
-            if (eh.e_shnum == 0 || eh.e_shnum > max_sections)
-                return false;
+            if (eh.e_shnum == 0)
+                return reject(diagnostic, relocatable_problem::not_relocatable);
+
+            if (eh.e_shnum > max_sections)
+                return reject(diagnostic, relocatable_problem::section_limit, eh.e_shnum,
+                              max_sections);
+
+            if (eh.e_phnum > max_program_headers)
+                return reject(diagnostic, relocatable_problem::program_header_limit,
+                              eh.e_phnum, max_program_headers);
 
             if (eh.e_shentsize != sizeof(elf64_shdr))
-                return false;
+                return reject(diagnostic, relocatable_problem::not_relocatable);
 
             if (!in_bounds(eh.e_shoff, static_cast<u64>(eh.e_shnum) * sizeof(elf64_shdr),
                            len))
-                return false;
+                return reject(diagnostic, relocatable_problem::not_relocatable);
 
             v.sh    = reinterpret_cast<const elf64_shdr*>(v.base + eh.e_shoff);
             v.shnum = eh.e_shnum;
 
             if (eh.e_shstrndx >= v.shnum)
-                return false;
+                return reject(diagnostic, relocatable_problem::not_relocatable);
 
             const elf64_shdr& shstr = v.sh[eh.e_shstrndx];
 
-            if (shstr.sh_type != sht_strtab ||
-                !in_bounds(shstr.sh_offset, shstr.sh_size, len))
-                return false;
+            if (shstr.sh_type != sht_strtab)
+                return reject(diagnostic, relocatable_problem::not_relocatable);
+
+            if (!in_bounds(shstr.sh_offset, shstr.sh_size, len))
+                return reject(diagnostic, relocatable_problem::string_table_limit,
+                              static_cast<usz>(shstr.sh_size),
+                              shstr.sh_offset <= len ? len - shstr.sh_offset : 0);
 
             v.shstr     = reinterpret_cast<const char*>(v.base + shstr.sh_offset);
             v.shstrsize = static_cast<usz>(shstr.sh_size);
@@ -99,28 +133,32 @@ namespace astia::elf::loader {
                 const elf64_shdr& sh = v.sh[i];
 
                 if (i != 0 && sh.sh_addralign != 0 && !is_power_of_two(sh.sh_addralign))
-                    return false;
+                    return reject(diagnostic, relocatable_problem::not_relocatable);
 
                 if (sh.sh_type != sht_symtab)
                     continue;
 
                 if (sh.sh_entsize != sizeof(elf64_sym))
-                    return false;
+                    return reject(diagnostic, relocatable_problem::not_relocatable);
 
                 if (sh.sh_size % sizeof(elf64_sym) != 0)
-                    return false;
+                    return reject(diagnostic, relocatable_problem::not_relocatable);
 
                 if (!in_bounds(sh.sh_offset, sh.sh_size, len))
-                    return false;
+                    return reject(diagnostic, relocatable_problem::not_relocatable);
 
                 if (sh.sh_link >= v.shnum)
-                    return false;
+                    return reject(diagnostic, relocatable_problem::not_relocatable);
 
                 const elf64_shdr& str = v.sh[sh.sh_link];
 
-                if (str.sh_type != sht_strtab ||
-                    !in_bounds(str.sh_offset, str.sh_size, len))
-                    return false;
+                if (str.sh_type != sht_strtab)
+                    return reject(diagnostic, relocatable_problem::not_relocatable);
+
+                if (!in_bounds(str.sh_offset, str.sh_size, len))
+                    return reject(diagnostic, relocatable_problem::string_table_limit,
+                                  static_cast<usz>(str.sh_size),
+                                  str.sh_offset <= len ? len - str.sh_offset : 0);
 
                 v.sym       = reinterpret_cast<const elf64_sym*>(v.base + sh.sh_offset);
                 v.symcount  = sh.sh_size / sizeof(elf64_sym);
@@ -132,14 +170,14 @@ namespace astia::elf::loader {
                     const char* name = nullptr;
 
                     if (!symbol_name(v, v.sym[j], name))
-                        return false;
+                        return reject(diagnostic, relocatable_problem::not_relocatable);
                 }
 
                 return true;
             }
 
             // No symbol table: nothing to relocate or enter.
-            return false;
+            return reject(diagnostic, relocatable_problem::not_relocatable);
         }
 
         // Resolve a symbol to its runtime address. `sec_base` holds the load
@@ -207,11 +245,25 @@ namespace astia::elf::loader {
     //  Shared entry points
     // ========================================================================
 
-    relocatable_problem audit_relocatable(span<const u8> bytes) {
+    relocatable_problem audit_relocatable(span<const u8>          bytes,
+                                          relocatable_diagnostic* diagnostic) {
+        if (diagnostic != nullptr)
+            *diagnostic = {};
+
         view v;
 
-        if (!detail::parse_relocatable(bytes, v))
-            return relocatable_problem::not_relocatable;
+        if (!detail::parse_relocatable(bytes, v, diagnostic)) {
+            if (diagnostic == nullptr)
+                return relocatable_problem::not_relocatable;
+
+            if (diagnostic->problem == relocatable_problem::none)
+                diagnostic->problem = relocatable_problem::not_relocatable;
+
+            return diagnostic->problem;
+        }
+
+        usz init_entries = 0;
+        usz fini_entries = 0;
 
         for (u16 i = 0; i < v.shnum; ++i) {
             const elf64_shdr& sh = v.sh[i];
@@ -222,10 +274,28 @@ namespace astia::elf::loader {
             // so it is rejected rather than loaded with implicit addends.
             if (sh.sh_type == sht_rel) {
                 if (sh.sh_info >= v.shnum)
-                    return relocatable_problem::not_relocatable;
+                    return detail::note(diagnostic, relocatable_problem::not_relocatable);
 
                 if ((v.sh[sh.sh_info].sh_flags & shf_alloc) != 0)
-                    return relocatable_problem::unsupported_relocation;
+                    return detail::note(diagnostic,
+                                        relocatable_problem::unsupported_relocation);
+
+                continue;
+            }
+
+            if (sh.sh_type == sht_init_array || sh.sh_type == sht_fini_array) {
+                if (sh.sh_size % sizeof(u64) != 0)
+                    return detail::note(diagnostic, relocatable_problem::not_relocatable);
+
+                const usz count = sh.sh_size / sizeof(u64);
+
+                usz& total = sh.sh_type == sht_init_array ? init_entries : fini_entries;
+
+                if (count > max_init_array_entries - total)
+                    return detail::note(diagnostic, relocatable_problem::init_array_limit,
+                                        total + count, max_init_array_entries);
+
+                total += count;
 
                 continue;
             }
@@ -235,9 +305,13 @@ namespace astia::elf::loader {
 
             if (sh.sh_info >= v.shnum || sh.sh_link != v.sym_index ||
                 sh.sh_entsize != sizeof(elf64_rela) ||
-                sh.sh_size % sizeof(elf64_rela) != 0 ||
-                !in_bounds(sh.sh_offset, sh.sh_size, v.len))
-                return relocatable_problem::not_relocatable;
+                sh.sh_size % sizeof(elf64_rela) != 0)
+                return detail::note(diagnostic, relocatable_problem::not_relocatable);
+
+            if (!in_bounds(sh.sh_offset, sh.sh_size, v.len))
+                return detail::note(diagnostic, relocatable_problem::relocation_limit,
+                                    static_cast<usz>(sh.sh_size),
+                                    sh.sh_offset <= v.len ? v.len - sh.sh_offset : 0);
 
             if ((v.sh[sh.sh_info].sh_flags & shf_alloc) == 0)
                 continue;
@@ -256,9 +330,11 @@ namespace astia::elf::loader {
                     break;
                 case r_x86_64_32:
                 case r_x86_64_32s:
-                    return relocatable_problem::incompatible_code_model;
+                    return detail::note(diagnostic,
+                                        relocatable_problem::incompatible_code_model);
                 default:
-                    return relocatable_problem::unsupported_relocation;
+                    return detail::note(diagnostic,
+                                        relocatable_problem::unsupported_relocation);
                 }
             }
         }
@@ -272,6 +348,16 @@ namespace astia::elf::loader {
             return "compatible";
         case relocatable_problem::not_relocatable:
             return "not a well-formed relocatable module";
+        case relocatable_problem::section_limit:
+            return "section count exceeds the loader limit";
+        case relocatable_problem::program_header_limit:
+            return "program header count exceeds the loader limit";
+        case relocatable_problem::init_array_limit:
+            return "init/fini array entry count exceeds the loader limit";
+        case relocatable_problem::string_table_limit:
+            return "string table extends past the image";
+        case relocatable_problem::relocation_limit:
+            return "relocation table extends past the image";
         case relocatable_problem::incompatible_code_model:
             return "R_X86_64_32/32S cannot address the direct-map image; "
                    "rebuild with -mcmodel=large";
@@ -280,6 +366,67 @@ namespace astia::elf::loader {
         }
 
         return "unknown";
+    }
+
+    namespace {
+        usz append(char* out, usz capacity, usz position, const char* text) {
+            while (*text != '\0') {
+                if (position + 1 < capacity)
+                    out[position] = *text;
+
+                ++position;
+                ++text;
+            }
+
+            return position;
+        }
+
+        usz append_char(char* out, usz capacity, usz position, char value) {
+            if (position + 1 < capacity)
+                out[position] = value;
+
+            return position + 1;
+        }
+
+        usz append_number(char* out, usz capacity, usz position, usz value) {
+            char digits[32];
+            usz  count = 0;
+
+            do {
+                digits[count++] = static_cast<char>('0' + value % 10);
+                value /= 10;
+            } while (value != 0);
+
+            while (count != 0) {
+                position = append_char(out, capacity, position, digits[--count]);
+            }
+
+            return position;
+        }
+    } // namespace
+
+    usz relocatable_diagnostic_text(const relocatable_diagnostic& diagnostic, char* out,
+                                    usz capacity) {
+        usz position =
+            append(out, capacity, 0, relocatable_problem_text(diagnostic.problem));
+
+        if (diagnostic.observed == 0 && diagnostic.limit == 0) {
+            if (capacity != 0)
+                out[position < capacity ? position : capacity - 1] = '\0';
+
+            return position;
+        }
+
+        position = append(out, capacity, position, " (observed ");
+        position = append_number(out, capacity, position, diagnostic.observed);
+        position = append(out, capacity, position, ", limit ");
+        position = append_number(out, capacity, position, diagnostic.limit);
+        position = append(out, capacity, position, ")");
+
+        if (capacity != 0)
+            out[position < capacity ? position : capacity - 1] = '\0';
+
+        return position;
     }
 
     kind kind_of(span<const u8> bytes) {
