@@ -14,12 +14,13 @@ namespace astia::usb::xhci {
 
     namespace {
 #ifdef ASTIA_USB_TEST_BAR_MAP_FAILURE
-        bool map_bar(astia::hw::pci_device&) {
+        bool map_bar(astia::hw::pci_device&, astia::module::pci_mmio_region&) {
             return false;
         }
 #else
-        bool map_bar(astia::hw::pci_device& device) {
-            return astia::module::pci_map_bar(device, 0);
+        bool map_bar(astia::hw::pci_device&          device,
+                     astia::module::pci_mmio_region& region) {
+            return region.acquire(device, 0);
         }
 #endif
 
@@ -124,21 +125,21 @@ namespace astia::usb::xhci {
 
             enumeration_engine enumerator_{*this};
 
-            bool     enumerating_        = false;
-            unsigned command_enqueue_    = 0;
-            bool     command_cycle_      = true;
-            unsigned event_dequeue_      = 0;
-            bool     event_cycle_        = true;
-            uint64_t command_physical_   = 0;
-            uint64_t event_physical_     = 0;
-            uint8_t  next_address_       = 1;
-            bool     started_            = false;
-            bool     quarantined_        = false;
-            bool     bar_mapped_         = false;
-            bool     bus_master_changed_ = false;
-            bool     msix_modified_      = false;
-            uint16_t original_command_   = 0;
-            uint16_t original_msix_      = 0;
+            bool                           enumerating_      = false;
+            unsigned                       command_enqueue_  = 0;
+            bool                           command_cycle_    = true;
+            unsigned                       event_dequeue_    = 0;
+            bool                           event_cycle_      = true;
+            uint64_t                       command_physical_ = 0;
+            uint64_t                       event_physical_   = 0;
+            uint8_t                        next_address_     = 1;
+            bool                           started_          = false;
+            bool                           quarantined_      = false;
+            astia::module::pci_mmio_region bar_{};
+            bool                           bus_master_changed_ = false;
+            bool                           msix_modified_      = false;
+            uint16_t                       original_command_   = 0;
+            uint16_t                       original_msix_      = 0;
 
             void abandon_dma() {
                 transfer_memory_.abandon();
@@ -151,11 +152,8 @@ namespace astia::usb::xhci {
             }
 
             void rollback_pci() {
-                if (bar_mapped_) {
-                    (void) astia::module::pci_unmap_bar(pci_, 0);
-
-                    bar_mapped_ = false;
-                }
+                if (bar_)
+                    (void) bar_.release();
 
                 if (msix_modified_) {
                     (void) astia::module::pci_restore_msix(pci_, original_msix_);
@@ -682,7 +680,7 @@ namespace astia::usb::xhci {
 
                 msix_modified_ = pci_->interrupt.msix;
 
-                if (!map_bar(*pci_)) {
+                if (!map_bar(*pci_, bar_)) {
                     rollback_pci();
 #ifdef ASTIA_USB_TEST_BAR_MAP_FAILURE
                     const uint16_t control = astia::module::pci_read16(
@@ -700,10 +698,8 @@ namespace astia::usb::xhci {
                     return -19;
                 }
 
-                bar_mapped_ = true;
-
-                const uint64_t mapped = astia::module::pci_bar_mapped(pci_, 0);
-                const uint64_t size   = astia::module::pci_bar_size(pci_, 0);
+                const uint64_t mapped = bar_.base();
+                const uint64_t size   = bar_.length();
 
                 if (mapped == 0 || size < 0x800)
                     return rollback_pci(), -95;
@@ -788,6 +784,8 @@ namespace astia::usb::xhci {
                         // quarantined controller.
                         quarantined_ = true;
 
+                        bar_.detach_without_release();
+
                         abandon_dma();
 
                         return false;
@@ -837,23 +835,21 @@ namespace astia::usb::xhci {
         if (!pci_match(device))
             return -19;
 
-        if (!astia::module::pci_map_bar(device, 0))
+        astia::module::pci_mmio_region region;
+
+        if (!region.acquire(*device, 0))
             return -19;
 
-        const auto     unmap  = [&] { (void) astia::module::pci_unmap_bar(device, 0); };
-        const uint64_t mapped = astia::module::pci_bar_mapped(device, 0);
-        const uint64_t size   = astia::module::pci_bar_size(device, 0);
+        const uint64_t mapped = region.base();
+        const uint64_t size   = region.length();
 
-        if (mapped == 0 || size < 0x20) {
-            unmap();
-
+        if (mapped == 0 || size < 0x20)
             return -19;
-        }
 
         const bool valid =
             probe(reinterpret_cast<volatile const uint8_t*>(mapped), size, result);
 
-        unmap();
+        (void) region.release();
 
         if (!valid)
             return -95;
