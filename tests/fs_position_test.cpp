@@ -75,7 +75,7 @@ namespace {
 
             std::lock_guard<std::mutex> guard(_lock);
 
-            _parked.push_back(&request);
+            _parked.push_back(parked_entry{&request, request.buffer()});
 
             return 0;
         }
@@ -97,9 +97,9 @@ namespace {
         astia::io::request* parked_for(const void* data) const {
             std::lock_guard<std::mutex> guard(_lock);
 
-            for (auto* entry : _parked) {
-                if (entry->buffer() == data)
-                    return entry;
+            for (const auto& entry : _parked) {
+                if (entry.data == data)
+                    return entry.request;
             }
 
             return nullptr;
@@ -152,11 +152,16 @@ namespace {
             }
         }
 
-        mutable std::mutex               _lock;
-        std::vector<astia::io::request*> _parked;
-        std::vector<astia::u8>           _storage;
-        std::atomic<astia::u64>          _size{0};
-        bool                             _synchronous = false;
+        struct parked_entry {
+            astia::io::request* request;
+            const void*         data;
+        };
+
+        mutable std::mutex        _lock;
+        std::vector<parked_entry> _parked;
+        std::vector<astia::u8>    _storage;
+        std::atomic<astia::u64>   _size{0};
+        bool                      _synchronous = false;
     };
 
     astia::mm::shptr<astia::fs::file> parent_of(controlled_node& node) {

@@ -31,7 +31,7 @@ namespace astia::fs {
     /// that must wait for hardware overrides submit() and parks.
     class file {
         public:
-        virtual ~file() = default;
+        virtual ~file();
 
         /// Return the file's data contracts, or nullptr when the direction
         /// is not supported.  The pointers stay valid for the file's

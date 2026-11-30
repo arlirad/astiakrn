@@ -122,7 +122,9 @@ function(astia_register_embed_dependencies target)
 endfunction()
 
 function(astia_add_host_test name)
-    add_executable(${name} ${ARGN} support/freestanding_new.cpp)
+    add_executable(${name} ${ARGN} support/freestanding_new.cpp
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/file.cpp
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/mount.cpp)
     set_target_properties(${name} PROPERTIES LINK_OPTIONS "")
     astia_register_embed_dependencies(${name} ${ARGN})
     target_link_libraries(${name} PRIVATE c astia_test_support)
@@ -341,7 +343,6 @@ astia_add_test_label(astia_signal_waiter_registry_test "deterministic;proc")
 astia_add_host_test(astia_fs_async_test
         fs_async_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/fs_io.cpp
-        support/file_host.cpp
         support/device_ready_host.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
         support/resume_queue_host.cpp
@@ -353,7 +354,6 @@ astia_add_host_test(astia_pipe_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/ipc/pipe.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/ipc/pipe_buffer.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/fs_io.cpp
-        support/file_host.cpp
         support/device_ready_host.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
         support/resume_queue_host.cpp
@@ -516,7 +516,6 @@ set(ASTIA_AIO_HANDLER_TEST_SOURCES
         ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/socketer.cpp)
 set(ASTIA_AIO_REGISTRY_TEST_SOURCES
         aio_registry_test_support.cpp
-        support/file_host.cpp
         support/interrupts_host.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/io/aio/dispatch.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/io/aio/registry.cpp
@@ -534,7 +533,7 @@ astia_add_host_test(astia_aio_filesystem_test
 astia_add_host_test(astia_aio_readiness_test
         aio_readiness_test.cpp ${ASTIA_AIO_REGISTRY_TEST_SOURCES})
 astia_add_host_test(astia_aio_deferred_lifetime_test
-        aio_deferred_lifetime_test.cpp support/file_host.cpp)
+        aio_deferred_lifetime_test.cpp)
 astia_add_host_test(astia_aio_socket_test
         aio_socket_test.cpp ${ASTIA_AIO_REGISTRY_TEST_SOURCES})
 target_link_libraries(astia_aio_socket_test PRIVATE Threads::Threads)
@@ -563,7 +562,6 @@ set_tests_properties(astia_aio_handler_ownership
 astia_add_host_test(astia_socket_abi_test socket_abi_test.cpp)
 astia_add_host_test(astia_fd_table_test
         fd_table_test.cpp
-        support/file_host.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/fd_table.cpp)
 target_link_libraries(astia_fd_table_test PRIVATE Threads::Threads)
 astia_add_test_label(astia_fd_table_test "deterministic;proc")
