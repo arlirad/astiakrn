@@ -39,6 +39,12 @@ namespace astia::mm {
         /// stack, the TLS block) file them this way so fork and CoW
         /// account for them like any other mapping.  nullptr — frames
         /// stay the caller's — on failure.
+        ///
+        /// The run must be describable: `base` page-aligned and nonzero,
+        /// `page_count` nonzero, and every page inside the physical
+        /// address space.  A run whose exclusive end would be 2^64 is
+        /// refused rather than wrapped, because `base + page_count *
+        /// frame_size` would otherwise resolve later pages to low memory.
         static phys_region* adopt(u64 base, usz page_count);
 
         phys_region(const phys_region&)            = delete;
@@ -85,7 +91,10 @@ namespace astia::mm {
         }
 
         /// Physical base of a page, or invalid_frame when a lazy page has
-        /// not been materialized yet.
+        /// not been materialized yet.  An `index` outside [0, pages()) is
+        /// refused, and so is a page whose address would not fit in the
+        /// physical address space — the constructor already rejects such a
+        /// region, so the second check is a local guard, not a live path.
         u64 page_base(usz index) const;
 
         /// Materialize one lazy page.  `created` reports whether this call
@@ -156,6 +165,17 @@ namespace astia::mm {
 
         void unlink_child(phys_region* target);
         void detach_parent(const phys_region* expected);
+
+        /// True when `pages` frames starting at `base` end at or below
+        /// UINT64_MAX.  The exclusive end of the run is the first address
+        /// past it, so a run ending exactly at 2^64 is not describable and
+        /// fails.  This is the single statement of the extent rule: every
+        /// constructor checks it before a region exists, and page_base()
+        /// checks it again before it multiplies.
+        static constexpr bool extent_fits(u64 base, usz pages) {
+            return pages <= (~u64{0} - base) / frame_size;
+        }
+
         bool initialize(u64 base, usz pages, bool lazy = false);
 
         core::spinlock              _lock{};

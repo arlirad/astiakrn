@@ -24,6 +24,94 @@ ASTIA_TEST(phys_region_create_adopts_frames) {
     ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == before);
 }
 
+ASTIA_TEST(phys_region_adopt_rejects_a_wrapping_extent) {
+    const auto before = init_mm_world();
+
+    // The second page would compute 0xfffffffffffff000 + 0x1000 == 0 and
+    // silently name physical address 0 while claiming to be a high page.
+    ASTIA_CHECK(phys_region::adopt(0xfffffffffffff000ull, 2) == nullptr);
+
+    // A one-page run there would end exactly at 2^64, which is not a
+    // physical address: the run is refused instead of rounding down.
+    ASTIA_CHECK(phys_region::adopt(0xfffffffffffff000ull, 1) == nullptr);
+
+    // A wrapping run is refused whether or not it starts page-aligned.
+    ASTIA_CHECK(phys_region::adopt(0xffffffffffffe800ull, 3) == nullptr);
+
+    // Refusal allocates no metadata and hands over no frames.
+    ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == before);
+}
+
+ASTIA_TEST(phys_region_adopt_accepts_the_last_representable_page) {
+    const auto before = init_mm_world();
+    // 2^64 - 8192: the highest page-aligned base whose page fits, since its
+    // exclusive end is 2^64 - 4096.  Both neighbours above it are refused.
+    constexpr astia::u64 base = 0xffffffffffffe000ull;
+
+    ASTIA_CHECK(phys_region::adopt(base, 2) == nullptr);
+
+    auto* region = phys_region::adopt(base, 1);
+
+    ASTIA_CHECK(region != nullptr);
+    ASTIA_CHECK(region->base() == base);
+    ASTIA_CHECK(region->pages() == 1);
+    ASTIA_CHECK(region->page_base(0) == base);
+
+    // One past the run is still refused, not wrapped to a low frame.
+    ASTIA_CHECK(region->page_base(1) == astia::mm::frame_allocator::invalid_frame);
+    ASTIA_CHECK(region->page_base(~astia::usz{0}) ==
+                astia::mm::frame_allocator::invalid_frame);
+
+    region->release();
+    ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == before);
+}
+
+ASTIA_TEST(phys_region_adopted_pages_stay_inside_the_requested_run) {
+    const auto before = init_mm_world();
+    // A valid run close enough to the top that any wrapped page arithmetic
+    // would show up as an address below the base.  Seven pages from
+    // 2^64 - 0x8000 end at 0xfffffffffffff000; eight would end at 2^64 and
+    // are therefore refused.
+    constexpr astia::u64 base  = 0xffffffffffff8000ull;
+    constexpr astia::usz pages = 7;
+    constexpr astia::u64 end   = base + pages * phys_region::frame_size;
+
+    static_assert(end == 0xfffffffffffff000ull, "test run must stay below 2^64");
+
+    auto* region = phys_region::adopt(base, pages);
+
+    ASTIA_CHECK(region != nullptr);
+
+    astia::u64 prior = 0;
+
+    for (astia::usz i = 0; i < pages; ++i) {
+        const astia::u64 page = region->page_base(i);
+
+        ASTIA_CHECK(page == base + i * phys_region::frame_size);
+        ASTIA_CHECK(page >= base);
+        ASTIA_CHECK(page < end);
+        // Monotonic: no page repeats or wraps back below the run.
+        ASTIA_CHECK(page > prior);
+
+        prior = page;
+    }
+
+    region->release();
+    ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == before);
+}
+
+ASTIA_TEST(phys_region_create_lazy_rejects_an_undescribable_extent) {
+    const auto before = init_mm_world();
+    const auto used   = astia::mm::heap::used();
+
+    // A zero-based run of 2^52 pages would end exactly at 2^64 once scaled
+    // by the frame size, so initialize() must refuse it before allocating
+    // its per-page metadata.
+    ASTIA_CHECK(phys_region::create_lazy(astia::usz{1} << 52) == nullptr);
+    ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == before);
+    ASTIA_CHECK(astia::mm::heap::used() == used);
+}
+
 ASTIA_TEST(phys_region_lazy_allocates_pages_on_demand) {
     const auto before = init_mm_world();
     auto*      region = phys_region::create_lazy(4);
