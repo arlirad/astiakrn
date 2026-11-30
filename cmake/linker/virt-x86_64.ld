@@ -18,8 +18,11 @@ SECTIONS
     }
 
     /* Physical base. QEMU's PVH loader reads segments at their p_paddr and
-     * jumps to the physical entry from the .note.Xen descriptor. */
-    . = 1M;
+     * jumps to the physical entry from the .note.Xen descriptor.  16 MiB
+     * keeps the image above the low memory firmware reserves for ACPI, SMM
+     * and option ROMs (Linux uses the same default); the image is ~33 MiB
+     * because of the static AIO/RCU storage, so it cannot sit at 1 MiB. */
+    . = 16M;
     __kernel_start = .;
 
     /* Multiboot2 requires the complete header within the first 32768 bytes

@@ -51,10 +51,13 @@ if (ARCH STREQUAL "aarch64")
                 "Unsupported AArch64 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
                 "the supported AArch64 target is ARCH=aarch64, PLATFORM=virt, BOOT=virt")
     endif ()
-elseif (NOT ARCH STREQUAL "x86_64" OR NOT PLATFORM STREQUAL "virt" OR NOT BOOT STREQUAL "virt")
+elseif (NOT ARCH STREQUAL "x86_64" OR NOT BOOT STREQUAL "virt")
     message(FATAL_ERROR
             "Unsupported kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
-            "the supported targets are ARCH=x86_64 and ARCH=aarch64 with PLATFORM=virt, BOOT=virt")
+            "the supported targets are ARCH=x86_64 and ARCH=aarch64 with BOOT=virt")
+elseif (NOT PLATFORM STREQUAL "virt" AND NOT PLATFORM STREQUAL "pc")
+    message(FATAL_ERROR
+            "Unsupported x86_64 platform (PLATFORM=${PLATFORM}); use virt or pc")
 endif ()
 
 set(ASTIA_LINKER_SCRIPT
