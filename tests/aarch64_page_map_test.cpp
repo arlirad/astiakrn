@@ -1,5 +1,6 @@
 #include <astia/arch/page_map.hpp>
 
+#include "page_map_arena.hpp"
 #include "page_map_policy.hpp"
 #include "test.hpp"
 
@@ -7,6 +8,10 @@ namespace {
     using astia::arch::page_flags;
     using astia::arch::page_map;
     namespace policy = astia::arch::aarch64::page_map_policy;
+
+    astia::usz available_tables() {
+        return astia::arch::aarch64::page_table_arena_available();
+    }
 
     constexpr page_flags normal_rw    = page_flags::present | page_flags::writable;
     constexpr page_flags normal_rw_nx = normal_rw | page_flags::no_execute;
@@ -119,16 +124,153 @@ ASTIA_TEST(aarch64_page_map_4k_split_and_unmap) {
     ASTIA_CHECK(!map.unmap(base + 0x1000));
 }
 
-ASTIA_TEST(aarch64_page_map_arena_is_bounded) {
-    astia::usz created = 0;
+ASTIA_TEST(aarch64_page_map_unmap_returns_empty_tables) {
+    const astia::usz baseline = available_tables();
 
-    for (; created <= policy::table_capacity; ++created) {
+    {
         auto map = page_map::create();
 
-        if (!map.valid())
-            break;
+        ASTIA_CHECK(map.valid());
+        ASTIA_CHECK(available_tables() == baseline - 1);
+
+        constexpr astia::u64 virt = 0x0000400000000000ULL;
+        constexpr astia::u64 phys = 0x40000000ULL;
+
+        ASTIA_CHECK(map.map_4k(virt, phys, normal_rw));
+        ASTIA_CHECK(available_tables() == baseline - 4);
+
+        ASTIA_CHECK(map.map_4k(virt + 0x1000, phys + 0x1000, normal_rw));
+        ASTIA_CHECK(available_tables() == baseline - 4);
+
+        ASTIA_CHECK(map.unmap(virt));
+        ASTIA_CHECK(available_tables() == baseline - 4);
+        ASTIA_CHECK(map.unmap(virt + 0x1000));
+        ASTIA_CHECK(available_tables() == baseline - 1);
+
+        ASTIA_CHECK(map.map_4k(virt, phys, normal_rw));
+        ASTIA_CHECK(available_tables() == baseline - 4);
+        ASTIA_CHECK(map.unmap(virt));
+        ASTIA_CHECK(available_tables() == baseline - 1);
     }
 
-    ASTIA_CHECK(created <= policy::table_capacity);
-    ASTIA_CHECK(!page_map::create().valid());
+    ASTIA_CHECK(available_tables() == baseline);
+}
+
+ASTIA_TEST(aarch64_page_map_unmap_releases_every_level) {
+    const astia::usz     baseline = available_tables();
+    constexpr astia::usz pages    = 4;
+
+    auto map = page_map::create();
+
+    ASTIA_CHECK(map.valid());
+
+    constexpr astia::u64 base = 0x0000400000000000ULL;
+    constexpr astia::u64 phys = 0x40000000ULL;
+
+    for (astia::usz page = 0; page < pages; ++page) {
+        const astia::u64 virt = base + page * policy::block_size_2m;
+
+        ASTIA_CHECK(map.map_4k(virt, phys + page * policy::page_size, normal_rw));
+    }
+
+    ASTIA_CHECK(available_tables() == baseline - (3 + pages));
+
+    for (astia::usz page = 0; page < pages; ++page) {
+        const astia::u64 virt = base + page * policy::block_size_2m;
+
+        ASTIA_CHECK(map.unmap(virt));
+    }
+
+    ASTIA_CHECK(available_tables() == baseline - 1);
+}
+
+ASTIA_TEST(aarch64_page_map_unmap_churn_reclaims_tables) {
+    const astia::usz baseline = available_tables();
+
+    auto map = page_map::create();
+
+    ASTIA_CHECK(map.valid());
+
+    constexpr astia::u64 base = 0x0000400000000000ULL;
+    constexpr astia::u64 phys = 0x40000000ULL;
+
+    for (astia::usz cycle = 0; cycle < 600; ++cycle) {
+        const astia::u64 virt = base + cycle * policy::block_size_2m;
+
+        ASTIA_CHECK(map.map_4k(virt, phys, normal_rw));
+        ASTIA_CHECK(available_tables() == baseline - 4);
+        ASTIA_CHECK(map.unmap(virt));
+        ASTIA_CHECK(available_tables() == baseline - 1);
+    }
+}
+
+ASTIA_TEST(aarch64_page_map_unmap_reclaims_split_table) {
+    const astia::usz baseline = available_tables();
+
+    auto map = page_map::create();
+
+    ASTIA_CHECK(map.valid());
+
+    constexpr astia::u64 base = 0x600000ULL;
+
+    ASTIA_CHECK(map.map_2m(base, base, normal_rw_nx));
+    ASTIA_CHECK(map.map_4k(base + 0x1000, 0x800000, normal_rw));
+    ASTIA_CHECK(available_tables() == baseline - 4);
+
+    for (astia::usz page = 0; page < policy::table_entries; ++page) {
+        ASTIA_CHECK(map.unmap(base + page * policy::page_size));
+    }
+
+    ASTIA_CHECK(available_tables() == baseline - 1);
+    ASTIA_CHECK(map.translate(base) == page_map::invalid);
+}
+
+ASTIA_TEST(aarch64_page_map_teardown_returns_cloned_tables) {
+    const astia::usz baseline = available_tables();
+
+    {
+        auto parent = page_map::create();
+
+        ASTIA_CHECK(parent.valid());
+
+        constexpr astia::u64 virt = 0x0000400000000000ULL;
+        constexpr astia::u64 phys = 0x40000000ULL;
+
+        ASTIA_CHECK(parent.map_4k(virt, phys, normal_rw));
+        ASTIA_CHECK(available_tables() == baseline - 4);
+
+        {
+            auto child = page_map::create(&parent);
+
+            ASTIA_CHECK(child.valid());
+            ASTIA_CHECK(child.translate(virt) == phys);
+            ASTIA_CHECK(available_tables() == baseline - 8);
+        }
+
+        ASTIA_CHECK(available_tables() == baseline - 4);
+    }
+
+    ASTIA_CHECK(available_tables() == baseline);
+}
+
+ASTIA_TEST(aarch64_page_map_arena_is_bounded) {
+    const astia::usz baseline = available_tables();
+
+    {
+        page_map   held[policy::table_capacity + 1];
+        astia::usz created = 0;
+
+        for (; created <= policy::table_capacity; ++created) {
+            held[created] = page_map::create();
+
+            if (!held[created].valid())
+                break;
+        }
+
+        ASTIA_CHECK(created == baseline);
+        ASTIA_CHECK(created <= policy::table_capacity);
+        ASTIA_CHECK(available_tables() == 0);
+    }
+
+    ASTIA_CHECK(available_tables() == baseline);
 }
