@@ -118,13 +118,18 @@ namespace astia::udp {
                 return ready & (events | POLLERR | POLLHUP);
             }
 
-            long setsockopt(u32 level, u32 name, u32 value) override {
+            long setsockopt(u32 level, u32 name, span<const u8> value) override {
+                u32 setting = 0;
+
                 if (level != SOL_SOCKET)
                     return -ENOPROTOOPT;
 
                 switch (name) {
                 case SO_BROADCAST:
-                    _broadcast = value != 0;
+                    if (fs::read_option_word(value, setting) < 0)
+                        return -EINVAL;
+
+                    _broadcast = setting != 0;
 
                     return 0;
                 default:
@@ -144,26 +149,17 @@ namespace astia::udp {
                 return fs::file_mode(fs::file_type::socket, fs::default_file_permissions);
             }
 
-            long getsockopt(u32 level, u32 name, u32* value) override {
-                if (value == nullptr)
-                    return -EINVAL;
-
+            long getsockopt(u32 level, u32 name, span<u8> value, u32& length) override {
                 if (level != SOL_SOCKET)
                     return -ENOPROTOOPT;
 
                 switch (name) {
                 case SO_ERROR:
-                    *value = 0;
-
-                    return 0;
+                    return fs::write_option_word(value, 0, length);
                 case SO_TYPE:
-                    *value = SOCK_DGRAM;
-
-                    return 0;
+                    return fs::write_option_word(value, SOCK_DGRAM, length);
                 case SO_BROADCAST:
-                    *value = _broadcast ? 1 : 0;
-
-                    return 0;
+                    return fs::write_option_word(value, _broadcast ? 1 : 0, length);
                 default:
                     return -ENOPROTOOPT;
                 }

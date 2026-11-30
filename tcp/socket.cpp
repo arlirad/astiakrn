@@ -260,22 +260,30 @@ namespace astia::tcp {
                 return 0;
             }
 
-            long setsockopt(u32 level, u32 name, u32 value) override {
+            long setsockopt(u32 level, u32 name, span<const u8> value) override {
+                u32 setting = 0;
+
                 if (level == SOL_SOCKET && name == SO_KEEPALIVE) {
-                    _keepalive = value != 0;
+                    if (fs::read_option_word(value, setting) < 0)
+                        return -EINVAL;
+
+                    _keepalive = setting != 0;
                 }
                 else if (level == IPPROTO_TCP) {
+                    if (fs::read_option_word(value, setting) < 0)
+                        return -EINVAL;
+
                     switch (name) {
                     case TCP_KEEPIDLE:
-                        _keepalive_idle = value == 0 ? 1 : value;
+                        _keepalive_idle = setting == 0 ? 1 : setting;
 
                         break;
                     case TCP_KEEPINTVL:
-                        _keepalive_interval = value == 0 ? 1 : value;
+                        _keepalive_interval = setting == 0 ? 1 : setting;
 
                         break;
                     case TCP_KEEPCNT:
-                        _keepalive_count = value == 0 ? 1 : value;
+                        _keepalive_count = setting == 0 ? 1 : setting;
 
                         break;
                     default:
@@ -290,30 +298,24 @@ namespace astia::tcp {
                 return 0;
             }
 
-            long getsockopt(u32 level, u32 name, u32* value) override {
-                if (value == nullptr)
-                    return -EINVAL;
-
+            long getsockopt(u32 level, u32 name, span<u8> value, u32& length) override {
                 if (level == SOL_SOCKET) {
                     switch (name) {
                     case SO_ERROR:
                         // connect() already waits for the handshake, so an
                         // established socket reports no pending error.  A closed
                         // connection reports the reset that ended it.
-                        *value = _connection != nullptr &&
-                                         _connection->state == connection_state::closed
-                                     ? static_cast<u32>(ECONNRESET)
-                                     : 0u;
-
-                        return 0;
+                        return fs::write_option_word(value,
+                                                     _connection != nullptr &&
+                                                             _connection->state ==
+                                                                 connection_state::closed
+                                                         ? static_cast<u32>(ECONNRESET)
+                                                         : 0u,
+                                                     length);
                     case SO_TYPE:
-                        *value = SOCK_STREAM;
-
-                        return 0;
+                        return fs::write_option_word(value, SOCK_STREAM, length);
                     case SO_KEEPALIVE:
-                        *value = _keepalive ? 1u : 0u;
-
-                        return 0;
+                        return fs::write_option_word(value, _keepalive ? 1u : 0u, length);
                     default:
                         return -ENOPROTOOPT;
                     }
@@ -322,17 +324,11 @@ namespace astia::tcp {
                 if (level == IPPROTO_TCP) {
                     switch (name) {
                     case TCP_KEEPIDLE:
-                        *value = _keepalive_idle;
-
-                        return 0;
+                        return fs::write_option_word(value, _keepalive_idle, length);
                     case TCP_KEEPINTVL:
-                        *value = _keepalive_interval;
-
-                        return 0;
+                        return fs::write_option_word(value, _keepalive_interval, length);
                     case TCP_KEEPCNT:
-                        *value = _keepalive_count;
-
-                        return 0;
+                        return fs::write_option_word(value, _keepalive_count, length);
                     default:
                         return -ENOPROTOOPT;
                     }
