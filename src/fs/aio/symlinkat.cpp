@@ -35,8 +35,8 @@ namespace astia::io::aio::operations {
 
             long link_rc = fs::make_symlink(target, resolved);
             if (link_rc >= 0)
-                (void) fs::chown_path(resolved, uid_t{current->uid()},
-                                      gid_t{current->gid()}, false);
+                (void) fs::chown_path(resolved, uid_t{current->euid()},
+                                      gid_t{current->egid()}, false);
 
             co_return (i32) link_rc;
         }

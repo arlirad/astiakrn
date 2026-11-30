@@ -681,8 +681,45 @@ ASTIA_TEST(aio_filesystem_openat_create_passes_final_metadata) {
     ASTIA_CHECK(call.called);
     ASTIA_CHECK(__builtin_strcmp(call.path, path) == 0);
     ASTIA_CHECK(call.attributes.permissions.raw() == 0640);
+    ASTIA_CHECK(call.attributes.uid == uid_t{1000});
+    ASTIA_CHECK(call.attributes.gid == gid_t{1000});
 
     set_process_umask(0);
+    restore_credentials();
+}
+
+ASTIA_TEST(aio_filesystem_directory_creation_uses_effective_credentials) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_process_credentials(uid_t{1000}, gid_t{1000});
+    set_process_umask(0);
+    set_node_mode(fs::file_mode{});
+    set_directory("/shared", 0777, uid_t{0}, gid_t{0});
+
+    char dir[] = "/shared/euid-directory";
+
+    ASTIA_CHECK(submit_mkdirat(dir, 0755) == 0);
+    ASTIA_CHECK(last_chown_path().called);
+    ASTIA_CHECK(last_chown_path().uid == uid_t{1000});
+    ASTIA_CHECK(last_chown_path().gid == gid_t{1000});
+
+    char fifo[] = "/shared/euid-fifo";
+
+    ASTIA_CHECK(submit_mkfifo(fifo, 0010666u) == 0);
+    ASTIA_CHECK(last_chown_path().called);
+    ASTIA_CHECK(last_chown_path().uid == uid_t{1000});
+    ASTIA_CHECK(last_chown_path().gid == gid_t{1000});
+
+    char target[] = "/shared/euid-directory";
+    char link[]   = "/shared/euid-link";
+
+    ASTIA_CHECK(submit_symlinkat(target, link) == 0);
+    ASTIA_CHECK(last_chown_path().called);
+    ASTIA_CHECK(last_chown_path().uid == uid_t{1000});
+    ASTIA_CHECK(last_chown_path().gid == gid_t{1000});
+
     restore_credentials();
 }
 

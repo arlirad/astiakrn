@@ -13,8 +13,8 @@ namespace astia::fs::filesystems {
         tmpfs_mount shared_memory_mount;
     } // namespace
 
-    long tmpfs_mount::open_shared(const char* path, u32 flags, file_mode mode, uid_t uid,
-                                  gid_t gid, uid_t euid, gid_t egid, bool privileged,
+    long tmpfs_mount::open_shared(const char* path, u32 flags, file_mode mode, uid_t euid,
+                                  gid_t egid, bool privileged,
                                   mm::shptr<open_file>& result) {
         if (path == nullptr || path[0] != '/' || path[1] == '\0')
             return -EINVAL;
@@ -68,7 +68,7 @@ namespace astia::fs::filesystems {
             if (!file)
                 return -ENOMEM;
 
-            file->chown(uid, gid);
+            file->chown(euid, egid);
 
             if (!copy_path(entry_table()[i].path, path))
                 return -ENAMETOOLONG;
@@ -128,11 +128,10 @@ namespace astia::fs::filesystems {
 } // namespace astia::fs::filesystems
 
 namespace astia::fs {
-    long open_shared_memory(const char* path, u32 flags, file_mode mode, uid_t uid,
-                            gid_t gid, uid_t euid, gid_t egid, bool privileged,
-                            mm::shptr<open_file>& result) {
-        return filesystems::shared_memory_mount.open_shared(
-            path, flags, mode, uid, gid, euid, egid, privileged, result);
+    long open_shared_memory(const char* path, u32 flags, file_mode mode, uid_t euid,
+                            gid_t egid, bool privileged, mm::shptr<open_file>& result) {
+        return filesystems::shared_memory_mount.open_shared(path, flags, mode, euid, egid,
+                                                            privileged, result);
     }
 
     long unlink_shared_memory(const char* path, uid_t euid, bool privileged) {

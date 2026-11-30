@@ -3758,6 +3758,182 @@ static int credential_gid_clears_saved_set(void) {
     return getegid() == 1000 ? 0 : 7;
 }
 
+static int credential_shm_effective_owner(void) {
+    static const char private_name[] = "/astia_shm_euid_private";
+    static const char public_name[]  = "/astia_shm_euid_public";
+
+    struct stat metadata;
+
+    unsigned int old_mask;
+    int          fd;
+
+    (void) shm_unlink(private_name);
+    (void) shm_unlink(public_name);
+
+    if (setresuid(1000, 2000, 0) != 0)
+        return 1;
+
+    if (setresgid(1000, 2000, 0) != 0)
+        return 2;
+
+    old_mask = umask(0027);
+
+    fd = shm_open(private_name, O_CREAT | O_EXCL | O_RDWR, 0666);
+    if (fd < 0)
+        return 3;
+
+    if (fstat(fd, &metadata) != 0 || metadata.st_uid != 2000 || metadata.st_gid != 2000 ||
+        (metadata.st_mode & 0777) != 0640)
+        return 4;
+
+    if (close(fd) != 0)
+        return 5;
+
+    fd = shm_open(private_name, O_RDWR, 0);
+    if (fd < 0)
+        return 6;
+
+    if (close(fd) != 0)
+        return 7;
+
+    if (umask(0) != 0027)
+        return 8;
+
+    fd = shm_open(public_name, O_CREAT | O_EXCL | O_RDWR, 0666);
+    if (fd < 0)
+        return 9;
+
+    if (fstat(fd, &metadata) != 0 || metadata.st_uid != 2000 || metadata.st_gid != 2000 ||
+        (metadata.st_mode & 0777) != 0666)
+        return 10;
+
+    if (close(fd) != 0)
+        return 11;
+
+    if (seteuid(0) != 0 || setegid(0) != 0)
+        return 12;
+
+    if (setresuid(0, 1500, 0) != 0 || setresgid(0, 1500, 0) != 0)
+        return 13;
+
+    errno = 0;
+
+    if (shm_open(private_name, O_RDONLY, 0) != -1 || errno != EACCES)
+        return 14;
+
+    fd = shm_open(public_name, O_RDONLY, 0);
+    if (fd < 0)
+        return 15;
+
+    if (close(fd) != 0)
+        return 16;
+
+    if (seteuid(0) != 0 || setegid(0) != 0)
+        return 17;
+
+    if (umask(old_mask) != 0)
+        return 18;
+
+    if (shm_unlink(private_name) != 0 || shm_unlink(public_name) != 0)
+        return 19;
+
+    return 0;
+}
+
+static int credential_creation_effective_owner(void) {
+    static const char root[] = "/tmp/euid-owner-root";
+    static const char file[] = "/tmp/euid-owner-root/file";
+    static const char dir[]  = "/tmp/euid-owner-root/dir";
+    static const char fifo[] = "/tmp/euid-owner-root/fifo";
+    static const char link[] = "/tmp/euid-owner-root/link";
+
+    struct stat metadata;
+
+    unsigned int old_mask;
+    int          fd;
+
+    (void) unlink(file);
+    (void) unlink(fifo);
+    (void) unlink(link);
+    (void) rmdir(dir);
+    (void) rmdir(root);
+
+    old_mask = umask(0);
+
+    if (mkdir(root, 0777) != 0)
+        return 1;
+
+    if (umask(0027) != 0)
+        return 2;
+
+    if (setresuid(1000, 2000, 0) != 0)
+        return 3;
+
+    if (setresgid(1000, 2000, 0) != 0)
+        return 4;
+
+    fd = open(file, O_CREAT | O_EXCL | O_WRONLY, 0666);
+    if (fd < 0)
+        return 5;
+
+    if (fstat(fd, &metadata) != 0 || metadata.st_uid != 2000 || metadata.st_gid != 2000 ||
+        (metadata.st_mode & 0777) != 0640)
+        return 6;
+
+    if (close(fd) != 0)
+        return 7;
+
+    fd = open(file, O_WRONLY);
+    if (fd < 0)
+        return 8;
+
+    if (close(fd) != 0)
+        return 9;
+
+    if (mkdir(dir, 0777) != 0)
+        return 10;
+
+    if (stat(dir, &metadata) != 0 || metadata.st_uid != 2000 || metadata.st_gid != 2000 ||
+        (metadata.st_mode & 0777) != 0750)
+        return 11;
+
+    if (mkfifo(fifo, 0666) != 0)
+        return 12;
+
+    if (stat(fifo, &metadata) != 0 || metadata.st_uid != 2000 ||
+        metadata.st_gid != 2000 || (metadata.st_mode & 0777) != 0640)
+        return 13;
+
+    if (symlink(file, link) != 0)
+        return 14;
+
+    if (lstat(link, &metadata) != 0 || metadata.st_uid != 2000 || metadata.st_gid != 2000)
+        return 15;
+
+    if (seteuid(0) != 0 || setegid(0) != 0)
+        return 16;
+
+    if (setresuid(0, 1500, 0) != 0 || setresgid(0, 1500, 0) != 0)
+        return 17;
+
+    errno = 0;
+
+    if (open(file, O_RDONLY) != -1 || errno != EACCES)
+        return 18;
+
+    if (seteuid(0) != 0 || setegid(0) != 0)
+        return 19;
+
+    if (umask(old_mask) != 0027)
+        return 20;
+
+    if (unlink(file) != 0 || unlink(fifo) != 0 || unlink(link) != 0 || rmdir(dir) != 0 ||
+        rmdir(root) != 0)
+        return 21;
+
+    return 0;
+}
+
 static int credential_checks(void) {
     static int (*const cases[])(void) = {
         credential_uid_denies_escalation,  credential_uid_saved_set_effective,
@@ -3766,16 +3942,19 @@ static int credential_checks(void) {
         credential_gid_denies_escalation,  credential_gid_saved_set_effective,
         credential_gid_saved_set_setregid, credential_gid_denies_real_change,
         credential_gid_root_transitions,   credential_gid_clears_saved_set,
+        credential_shm_effective_owner,    credential_creation_effective_owner,
     };
 
-    static const int errors[] = {256, 257, 258, 259, 260, 320,
-                                 321, 322, 323, 324, 325, 326};
+    static const int errors[] = {256, 257, 258, 259, 260, 320, 321,
+                                 322, 323, 324, 325, 326, 327, 328};
 
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
         const int result = credential_case(cases[i]);
         if (result != 0)
             return errors[i];
     }
+
+    printf("astia: effective credentials ok\n");
 
     return 0;
 }
@@ -9216,6 +9395,14 @@ int main(int argc, char** argv) {
         printf("astia: aio deferred backpressure ok\n");
     }
 
+    {
+        int credential_result = credential_checks();
+        if (credential_result != 0)
+            return credential_result;
+
+        printf("astia: credentials ok\n");
+    }
+
     /* 52: chroot and privilege-separation sequence.  chroot does not
        change cwd, so relative paths stay unreachable until chdir("/");
        then fork+exec must keep the new root and only see the jail. */
@@ -9284,14 +9471,6 @@ int main(int argc, char** argv) {
 
             printf("astia: chroot ok\n");
         }
-    }
-
-    {
-        int credential_result = credential_checks();
-        if (credential_result != 0)
-            return credential_result;
-
-        printf("astia: credentials ok\n");
     }
 
     {

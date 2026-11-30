@@ -49,8 +49,8 @@ namespace astia::io::aio::operations {
             const long rc = fs::make_directory(
                 resolved, fs::apply_umask(requested.value, current->umask()));
             if (rc >= 0)
-                (void) fs::chown_path(resolved, uid_t{current->uid()},
-                                      gid_t{current->gid()});
+                (void) fs::chown_path(resolved, uid_t{current->euid()},
+                                      gid_t{current->egid()});
 
             co_return static_cast<i32>(rc);
         }

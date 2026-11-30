@@ -137,7 +137,7 @@ namespace astia::io::aio::operations {
 
                 const fs::creation_attributes attributes{
                     fs::apply_umask(requested.value, current->umask()),
-                    uid_t{current->uid()}, gid_t{current->gid()}};
+                    uid_t{current->euid()}, gid_t{current->egid()}};
 
                 handle = fs::open_creating_verified(resolved, sqe.op_flags, checked,
                                                     attributes, &open_error);

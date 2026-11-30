@@ -63,8 +63,7 @@ namespace astia::proc::syscalls {
 
             rc = fs::open_shared_memory(
                 name, wire, fs::file_mode(fs::file_type::regular, permissions),
-                uid_t{owner->uid()}, gid_t{owner->gid()}, uid_t{owner->euid()},
-                gid_t{owner->egid()}, owner->euid() == 0, handle);
+                uid_t{owner->euid()}, gid_t{owner->egid()}, owner->euid() == 0, handle);
             if (rc < 0)
                 co_return rc;
 
