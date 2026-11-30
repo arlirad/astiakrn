@@ -7,13 +7,14 @@
 
 #include "runner.hpp"
 
+#include <new>
+
 namespace astia::io::aio::ring {
     static_assert(alignof(ring_slot) >= mm::page_size);
     static_assert(mapping_bytes <= sizeof(ring_slot::map));
 
     ring_slot* g_slots[slot_count];
     ring_lock  g_ring_pool_lock;
-    alignas(mm::page_size) u8 slot_storage[slot_count][sizeof(ring_slot)];
 
     namespace {
         constexpr u32 waiter_index_buckets = resource_limits::queue::aio_waiter_buckets;
@@ -517,7 +518,19 @@ namespace astia::io::aio::ring {
                 continue;
 
             if (slot_ptr == nullptr) {
-                slot_ptr   = ::new (slot_storage[i]) ring_slot{};
+                // A ring slot is ~900 KiB of parked-operation tables.
+                // Allocate it for rings that actually exist instead of
+                // reserving slot_count of them in BSS; the slot is reused
+                // for the rest of the boot.
+                slot_ptr = new (std::nothrow) ring_slot{};
+                if (slot_ptr == nullptr)
+                    return -ENOMEM;
+
+                // Value-initialisation already zeroes the slot; spell it out
+                // so the static analyser does not treat heap-backed members
+                // as indeterminate when the slot is cleared below.
+                __builtin_memset(static_cast<void*>(slot_ptr), 0, sizeof *slot_ptr);
+
                 g_slots[i] = slot_ptr;
             }
 
@@ -641,20 +654,17 @@ namespace astia::io::aio::ring {
             }
         }
 
-        for (u32 i = 0; i < slot_count; ++i) {
-            if (g_slots[i] == slot) {
-                g_slots[i] = nullptr;
-
-                break;
-            }
-        }
-
         pool_guard.release_lock();
         unmap_ring_user(*slot, proc::current_process());
         clear_slot(*slot, cleanup);
         ring_lock_guard.unlock();
         cleanup.release();
-        slot->~ring_slot();
+
+        {
+            ring_guard pool_flip(g_ring_pool_lock);
+
+            slot->used = false;
+        }
 
         ::astia::io::aio::prune_deferred_ready();
 
