@@ -3172,3 +3172,34 @@ ASTIA_TEST(aio_accept_with_queued_connection_survives_late_cancel) {
     ASTIA_CHECK(capture_result_for(capture, 0xb2) == -ENOENT);
     ASTIA_CHECK(capture_result_for(capture, 0xb1) == accepted);
 }
+
+ASTIA_TEST(unix_socket_refuses_unenforced_timeouts) {
+    mm::shptr<fs::open_file> first;
+    mm::shptr<fs::open_file> second;
+
+    ASTIA_CHECK(fs::unix_socketpair(first, second, SOCK_DGRAM) == 0);
+    ASTIA_CHECK(first && second);
+
+    auto ops = first->parent()->as_dgram_sock();
+
+    ASTIA_CHECK(ops);
+
+    if (!ops)
+        return;
+
+    const i64 timeout[2] = {1, 0};
+
+    ASTIA_CHECK(ops->setsockopt(SOL_SOCKET, SO_RCVTIMEO,
+                                span<const u8>(reinterpret_cast<const u8*>(timeout),
+                                               sizeof timeout)) == -ENOPROTOOPT);
+    ASTIA_CHECK(ops->setsockopt(SOL_SOCKET, SO_SNDTIMEO,
+                                span<const u8>(reinterpret_cast<const u8*>(timeout),
+                                               sizeof timeout)) == -ENOPROTOOPT);
+
+    i64 value  = 0;
+    u32 length = sizeof value;
+
+    ASTIA_CHECK(ops->getsockopt(SOL_SOCKET, SO_RCVTIMEO,
+                                span<u8>(reinterpret_cast<u8*>(&value), sizeof value),
+                                length) == -ENOPROTOOPT);
+}

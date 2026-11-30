@@ -239,7 +239,17 @@ namespace astia::net {
             }
 
             long getsockopt(u32 level, u32 name, span<u8> value, u32& length) override {
+                if (level == SOL_SOCKET && (name == SO_RCVTIMEO || name == SO_SNDTIMEO))
+                    return -ENOPROTOOPT;
+
                 return fs::socket::getsockopt(level, name, value, length);
+            }
+
+            long setsockopt(u32 level, u32 name, span<const u8> value) override {
+                if (level == SOL_SOCKET && (name == SO_RCVTIMEO || name == SO_SNDTIMEO))
+                    return -ENOPROTOOPT;
+
+                return fs::socket::setsockopt(level, name, value);
             }
 
             long bind(const astia_sockaddr& address, const char*) override {
