@@ -5,8 +5,10 @@
 #include <astia/net/neighbour.hpp>
 #include <astia/net/netdev.hpp>
 #include <astia/net/registry.hpp>
+#include <astia/net/route.hpp>
 #include <astia/net/socket_address.hpp>
 
+#include "support/address_helper_host.hpp"
 #include "support/timer_host.hpp"
 #include <condition_variable>
 
@@ -1296,5 +1298,128 @@ int main() {
         assert(driver.destroyed_now.load(std::memory_order_relaxed) == 1);
         assert(scope.probe.acquired.load(std::memory_order_relaxed) == 2);
         assert(scope.probe.released.load(std::memory_order_relaxed) == 2);
+    }
+
+    {
+        // Teardown invalidates the link generation, drops routes for the
+        // interface, fails pending discovery, and a re-bind gets a fresh
+        // identity so old handles never bind to the recycled object.
+        astia::net::clear_routes();
+        astia::test::timer_reset();
+
+        astia::net::netdev device("teardown0");
+
+        assert(astia::net::devices().register_device(device));
+
+        fake_net_driver driver;
+
+        auto registration = astia::net::register_driver(driver);
+
+        registration.resume();
+        assert(registration.done());
+        assert(registration.value() != nullptr && *registration.value());
+        assert(device.attached() != nullptr);
+
+        astia::net::link* attached = device.attached();
+        const astia::net::link_ref stale = astia::net::link_ref::of(*attached);
+
+        assert(astia::net::resolve_link(stale) == attached);
+
+        const astia::u8 local_bytes[4] = {10, 9, 0, 1};
+
+        assert(attached->assign_address(
+            astia::net::protocol_id::ipv4,
+            astia::span<const astia::u8>(local_bytes, sizeof local_bytes), 24));
+
+        astia::net::route table{};
+
+        table.index              = astia::net::devices().index_of(device);
+        table.destination        = astia::net::address::from_address(
+            astia::net::address_family::inet, local_bytes, sizeof local_bytes);
+        table.destination_length = 24;
+
+        assert(table.index != 0);
+        assert(astia::net::add_route(table));
+
+        const astia::u8 remote_bytes[4] = {10, 9, 0, 2};
+        const auto      remote = astia::net::address::from_address(
+            astia::net::address_family::inet, remote_bytes, sizeof remote_bytes);
+
+        const auto before = astia::net::select_route(remote);
+
+        assert(before.has_value);
+        assert(astia::net::resolve_link(before.value.egress) == attached);
+
+        fake_discoverer discoverer;
+
+        assert(astia::net::register_discoverer(discoverer));
+
+        const astia::u8                    target_bytes[4] = {10, 9, 0, 9};
+        const astia::span<const astia::u8> target_span(target_bytes,
+                                                       sizeof target_bytes);
+
+        auto pending =
+            astia::net::discover(*attached, astia::net::protocol_id::ipv4, target_span);
+
+        pending.resume();
+        assert(!pending.done());
+        assert(discoverer.requests == 1);
+
+        auto unbound = astia::net::bus::unbind(device);
+
+        unbound.resume();
+        assert(unbound.done());
+        assert(unbound.error() == astia::error_t::enone);
+        assert(device.attached() == nullptr);
+        assert(astia::net::resolve_link(stale) == nullptr);
+
+        pending.resume();
+        assert(pending.done());
+        assert(pending.error() == astia::error_t::enodev);
+
+        assert(!astia::net::select_route(remote));
+        assert(!astia::net::lookup_route(
+            astia::net::address_family::inet,
+            astia::span<const astia::u8>(remote_bytes, sizeof remote_bytes)));
+        assert(astia::net::route_count() == 0);
+
+        auto rebound = astia::net::bus::bind(device);
+
+        rebound.resume();
+        assert(rebound.done());
+        assert(rebound.value() != nullptr && *rebound.value());
+        assert(device.attached() != nullptr);
+
+        const astia::net::link_ref fresh =
+            astia::net::link_ref::of(*device.attached());
+
+        assert(fresh != stale);
+        assert(astia::net::resolve_link(stale) == nullptr);
+        assert(astia::net::resolve_link(fresh) == device.attached());
+
+        auto final_unbind = astia::net::bus::unbind(device);
+
+        final_unbind.resume();
+        assert(final_unbind.done());
+        assert(final_unbind.error() == astia::error_t::enone);
+
+        astia::net::unregister_discoverer(discoverer);
+        assert(astia::net::devices().unregister_device(device));
+
+        astia::net::unregister_driver_now(driver);
+    }
+
+    {
+        // Resolving a handle after the link object is gone must not touch the
+        // freed object; the registry only ever holds live links.
+        auto* transient = new fake_link;
+
+        const astia::net::link_ref stale = astia::net::link_ref::of(*transient);
+
+        assert(astia::net::resolve_link(stale) == transient);
+
+        delete transient;
+
+        assert(astia::net::resolve_link(stale) == nullptr);
     }
 }
