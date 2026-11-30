@@ -142,8 +142,21 @@ namespace astia::fs {
 
     /// Open a published node.  The returned lease is attached to open_file by
     /// the consuming filesystem so the registry can account for open handles.
+    /// When `info` is given it describes the entry whose node is bound, so the
+    /// caller can check permissions on the exact object it opened.
     long open_device_node(const char* canonical, mm::shptr<file>& node,
-                          mm::shptr<device_node_lease>& lease);
+                          mm::shptr<device_node_lease>& lease,
+                          device_node_info*             info = nullptr);
+
+    /// Open a published node only when `canonical` still names `expected`.
+    /// Resolution, identity check, and handle accounting happen under one
+    /// registry lock, so a name re-registered since the caller checked it
+    /// fails with -EAGAIN and binds nothing.  When `info` is given it
+    /// describes the entry whose node is bound.
+    long open_device_node_verified(const char* canonical, device_node_handle expected,
+                                   mm::shptr<file>&              node,
+                                   mm::shptr<device_node_lease>& lease,
+                                   device_node_info*             info = nullptr);
 
     /// True once a filesystem module has materialised the registry.
     bool device_namespace_ready();
