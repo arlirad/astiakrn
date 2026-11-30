@@ -399,7 +399,7 @@ namespace astia::tcp {
     connection* tcp_protocol::connect(endpoint local, endpoint remote, route path) {
         state_scope scope(*this);
 
-        if (!local.valid() || !remote.valid() || path.egress == nullptr ||
+        if (!local.valid() || !remote.valid() || !path.egress ||
             !is_ipv4(path.source) || !is_ipv4(path.destination) ||
             !path.link_destination.valid())
             return nullptr;
@@ -598,7 +598,7 @@ namespace astia::tcp {
             value->state            = connection_state::established;
             value->local            = local;
             value->remote           = remote;
-            value->egress           = packet.egress;
+            value->egress           = net::link_ref::of(*packet.egress);
             value->link_destination = packet.link_source;
             value->source           = packet.destination;
             value->destination      = packet.source;
@@ -672,7 +672,7 @@ namespace astia::tcp {
 
             temporary.local            = local;
             temporary.remote           = remote;
-            temporary.egress           = packet.egress;
+            temporary.egress           = net::link_ref::of(*packet.egress);
             temporary.link_destination = packet.link_source;
             temporary.source           = packet.destination;
             temporary.destination      = packet.source;
@@ -705,7 +705,7 @@ namespace astia::tcp {
         value->state            = connection_state::syn_received;
         value->local            = local;
         value->remote           = remote;
-        value->egress           = packet.egress;
+        value->egress           = net::link_ref::of(*packet.egress);
         value->link_destination = packet.link_source;
         value->source           = packet.destination;
         value->destination      = packet.source;
@@ -750,7 +750,7 @@ namespace astia::tcp {
         value.local  = {packet.destination, net::port{header.destination_port.value()}};
         value.remote = {packet.source, net::port{header.source_port.value()}};
 
-        value.egress           = packet.egress;
+        value.egress           = net::link_ref::of(*packet.egress);
         value.link_destination = packet.link_source;
         value.source           = packet.destination;
         value.destination      = packet.source;
@@ -1971,6 +1971,20 @@ namespace astia::tcp {
         abort_locked(value);
     }
 
+    void tcp_protocol::link_down(const net::link_ref& egress) {
+        state_scope scope(*this);
+
+        if (!egress)
+            return;
+
+        for (connection& value : _connections) {
+            if (!value.used || value.egress != egress)
+                continue;
+
+            abort_locked(value);
+        }
+    }
+
     void tcp_protocol::reset(connection& value) {
         state_scope scope(*this);
 
@@ -2472,6 +2486,10 @@ namespace astia::tcp {
         if (storage.data == nullptr)
             co_return error_t::enomem;
 
+        net::link* egress = net::resolve_link(value.egress);
+        if (egress == nullptr)
+            co_return error_t::enodev;
+
 #ifdef ASTIA_HOST_TEST
         if (test_hooks::fail_next) {
             test_hooks::fail_next = false;
@@ -2559,7 +2577,7 @@ namespace astia::tcp {
 
         net::protocol_tx request{};
 
-        request.egress           = value.egress;
+        request.egress           = egress;
         request.link_destination = value.link_destination;
         request.source           = value.source;
         request.destination      = value.destination;

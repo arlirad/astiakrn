@@ -34,10 +34,10 @@ namespace astia::tcp {
     /// Resolved path for one segment.  Routing and neighbour discovery stay
     /// outside TCP, exactly like the UDP transport.
     struct route {
-        net::link*   egress = nullptr;
-        net::address link_destination{};
-        net::address source{};
-        net::address destination{};
+        net::link_ref egress{};
+        net::address  link_destination{};
+        net::address  source{};
+        net::address  destination{};
     };
 
     enum class connection_state : u8 {
@@ -77,10 +77,10 @@ namespace astia::tcp {
         endpoint         local{};
         endpoint         remote{};
 
-        net::link*   egress = nullptr;
-        net::address link_destination{};
-        net::address source{};
-        net::address destination{};
+        net::link_ref egress{};
+        net::address  link_destination{};
+        net::address  source{};
+        net::address  destination{};
 
         u32 snd_una     = 0;
         u32 snd_nxt     = 0;
@@ -310,6 +310,10 @@ namespace astia::tcp {
         /// Abortive close: send RST when the peer can still receive it, then
         /// release the TCB without the graceful FIN exchange.
         void reset(connection& value);
+
+        /// The device behind `egress` disappeared.  Abort every TCB using it
+        /// without attempting to transmit, so waiters observe the loss.
+        void link_down(const net::link_ref& egress);
 
         private:
         /// `abort` variant for callers that already hold the protocol lock.

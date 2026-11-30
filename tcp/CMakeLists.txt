@@ -28,6 +28,7 @@ set(ASTIA_TCP_ABI_HEADERS
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/fs/socketer.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/fs/socket.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/checksum.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/events.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/neighbour.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/registry.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/header.hpp

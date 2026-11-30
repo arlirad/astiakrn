@@ -73,7 +73,7 @@ namespace astia::tcp {
             if (!resolved)
                 co_return error_errno(resolved.error);
 
-            out.egress           = egress;
+            out.egress           = decision.value.egress;
             out.link_destination = resolved.value;
             out.source           = decision.value.source;
             out.destination      = destination.host;
@@ -460,7 +460,7 @@ namespace astia::tcp {
                 if (resolved.value < 0)
                     co_return resolved.value;
 
-                if (path.egress == nullptr || !path.link_destination.valid() ||
+                if (!path.egress || !path.link_destination.valid() ||
                     !path.source.valid() || !path.destination.valid())
                     co_return -ENETUNREACH;
 

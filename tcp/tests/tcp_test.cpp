@@ -620,7 +620,7 @@ namespace {
 
         astia::tcp::route path{};
 
-        path.egress           = &link;
+        path.egress           = astia::net::link_ref::of(link);
         path.link_destination = astia::net::address::from_packet(peer_mac, 6);
         path.source           = address_of(local_ip);
         path.destination      = address_of(remote_ip);
@@ -773,7 +773,7 @@ void test_connect_wait() {
 
     astia::tcp::route path{};
 
-    path.egress           = &link;
+    path.egress           = astia::net::link_ref::of(link);
     path.link_destination = astia::net::address::from_packet(peer_mac, 6);
     path.source           = address_of(local_ip);
     path.destination      = address_of(remote_ip);
@@ -885,7 +885,7 @@ void test_receive_timeout() {
 
     astia::tcp::route path{};
 
-    path.egress           = &link;
+    path.egress           = astia::net::link_ref::of(link);
     path.link_destination = astia::net::address::from_packet(peer_mac, 6);
     path.source           = address_of(local_ip);
     path.destination      = address_of(remote_ip);
@@ -936,7 +936,7 @@ void test_reset_sends_rst() {
 
     astia::tcp::route path{};
 
-    path.egress           = &link;
+    path.egress           = astia::net::link_ref::of(link);
     path.link_destination = astia::net::address::from_packet(peer_mac, 6);
     path.source           = address_of(local_ip);
     path.destination      = address_of(remote_ip);
@@ -976,7 +976,7 @@ void test_retransmit_syn_and_data() {
 
     astia::tcp::route path{};
 
-    path.egress           = &link;
+    path.egress           = astia::net::link_ref::of(link);
     path.link_destination = astia::net::address::from_packet(peer_mac, 6);
     path.source           = address_of(local_ip);
     path.destination      = address_of(remote_ip);
@@ -1055,7 +1055,7 @@ void test_active_close() {
 
     astia::tcp::route path{};
 
-    path.egress           = &link;
+    path.egress           = astia::net::link_ref::of(link);
     path.link_destination = astia::net::address::from_packet(peer_mac, 6);
     path.source           = address_of(local_ip);
     path.destination      = address_of(remote_ip);
@@ -1505,7 +1505,7 @@ void test_reset_unknown_and_rst_abort() {
 
     astia::tcp::route path{};
 
-    path.egress           = &link;
+    path.egress           = astia::net::link_ref::of(link);
     path.link_destination = astia::net::address::from_packet(peer_mac, 6);
     path.source           = address_of(local_ip);
     path.destination      = address_of(remote_ip);
@@ -2143,7 +2143,7 @@ void test_connection_pin_prevents_reuse() {
 
     astia::tcp::route path{};
 
-    path.egress           = &link;
+    path.egress           = astia::net::link_ref::of(link);
     path.link_destination = astia::net::address::from_packet(peer_mac, 6);
     path.source           = address_of(local_ip);
     path.destination      = address_of(remote_ip);
@@ -2185,7 +2185,7 @@ void test_simultaneous_close_enters_closing() {
 
     astia::tcp::route path{};
 
-    path.egress           = &link;
+    path.egress           = astia::net::link_ref::of(link);
     path.link_destination = astia::net::address::from_packet(peer_mac, 6);
     path.source           = address_of(local_ip);
     path.destination      = address_of(remote_ip);
@@ -2241,7 +2241,7 @@ void test_randomised_isn() {
 
     astia::tcp::route path{};
 
-    path.egress           = &link;
+    path.egress           = astia::net::link_ref::of(link);
     path.link_destination = astia::net::address::from_packet(peer_mac, 6);
     path.source           = address_of(local_ip);
     path.destination      = address_of(remote_ip);
@@ -2272,7 +2272,7 @@ void test_time_wait_eviction() {
 
     astia::tcp::route path{};
 
-    path.egress           = &link;
+    path.egress           = astia::net::link_ref::of(link);
     path.link_destination = astia::net::address::from_packet(peer_mac, 6);
     path.source           = address_of(local_ip);
     path.destination      = address_of(remote_ip);
@@ -2396,7 +2396,7 @@ void test_timestamp_negotiation_and_rtt() {
 
     astia::tcp::route path{};
 
-    path.egress           = &link;
+    path.egress           = astia::net::link_ref::of(link);
     path.link_destination = astia::net::address::from_packet(peer_mac, 6);
     path.source           = address_of(local_ip);
     path.destination      = address_of(remote_ip);
@@ -2575,7 +2575,7 @@ void test_sack_sender_marks_blocks() {
 
     astia::tcp::route path{};
 
-    path.egress           = &link;
+    path.egress           = astia::net::link_ref::of(link);
     path.link_destination = astia::net::address::from_packet(peer_mac, 6);
     path.source           = address_of(local_ip);
     path.destination      = address_of(remote_ip);
@@ -2665,7 +2665,7 @@ void test_window_scaling_negotiation() {
 
     astia::tcp::route path{};
 
-    path.egress           = &link;
+    path.egress           = astia::net::link_ref::of(link);
     path.link_destination = astia::net::address::from_packet(peer_mac, 6);
     path.source           = address_of(local_ip);
     path.destination      = address_of(remote_ip);
@@ -2736,7 +2736,7 @@ void test_sack_recovery_retransmits_next_hole() {
 
     astia::tcp::route path{};
 
-    path.egress           = &link;
+    path.egress           = astia::net::link_ref::of(link);
     path.link_destination = astia::net::address::from_packet(peer_mac, 6);
     path.source           = address_of(local_ip);
     path.destination      = address_of(remote_ip);
@@ -3139,7 +3139,7 @@ void test_sack_partial_block_does_not_mark() {
 
     astia::tcp::route path{};
 
-    path.egress           = &link;
+    path.egress           = astia::net::link_ref::of(link);
     path.link_destination = astia::net::address::from_packet(peer_mac, 6);
     path.source           = address_of(local_ip);
     path.destination      = address_of(remote_ip);
@@ -3201,7 +3201,7 @@ void test_sack_pipe_allows_new_data() {
 
     astia::tcp::route path{};
 
-    path.egress           = &link;
+    path.egress           = astia::net::link_ref::of(link);
     path.link_destination = astia::net::address::from_packet(peer_mac, 6);
     path.source           = address_of(local_ip);
     path.destination      = address_of(remote_ip);
@@ -3458,7 +3458,7 @@ void test_ecn_negotiation_and_response() {
 
     astia::tcp::route path{};
 
-    path.egress           = &link;
+    path.egress           = astia::net::link_ref::of(link);
     path.link_destination = astia::net::address::from_packet(peer_mac, 6);
     path.source           = address_of(local_ip);
     path.destination      = address_of(remote_ip);
