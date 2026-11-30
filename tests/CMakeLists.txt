@@ -294,6 +294,9 @@ astia_add_test_label(astia_dl_unload_test "dl;host;deterministic")
 astia_add_host_test(astia_dl_iterate_phdr_test
         dl_iterate_phdr_test.cpp ${_dl_ld_host_sources})
 astia_add_test_label(astia_dl_iterate_phdr_test "dl;host;deterministic")
+astia_add_host_test(astia_dl_image_bounds_test
+        dl_image_bounds_test.cpp ${_dl_ld_host_sources})
+astia_add_test_label(astia_dl_image_bounds_test "dl;host;deterministic")
 astia_add_host_test(astia_dl_error_test dl_error_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/../dl/error.c)
 target_include_directories(astia_dl_error_test PRIVATE

@@ -106,6 +106,21 @@ void astia_dl_test_reset(void) {
     ld_error_reset();
 }
 
+int astia_dl_test_module_init(int index, uint64_t base, const Elf64_Phdr* phdr,
+                              uint32_t phnum) {
+    if (index < 0 || index >= LD_MAX_MODULES)
+        return -1;
+
+    return module_init(&g_modules[index], base, phdr, phnum);
+}
+
+ld_module* astia_dl_test_module_at(int index) {
+    if (index < 0 || index >= LD_MAX_MODULES)
+        return 0;
+
+    return &g_modules[index];
+}
+
 int astia_dl_test_add_module(uint64_t base, uint64_t span, uint32_t refcount,
                              int nodelete) {
     if (g_module_count == LD_MAX_MODULES)
@@ -121,6 +136,7 @@ int astia_dl_test_add_module(uint64_t base, uint64_t span, uint32_t refcount,
     module->refcount        = refcount;
     module->nodelete        = nodelete;
     module->dynamic_section = empty_dynamic;
+    module->dynamic_size    = sizeof empty_dynamic;
     module->strtab          = "";
     module->id              = (uint32_t) (index + 1);
 
