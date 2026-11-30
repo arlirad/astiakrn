@@ -90,7 +90,7 @@ namespace astia::udp {
                 link_destination = resolved.value;
             }
 
-            out.egress           = egress;
+            out.egress           = decision.value.egress;
             out.link_destination = link_destination;
             out.source           = decision.value.source;
             out.destination      = destination.host;

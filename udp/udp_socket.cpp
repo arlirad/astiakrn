@@ -132,9 +132,13 @@ namespace astia::udp {
         }
 
         if (destination.port.value() == 0 || !is_ipv4(destination.host) ||
-            path.egress == nullptr || !is_ipv4(path.source) ||
-            !is_ipv4(path.destination) || !path.link_destination.valid())
+            !path.egress || !is_ipv4(path.source) || !is_ipv4(path.destination) ||
+            !path.link_destination.valid())
             co_return -EINVAL;
+
+        net::link* egress = net::resolve_link(path.egress);
+        if (egress == nullptr)
+            co_return -ENODEV;
 
         if (payload.size() > 65535 - header_bytes)
             co_return -E2BIG;
@@ -179,7 +183,7 @@ namespace astia::udp {
 
         net::protocol_tx request{};
 
-        request.egress           = path.egress;
+        request.egress           = egress;
         request.link_destination = path.link_destination;
         request.source           = path.source;
         request.destination      = path.destination;

@@ -29,7 +29,7 @@ namespace astia::udp {
     /// neighbour resolution stay outside UDP; the caller passes the resolved
     /// egress link and next-hop link address.
     struct route {
-        net::link*    egress = nullptr;
+        net::link_ref egress{};
         net::address  link_destination{};
         net::address  source{};
         net::address  destination{};

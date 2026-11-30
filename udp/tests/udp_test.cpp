@@ -549,7 +549,7 @@ namespace {
 
         astia::udp::route path{};
 
-        path.egress           = &link;
+        path.egress           = astia::net::link_ref::of(link);
         path.link_destination = astia::net::address::from_packet(peer_mac, 6);
         path.source           = address_of(local_ip);
         path.destination      = address_of(source_ip);
