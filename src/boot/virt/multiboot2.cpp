@@ -210,6 +210,10 @@ namespace astia::boot::virt {
         if (preferred_rsdp != nullptr)
             parsed.rsdp = reinterpret_cast<u64>(preferred_rsdp);
 
+        // The ACPI RSDP lives inside the information block, so the block has
+        // to stay reserved after parsing.
+        parsed.boot_data = {reinterpret_cast<u64>(bytes), total};
+
         out = parsed;
 
         return true;

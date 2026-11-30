@@ -229,8 +229,6 @@ namespace astia::io::aio {
                     slot->used = false;
 
                     slot->reclaiming.store(false, astia::memory_order::release);
-
-                    g_slots[i] = nullptr;
                 }
             }
         }
@@ -468,8 +466,6 @@ namespace astia::io::aio {
                 slot->used = false;
 
                 slot->reclaiming.store(false, astia::memory_order::release);
-
-                g_slots[i] = nullptr;
             }
         }
 

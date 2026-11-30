@@ -35,6 +35,10 @@ namespace astia::boot {
         /// ABI's convention the first module *is* the ramdisk, which is how
         /// Linux reads it too, so it is split out here and `modules` starts
         /// after it.
+        /// Loader-owned data the kernel must not hand to the frame allocator.
+        /// Multiboot2 embeds the ACPI RSDP inside its information block, so the
+        /// block has to stay reserved even though the map calls it usable.
+        module_info      boot_data;
         module_info      initrd;
         module_info      modules[max_modules]{}; ///< Loader modules besides the initrd.
         usz              module_count = 0;       ///< Number of valid entries in modules.

@@ -225,7 +225,6 @@ namespace astia::io::aio::ring {
 
     extern ring_slot* g_slots[slot_count];
     extern ring_lock  g_ring_pool_lock;
-    extern u8         slot_storage[slot_count][sizeof(ring_slot)];
 
     astia_rings* rings_of(const ring_slot& slot);
     ring_slot*   slot_of(const astia_rings* ring);
