@@ -22,6 +22,8 @@ namespace astia::fs {
         struct test_endpoints {
             file first;
             file second;
+            file third;
+            file fourth;
         };
 
         test_mount     unix_test_mount;
@@ -46,6 +48,11 @@ namespace {
     };
 
     void reset_registry() {
+        fs::unregister_unix_path(&fs::unix_test_endpoints.first);
+        fs::unregister_unix_path(&fs::unix_test_endpoints.second);
+        fs::unregister_unix_path(&fs::unix_test_endpoints.third);
+        fs::unregister_unix_path(&fs::unix_test_endpoints.fourth);
+
         for (const char* path : test_paths) {
             fs::remove_unix_path(path, &fs::unix_test_mount, false);
         }
@@ -150,6 +157,150 @@ ASTIA_TEST(unix_pathname_rename_of_unregistered_path_is_unaffected) {
     ASTIA_CHECK(register_endpoint("/tmp/plain-b", endpoint));
     ASTIA_CHECK(lookup_endpoint("/tmp/plain-b", endpoint));
     fs::unregister_unix_path(endpoint.get());
+}
+
+ASTIA_TEST(unix_pathname_directory_rename_moves_descendants) {
+    reset_registry();
+
+    auto first  = make_endpoint(fs::unix_test_endpoints.first);
+    auto second = make_endpoint(fs::unix_test_endpoints.second);
+    auto third  = make_endpoint(fs::unix_test_endpoints.third);
+    auto fourth = make_endpoint(fs::unix_test_endpoints.fourth);
+
+    ASTIA_CHECK(register_endpoint("/tmp/pathname-dir-a/sock-a", first));
+    ASTIA_CHECK(register_endpoint("/tmp/pathname-dir-a/sock-b", second));
+    ASTIA_CHECK(register_endpoint("/tmp/pathname-dir-a/nested/sock-c", third));
+    ASTIA_CHECK(fs::rename_unix_path("/tmp/pathname-dir-a", "/tmp/pathname-dir-b",
+                                     &fs::unix_test_mount) == 2);
+
+    ASTIA_CHECK(lookup_missing("/tmp/pathname-dir-a/sock-a"));
+    ASTIA_CHECK(lookup_missing("/tmp/pathname-dir-a/sock-b"));
+    ASTIA_CHECK(lookup_missing("/tmp/pathname-dir-a/nested/sock-c"));
+    ASTIA_CHECK(lookup_endpoint("/tmp/pathname-dir-b/sock-a", first));
+    ASTIA_CHECK(lookup_endpoint("/tmp/pathname-dir-b/sock-b", second));
+    ASTIA_CHECK(lookup_endpoint("/tmp/pathname-dir-b/nested/sock-c", third));
+    ASTIA_CHECK(fs::unix_node_type("/tmp/pathname-dir-b/sock-a", &fs::unix_test_mount) ==
+                fs::directory_sock);
+
+    // A bind racing into the moved name observes the post-rename registry.
+    ASTIA_CHECK(fs::register_unix_path("/tmp/pathname-dir-b/sock-a", fourth, uid_t{0},
+                                       gid_t{0}) == -EADDRINUSE);
+    ASTIA_CHECK(register_endpoint("/tmp/pathname-dir-b/sock-d", fourth));
+    ASTIA_CHECK(lookup_endpoint("/tmp/pathname-dir-b/sock-d", fourth));
+    ASTIA_CHECK(lookup_endpoint("/tmp/pathname-dir-b/sock-a", first));
+}
+
+ASTIA_TEST(unix_pathname_nested_directory_rename_tracks_parents) {
+    reset_registry();
+
+    auto endpoint = make_endpoint(fs::unix_test_endpoints.first);
+
+    ASTIA_CHECK(register_endpoint("/tmp/pathname-outer/inner/sock", endpoint));
+    ASTIA_CHECK(fs::rename_unix_path("/tmp/pathname-outer", "/tmp/pathname-outer2",
+                                     &fs::unix_test_mount) == 2);
+    ASTIA_CHECK(lookup_endpoint("/tmp/pathname-outer2/inner/sock", endpoint));
+    ASTIA_CHECK(fs::rename_unix_path("/tmp/pathname-outer2", "/tmp/pathname-final",
+                                     &fs::unix_test_mount) == 2);
+    ASTIA_CHECK(lookup_missing("/tmp/pathname-outer2/inner/sock"));
+    ASTIA_CHECK(lookup_endpoint("/tmp/pathname-final/inner/sock", endpoint));
+}
+
+ASTIA_TEST(unix_pathname_directory_rename_respects_component_boundary) {
+    reset_registry();
+
+    auto first  = make_endpoint(fs::unix_test_endpoints.first);
+    auto second = make_endpoint(fs::unix_test_endpoints.second);
+
+    ASTIA_CHECK(register_endpoint("/tmp/pathname-dir-a/sock-a", first));
+    ASTIA_CHECK(register_endpoint("/tmp/pathname-dir-ab/sock", second));
+    ASTIA_CHECK(fs::rename_unix_path("/tmp/pathname-dir-a", "/tmp/pathname-dir-c",
+                                     &fs::unix_test_mount) == 2);
+    ASTIA_CHECK(lookup_endpoint("/tmp/pathname-dir-c/sock-a", first));
+    ASTIA_CHECK(lookup_missing("/tmp/pathname-dir-a/sock-a"));
+    ASTIA_CHECK(lookup_endpoint("/tmp/pathname-dir-ab/sock", second));
+}
+
+ASTIA_TEST(unix_pathname_directory_rename_without_entries_is_noop) {
+    reset_registry();
+
+    auto first  = make_endpoint(fs::unix_test_endpoints.first);
+    auto second = make_endpoint(fs::unix_test_endpoints.second);
+
+    ASTIA_CHECK(register_endpoint("/tmp/pathname-unrelated/sock", first));
+    ASTIA_CHECK(fs::rename_unix_path("/tmp/pathname-empty-a", "/tmp/pathname-empty-b",
+                                     &fs::unix_test_mount) == 0);
+    ASTIA_CHECK(lookup_endpoint("/tmp/pathname-unrelated/sock", first));
+    ASTIA_CHECK(lookup_missing("/tmp/pathname-empty-b"));
+    ASTIA_CHECK(register_endpoint("/tmp/pathname-empty-b/sock", second));
+    ASTIA_CHECK(lookup_endpoint("/tmp/pathname-empty-b/sock", second));
+}
+
+ASTIA_TEST(unix_pathname_directory_rename_rejects_occupied_target) {
+    reset_registry();
+
+    auto first  = make_endpoint(fs::unix_test_endpoints.first);
+    auto second = make_endpoint(fs::unix_test_endpoints.second);
+
+    ASTIA_CHECK(register_endpoint("/tmp/pathname-src/sock", first));
+    ASTIA_CHECK(register_endpoint("/tmp/pathname-target/sock", second));
+    ASTIA_CHECK(fs::rename_unix_path("/tmp/pathname-src", "/tmp/pathname-target",
+                                     &fs::unix_test_mount) == -ENOTEMPTY);
+    ASTIA_CHECK(lookup_endpoint("/tmp/pathname-src/sock", first));
+    ASTIA_CHECK(lookup_endpoint("/tmp/pathname-target/sock", second));
+}
+
+ASTIA_TEST(unix_pathname_directory_rename_rejects_file_target) {
+    reset_registry();
+
+    auto first  = make_endpoint(fs::unix_test_endpoints.first);
+    auto second = make_endpoint(fs::unix_test_endpoints.second);
+
+    ASTIA_CHECK(register_endpoint("/tmp/pathname-file", first));
+    ASTIA_CHECK(register_endpoint("/tmp/pathname-src/sock", second));
+    ASTIA_CHECK(fs::rename_unix_path("/tmp/pathname-src", "/tmp/pathname-file",
+                                     &fs::unix_test_mount) == -ENOTDIR);
+    ASTIA_CHECK(lookup_endpoint("/tmp/pathname-file", first));
+    ASTIA_CHECK(lookup_endpoint("/tmp/pathname-src/sock", second));
+}
+
+ASTIA_TEST(unix_pathname_directory_rename_restore_undoes_keys) {
+    reset_registry();
+
+    auto first  = make_endpoint(fs::unix_test_endpoints.first);
+    auto second = make_endpoint(fs::unix_test_endpoints.second);
+
+    ASTIA_CHECK(register_endpoint("/tmp/pathname-dir-a/sock-a", first));
+    ASTIA_CHECK(register_endpoint("/tmp/pathname-dir-a/nested/sock-b", second));
+
+    fs::unix_rename_record record;
+
+    ASTIA_CHECK(fs::rename_unix_path("/tmp/pathname-dir-a", "/tmp/pathname-dir-b",
+                                     &fs::unix_test_mount, &record) == 2);
+    ASTIA_CHECK(record.count == 2);
+    ASTIA_CHECK(lookup_endpoint("/tmp/pathname-dir-b/sock-a", first));
+
+    fs::restore_unix_path("/tmp/pathname-dir-b", "/tmp/pathname-dir-a",
+                          &fs::unix_test_mount, record);
+
+    ASTIA_CHECK(lookup_endpoint("/tmp/pathname-dir-a/sock-a", first));
+    ASTIA_CHECK(lookup_endpoint("/tmp/pathname-dir-a/nested/sock-b", second));
+    ASTIA_CHECK(lookup_missing("/tmp/pathname-dir-b/sock-a"));
+}
+
+ASTIA_TEST(unix_pathname_socket_rename_still_skips_backend) {
+    reset_registry();
+
+    auto endpoint = make_endpoint(fs::unix_test_endpoints.first);
+
+    ASTIA_CHECK(register_endpoint("/tmp/pathname-dir-a/sock-a", endpoint));
+    ASTIA_CHECK(fs::rename_unix_path("/tmp/pathname-dir-a/sock-a",
+                                     "/tmp/pathname-dir-a/sock-z",
+                                     &fs::unix_test_mount) == 1);
+    ASTIA_CHECK(lookup_missing("/tmp/pathname-dir-a/sock-a"));
+    ASTIA_CHECK(lookup_endpoint("/tmp/pathname-dir-a/sock-z", endpoint));
+    ASTIA_CHECK(fs::rename_unix_path("/tmp/pathname-dir-a", "/tmp/pathname-dir-b",
+                                     &fs::unix_test_mount) == 2);
+    ASTIA_CHECK(lookup_endpoint("/tmp/pathname-dir-b/sock-z", endpoint));
 }
 
 ASTIA_TEST(unix_pathname_stale_release_keeps_reused_name) {

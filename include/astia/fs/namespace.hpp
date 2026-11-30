@@ -205,10 +205,27 @@ namespace astia::fs {
                       bool follow_final = true);
     long resolve_path_from(const char* root, const char* path, char* buffer, u32 capacity,
                            bool follow_final = true);
-    mount*    retain_mount_for_unix_path(const char* canonical);
-    void      release_mount_reference(mount* owner);
-    long      remove_unix_path(const char* canonical, mount* owner, bool directory);
-    long      rename_unix_path(const char* old_path, const char* new_path, mount* owner);
+    inline constexpr u32 max_unix_paths = 32;
+
+    /// Endpoints whose registry keys a rename moved.  A backend rename can
+    /// still fail after the registry swap, so the caller hands the record
+    /// back to restore_unix_path() to undo exactly those keys.
+    struct unix_rename_record {
+        file* endpoints[max_unix_paths]{};
+        u32   count = 0;
+    };
+
+    mount* retain_mount_for_unix_path(const char* canonical);
+    void   release_mount_reference(mount* owner);
+    long   remove_unix_path(const char* canonical, mount* owner, bool directory);
+    /// Move the registry keys at or below `old_path` to `new_path`.
+    /// Returns 1 when a bound socket itself moved (no backend node exists),
+    /// 2 when descendants of a renamed directory moved (the backend rename
+    /// must still run), 0 for no registry change, or a negative errno.
+    long rename_unix_path(const char* old_path, const char* new_path, mount* owner,
+                          unix_rename_record* record = nullptr);
+    void restore_unix_path(const char* new_prefix, const char* old_prefix, mount* owner,
+                           const unix_rename_record& record);
     file_type unix_node_type(const char* canonical, mount* owner);
     file_mode unix_node_mode(const char* canonical, mount* owner);
     uid_t     unix_node_uid(const char* canonical, mount* owner);

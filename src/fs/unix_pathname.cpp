@@ -6,8 +6,6 @@
 
 namespace astia::fs {
     namespace {
-        constexpr u32 max_unix_paths = 32;
-
         struct entry {
             bool            used{};
             char            path[path_max]{};
@@ -22,6 +20,12 @@ namespace astia::fs {
         core::spinlock lock;
 
         bool parent_of(const char* directory, const char* path, u32& start);
+        u32  path_length(const char* path);
+
+        /// Join `prefix` with the component run starting at `tail` (which
+        /// follows the prefix's trailing slash).  Fails, leaving `out`
+        /// untouched, when the result would not fit.
+        bool join_prefix(char* out, u32 capacity, const char* prefix, const char* tail);
     }
 
     long register_unix_path(const char* canonical, const mm::shptr<file>& endpoint,
@@ -169,56 +173,188 @@ namespace astia::fs {
         return 1;
     }
 
-    long rename_unix_path(const char* old_path, const char* new_path, mount* owner) {
+    long rename_unix_path(const char* old_path, const char* new_path, mount* owner,
+                          unix_rename_record* record) {
         if (!old_path || !new_path || !owner)
             return -EINVAL;
+
+        if (record)
+            record->count = 0;
 
         if (string_equal(old_path, new_path))
             return 0;
 
+        // Moving the namespace root is a backend decision; never rewrite the
+        // whole registry before that backend call can fail.
+        if (string_equal(old_path, "/"))
+            return 0;
+
         mount* replaced = nullptr;
+
+        long result = 0;
 
         {
             core::spinlock_guard guard(lock);
             entry*               source = nullptr;
             entry*               target = nullptr;
 
+            bool has_children    = false;
+            bool target_occupied = false;
+
             for (auto& item : entries) {
-                if (!item.used)
+                if (!item.used || item.owner != owner)
                     continue;
 
-                if (item.owner == owner && string_equal(item.path, old_path))
+                if (string_equal(item.path, old_path))
                     source = &item;
 
-                if (item.owner == owner && string_equal(item.path, new_path))
+                if (string_equal(item.path, new_path))
                     target = &item;
+
+                u32 start = 0;
+
+                if (parent_of(old_path, item.path, start))
+                    has_children = true;
+
+                start = 0;
+
+                if (parent_of(new_path, item.path, start))
+                    target_occupied = true;
             }
 
-            if (!source)
-                return 0;
+            if (source) {
+                // A bound socket has no backend node, so the caller must not
+                // move one.  A path that is really a directory cannot be
+                // overwritten by a file.
+                if (target_occupied)
+                    return -EISDIR;
 
-            if (target == source)
-                return 0;
+                if (target == source)
+                    return 0;
 
-            if (target) {
-                replaced         = target->owner;
-                target->endpoint = {};
-                target->owner    = nullptr;
-                target->used     = false;
+                const u32 length = path_length(new_path);
+                if (length >= path_max)
+                    return -ENAMETOOLONG;
+
+                if (target) {
+                    replaced         = target->owner;
+                    target->endpoint = {};
+                    target->owner    = nullptr;
+                    target->used     = false;
+                }
+
+                for (u32 i = 0; i <= length; ++i) {
+                    source->path[i] = new_path[i];
+                }
+
+                result = 1;
             }
+            else if (has_children) {
+                // The backend rejects a move into itself; do it before any
+                // registry key changes so the failure is side-effect free.
+                u32 child_start = 0;
 
-            for (u32 i = 0; i < path_max; ++i) {
-                source->path[i] = new_path[i];
+                if (parent_of(old_path, new_path, child_start))
+                    return -EINVAL;
 
-                if (!new_path[i])
-                    break;
+                if (target)
+                    return -ENOTDIR;
+
+                if (target_occupied)
+                    return -ENOTEMPTY;
+
+                char joined[path_max]{};
+
+                for (auto& item : entries) {
+                    if (!item.used || item.owner != owner)
+                        continue;
+
+                    u32 start = 0;
+
+                    if (!parent_of(old_path, item.path, start))
+                        continue;
+
+                    if (!join_prefix(joined, sizeof joined, new_path, item.path + start))
+                        return -ENAMETOOLONG;
+                }
+
+                for (auto& item : entries) {
+                    if (!item.used || item.owner != owner)
+                        continue;
+
+                    u32 start = 0;
+
+                    if (!parent_of(old_path, item.path, start))
+                        continue;
+
+                    if (!join_prefix(joined, sizeof joined, new_path, item.path + start))
+                        continue;
+
+                    const u32 length = path_length(joined);
+
+                    for (u32 n = 0; n <= length; ++n) {
+                        item.path[n] = joined[n];
+                    }
+
+                    if (record && record->count < max_unix_paths)
+                        record->endpoints[record->count++] = item.endpoint.get();
+                }
+
+                result = 2;
             }
         }
 
         if (replaced)
             release_mount_reference(replaced);
 
-        return 1;
+        return result;
+    }
+
+    void restore_unix_path(const char* new_prefix, const char* old_prefix, mount* owner,
+                           const unix_rename_record& record) {
+        if (!new_prefix || !old_prefix || !owner || record.count == 0)
+            return;
+
+        core::spinlock_guard guard(lock);
+
+        for (u32 i = 0; i < record.count; ++i) {
+            file* endpoint = record.endpoints[i];
+            if (!endpoint)
+                continue;
+
+            for (auto& item : entries) {
+                if (!item.used || item.owner != owner || item.endpoint.get() != endpoint)
+                    continue;
+
+                if (string_equal(item.path, new_prefix)) {
+                    const u32 length = path_length(old_prefix);
+                    if (length >= path_max)
+                        continue;
+
+                    for (u32 n = 0; n <= length; ++n) {
+                        item.path[n] = old_prefix[n];
+                    }
+
+                    continue;
+                }
+
+                u32 start = 0;
+
+                if (!parent_of(new_prefix, item.path, start))
+                    continue;
+
+                char joined[path_max]{};
+
+                if (!join_prefix(joined, sizeof joined, old_prefix, item.path + start))
+                    continue;
+
+                const u32 length = path_length(joined);
+
+                for (u32 n = 0; n <= length; ++n) {
+                    item.path[n] = joined[n];
+                }
+            }
+        }
     }
 
     namespace {
@@ -248,6 +384,42 @@ namespace astia::fs {
             }
 
             return path[start] != '\0';
+        }
+
+        u32 path_length(const char* path) {
+            u32 length = 0;
+
+            while (path[length]) {
+                ++length;
+            }
+
+            return length;
+        }
+
+        bool join_prefix(char* out, u32 capacity, const char* prefix, const char* tail) {
+            const u32 prefix_length = path_length(prefix);
+            const u32 tail_length   = path_length(tail);
+            const u32 separator     = prefix_length == 1 ? 0 : 1;
+
+            if (prefix_length + separator + tail_length + 1 > capacity)
+                return false;
+
+            u32 at = 0;
+
+            for (u32 i = 0; i < prefix_length; ++i) {
+                out[at++] = prefix[i];
+            }
+
+            if (separator != 0)
+                out[at++] = '/';
+
+            for (u32 i = 0; i < tail_length; ++i) {
+                out[at++] = tail[i];
+            }
+
+            out[at] = '\0';
+
+            return true;
         }
     }
 
