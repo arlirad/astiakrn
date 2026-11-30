@@ -1,9 +1,9 @@
 #include <astia/net/control.hpp>
-#include <astia/net/ioctl.hpp>
 #include <astia/net/link.hpp>
 #include <astia/net/registry.hpp>
 #include <astia/net/route.hpp>
 
+#include "support/address_helper_host.hpp"
 #include "support/test.hpp"
 
 #include <coroutine>
@@ -41,28 +41,6 @@ namespace {
 
         void rx(astia::net::packet_view) override {}
     };
-
-    void write_sockaddr(astia::u8* storage, const astia::u8 (&bytes)[4]) {
-        __builtin_memset(storage, 0, 16);
-
-        const astia::u16 family =
-            static_cast<astia::u16>(astia::net::address_family::inet);
-
-        __builtin_memcpy(storage, &family, sizeof family);
-        __builtin_memcpy(storage + 4, bytes, 4);
-    }
-
-    void fill_name(astia_ifreq& request, const char* name) {
-        __builtin_memset(&request, 0, sizeof request);
-
-        astia::u32 index = 0;
-
-        while (index < sizeof(request.name) - 1 && name[index] != '\0') {
-            request.name[index] = name[index];
-
-            ++index;
-        }
-    }
 } // namespace
 
 ASTIA_TEST(net_control_names_and_snapshots) {
@@ -120,66 +98,6 @@ ASTIA_TEST(net_control_names_and_snapshots) {
     ASTIA_CHECK(astia::net::devices().unregister_device(first));
     ASTIA_CHECK(astia::net::interface_count() == 0);
     ASTIA_CHECK(astia::net::address_count() == 0);
-}
-
-ASTIA_TEST(net_control_legacy_ioctl) {
-    fake_link link;
-
-    astia::net::netdev device{"legacy", nullptr};
-
-    device.set_kind(astia::net::link_kind::ethernet);
-    device.add_link_flags(astia::net::link_up);
-
-    ASTIA_CHECK(astia::net::devices().register_device(device));
-    ASTIA_CHECK(device.attach(astia::mm::shptr<astia::net::link>::borrowed(&link)));
-
-    const astia::u8 address[] = {192, 168, 0, 77};
-    const astia::u8 mask[]    = {255, 255, 255, 0};
-
-    astia_ifreq request;
-
-    fill_name(request, "legacy");
-
-    write_sockaddr(request.value.address, address);
-    ASTIA_CHECK(astia::net::legacy_ioctl(ASTIA_SIOCSIFADDR, request) == 0);
-
-    write_sockaddr(request.value.netmask, mask);
-    ASTIA_CHECK(astia::net::legacy_ioctl(ASTIA_SIOCSIFNETMASK, request) == 0);
-    ASTIA_CHECK(link.address_at(0)->prefix == 24);
-
-    fill_name(request, "legacy");
-    ASTIA_CHECK(astia::net::legacy_ioctl(ASTIA_SIOCGIFFLAGS, request) == 0);
-    ASTIA_CHECK((request.value.flags & ASTIA_IFF_UP) != 0);
-    ASTIA_CHECK((request.value.flags & ASTIA_IFF_RUNNING) != 0);
-
-    fill_name(request, "legacy");
-    ASTIA_CHECK(astia::net::legacy_ioctl(ASTIA_SIOCGIFADDR, request) == 0);
-    ASTIA_CHECK(request.value.address[4] == 192);
-    ASTIA_CHECK(request.value.address[7] == 77);
-
-    fill_name(request, "legacy");
-    ASTIA_CHECK(astia::net::legacy_ioctl(ASTIA_SIOCGIFNETMASK, request) == 0);
-    ASTIA_CHECK(request.value.netmask[4] == 255);
-    ASTIA_CHECK(request.value.netmask[7] == 0);
-
-    fill_name(request, "legacy");
-
-    request.value.flags = 0;
-
-    ASTIA_CHECK(astia::net::legacy_ioctl(ASTIA_SIOCSIFFLAGS, request) == 0);
-    ASTIA_CHECK((device.link_flags() & astia::net::link_admin_up) == 0);
-
-    fill_name(request, "legacy");
-
-    request.value.mtu = 1400;
-
-    ASTIA_CHECK(astia::net::legacy_ioctl(ASTIA_SIOCSIFMTU, request) == 0);
-    ASTIA_CHECK(static_cast<astia::u16>(device.mtu()) == 1400);
-
-    fill_name(request, "missing");
-    ASTIA_CHECK(astia::net::legacy_ioctl(ASTIA_SIOCGIFFLAGS, request) == -ENODEV);
-
-    ASTIA_CHECK(astia::net::devices().unregister_device(device));
 }
 
 ASTIA_TEST(route_select_uses_the_gateway_for_off_link_traffic) {

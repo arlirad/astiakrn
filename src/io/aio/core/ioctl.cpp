@@ -1,7 +1,5 @@
-#include <astia/api/netif.h>
 #include <astia/api/termios.h>
 #include <astia/atomic.hpp>
-#include <astia/net/ioctl.hpp>
 
 #include "../memory.hpp"
 #include "common.hpp"
@@ -71,11 +69,6 @@ namespace astia::io::aio::operations {
                 expected = sizeof(struct astia_tty_name);
                 output   = true;
             }
-            else if (astia::net::is_legacy_ioctl(sqe.offset)) {
-                expected = sizeof(astia_ifreq);
-                input    = astia::net::legacy_ioctl_input(sqe.offset);
-                output   = astia::net::legacy_ioctl_output(sqe.offset);
-            }
             else {
                 co_return -ENOTTY;
             }
@@ -93,11 +86,8 @@ namespace astia::io::aio::operations {
 
             constexpr usz termios_size  = sizeof(struct termios);
             constexpr usz tty_name_size = sizeof(struct astia_tty_name);
-            constexpr usz net_size      = sizeof(astia_ifreq);
             constexpr usz ioctl_storage_size =
-                termios_size > tty_name_size
-                    ? (termios_size > net_size ? termios_size : net_size)
-                    : (tty_name_size > net_size ? tty_name_size : net_size);
+                termios_size > tty_name_size ? termios_size : tty_name_size;
 
             alignas(8) u8 ioctl_storage[ioctl_storage_size]{};
 
@@ -109,22 +99,7 @@ namespace astia::io::aio::operations {
 
             long rc = 0;
 
-            if (astia::net::is_legacy_ioctl(sqe.offset)) {
-                proc::process* current = proc::current_process();
-                if (current == nullptr)
-                    co_return -ESRCH;
-
-                if (input && current->euid() != 0 &&
-                    astia::net::legacy_ioctl_change(sqe.offset))
-                    co_return -EPERM;
-
-                auto* request = reinterpret_cast<astia_ifreq*>(ioctl_storage);
-
-                rc = astia::net::legacy_ioctl(sqe.offset, *request);
-            }
-            else {
-                rc = handle->ioctl(sqe.offset, kernel_arg, expected);
-            }
+            rc = handle->ioctl(sqe.offset, kernel_arg, expected);
 
             if (rc >= 0 && sqe.offset == TIOCSCTTY)
                 rc = proc::acquire_controlling_terminal(handle);

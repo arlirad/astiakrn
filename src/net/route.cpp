@@ -1,3 +1,4 @@
+#include <astia/net/address_helper.hpp>
 #include <astia/net/control.hpp>
 #include <astia/net/link.hpp>
 #include <astia/net/registry.hpp>
@@ -58,14 +59,9 @@ namespace astia::net {
 
     namespace {
         protocol_id family_protocol(address_family family) {
-            switch (family) {
-            case address_family::inet:
-                return protocol_id::ipv4;
-            case address_family::inet6:
-                return protocol_id::ipv6;
-            default:
-                return protocol_id::none;
-            }
+            const mm::shptr<address_helper> helper = address_helper_for(family);
+
+            return helper ? helper->protocol() : protocol_id::none;
         }
 
         /// Source selection: prefer an address whose prefix covers the next
@@ -94,14 +90,9 @@ namespace astia::net {
     } // namespace
 
     u8 route_address_bytes(address_family family) {
-        switch (family) {
-        case address_family::inet:
-            return 4;
-        case address_family::inet6:
-            return 16;
-        default:
-            return 0;
-        }
+        const mm::shptr<address_helper> helper = address_helper_for(family);
+
+        return helper ? helper->width() : 0;
     }
 
     bool add_route(const route& value) {
@@ -240,6 +231,59 @@ namespace astia::net {
 
         if (protocol == protocol_id::none)
             return {};
+
+        if (is_limited_broadcast(destination)) {
+            const mm::shptr<address_helper> helper =
+                address_helper_for(destination.family);
+            if (!helper)
+                return {};
+
+            link* egress   = nullptr;
+            link* fallback = nullptr;
+
+            for (u32 i = 0; i < devices().count(); ++i) {
+                netdev* device = devices().at(i);
+
+                if (device == nullptr || device->attached() == nullptr)
+                    continue;
+
+                if (fallback == nullptr)
+                    fallback = device->attached();
+
+                // Prefer an interface that already owns an address of this
+                // family: an unconfigured one has nothing to send from.
+                if (choose_source(*device->attached(),
+                                  family_protocol(destination.family),
+                                  destination) != nullptr) {
+                    egress = device->attached();
+
+                    break;
+                }
+            }
+
+            if (egress == nullptr)
+                egress = fallback;
+
+            if (egress == nullptr)
+                return {};
+
+            route_decision decision{};
+
+            decision.egress   = egress;
+            decision.next_hop = destination;
+
+            if (const protocol_address* local = choose_source(
+                    *egress, family_protocol(destination.family), destination))
+                decision.source = address::from_address(destination.family, local->bytes,
+                                                        local->length);
+            else
+                decision.source = helper->wildcard();
+
+            if (!decision.source.valid())
+                return {};
+
+            return decision;
+        }
 
         const auto best =
             lookup_route(destination.family, span<const u8>(destination.bytes, width));

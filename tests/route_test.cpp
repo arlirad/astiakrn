@@ -1,6 +1,7 @@
 #include <astia/api/netlink.h>
 #include <astia/net/route.hpp>
 
+#include "support/address_helper_host.hpp"
 #include "support/test.hpp"
 
 #include <atomic>

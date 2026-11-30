@@ -6,6 +6,7 @@
 #include <astia/fs/socketer.hpp>
 #include <astia/init.hpp>
 #include <astia/mm/share.hpp>
+#include <astia/net/address_helper.hpp>
 #include <astia/net/control.hpp>
 #include <astia/net/link.hpp>
 #include <astia/net/registry.hpp>
@@ -54,30 +55,22 @@ namespace astia::net {
         }
 
         u16 wire_family(protocol_id protocol) {
-            switch (protocol) {
-            case protocol_id::ipv4:
-                return static_cast<u16>(address_family::inet);
-            case protocol_id::ipv6:
-                return static_cast<u16>(address_family::inet6);
-            default:
-                return static_cast<u16>(address_family::unspecified);
-            }
+            const mm::shptr<address_helper> helper =
+                address_helper_for_protocol(protocol);
+
+            return helper ? static_cast<u16>(helper->family())
+                          : static_cast<u16>(address_family::unspecified);
         }
 
         bool wire_protocol(u16 family, u8 length, protocol_id& protocol) {
-            if (family == static_cast<u16>(address_family::inet) && length == 4) {
-                protocol = protocol_id::ipv4;
+            const auto helper = address_helper_for(static_cast<address_family>(family));
 
-                return true;
-            }
+            if (!helper || length != helper->width())
+                return false;
 
-            if (family == static_cast<u16>(address_family::inet6) && length == 16) {
-                protocol = protocol_id::ipv6;
+            protocol = helper->protocol();
 
-                return true;
-            }
-
-            return false;
+            return true;
         }
 
         void fill_link(const netdev& device, u32 index, astia_nl_link& row) {
@@ -167,10 +160,6 @@ namespace astia::net {
         }
 
         bool wire_route(const astia_nl_route& request, netdev& device, net::route& out) {
-            if (request.family != static_cast<u16>(address_family::inet) &&
-                request.family != static_cast<u16>(address_family::inet6))
-                return false;
-
             const auto family = static_cast<address_family>(request.family);
 
             const u8 width = route_address_bytes(family);
