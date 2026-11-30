@@ -354,6 +354,10 @@ namespace astia::fs::filesystems {
         return -EROFS;
     }
 
+    long initrd_mount::chmod_verified(const char*, u64, file_permissions) {
+        return -EROFS;
+    }
+
     long initrd_mount::chown(const char*, uid_t, gid_t) {
         return -EROFS;
     }

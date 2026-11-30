@@ -97,7 +97,15 @@ namespace astia::fs {
         virtual gid_t           node_gid(const char* path) const;
         virtual file_timestamps node_timestamps(const char* path) const;
         virtual long            chmod(const char* path, file_permissions permissions);
-        virtual long            chown(const char* path, uid_t uid, gid_t gid);
+        /// Change permissions only when `path` still names the node in `inode`
+        /// (`0` when the mount cannot identify one).  Backends that resolve and
+        /// mutate under one namespace lock override this so a name swapped
+        /// since the caller checked it fails with -EAGAIN instead of changing
+        /// the replacement.  The default checks node_inode() then calls
+        /// chmod(), which is not atomic; ext4 relies on that default.
+        virtual long chmod_verified(const char* path, u64 inode,
+                                    file_permissions permissions);
+        virtual long chown(const char* path, uid_t uid, gid_t gid);
         /// Change ownership only when `path` still names the node in `inode`
         /// (`0` when the mount cannot identify one).  Backends that resolve and
         /// mutate under one namespace lock override this so a name swapped

@@ -374,6 +374,7 @@ namespace {
 
     bool swap_armed       = false;
     bool chown_swap_armed = false;
+    bool chmod_swap_armed = false;
 
     bool same_text(const char* left, const char* right) {
         while (*left != '\0' && *left == *right) {
@@ -475,6 +476,20 @@ namespace {
 
         aio::test_support::set_node_owner(path, uid_t{0}, gid_t{0});
         aio::test_support::set_node_identity(path, 7, 99);
+
+        return core::hook::outcome::pass;
+    }
+
+    core::hook::outcome swap_chmod_target(const char* path) {
+        if (!chmod_swap_armed || path == nullptr || !same_text(path, "/tmp/slot"))
+            return core::hook::outcome::pass;
+
+        chmod_swap_armed = false;
+
+        aio::test_support::set_node_owner(path, uid_t{0}, gid_t{0});
+        aio::test_support::set_node_identity(path, 7, 99);
+        aio::test_support::set_node_mode(
+            path, fs::file_mode(fs::file_type::regular, fs::file_permissions(0777)));
 
         return core::hook::outcome::pass;
     }
@@ -2389,6 +2404,114 @@ ASTIA_TEST(aio_filesystem_chmod_root_bypasses_search) {
 
     ASTIA_CHECK(submit_chmod_path(path, 0600) == 0);
     ASTIA_CHECK(last_chmod_path().called);
+
+    restore_credentials();
+}
+
+ASTIA_TEST(aio_filesystem_chmod_changes_the_checked_target) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_process_credentials(uid_t{1000}, gid_t{1000});
+    set_file("/tmp/slot", 0644, uid_t{1000}, gid_t{1000});
+    set_node_identity("/tmp/slot", 7, 42);
+
+    char path[] = "/tmp/slot";
+
+    ASTIA_CHECK(submit_chmod_path(path, 0600) == 0);
+
+    const chmod_record& call = last_chmod_path();
+
+    ASTIA_CHECK(call.called);
+    ASTIA_CHECK(same_text(call.path, path));
+    ASTIA_CHECK(call.permissions.raw() == 0600);
+
+    restore_credentials();
+}
+
+ASTIA_TEST(aio_filesystem_chmod_rejects_target_swapped_after_check) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_process_credentials(uid_t{1000}, gid_t{1000});
+    set_file("/tmp/slot", 0644, uid_t{1000}, gid_t{1000});
+    set_node_identity("/tmp/slot", 7, 42);
+    set_file("/tmp/original", 0644, uid_t{1000}, gid_t{1000});
+    set_node_identity("/tmp/original", 7, 42);
+
+    chmod_swap_armed = true;
+
+    ASTIA_CHECK(fs::events::chmod_checked::add("issue1266", core::hook::priority::normal,
+                                               &swap_chmod_target));
+
+    char path[] = "/tmp/slot";
+
+    ASTIA_CHECK(submit_chmod_path(path, 0666) == -EAGAIN);
+    ASTIA_CHECK(!last_chmod_path().called);
+
+    ASTIA_CHECK(fs::node_mode("/tmp/original").permissions().raw() == 0644);
+    ASTIA_CHECK(fs::node_mode("/tmp/slot").permissions().raw() == 0777);
+
+    ASTIA_CHECK(fs::events::chmod_checked::remove("issue1266"));
+
+    chmod_swap_armed = false;
+
+    restore_credentials();
+}
+
+ASTIA_TEST(aio_filesystem_chmod_denies_non_owner) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_process_credentials(uid_t{1000}, gid_t{1000});
+    set_file("/tmp/slot", 0644, uid_t{2000}, gid_t{2000});
+    set_node_identity("/tmp/slot", 7, 42);
+
+    char path[] = "/tmp/slot";
+
+    ASTIA_CHECK(submit_chmod_path(path, 0666) == -EPERM);
+    ASTIA_CHECK(!last_chmod_path().called);
+
+    restore_credentials();
+}
+
+ASTIA_TEST(aio_filesystem_chmod_follows_final_symlink) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_process_credentials(uid_t{1000}, gid_t{1000});
+    set_node_mode("/tmp/link",
+                  fs::file_mode(fs::file_type::symlink, fs::file_permissions(0777)));
+    set_node_owner("/tmp/link", uid_t{1000}, gid_t{1000});
+    set_node_identity("/tmp/link", 7, 42);
+
+    char path[] = "/tmp/link";
+
+    ASTIA_CHECK(submit_chmod_path(path, 0600) == 0);
+    ASTIA_CHECK(last_resolve_follow_final());
+    ASTIA_CHECK(last_chmod_path().called);
+
+    restore_credentials();
+}
+
+ASTIA_TEST(aio_filesystem_chmod_changes_directory_mode) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_process_credentials(uid_t{1000}, gid_t{1000});
+    set_directory("/tmp/dir", 0755, uid_t{1000}, gid_t{1000});
+    set_node_identity("/tmp/dir", 7, 42);
+
+    char path[] = "/tmp/dir";
+
+    ASTIA_CHECK(submit_chmod_path(path, 0700) == 0);
+    ASTIA_CHECK(last_chmod_path().called);
+    ASTIA_CHECK(last_chmod_path().permissions.raw() == 0700);
 
     restore_credentials();
 }

@@ -152,6 +152,11 @@ namespace astia::fs::filesystems {
     }
 
     long tmpfs_mount::chmod(const char* path, file_permissions permissions) {
+        return chmod_verified(path, 0, permissions);
+    }
+
+    long tmpfs_mount::chmod_verified(const char* path, u64 inode,
+                                     file_permissions permissions) {
         core::spinlock_guard guard(_namespace_lock);
 
         if (path == nullptr || path[0] != '/')
@@ -162,6 +167,10 @@ namespace astia::fs::filesystems {
 
         for (u32 i = 0; i < node_capacity(); ++i) {
             if (entry_table()[i].used && string_equal(entry_table()[i].path, path)) {
+                if (inode != 0 && (!entry_table()[i].target ||
+                                   entry_table()[i].target->inode() != inode))
+                    return -EAGAIN;
+
                 entry_table()[i].mode = entry_table()[i].mode.chmod(permissions);
 
                 if (entry_table()[i].target)

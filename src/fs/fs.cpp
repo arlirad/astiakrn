@@ -1674,6 +1674,31 @@ namespace astia::fs {
                                            permissions);
     }
 
+    long chmod_verified(const char* path, const node_identity& expected,
+                        file_permissions permissions) {
+        if (path == nullptr || path[0] != '/')
+            return -EINVAL;
+
+        mount_operation operation(path);
+
+        if (!operation)
+            return -ENOENT;
+
+        if (expected.device != 0 && operation.instance()->device() != expected.device)
+            return -EAGAIN;
+
+        if (operation.instance()->read_only())
+            return -EROFS;
+
+        long unix_rc = unix_chmod_path(path, operation.instance(), permissions);
+
+        if (unix_rc != -ENOENT)
+            return unix_rc;
+
+        return operation.instance()->chmod_verified(
+            relative_path(*operation.entry(), path), expected.inode, permissions);
+    }
+
     long chown_verified(const char* path, const node_identity& expected, uid_t uid,
                         gid_t gid) {
         if (path == nullptr || path[0] != '/')

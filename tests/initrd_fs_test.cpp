@@ -211,5 +211,7 @@ ASTIA_TEST(initrd_mount_is_read_only) {
     ASTIA_CHECK(mount.link("/a", "/b") == -EROFS);
     ASTIA_CHECK(mount.symlink("/a", "/b") == -EROFS);
     ASTIA_CHECK(mount.chmod("/a", astia::fs::default_file_permissions) == -EROFS);
+    ASTIA_CHECK(mount.chmod_verified("/a", 1, astia::fs::default_file_permissions) ==
+                -EROFS);
     ASTIA_CHECK(mount.chown("/a", astia::uid_t{0}, astia::gid_t{0}) == -EROFS);
 }
