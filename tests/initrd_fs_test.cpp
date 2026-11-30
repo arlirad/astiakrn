@@ -202,10 +202,9 @@ ASTIA_TEST(initrd_mount_is_read_only) {
     astia::fs::filesystems::initrd_mount mount;
 
     ASTIA_CHECK(mount.read_only());
-    ASTIA_CHECK(mount.mkdir("/x", astia::fs::file_mode(
-                                      astia::fs::file_type::directory,
-                                      astia::fs::default_directory_permissions)) ==
-                -EROFS);
+    ASTIA_CHECK(mount.mkdir("/x", astia::fs::creation_attributes{
+                                      astia::fs::default_directory_permissions,
+                                      astia::uid_t{}, astia::gid_t{}}) == -EROFS);
     ASTIA_CHECK(mount.unlink("/x", false) == -EROFS);
     ASTIA_CHECK(mount.rename("/a", "/b") == -EROFS);
     ASTIA_CHECK(mount.link("/a", "/b") == -EROFS);

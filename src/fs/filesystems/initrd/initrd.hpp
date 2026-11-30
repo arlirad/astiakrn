@@ -35,11 +35,11 @@ namespace astia::fs::filesystems {
 
         mm::shptr<open_file> open(const char* path, u32 flags,
                                   long* error = nullptr) override;
-        long                 mkdir(const char* path, file_mode mode) override;
-        long                 unlink(const char* path, bool directory) override;
-        long                 rename(const char* old_path, const char* new_path) override;
-        long                 link(const char* old_path, const char* new_path) override;
-        long                 symlink(const char* target, const char* path) override;
+        long      mkdir(const char* path, const creation_attributes& attributes) override;
+        long      unlink(const char* path, bool directory) override;
+        long      rename(const char* old_path, const char* new_path) override;
+        long      link(const char* old_path, const char* new_path) override;
+        long      symlink(const char* target, const char* path) override;
         long      chmod(const char* path, file_permissions permissions) override;
         long      chmod_verified(const char* path, u64 inode,
                                  file_permissions permissions) override;

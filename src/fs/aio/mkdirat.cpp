@@ -1,4 +1,5 @@
 #include "../../io/aio/handler.hpp"
+#include "../events.hpp"
 #include "common.hpp"
 
 namespace astia::io::aio::operations {
@@ -46,13 +47,16 @@ namespace astia::io::aio::operations {
             if (!requested.has_value)
                 co_return -EINVAL;
 
-            const long rc = fs::make_directory(
-                resolved, fs::apply_umask(requested.value, current->umask()));
-            if (rc >= 0)
-                (void) fs::chown_path(resolved, uid_t{current->euid()},
-                                      gid_t{current->egid()});
+            // Ownership is part of the creation itself.  A pathname chown
+            // afterwards would resolve the name a second time and could follow
+            // a replacement symlink, handing an arbitrary file to the caller.
+            const fs::creation_attributes attributes{
+                fs::apply_umask(requested.value, current->umask()).permissions(),
+                uid_t{current->euid()}, gid_t{current->egid()}};
 
-            co_return static_cast<i32>(rc);
+            fs::events::mkdir_checked::emit(resolved);
+
+            co_return static_cast<i32>(fs::make_directory(resolved, attributes));
         }
     };
 

@@ -153,9 +153,10 @@ namespace astia::fs {
         return file_permissions(static_cast<u16>(permissions.raw() & allowed));
     }
 
-    /// Final metadata for a node created by an open.  A filesystem applies it
-    /// while the node is still unpublished, so no observer can see the
-    /// temporary default permissions.
+    /// Final metadata for a node created by an open or by a namespace
+    /// creation call (mkdir/mkfifo).  A filesystem applies it while the node is
+    /// still unpublished, so no observer can see the temporary default
+    /// permissions and no later pathname lookup decides the owner.
     struct creation_attributes {
         file_permissions permissions{};
         uid_t            uid{};

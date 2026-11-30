@@ -53,6 +53,7 @@ namespace astia::io::aio::test_support {
         chmod_record         last_chmod_path_record;
         creation_record      last_creation_record;
         mkdir_record         last_mkdir_record;
+        mkfifo_record        last_mkfifo_record;
         symlink_record       last_symlink_record;
         remove_record        last_remove_path_record;
         link_record          last_link_record;
@@ -467,6 +468,7 @@ namespace astia::io::aio::test_support {
         last_chmod_path_record = {};
         last_creation_record   = {};
         last_mkdir_record      = {};
+        last_mkfifo_record     = {};
         timer_hz_value         = 1000;
         timer_ticks_value      = 0;
         generation_value       = 0;
@@ -504,6 +506,10 @@ namespace astia::io::aio::test_support {
 
     const mkdir_record& last_mkdir() {
         return detail::last_mkdir_record;
+    }
+
+    const mkfifo_record& last_mkfifo() {
+        return detail::last_mkfifo_record;
     }
 
     const symlink_record& last_symlink() {
@@ -1676,9 +1682,19 @@ namespace astia::fs {
         return chmod_path(path, permissions);
     }
 
-    long chown_path(const char*, uid_t uid, gid_t gid, bool follow_final) {
+    long chown_path(const char* path, uid_t uid, gid_t gid, bool follow_final) {
         ::astia::io::aio::test_support::detail::last_chown_path_record = {true, uid, gid,
                                                                           follow_final};
+
+        // Apply the change to the recorded node so tests can tell whether a
+        // mutation reached the replacement instead of the checked node.
+        auto* entry = ::astia::io::aio::test_support::detail::find_override(path, false);
+
+        if (entry != nullptr) {
+            entry->uid       = uid;
+            entry->gid       = gid;
+            entry->owner_set = true;
+        }
 
         return 0;
     }
@@ -1711,21 +1727,38 @@ namespace astia::fs {
         return 0;
     }
 
-    long make_directory(const char* path, file_mode mode) {
+    long make_directory(const char* path, const creation_attributes& attributes) {
         auto& record = ::astia::io::aio::test_support::detail::last_mkdir_record;
 
-        record        = {};
-        record.called = true;
-        record.mode   = mode;
+        record            = {};
+        record.called     = true;
+        record.attributes = attributes;
 
         ::astia::io::aio::test_support::detail::copy_text(record.path, fs::path_max,
                                                           path != nullptr ? path : "");
 
-        return 0;
+        // Mirror tmpfs: a name that already exists is refused, so a
+        // replacement planted after the handler's checks is never adopted.
+        auto* existing =
+            ::astia::io::aio::test_support::detail::find_override(path, false);
+
+        return existing != nullptr && existing->mode_set ? -EEXIST : 0;
     }
 
-    long make_fifo(const char*, file_mode) {
-        return 0;
+    long make_fifo(const char* path, const creation_attributes& attributes) {
+        auto& record = ::astia::io::aio::test_support::detail::last_mkfifo_record;
+
+        record            = {};
+        record.called     = true;
+        record.attributes = attributes;
+
+        ::astia::io::aio::test_support::detail::copy_text(record.path, fs::path_max,
+                                                          path != nullptr ? path : "");
+
+        auto* existing =
+            ::astia::io::aio::test_support::detail::find_override(path, false);
+
+        return existing != nullptr && existing->mode_set ? -EEXIST : 0;
     }
 
     long remove_path(const char* path, bool directory) {

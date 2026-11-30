@@ -1,4 +1,5 @@
 #include "../../io/aio/handler.hpp"
+#include "../events.hpp"
 #include "common.hpp"
 
 namespace astia::io::aio::operations {
@@ -45,13 +46,15 @@ namespace astia::io::aio::operations {
             if (!requested.has_value || !requested.value.is_fifo())
                 co_return -EINVAL;
 
-            const long rc = fs::make_fifo(
-                resolved, fs::apply_umask(requested.value, current->umask()));
-            if (rc >= 0)
-                (void) fs::chown_path(resolved, uid_t{current->euid()},
-                                      gid_t{current->egid()});
+            // Ownership is assigned while the FIFO is still unpublished.  No
+            // pathname chown follows, so a replacement name is never chowned.
+            const fs::creation_attributes attributes{
+                fs::apply_umask(requested.value, current->umask()).permissions(),
+                uid_t{current->euid()}, gid_t{current->egid()}};
 
-            co_return static_cast<i32>(rc);
+            fs::events::mkfifo_checked::emit(resolved);
+
+            co_return static_cast<i32>(fs::make_fifo(resolved, attributes));
         }
     };
 

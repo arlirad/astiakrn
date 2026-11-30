@@ -110,10 +110,15 @@ namespace astia::fs {
        retained mount/inode identity, never a caller-supplied path. */
     long read_directory(const mm::shptr<open_file>& directory, u64 index, char* name,
                         u32 capacity, file_type* type, u64* inode);
-    long make_directory(const char* path, file_mode mode);
-    /// Create a named FIFO.  The mode must name the FIFO type; permissions
-    /// are used verbatim, so the caller applies its umask first.
-    long make_fifo(const char* path, file_mode mode);
+    /// Create a directory.  `attributes` carries the final permissions (the
+    /// caller applies its umask first) and owner, which the mount applies
+    /// before publishing the node.  A name that appears between the caller's
+    /// resolution and the creation fails with -EEXIST; nothing is chowned
+    /// afterwards.
+    long make_directory(const char* path, const creation_attributes& attributes);
+    /// Create a named FIFO.  `attributes` is applied before publication, the
+    /// same way make_directory() applies it.
+    long make_fifo(const char* path, const creation_attributes& attributes);
     long remove_path(const char* path, bool directory);
     /// remove_path() counterpart that removes only the node the caller
     /// checked.  `expected` is the identity captured from the resolution the
