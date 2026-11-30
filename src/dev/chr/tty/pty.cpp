@@ -292,8 +292,8 @@ namespace astia::dev {
             return -EIO;
 
         if (request.direction() == io::direction::input && !master_open()) {
-            const long result =
-                tty::read(request.buffer(), request.length(), request.offset());
+            const long result = read_for(request.owner(), request.buffer(),
+                                         request.length(), request.offset());
 
             return result == 0 ? -EIO : result;
         }

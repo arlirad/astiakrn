@@ -11,8 +11,10 @@
 // supplies these from proc.cpp; weak declarations preserve that small test
 // seam without making tty invent process identities.
 namespace astia::proc {
-    terminal_access_result terminal_read_allowed(pgrp_t) __attribute__((weak));
-    terminal_access_result terminal_write_allowed(pgrp_t, bool) __attribute__((weak));
+    terminal_access_result terminal_read_allowed(const io::submitter&, pgrp_t)
+        __attribute__((weak));
+    terminal_access_result terminal_write_allowed(const io::submitter&, pgrp_t, bool)
+        __attribute__((weak));
     terminal_access_result terminal_set_foreground_allowed(pgrp_t, pgrp_t)
         __attribute__((weak));
     i64 terminal_signal_foreground(pgrp_t, signal_number) __attribute__((weak));
@@ -53,7 +55,8 @@ namespace astia::dev {
         constexpr u64 vtime_tick_ns = 100000000;
     }
 
-    long tty::read_available(void* buf, u32 len, u64 off, bool allow_short) {
+    long tty::read_available(void* buf, u32 len, u64 off, bool allow_short,
+                             const io::submitter& submitter) {
         (void) off;
 
         pgrp_t foreground;
@@ -65,7 +68,7 @@ namespace astia::dev {
         }
 
         if (proc::terminal_read_allowed != nullptr) {
-            const auto access = proc::terminal_read_allowed(foreground);
+            const auto access = proc::terminal_read_allowed(submitter, foreground);
 
             const long error = terminal_access_error(access, -EIO);
             if (error != 0)
@@ -115,7 +118,11 @@ namespace astia::dev {
     }
 
     long tty::read(void* buf, u32 len, u64 off) {
-        return read_available(buf, len, off, false);
+        return read_for(io::submitter{}, buf, len, off);
+    }
+
+    long tty::read_for(const io::submitter& submitter, void* buf, u32 len, u64 off) {
+        return read_available(buf, len, off, false, submitter);
     }
 
     bool tty::onlcr_lf_pending() {
@@ -131,6 +138,11 @@ namespace astia::dev {
     }
 
     long tty::write(const void* buf, u32 len, u64 off) {
+        return write_for(io::submitter{}, buf, len, off);
+    }
+
+    long tty::write_for(const io::submitter& submitter, const void* buf, u32 len,
+                        u64 off) {
         (void) off;
 
         pgrp_t foreground;
@@ -150,7 +162,7 @@ namespace astia::dev {
         }
 
         if (proc::terminal_write_allowed != nullptr) {
-            const auto access = proc::terminal_write_allowed(foreground, tostop);
+            const auto access = proc::terminal_write_allowed(submitter, foreground, tostop);
 
             const long error = terminal_access_error(access, -EIO);
             if (error != 0)
@@ -212,6 +224,8 @@ namespace astia::dev {
 
         bool eof_pending;
 
+        const io::submitter submitter = request.owner();
+
         {
             arch::interrupt_spinlock_guard guard(_state_lock);
 
@@ -221,7 +235,7 @@ namespace astia::dev {
 
         if (request.direction() == io::direction::output) {
             const long result =
-                write(request.buffer(), request.length(), request.offset());
+                write_for(submitter, request.buffer(), request.length(), request.offset());
 
             if (result == 0 && request.length() != 0 && request.nonblock())
                 return -EAGAIN;
@@ -233,7 +247,8 @@ namespace astia::dev {
         // zero.  Consume it here so the generic async engine does not
         // interpret zero as another "park" result.
         if ((current.c_lflag & ICANON) != 0 && eof_pending) {
-            (void) read(request.buffer(), request.length(), request.offset());
+            (void) read_for(submitter, request.buffer(), request.length(),
+                            request.offset());
             request.complete(true);
 
             return 0;
@@ -242,8 +257,9 @@ namespace astia::dev {
         const bool timeout_read = request.timeout_expired();
         const long count =
             timeout_read ? read_available(request.buffer(), request.length(),
-                                          request.offset(), true)
-                         : read(request.buffer(), request.length(), request.offset());
+                                          request.offset(), true, submitter)
+                         : read_for(submitter, request.buffer(), request.length(),
+                                    request.offset());
         if (count < 0)
             return count;
 

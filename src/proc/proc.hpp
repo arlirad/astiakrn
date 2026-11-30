@@ -104,8 +104,10 @@ namespace astia::proc {
     };
 
     i64 terminal_signal_foreground(pgrp_t foreground, signal_number signal);
-    terminal_access_result terminal_read_allowed(pgrp_t foreground);
-    terminal_access_result terminal_write_allowed(pgrp_t foreground, bool tostop);
+    terminal_access_result terminal_read_allowed(const io::submitter& submitter,
+                                                 pgrp_t               foreground);
+    terminal_access_result terminal_write_allowed(const io::submitter& submitter,
+                                                  pgrp_t foreground, bool tostop);
     terminal_access_result terminal_set_foreground_allowed(pgrp_t foreground,
                                                            pgrp_t requested);
     bool                   has_controlling_terminal();

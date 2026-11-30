@@ -658,6 +658,10 @@ namespace astia::io::aio::dispatch {
 
             p->operation->heap_owned(true);
 
+            p->operation->request().owner(
+                slot.owner ? submitter{slot.owner.get(), slot.owner->pid()}
+                           : submitter{});
+
             if (!p->operation->request().park_device()) {
                 p->done = true;
 

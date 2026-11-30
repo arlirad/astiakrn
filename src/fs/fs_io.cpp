@@ -1,6 +1,7 @@
 #include <astia/fs.hpp>
 #include <astia/mapping.hpp>
 
+#include "../proc/proc.hpp"
 #include "../sys/aio.hpp"
 
 namespace astia::fs {
@@ -104,9 +105,14 @@ namespace astia::fs {
 
                 auto& request = operation->request();
 
+                proc::process* caller = proc::current_process();
+
                 request.nonblock(nonblock);
                 request.call_context(call_context);
                 request.wake_handler_set(wake_file, node);
+                request.owner(caller == nullptr
+                                  ? io::submitter{}
+                                  : io::submitter{caller, caller->pid()});
 
                 if (!request.park_device()) {
                     if (total != 0)
