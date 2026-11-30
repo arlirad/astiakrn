@@ -19,6 +19,8 @@ namespace astia::tcp {
         flag_psh = 0x008,
         flag_ack = 0x010,
         flag_urg = 0x020,
+        flag_ece = 0x040,
+        flag_cwr = 0x080,
     };
 
     /// TCP header without options (RFC 9293, 20 bytes).

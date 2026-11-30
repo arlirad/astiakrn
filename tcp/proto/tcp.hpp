@@ -118,6 +118,20 @@ namespace astia::tcp {
         bool rtt_pending       = false;
         bool syn_retransmitted = false;
 
+        /// Delayed ACK: one pending ACK, flushed on a second segment, a
+        /// timer expiry, an out-of-order segment, FIN or a window change.
+        static constexpr u64 delayed_ack_ticks = 200;
+
+        bool delayed_ack     = false;
+        bool ack_timer_armed = false;
+
+        /// ECN negotiation and congestion response.  `ecn_cwr` asks the next
+        /// data segment to carry CWR; `ecn_ce_seen` limits one reduction per
+        /// congestion episode.
+        bool ecn_enabled = false;
+        bool ecn_cwr     = false;
+        bool ecn_ce_seen = false;
+
         /// Passive-open backlog: unaccepted children allowed on a listener.
         u8   backlog  = default_backlog;
         bool accepted = false;
@@ -345,6 +359,10 @@ namespace astia::tcp {
         void stop_persist(connection& value);
         void persist(connection& value);
 
+        bool arm_delayed_ack(connection& value);
+        void flush_delayed_ack(connection& value);
+        void delayed_ack_fire(connection& value);
+
         void restart_keepalive(connection& value);
         void touch_keepalive(connection& value);
         void stop_keepalive(connection& value);
@@ -360,6 +378,14 @@ namespace astia::tcp {
 
         /// Randomised initial sequence number (RFC 9293, 3.4.1).
         u32 next_isn();
+
+        /// Stateless SYN-cookie value.  Low bits carry negotiation flags so
+        /// the final ACK can restore TS/SACK/window-scale/ECN state.
+        u32 cookie(const endpoint& local, const endpoint& remote, u8 epoch,
+                   u8 flags) const;
+
+        bool accept_cookie(const endpoint& local, const endpoint& remote,
+                           u32 value) const;
 
         /// Encode MSS/SACK-permitted/timestamps/SACK options.  Returns the
         /// option length in bytes (already padded to a multiple of four).
@@ -388,6 +414,7 @@ namespace astia::tcp {
         static void time_wait_trampoline(void* context);
         static void persist_trampoline(void* context);
         static void keepalive_trampoline(void* context);
+        static void delayed_ack_trampoline(void* context);
 
         friend struct state_scope;
 
@@ -398,6 +425,7 @@ namespace astia::tcp {
         connection::waiter*    _wake_head = nullptr;
 
         connection _connections[max_connections]{};
-        u32        _isn_state = 0;
+        u32        _isn_state     = 0;
+        u32        _cookie_secret = 0;
     };
 } // namespace astia::tcp

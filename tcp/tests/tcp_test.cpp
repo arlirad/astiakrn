@@ -452,9 +452,10 @@ namespace {
 
     struct capture_ipv4 final : astia::net::protocol {
         alignas(8) u8 segment[2048]{};
-        u32                 length  = 0;
-        u32                 sends   = 0;
-        bool                saw_tcp = false;
+        u32                 length        = 0;
+        u32                 sends         = 0;
+        bool                saw_tcp       = false;
+        u8                  traffic_class = 0;
         astia::net::address source{};
         astia::net::address destination{};
 
@@ -476,9 +477,11 @@ namespace {
             }
 
             ++sends;
-            saw_tcp     = request.upper == astia::net::protocol_id::tcp;
-            source      = request.source;
-            destination = request.destination;
+            saw_tcp       = request.upper == astia::net::protocol_id::tcp;
+            traffic_class = request.traffic_class;
+            traffic_class = request.traffic_class;
+            source        = request.source;
+            destination   = request.destination;
 
             co_return astia::error_t::enone;
         }
@@ -582,6 +585,8 @@ namespace {
                                remote_ip, local_ip);
 
         receive(protocol, link, segment, length, remote_ip, local_ip);
+
+        astia::test::timer_advance(astia::tcp::connection::delayed_ack_ticks);
 
         assert(child->buffered() == 5);
         assert(static_cast<u32>(last_header(ipv4).acknowledgement) == 106);
@@ -1070,6 +1075,8 @@ void test_out_of_order_reassembly() {
 
     receive(protocol, link, segment, length, remote_ip, local_ip);
 
+    astia::test::timer_advance(astia::tcp::connection::delayed_ack_ticks);
+
     assert(child->buffered() == 10);
     assert(static_cast<u32>(last_header(ipv4).acknowledgement) == base + 10);
     assert(last_header(ipv4).window ==
@@ -1150,6 +1157,8 @@ void test_receive_queue_overflow() {
 
     deliver(protocol, link, *child, child->rcv_nxt, extra, sizeof extra);
 
+    astia::test::timer_advance(astia::tcp::connection::delayed_ack_ticks);
+
     assert(child->buffered() == sizeof extra);
     assert(child->rcv_nxt == accepted_nxt + sizeof extra);
     assert(static_cast<u32>(last_header(ipv4).acknowledgement) == child->rcv_nxt);
@@ -1198,6 +1207,8 @@ void test_receive_queue_partial_window() {
         offset += chunk;
     }
 
+    astia::test::timer_advance(astia::tcp::connection::delayed_ack_ticks);
+
     assert(child->buffered() == queued);
     assert(last_header(ipv4).window == capacity - queued);
 
@@ -1232,6 +1243,8 @@ void test_receive_queue_partial_window() {
     const u32 remaining = static_cast<u32>(sizeof extra) - partial;
 
     deliver(protocol, link, *child, child->rcv_nxt, extra + partial, remaining);
+
+    astia::test::timer_advance(astia::tcp::connection::delayed_ack_ticks);
 
     assert(child->buffered() == remaining);
     assert(static_cast<u32>(last_header(ipv4).acknowledgement) == child->rcv_nxt);
@@ -1664,15 +1677,39 @@ void test_listener_backlog_and_accept_once() {
 
     receive(protocol, link, segment, length, remote_ip, local_ip);
 
-    // A full backlog drops the SYN: no SYN-ACK and no new TCB.
-    assert(ipv4.sends == sends);
+    // A full backlog answers statelessly with a SYN cookie instead of
+    // dropping the SYN; no TCB exists until the final ACK.
+    assert(ipv4.sends == sends + 1);
+    assert((last_header(ipv4).flags() & astia::tcp::flag_syn) != 0);
+    assert((last_header(ipv4).flags() & astia::tcp::flag_ack) != 0);
+    assert(static_cast<u32>(last_header(ipv4).acknowledgement) == 301);
+    assert(protocol.connection_count() == 3); // listener + two children
 
     auto* second = protocol.accept(*listener);
 
     assert(second != nullptr);
     assert(second != first);
     assert(protocol.accept(*listener) == nullptr);
-    assert(protocol.connection_count() == 3); // listener + two children
+
+    const u32 cookie_sequence = static_cast<u32>(last_header(ipv4).sequence);
+
+    length = build_segment(segment, 40002, 80, 301, cookie_sequence + 1,
+                           astia::tcp::flag_ack, nullptr, 0, remote_ip, local_ip);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    // The cookie validates and materialises the child without a half-open
+    // TCB ever existing.
+    assert(protocol.connection_count() == 4);
+
+    auto* cooked = protocol.accept(*listener);
+
+    assert(cooked != nullptr);
+    assert(cooked != first);
+    assert(cooked != second);
+    assert(cooked->state == astia::tcp::connection_state::established);
+    assert(cooked->snd_una == cookie_sequence + 1);
+    assert(protocol.accept(*listener) == nullptr);
 
     astia::net::unregister_protocol(ipv4);
     astia::net::unregister_protocol(protocol);
@@ -2424,6 +2461,8 @@ void test_sack_receiver_reports_blocks() {
 
     receive(protocol, link, segment, length, remote_ip, local_ip);
 
+    astia::test::timer_advance(astia::tcp::connection::delayed_ack_ticks);
+
     const test_options filled = read_options(ipv4.segment, ipv4.length);
 
     assert(filled.block_count == 0);
@@ -2584,6 +2623,8 @@ void test_window_scaling_negotiation() {
                            remote_ip, local_ip);
 
     receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    astia::test::timer_advance(astia::tcp::connection::delayed_ack_ticks);
 
     assert(last_header(ipv4).window == (astia::tcp::connection::rx_capacity - 1000) >>
                                            astia::tcp::connection::window_shift);
@@ -3226,6 +3267,221 @@ void test_mtu_recovers_upward() {
     astia::net::unregister_protocol(protocol);
 }
 
+void test_syn_cookie_preserves_negotiation() {
+    astia::test::timer_reset();
+
+    astia::tcp::tcp_protocol protocol;
+    capture_ipv4             ipv4;
+    capture_link             link;
+
+    assert(astia::net::register_protocol(protocol));
+    assert(astia::net::register_protocol(ipv4));
+
+    auto* listener = protocol.listen(endpoint_of(local_ip, 80), 1);
+
+    assert(listener != nullptr);
+
+    u8  segment[256]{};
+    usz length = build_segment(segment, 40000, 80, 100, 0, astia::tcp::flag_syn, nullptr,
+                               0, remote_ip, local_ip);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    test_options syn{};
+
+    syn.mss          = 1200;
+    syn.sack         = true;
+    syn.timestamp    = true;
+    syn.tsval        = 500;
+    syn.window_scale = true;
+    syn.ws_shift     = 2;
+
+    length = build_segment_with_options(segment, 40001, 80, 200, 0, astia::tcp::flag_syn,
+                                        nullptr, 0, remote_ip, local_ip, 4096, syn);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    const test_options synack = read_options(ipv4.segment, ipv4.length);
+
+    assert(synack.timestamp);
+    assert(synack.sack);
+    assert(synack.window_scale);
+    assert(synack.ws_shift == astia::tcp::connection::window_shift);
+
+    const u32 cookie = static_cast<u32>(last_header(ipv4).sequence);
+
+    test_options ack{};
+
+    ack.timestamp = true;
+    ack.tsval     = 600;
+    ack.tsecr     = synack.tsval;
+
+    length = build_segment_with_options(segment, 40001, 80, 201, cookie + 1,
+                                        astia::tcp::flag_ack, nullptr, 0, remote_ip,
+                                        local_ip, 1000, ack);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    auto* filler = protocol.accept(*listener);
+
+    assert(filler != nullptr);
+    assert(filler->state == astia::tcp::connection_state::syn_received);
+
+    auto* child = protocol.accept(*listener);
+
+    assert(child != nullptr);
+    assert(child->state == astia::tcp::connection_state::established);
+    assert(child->ts_enabled);
+    assert(child->sack_ok);
+    assert(child->ws_enabled);
+    assert(child->snd_wscale == 2);
+    assert(child->peer_window == 4000);
+
+    // A tampered cookie must not materialise a TCB.
+    const u32 count = protocol.connection_count();
+    const u32 sends = ipv4.sends;
+
+    length = build_segment_with_options(segment, 40002, 80, 301, cookie + 2,
+                                        astia::tcp::flag_ack, nullptr, 0, remote_ip,
+                                        local_ip, 1000, ack);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    assert(protocol.connection_count() == count);
+    assert(ipv4.sends == sends + 1);
+    assert((last_header(ipv4).flags() & astia::tcp::flag_rst) != 0);
+
+    astia::net::unregister_protocol(ipv4);
+    astia::net::unregister_protocol(protocol);
+}
+
+void test_ecn_negotiation_and_response() {
+    astia::test::timer_reset();
+
+    astia::tcp::tcp_protocol protocol;
+    capture_ipv4             ipv4;
+    capture_link             link;
+
+    assert(astia::net::register_protocol(protocol));
+    assert(astia::net::register_protocol(ipv4));
+
+    astia::tcp::route path{};
+
+    path.egress           = &link;
+    path.link_destination = astia::net::address::from_packet(peer_mac, 6);
+    path.source           = address_of(local_ip);
+    path.destination      = address_of(remote_ip);
+
+    auto* value =
+        protocol.connect(endpoint_of(local_ip, 40000), endpoint_of(remote_ip, 80), path);
+
+    assert(value != nullptr);
+    assert((last_header(ipv4).flags() & astia::tcp::flag_ece) != 0);
+    assert((last_header(ipv4).flags() & astia::tcp::flag_cwr) != 0);
+
+    test_options reply{};
+
+    reply.mss = 536;
+
+    u8  segment[256]{};
+    usz length = build_segment_with_options(segment, 80, 40000, 500, value->snd_nxt,
+                                            astia::tcp::flag_syn | astia::tcp::flag_ack |
+                                                astia::tcp::flag_ece,
+                                            nullptr, 0, remote_ip, local_ip, 4096, reply);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    assert(value->ecn_enabled);
+
+    u8 payload[100]{};
+
+    assert(protocol.try_send(*value, astia::span<const u8>(payload, sizeof payload)) ==
+           100);
+
+    assert(ipv4.traffic_class == 1); // ECT(0)
+    assert((last_header(ipv4).flags() & astia::tcp::flag_cwr) == 0);
+
+    length = build_segment(segment, 80, 40000, value->rcv_nxt, value->snd_nxt,
+                           astia::tcp::flag_ack | astia::tcp::flag_ece, nullptr, 0,
+                           remote_ip, local_ip);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    assert(value->ecn_ce_seen);
+    assert(value->ecn_cwr);
+    assert(value->cwnd == value->ssthresh);
+
+    assert(protocol.try_send(*value, astia::span<const u8>(payload, sizeof payload)) ==
+           100);
+
+    assert((last_header(ipv4).flags() & astia::tcp::flag_cwr) != 0);
+    assert(!value->ecn_cwr);
+
+    astia::net::unregister_protocol(ipv4);
+    astia::net::unregister_protocol(protocol);
+}
+
+void test_delayed_ack_rules() {
+    astia::test::timer_reset();
+
+    astia::tcp::tcp_protocol protocol;
+    capture_ipv4             ipv4;
+    capture_link             link;
+
+    assert(astia::net::register_protocol(protocol));
+    assert(astia::net::register_protocol(ipv4));
+
+    auto* listener = protocol.listen(endpoint_of(local_ip, 80));
+
+    assert(listener != nullptr);
+
+    auto* child = establish(protocol, link, *listener);
+
+    u8  segment[128]{};
+    u8  payload[100]{};
+    u32 sends = ipv4.sends;
+
+    deliver(protocol, link, *child, child->rcv_nxt, payload, sizeof payload);
+
+    assert(child->delayed_ack);
+    assert(ipv4.sends == sends);
+
+    // The second segment releases the ACK immediately.
+    deliver(protocol, link, *child, child->rcv_nxt, payload, sizeof payload);
+
+    assert(!child->delayed_ack);
+    assert(ipv4.sends == sends + 1);
+
+    sends = ipv4.sends;
+
+    // A lone segment waits for the timer.
+    deliver(protocol, link, *child, child->rcv_nxt, payload, sizeof payload);
+
+    assert(child->delayed_ack);
+    assert(ipv4.sends == sends);
+
+    astia::test::timer_advance(astia::tcp::connection::delayed_ack_ticks);
+
+    assert(!child->delayed_ack);
+    assert(ipv4.sends == sends + 1);
+
+    sends = ipv4.sends;
+
+    // Draining the ring flushes a pending ACK with the new window.
+    deliver(protocol, link, *child, child->rcv_nxt, payload, sizeof payload);
+
+    u8 output[100]{};
+
+    assert(protocol.try_receive(*child, astia::span<u8>(output, sizeof output)) == 100);
+    assert(ipv4.sends == sends + 1);
+    assert(!child->delayed_ack);
+
+    (void) segment;
+
+    astia::net::unregister_protocol(ipv4);
+    astia::net::unregister_protocol(protocol);
+}
+
 int main() {
     test_flags_and_offset();
     test_syn_checksum();
@@ -3276,6 +3532,9 @@ int main() {
     test_sack_pipe_allows_new_data();
     test_mtu_black_hole_collapses();
     test_mtu_recovers_upward();
+    test_syn_cookie_preserves_negotiation();
+    test_ecn_negotiation_and_response();
+    test_delayed_ack_rules();
 
     return 0;
 }

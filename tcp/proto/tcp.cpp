@@ -262,6 +262,7 @@ namespace astia::tcp {
 
         _isn_state = static_cast<u32>(now) ^ static_cast<u32>(now >> 32) ^
                      (++counter * 0x9e3779b9u);
+        _cookie_secret = _isn_state ^ 0x5bf03635u;
     }
 
     u32 tcp_protocol::next_isn() {
@@ -278,6 +279,42 @@ namespace astia::tcp {
         value ^= value >> 16;
 
         return value == 0 ? 1u : value;
+    }
+
+    u32 tcp_protocol::cookie(const endpoint& local, const endpoint& remote, u8 epoch,
+                             u8 flags) const {
+        u32 hash = 0x811c9dc5u ^ _cookie_secret ^
+                   (static_cast<u32>(epoch) * 0x9e3779b9u) ^ flags;
+
+        auto mix = [&hash](u8 byte) { hash = (hash ^ byte) * 0x01000193u; };
+
+        for (u32 index = 0; index < local.host.length; ++index) {
+            mix(local.host.bytes[index]);
+        }
+
+        for (u32 index = 0; index < remote.host.length; ++index) {
+            mix(remote.host.bytes[index]);
+        }
+
+        mix(static_cast<u8>(local.port.value() >> 8));
+        mix(static_cast<u8>(local.port.value()));
+        mix(static_cast<u8>(remote.port.value() >> 8));
+        mix(static_cast<u8>(remote.port.value()));
+
+        return (hash << 6) | (flags & 0x3fu);
+    }
+
+    bool tcp_protocol::accept_cookie(const endpoint& local, const endpoint& remote,
+                                     u32 value) const {
+        const u8 flags   = static_cast<u8>(value & 0x3fu);
+        const u8 current = static_cast<u8>(arch::timer_ticks() / 60000);
+
+        for (u8 back = 0; back < 2; ++back) {
+            if (cookie(local, remote, static_cast<u8>(current - back), flags) == value)
+                return true;
+        }
+
+        return false;
     }
 
     connection* tcp_protocol::allocate() {
@@ -381,7 +418,8 @@ namespace astia::tcp {
         value->snd_nxt          = value->snd_una;
         value->rcv_nxt          = 0;
 
-        drive(send_segment(*value, flag_syn, value->snd_una, 0, {}));
+        drive(
+            send_segment(*value, flag_syn | flag_ece | flag_cwr, value->snd_una, 0, {}));
 
         value->snd_nxt = value->snd_una + 1;
 
@@ -533,7 +571,65 @@ namespace astia::tcp {
             return;
         }
 
-        if ((header.flags() & flag_syn) == 0 || (header.flags() & flag_ack) != 0)
+        if ((header.flags() & (flag_syn | flag_ack)) == flag_ack) {
+            const tcp_options options = parse_options(packet.payload, header);
+
+            connection* listener = find_listener(local);
+
+            if (listener == nullptr ||
+                !accept_cookie(local, remote,
+                               static_cast<u32>(header.acknowledgement) - 1)) {
+                reset_unknown(packet, header);
+
+                return;
+            }
+
+            value = allocate();
+            if (value == nullptr) {
+                reset_unknown(packet, header);
+
+                return;
+            }
+
+            const u32 acknowledged = static_cast<u32>(header.acknowledgement);
+            const u8  negotiation  = static_cast<u8>((acknowledged - 1) & 0x3fu);
+
+            value->state            = connection_state::established;
+            value->local            = local;
+            value->remote           = remote;
+            value->egress           = packet.egress;
+            value->link_destination = packet.link_source;
+            value->source           = packet.destination;
+            value->destination      = packet.source;
+            value->snd_una          = acknowledged;
+            value->snd_nxt          = acknowledged;
+            value->rcv_nxt          = static_cast<u32>(header.sequence);
+            value->peer_mss         = 536;
+            value->max_mss          = 536;
+            value->cwnd             = initial_window(536);
+            value->sack_ok          = (negotiation & 1) != 0;
+            value->ts_enabled       = (negotiation & 2) != 0;
+            value->ws_enabled       = (negotiation & 4) != 0;
+            value->snd_wscale =
+                value->ws_enabled ? static_cast<u8>((negotiation >> 3) & 0x3) : 0;
+            value->ecn_enabled      = (negotiation & 0x20) != 0;
+            value->peer_window      = scaled_window(*value, header.window);
+            value->last_peer_window = header.window;
+            value->parent           = static_cast<u16>(listener - _connections);
+
+            if (value->ts_enabled && options.timestamp) {
+                value->ts_recent       = options.tsval;
+                value->ts_recent_valid = true;
+            }
+
+            notify(*listener, event_child);
+
+            handle(*value, packet, header, packet.payload);
+
+            return;
+        }
+
+        if ((header.flags() & flag_syn) == 0)
             return;
 
         connection* listener = find_listener(local);
@@ -543,16 +639,67 @@ namespace astia::tcp {
             return;
         }
 
-        // RFC 9293 treats a full backlog as "no room to queue the request";
-        // dropping the SYN lets the peer retry instead of burning a TCB.
-        if (unaccepted_children(*listener) >= listener->backlog)
-            return;
-
         const tcp_options options = parse_options(packet.payload, header);
 
-        value = allocate();
-        if (value == nullptr)
+        const bool backlog_full = unaccepted_children(*listener) >= listener->backlog;
+
+        value = backlog_full ? nullptr : allocate();
+
+        if (value == nullptr) {
+            // No room for a half-open TCB: answer statelessly with a SYN
+            // cookie.  The low bits carry the negotiated extensions.
+            u8 negotiation = 0;
+
+            if (options.sack_permitted)
+                negotiation |= 1;
+
+            if (options.timestamp)
+                negotiation |= 2;
+
+            if (options.window_scale) {
+                negotiation |= 4;
+                negotiation |= static_cast<u8>((options.ws_shift & 0x3) << 3);
+            }
+
+            if ((header.flags() & (flag_ece | flag_cwr)) == (flag_ece | flag_cwr))
+                negotiation |= 0x20;
+
+            const u8  epoch = static_cast<u8>(arch::timer_ticks() / 60000);
+            const u32 iss   = cookie(local, remote, epoch, negotiation);
+
+            connection temporary{};
+
+            temporary.local            = local;
+            temporary.remote           = remote;
+            temporary.egress           = packet.egress;
+            temporary.link_destination = packet.link_source;
+            temporary.source           = packet.destination;
+            temporary.destination      = packet.source;
+            temporary.snd_una          = iss;
+            temporary.snd_nxt          = iss + 1;
+            temporary.rcv_nxt          = static_cast<u32>(header.sequence) + 1;
+            temporary.peer_mss         = 536;
+            temporary.max_mss          = 536;
+            temporary.cwnd             = initial_window(536);
+            temporary.sack_ok          = options.sack_permitted;
+            temporary.ts_enabled       = options.timestamp;
+            temporary.ws_enabled       = options.window_scale;
+            temporary.snd_wscale       = options.window_scale ? options.ws_shift : 0;
+            temporary.ecn_enabled      = (negotiation & 0x20) != 0;
+
+            if (options.timestamp) {
+                temporary.ts_recent       = options.tsval;
+                temporary.ts_recent_valid = true;
+            }
+
+            const u16 synack = static_cast<u16>(
+                flag_syn | flag_ack |
+                (temporary.ecn_enabled ? static_cast<u16>(flag_ece) : 0u));
+
+            drive(send_segment(temporary, synack, iss, temporary.rcv_nxt, {}, false));
+
             return;
+        }
 
         value->state            = connection_state::syn_received;
         value->local            = local;
@@ -573,6 +720,8 @@ namespace astia::tcp {
         value->cwnd             = initial_window(value->peer_mss);
         value->sack_ok          = options.sack_permitted;
         value->ts_enabled       = options.timestamp;
+        value->ecn_enabled =
+            (header.flags() & (flag_ece | flag_cwr)) == (flag_ece | flag_cwr);
 
         if (options.timestamp) {
             value->ts_recent       = options.tsval;
@@ -583,8 +732,10 @@ namespace astia::tcp {
 
         notify(*listener, event_child);
 
-        drive(send_segment(*value, flag_syn | flag_ack, value->snd_una, value->rcv_nxt,
-                           {}));
+        const u16 synack = static_cast<u16>(
+            flag_syn | flag_ack | (value->ecn_enabled ? static_cast<u16>(flag_ece) : 0u));
+
+        drive(send_segment(*value, synack, value->snd_una, value->rcv_nxt, {}));
 
         value->snd_nxt = value->snd_una + 1;
     }
@@ -670,6 +821,9 @@ namespace astia::tcp {
         const u32  data_offset = header.data_offset();
         const bool has_payload = payload.length > data_offset;
 
+        if ((flags & flag_ack) != 0 && !has_payload)
+            flush_delayed_ack(value);
+
         if (flags & flag_ack) {
             // An ACK beyond SND.NXT is not acceptable (RFC 9293, 3.10.7.4):
             // drop the segment and reassert our sequence view.
@@ -712,6 +866,9 @@ namespace astia::tcp {
 
                 value.dup_acks = 0;
                 value.retries  = 0;
+
+                if ((flags & flag_ece) == 0)
+                    value.ecn_ce_seen = false;
 
                 ++value.mtu_successes;
 
@@ -802,6 +959,16 @@ namespace astia::tcp {
                 }
             }
 
+            if (value.ecn_enabled && (flags & flag_ece) != 0 && !value.ecn_ce_seen) {
+                const u32 flight = flight_size(value);
+
+                value.ssthresh =
+                    max_u32(flight / 2, static_cast<u32>(2) * value.peer_mss);
+                value.cwnd        = value.ssthresh;
+                value.ecn_ce_seen = true;
+                value.ecn_cwr     = true;
+            }
+
             notify(value, event_window);
         }
 
@@ -820,6 +987,7 @@ namespace astia::tcp {
                 value.cwnd             = initial_window(value.peer_mss);
                 value.sack_ok          = options.sack_permitted;
                 value.ts_enabled       = options.timestamp;
+                value.ecn_enabled      = (flags & flag_ece) != 0;
 
                 if (options.timestamp) {
                     value.ts_recent       = options.tsval;
@@ -945,7 +1113,8 @@ namespace astia::tcp {
         const auto data = payload.slice(data_offset, payload.length - data_offset);
 
         if (data.length != 0) {
-            if (seq == value.rcv_nxt) {
+            bool immediate = seq != value.rcv_nxt;
+            if (!immediate) {
                 const u32 accepted = queue(value, data);
                 if (accepted != 0) {
                     value.rcv_nxt += accepted;
@@ -954,12 +1123,16 @@ namespace astia::tcp {
 
                     notify(value, event_data);
                 }
+
+                if (value.delayed_ack || value.rx_space() == 0)
+                    immediate = true;
             }
             else if (after(seq, value.rcv_nxt)) {
                 store_pending(value, seq, data);
             }
 
-            drive(send_segment(value, flag_ack, value.snd_nxt, value.rcv_nxt, {}));
+            if (immediate || (flags & flag_fin) != 0 || !arm_delayed_ack(value))
+                drive(send_segment(value, flag_ack, value.snd_nxt, value.rcv_nxt, {}));
         }
         else if (!(flags & (flag_syn | flag_fin)) &&
                  (seq != value.rcv_nxt || value.rx_space() > value.advertised_window)) {
@@ -1311,6 +1484,8 @@ namespace astia::tcp {
         value.rtt_pending     = false;
         value.persisting      = false;
         value.keepalive_armed = false;
+        value.ack_timer_armed = false;
+        value.delayed_ack     = false;
 
         for (connection::unacked_segment& segment : value.unacked) {
             segment.used = false;
@@ -1420,6 +1595,59 @@ namespace astia::tcp {
         value.keepalive_probes         = 0;
 
         restart_keepalive(value);
+    }
+
+    bool tcp_protocol::arm_delayed_ack(connection& value) {
+        value.delayed_ack = true;
+
+        if (value.ack_timer_armed || value.timer_armed)
+            return true;
+
+        if (!core::detail::arm_timer_callback(&value, delayed_ack_trampoline,
+                                              connection::delayed_ack_ticks))
+            return false;
+
+        value.timer_armed     = true;
+        value.ack_timer_armed = true;
+
+        return true;
+    }
+
+    void tcp_protocol::flush_delayed_ack(connection& value) {
+        if (!value.delayed_ack)
+            return;
+
+        value.delayed_ack = false;
+
+        if (value.ack_timer_armed) {
+            core::detail::disarm_timer(&value);
+
+            value.timer_armed     = false;
+            value.ack_timer_armed = false;
+        }
+
+        drive(send_segment(value, flag_ack, value.snd_nxt, value.rcv_nxt, {}));
+    }
+
+    void tcp_protocol::delayed_ack_fire(connection& value) {
+        state_scope scope(*this);
+
+        value.timer_armed     = false;
+        value.ack_timer_armed = false;
+
+        if (!value.used || !value.delayed_ack)
+            return;
+
+        value.delayed_ack = false;
+
+        drive(send_segment(value, flag_ack, value.snd_nxt, value.rcv_nxt, {}));
+    }
+
+    void tcp_protocol::delayed_ack_trampoline(void* context) {
+        auto* value = static_cast<connection*>(context);
+
+        if (value != nullptr && value->owner != nullptr)
+            value->owner->delayed_ack_fire(*value);
     }
 
     void tcp_protocol::restart_keepalive(connection& value) {
@@ -1685,6 +1913,12 @@ namespace astia::tcp {
             value.state != connection_state::close_wait)
             return result;
 
+        if (value.delayed_ack) {
+            flush_delayed_ack(value);
+
+            return result;
+        }
+
         // Draining the ring reopens the advertised window.  Tell the peer
         // now instead of waiting for its persist timer; coalesce small
         // reads so each byte does not generate an ACK.
@@ -1742,6 +1976,8 @@ namespace astia::tcp {
         value.timer_armed     = false;
         value.persisting      = false;
         value.keepalive_armed = false;
+        value.ack_timer_armed = false;
+        value.delayed_ack     = false;
 
         notify(value, event_closed);
 
@@ -2176,6 +2412,25 @@ namespace astia::tcp {
         }
 #endif
 
+        if ((flags & flag_ack) != 0) {
+            value.delayed_ack = false;
+
+            if (value.ack_timer_armed) {
+                core::detail::disarm_timer(&value);
+
+                value.timer_armed     = false;
+                value.ack_timer_armed = false;
+            }
+        }
+
+        u16 effective_flags = flags;
+
+        if (value.ecn_cwr && !payload.empty() && (flags & (flag_syn | flag_rst)) == 0) {
+            effective_flags |= flag_cwr;
+
+            value.ecn_cwr = false;
+        }
+
         net::packet_builder builder(storage.data, net::datagram_capacity);
 
         u8* payload_bytes = builder.prepend(payload.size());
@@ -2215,7 +2470,7 @@ namespace astia::tcp {
         header->data_offset_flags =
             static_cast<u16>(((sizeof(tcp_header) + option_length) / 4) << 12);
 
-        header->set_flags(flags);
+        header->set_flags(effective_flags);
 
         const u32 space = value.rx_space();
         u32 advertised  = value.ws_enabled ? space >> connection::window_shift : space;
@@ -2243,6 +2498,10 @@ namespace astia::tcp {
         request.upper            = net::protocol_id::tcp;
         request.builder          = &builder;
 
+        if (value.ecn_enabled && !payload.empty() &&
+            (effective_flags & (flag_syn | flag_rst)) == 0)
+            request.traffic_class = 1; // ECT(0)
+
         const error_t transmitted = co_await net::tx(net::protocol_id::ipv4, request);
 
         if (transmitted != error_t::enone)
@@ -2257,7 +2516,7 @@ namespace astia::tcp {
 
                 segment.used          = true;
                 segment.seq           = seq;
-                segment.flags         = flags;
+                segment.flags         = effective_flags;
                 segment.length        = static_cast<u16>(payload.size());
                 segment.sent_at       = now;
                 segment.retransmitted = false;
