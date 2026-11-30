@@ -39,17 +39,32 @@ namespace astia::mod {
         // Boot modules are resident: once their entrypoint (and any driver
         // registration it performed) is live they can never be unloaded.
         void load_and_run(span<const u8> data, const char* name, u64 i) {
+            elf::loader::relocatable_diagnostic    diagnostic{};
             const elf::loader::relocatable_problem problem =
-                elf::loader::audit_relocatable(data);
+                elf::loader::audit_relocatable(data, &diagnostic);
 
             if (problem != elf::loader::relocatable_problem::none) {
-                const char* reason = elf::loader::relocatable_problem_text(problem);
+                char detail[160];
 
-                if (name != nullptr)
+                elf::loader::relocatable_diagnostic_text(diagnostic, detail,
+                                                         sizeof detail);
+
+                const char* reason = detail;
+
+                const int code = module_errno(module_error::load_failed);
+
+                if (name != nullptr) {
                     logs::error("%s rejected: %s", name, reason);
-                else
+                    logs::error("%s rc=%d", name, code);
+                }
+                else {
                     logs::error("module %llu rejected: %s",
                                 static_cast<unsigned long long>(i), reason);
+                    logs::error("module %llu rc=%d", static_cast<unsigned long long>(i),
+                                code);
+                }
+
+                log::flush();
 
                 return;
             }
@@ -61,14 +76,24 @@ namespace astia::mod {
             if (name != nullptr)
                 module_name_from_path(name, options.name);
 
-            module_id id{};
+            module_id          id{};
+            const module_error load_error = load_image(data, options, id);
 
-            if (load_image(data, options, id) != module_error::ok) {
-                if (name != nullptr)
+            if (load_error != module_error::ok) {
+                const int code = module_errno(load_error);
+
+                if (name != nullptr) {
                     logs::error("%s failed to load", name);
-                else
+                    logs::error("%s rc=%d", name, code);
+                }
+                else {
                     logs::error("module %llu failed to load",
                                 static_cast<unsigned long long>(i));
+                    logs::error("module %llu rc=%d", static_cast<unsigned long long>(i),
+                                code);
+                }
+
+                log::flush();
 
                 return;
             }
@@ -92,6 +117,9 @@ namespace astia::mod {
                 logs::info("%s rc=%d", name, rc);
             else
                 logs::info("module %llu rc=%d", static_cast<unsigned long long>(i), rc);
+
+            if (run_error != module_error::ok)
+                log::flush();
         }
 
         /// Modules are the ET_REL files under `mod/`; every other initrd
@@ -121,17 +149,23 @@ namespace astia::mod {
             if (load_image(image, options, id) != module_error::ok) {
                 logs::error("required devfs module failed to load");
 
+                log::flush();
+
                 return false;
             }
 
             if (run_boot(id) != module_error::ok) {
                 logs::error("required devfs module failed to run");
 
+                log::flush();
+
                 return false;
             }
 
             if (!astia::fs::device_namespace_ready()) {
                 logs::error("required devfs module did not mount /dev");
+
+                log::flush();
 
                 return false;
             }
@@ -214,6 +248,8 @@ namespace astia::mod {
                     "%s container failed: %s",
                     initrd::container_name(initrd::boot_archive_container()),
                     initrd::decode_error_name(initrd::boot_archive_error()));
+
+                log::flush();
 
                 return false;
             }

@@ -4,6 +4,7 @@
 #include <astia/core/spinlock.hpp>
 #include <astia/log.hpp>
 
+#include "../dev/console.hpp"
 #include "proc.hpp"
 
 namespace astia::log::detail {
@@ -200,6 +201,35 @@ namespace astia::log::detail {
             core::spinlock*       _lock;
             bool                  _held = false;
         };
+
+        /// Drain the pending buffers through the early console backend, which
+        /// exists before any process can own a file descriptor. Bytes the
+        /// backend does not accept stay queued for a later emit.
+        void flush_console() {
+            record_guard guard{false};
+
+            for (u32 slot = 0; slot < 2; ++slot) {
+                const u32 count   = pending_count[slot];
+                u32       written = 0;
+
+                while (written < count &&
+                       dev::console_putc(static_cast<u8>(pending[slot][written]))) {
+                    ++written;
+                }
+
+                if (written == count) {
+                    pending_count[slot] = 0;
+
+                    continue;
+                }
+
+                for (u32 i = 0; i < count - written; ++i) {
+                    pending[slot][i] = pending[slot][written + i];
+                }
+
+                pending_count[slot] = count - written;
+            }
+        }
     } // namespace
 
     void prefix(record_builder& record, level severity, const char* context, u32 length) {
@@ -253,3 +283,9 @@ namespace astia::log::detail {
             buffer(severity, data + accepted, length - accepted);
     }
 } // namespace astia::log::detail
+
+namespace astia::log {
+    void flush() {
+        detail::flush_console();
+    }
+} // namespace astia::log

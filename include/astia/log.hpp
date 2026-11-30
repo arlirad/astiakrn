@@ -333,4 +333,10 @@ namespace astia::log {
     void print(level severity, const char* format, arg_types&&... args) {
         root::print(severity, format, static_cast<arg_types&&>(args)...);
     }
+
+    /// Write any buffered records to the console now. Before the first
+    /// process exists, records wait in a pending buffer that the next record
+    /// for the same severity would flush; a path that aborts the boot has no
+    /// later record, so it calls this to make its diagnostics readable.
+    void flush();
 } // namespace astia::log
