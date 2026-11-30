@@ -87,8 +87,8 @@ namespace astia::boot::aarch64::fdt {
             return *first == *second;
         }
 
-        [[nodiscard]] bool string_value_equals(const u8* value, u32 length,
-                                               const char* text) {
+        [[nodiscard]] bool value_equals_text(const u8* value, u32 length,
+                                             const char* text) {
             u32 text_length = 0;
 
             while (text[text_length] != '\0') {
@@ -149,8 +149,8 @@ namespace astia::boot::aarch64::fdt {
             return true;
         }
 
-        [[nodiscard]] bool string_list_contains(const u8* value, u32 length,
-                                                const char* expected) {
+        [[nodiscard]] bool list_contains_text(const u8* value, u32 length,
+                                              const char* expected) {
             u32 index = 0;
 
             while (index < length) {
@@ -679,20 +679,19 @@ namespace astia::boot::aarch64::fdt {
 
                 if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
                                 "device_type")) {
-                    frame.device_type_memory =
-                        string_value_equals(value, length, "memory");
+                    frame.device_type_memory = value_equals_text(value, length, "memory");
 
                     return error::none;
                 }
 
                 if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
                                 "compatible")) {
-                    frame.is_pl011 = string_list_contains(value, length, "arm,pl011");
-                    frame.is_gic   = string_list_contains(value, length, "arm,gic-v3");
+                    frame.is_pl011 = list_contains_text(value, length, "arm,pl011");
+                    frame.is_gic   = list_contains_text(value, length, "arm,gic-v3");
                     frame.is_legacy_gic =
-                        string_list_contains(value, length, "arm,cortex-a15-gic") ||
-                        string_list_contains(value, length, "arm,gic-400") ||
-                        string_list_contains(value, length, "arm,gic-v2");
+                        list_contains_text(value, length, "arm,cortex-a15-gic") ||
+                        list_contains_text(value, length, "arm,gic-400") ||
+                        list_contains_text(value, length, "arm,gic-v2");
 
                     return error::none;
                 }

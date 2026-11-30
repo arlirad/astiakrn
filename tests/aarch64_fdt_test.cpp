@@ -41,7 +41,7 @@ namespace {
         void property(const char* name, const u8* value, u32 length) {
             token(0x00000003);
             put32(length);
-            put32(string_offset(name));
+            put32(name_offset(name));
 
             for (u32 index = 0; index < length; ++index) {
                 structure_[structure_length_++] = value[index];
@@ -189,7 +189,7 @@ namespace {
             }
         }
 
-        [[nodiscard]] u32 string_offset(const char* name) {
+        [[nodiscard]] u32 name_offset(const char* name) {
             const u32 offset = strings_length_;
 
             while (*name != '\0') {
