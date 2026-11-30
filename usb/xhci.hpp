@@ -54,8 +54,9 @@ namespace astia::usb::xhci {
         address_device           = 11,
         configure_endpoint       = 12,
         evaluate_context         = 13,
+        reset_endpoint           = 14,
         stop_endpoint            = 15,
-        reset_endpoint           = 16,
+        set_dequeue_pointer      = 16,
         command_completion_event = 33,
         transfer_event           = 32,
         port_status_change_event = 34,
@@ -85,10 +86,15 @@ namespace astia::usb::xhci {
     constexpr uint32_t trb_transfer_type_out     = 2u << trb_transfer_type_shift;
     constexpr uint32_t trb_transfer_type_in      = 3u << trb_transfer_type_shift;
 
-    constexpr unsigned command_slot_shift = 24;
+    constexpr unsigned command_slot_shift     = 24;
+    constexpr unsigned command_endpoint_shift = 16;
 
     constexpr uint32_t command_slot_bits(uint8_t slot) {
         return static_cast<uint32_t>(slot) << command_slot_shift;
+    }
+
+    constexpr uint32_t command_endpoint_bits(uint8_t endpoint) {
+        return static_cast<uint32_t>(endpoint) << command_endpoint_shift;
     }
 
     constexpr uint8_t slot_context_speed(usb_speed speed) {
@@ -313,6 +319,9 @@ namespace astia::usb::xhci {
         stopped_short_packet   = 28,
     };
 
+    constexpr int64_t transfer_timeout  = -110;
+    constexpr int64_t transfer_canceled = -125;
+
     struct control_request {
         transfer_state state = transfer_state::free;
         setup_packet   setup{};
@@ -436,6 +445,25 @@ namespace astia::usb::xhci {
                                                   : transfer_state::completed;
 
             ring_.retire();
+
+            return true;
+        }
+
+        bool abort(transfer_handle handle, int64_t result) {
+            if (!owns(handle))
+                return false;
+
+            control_request& request = requests_[handle.slot];
+
+            if (request.state != transfer_state::pending &&
+                request.state != transfer_state::cancel_requested)
+                return false;
+
+            request.result = result;
+            request.state  = result == transfer_canceled ? transfer_state::canceled
+                                                         : transfer_state::failed;
+
+            ring_.reset();
 
             return true;
         }
@@ -593,6 +621,24 @@ namespace astia::usb::xhci {
                 request.state = request.result < 0 ? transfer_state::failed
                                                    : transfer_state::completed;
             }
+
+            return true;
+        }
+
+        bool abort(transfer_handle handle, int64_t result) {
+            if (!owns(handle))
+                return false;
+
+            interrupt_request& request = requests_[handle.slot];
+
+            if (request.state != transfer_state::pending &&
+                request.state != transfer_state::cancel_requested)
+                return false;
+
+            request.result = result;
+            request.actual = 0;
+            request.state  = result == transfer_canceled ? transfer_state::canceled
+                                                         : transfer_state::failed;
 
             return true;
         }

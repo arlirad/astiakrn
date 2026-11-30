@@ -322,6 +322,20 @@ int main() {
     assert(transfers.complete(second, 0));
     assert(transfers.release(second));
 
+    transfer_handle abandoned{};
+
+    assert(transfers.submit(buffer, sizeof buffer, abandoned));
+    assert(transfers.cancel(abandoned));
+    assert(transfers.abort(abandoned, -125));
+    assert(transfers.state(abandoned) == transfer_state::canceled);
+    assert(transfers.result(abandoned) == -125);
+    assert(transfers.release(abandoned));
+
+    assert(transfers.submit(buffer, sizeof buffer, abandoned));
+    assert(transfers.state(abandoned) == transfer_state::pending);
+    assert(transfers.complete(abandoned, 0));
+    assert(transfers.release(abandoned));
+
     driver_registry    registry;
     const driver_entry entry{"hid-test", match, bind, unbind};
 
@@ -481,4 +495,18 @@ int main() {
     assert(interrupt_engine.result(interrupt_handle) == -125);
     assert(interrupt_engine.release(interrupt_handle));
     assert(!interrupt_engine.complete(interrupt_handle, completion_code::success, 0));
+
+    assert(interrupt_engine.submit(interrupt_buffer, 0x3000, sizeof interrupt_buffer, 0,
+                                   interrupt_handle));
+    assert(interrupt_engine.cancel(interrupt_handle));
+    assert(interrupt_engine.abort(interrupt_handle, -125));
+    assert(interrupt_engine.state(interrupt_handle) == transfer_state::canceled);
+    assert(interrupt_engine.result(interrupt_handle) == -125);
+    assert(interrupt_engine.release(interrupt_handle));
+
+    assert(interrupt_engine.submit(interrupt_buffer, 0x3000, sizeof interrupt_buffer, 0,
+                                   interrupt_handle));
+    assert(interrupt_engine.state(interrupt_handle) == transfer_state::pending);
+    assert(interrupt_engine.complete(interrupt_handle, completion_code::success, 0));
+    assert(interrupt_engine.release(interrupt_handle));
 }

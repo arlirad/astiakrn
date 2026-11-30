@@ -868,6 +868,23 @@ namespace astia::usb {
             return true;
         }
 
+        bool abort(transfer_handle handle, int64_t result) {
+            if (!owns(handle))
+                return false;
+
+            transfer_request& request = requests_[handle.slot];
+
+            if (request.state != transfer_state::pending &&
+                request.state != transfer_state::cancel_requested)
+                return false;
+
+            request.state =
+                result == -125 ? transfer_state::canceled : transfer_state::failed;
+            request.result = result;
+
+            return true;
+        }
+
         bool release(transfer_handle handle) {
             if (!owns(handle))
                 return false;
