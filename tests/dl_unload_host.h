@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../dl/ld.h"
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -12,6 +14,9 @@ struct dl_phdr_info;
 void        astia_dl_test_reset(void);
 int         astia_dl_test_iterate(int (*callback)(struct dl_phdr_info*, size_t, void*),
                                   void* data);
+ld_module*  astia_dl_test_module_at(int index);
+int         astia_dl_test_module_init(int index, uint64_t base, const Elf64_Phdr* phdr,
+                                      uint32_t phnum);
 void        astia_dl_test_module_set_tls(int index, uint64_t memsz);
 int         astia_dl_test_add_module(uint64_t base, uint64_t span, uint32_t refcount,
                                      int nodelete);
