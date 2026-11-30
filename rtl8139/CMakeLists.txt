@@ -75,27 +75,22 @@ astia_add_host_unit(
 add_custom_target(rtl8139_teardown_target ALL DEPENDS ${ASTIA_RTL8139_TEARDOWN_UNIT})
 
 set(ASTIA_RTL8139_START_UNIT ${CMAKE_CURRENT_BINARY_DIR}/rtl8139_start_unit)
-add_custom_command(
+astia_add_host_unit(
         OUTPUT ${ASTIA_RTL8139_START_UNIT}
-        COMMAND ${CMAKE_CXX_COMPILER}
+        COMPILE_OPTIONS
                 -std=c++20 -Wall -Wextra -Werror -pedantic
                 -ffunction-sections -fdata-sections
-                ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${CMAKE_CURRENT_SOURCE_DIR}
-                ${CMAKE_CURRENT_SOURCE_DIR}/tests/rtl8139_start_test.cpp
-                -Wl,--gc-sections
-                ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
-                -o ${ASTIA_RTL8139_START_UNIT}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/rtl8139_start_test.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139.cpp
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/rtl8139_start_test.cpp
+        LINK_OPTIONS -Wl,--gc-sections
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139_protocol.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139_teardown.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/mm/dma_buffer.hpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/hw/pci.hpp
-        VERBATIM)
+                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/hw/pci.hpp)
 add_custom_target(rtl8139_start_target ALL DEPENDS ${ASTIA_RTL8139_START_UNIT})
 
 if(ASTIA_BUILD_TESTS)
