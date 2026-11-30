@@ -951,18 +951,6 @@ namespace astia::fs {
                 return 0;
             }
 
-            long getsockopt(u32 level, u32 name, span<u8> value, u32& length) {
-                const state current = kind();
-
-                if (current != state::connected && current != state::dgram)
-                    return -ENOTSOCK;
-
-                if (level != SOL_SOCKET || name != SO_SNDBUF)
-                    return -ENOPROTOOPT;
-
-                return write_option_word(value, socket_stream_capacity_bytes, length);
-            }
-
             core::task<i64> sendto_async(span<const u8>        data,
                                          const astia_sockaddr& destination,
                                          core::cltoken token, bool nonblock = false) {
@@ -1642,7 +1630,10 @@ namespace astia::fs {
 
         long unix_dgram_view::getsockopt(u32 level, u32 name, span<u8> value,
                                          u32& length) {
-            return _owner.getsockopt(level, name, value, length);
+            if (level == SOL_SOCKET && name == SO_SNDBUF)
+                return write_option_word(value, socket_stream_capacity_bytes, length);
+
+            return fs::socket::getsockopt(level, name, value, length);
         }
 
         core::task<i64> unix_dgram_view::sendto(span<const u8>        data,
@@ -1699,7 +1690,10 @@ namespace astia::fs {
 
         long unix_stream_view::getsockopt(u32 level, u32 name, span<u8> value,
                                           u32& length) {
-            return _owner.getsockopt(level, name, value, length);
+            if (level == SOL_SOCKET && name == SO_SNDBUF)
+                return write_option_word(value, socket_stream_capacity_bytes, length);
+
+            return fs::socket::getsockopt(level, name, value, length);
         }
 
         core::task<i64> unix_stream_view::sendmsg(span<const u8>                 data,

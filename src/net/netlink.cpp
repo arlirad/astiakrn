@@ -238,8 +238,8 @@ namespace astia::net {
                 return SOCK_DGRAM;
             }
 
-            long getsockopt(u32, u32, span<u8>, u32&) override {
-                return -ENOPROTOOPT;
+            long getsockopt(u32 level, u32 name, span<u8> value, u32& length) override {
+                return fs::socket::getsockopt(level, name, value, length);
             }
 
             long bind(const astia_sockaddr& address, const char*) override {

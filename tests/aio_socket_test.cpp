@@ -270,13 +270,14 @@ namespace {
     struct fake_dgram_sock final : astia::fs::dgram_sock {
         astia_sockaddr source{};
         u8             payload[256]{};
-        u32            payload_length = 0;
-        u32            received       = 0;
-        u32            last_level     = 0;
-        u32            last_name      = 0;
-        u32            last_value     = 0;
-        u32            last_length    = 0;
-        u32            option_count   = 0;
+        u32            payload_length   = 0;
+        u32            received         = 0;
+        u32            last_level       = 0;
+        u32            last_name        = 0;
+        u32            last_value       = 0;
+        u32            last_length      = 0;
+        u32            option_count     = 0;
+        bool           delegate_options = false;
 
         u16 family() const override {
             return AF_INET;
@@ -286,11 +287,18 @@ namespace {
             return SOCK_DGRAM;
         }
 
-        long getsockopt(u32, u32, astia::span<u8>, u32&) override {
+        long getsockopt(u32 level, u32 name, astia::span<u8> value,
+                        u32& length) override {
+            if (delegate_options)
+                return astia::fs::socket::getsockopt(level, name, value, length);
+
             return -ENOPROTOOPT;
         }
 
         long setsockopt(u32 level, u32 name, astia::span<const u8> value) override {
+            if (delegate_options)
+                return astia::fs::socket::setsockopt(level, name, value);
+
             last_level  = level;
             last_name   = name;
             last_length = static_cast<u32>(value.size());
@@ -904,6 +912,189 @@ ASTIA_TEST(aio_socket_setsockopt_forwards_wide_option) {
     ASTIA_CHECK(stream->last_level == SOL_SOCKET);
     ASTIA_CHECK(stream->last_name == SO_LINGER);
     ASTIA_CHECK(stream->last_length == sizeof value);
+}
+
+namespace {
+    i32 option_set(aio::ring::ring_slot& slot, aio::test_support::cq_capture& capture,
+                   i32 fd, u32 name, const void* value, u32 length) {
+        astia_sqe sqe = sqe_for(OP_SETSOCKOPT, fd);
+
+        sqe.address  = reinterpret_cast<u64>(value);
+        sqe.length   = length;
+        sqe.op_flags = SOL_SOCKET;
+        sqe.aux      = name;
+
+        if (!aio::registry::dispatch(slot, &capture.ring, sqe))
+            return -EIO;
+
+        return capture.result(capture.count() - 1);
+    }
+
+    i32 option_get(aio::ring::ring_slot& slot, aio::test_support::cq_capture& capture,
+                   i32 fd, u32 name, void* value, u32& length) {
+        astia_sqe sqe = sqe_for(OP_GETSOCKOPT, fd);
+
+        sqe.address  = reinterpret_cast<u64>(value);
+        sqe.offset   = reinterpret_cast<u64>(&length);
+        sqe.op_flags = SOL_SOCKET;
+        sqe.aux      = name;
+
+        if (!aio::registry::dispatch(slot, &capture.ring, sqe))
+            return -EIO;
+
+        return capture.result(capture.count() - 1);
+    }
+
+    i32 install_option_dgram(fake_dgram_sock* socket) {
+        socket->delegate_options = true;
+
+        return install_dgram(socket, 0);
+    }
+} // namespace
+
+ASTIA_TEST(aio_socket_socket_options_round_trip) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    auto* dgram = new fake_dgram_sock;
+
+    const i32 fd = install_option_dgram(dgram);
+
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+
+    const i32 set_linger[2] = {1, 4};
+
+    ASTIA_CHECK(option_set(slot, capture, fd, SO_LINGER, set_linger, sizeof set_linger) ==
+                0);
+
+    i32 linger[2] = {};
+
+    u32 length = sizeof linger;
+
+    ASTIA_CHECK(option_get(slot, capture, fd, SO_LINGER, linger, length) == 0);
+    ASTIA_CHECK(length == sizeof linger);
+    ASTIA_CHECK(linger[0] == 1 && linger[1] == 4);
+
+    const i64 set_timeout[2] = {2, 250000};
+
+    ASTIA_CHECK(
+        option_set(slot, capture, fd, SO_RCVTIMEO, set_timeout, sizeof set_timeout) == 0);
+
+    i64 timeout[2] = {};
+
+    length = sizeof timeout;
+
+    ASTIA_CHECK(option_get(slot, capture, fd, SO_RCVTIMEO, timeout, length) == 0);
+    ASTIA_CHECK(length == sizeof timeout);
+    ASTIA_CHECK(timeout[0] == 2 && timeout[1] == 250000);
+
+    ASTIA_CHECK(
+        option_set(slot, capture, fd, SO_SNDTIMEO, set_timeout, sizeof set_timeout) == 0);
+
+    length = sizeof timeout;
+
+    ASTIA_CHECK(option_get(slot, capture, fd, SO_SNDTIMEO, timeout, length) == 0);
+    ASTIA_CHECK(timeout[0] == 2 && timeout[1] == 250000);
+
+    const i32 buffer = 65536;
+
+    ASTIA_CHECK(option_set(slot, capture, fd, SO_RCVBUF, &buffer, sizeof buffer) == 0);
+    ASTIA_CHECK(option_set(slot, capture, fd, SO_SNDBUF, &buffer, sizeof buffer) == 0);
+
+    i32 value = 0;
+
+    length = sizeof value;
+
+    ASTIA_CHECK(option_get(slot, capture, fd, SO_RCVBUF, &value, length) == 0);
+    ASTIA_CHECK(length == sizeof value && value == buffer);
+
+    length = sizeof value;
+
+    ASTIA_CHECK(option_get(slot, capture, fd, SO_SNDBUF, &value, length) == 0);
+    ASTIA_CHECK(length == sizeof value && value == buffer);
+}
+
+ASTIA_TEST(aio_socket_socket_options_reject_wrong_length) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    auto* dgram = new fake_dgram_sock;
+
+    const i32 fd = install_option_dgram(dgram);
+
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+
+    i32 value[4] = {1, 2, 3, 4};
+
+    ASTIA_CHECK(option_set(slot, capture, fd, SO_LINGER, value, sizeof(i32)) == -EINVAL);
+    ASTIA_CHECK(option_set(slot, capture, fd, SO_RCVTIMEO, value, 2 * sizeof(i32)) ==
+                -EINVAL);
+    ASTIA_CHECK(option_set(slot, capture, fd, SO_SNDTIMEO, value, 2 * sizeof(i32)) ==
+                -EINVAL);
+    ASTIA_CHECK(option_set(slot, capture, fd, SO_RCVBUF, value, 2 * sizeof(i32)) ==
+                -EINVAL);
+    ASTIA_CHECK(option_set(slot, capture, fd, SO_SNDBUF, value, 2 * sizeof(i32)) ==
+                -EINVAL);
+    ASTIA_CHECK(option_set(slot, capture, fd, SO_RCVTIMEO, value, sizeof(value)) ==
+                -EINVAL);
+}
+
+ASTIA_TEST(aio_socket_socket_options_truncate_short_get_buffer) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    auto* dgram = new fake_dgram_sock;
+
+    const i32 fd = install_option_dgram(dgram);
+
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+
+    const i32 set_linger[2] = {1, 7};
+
+    ASTIA_CHECK(option_set(slot, capture, fd, SO_LINGER, set_linger, sizeof set_linger) ==
+                0);
+
+    i32 value  = 0;
+    u32 length = sizeof value;
+
+    ASTIA_CHECK(option_get(slot, capture, fd, SO_LINGER, &value, length) == 0);
+    ASTIA_CHECK(length == sizeof set_linger);
+    ASTIA_CHECK(value == 1);
+}
+
+ASTIA_TEST(aio_socket_unsupported_options_stay_enoprotoopt) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    auto* dgram = new fake_dgram_sock;
+
+    const i32 fd = install_option_dgram(dgram);
+
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+
+    i32 value  = 1;
+    u32 length = sizeof value;
+
+    ASTIA_CHECK(option_set(slot, capture, fd, SO_REUSEADDR, &value, sizeof value) ==
+                -ENOPROTOOPT);
+    ASTIA_CHECK(option_set(slot, capture, fd, SO_REUSEPORT, &value, sizeof value) ==
+                -ENOPROTOOPT);
+    ASTIA_CHECK(option_set(slot, capture, fd, SO_BROADCAST, &value, sizeof value) ==
+                -ENOPROTOOPT);
+    ASTIA_CHECK(option_get(slot, capture, fd, SO_REUSEADDR, &value, length) ==
+                -ENOPROTOOPT);
 }
 
 ASTIA_TEST(aio_socket_setsockopt_rejects_empty_option) {
