@@ -2414,7 +2414,7 @@ namespace astia::ext4 {
         return timestamps_of(node);
     }
 
-    long mount::mkdir(const char* path, fs::file_mode mode) {
+    long mount::mkdir(const char* path, const fs::creation_attributes& attributes) {
         if (path == nullptr || path[0] != '/')
             return -EINVAL;
 
@@ -2452,7 +2452,12 @@ namespace astia::ext4 {
             return finish(-ENOSPC);
 
         directory_node.set_mode(
-            with_permissions(directory_node, mode.permissions().chmod_mask()));
+            with_permissions(directory_node, attributes.permissions.chmod_mask()));
+
+        // The owner travels with the inode image, so the directory is never
+        // visible with a default owner that a later pathname chown would fix.
+        directory_node.set_uid(static_cast<u32>(attributes.uid));
+        directory_node.set_gid(static_cast<u32>(attributes.gid));
 
         rc = directory::initialize(_volume, _space, directory_node, directory_node.number,
                                    parent.number);

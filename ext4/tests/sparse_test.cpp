@@ -29,6 +29,11 @@ namespace astia::proc {
 }
 
 namespace {
+    astia::fs::creation_attributes directory_attributes() {
+        return astia::fs::creation_attributes{astia::fs::file_permissions(0755),
+                                              astia::uid_t{}, astia::gid_t{}};
+    }
+
     using astia::u16;
     using astia::u32;
     using astia::u64;
@@ -186,10 +191,7 @@ namespace {
                    "register fake device"))
             return false;
 
-        if (!check(astia::fs::make_directory(
-                       "/tmp/ext4",
-                       astia::fs::file_mode(astia::fs::directory_dir,
-                                            astia::fs::file_permissions(0755))) == 0,
+        if (!check(astia::fs::make_directory("/tmp/ext4", directory_attributes()) == 0,
                    "create mount point"))
             return false;
 
@@ -454,10 +456,8 @@ namespace {
             mount_payload[index] = pattern_byte(index);
         }
 
-        if (!check(astia::fs::make_directory(
-                       "/tmp/ext4/bigdir",
-                       astia::fs::file_mode(astia::fs::directory_dir,
-                                            astia::fs::file_permissions(0755))) == 0,
+        if (!check(astia::fs::make_directory("/tmp/ext4/bigdir",
+                                             directory_attributes()) == 0,
                    "mkdir /bigdir"))
             return 1;
 

@@ -33,6 +33,11 @@ namespace astia::proc {
 }
 
 namespace {
+    astia::fs::creation_attributes directory_attributes() {
+        return astia::fs::creation_attributes{astia::fs::file_permissions(0755),
+                                              astia::uid_t{}, astia::gid_t{}};
+    }
+
     using astia::u16;
     using astia::u32;
     using astia::u64;
@@ -301,10 +306,8 @@ namespace {
         }
 
         if (!fake_mountpoint) {
-            ASTIA_CHECK(astia::fs::make_directory(
-                            "/tmp/ext4", astia::fs::file_mode(
-                                             astia::fs::directory_dir,
-                                             astia::fs::file_permissions(0755))) == 0);
+            ASTIA_CHECK(astia::fs::make_directory("/tmp/ext4", directory_attributes()) ==
+                        0);
 
             fake_mountpoint = true;
         }

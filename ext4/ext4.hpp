@@ -112,7 +112,7 @@ namespace astia::ext4 {
 
         bool sync();
 
-        long mkdir(const char* path, fs::file_mode mode) override;
+        long mkdir(const char* path, const fs::creation_attributes& attributes) override;
         long unlink(const char* path, bool directory) override;
         long rename(const char* old_path, const char* new_path) override;
         long link(const char* old_path, const char* new_path) override;
