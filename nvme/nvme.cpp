@@ -24,6 +24,7 @@ namespace {
     constexpr unsigned io_read            = 0x02;
     constexpr unsigned max_async_requests = 4;
     constexpr unsigned max_sync_requests  = 4;
+    constexpr unsigned max_retired_cids   = 32;
     constexpr unsigned max_namespaces     = 16;
     constexpr unsigned csts_fatal         = 1u << 1;
     constexpr unsigned register_space     = 0x1000;
@@ -55,15 +56,25 @@ namespace {
         char               path[32]{};
     };
 
+    // A CID retired before its completion was observed.  It must not be handed
+    // out again until the late completion arrives or a controller reset proves
+    // that no pre-reset completion can still be delivered.
+    struct retired_cid {
+        unsigned short cid        = 0;
+        astia::u32     generation = 0;
+    };
+
     struct async_request {
-        bool                used          = false;
-        bool                canceled      = false;
-        bool                completed     = false;
-        bool                hardware_done = false;
-        bool                quarantined   = false;
-        unsigned short      cid           = 0;
-        astia::io::request* request       = nullptr;
-        long                result        = 0;
+        bool                used                = false;
+        bool                canceled            = false;
+        bool                completed           = false;
+        bool                hardware_done       = false;
+        bool                quarantined         = false;
+        bool                completion_observed = false;
+        unsigned short      cid                 = 0;
+        astia::u32          generation          = 0;
+        astia::io::request* request             = nullptr;
+        long                result              = 0;
         dma                 bounce;
     };
 
@@ -165,6 +176,9 @@ namespace {
         unsigned                  stale_completions  = 0;
         astia::module::msix_route msix_route{};
         bar_mapping               bar;
+        astia::u32                cid_generation = 0;
+        retired_cid               retired_cids[max_retired_cids]{};
+        unsigned                  retired_cid_count = 0;
         async_request             async_requests[max_async_requests]{};
         sync_request              sync_requests[max_sync_requests]{};
         dma                       admin_sq;
@@ -218,6 +232,9 @@ namespace {
             admin_cid         = 1;
             io_cid            = 1;
             interrupt_pending = false;
+            // A confirmed controller reset drops every command the device had
+            // accepted, so no retired CID from before the reset can complete.
+            retired_cid_count = 0;
 
             for (sync_request& pending : sync_requests) {
                 pending.bounce.release();
@@ -271,9 +288,10 @@ namespace {
         }
 
         static void finish_async(async_request& pending, long result) {
-            pending.result        = result;
-            pending.completed     = true;
-            pending.hardware_done = true;
+            pending.result              = result;
+            pending.completed           = true;
+            pending.hardware_done       = true;
+            pending.completion_observed = true;
 
             if (pending.request != nullptr && pending.request->device_state() != nullptr)
                 pending.request->wake();
@@ -306,6 +324,104 @@ namespace {
             return reset_confirmed;
         }
 
+        bool cid_retired(unsigned short cid) const {
+            for (unsigned i = 0; i < retired_cid_count; ++i) {
+                if (retired_cids[i].cid == cid)
+                    return true;
+            }
+
+            return false;
+        }
+
+        bool consume_retired_cid(unsigned short cid) {
+            for (unsigned i = 0; i < retired_cid_count; ++i) {
+                if (retired_cids[i].cid != cid)
+                    continue;
+
+                retired_cids[i] = retired_cids[--retired_cid_count];
+
+                return true;
+            }
+
+            return false;
+        }
+
+        bool retire_async_cid(unsigned short cid, astia::u32 generation) {
+            if (cid_retired(cid))
+                return true;
+
+            // No tombstone slot left.  A confirmed reset drops every earlier
+            // command, so the CID and all pending tombstones become safe.
+            if (retired_cid_count == max_retired_cids) {
+                if (quiescing || !confirm_device_stopped())
+                    return false;
+
+                return true;
+            }
+
+            retired_cids[retired_cid_count++] = retired_cid{cid, generation};
+
+            return true;
+        }
+
+        // A slot owns one DMA bounce buffer.  It is returned exactly once, and
+        // only when the device can no longer touch it: the completion was
+        // observed, or a controller reset was confirmed.  A quarantined slot
+        // keeps its buffer for good because a late device write into released
+        // memory cannot be recovered from.  When no completion was observed
+        // the CID is retired first, so a late completion for it cannot be
+        // matched to a recycled slot.
+        bool release_async_slot(async_request& pending) {
+            if (!pending.used || !pending.hardware_done || pending.quarantined)
+                return false;
+
+            if (!pending.completion_observed &&
+                !retire_async_cid(pending.cid, pending.generation)) {
+                quarantine(pending);
+
+                return false;
+            }
+
+            pending.bounce.release();
+
+            pending = {};
+
+            return true;
+        }
+
+        // Scope guard for a non-retained cancel, which has no later
+        // complete_async() to return the slot.  The generation pins the exact
+        // command, so a slot recycled under the same CID is never released by
+        // mistake.
+        class slot_lease {
+            public:
+            slot_lease(controller& owner, async_request& slot, bool armed)
+                : _owner(owner), _cid(slot.cid), _generation(slot.generation),
+                  _armed(armed) {}
+
+            slot_lease(const slot_lease&)            = delete;
+            slot_lease& operator=(const slot_lease&) = delete;
+
+            ~slot_lease() {
+                if (!_armed)
+                    return;
+
+                async_request* slot = _owner.find_async(_cid);
+
+                if (slot == nullptr || slot->generation != _generation)
+                    return;
+
+                if (_owner.release_async_slot(*slot) && _owner.release_pending)
+                    _owner.release();
+            }
+
+            private:
+            controller&    _owner;
+            unsigned short _cid;
+            astia::u32     _generation;
+            bool           _armed;
+        };
+
         struct service_guard {
             bool& busy;
 
@@ -337,11 +453,21 @@ namespace {
             return nullptr;
         }
 
+        async_request* find_async_by_request(astia::io::request& request) {
+            for (async_request& pending : async_requests) {
+                if (pending.used && pending.request == &request)
+                    return &pending;
+            }
+
+            return nullptr;
+        }
+
         unsigned short allocate_cid() {
             while (true) {
                 const unsigned short cid = io_cid++;
 
-                if (find_async(cid) == nullptr && find_sync(cid) == nullptr)
+                if (find_async(cid) == nullptr && find_sync(cid) == nullptr &&
+                    !cid_retired(cid))
                     return cid;
             }
         }
@@ -426,16 +552,15 @@ namespace {
             }
 
             if (found.canceled) {
-                found.hardware_done = true;
+                found.hardware_done       = true;
+                found.completion_observed = true;
 
                 if (found.request != nullptr) {
                     if (found.request->device_state() != nullptr)
                         found.request->wake();
                 }
                 else if (!found.quarantined) {
-                    found.bounce.release();
-
-                    found = {};
+                    (void) release_async_slot(found);
                 }
             }
         }
@@ -444,8 +569,13 @@ namespace {
             const unsigned short cid    = static_cast<unsigned short>(dw3 & 0xffff);
             const unsigned       status = (dw3 >> 17) & 0x7ff;
 
-            async_request* async = find_async(cid);
+            // A retired CID has no live owner.  Drop its late completion before
+            // looking up slots, so it can never complete a recycled request,
+            // and release the tombstone now that the completion is consumed.
+            if (consume_retired_cid(cid))
+                return false;
 
+            async_request* async = find_async(cid);
             if (async != nullptr) {
                 if (async->completed && !async->canceled)
                     return false;
@@ -874,6 +1004,7 @@ namespace {
                 pending.used          = true;
                 pending.request       = &request;
                 pending.hardware_done = false;
+                pending.generation    = ++cid_generation;
 
                 request.poll_interval_ns(1000000);
                 request.timeout_ns(1000000);
@@ -921,22 +1052,48 @@ namespace {
         }
 
         int cancel_async(astia::io::request& request, bool retain) {
-            for (async_request& pending : async_requests) {
-                if (pending.used && pending.request == &request) {
-                    pending.canceled  = true;
-                    pending.result    = -125;
-                    pending.completed = true;
+            async_request* found = find_async_by_request(request);
+            if (found == nullptr)
+                return -2;
 
-                    if (!retain)
-                        pending.request = nullptr;
-                    else if (pending.request->device_state() != nullptr)
-                        pending.request->wake();
+            // A non-retained cancel has no later complete_async() to return the
+            // slot, so the lease owns that release on every exit.
+            slot_lease lease{*this, *found, !retain};
 
+            const unsigned short cid = found->cid;
+
+            const astia::u32 generation = found->generation;
+
+            found->canceled  = true;
+            found->result    = -125;
+            found->completed = true;
+
+            if (!retain)
+                found->request = nullptr;
+
+            if (!found->hardware_done && !quiescing) {
+                // Reap a completion the device already posted for this CID
+                // before deciding the controller has to be reset.
+                service_async();
+
+                found = find_async(cid);
+
+                if (found == nullptr || found->generation != generation)
                     return 0;
+
+                if (!found->hardware_done) {
+                    if (confirm_device_stopped())
+                        found->hardware_done = true;
+                    else
+                        quarantine(*found);
                 }
             }
 
-            return -2;
+            if (retain && (found->hardware_done || found->quarantined) &&
+                found->request != nullptr && found->request->device_state() != nullptr)
+                found->request->wake();
+
+            return 0;
         }
 
         int poll_async(astia::io::request& request) {
@@ -981,14 +1138,10 @@ namespace {
 
                 result = pending.result;
 
-                if (pending.quarantined) {
+                if (pending.quarantined)
                     pending.request = nullptr;
-                }
-                else {
-                    pending.bounce.release();
-
-                    pending = {};
-                }
+                else if (!release_async_slot(pending))
+                    pending.request = nullptr;
 
                 if (release_pending)
                     release();

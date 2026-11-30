@@ -125,6 +125,17 @@ namespace {
             static_cast<unsigned>(cid) | (1u << 16) | (status << 17);
     }
 
+    unsigned used_async_slots(const controller& device) {
+        unsigned used = 0;
+
+        for (const async_request& slot : device.async_requests) {
+            if (slot.used)
+                ++used;
+        }
+
+        return used;
+    }
+
     void assert_async_completion_first_stays_with_async() {
         alignas(8) unsigned char registers[register_space + 0x40]{};
 
@@ -641,6 +652,221 @@ namespace {
         assert(f.device.complete_async(request, result));
         assert(result == static_cast<long>(sizeof f.buffer));
     }
+
+    void assert_non_retained_cancel_releases_slot() {
+        alignas(8) unsigned char registers[register_space + 0x40]{};
+
+        nvme_test::reset_release_tracking();
+
+        fixture f(registers);
+
+        astia::core::clsource request_source;
+        astia::io::request    request(request_source, f.buffer, sizeof f.buffer, 0, 0,
+                                      astia::io::direction::input);
+
+        assert(f.device.submit_async(f.space, request) == 0);
+        assert(used_async_slots(f.device) == 1);
+
+        const void* bounce = &f.device.async_requests[0].bounce;
+
+        assert(!released(bounce));
+        assert(f.device.cancel_async(request, false) == 0);
+        assert(used_async_slots(f.device) == 0);
+        assert(released(bounce));
+
+        f.device.started = true;
+
+        astia::core::clsource second_source;
+        astia::io::request    second(second_source, f.buffer, sizeof f.buffer, 0, 0,
+                                     astia::io::direction::input);
+
+        assert(f.device.submit_async(f.space, second) == 0);
+        assert(used_async_slots(f.device) == 1);
+
+        complete_entry(f.device, 0, f.device.async_requests[0].cid, 0);
+
+        f.device.service_async();
+
+        long result = 0;
+
+        assert(f.device.complete_async(second, result));
+        assert(result == static_cast<long>(sizeof f.buffer));
+        assert(used_async_slots(f.device) == 0);
+    }
+
+    void assert_late_cancel_completion_is_ignored() {
+        alignas(8) unsigned char registers[register_space + 0x40]{};
+
+        fixture f(registers);
+
+        astia::core::clsource request_source;
+        astia::io::request    request(request_source, f.buffer, sizeof f.buffer, 0, 0,
+                                      astia::io::direction::input);
+
+        assert(f.device.submit_async(f.space, request) == 0);
+
+        const unsigned short canceled_cid = f.device.async_requests[0].cid;
+
+        const astia::u32 canceled_generation = f.device.async_requests[0].generation;
+
+        assert(f.device.cancel_async(request, false) == 0);
+        assert(used_async_slots(f.device) == 0);
+        assert(f.device.retired_cid_count == 1);
+        assert(f.device.retired_cids[0].cid == canceled_cid);
+        assert(f.device.retired_cids[0].generation == canceled_generation);
+
+        f.device.started = true;
+
+        astia::core::clsource second_source;
+        astia::io::request    second(second_source, f.buffer, sizeof f.buffer, 0, 0,
+                                     astia::io::direction::input);
+
+        assert(f.device.submit_async(f.space, second) == 0);
+
+        const unsigned short live_cid = f.device.async_requests[0].cid;
+
+        const astia::u32 live_generation = f.device.async_requests[0].generation;
+
+        assert(live_cid != canceled_cid);
+        assert(live_generation > canceled_generation);
+
+        const unsigned stales_before = f.device.stale_completions;
+
+        complete_entry(f.device, 0, canceled_cid, 0);
+
+        f.device.service_async();
+
+        assert(f.device.io_cq_head == 1);
+        assert(f.device.stale_completions == stales_before + 1);
+        assert(f.device.retired_cid_count == 0);
+        assert(f.device.async_requests[0].used);
+        assert(!f.device.async_requests[0].completed);
+
+        complete_entry(f.device, 1, live_cid, 0);
+
+        f.device.service_async();
+
+        long result = 0;
+
+        assert(f.device.complete_async(second, result));
+        assert(result == static_cast<long>(sizeof f.buffer));
+        assert(used_async_slots(f.device) == 0);
+    }
+
+    void assert_retained_cancel_completes_once() {
+        alignas(8) unsigned char registers[register_space + 0x40]{};
+
+        nvme_test::reset_release_tracking();
+
+        fixture f(registers);
+
+        astia::core::clsource request_source;
+        astia::io::request    request(request_source, f.buffer, sizeof f.buffer, 0, 0,
+                                      astia::io::direction::input);
+
+        request.device_state(&f.device);
+        request.wake_handler_set(mark_woken, nullptr);
+
+        assert(f.device.submit_async(f.space, request) == 0);
+
+        const void* bounce = &f.device.async_requests[0].bounce;
+
+        woken = false;
+
+        assert(f.device.cancel_async(request, true) == 0);
+        assert(woken);
+        assert(f.device.async_requests[0].used);
+        assert(f.device.async_requests[0].hardware_done);
+        assert(!released(bounce));
+
+        long result = 0;
+
+        assert(f.device.complete_async(request, result));
+        assert(result == -125);
+        assert(used_async_slots(f.device) == 0);
+        assert(released(bounce));
+        assert(!f.device.complete_async(request, result));
+    }
+
+    void assert_unconfirmed_cancel_quarantines_until_reset() {
+        alignas(8) unsigned char registers[register_space + 0x40]{};
+
+        nvme_test::reset_release_tracking();
+
+        fixture f(registers);
+
+        make_reset_unconfirmed(registers);
+
+        astia::core::clsource request_source;
+        astia::io::request    request(request_source, f.buffer, sizeof f.buffer, 0, 0,
+                                      astia::io::direction::input);
+
+        assert(f.device.submit_async(f.space, request) == 0);
+
+        const unsigned short cid = f.device.async_requests[0].cid;
+
+        const void* bounce = &f.device.async_requests[0].bounce;
+
+        assert(f.device.cancel_async(request, false) == 0);
+        assert(used_async_slots(f.device) == 1);
+        assert(f.device.async_requests[0].quarantined);
+        assert(!f.device.async_requests[0].hardware_done);
+        assert(!f.device.async_requests[0].completion_observed);
+        assert(!released(bounce));
+
+        complete_entry(f.device, 0, cid, 0);
+
+        f.device.service_async();
+
+        assert(f.device.io_cq_head == 1);
+        assert(used_async_slots(f.device) == 1);
+        assert(f.device.async_requests[0].quarantined);
+        assert(!released(bounce));
+
+        registers[0x1c] = 0;
+
+        f.device.quiesce();
+
+        assert(f.device.quiesce_safe);
+
+        f.device.release();
+
+        assert(used_async_slots(f.device) == 0);
+        assert(released(bounce));
+    }
+
+    void assert_cancel_submit_stress_keeps_slots() {
+        alignas(8) unsigned char registers[register_space + 0x40]{};
+
+        fixture f(registers);
+
+        astia::core::clsource request_source;
+        astia::io::request    request(request_source, f.buffer, sizeof f.buffer, 0, 0,
+                                      astia::io::direction::output);
+
+        for (unsigned attempt = 0; attempt < 32; ++attempt) {
+            nvme_test::reset_release_tracking();
+
+            f.device.started = true;
+            f.device.failed  = false;
+
+            request.timeout_expired(false);
+            request.device_state(nullptr);
+
+            assert(f.device.submit_async(f.space, request) == 0);
+            assert(used_async_slots(f.device) == 1);
+
+            const void* bounce = &f.device.async_requests[0].bounce;
+
+            assert(!released(bounce));
+            assert(f.device.cancel_async(request, false) == 0);
+            assert(used_async_slots(f.device) == 0);
+            assert(released(bounce));
+        }
+
+        assert(used_async_slots(f.device) == 0);
+        assert(f.device.retired_cid_count <= max_retired_cids);
+    }
 }
 
 int main() {
@@ -661,6 +887,11 @@ int main() {
     assert_async_timeout_late_completion_no_double_free();
     assert_repeated_timeouts_reuse_pool();
     assert_reset_does_not_reuse_pending_cid();
+    assert_non_retained_cancel_releases_slot();
+    assert_late_cancel_completion_is_ignored();
+    assert_retained_cancel_completes_once();
+    assert_unconfirmed_cancel_quarantines_until_reset();
+    assert_cancel_submit_stress_keeps_slots();
 
     return 0;
 }
