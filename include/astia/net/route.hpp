@@ -11,9 +11,10 @@
  * A route names a destination prefix with a bounded address blob (the same
  * shape as address/protocol_address), an optional next-hop gateway, the
  * egress interface index, a table id and a metric.  Family-specific rules —
- * prefix width, address validation and next-hop resolution (ARP vs NDP) —
- * live behind the callers' protocol operations; the table itself only does
- * longest-prefix match and metric tie-breaking, so IPv4 and IPv6 share it.
+ * prefix width, broadcast classification and next-hop resolution (ARP vs
+ * NDP) — are published by the protocol module through `net::address_helper`; the
+ * table itself only does longest-prefix match and metric tie-breaking, so
+ * every routed family shares it.
  *
  * Capacity is fixed: routes are inserted at control-plane time and looked up
  * from packet paths, where allocating is not an option.
