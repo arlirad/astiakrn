@@ -76,6 +76,13 @@ namespace astia::io::aio::operations {
                 (sqe.op_flags & ASTIA_AIO_O_DIRECTORY) == 0)
                 co_return -EISDIR;
 
+            if (existing_mode.exists()) {
+                const long directory_error =
+                    fs::directory_open_error(existing_mode, sqe.op_flags);
+                if (directory_error != 0)
+                    co_return static_cast<i32>(directory_error);
+            }
+
             if (existing_mode.exists() && !existing_mode.is_directory() &&
                 (sqe.op_flags & ASTIA_AIO_O_DIRECTORY) != 0)
                 co_return -ENOTDIR;

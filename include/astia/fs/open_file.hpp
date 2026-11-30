@@ -132,6 +132,27 @@ namespace astia::fs {
 
         long truncate(u64 length);
 
+        /// The reason `truncate()` must fail before touching backend
+        /// storage, or 0 when the backend may perform the request.  Only a
+        /// regular file is truncatable: a directory is -EISDIR and any other
+        /// node type -EINVAL.  Descriptor access mode is the syscall layer's
+        /// concern, so a kernel-internal truncate still reaches a read-only
+        /// backend and reports its own error.
+        long truncate_error() const {
+            if (!_parent)
+                return -EBADF;
+
+            const file_mode mode = _parent->mode();
+
+            if (mode.is_directory())
+                return -EISDIR;
+
+            if (!mode.is_regular())
+                return -EINVAL;
+
+            return 0;
+        }
+
         long sync() {
             if (!_parent)
                 return -EBADF;

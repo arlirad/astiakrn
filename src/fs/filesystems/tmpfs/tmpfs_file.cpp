@@ -165,6 +165,9 @@ namespace astia::fs::filesystems {
     long tmpfs_file::truncate_ready(u64 length) {
         core::spinlock_guard guard(_lock);
 
+        if (_storage == nullptr)
+            return -EIO;
+
         const u64 capacity = tmpfs_max_pages * mm::phys_region::frame_size;
 
         if (length > capacity)

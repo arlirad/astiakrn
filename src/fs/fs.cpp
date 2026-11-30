@@ -790,6 +790,14 @@ namespace astia::fs {
             if (resolve_path(path, resolved, sizeof resolved, true) < 0)
                 return {};
 
+            const long directory_error = directory_open_error(node_mode(resolved), flags);
+            if (directory_error != 0) {
+                if (error != nullptr)
+                    *error = directory_error;
+
+                return {};
+            }
+
             mount_operation operation(resolved);
 
             if (!operation)
@@ -2150,8 +2158,9 @@ namespace astia::fs {
     }
 
     long open_file::truncate(u64 length) {
-        if (!_parent)
-            return -EBADF;
+        const long error = truncate_error();
+        if (error != 0)
+            return error;
 
         auto contract = _parent->as_truncatable();
         if (!contract)

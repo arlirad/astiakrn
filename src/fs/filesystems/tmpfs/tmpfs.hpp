@@ -47,6 +47,9 @@ namespace astia::fs::filesystems {
         }
 
         optional<truncatable&> as_truncatable() override {
+            if (mode().is_directory())
+                return {};
+
             return *this;
         }
 
