@@ -597,8 +597,12 @@ namespace {
             if (!pending.active)
                 return;
 
-            if (pending.completed && pending.hardware_done)
+            if (pending.completed && pending.hardware_done) {
+                if (pending.io == nullptr)
+                    release_pending_slot();
+
                 return;
+            }
 
             pending.completed = true;
             pending.result    = -19;
@@ -619,10 +623,7 @@ namespace {
                     pending.io->wake();
             }
             else {
-                pending.request.release();
-                _requestqueue.release_descriptors(pending.head, pending.count);
-
-                pending = {};
+                release_pending_slot();
             }
         }
 
@@ -715,6 +716,47 @@ namespace {
             bool                hardware_done = false;
             bool                quarantined   = false;
         } pending{}, sync{};
+
+        // A pending slot owns one DMA buffer and one descriptor chain.  It is
+        // returned exactly once, and only after the device can no longer touch
+        // either: it published the chain to the used ring (device_done) or a
+        // queue/device reset was confirmed (hardware_done).  A quarantined
+        // request keeps both reserved for good, because a late device write
+        // into released memory cannot be recovered from; only the completion
+        // path may drop its bookkeeping.  Every reclaimable exit (completion,
+        // error, cancel, reset, teardown) releases through here so none can
+        // leak a slot or free one twice.
+        bool release_pending_slot() {
+            if (!pending.active || !pending.hardware_done || pending.quarantined)
+                return false;
+
+            pending.request.release();
+            _requestqueue.release_descriptors(pending.head, pending.count);
+
+            pending = {};
+
+            return true;
+        }
+
+        // Scope guard for callers that will not be resumed by complete_async()
+        // (a non-retained cancel).  It returns the slot on every exit, so a
+        // future early return in that path cannot strand it.
+        class slot_lease {
+            public:
+            slot_lease(controller& owner, bool armed) : _owner(owner), _armed(armed) {}
+
+            slot_lease(const slot_lease&)            = delete;
+            slot_lease& operator=(const slot_lease&) = delete;
+
+            ~slot_lease() {
+                if (_armed && _owner.release_pending_slot() && _owner.release_pending)
+                    _owner.release();
+            }
+
+            private:
+            controller& _owner;
+            bool        _armed;
+        };
 
         bool unexpected_completion = false;
 
@@ -1223,6 +1265,10 @@ namespace {
             if (!pending.active || pending.io != &io)
                 return -2;
 
+            // A non-retained cancel has no later complete_async() to return
+            // the slot, so the lease owns that release on every exit.
+            slot_lease lease{*this, !retain};
+
             pending.canceled  = true;
             pending.completed = true;
             pending.result    = -125;
@@ -1231,7 +1277,10 @@ namespace {
                 pending.io = nullptr;
 
             if (!pending.hardware_done && !quiescing) {
-                const bool reset_confirmed = confirm_device_stopped();
+                reap_used();
+
+                const bool reset_confirmed =
+                    pending.device_done ? false : confirm_device_stopped();
 
                 if (can_reclaim_request(pending.device_done, reset_confirmed))
                     pending.hardware_done = true;
@@ -1253,12 +1302,10 @@ namespace {
 
             result = pending.result;
 
-            if (!pending.quarantined) {
-                pending.request.release();
-                _requestqueue.release_descriptors(pending.head, pending.count);
-            }
-
-            pending = {};
+            if (pending.quarantined)
+                pending = {};
+            else
+                release_pending_slot();
 
             if (release_pending)
                 release();

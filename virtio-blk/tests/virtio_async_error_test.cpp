@@ -714,6 +714,167 @@ namespace {
         value.release();
     }
 
+    void test_cancel_without_retain_releases_slot() {
+        const unsigned frees = dma_frees;
+
+        controller  value{};
+        fake_device fake{};
+
+        configure(value, fake);
+
+        alignas(8) unsigned char buffer[512]{};
+
+        astia::io::request request(buffer, sizeof buffer, 0, 0,
+                                   astia::io::direction::input);
+
+        unsigned wakes = 0;
+
+        wake_counting(request, wakes);
+
+        assert(value.submit_async(request) == 0);
+
+        request.device_state(&value);
+
+        const unsigned head = value.pending.head;
+
+        post_used(value, head, sizeof buffer + 1);
+
+        assert(value.cancel_async(request, false) == 0);
+        assert(!value.pending.active);
+        assert(value._requestqueue.descriptors_available());
+        assert(dma_frees == frees + 1);
+        assert(wakes == 0);
+
+        astia::io::request second(buffer, sizeof buffer, 0, 0,
+                                  astia::io::direction::input);
+
+        wake_counting(second, wakes);
+
+        assert(value.submit_async(second) == 0);
+        assert(value.pending.head == head);
+
+        static_cast<unsigned char*>(
+            value.pending.request.data())[value.pending.status_offset] = status_ok;
+
+        post_used(value, value.pending.head, sizeof buffer + 1);
+
+        assert(value.resume_async(second) == static_cast<long>(sizeof buffer));
+        assert(!value.pending.active);
+        assert(value._requestqueue.descriptors_available());
+        assert(dma_frees == frees + 2);
+
+        value.release();
+    }
+
+    void test_cancel_with_retain_completes_once() {
+        const unsigned frees = dma_frees;
+
+        controller  value{};
+        fake_device fake{};
+
+        configure(value, fake);
+
+        alignas(8) unsigned char buffer[512]{};
+
+        astia::io::request request(buffer, sizeof buffer, 0, 0,
+                                   astia::io::direction::input);
+
+        unsigned wakes = 0;
+
+        wake_counting(request, wakes);
+
+        assert(value.submit_async(request) == 0);
+
+        request.device_state(&value);
+
+        const unsigned head = value.pending.head;
+
+        post_used(value, head, sizeof buffer + 1);
+
+        assert(value.cancel_async(request, true) == 0);
+        assert(value.pending.active);
+        assert(value._requestqueue.descriptor_in_use[head]);
+        assert(wakes == 1);
+
+        long result = 0;
+
+        assert(value.complete_async(request, result));
+        assert(result == -125);
+        assert(!value.pending.active);
+        assert(value._requestqueue.descriptors_available());
+        assert(dma_frees == frees + 1);
+        assert(wakes == 1);
+        assert(!value.complete_async(request, result));
+
+        value.release();
+    }
+
+    void test_reset_reclaims_non_retained_slot() {
+        const unsigned frees = dma_frees;
+
+        controller  value{};
+        fake_device fake{};
+
+        configure(value, fake);
+
+        alignas(8) unsigned char buffer[512]{};
+
+        astia::io::request request(buffer, sizeof buffer, 0, 0,
+                                   astia::io::direction::input);
+
+        assert(value.submit_async(request) == 0);
+
+        request.device_state(&value);
+
+        value.pending.io            = nullptr;
+        value.pending.completed     = true;
+        value.pending.hardware_done = true;
+
+        value.quiesce();
+
+        assert(!value.pending.active);
+        assert(value._requestqueue.descriptors_available());
+        assert(dma_frees == frees + 1);
+
+        value.release();
+    }
+
+    void test_cancel_submit_stress_keeps_slots() {
+        const unsigned frees = dma_frees;
+
+        controller  value{};
+        fake_device fake{};
+
+        configure(value, fake);
+
+        alignas(8) unsigned char buffer[512]{};
+
+        astia::io::request request(buffer, sizeof buffer, 0, 0,
+                                   astia::io::direction::input);
+
+        unsigned wakes = 0;
+
+        wake_counting(request, wakes);
+
+        for (unsigned attempt = 0; attempt < 32; ++attempt) {
+            assert(value.submit_async(request) == 0);
+            assert(!value._requestqueue.descriptors_available());
+
+            const unsigned head = value.pending.head;
+
+            post_used(value, head, sizeof buffer + 1);
+
+            assert(value.cancel_async(request, false) == 0);
+            assert(!value.pending.active);
+            assert(value._requestqueue.descriptors_available());
+        }
+
+        assert(wakes == 0);
+        assert(dma_frees == frees + 32);
+
+        value.release();
+    }
+
     void test_sync_rejected_without_space() {
         controller  value{};
         fake_device fake{};
@@ -787,9 +948,13 @@ int main() {
     test_sync_async_interleave();
     test_async_after_sync();
     test_sync_rejected_without_space();
+    test_cancel_without_retain_releases_slot();
+    test_cancel_with_retain_completes_once();
+    test_reset_reclaims_non_retained_slot();
+    test_cancel_submit_stress_keeps_slots();
 
     assert(dma_allocations == dma_frees + abandoned_count);
-    assert(used_slots == 14);
+    assert(used_slots == 49);
 
     for (unsigned i = 0; i < abandoned_count; ++i) {
         std::free(abandoned[i]);
