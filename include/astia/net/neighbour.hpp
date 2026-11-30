@@ -38,8 +38,15 @@ namespace astia::net {
     /// Resolves `address` to a link address.  A cache hit returns
     /// immediately; a miss awaits the discoverer's request and then returns
     /// `eagain`, so the caller retries until `learn()` fills the entry.
-    /// `enodev` means no discoverer supports this link and protocol.
+    /// `enodev` means no discoverer supports this link and protocol, or the
+    /// link detached while the request was pending.
     core::task<net::address> discover(link& egress, protocol_id protocol,
+                                      span<const u8> address, core::cltoken token = {},
+                                      bool nonblock = false);
+
+    /// Handle form: the link is re-resolved on every attempt, so a pending
+    /// discovery fails with `enodev` after the device goes away.
+    core::task<net::address> discover(const link_ref& egress, protocol_id protocol,
                                       span<const u8> address, core::cltoken token = {},
                                       bool nonblock = false);
 
@@ -47,6 +54,11 @@ namespace astia::net {
     void learn(link& egress, protocol_id protocol, span<const u8> address,
                const net::address& resolved);
 
+    void learn(const link_ref& egress, protocol_id protocol, span<const u8> address,
+               const net::address& resolved);
+
     /// Drops every entry learned on `egress`; called when the link goes away.
     void forget(link& egress);
+
+    void forget(const link_ref& egress);
 } // namespace astia::net

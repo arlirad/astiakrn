@@ -16,7 +16,7 @@ namespace astia::net {
         constexpr u32 max_discoverers = 8;
 
         struct neighbour_entry {
-            link*        egress   = nullptr;
+            link_ref     egress{};
             protocol_id  protocol = protocol_id::none;
             u8           length   = 0;
             u8           address[protocol_address::max_length]{};
@@ -32,7 +32,7 @@ namespace astia::net {
         /// the waiting task was destroyed.  `refs` counts the waiter and the
         /// armed timeout; the slot is reused only when both are gone.
         struct pending_entry {
-            link*                          egress   = nullptr;
+            link_ref                       egress{};
             protocol_id                    protocol = protocol_id::none;
             u8                             length   = 0;
             u8                             address[protocol_address::max_length]{};
@@ -106,7 +106,7 @@ namespace astia::net {
                 reset_pending(entry);
         }
 
-        pending_entry* acquire_pending(link& egress, protocol_id protocol,
+        pending_entry* acquire_pending(const link_ref& egress, protocol_id protocol,
                                        span<const u8> address) {
             detail::lock_guard guard(pending_lock);
 
@@ -119,7 +119,7 @@ namespace astia::net {
                 if (!store_address(entry.address, address))
                     return nullptr;
 
-                entry.egress     = &egress;
+                entry.egress     = egress;
                 entry.protocol   = protocol;
                 entry.length     = static_cast<u8>(address.size());
                 entry.refs       = 1; // waiter
@@ -198,14 +198,14 @@ namespace astia::net {
             return {};
         }
 
-        u32 take_pending(link& egress, protocol_id protocol, span<const u8> address,
-                         pending_entry** out, u32 capacity) {
+        u32 take_pending(const link_ref& egress, protocol_id protocol,
+                         span<const u8> address, pending_entry** out, u32 capacity) {
             detail::lock_guard guard(pending_lock);
 
             u32 count = 0;
 
             for (pending_entry& entry : pending) {
-                if (!entry.registered || entry.egress != &egress)
+                if (!entry.registered || entry.egress != egress)
                     continue;
 
                 if (!same_address(protocol, address, entry.protocol, entry.length,
@@ -273,9 +273,12 @@ namespace astia::net {
         }
     }
 
-    core::task<address> discover(link& egress, protocol_id protocol,
+    core::task<address> discover(const link_ref& egress, protocol_id protocol,
                                  span<const u8> address, core::cltoken token,
                                  bool nonblock) {
+        if (!egress)
+            co_return error_t::enodev;
+
         if (token.canceled())
             co_return error_t::ecanceled;
 
@@ -287,7 +290,7 @@ namespace astia::net {
             detail::lock_guard guard(entries_lock);
 
             for (neighbour_entry& entry : entries) {
-                if (!entry.used || entry.egress != &egress)
+                if (!entry.used || entry.egress != egress)
                     continue;
 
                 if (same_address(protocol, address, entry.protocol, entry.length,
@@ -305,7 +308,11 @@ namespace astia::net {
             if (token.canceled())
                 co_return error_t::ecanceled;
 
-            mm::shptr<discoverer> value = acquire_discoverer(egress, protocol);
+            link* attached = resolve_link(egress);
+            if (attached == nullptr)
+                co_return error_t::enodev;
+
+            mm::shptr<discoverer> value = acquire_discoverer(*attached, protocol);
             if (!value)
                 co_return error_t::enodev;
 
@@ -319,7 +326,7 @@ namespace astia::net {
                 co_return error_t::eagain;
 
             const error_t emitted =
-                co_await value->discover(egress, protocol, address, token);
+                co_await value->discover(*attached, protocol, address, token);
 
             if (emitted != error_t::enone)
                 co_return emitted;
@@ -336,9 +343,21 @@ namespace astia::net {
         co_return error_t::etimedout;
     }
 
-    void learn(link& egress, protocol_id protocol, span<const u8> address,
+    core::task<address> discover(link& egress, protocol_id protocol,
+                                 span<const u8> address, core::cltoken token,
+                                 bool nonblock) {
+        const auto result =
+            co_await discover(link_ref::of(egress), protocol, address, token, nonblock);
+
+        if (result.has_value)
+            co_return result.value;
+
+        co_return result.error;
+    }
+
+    void learn(const link_ref& egress, protocol_id protocol, span<const u8> address,
                const net::address& resolved) {
-        if (protocol == protocol_id::none || address.empty() ||
+        if (!egress || protocol == protocol_id::none || address.empty() ||
             address.size() > protocol_address::max_length || !resolved.valid())
             return;
 
@@ -348,7 +367,7 @@ namespace astia::net {
             neighbour_entry* free_entry = nullptr;
 
             for (neighbour_entry& entry : entries) {
-                if (entry.used && entry.egress == &egress &&
+                if (entry.used && entry.egress == egress &&
                     same_address(protocol, address, entry.protocol, entry.length,
                                  entry.address)) {
                     entry.resolved = resolved;
@@ -365,7 +384,7 @@ namespace astia::net {
                 if (!store_address(free_entry->address, address))
                     return;
 
-                free_entry->egress   = &egress;
+                free_entry->egress   = egress;
                 free_entry->protocol = protocol;
                 free_entry->length   = static_cast<u8>(address.size());
                 free_entry->resolved = resolved;
@@ -384,12 +403,20 @@ namespace astia::net {
         }
     }
 
-    void forget(link& egress) {
+    void learn(link& egress, protocol_id protocol, span<const u8> address,
+               const net::address& resolved) {
+        learn(link_ref::of(egress), protocol, address, resolved);
+    }
+
+    void forget(const link_ref& egress) {
+        if (!egress)
+            return;
+
         {
             detail::lock_guard guard(entries_lock);
 
             for (neighbour_entry& entry : entries) {
-                if (entry.used && entry.egress == &egress)
+                if (entry.used && entry.egress == egress)
                     entry = {};
             }
         }
@@ -402,7 +429,7 @@ namespace astia::net {
             detail::lock_guard guard(pending_lock);
 
             for (pending_entry& entry : pending) {
-                if (!entry.registered || entry.egress != &egress)
+                if (!entry.registered || entry.egress != egress)
                     continue;
 
                 entry.registered = false;
@@ -419,5 +446,9 @@ namespace astia::net {
 
             release_pending_ref(*waiters[index]);
         }
+    }
+
+    void forget(link& egress) {
+        forget(link_ref::of(egress));
     }
 } // namespace astia::net

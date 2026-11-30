@@ -5,6 +5,7 @@
 #include <astia/net/events.hpp>
 #include <astia/net/neighbour.hpp>
 #include <astia/net/registry.hpp>
+#include <astia/net/route.hpp>
 
 namespace astia::net {
     namespace {
@@ -68,21 +69,41 @@ namespace astia::net {
         }
 
         struct retirement {
-            binding removed[max_bindings]{};
-            u32     count = 0;
+            binding  removed[max_bindings]{};
+            link_ref unbound[max_bindings]{};
+            u32      count = 0;
         };
+
+        /// Detaches and invalidates a binding while the bus lock is held.
+        /// Returns the handle holders may still reference; its generation is
+        /// withdrawn before the driver is allowed to destroy the link.
+        link_ref detach_locked(binding& entry) {
+            if (!entry.value)
+                return {};
+
+            const link_ref handle = link_ref::of(*entry.value.get());
+
+            entry.value->invalidate_identity();
+
+            if (entry.device && entry.device->attached() == entry.value.get())
+                entry.device->detach();
+
+            return handle;
+        }
 
         void retire_bindings_locked(driver* value, u32 index, retirement& out) {
             for (binding& entry : bindings) {
                 if (entry.owner != value || entry.driver_index != index)
                     continue;
 
-                if (entry.value && entry.device &&
-                    entry.device->attached() == entry.value.get())
-                    entry.device->detach();
+                const link_ref handle = detach_locked(entry);
 
-                out.removed[out.count++] = entry;
-                entry                    = {};
+                out.unbound[out.count] = handle;
+                out.removed[out.count] = entry;
+
+                ++out.count;
+
+                entry = {};
             }
         }
 
@@ -91,7 +112,14 @@ namespace astia::net {
                 if (!out.removed[i].value)
                     continue;
 
-                forget(*out.removed[i].value.get());
+                const link_ref handle = out.unbound[i];
+
+                events::link_unbound::emit(handle);
+                forget(handle);
+
+                if (out.removed[i].device)
+                    forget_routes(devices().index_of(*out.removed[i].device.get()));
+
                 value->destroy_now(*out.removed[i].value.get());
             }
         }
@@ -276,7 +304,8 @@ namespace astia::net {
                 // either case the created link must not be published.
                 if (slot.value == selected && !slot.retired &&
                     find_binding_locked(device) == nullptr &&
-                    device.attached() == nullptr && device.attach(created)) {
+                    device.attached() == nullptr && created->reidentify() &&
+                    device.attach(created)) {
                     for (binding& value : bindings) {
                         if (value.device)
                             continue;
@@ -314,8 +343,10 @@ namespace astia::net {
     core::task<void> bus::unbind(netdev& device) {
         binding      removed{};
         driver_owner owner{};
+        link_ref     unbound{};
 
-        u32 index = max_drivers;
+        u32 index           = max_drivers;
+        u32 interface_index = devices().index_of(device);
 
         {
             core::spinlock_guard guard(bus_lock);
@@ -348,8 +379,7 @@ namespace astia::net {
                 driver_slot& slot = drivers[index];
 
                 if (slot.value == removed.owner) {
-                    if (removed.value && device.attached() == removed.value.get())
-                        device.detach();
+                    unbound = detach_locked(*value);
 
                     *value = {};
 
@@ -368,11 +398,13 @@ namespace astia::net {
             co_return error_t::enoent;
         }
 
-        if (removed.value)
-            forget(*removed.value.get());
+        if (removed.value) {
+            events::link_unbound::emit(unbound);
+            forget(unbound);
+            forget_routes(interface_index);
 
-        if (removed.value)
             co_await removed.owner->destroy(*removed.value.get());
+        }
 
         lease.release();
 
