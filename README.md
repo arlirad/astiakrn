@@ -1,14 +1,15 @@
 # astiakernel
 
 The **astia** kernel: a modular freestanding kernel project. This directory
-holds the kernel itself; other components will live alongside it at the
-repository root.
+holds the kernel itself; other components live alongside it at the repository
+root.
 
 ## Goals
 
 - C++20, no exceptions (-fno-exceptions), no RTTI (-fno-rtti)
 - Modular design: subsystems (e.g., mm/, dev/) can be replaced or swapped
-- Architecture support: x86_64 production; aarch64 bring-up sources only
+- Architecture support: x86_64 production; AArch64 QEMU `virt` early-boot
+  stage
 - Build system: CMake
 
 ## Layout
@@ -22,7 +23,8 @@ Driver-facing contracts live under `include/astia`: device and driver
 interfaces (`dev/device.hpp`, `dev/driver.hpp`, `dev/pci.hpp`,
 `dev/blk/blkdev.hpp`, and `dev/chr/chrdev.hpp`), MMIO ownership
 (`dev/mmio.hpp`), boot handoff
-parsers (`boot/virt/`), and user address policy (`proc/user_layout.hpp`).
+parsers (`boot/virt/` and `boot/aarch64/`), and user address policy
+(`proc/user_layout.hpp`).
 Architecture instruction implementations and subsystem internals remain under
 `src/`.
 
@@ -102,17 +104,20 @@ Do not point clangd at a stale `kernel/cmake-build-debug` database after
 changing the CLion CMake profile; reload CMake (or delete that build
 directory) so the generated `compile_commands.json` is refreshed.
 
-The only supported kernel target is `ARCH=x86_64 PLATFORM=virt BOOT=virt`. The
-`ARCH=aarch64` production configuration is rejected, including when
-`ASTIA_EXPERIMENTAL_AARCH64=ON`; the incomplete AArch64 tree has no boot path,
-linker layout, or kernel architecture contract. To compile its current source
-stubs as an explicitly separate probe, configure an x86_64 build with
-`-DASTIA_EXPERIMENTAL_AARCH64=ON` and an AArch64 compiler in
-`ASTIA_AARCH64_CXX_COMPILER`, then build the opt-in target
-`astia_experimental_aarch64`. That target is compile-only, excluded from the
-default build, and is never linked into `astiakrn`, `astiakrn_test`, or
-`astiakrn_runtime`.
-The linker script is selected from that target as
+The supported x86_64 kernel target is `ARCH=x86_64` with `PLATFORM=virt` or
+`pc` and `BOOT=virt`. The AArch64 target is the QEMU `virt` early-boot stage
+(`ARCH=aarch64 PLATFORM=virt BOOT=virt`): it builds `astiakrn` from
+`src/arch/aarch64`, `src/plat/aarch64-virt`, and `src/boot/aarch64-virt`, then
+returns before the generic kernel graph. See
+[`docs/aarch64-virt-boot.md`](../docs/aarch64-virt-boot.md) for the stage
+boundary and remaining gaps.
+
+The separate `-DASTIA_EXPERIMENTAL_AARCH64=ON` option exposes a compile-only
+probe for the architecture stubs; it requires an AArch64 compiler in
+`ASTIA_AARCH64_CXX_COMPILER` and builds the opt-in target
+`astia_experimental_aarch64`. That target is excluded from the default build
+and is never linked into `astiakrn`, `astiakrn_test`, or `astiakrn_runtime`.
+The linker script is selected from the configured kernel target as
 `cmake/linker/${BOOT}-${ARCH}.ld` and passed to every kernel executable; do not
 configure a separate linker-script cache variable.
 The remaining audit findings are tracked for later slices: the generic MMIO
