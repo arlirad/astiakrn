@@ -3,6 +3,7 @@
 #include <astia/arch/cpu.hpp>
 
 #include "../../proc.hpp"
+#include "signal_mask_guard.hpp"
 #include "signal_park.hpp"
 #include "syscall.hpp"
 #include "user_mem.hpp"
@@ -32,17 +33,15 @@ namespace astia::proc::syscalls {
                 co_return -EFAULT;
 
             const signal_mask previous_mask = self->signals().blocked();
+            signal_mask_guard restore{*self, previous_mask};
 
             {
                 arch::interrupt_guard gate;
 
                 self->signals().block(mask);
 
-                if (!owner->add_signal_waiter(self)) {
-                    self->signals().set_blocked(previous_mask);
-
+                if (!owner->add_signal_waiter(self))
                     co_return -EAGAIN;
-                }
             }
 
             while (true) {
@@ -50,7 +49,6 @@ namespace astia::proc::syscalls {
 
                 if (self->cancellation_pending()) {
                     owner->remove_signal_waiter(self);
-                    self->signals().set_blocked(previous_mask);
 
                     co_return -EINTR;
                 }
@@ -62,7 +60,6 @@ namespace astia::proc::syscalls {
 
                 if (valid_signal(signal)) {
                     owner->remove_signal_waiter(self);
-                    self->signals().set_blocked(previous_mask);
                     gate.unlock();
 
                     const i32 value = static_cast<i32>(signal);

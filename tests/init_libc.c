@@ -1237,15 +1237,142 @@ static volatile int libc_cancel_sigsuspend_started;
 static void* libc_cancel_sigsuspend_worker(void* opaque) {
     (void) opaque;
 
-    sigset_t mask;
+    sigset_t previous;
+    sigset_t temporary;
+    sigset_t current;
 
-    sigfillset(&mask);
+    if (sigemptyset(&previous) != 0 || sigaddset(&previous, SIGUSR2) != 0 ||
+        sigfillset(&temporary) != 0 || pthread_sigmask(SIG_SETMASK, &previous, NULL) != 0)
+        return (void*) (unsigned long) 0x135a;
 
     libc_cancel_sigsuspend_started = 1;
+    errno                          = 0;
 
-    (void) sigsuspend(&mask);
+    if (sigsuspend(&temporary) != -1 || errno != EINTR)
+        return (void*) (unsigned long) 0x1356;
+
+    /* Cancellation must leave the caller's mask, not the temporary one. */
+    if (pthread_sigmask(SIG_SETMASK, NULL, &current) != 0 ||
+        !sigismember(&current, SIGUSR2) || sigismember(&current, SIGUSR1))
+        return (void*) (unsigned long) 0x135e;
 
     return (void*) (unsigned long) 0x1357;
+}
+
+static volatile int libc_sigsuspend_wakeup_started;
+static volatile int libc_sigsuspend_wakeup_done;
+static volatile int libc_sigsuspend_wakeup_calls;
+
+static void libc_sigsuspend_wakeup_handler(int signal_number) {
+    (void) signal_number;
+
+    ++libc_sigsuspend_wakeup_calls;
+}
+
+static void* libc_sigsuspend_wakeup_worker(void* opaque) {
+    (void) opaque;
+
+    sigset_t previous;
+    sigset_t temporary;
+    sigset_t current;
+
+    if (sigfillset(&previous) != 0 || sigdelset(&previous, SIGUSR2) != 0 ||
+        sigfillset(&temporary) != 0 || sigdelset(&temporary, SIGUSR1) != 0 ||
+        pthread_sigmask(SIG_SETMASK, &previous, NULL) != 0)
+        return (void*) (unsigned long) 0x136a;
+
+    libc_sigsuspend_wakeup_started = 1;
+    errno                          = 0;
+
+    if (sigsuspend(&temporary) != -1 || errno != EINTR)
+        return (void*) (unsigned long) 0x136b;
+
+    /* The temporary mask blocks everything but SIGUSR1; the previous mask
+       blocks SIGUSR1 and leaves SIGUSR2 open, so a leak is visible. */
+    if (pthread_sigmask(SIG_SETMASK, NULL, &current) != 0 ||
+        !sigismember(&current, SIGUSR1) || sigismember(&current, SIGUSR2))
+        return (void*) (unsigned long) 0x136c;
+
+    libc_sigsuspend_wakeup_done = 1;
+
+    return (void*) (unsigned long) 0x136d;
+}
+
+static volatile int libc_sigsuspend_nest_outer_started;
+static volatile int libc_sigsuspend_nest_inner_started;
+static volatile int libc_sigsuspend_nest_inner_calls;
+static volatile int libc_sigsuspend_nest_inner_mask_ok;
+
+static void libc_sigsuspend_nest_handler(int signal_number) {
+    (void) signal_number;
+
+    sigset_t temporary;
+    sigset_t current;
+
+    ++libc_sigsuspend_nest_inner_calls;
+
+    if (sigfillset(&temporary) != 0)
+        return;
+
+    libc_sigsuspend_nest_inner_started = 1;
+
+    (void) sigsuspend(&temporary);
+
+    if (pthread_sigmask(SIG_SETMASK, NULL, &current) == 0)
+        libc_sigsuspend_nest_inner_mask_ok =
+            sigismember(&current, SIGUSR1) && sigismember(&current, SIGUSR2);
+}
+
+static void* libc_sigsuspend_nest_worker(void* opaque) {
+    (void) opaque;
+
+    sigset_t previous;
+    sigset_t temporary;
+    sigset_t current;
+
+    if (sigfillset(&previous) != 0 || sigdelset(&previous, SIGUSR2) != 0 ||
+        sigfillset(&temporary) != 0 || sigdelset(&temporary, SIGUSR1) != 0 ||
+        pthread_sigmask(SIG_SETMASK, &previous, NULL) != 0)
+        return (void*) (unsigned long) 0x137a;
+
+    libc_sigsuspend_nest_outer_started = 1;
+    errno                              = 0;
+
+    if (sigsuspend(&temporary) != -1 || errno != EINTR)
+        return (void*) (unsigned long) 0x137b;
+
+    /* The cancelled inner suspend must not leak its own temporary mask:
+       the outer previous mask blocks SIGUSR1 and leaves SIGUSR2 open. */
+    if (pthread_sigmask(SIG_SETMASK, NULL, &current) != 0 ||
+        !sigismember(&current, SIGUSR1) || sigismember(&current, SIGUSR2))
+        return (void*) (unsigned long) 0x137c;
+
+    return (void*) (unsigned long) 0x137d;
+}
+
+static void* libc_sigtimedwait_timeout_worker(void* opaque) {
+    (void) opaque;
+
+    sigset_t        previous;
+    sigset_t        wait_set;
+    sigset_t        current;
+    struct timespec timeout = {0, 1000000};
+
+    if (sigemptyset(&previous) != 0 || sigaddset(&previous, SIGUSR2) != 0 ||
+        pthread_sigmask(SIG_SETMASK, &previous, NULL) != 0 ||
+        sigemptyset(&wait_set) != 0 || sigaddset(&wait_set, SIGUSR1) != 0)
+        return (void*) (unsigned long) 0x138a;
+
+    errno = 0;
+
+    if (sigtimedwait(&wait_set, NULL, &timeout) != -1 || errno != EAGAIN)
+        return (void*) (unsigned long) 0x138b;
+
+    if (pthread_sigmask(SIG_SETMASK, NULL, &current) != 0 ||
+        !sigismember(&current, SIGUSR2) || sigismember(&current, SIGUSR1))
+        return (void*) (unsigned long) 0x138c;
+
+    return (void*) (unsigned long) 0x138d;
 }
 
 static volatile int   libc_exit_waitpid_started;
@@ -2015,17 +2142,27 @@ static volatile int libc_cancel_sigwait_started;
 static void* libc_cancel_sigwait_worker(void* opaque) {
     (void) opaque;
 
+    sigset_t previous;
     sigset_t mask;
+    sigset_t current;
 
     int signal_number = 0;
 
-    if (sigemptyset(&mask) != 0 || sigaddset(&mask, SIGUSR1) != 0)
+    if (sigemptyset(&previous) != 0 || sigaddset(&previous, SIGUSR2) != 0 ||
+        pthread_sigmask(SIG_SETMASK, &previous, NULL) != 0 || sigemptyset(&mask) != 0 ||
+        sigaddset(&mask, SIGUSR1) != 0)
         return (void*) (unsigned long) 0x135a;
 
     libc_cancel_sigwait_started = 1;
 
-    return (void*) (unsigned long) (sigwait(&mask, &signal_number) == EINTR ? 0x1358
-                                                                            : 0x135b);
+    if (sigwait(&mask, &signal_number) != EINTR)
+        return (void*) (unsigned long) 0x135b;
+
+    if (pthread_sigmask(SIG_SETMASK, NULL, &current) != 0 ||
+        !sigismember(&current, SIGUSR2) || sigismember(&current, SIGUSR1))
+        return (void*) (unsigned long) 0x135f;
+
+    return (void*) (unsigned long) 0x1358;
 }
 
 static volatile int libc_cancel_sigtimedwait_started;
@@ -2033,20 +2170,30 @@ static volatile int libc_cancel_sigtimedwait_started;
 static void* libc_cancel_sigtimedwait_worker(void* opaque) {
     (void) opaque;
 
+    sigset_t        previous;
     sigset_t        mask;
+    sigset_t        current;
     struct timespec timeout = {3600, 0};
 
     int signal_number;
 
-    if (sigemptyset(&mask) != 0 || sigaddset(&mask, SIGUSR1) != 0)
+    if (sigemptyset(&previous) != 0 || sigaddset(&previous, SIGUSR2) != 0 ||
+        pthread_sigmask(SIG_SETMASK, &previous, NULL) != 0 || sigemptyset(&mask) != 0 ||
+        sigaddset(&mask, SIGUSR1) != 0)
         return (void*) (unsigned long) 0x135c;
 
     libc_cancel_sigtimedwait_started = 1;
     errno                            = 0;
     signal_number                    = sigtimedwait(&mask, NULL, &timeout);
 
-    return (void*) (unsigned long) (signal_number < 0 && errno == EINTR ? 0x1359
-                                                                        : 0x135d);
+    if (!(signal_number < 0 && errno == EINTR))
+        return (void*) (unsigned long) 0x135d;
+
+    if (pthread_sigmask(SIG_SETMASK, NULL, &current) != 0 ||
+        !sigismember(&current, SIGUSR2) || sigismember(&current, SIGUSR1))
+        return (void*) (unsigned long) 0x1360;
+
+    return (void*) (unsigned long) 0x1359;
 }
 
 static void* libc_cancel_sem_worker(void* opaque) {
@@ -6851,6 +6998,113 @@ int main(int argc, char** argv) {
             result != (void*) (unsigned long) 0x1357)
             return 168;
     }
+
+    /* A signal that interrupts sigsuspend must also restore the caller's
+       mask after the handler, not leave the temporary mask installed. */
+    {
+        struct sigaction action = {0};
+        pthread_t        worker;
+        void*            result = NULL;
+
+        action.sa_handler = libc_sigsuspend_wakeup_handler;
+
+        libc_sigsuspend_wakeup_started = 0;
+        libc_sigsuspend_wakeup_calls   = 0;
+        libc_sigsuspend_wakeup_done    = 0;
+
+        if (sigemptyset(&action.sa_mask) != 0 || sigaction(SIGUSR1, &action, NULL) != 0 ||
+            pthread_create(&worker, NULL, libc_sigsuspend_wakeup_worker, NULL) != 0)
+            return 240;
+
+        for (int i = 0; i < 100000 && !libc_sigsuspend_wakeup_started; ++i) {
+            sched_yield();
+        }
+
+        if (!libc_sigsuspend_wakeup_started)
+            return 240;
+
+        libc_sleep_ms(20);
+
+        for (int i = 0; i < 500 && !libc_sigsuspend_wakeup_done; ++i) {
+            (void) pthread_kill(worker, SIGUSR1);
+            libc_sleep_ms(1);
+        }
+
+        if (pthread_join(worker, &result) != 0 ||
+            result != (void*) (unsigned long) 0x136d || libc_sigsuspend_wakeup_calls < 1)
+            return 241;
+
+        action.sa_handler = SIG_DFL;
+
+        if (sigaction(SIGUSR1, &action, NULL) != 0)
+            return 242;
+    }
+
+    /* A sigsuspend nested in a handler must restore the handler's mask when
+       cancelled, and the outer suspend must still restore the original. */
+    {
+        struct sigaction action = {0};
+        pthread_t        worker;
+        void*            result = NULL;
+
+        action.sa_handler = libc_sigsuspend_nest_handler;
+
+        libc_sigsuspend_nest_outer_started = 0;
+        libc_sigsuspend_nest_inner_started = 0;
+        libc_sigsuspend_nest_inner_calls   = 0;
+        libc_sigsuspend_nest_inner_mask_ok = 0;
+
+        if (sigemptyset(&action.sa_mask) != 0 || sigaction(SIGUSR1, &action, NULL) != 0 ||
+            pthread_create(&worker, NULL, libc_sigsuspend_nest_worker, NULL) != 0)
+            return 247;
+
+        for (int i = 0; i < 100000 && !libc_sigsuspend_nest_outer_started; ++i) {
+            sched_yield();
+        }
+
+        if (!libc_sigsuspend_nest_outer_started)
+            return 247;
+
+        libc_sleep_ms(20);
+
+        for (int i = 0; i < 200 && !libc_sigsuspend_nest_inner_started; ++i) {
+            if (i % 20 == 0)
+                (void) pthread_kill(worker, SIGUSR1);
+
+            libc_sleep_ms(1);
+        }
+
+        if (!libc_sigsuspend_nest_inner_started)
+            return 248;
+
+        libc_sleep_ms(20);
+
+        if (pthread_cancel(worker) != 0 || pthread_join(worker, &result) != 0 ||
+            result != (void*) (unsigned long) 0x137d ||
+            libc_sigsuspend_nest_inner_calls < 1 || !libc_sigsuspend_nest_inner_mask_ok)
+            return 249;
+
+        action.sa_handler = SIG_DFL;
+
+        if (sigaction(SIGUSR1, &action, NULL) != 0)
+            return 250;
+    }
+
+    /* A timed wait that expires without changing the mask must leave the
+       caller's mask exactly as it was. */
+    {
+        pthread_t worker;
+        void*     result = NULL;
+
+        if (pthread_create(&worker, NULL, libc_sigtimedwait_timeout_worker, NULL) != 0)
+            return 251;
+
+        if (pthread_join(worker, &result) != 0 ||
+            result != (void*) (unsigned long) 0x138d)
+            return 252;
+    }
+
+    printf("astia: sigsuspend mask ok\n");
 
     /* Cancelling a sigwait waiter must resume it instead of leaving it
        parked with the request pending. */
