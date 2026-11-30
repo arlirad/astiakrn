@@ -31,6 +31,8 @@ namespace {
 
     using dma = astia::mm::dma_buffer;
 
+    using astia::module::pci_mmio_region;
+
     using command = nvme_protocol::command;
 
     struct completion {
@@ -78,73 +80,6 @@ namespace {
         dma                 bounce;
     };
 
-    struct bar_mapping {
-        bar_mapping() = default;
-
-        ~bar_mapping() {
-            (void) release();
-        }
-
-        bar_mapping(const bar_mapping&)            = delete;
-        bar_mapping& operator=(const bar_mapping&) = delete;
-
-        bar_mapping(bar_mapping&& other) noexcept
-            : _device(other._device), _index(other._index), _owned(other._owned) {
-            other._device = nullptr;
-            other._index  = 0;
-            other._owned  = false;
-        }
-
-        bar_mapping& operator=(bar_mapping&& other) noexcept {
-            if (this != &other) {
-                (void) release();
-
-                _device       = other._device;
-                _index        = other._index;
-                _owned        = other._owned;
-                other._device = nullptr;
-                other._index  = 0;
-                other._owned  = false;
-            }
-
-            return *this;
-        }
-
-        bool acquire(astia::hw::pci_device& device, astia::u8 index) {
-            if (_owned || !astia::module::pci_map_bar(device, index))
-                return false;
-
-            _device = &device;
-            _index  = index;
-            _owned  = true;
-
-            return true;
-        }
-
-        bool release() {
-            if (!_owned)
-                return true;
-
-            if (!astia::module::pci_unmap_bar(*_device, _index))
-                return false;
-
-            _device = nullptr;
-            _index  = 0;
-            _owned  = false;
-
-            return true;
-        }
-
-        bool owned() const {
-            return _owned;
-        }
-
-        private:
-        astia::hw::pci_device* _device = nullptr;
-        astia::u8              _index  = 0;
-        bool                   _owned  = false;
-    };
-
     struct controller {
         astia::hw::pci_device*    pci             = nullptr;
         volatile unsigned char*   registers       = nullptr;
@@ -175,7 +110,7 @@ namespace {
         unsigned                  interrupts_seen    = 0;
         unsigned                  stale_completions  = 0;
         astia::module::msix_route msix_route{};
-        bar_mapping               bar;
+        pci_mmio_region           bar;
         astia::u32                cid_generation = 0;
         retired_cid               retired_cids[max_retired_cids]{};
         unsigned                  retired_cid_count = 0;
@@ -1226,8 +1161,8 @@ namespace {
             if (!bar.acquire(*pci, 0))
                 return false;
 
-            const unsigned long long mapped = astia::module::pci_bar_mapped(pci, 0);
-            const unsigned long long size   = astia::module::pci_bar_size(pci, 0);
+            const unsigned long long mapped = bar.base();
+            const unsigned long long size   = bar.length();
 
             if (mapped == 0 || size < register_space)
                 return false;

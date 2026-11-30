@@ -183,13 +183,13 @@ namespace {
 
             assert(!value.start());
             assert(!pci.bars[0].mapped_valid);
-            assert(!value.bar.owned());
+            assert(!value.bar.valid());
 
             value.stop();
             value.stop();
 
             assert(!pci.bars[0].mapped_valid);
-            assert(!value.bar.owned());
+            assert(!value.bar.valid());
         }
 
         assert(nvme_test::bar_maps == cycles);
@@ -211,7 +211,7 @@ namespace {
         value.pci = &pci;
 
         assert(value.bar.acquire(pci, 0));
-        assert(value.bar.owned());
+        assert(value.bar.valid());
         assert(pci.bars[0].mapped_valid);
 
         value.registers   = registers;
@@ -228,7 +228,7 @@ namespace {
         value.stop();
 
         assert(!pci.bars[0].mapped_valid);
-        assert(!value.bar.owned());
+        assert(!value.bar.valid());
         assert(value.registers == nullptr);
         assert(!value.started);
         assert(nvme_test::bar_maps == 1);
@@ -240,7 +240,7 @@ namespace {
         assert(nvme_test::bar_maps == 2);
         assert(nvme_test::bar_unmaps == 2);
         assert(!pci.bars[0].mapped_valid);
-        assert(!value.bar.owned());
+        assert(!value.bar.valid());
     }
 
     void raii_owner_releases_on_scope_exit() {
@@ -249,11 +249,11 @@ namespace {
         astia::hw::pci_device pci{};
 
         {
-            bar_mapping mapping{};
+            pci_mmio_region mapping{};
 
-            assert(!mapping.owned());
+            assert(!mapping.valid());
             assert(mapping.acquire(pci, 0));
-            assert(mapping.owned());
+            assert(mapping.valid());
             assert(pci.bars[0].mapped_valid);
             assert(!mapping.acquire(pci, 0));
         }
@@ -267,12 +267,12 @@ namespace {
         reset();
 
         astia::hw::pci_device pci{};
-        bar_mapping           mapping{};
+        pci_mmio_region       mapping{};
 
         assert(mapping.acquire(pci, 0));
         assert(mapping.release());
         assert(mapping.release());
-        assert(!mapping.owned());
+        assert(!mapping.valid());
         assert(!pci.bars[0].mapped_valid);
         assert(nvme_test::bar_unmaps == 1);
     }
