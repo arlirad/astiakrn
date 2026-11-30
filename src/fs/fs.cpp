@@ -201,6 +201,72 @@ namespace astia::fs {
             return target[i] == '\0' && (path[i] == '\0' || path[i] == '/');
         }
 
+        /// True when `path` lies strictly below the directory `directory`;
+        /// `start` receives the offset of the first component past the join.
+        bool descendant_of(const char* directory, const char* path, u32& start) {
+            const u32 length = length_of(directory);
+            if (length == 0)
+                return false;
+
+            if (length == 1) {
+                if (path[0] != '/' || path[1] == '\0')
+                    return false;
+
+                start = 1;
+
+                return true;
+            }
+
+            for (u32 i = 0; i < length; ++i) {
+                if (path[i] != directory[i])
+                    return false;
+            }
+
+            if (path[length] != '/')
+                return false;
+
+            start = length + 1;
+
+            return path[start] != '\0';
+        }
+
+        /// Join `prefix` with the component run `tail`.  Fails, leaving `out`
+        /// untouched, when the result would not fit.
+        bool join_prefix(char* out, u32 capacity, const char* prefix, const char* tail) {
+            const u32 prefix_length = length_of(prefix);
+            const u32 tail_length   = length_of(tail);
+            const u32 separator     = prefix_length == 1 ? 0 : 1;
+
+            if (prefix_length + separator + tail_length + 1 > capacity)
+                return false;
+
+            u32 at = 0;
+
+            for (u32 i = 0; i < prefix_length; ++i) {
+                out[at++] = prefix[i];
+            }
+
+            if (separator != 0)
+                out[at++] = '/';
+
+            for (u32 i = 0; i < tail_length; ++i) {
+                out[at++] = tail[i];
+            }
+
+            out[at] = '\0';
+
+            return true;
+        }
+
+        /// Enough to undo a rename of a directory that contains mounts: the
+        /// slots that moved and the instances that occupied them.  A backend
+        /// rename can still fail, so the caller restores exactly these entries.
+        struct mount_rename_record {
+            u32    indices[max_mounts]{};
+            mount* instances[max_mounts]{};
+            u32    count = 0;
+        };
+
         // Callers serialize publication with mount_registry_lock (or run before
         // concurrency during init), so one bounded scratch copy is enough.
         mount_snapshot_entry mount_snapshot_scratch[max_mounts];
@@ -307,6 +373,113 @@ namespace astia::fs {
             }
 
             return best;
+        }
+
+        /// Move every mount target strictly below `old_prefix` to the same
+        /// relative place below `new_prefix`, in one pass under the registry
+        /// lock.  Refuses a move whose new target is already another mount's
+        /// target.  On success `record` names exactly the entries that moved.
+        long rename_mount_targets_locked(const char* old_prefix, const char* new_prefix,
+                                         mount_rename_record* record) {
+            record->count = 0;
+
+            char joined[path_max]{};
+
+            for (u32 i = 0; i < max_mounts; ++i) {
+                if (!mounts[i].used)
+                    continue;
+
+                u32 start = 0;
+
+                if (!descendant_of(old_prefix, mounts[i].target, start))
+                    continue;
+
+                if (!join_prefix(joined, sizeof joined, new_prefix,
+                                 mounts[i].target + start))
+                    return -ENAMETOOLONG;
+
+                for (u32 j = 0; j < max_mounts; ++j) {
+                    if (j == i || !mounts[j].used)
+                        continue;
+
+                    u32 other_start = 0;
+
+                    if (descendant_of(old_prefix, mounts[j].target, other_start))
+                        continue;
+
+                    if (string_equal(mounts[j].target, joined))
+                        return -EEXIST;
+                }
+            }
+
+            for (u32 i = 0; i < max_mounts; ++i) {
+                if (!mounts[i].used)
+                    continue;
+
+                u32 start = 0;
+
+                if (!descendant_of(old_prefix, mounts[i].target, start))
+                    continue;
+
+                if (!join_prefix(joined, sizeof joined, new_prefix,
+                                 mounts[i].target + start))
+                    return -ENAMETOOLONG;
+
+                if (!copy_path(mounts[i].target, joined))
+                    return -ENAMETOOLONG;
+
+                record->indices[record->count]   = i;
+                record->instances[record->count] = mounts[i].instance;
+
+                ++record->count;
+            }
+
+            if (record->count != 0) {
+                ++mount_registry_generation;
+                publish_mount_snapshot_locked();
+            }
+
+            return 0;
+        }
+
+        /// Undo rename_mount_targets_locked() by identity: only recorded slots
+        /// that still hold the recorded instance and still sit below
+        /// `new_prefix` are moved back.
+        void restore_mount_targets(const char* new_prefix, const char* old_prefix,
+                                   const mount_rename_record& record) {
+            if (record.count == 0)
+                return;
+
+            core::spinlock_guard guard(mount_registry_lock);
+
+            bool restored = false;
+
+            for (u32 i = 0; i < record.count; ++i) {
+                mount_entry& entry = mounts[record.indices[i]];
+
+                if (!entry.used || entry.instance != record.instances[i])
+                    continue;
+
+                u32 start = 0;
+
+                if (!descendant_of(new_prefix, entry.target, start))
+                    continue;
+
+                char joined[path_max]{};
+
+                if (!join_prefix(joined, sizeof joined, old_prefix, entry.target + start))
+                    continue;
+
+                if (!copy_path(entry.target, joined))
+                    continue;
+
+                restored = true;
+            }
+
+            if (restored) {
+                ++mount_registry_generation;
+                publish_mount_snapshot_locked();
+            }
         }
 
         class mount_operation {
@@ -1267,6 +1440,13 @@ namespace astia::fs {
             if (!old_operation || !new_operation)
                 return -ENOENT;
 
+            // A mount point is a filesystem boundary: a path rename cannot
+            // move one and cannot replace one.  Mounts below a renamed
+            // directory follow that directory instead.
+            if (string_equal(old_operation.entry()->target, old_path) ||
+                string_equal(new_operation.entry()->target, new_path))
+                return -EBUSY;
+
             if (old_operation.instance()->read_only() ||
                 new_operation.instance()->read_only())
                 return -EROFS;
@@ -1278,12 +1458,33 @@ namespace astia::fs {
                 old_operation.instance()->device() != expected->device)
                 return -EAGAIN;
 
+            u32 nested_start = 0;
+
+            if (descendant_of(old_path, new_path, nested_start))
+                return -EINVAL;
+
+            mount_rename_record mount_record;
+
+            long mount_rc = 0;
+
+            {
+                core::spinlock_guard registry_guard(mount_registry_lock);
+
+                mount_rc = rename_mount_targets_locked(old_path, new_path, &mount_record);
+            }
+
+            if (mount_rc < 0)
+                return mount_rc;
+
             unix_rename_record record;
 
             long unix_rc =
                 rename_unix_path(old_path, new_path, old_operation.instance(), &record);
-            if (unix_rc < 0)
+            if (unix_rc < 0) {
+                restore_mount_targets(new_path, old_path, mount_record);
+
                 return unix_rc;
+            }
 
             // A bound socket has no backend node; only the registry moved.
             if (unix_rc == 1)
@@ -1300,8 +1501,13 @@ namespace astia::fs {
                 renamed = old_operation.instance()->rename_verified(
                     old_relative, new_relative, expected->inode);
 
-            if (renamed < 0 && unix_rc == 2)
-                restore_unix_path(new_path, old_path, old_operation.instance(), record);
+            if (renamed < 0) {
+                if (unix_rc == 2)
+                    restore_unix_path(new_path, old_path, old_operation.instance(),
+                                      record);
+
+                restore_mount_targets(new_path, old_path, mount_record);
+            }
 
             return renamed;
         }
