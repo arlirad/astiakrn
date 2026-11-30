@@ -23,6 +23,20 @@ add_test(NAME astia_man_generator_unit
 set_tests_properties(astia_man_generator_unit PROPERTIES
         LABELS "docs;deterministic")
 
+# A filesystem source that no target compiles is invisible to every other
+# check: it builds, tests pass, and a fix lands in dead code.  Keep the
+# orphaned-source check next to the other repository-wide guards.
+add_test(NAME astia_filesystem_sources_are_built
+        COMMAND ${Python3_EXECUTABLE}
+                ${ASTIA_KERNEL_SOURCE_DIR}/../tools/check_filesystem_sources.py)
+set_tests_properties(astia_filesystem_sources_are_built PROPERTIES
+        LABELS "build;deterministic")
+add_test(NAME astia_filesystem_sources_guard_unit
+        COMMAND ${Python3_EXECUTABLE}
+                ${ASTIA_KERNEL_SOURCE_DIR}/../tools/test_check_filesystem_sources.py)
+set_tests_properties(astia_filesystem_sources_guard_unit PROPERTIES
+        LABELS "build;deterministic")
+
 find_package(Threads REQUIRED)
 find_program(ASTIA_OBJDUMP NAMES llvm-objdump objdump REQUIRED)
 
