@@ -7,6 +7,7 @@
 
 #include <coroutine>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 
 // End-to-end tests of the generic ELF loader against *real compiler-produced*
@@ -350,6 +351,19 @@ namespace {
 
     size_t section_header_offset(const blob_copy& blob, size_t index) {
         return section_table_offset(blob) + index * section_table_size(blob);
+    }
+
+    constexpr size_t no_section = static_cast<size_t>(-1);
+
+    size_t section_header_by_type(const blob_copy& blob, unsigned int type) {
+        for (size_t i = 0; i < section_count(blob); ++i) {
+            const size_t section = section_header_offset(blob, i);
+
+            if (blob_u32(blob, section + 4) == type)
+                return section;
+        }
+
+        return no_section;
     }
 
     size_t first_allocated_relocation_info_offset(const blob_copy& blob) {
@@ -841,6 +855,152 @@ ASTIA_TEST(elf_loads_cpp_module_against_multiple_mangled_symbols) {
         ASTIA_CHECK(invoke_module_entry(img.entry) == astia::error_t::enone);
 
     munmap(mem, cap);
+}
+
+ASTIA_TEST(elf_relocatable_accepts_module_under_limits) {
+    astia::elf::loader::relocatable_diagnostic diagnostic{};
+
+    ASTIA_CHECK(astia::elf::loader::audit_relocatable(
+                    astia::span<const astia::u8>(hello_mod_blob, hello_mod_blob_len),
+                    &diagnostic) == astia::elf::loader::relocatable_problem::none);
+    ASTIA_CHECK(diagnostic.problem == astia::elf::loader::relocatable_problem::none);
+}
+
+ASTIA_TEST(elf_relocatable_reports_section_limit) {
+    blob_copy buf(hello_mod_blob, hello_mod_blob_len);
+
+    const astia::usz over = astia::elf::loader::max_sections + 1;
+
+    blob_put_u16(buf, 60, static_cast<unsigned short>(over));
+
+    astia::elf::loader::relocatable_diagnostic diagnostic{};
+    const astia::span<const astia::u8>         image(buf.data, buf.len);
+
+    ASTIA_CHECK(astia::elf::loader::audit_relocatable(image, &diagnostic) ==
+                astia::elf::loader::relocatable_problem::section_limit);
+    ASTIA_CHECK(diagnostic.observed == over);
+    ASTIA_CHECK(diagnostic.limit == astia::elf::loader::max_sections);
+
+    char text[160]{};
+
+    const astia::usz length =
+        astia::elf::loader::relocatable_diagnostic_text(diagnostic, text, sizeof text);
+
+    ASTIA_CHECK(length != 0);
+    ASTIA_CHECK(std::strstr(text, "section count") != nullptr);
+
+    char counts[64]{};
+
+    std::snprintf(counts, sizeof counts, "observed %llu, limit %llu",
+                  static_cast<unsigned long long>(over),
+                  static_cast<unsigned long long>(astia::elf::loader::max_sections));
+    ASTIA_CHECK(std::strstr(text, counts) != nullptr);
+
+    unsigned char storage[4096]{};
+
+    reloc_arena arena{};
+
+    arena.base     = storage;
+    arena.capacity = sizeof storage;
+    arena.back     = sizeof storage;
+
+    astia::elf::loader::env environment{};
+
+    environment.ctx     = &arena;
+    environment.map     = reloc_map;
+    environment.unmap   = reloc_unmap;
+    environment.resolve = reloc_resolve;
+
+    astia::elf::loader::image                  loaded;
+    astia::elf::loader::relocatable_diagnostic load_diagnostic{};
+
+    ASTIA_CHECK(!astia::elf::loader::load_relocatable(image, environment, loaded,
+                                                      &load_diagnostic));
+    ASTIA_CHECK(load_diagnostic.problem ==
+                astia::elf::loader::relocatable_problem::section_limit);
+    ASTIA_CHECK(arena.mapped == 0);
+}
+
+ASTIA_TEST(elf_relocatable_reports_program_header_limit) {
+    blob_copy buf(hello_mod_blob, hello_mod_blob_len);
+
+    const astia::usz over = astia::elf::loader::max_program_headers + 1;
+
+    blob_put_u16(buf, 56, static_cast<unsigned short>(over)); // e_phnum
+
+    astia::elf::loader::relocatable_diagnostic diagnostic{};
+    const astia::span<const astia::u8>         image(buf.data, buf.len);
+
+    ASTIA_CHECK(astia::elf::loader::audit_relocatable(image, &diagnostic) ==
+                astia::elf::loader::relocatable_problem::program_header_limit);
+    ASTIA_CHECK(diagnostic.observed == over);
+    ASTIA_CHECK(diagnostic.limit == astia::elf::loader::max_program_headers);
+}
+
+ASTIA_TEST(elf_relocatable_reports_init_array_limit) {
+    blob_copy buf(module_symbols_blob, module_symbols_blob_len);
+
+    const size_t section = section_header_by_type(buf, 14); // SHT_INIT_ARRAY
+
+    ASTIA_CHECK(section != no_section);
+
+    if (section == no_section)
+        return;
+
+    const astia::usz over = astia::elf::loader::max_init_array_entries + 1;
+
+    blob_put_u64(buf, section + 32, over * 8);
+
+    astia::elf::loader::relocatable_diagnostic diagnostic{};
+    const astia::span<const astia::u8>         image(buf.data, buf.len);
+
+    ASTIA_CHECK(astia::elf::loader::audit_relocatable(image, &diagnostic) ==
+                astia::elf::loader::relocatable_problem::init_array_limit);
+    ASTIA_CHECK(diagnostic.observed == over);
+    ASTIA_CHECK(diagnostic.limit == astia::elf::loader::max_init_array_entries);
+}
+
+ASTIA_TEST(elf_relocatable_reports_string_table_limit) {
+    blob_copy buf(module_symbols_blob, module_symbols_blob_len);
+
+    const size_t string_index = blob_u16(buf, 62); // e_shstrndx
+    const size_t section      = section_header_offset(buf, string_index);
+    const size_t offset       = static_cast<size_t>(blob_u64(buf, section + 24));
+    const size_t size         = static_cast<size_t>(blob_u64(buf, section + 32));
+
+    blob_put_u64(buf, section + 32, size + buf.len);
+
+    astia::elf::loader::relocatable_diagnostic diagnostic{};
+    const astia::span<const astia::u8>         image(buf.data, buf.len);
+
+    ASTIA_CHECK(astia::elf::loader::audit_relocatable(image, &diagnostic) ==
+                astia::elf::loader::relocatable_problem::string_table_limit);
+    ASTIA_CHECK(diagnostic.observed == size + buf.len);
+    ASTIA_CHECK(diagnostic.limit == buf.len - offset);
+}
+
+ASTIA_TEST(elf_relocatable_reports_relocation_limit) {
+    blob_copy buf(module_symbols_blob, module_symbols_blob_len);
+
+    const size_t section = section_header_by_type(buf, 4); // SHT_RELA
+
+    ASTIA_CHECK(section != no_section);
+
+    if (section == no_section)
+        return;
+
+    const size_t offset = static_cast<size_t>(blob_u64(buf, section + 24));
+    const size_t size   = (buf.len / 24 + 2) * 24;
+
+    blob_put_u64(buf, section + 32, size);
+
+    astia::elf::loader::relocatable_diagnostic diagnostic{};
+    const astia::span<const astia::u8>         image(buf.data, buf.len);
+
+    ASTIA_CHECK(astia::elf::loader::audit_relocatable(image, &diagnostic) ==
+                astia::elf::loader::relocatable_problem::relocation_limit);
+    ASTIA_CHECK(diagnostic.observed == size);
+    ASTIA_CHECK(diagnostic.limit == buf.len - offset);
 }
 
 ASTIA_TEST(elf_relocatable_rejects_bad_magic) {
@@ -2240,8 +2400,12 @@ ASTIA_TEST(elf_audit_accepts_relocatable_module) {
 ASTIA_TEST(elf_audit_rejects_32bit_absolute_relocation) {
     blob_copy buf(module_lifecycle_reloc32_blob, module_lifecycle_reloc32_blob_len);
 
+    astia::elf::loader::relocatable_diagnostic diagnostic{};
+
     ASTIA_CHECK(astia::elf::loader::audit_relocatable(
-                    astia::span<const astia::u8>(buf.data, buf.len)) ==
+                    astia::span<const astia::u8>(buf.data, buf.len), &diagnostic) ==
+                astia::elf::loader::relocatable_problem::incompatible_code_model);
+    ASTIA_CHECK(diagnostic.problem ==
                 astia::elf::loader::relocatable_problem::incompatible_code_model);
     ASTIA_CHECK(
         std::strstr(astia::elf::loader::relocatable_problem_text(
@@ -2261,8 +2425,12 @@ ASTIA_TEST(elf_audit_rejects_unsupported_relocation) {
 
     blob_put_u32(buf, info, 9); // R_X86_64_GOTPCREL is outside the module ABI
 
+    astia::elf::loader::relocatable_diagnostic diagnostic{};
+
     ASTIA_CHECK(astia::elf::loader::audit_relocatable(
-                    astia::span<const astia::u8>(buf.data, buf.len)) ==
+                    astia::span<const astia::u8>(buf.data, buf.len), &diagnostic) ==
+                astia::elf::loader::relocatable_problem::unsupported_relocation);
+    ASTIA_CHECK(diagnostic.problem ==
                 astia::elf::loader::relocatable_problem::unsupported_relocation);
 }
 
