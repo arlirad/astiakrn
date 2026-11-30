@@ -69,9 +69,9 @@ namespace astia::net {
         }
 
         struct retirement {
-            binding   removed[max_bindings]{};
-            link_ref  unbound[max_bindings]{};
-            u32       count = 0;
+            binding  removed[max_bindings]{};
+            link_ref unbound[max_bindings]{};
+            u32      count = 0;
         };
 
         /// Detaches and invalidates a binding while the bus lock is held.
@@ -100,6 +100,7 @@ namespace astia::net {
 
                 out.unbound[out.count] = handle;
                 out.removed[out.count] = entry;
+
                 ++out.count;
 
                 entry = {};
@@ -116,10 +117,8 @@ namespace astia::net {
                 events::link_unbound::emit(handle);
                 forget(handle);
 
-                if (out.removed[i].device) {
-                    forget_routes(
-                        devices().index_of(*out.removed[i].device.get()));
-                }
+                if (out.removed[i].device)
+                    forget_routes(devices().index_of(*out.removed[i].device.get()));
 
                 value->destroy_now(*out.removed[i].value.get());
             }

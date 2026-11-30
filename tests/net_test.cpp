@@ -1320,8 +1320,8 @@ int main() {
         assert(registration.value() != nullptr && *registration.value());
         assert(device.attached() != nullptr);
 
-        astia::net::link* attached = device.attached();
-        const astia::net::link_ref stale = astia::net::link_ref::of(*attached);
+        astia::net::link*          attached = device.attached();
+        const astia::net::link_ref stale    = astia::net::link_ref::of(*attached);
 
         assert(astia::net::resolve_link(stale) == attached);
 
@@ -1333,8 +1333,8 @@ int main() {
 
         astia::net::route table{};
 
-        table.index              = astia::net::devices().index_of(device);
-        table.destination        = astia::net::address::from_address(
+        table.index       = astia::net::devices().index_of(device);
+        table.destination = astia::net::address::from_address(
             astia::net::address_family::inet, local_bytes, sizeof local_bytes);
         table.destination_length = 24;
 
@@ -1342,7 +1342,7 @@ int main() {
         assert(astia::net::add_route(table));
 
         const astia::u8 remote_bytes[4] = {10, 9, 0, 2};
-        const auto      remote = astia::net::address::from_address(
+        const auto      remote          = astia::net::address::from_address(
             astia::net::address_family::inet, remote_bytes, sizeof remote_bytes);
 
         const auto before = astia::net::select_route(remote);
@@ -1355,8 +1355,7 @@ int main() {
         assert(astia::net::register_discoverer(discoverer));
 
         const astia::u8                    target_bytes[4] = {10, 9, 0, 9};
-        const astia::span<const astia::u8> target_span(target_bytes,
-                                                       sizeof target_bytes);
+        const astia::span<const astia::u8> target_span(target_bytes, sizeof target_bytes);
 
         auto pending =
             astia::net::discover(*attached, astia::net::protocol_id::ipv4, target_span);
@@ -1390,8 +1389,7 @@ int main() {
         assert(rebound.value() != nullptr && *rebound.value());
         assert(device.attached() != nullptr);
 
-        const astia::net::link_ref fresh =
-            astia::net::link_ref::of(*device.attached());
+        const astia::net::link_ref fresh = astia::net::link_ref::of(*device.attached());
 
         assert(fresh != stale);
         assert(astia::net::resolve_link(stale) == nullptr);
