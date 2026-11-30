@@ -508,6 +508,51 @@ namespace astia::usb::xhci {
                 return true;
             }
 
+            bool stop_endpoint(uint8_t slot) {
+                uint64_t       command_address = 0;
+                const uint32_t control =
+                    trb_type_bits(trb_type::stop_endpoint) |
+                    command_endpoint_bits(static_cast<uint8_t>(endpoint_control));
+
+                return enqueue_command(slot, 0, control, command_address) &&
+                       wait_command(command_address);
+            }
+
+            bool reset_endpoint(uint8_t slot) {
+                uint64_t       command_address = 0;
+                const uint32_t control =
+                    trb_type_bits(trb_type::reset_endpoint) |
+                    command_endpoint_bits(static_cast<uint8_t>(endpoint_control));
+
+                return enqueue_command(slot, 0, control, command_address) &&
+                       wait_command(command_address);
+            }
+
+            bool move_endpoint_dequeue(uint8_t slot) {
+                uint64_t       command_address = 0;
+                const uint32_t control =
+                    trb_type_bits(trb_type::set_dequeue_pointer) |
+                    command_endpoint_bits(static_cast<uint8_t>(endpoint_control));
+
+                return enqueue_command(slot, transfer_memory_.physical() | 1u, control,
+                                       command_address) &&
+                       wait_command(command_address);
+            }
+
+            void recover_control_endpoint(uint8_t slot) {
+                if (!stop_endpoint(slot))
+                    (void) reset_endpoint(slot);
+
+                (void) move_endpoint_dequeue(slot);
+
+                for (unsigned i = 0; i < event_capacity; ++i) {
+                    trb event{};
+
+                    if (!next_event(event))
+                        break;
+                }
+            }
+
             int control_transfer(uint8_t slot, const setup_packet& setup,
                                  uint16_t max_packet_size, uint8_t* buffer,
                                  uint16_t capacity) override {
@@ -545,6 +590,7 @@ namespace astia::usb::xhci {
                             ? control_.result(handle)
                             : -5;
                     if (result < 0) {
+                        recover_control_endpoint(slot);
                         (void) control_.release(handle);
 
                         return static_cast<int>(result);
@@ -559,6 +605,8 @@ namespace astia::usb::xhci {
                     return static_cast<int>(result);
                 }
 
+                bool completed = false;
+
                 if (control_.cancel(handle)) {
                     for (unsigned spin = 0; spin < timeout_spins / 16; ++spin) {
                         trb event{};
@@ -571,15 +619,22 @@ namespace astia::usb::xhci {
                         if (static_cast<trb_type>((event.control.get() >> 10) & 0x3fu) ==
                                 trb_type::transfer_event &&
                             completion_slot(event) == slot) {
-                            (void) control_.complete(handle, completion(event),
-                                                     residual(event));
-                            (void) control_.release(handle);
+                            completed = control_.complete(handle, completion(event),
+                                                          residual(event));
+
                             break;
                         }
                     }
                 }
 
-                return -110;
+                if (!completed) {
+                    recover_control_endpoint(slot);
+                    (void) control_.abort(handle, transfer_timeout);
+                }
+
+                (void) control_.release(handle);
+
+                return static_cast<int>(transfer_timeout);
             }
 
             bool release_slot(uint8_t slot) override {

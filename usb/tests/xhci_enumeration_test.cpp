@@ -7,6 +7,11 @@ using namespace astia::usb;
 using namespace astia::usb::xhci;
 
 namespace {
+    static_assert(static_cast<uint8_t>(trb_type::reset_endpoint) == 14);
+    static_assert(static_cast<uint8_t>(trb_type::stop_endpoint) == 15);
+    static_assert(static_cast<uint8_t>(trb_type::set_dequeue_pointer) == 16);
+    static_assert(command_endpoint_bits(1) == (1u << 16));
+
     constexpr uint8_t device_descriptor_bytes[] = {
         18, 1, 0x00, 0x02, 0, 0, 0, 64, 0x34, 0x12, 0x78, 0x56, 0, 1, 1, 2, 3, 1};
 
@@ -240,6 +245,72 @@ namespace {
         assert(reused.generation != handle.generation);
         assert(engine.ring().busy());
     }
+
+    void test_control_timeout_recovers_ring() {
+        trb                            ring_memory[64]{};
+        control_transfer_engine<1, 64> engine;
+
+        assert(engine.initialize_ring(ring_memory, 0x1000));
+
+        const setup_packet setup = get_descriptor_request(descriptor_device, 0, 18);
+        transfer_handle    handle{};
+        uint8_t            buffer[18]{};
+
+        assert(engine.submit(setup, buffer, 0x2000, 18, 8, handle));
+        assert(engine.ring().busy());
+        assert(engine.ring().enqueue_index() == 3);
+
+        assert(engine.cancel(handle));
+        assert(engine.abort(handle, transfer_timeout));
+
+        assert(engine.state(handle) == transfer_state::failed);
+        assert(engine.result(handle) == transfer_timeout);
+        assert(!engine.ring().busy());
+        assert(engine.ring().enqueue_index() == 0);
+        assert(engine.ring().cycle_state());
+        assert(ring_memory[0].control.get() == 0);
+        assert(engine.release(handle));
+
+        transfer_handle next{};
+
+        assert(engine.submit(setup, buffer, 0x2000, 18, 8, next));
+        assert(engine.ring().busy());
+        assert(engine.ring().enqueue_index() == 3);
+        assert(engine.complete(next, completion_code::success, 0));
+        assert(engine.result(next) == 18);
+        assert(!engine.ring().busy());
+        assert(engine.release(next));
+    }
+
+    void test_control_cancel_without_event_recovers_ring() {
+        trb                            ring_memory[64]{};
+        control_transfer_engine<1, 64> engine;
+
+        assert(engine.initialize_ring(ring_memory, 0x1000));
+
+        const setup_packet setup = get_descriptor_request(descriptor_device, 0, 18);
+        transfer_handle    handle{};
+        uint8_t            buffer[18]{};
+
+        assert(engine.submit(setup, buffer, 0x2000, 18, 8, handle));
+        assert(engine.cancel(handle));
+        assert(engine.abort(handle, transfer_canceled));
+
+        assert(engine.state(handle) == transfer_state::canceled);
+        assert(engine.result(handle) == transfer_canceled);
+        assert(!engine.ring().busy());
+        assert(engine.ring().enqueue_index() == 0);
+        assert(engine.ring().cycle_state());
+        assert(engine.release(handle));
+
+        transfer_handle next{};
+
+        assert(engine.submit(setup, buffer, 0x2000, 18, 8, next));
+        assert(engine.ring().enqueue_index() == 3);
+        assert(engine.complete(next, completion_code::success, 0));
+        assert(engine.result(next) == 18);
+        assert(engine.release(next));
+    }
 }
 
 int main() {
@@ -250,6 +321,8 @@ int main() {
     test_descriptor_transfer_failure_disables_slot(4);
     test_descriptor_parse_failure_disables_slot();
     test_control_ring_reset_releases_transfer();
+    test_control_timeout_recovers_ring();
+    test_control_cancel_without_event_recovers_ring();
 
     return 0;
 }
