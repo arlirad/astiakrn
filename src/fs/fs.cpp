@@ -1440,6 +1440,13 @@ namespace astia::fs {
             if (!old_operation || !new_operation)
                 return -ENOENT;
 
+            // A mount point is a filesystem boundary: a path rename cannot
+            // move one and cannot replace one.  Mounts below a renamed
+            // directory follow that directory instead.
+            if (string_equal(old_operation.entry()->target, old_path) ||
+                string_equal(new_operation.entry()->target, new_path))
+                return -EBUSY;
+
             if (old_operation.instance()->read_only() ||
                 new_operation.instance()->read_only())
                 return -EROFS;
@@ -1451,12 +1458,33 @@ namespace astia::fs {
                 old_operation.instance()->device() != expected->device)
                 return -EAGAIN;
 
+            u32 nested_start = 0;
+
+            if (descendant_of(old_path, new_path, nested_start))
+                return -EINVAL;
+
+            mount_rename_record mount_record;
+
+            long mount_rc = 0;
+
+            {
+                core::spinlock_guard registry_guard(mount_registry_lock);
+
+                mount_rc = rename_mount_targets_locked(old_path, new_path, &mount_record);
+            }
+
+            if (mount_rc < 0)
+                return mount_rc;
+
             unix_rename_record record;
 
             long unix_rc =
                 rename_unix_path(old_path, new_path, old_operation.instance(), &record);
-            if (unix_rc < 0)
+            if (unix_rc < 0) {
+                restore_mount_targets(new_path, old_path, mount_record);
+
                 return unix_rc;
+            }
 
             // A bound socket has no backend node; only the registry moved.
             if (unix_rc == 1)
@@ -1473,8 +1501,13 @@ namespace astia::fs {
                 renamed = old_operation.instance()->rename_verified(
                     old_relative, new_relative, expected->inode);
 
-            if (renamed < 0 && unix_rc == 2)
-                restore_unix_path(new_path, old_path, old_operation.instance(), record);
+            if (renamed < 0) {
+                if (unix_rc == 2)
+                    restore_unix_path(new_path, old_path, old_operation.instance(),
+                                      record);
+
+                restore_mount_targets(new_path, old_path, mount_record);
+            }
 
             return renamed;
         }
