@@ -4,7 +4,8 @@ set(ASTIA_IP_SOURCES
         ip.cpp
         proto/ipv4.cpp
         proto/icmp.cpp
-        discoverers/arp.cpp)
+        discoverers/arp.cpp
+        types/address_helper.cpp)
 
 set(ASTIA_IP_LOCAL_HEADERS
         ${CMAKE_CURRENT_SOURCE_DIR}/config.hpp
@@ -16,6 +17,7 @@ set(ASTIA_IP_LOCAL_HEADERS
         ${CMAKE_CURRENT_SOURCE_DIR}/headers/ipv4.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/headers/icmp.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/types/address.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/types/address_helper.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/types/arp.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/types/icmp.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/types/protocol.hpp)
@@ -32,6 +34,7 @@ set(ASTIA_IP_ABI_HEADERS
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/address.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/address_helper.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/rcu/vector.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/events.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/builder.hpp

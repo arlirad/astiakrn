@@ -11,6 +11,7 @@
 #include "discoverers/arp.hpp"
 #include "proto/icmp.hpp"
 #include "proto/ipv4.hpp"
+#include "types/address_helper.hpp"
 #include "types/protocol.hpp"
 
 namespace {
@@ -42,9 +43,14 @@ namespace {
     astia::ip::arp_protocol   arp{};
     astia::ip::arp_discoverer arp_discoverer{};
 
+    // The kernel routes address families generically; this module owns the
+    // IPv4 rules (width, broadcast, wildcard) and registers them.
+    astia::ip::inet_address_helper inet_helper{};
+
     // The async module ABI runs fini handlers synchronously inside the exit
     // task, so teardown must not suspend.
     [[gnu::destructor]] void module_exit_now() {
+        astia::net::unregister_address_helper(inet_helper);
         astia::net::unregister_protocol(ipv4);
         astia::net::unregister_protocol(icmp);
         astia::net::unregister_protocol(arp);
@@ -58,13 +64,21 @@ namespace {
 // protocol registry; ICMP and ARP register themselves, and ARP doubles as
 // the IPv4 neighbour discoverer.
 astia::core::task<void> module_main() {
+    if (!astia::net::register_address_helper(inet_helper)) {
+        logs::error("IPv4 address helper registration failed");
+
+        co_return astia::error_t::eaddrinuse;
+    }
+
     if (!astia::net::register_protocol(arp)) {
+        astia::net::unregister_address_helper(inet_helper);
         logs::error("ARP protocol registration failed");
 
         co_return astia::error_t::eaddrinuse;
     }
 
     if (!astia::net::register_protocol(icmp)) {
+        astia::net::unregister_address_helper(inet_helper);
         astia::net::unregister_protocol(arp);
 
         logs::error("ICMP protocol registration failed");
@@ -73,6 +87,7 @@ astia::core::task<void> module_main() {
     }
 
     if (!astia::net::register_protocol(ipv4)) {
+        astia::net::unregister_address_helper(inet_helper);
         astia::net::unregister_protocol(arp);
         astia::net::unregister_protocol(icmp);
 
@@ -82,6 +97,7 @@ astia::core::task<void> module_main() {
     }
 
     if (!astia::net::register_discoverer(arp_discoverer)) {
+        astia::net::unregister_address_helper(inet_helper);
         astia::net::unregister_protocol(ipv4);
         astia::net::unregister_protocol(arp);
         astia::net::unregister_protocol(icmp);
@@ -93,6 +109,7 @@ astia::core::task<void> module_main() {
 
     if (!astia::net::events::link_bound::add(hook_id, astia::core::hook::priority::normal,
                                              &on_link_bound)) {
+        astia::net::unregister_address_helper(inet_helper);
         astia::net::unregister_protocol(ipv4);
         astia::net::unregister_protocol(arp);
         astia::net::unregister_protocol(icmp);

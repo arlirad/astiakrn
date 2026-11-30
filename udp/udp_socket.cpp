@@ -290,6 +290,9 @@ namespace astia::udp {
         }
 
         wake_one();
+
+        if (_ready_notifier != nullptr)
+            _ready_notifier(_ready_context);
     }
 
     bool socket::push(datagram* value) {
