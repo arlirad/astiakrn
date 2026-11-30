@@ -2774,6 +2774,7 @@ if (ARCH STREQUAL "x86_64")
                 "astia: credentials ok"
                 "astia: effective credentials ok"
                 "astia: waitpid signal ok"
+                "astia: sigign pending ok"
                 "astia: sigchld autoreap ok"
                 "astia: libc ok"
                 "astia: mkdir symlink ok"

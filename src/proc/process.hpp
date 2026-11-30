@@ -363,10 +363,15 @@ namespace astia::proc {
             u64 interval = 0;
         };
 
-        void             signal_state_change(signal_number signal);
-        void             interrupt_signal_io(signal_number signal);
-        void             request_kill();
-        i64              alarm(u32 seconds, u64 now, u32 hz);
+        void signal_state_change(signal_number signal);
+        void interrupt_signal_io(signal_number signal);
+        /// Replace a process-wide disposition, discarding pending instances of
+        /// the signal (in this process and every thread) when it becomes
+        /// SIG_IGN.  The caller must do any user-memory validation first.
+        bool change_signal_disposition(signal_number signal, signal_disposition value,
+                                       signal_disposition* old = nullptr);
+        void request_kill();
+        i64  alarm(u32 seconds, u64 now, u32 hz);
         real_timer_state set_real_timer(u64 value_ticks, u64 interval_ticks, u64 now);
         real_timer_state real_timer() const;
         void             expire_alarm(u64 now);

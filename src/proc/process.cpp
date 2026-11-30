@@ -1038,6 +1038,24 @@ namespace astia::proc {
         parent->wake_waiters();
     }
 
+    bool process::change_signal_disposition(signal_number       signal,
+                                            signal_disposition  value,
+                                            signal_disposition* old) {
+        if (!_signals.change_disposition(signal, value, old))
+            return false;
+
+        if (value.action != signal_action::ignore)
+            return true;
+
+        for (u32 i = 0; i < max_threads_per_process; ++i) {
+            const auto target = thread_at(i);
+            if (target)
+                target->signals().discard_pending(signal);
+        }
+
+        return true;
+    }
+
     void process::signal_state_change(signal_number signal) {
         if (signal == signal_number::cont || signal == signal_number::kill) {
             thread* wake_list[max_threads_per_process];

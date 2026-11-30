@@ -192,7 +192,7 @@ namespace astia {
 
             signal_lock_guard guard(_lock);
 
-            _dispositions[static_cast<u8>(signal)] = value;
+            store_disposition_locked(signal, value);
 
             return true;
         }
@@ -209,9 +209,21 @@ namespace astia {
             if (old != nullptr)
                 *old = _dispositions[static_cast<u8>(signal)];
 
-            _dispositions[static_cast<u8>(signal)] = value;
+            store_disposition_locked(signal, value);
 
             return true;
+        }
+
+        /// Drop a pending instance of one signal without touching the
+        /// disposition.  Pending state and dispositions share one lock, so a
+        /// discard cannot interleave with a send.
+        void discard_pending(signal_number signal) {
+            if (!valid_signal(signal))
+                return;
+
+            signal_lock_guard guard(_lock);
+
+            discard_pending_locked(signal);
         }
 
         bool has_unblocked_pending() const {
@@ -297,6 +309,26 @@ namespace astia {
         }
 
         private:
+        /// Caller holds the lock.  POSIX requires pending instances of a
+        /// signal to be discarded the moment its disposition becomes
+        /// SIG_IGN; SIG_DFL and handlers leave the queue untouched.
+        void store_disposition_locked(signal_number signal, signal_disposition value) {
+            _dispositions[static_cast<u8>(signal)] = value;
+
+            if (value.action == signal_action::ignore)
+                discard_pending_locked(signal);
+        }
+
+        /// Caller holds the lock.  The namespace has no queued realtime
+        /// multiplicity: one bit and one siginfo slot per signal number, so
+        /// clearing both drops every pending instance of that signal.
+        void discard_pending_locked(signal_number signal) {
+            const auto slot = static_cast<u8>(signal);
+
+            _pending &= ~signal_bit(signal);
+            _infos[slot] = {};
+        }
+
         signal_disposition     _dispositions[signal_count]{};
         signal_info            _infos[signal_count]{};
         signal_mask            _pending = 0;
