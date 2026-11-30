@@ -3,7 +3,6 @@
 #include <astia/api/errno.h>
 #include <astia/mm/heap.hpp>
 #include <astia/mm/share.hpp>
-#include <astia/strings.hpp>
 
 namespace astia::fs::filesystems {
     namespace {
@@ -85,55 +84,75 @@ namespace astia::fs::filesystems {
             file_type   type   = directory_unknown;
         };
 
-        bool child_name(const char* directory, const char* full, child_name_view& child) {
-            u32 directory_len = 0;
-            u32 full_len      = 0;
-
-            while (directory[directory_len] != '\0') {
-                ++directory_len;
-            }
-
-            while (full[full_len] != '\0') {
-                ++full_len;
-            }
-
-            const u32 start = directory_len == 1 ? 1 : directory_len + 1;
-            if (start >= full_len)
+        bool bounded_name_length(const char* name, u32& length) {
+            if (name == nullptr)
                 return false;
 
-            if (directory_len != 1) {
-                for (u32 i = 0; i < directory_len; ++i) {
+            for (length = 0; length < path_max; ++length) {
+                if (name[length] == '\0')
+                    return true;
+            }
+
+            return false;
+        }
+
+        bool names_equal(const char* lhs, u32 lhs_length, const char* rhs,
+                         u32 rhs_length) {
+            if (lhs == nullptr || rhs == nullptr || lhs_length != rhs_length)
+                return false;
+
+            for (u32 i = 0; i < lhs_length; ++i) {
+                if (lhs[i] != rhs[i])
+                    return false;
+            }
+
+            return true;
+        }
+
+        bool name_is_parent_directory(const char* entry_path, u32 entry_length,
+                                      const char* path, u32 path_length) {
+            if (entry_path == nullptr || entry_length <= path_length)
+                return false;
+
+            for (u32 i = 0; i < path_length; ++i) {
+                if (entry_path[i] != path[i])
+                    return false;
+            }
+
+            return entry_path[path_length] == '/';
+        }
+
+        bool child_name(const char* directory, u32 directory_length, const char* full,
+                        u32 full_length, child_name_view& child) {
+            const u32 start = directory_length == 1 ? 1 : directory_length + 1;
+            if (start >= full_length)
+                return false;
+
+            if (directory_length != 1) {
+                for (u32 i = 0; i < directory_length; ++i) {
                     if (full[i] != directory[i])
                         return false;
                 }
 
-                if (full[directory_len] != '/')
+                if (full[directory_length] != '/')
                     return false;
             }
 
             u32 end = start;
 
-            while (end < full_len && full[end] != '/') {
+            while (end < full_length && full[end] != '/') {
                 ++end;
             }
 
             child.name   = full + start;
             child.length = end - start;
-            child.type   = end < full_len ? directory_dir : directory_reg;
+            child.type   = end < full_length ? directory_dir : directory_reg;
 
             return true;
         }
 
         bool equal_name(const child_name_view& lhs, const child_name_view& rhs) {
-            if (lhs.length != rhs.length)
-                return false;
-
-            for (u32 i = 0; i < lhs.length; ++i) {
-                if (lhs.name[i] != rhs.name[i])
-                    return false;
-            }
-
-            return true;
+            return names_equal(lhs.name, lhs.length, rhs.name, rhs.length);
         }
 
         bool add_file(void* opaque, const initrd::file& source) {
@@ -197,29 +216,19 @@ namespace astia::fs::filesystems {
         clear();
     }
 
-    bool initrd_mount::add(const char* path, astia::span<const u8> data,
-                           file_permissions permissions) {
-        if (_attached || path == nullptr || data.data() == nullptr || data.empty())
-            return false;
-
-        char normalized[path_max]{};
-
-        normalized[0] = '/';
-
-        if (!copy_path(normalized + 1, path))
-            return false;
-
+    const initrd_mount::entry* initrd_mount::find_entry(const char* path,
+                                                        u32         length) const {
         for (u32 i = 0; i < _count; ++i) {
-            if (string_equal(_entries[i].path, normalized))
-                return false;
+            if (names_equal(_entries[i].path, _entries[i].path_length, path, length))
+                return &_entries[i];
         }
 
-        usz length = 0;
+        return nullptr;
+    }
 
-        while (normalized[length] != '\0') {
-            ++length;
-        }
-
+    bool initrd_mount::add_entry(const char* normalized, u32 length,
+                                 astia::span<const u8> data, file_permissions permissions,
+                                 file_type type) {
         auto owned = mm::heap::alloc(length + 1);
         if (!owned)
             return false;
@@ -230,18 +239,38 @@ namespace astia::fs::filesystems {
             return false;
         }
 
-        for (usz i = 0; i <= length; ++i) {
+        for (u32 i = 0; i <= length; ++i) {
             owned.value[i] = static_cast<u8>(normalized[i]);
         }
 
         entry& appended = _entries[_count++];
 
         appended.path        = reinterpret_cast<char*>(owned.value);
+        appended.path_length = length;
         appended.data        = data;
         appended.permissions = permissions;
-        appended.type        = file_type::regular;
+        appended.type        = type;
 
         return true;
+    }
+
+    bool initrd_mount::add(const char* path, astia::span<const u8> data,
+                           file_permissions permissions) {
+        if (_attached || path == nullptr || data.data() == nullptr || data.empty())
+            return false;
+
+        char normalized[path_max]{};
+        u32  length = 0;
+
+        normalized[0] = '/';
+
+        if (!copy_path(normalized + 1, path) || !bounded_name_length(normalized, length))
+            return false;
+
+        if (find_entry(normalized, length) != nullptr)
+            return false;
+
+        return add_entry(normalized, length, data, permissions, file_type::regular);
     }
 
     bool initrd_mount::add_directory(const char* path, file_permissions permissions) {
@@ -249,44 +278,18 @@ namespace astia::fs::filesystems {
             return false;
 
         char normalized[path_max]{};
+        u32  length = 0;
 
         normalized[0] = '/';
 
-        if (!copy_path(normalized + 1, path))
+        if (!copy_path(normalized + 1, path) || !bounded_name_length(normalized, length))
             return false;
 
-        for (u32 i = 0; i < _count; ++i) {
-            if (string_equal(_entries[i].path, normalized))
-                return true;
-        }
+        if (find_entry(normalized, length) != nullptr)
+            return true;
 
-        usz length = 0;
-
-        while (normalized[length] != '\0') {
-            ++length;
-        }
-
-        auto owned = mm::heap::alloc(length + 1);
-        if (!owned)
-            return false;
-
-        if (!ensure_capacity(_count + 1)) {
-            mm::heap::free(owned.value);
-
-            return false;
-        }
-
-        for (usz i = 0; i <= length; ++i) {
-            owned.value[i] = static_cast<u8>(normalized[i]);
-        }
-
-        entry& appended = _entries[_count++];
-
-        appended.path        = reinterpret_cast<char*>(owned.value);
-        appended.permissions = permissions;
-        appended.type        = file_type::directory;
-
-        return true;
+        return add_entry(normalized, length, astia::span<const u8>{}, permissions,
+                         file_type::directory);
     }
 
     bool initrd_mount::attach(const initrd::archive& archive) {
@@ -312,20 +315,19 @@ namespace astia::fs::filesystems {
         (void) flags;
         (void) error;
 
-        if (path == nullptr)
+        u32 length = 0;
+
+        if (!bounded_name_length(path, length))
             return {};
 
-        for (u32 i = 0; i < _count; ++i) {
-            if (_entries[i].type == file_type::regular &&
-                string_equal(_entries[i].path, path)) {
-                auto file =
-                    mm::share<initrd_file>(_entries[i].data, _entries[i].permissions);
+        const entry* found = find_entry(path, length);
 
-                return file ? mm::share<open_file>(file, flags) : mm::shptr<open_file>{};
-            }
-        }
+        if (found == nullptr || found->type != file_type::regular)
+            return {};
 
-        return {};
+        auto file = mm::share<initrd_file>(found->data, found->permissions);
+
+        return file ? mm::share<open_file>(file, flags) : mm::shptr<open_file>{};
     }
 
     long initrd_mount::mkdir(const char*, file_mode) {
@@ -357,33 +359,20 @@ namespace astia::fs::filesystems {
     }
 
     file_type initrd_mount::node_type(const char* path) const {
-        if (path == nullptr || path[0] != '/')
-            return directory_unknown;
-
-        if (path[1] == '\0')
-            return directory_dir;
-
-        for (u32 i = 0; i < _count; ++i) {
-            if (string_equal(_entries[i].path, path))
-                return _entries[i].type;
-        }
-
-        // Directories are implicit in the archive namespace.
         u32 length = 0;
 
-        while (path[length] != '\0') {
-            ++length;
-        }
+        if (!bounded_name_length(path, length) || length == 0 || path[0] != '/')
+            return directory_unknown;
+
+        if (length == 1)
+            return directory_dir;
+
+        if (const entry* found = find_entry(path, length))
+            return found->type;
 
         for (u32 i = 0; i < _count; ++i) {
-            bool prefix = true;
-
-            for (u32 j = 0; j < length; ++j) {
-                if (_entries[i].path[j] != path[j])
-                    prefix = false;
-            }
-
-            if (prefix && _entries[i].path[length] == '/')
+            if (name_is_parent_directory(_entries[i].path, _entries[i].path_length, path,
+                                         length))
                 return directory_dir;
         }
 
@@ -391,37 +380,21 @@ namespace astia::fs::filesystems {
     }
 
     file_mode initrd_mount::node_mode(const char* path) const {
-        if (path != nullptr && path[0] == '/') {
-            if (path[1] == '\0')
+        u32 length = 0;
+
+        if (!bounded_name_length(path, length) || length == 0 || path[0] != '/')
+            return {};
+
+        if (length == 1)
+            return file_mode(file_type::directory, readonly_directory_permissions);
+
+        if (const entry* found = find_entry(path, length))
+            return file_mode(found->type, found->permissions);
+
+        for (u32 i = 0; i < _count; ++i) {
+            if (name_is_parent_directory(_entries[i].path, _entries[i].path_length, path,
+                                         length))
                 return file_mode(file_type::directory, readonly_directory_permissions);
-
-            for (u32 i = 0; i < _count; ++i) {
-                if (string_equal(_entries[i].path, path))
-                    return file_mode(_entries[i].type, _entries[i].permissions);
-            }
-
-            /* Directories are implicit in the archive namespace. */
-            for (u32 i = 0; i < _count; ++i) {
-                u32 n = 0;
-
-                while (path[n] != '\0') {
-                    ++n;
-                }
-
-                bool prefix = n == 1;
-                if (!prefix) {
-                    prefix = true;
-
-                    for (u32 j = 0; j < n; ++j) {
-                        if (_entries[i].path[j] != path[j])
-                            prefix = false;
-                    }
-                }
-
-                if (prefix && _entries[i].path[n] == '/')
-                    return file_mode(file_type::directory,
-                                     readonly_directory_permissions);
-            }
         }
 
         return {};
@@ -429,7 +402,10 @@ namespace astia::fs::filesystems {
 
     long initrd_mount::read_directory(const char* path, u64 index, char* name,
                                       u32 capacity, file_type* type, u64* inode) {
-        if (path == nullptr || name == nullptr || type == nullptr || capacity == 0)
+        u32 path_length = 0;
+
+        if (name == nullptr || type == nullptr || capacity == 0 ||
+            !bounded_name_length(path, path_length))
             return -EINVAL;
 
         u64 ordinal = 0;
@@ -437,7 +413,8 @@ namespace astia::fs::filesystems {
         for (u32 i = 0; i < _count; ++i) {
             child_name_view candidate;
 
-            if (!child_name(path, _entries[i].path, candidate))
+            if (!child_name(path, path_length, _entries[i].path, _entries[i].path_length,
+                            candidate))
                 continue;
 
             bool duplicate = false;
@@ -445,7 +422,8 @@ namespace astia::fs::filesystems {
             for (u32 p = 0; p < i && !duplicate; ++p) {
                 child_name_view prior;
 
-                if (child_name(path, _entries[p].path, prior) &&
+                if (child_name(path, path_length, _entries[p].path,
+                               _entries[p].path_length, prior) &&
                     equal_name(candidate, prior))
                     duplicate = true;
             }

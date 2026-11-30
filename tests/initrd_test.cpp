@@ -210,6 +210,39 @@ ASTIA_TEST(initrd_rejects_malformed_cpio_name) {
     ASTIA_CHECK(!astia::initrd::open(image.data(), image.size(), a));
 }
 
+ASTIA_TEST(initrd_rejects_name_length_past_the_image) {
+    std::vector<unsigned char> image(initrd_newc_blob,
+                                     initrd_newc_blob + initrd_newc_blob_len);
+
+    std::memcpy(image.data() + 94, "ffffffff", 8);
+
+    astia::initrd::archive a;
+
+    ASTIA_CHECK(!astia::initrd::open(image.data(), image.size(), a));
+}
+
+ASTIA_TEST(initrd_rejects_name_buffer_shorter_than_claimed) {
+    std::vector<unsigned char> image(initrd_newc_blob,
+                                     initrd_newc_blob + initrd_newc_blob_len);
+
+    std::memcpy(image.data() + 94, "00000064", 8);
+
+    astia::initrd::archive a;
+
+    ASTIA_CHECK(!astia::initrd::open(image.data(), 150, a));
+}
+
+ASTIA_TEST(initrd_rejects_entry_name_without_nul) {
+    std::vector<unsigned char> image(initrd_newc_blob,
+                                     initrd_newc_blob + initrd_newc_blob_len);
+
+    image[119] = 'x';
+
+    astia::initrd::archive a;
+
+    ASTIA_CHECK(!astia::initrd::open(image.data(), image.size(), a));
+}
+
 ASTIA_TEST(initrd_trailer_name_comparison_is_length_bounded) {
     std::vector<unsigned char> image(initrd_newc_blob,
                                      initrd_newc_blob + initrd_newc_blob_len);

@@ -49,7 +49,8 @@ namespace astia::fs::filesystems {
 
         private:
         struct entry {
-            char*                 path = nullptr; // heap-owned, NUL terminated
+            char*                 path        = nullptr; // heap-owned, NUL terminated
+            u32                   path_length = 0;
             astia::span<const u8> data;
             file_permissions      permissions;
             file_type             type = file_type::regular;
@@ -62,6 +63,10 @@ namespace astia::fs::filesystems {
 
         /// Release every owned path and the table itself.
         void clear();
+
+        const entry* find_entry(const char* path, u32 length) const;
+        bool add_entry(const char* normalized, u32 length, astia::span<const u8> data,
+                       file_permissions permissions, file_type type);
 
         entry* _entries  = nullptr;
         u32    _count    = 0;
