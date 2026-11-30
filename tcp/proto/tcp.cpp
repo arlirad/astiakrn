@@ -1,9 +1,11 @@
 #include "tcp.hpp"
 
+#include <astia/arch/entropy.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/arch/timer.hpp>
 #include <astia/core/timeout.hpp>
 #include <astia/core/timer.hpp>
+#include <astia/crypto/random.hpp>
 #include <astia/net/builder.hpp>
 
 #include <new>
@@ -259,10 +261,20 @@ namespace astia::tcp {
     tcp_protocol::tcp_protocol() {
         static u32 counter = 0;
 
-        const u64 now = arch::timer_ticks();
+        // A fixed ISN across boots makes every replayed SYN byte-identical:
+        // with the port also fixed, a peer (or its firewall) sees the replay
+        // of an old flow instead of a new connection.  Seed from the CSPRNG,
+        // with the platform clock as weak material when it is not seeded yet.
+        u32 seed = 0;
 
-        _isn_state = static_cast<u32>(now) ^ static_cast<u32>(now >> 32) ^
-                     (++counter * 0x9e3779b9u);
+        if (!crypto::random_bytes(&seed, sizeof seed)) {
+            const u64 now = arch::cycle_counter() ^ arch::timer_ticks();
+
+            seed = static_cast<u32>(now) ^ static_cast<u32>(now >> 32) ^
+                   (++counter * 0x9e3779b9u);
+        }
+
+        _isn_state     = seed;
         _cookie_secret = _isn_state ^ 0x5bf03635u;
     }
 

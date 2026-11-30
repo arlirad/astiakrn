@@ -1,7 +1,9 @@
 #include "socket.hpp"
 
 #include <astia/api/errno.h>
+#include <astia/arch/entropy.hpp>
 #include <astia/arch/timer.hpp>
+#include <astia/crypto/random.hpp>
 #include <astia/fs/ready.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/net/neighbour.hpp>
@@ -465,9 +467,16 @@ namespace astia::tcp {
                     co_return -ENETUNREACH;
 
                 if (!_bound) {
+                    if (_next_port == 0)
+                        _next_port = initial_port();
+
                     _local.host = path.source;
                     _local.port = _next_port++;
-                    _bound      = true;
+
+                    if (_next_port == 0)
+                        _next_port = initial_port();
+
+                    _bound = true;
                 }
 
                 connection* created = _owner.connect(_local, remote, path);
@@ -626,7 +635,20 @@ namespace astia::tcp {
             endpoint      _local{};
             bool          _bound = false;
 
-            static inline u16 _next_port = 40000;
+            /// First ephemeral port of this boot: a fixed value would reuse
+            /// the same 5-tuple for every connection and collide with the
+            /// peer's stale session state.  Zero means "not chosen yet".
+            static u16 initial_port() {
+                u32 value = 0;
+
+                if (!astia::crypto::random_bytes(&value, sizeof value))
+                    value = static_cast<u32>(astia::arch::timer_ticks()) ^
+                            static_cast<u32>(astia::arch::cycle_counter());
+
+                return static_cast<u16>(49152 + value % (65535 - 49152 + 1));
+            }
+
+            static inline u16 _next_port = 0;
         };
     } // namespace
 
