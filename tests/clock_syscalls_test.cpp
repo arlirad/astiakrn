@@ -46,6 +46,7 @@
 
 #include "../src/sys/syscalls/clock_getres.cpp"
 #include "../src/sys/syscalls/clock_gettime.cpp"
+#include "../src/sys/time.hpp"
 
 namespace {
     astia::u32 timer_frequency      = 0;
@@ -212,6 +213,34 @@ ASTIA_TEST(clock_gettime_boottime_reads_the_monotonic_tick_source) {
     ASTIA_CHECK(monotonic.tv_sec == 12 && monotonic.tv_nsec == 340000000);
     ASTIA_CHECK(boottime.tv_sec == monotonic.tv_sec);
     ASTIA_CHECK(boottime.tv_nsec == monotonic.tv_nsec);
+}
+
+ASTIA_TEST(clock_gettime_realtime_counts_from_the_rtc_epoch) {
+    // The kernel anchors CLOCK_REALTIME at the RTC reading taken during init;
+    // from there it advances with the monotonic tick source.
+    set_timer(100, 1234);
+
+    astia::sys::set_realtime_epoch(1796042096);
+
+    astia_timespec realtime = {garbage, garbage};
+
+    ASTIA_CHECK(gettime(CLOCK_REALTIME, &realtime) == 0);
+    ASTIA_CHECK(realtime.tv_sec == 1796042096);
+    ASTIA_CHECK(realtime.tv_nsec == 340000000);
+
+    // The anchor is at the current tick: one more second of ticks moves the
+    // wall clock by one second, not by the boot duration.
+    set_timer(100, 1334);
+
+    ASTIA_CHECK(gettime(CLOCK_REALTIME, &realtime) == 0);
+    ASTIA_CHECK(realtime.tv_sec == 1796042097);
+
+    // A platform without a wall clock keeps the documented fallback instead
+    // of reporting 1970.
+    astia::sys::set_realtime_epoch(astia::sys::realtime_epoch_fallback_sec);
+
+    ASTIA_CHECK(gettime(CLOCK_REALTIME, &realtime) == 0);
+    ASTIA_CHECK(realtime.tv_sec == astia::sys::realtime_epoch_fallback_sec);
 }
 
 ASTIA_TEST(clock_getres_null_output_succeeds_for_every_supported_clock) {

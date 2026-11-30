@@ -23,6 +23,7 @@ add_library(arch_x86_64 STATIC
         smp.cpp
         platform.cpp
         entropy.cpp
+        rtc.cpp
         panic.cpp
         panic_format.cpp
 )
