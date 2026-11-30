@@ -2814,6 +2814,7 @@ if (ARCH STREQUAL "x86_64")
                 "spawn reaped pid=1 status=0 path=/sbin/init"
                 "astia: aio deferred ok"
                 "astia: aio deferred backpressure ok"
+                "astia: tty aio owner ok"
                 "astia: credentials ok"
                 "astia: effective credentials ok"
                 "astia: waitpid signal ok"

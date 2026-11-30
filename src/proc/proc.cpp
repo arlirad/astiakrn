@@ -492,6 +492,34 @@ namespace astia::proc {
     }
 
     namespace {
+        /// Resolve the request's submitter to the process whose credentials
+        /// the access check must judge.  A request with no submitter (a
+        /// synchronous read outside the async seam, or a kernel callback)
+        /// falls back to the caller.  A named submitter that is not the
+        /// caller is revalidated through the registry — `pid` names the
+        /// process without dereferencing a pointer that may outlive it — so
+        /// the returned reference stays alive for the check.
+        process* resolve_submitter(const io::submitter& submitter,
+                                   mm::shptr<process>& retained, bool& expired) {
+            expired = false;
+
+            if (submitter.process == nullptr)
+                return current_process();
+
+            if (submitter.process == current_process())
+                return submitter.process;
+
+            retained = retain_process(submitter.pid);
+
+            if (!retained || retained.get() != submitter.process) {
+                expired = true;
+
+                return nullptr;
+            }
+
+            return submitter.process;
+        }
+
         terminal_access_result terminal_background_access(process*      owner,
                                                           pgrp_t        foreground,
                                                           signal_number signal) {
@@ -499,10 +527,15 @@ namespace astia::proc {
                 owner->process_group() == foreground)
                 return terminal_access_result::allowed;
 
-            const signal_mask bit  = signal_bit(signal);
-            auto*             self = current_thread();
+            const signal_mask bit = signal_bit(signal);
+            // When the owner is not the running process its own mask decides
+            // whether the signal can be delivered; the mask of whichever
+            // thread services the parked operation is unrelated.
+            auto* self = owner == current_process() ? current_thread() : nullptr;
+            const signal_mask blocked =
+                self == nullptr ? owner->signals().blocked() : self->signals().blocked();
 
-            if (self == nullptr || (self->signals().blocked() & bit) != 0 ||
+            if ((blocked & bit) != 0 ||
                 owner->signals().disposition(signal).action == signal_action::ignore)
                 return terminal_access_result::io_error;
 
@@ -513,16 +546,32 @@ namespace astia::proc {
                        ? terminal_access_result::interrupted
                        : terminal_access_result::retry;
         }
-    }
+    } // namespace
 
-    terminal_access_result terminal_read_allowed(pgrp_t foreground) {
-        process* owner = current_process();
+    terminal_access_result terminal_read_allowed(const io::submitter& submitter,
+                                                 pgrp_t               foreground) {
+        mm::shptr<process> retained;
+
+        bool expired = false;
+
+        process* owner = resolve_submitter(submitter, retained, expired);
+
+        if (expired)
+            return terminal_access_result::io_error;
 
         return terminal_background_access(owner, foreground, signal_number::ttin);
     }
 
-    terminal_access_result terminal_write_allowed(pgrp_t foreground, bool tostop) {
-        process* owner = current_process();
+    terminal_access_result terminal_write_allowed(const io::submitter& submitter,
+                                                  pgrp_t foreground, bool tostop) {
+        mm::shptr<process> retained;
+
+        bool expired = false;
+
+        process* owner = resolve_submitter(submitter, retained, expired);
+
+        if (expired)
+            return terminal_access_result::io_error;
 
         if (owner == nullptr || foreground == pgrp_t{} ||
             owner->process_group() == foreground || !tostop)

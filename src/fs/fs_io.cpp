@@ -1,7 +1,15 @@
 #include <astia/fs.hpp>
 #include <astia/mapping.hpp>
 
+#include "../proc/proc.hpp"
 #include "../sys/aio.hpp"
+
+namespace astia::proc {
+    // Host tests link fs_io.cpp without the scheduler.  The kernel provides
+    // the strong definition; a weak reference lets those tests run with no
+    // process context instead of failing to link.
+    process* current_process() __attribute__((weak));
+} // namespace astia::proc
 
 namespace astia::fs {
     namespace {
@@ -104,9 +112,14 @@ namespace astia::fs {
 
                 auto& request = operation->request();
 
+                proc::process* caller =
+                    &proc::current_process != nullptr ? proc::current_process() : nullptr;
+
                 request.nonblock(nonblock);
                 request.call_context(call_context);
                 request.wake_handler_set(wake_file, node);
+                request.owner(caller == nullptr ? io::submitter{}
+                                                : io::submitter{caller, caller->pid()});
 
                 if (!request.park_device()) {
                     if (total != 0)

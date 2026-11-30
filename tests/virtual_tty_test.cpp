@@ -27,11 +27,11 @@ namespace astia::arch {
 }
 
 namespace astia::proc {
-    terminal_access_result terminal_read_allowed(pgrp_t) {
+    terminal_access_result terminal_read_allowed(const io::submitter&, pgrp_t) {
         return terminal_access_result::allowed;
     }
 
-    terminal_access_result terminal_write_allowed(pgrp_t, bool) {
+    terminal_access_result terminal_write_allowed(const io::submitter&, pgrp_t, bool) {
         return terminal_access_result::allowed;
     }
 

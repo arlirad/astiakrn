@@ -50,6 +50,9 @@ extern "C" void __tsan_release(void const*);
 // block layer) blocks a *thread*, never the device.
 
 namespace astia::fs {}
+namespace astia::proc {
+    class process;
+}
 
 namespace astia::io {
     class generation final {
@@ -82,6 +85,21 @@ namespace astia::io {
     enum class direction : u8 {
         input,  // fill request.buffer() from the object
         output, // drain request.buffer() into the object
+    };
+
+    /// The process that submitted a request.  A parked request can be
+    /// resumed by whatever thread happens to service device readiness, so a
+    /// device that makes access decisions (a tty's foreground check) must
+    /// judge this process instead of the caller.  `pid` lets the check
+    /// revalidate `process` through the process registry without
+    /// dereferencing a pointer whose owner may already have exited.
+    struct submitter {
+        proc::process* process = nullptr;
+        pid_t          pid{};
+
+        explicit operator bool() const {
+            return process != nullptr;
+        }
     };
 
     class request {
@@ -276,6 +294,16 @@ namespace astia::io {
             _call_context = value;
         }
 
+        /// The process that submitted this request.  It survives `stretch()`
+        /// because a resumed stretch is still the same caller's operation.
+        submitter owner() const {
+            return _owner;
+        }
+
+        void owner(const submitter& value) {
+            _owner = value;
+        }
+
         bool stable() const {
             return _operation != nullptr;
         }
@@ -428,6 +456,7 @@ namespace astia::io {
         operation*                      _operation    = nullptr;
         mm::uptr<core::completion<i64>> _completion;
         core::cltoken                   _external_token{};
+        submitter                       _owner{};
         bool                            _cancel_requested = false;
         core::cancel_reason             _cancel_reason    = core::cancel_reason::none;
 
