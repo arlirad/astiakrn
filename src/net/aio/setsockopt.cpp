@@ -10,8 +10,25 @@ namespace astia::io::aio::operations {
             if (!handle)
                 co_return -EBADF;
 
-            if (sqe.length != sizeof(u32))
+            auto* dgram  = dgram_for(handle);
+            auto* stream = stream_for(handle);
+
+            if (dgram == nullptr && stream == nullptr)
+                co_return -ENOTSOCK;
+
+            if (sqe.length == 0 || sqe.length > max_operation_bytes)
                 co_return -EINVAL;
+
+            /* No backend accepts an option wider than one word yet.  Validate
+             * the caller's buffer so a bad pointer still reports EFAULT, then
+             * answer ENOPROTOOPT instead of EINVAL for a well-formed option. */
+            if (sqe.length != sizeof(u32)) {
+                auto bytes = memory::user_ptr<u8>(sqe.address).validate(sqe.length);
+                if (!bytes)
+                    co_return -EFAULT;
+
+                co_return -ENOPROTOOPT;
+            }
 
             auto address = memory::user_ptr<u32>(sqe.address).validate();
             if (!address)
@@ -22,15 +39,12 @@ namespace astia::io::aio::operations {
             if (!memory::copy_in(&setting, address.value.bytes()))
                 co_return -EFAULT;
 
-            if (auto* socket = dgram_for(handle))
+            if (dgram != nullptr)
                 co_return static_cast<i32>(
-                    socket->setsockopt(sqe.op_flags, sqe.aux, setting));
+                    dgram->setsockopt(sqe.op_flags, sqe.aux, setting));
 
-            if (auto* socket = stream_for(handle))
-                co_return static_cast<i32>(
-                    socket->setsockopt(sqe.op_flags, sqe.aux, setting));
-
-            co_return -ENOTSOCK;
+            co_return static_cast<i32>(
+                stream->setsockopt(sqe.op_flags, sqe.aux, setting));
         }
     };
 
