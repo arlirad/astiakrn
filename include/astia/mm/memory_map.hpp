@@ -134,35 +134,16 @@ namespace astia::mm {
         return true;
     }
 
-    /// A half-open physical span snapped to frame boundaries.
-    struct frame_span {
-        u64 base = 0;
-        u64 end  = 0;
-    };
-
-    namespace detail {
-        /// Snap `base`/`size` to whole frames. False for empty, wrapping or
-        /// overflow-prone ranges.
-        inline bool frame_span_from(u64 base, u64 size, frame_span& span) {
-            if (size == 0 || base > ~u64{0} - size)
-                return false;
-
-            const u64 end = base + size;
-
-            if (end > ~u64{0} - (page_size - 1))
-                return false;
-
-            span.base = base & ~page_mask;
-            span.end  = (end + page_mask) & ~page_mask;
-
-            return span.base < span.end;
-        }
-    } // namespace detail
-
     /// Append to `out` every part of `map`'s usable regions that lies outside
-    /// each `reserved` region. Reservations are widened to whole frames and
-    /// usable spans are clipped to frame boundaries, so a frame is reported
-    /// usable only when no reservation touches it.
+    /// each `reserved` region. Both inputs are passed through at byte
+    /// granularity: usable spans are not rounded outward and reservations are
+    /// not rounded inward, so the result describes exactly the bytes the map
+    /// says are usable.
+    ///
+    /// The allocator owns the frame-granularity decision; ingestion owns
+    /// nothing. A frame is freed only after `frame_allocator::mark_range`
+    /// narrows a span to the whole frames inside it, never because a boot-time
+    /// helper widened a partially described range.
     ///
     /// The result is the usable set a boot loader hands to the frame
     /// allocator: firmware-reserved, kernel image, initrd, DTB and framebuffer
@@ -172,49 +153,54 @@ namespace astia::mm {
     /// `out` must not alias `map` or `reserved`.
     inline bool usable_without_reserved(const memory_map& map, const memory_map& reserved,
                                         memory_map& out) {
-        frame_span cuts[memory_map::max_regions];
+        struct cut {
+            u64 base = 0;
+            u64 end  = 0;
+        };
+
+        cut cuts[memory_map::max_regions];
 
         usz cut_count = 0;
 
         for (const auto& region : reserved) {
-            frame_span span;
+            u64 end = 0;
 
-            if (!detail::frame_span_from(region.base, region.size, span))
+            if (!region_end(region, end))
                 continue;
 
             if (cut_count >= memory_map::max_regions)
                 return false;
 
-            cuts[cut_count++] = span;
+            cuts[cut_count++] = {region.base, end};
         }
 
         for (const auto& region : map) {
             if (region.type != memory_type::usable)
                 continue;
 
-            frame_span span;
+            u64 stop = 0;
 
-            if (!detail::frame_span_from(region.base, region.size, span))
+            if (!region_end(region, stop))
                 continue;
 
-            u64 cursor = span.base;
+            u64 cursor = region.base;
 
-            while (cursor < span.end) {
+            while (cursor < stop) {
                 u64 jump_end = cursor;
-                u64 next_cut = span.end;
+                u64 next_cut = stop;
 
                 for (usz index = 0; index < cut_count; ++index) {
-                    const frame_span& cut = cuts[index];
+                    const cut& reservation = cuts[index];
 
-                    if (cut.end <= cursor || cut.base >= span.end)
+                    if (reservation.end <= cursor || reservation.base >= stop)
                         continue;
 
-                    if (cut.base <= cursor) {
-                        if (cut.end > jump_end)
-                            jump_end = cut.end;
+                    if (reservation.base <= cursor) {
+                        if (reservation.end > jump_end)
+                            jump_end = reservation.end;
                     }
-                    else if (cut.base < next_cut) {
-                        next_cut = cut.base;
+                    else if (reservation.base < next_cut) {
+                        next_cut = reservation.base;
                     }
                 }
 
