@@ -5,6 +5,7 @@
 
 #include "../../mapping.hpp"
 #include "../../proc.hpp"
+#include "signal_mask_guard.hpp"
 #include "signal_park.hpp"
 #include "syscall.hpp"
 #include "user_mem.hpp"
@@ -35,17 +36,15 @@ namespace astia::proc::syscalls {
             // is blocked, so delivery cannot fall between the check and the
             // waiter registration.
             const signal_mask previous_mask = self->signals().blocked();
+            signal_mask_guard restore{*self, previous_mask};
 
             {
                 arch::interrupt_guard gate;
 
                 self->signals().set_blocked(mask);
 
-                if (!owner->add_signal_waiter(self)) {
-                    self->signals().set_blocked(previous_mask);
-
+                if (!owner->add_signal_waiter(self))
                     co_return -EAGAIN;
-                }
             }
 
             while (true) {
@@ -53,7 +52,6 @@ namespace astia::proc::syscalls {
 
                 if (self->cancellation_pending()) {
                     owner->remove_signal_waiter(self);
-                    self->signal_restore_mask(previous_mask);
 
                     co_return -EINTR;
                 }
@@ -66,10 +64,10 @@ namespace astia::proc::syscalls {
             }
 
             owner->remove_signal_waiter(self);
-            // POSIX sigsuspend changes the mask only for the sleep.  Leaving
-            // the temporary mask installed loses SIGCHLD after zsh returns
-            // from its native signal wait and makes the next job reap hang.
-            self->signal_restore_mask(previous_mask);
+            // POSIX sigsuspend changes the mask only for the sleep.  The
+            // delivery path installs the previous mask after the handler;
+            // every other return restores it in the guard above.
+            restore.hand_off_to_delivery();
 
             co_return -EINTR;
         }
