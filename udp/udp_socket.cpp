@@ -131,8 +131,8 @@ namespace astia::udp {
                 co_return bound.value;
         }
 
-        if (destination.port.value() == 0 || !is_ipv4(destination.host) ||
-            !path.egress || !is_ipv4(path.source) || !is_ipv4(path.destination) ||
+        if (destination.port.value() == 0 || !is_ipv4(destination.host) || !path.egress ||
+            !is_ipv4(path.source) || !is_ipv4(path.destination) ||
             !path.link_destination.valid())
             co_return -EINVAL;
 

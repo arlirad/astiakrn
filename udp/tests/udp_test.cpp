@@ -605,6 +605,7 @@ namespace {
 
         protocol.destroy(socket);
     }
+
     void test_transmit_stale_link(astia::udp::udp_protocol& protocol) {
         auto* transient = new capture_link;
 
@@ -666,7 +667,6 @@ namespace {
 
         protocol.destroy(socket);
     }
-
 } // namespace
 
 int main() {

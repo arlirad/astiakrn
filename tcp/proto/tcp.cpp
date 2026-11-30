@@ -399,9 +399,8 @@ namespace astia::tcp {
     connection* tcp_protocol::connect(endpoint local, endpoint remote, route path) {
         state_scope scope(*this);
 
-        if (!local.valid() || !remote.valid() || !path.egress ||
-            !is_ipv4(path.source) || !is_ipv4(path.destination) ||
-            !path.link_destination.valid())
+        if (!local.valid() || !remote.valid() || !path.egress || !is_ipv4(path.source) ||
+            !is_ipv4(path.destination) || !path.link_destination.valid())
             return nullptr;
 
         connection* value = allocate();

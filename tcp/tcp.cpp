@@ -30,8 +30,8 @@ namespace {
 } // namespace
 
 astia::core::task<void> module_main() {
-    if (!astia::net::events::link_unbound::add(
-            "tcp", astia::core::hook::priority::normal, &link_unbound) ||
+    if (!astia::net::events::link_unbound::add("tcp", astia::core::hook::priority::normal,
+                                               &link_unbound) ||
         !astia::fs::register_socketer(socketer) ||
         !astia::net::register_protocol(protocol)) {
         logs::error("TCP protocol registration failed");

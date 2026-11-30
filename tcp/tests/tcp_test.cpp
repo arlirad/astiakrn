@@ -3588,8 +3588,8 @@ void test_link_teardown_aborts_connection() {
     path.source           = address_of(local_ip);
     path.destination      = address_of(remote_ip);
 
-    auto* value = protocol.connect(endpoint_of(local_ip, 40000),
-                                   endpoint_of(remote_ip, 80), path);
+    auto* value =
+        protocol.connect(endpoint_of(local_ip, 40000), endpoint_of(remote_ip, 80), path);
 
     assert(value != nullptr);
 
@@ -3614,9 +3614,8 @@ void test_link_teardown_aborts_connection() {
 
     const u8 payload[] = "lost";
 
-    assert(protocol.try_send(*value,
-                             astia::span<const u8>(payload, sizeof payload - 1)) ==
-           -ENOTCONN);
+    assert(protocol.try_send(
+               *value, astia::span<const u8>(payload, sizeof payload - 1)) == -ENOTCONN);
 
     astia::net::unregister_protocol(ipv4);
     astia::net::unregister_protocol(protocol);

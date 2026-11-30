@@ -77,8 +77,8 @@ namespace astia::udp {
                     byte = 0xff;
                 }
 
-                link_destination = net::address::from_packet(
-                    bytes, egress->local_address().length);
+                link_destination =
+                    net::address::from_packet(bytes, egress->local_address().length);
             }
             else {
                 const auto resolved = co_await net::discover(
