@@ -340,5 +340,19 @@ namespace astia::fs {
                                             const mm::shptr<unix_control>& control,
                                             core::cltoken                  token = {})                = 0;
         virtual core::task<message> recvmsg(span<u8> data, core::cltoken token = {}) = 0;
+
+        /// Inspect the next bytes without removing them (MSG_PEEK).  The
+        /// default reports the request as unsupported: a backend must never
+        /// silently consume data that the caller only asked to look at.
+        virtual core::task<message> peekmsg(span<u8> data, core::cltoken token = {}) {
+            (void) data;
+            (void) token;
+
+            message result{};
+
+            result.length = -EOPNOTSUPP;
+
+            co_return result;
+        }
     };
 } // namespace astia::fs

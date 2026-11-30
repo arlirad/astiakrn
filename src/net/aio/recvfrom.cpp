@@ -37,6 +37,12 @@ namespace astia::io::aio::operations {
             if (dgram == nullptr && stream == nullptr)
                 co_return -EOPNOTSUPP;
 
+            // Datagram peek would have to hand back the queue head without
+            // popping it; until a backend can, refuse instead of consuming
+            // data the caller only asked to inspect.
+            if (dgram != nullptr && (sqe.aux & ASTIA_MSG_PEEK) != 0)
+                co_return -EOPNOTSUPP;
+
             auto storage = mm::heap::alloc(sqe.length);
             if (!storage)
                 co_return -ENOMEM;
@@ -47,6 +53,8 @@ namespace astia::io::aio::operations {
 
             if (dgram != nullptr)
                 received = co_await dgram->recvfrom(kernel, token);
+            else if ((sqe.aux & ASTIA_MSG_PEEK) != 0)
+                received = co_await stream->peekmsg(kernel, token);
             else
                 received = co_await stream->recvmsg(kernel, token);
 

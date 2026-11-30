@@ -97,6 +97,9 @@ namespace astia::io::aio::operations {
             if (sqe.length == 0 && dgram == nullptr)
                 co_return header.controllen != 0 ? -EOPNOTSUPP : 0;
 
+            if (dgram != nullptr && (header.flags & ASTIA_MSG_PEEK) != 0)
+                co_return -EOPNOTSUPP;
+
             auto storage = mm::heap::alloc(sqe.length == 0 ? 1 : sqe.length);
             if (!storage)
                 co_return -ENOMEM;
@@ -107,6 +110,8 @@ namespace astia::io::aio::operations {
 
             if (dgram)
                 received = co_await dgram->recvmsg(kernel, token);
+            else if ((header.flags & ASTIA_MSG_PEEK) != 0)
+                received = co_await stream->peekmsg(kernel, token);
             else
                 received = co_await stream->recvmsg(kernel, token);
 
