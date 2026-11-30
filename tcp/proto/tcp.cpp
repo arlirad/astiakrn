@@ -723,6 +723,8 @@ namespace astia::tcp {
                     segment.used = false;
                 }
 
+                refresh_sacked_bytes(value);
+
                 if (value.ts_enabled && options.timestamp && options.tsecr != 0) {
                     const u64 now = arch::timer_ticks();
 
@@ -997,9 +999,9 @@ namespace astia::tcp {
         }
 
         if (!syn && value.sack_ok) {
-            u32 blocks[2 * 3]{};
+            u32 blocks[2 * 4]{};
 
-            const u8 count = sack_blocks(value, blocks, 3);
+            const u8 count = sack_blocks(value, blocks, value.ts_enabled ? 3 : 4);
 
             if (count != 0) {
                 out[length++] = 5;
@@ -1128,6 +1130,19 @@ namespace astia::tcp {
                 }
             }
         }
+
+        refresh_sacked_bytes(value);
+    }
+
+    void tcp_protocol::refresh_sacked_bytes(connection& value) {
+        u32 total = 0;
+
+        for (const connection::unacked_segment& segment : value.unacked) {
+            if (segment.used && segment.sacked)
+                total += segment_advance(segment);
+        }
+
+        value.sacked_bytes = total;
     }
 
     void tcp_protocol::restart_timer(connection& value) {
@@ -1587,14 +1602,19 @@ namespace astia::tcp {
             if (capacity == 0)
                 break;
 
-            const u32 in_flight = value.snd_nxt - value.snd_una;
-            const u32 limit =
-                value.cwnd < value.peer_window ? value.cwnd : value.peer_window;
-            const u32 available = limit > in_flight ? limit - in_flight : 0;
-            const u32 sendable  = available < capacity ? available : capacity;
+            const u32 flight = value.snd_nxt - value.snd_una;
+            const u32 delivered =
+                flight > value.sacked_bytes ? flight - value.sacked_bytes : 0;
+            const u32 cwnd_available =
+                value.cwnd > delivered ? value.cwnd - delivered : 0;
+            const u32 window_available =
+                value.peer_window > flight ? value.peer_window - flight : 0;
+            const u32 available =
+                cwnd_available < window_available ? cwnd_available : window_available;
+            const u32 sendable = available < capacity ? available : capacity;
 
             if (sendable == 0) {
-                if (value.peer_window == 0 && in_flight == 0) {
+                if (value.peer_window == 0 && flight == 0) {
                     stop_keepalive(value);
                     start_persist(value);
                 }
@@ -1631,7 +1651,27 @@ namespace astia::tcp {
     }
 
     i64 tcp_protocol::try_receive(connection& value, span<u8> data) {
-        return pop(value, data);
+        const i64 result = pop(value, data);
+        if (result <= 0)
+            return result;
+
+        state_scope scope(*this);
+
+        if (value.state != connection_state::established &&
+            value.state != connection_state::close_wait)
+            return result;
+
+        // Draining the ring reopens the advertised window.  Tell the peer
+        // now instead of waiting for its persist timer; coalesce small
+        // reads so each byte does not generate an ACK.
+        const u32 space = value.rx_space();
+
+        if (space > value.advertised_window &&
+            (value.advertised_window < value.peer_mss ||
+             space - value.advertised_window >= value.peer_mss))
+            drive(send_segment(value, flag_ack, value.snd_nxt, value.rcv_nxt, {}));
+
+        return result;
     }
 
     void tcp_protocol::close(connection& value) {
@@ -1731,6 +1771,8 @@ namespace astia::tcp {
         for (connection::unacked_segment& segment : value.unacked) {
             segment.sacked = false;
         }
+
+        value.sacked_bytes = 0;
 
         for (connection::unacked_segment& segment : value.unacked) {
             if (!segment.used)

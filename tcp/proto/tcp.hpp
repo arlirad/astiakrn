@@ -123,6 +123,10 @@ namespace astia::tcp {
         u32  sack_recent_seq = 0;
         bool sack_recent     = false;
 
+        /// Bytes known to have reached the peer via SACK but not yet
+        /// cumulatively acknowledged; excluded from the cwnd pipe estimate.
+        u32 sacked_bytes = 0;
+
         /// Window scaling (RFC 7323, section 2): negotiated in the handshake;
         /// `snd_wscale` is the peer's shift applied to its advertised window.
         bool ws_enabled = false;
@@ -157,7 +161,7 @@ namespace astia::tcp {
 
         static constexpr u16 retransmit_capacity = 1500;
         static constexpr u32 unacked_limit       = 8;
-        static constexpr u32 pending_limit       = 4;
+        static constexpr u32 pending_limit       = 8;
 
         struct unacked_segment {
             bool used          = false;
@@ -357,6 +361,9 @@ namespace astia::tcp {
 
         /// Mark retransmission entries wholly covered by SACK blocks.
         void apply_sack(connection& value, const u32* blocks, u8 count);
+
+        /// Recompute how many unacknowledged bytes are SACKed.
+        void refresh_sacked_bytes(connection& value);
 
         /// Build and transmit one segment.  Returns enone only when the
         /// segment was accepted by the egress path; callers must not count a
