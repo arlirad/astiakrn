@@ -39,7 +39,24 @@ expected_timeout=${ASTIA_EXPECT_TIMEOUT:-0}
 shift 3    # everything left in "$@" is a required log pattern
 
 log=${TMPDIR:-/tmp}/astia_boot_$$.log
-trap 'rm -f "$log"' EXIT INT TERM
+# A failed boot keeps its serial log inside the build tree so the CI job can
+# upload it.  The kernel's own records carry a monotonic timestamp; this file
+# is the only record of what the guest did before the harness gave up.
+artifact_dir=${ASTIA_BOOT_ARTIFACT_DIR:-.}
+artifact_log=$artifact_dir/astia_boot_serial_$$.log
+
+cleanup() {
+    status=$?
+    if [ "$status" -ne 0 ] && [ -f "$log" ]; then
+        mkdir -p "$artifact_dir" 2>/dev/null || true
+        if cp "$log" "$artifact_log" 2>/dev/null; then
+            echo "run_boot_test: serial log saved to $artifact_log" >&2
+        fi
+    fi
+    rm -f "$log"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM
 
 smp_args=
 if [ -n "${ASTIA_QEMU_SMP:-}" ]; then
@@ -79,12 +96,16 @@ set -e
 # expected outcome while the pattern checks below still have to hold.
 if [ "$status" -eq 124 ] && [ "$expected_timeout" -ne 1 ]; then
     echo "run_boot_test: qemu exceeded ${qemu_timeout_seconds}s internal timeout" >&2
-    cat "$log"
+    if [ -f "$log" ]; then
+        cat "$log"
+    fi
     echo "run_boot_test: kernel boot test failed (qemu status $status)" >&2
     exit 1
 fi
 
-cat "$log"
+if [ -f "$log" ]; then
+    cat "$log"
+fi
 
 accepted=0
 if [ "$status" -eq "$expected_qemu_status" ] && {
