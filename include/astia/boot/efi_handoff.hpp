@@ -44,7 +44,10 @@ namespace astia::boot {
         unsigned long long frame_buffer;
         unsigned int       width;
         unsigned int       height;
-        unsigned int       pitch;
+        /// Stride in bytes.
+        unsigned int pitch;
+        /// 0 = RGBX8888, 1 = BGRX8888; the stub normalises GOP's pixel
+        /// format (including bitmask modes) to these two.
         unsigned int       pixel_format;
         unsigned long long initrd_base;
         unsigned long long initrd_size;

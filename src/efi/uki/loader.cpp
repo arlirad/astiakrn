@@ -106,6 +106,37 @@ namespace astia::uki {
         region_list staged_regions;
         region_list final_regions;
 
+        /// True when every byte of [base, base + size) is in a usable region.
+        /// The list is not sorted (the initrd carve appends), so scan it.
+        bool range_is_usable(const region_list& list, u64 base, u64 size) {
+            const u64 end = base + size;
+
+            for (u64 cursor = base; cursor < end;) {
+                u64 next = cursor;
+
+                for (unsigned int i = 0; i < list.count; ++i) {
+                    const boot::efi_memory_region& region = list.entries[i];
+
+                    if (region.kind != boot::efi_region_kind::usable)
+                        continue;
+
+                    if (cursor < region.base || cursor >= region.base + region.size)
+                        continue;
+
+                    next = region.base + region.size;
+
+                    break;
+                }
+
+                if (next == cursor)
+                    return false;
+
+                cursor = next;
+            }
+
+            return true;
+        }
+
         template <typename value_type>
         value_type load(const u8* bytes) {
             value_type value{};
@@ -164,7 +195,8 @@ namespace astia::uki {
             return nullptr;
         }
 
-        bool load_kernel(const void* image, u64 size, u64& entry) {
+        bool load_kernel(const void* image, u64 size, const region_list& usable,
+                         u64& entry) {
             if (size < sizeof(elf64_header))
                 return false;
 
@@ -207,6 +239,20 @@ namespace astia::uki {
                 if (program.offset > size || program.file_size > size - program.offset ||
                     program.memory_size < program.file_size)
                     return false;
+
+                // The kernel is linked at fixed physical addresses, so it
+                // cannot be relocated.  Refuse to overwrite memory firmware
+                // still owns instead of corrupting a real machine.
+                if (!range_is_usable(usable, program.physical_address,
+                                     program.memory_size)) {
+                    serial_write("UKI: segment paddr=");
+                    serial_write_hex(program.physical_address);
+                    serial_write(" size=");
+                    serial_write_hex(program.memory_size);
+                    serial_write("\r\n");
+
+                    return false;
+                }
 
                 __builtin_memcpy(reinterpret_cast<void*>(program.physical_address),
                                  bytes + program.offset, program.file_size);
@@ -365,12 +411,33 @@ namespace astia::uki {
             if (gop->mode == nullptr || gop->mode->info == nullptr)
                 return;
 
+            // Normalise GOP's pixel format to the kernel's two 32-bit
+            // layouts: 0 = RGBX8888, 1 = BGRX8888.  Bitmask modes are
+            // accepted when their channel masks match one of them; BLT-only
+            // and exotic masks leave the framebuffer absent.
+            u32 format = gop->mode->info->pixel_format;
+            if (format == 2) {
+                const auto& mask = gop->mode->info->pixel_information;
+
+                if (mask.red == 0x00ff0000 && mask.green == 0x0000ff00 &&
+                    mask.blue == 0x000000ff)
+                    format = 1;
+                else if (mask.red == 0x000000ff && mask.green == 0x0000ff00 &&
+                         mask.blue == 0x00ff0000)
+                    format = 0;
+                else
+                    return;
+            }
+
+            if (format != 0 && format != 1)
+                return;
+
             probe.frame_buffer = gop->mode->frame_buffer_base;
             probe.width        = gop->mode->info->horizontal_resolution;
             probe.height       = gop->mode->info->vertical_resolution;
             // GOP reports the stride in pixels; the kernel contract is bytes.
             probe.pitch            = gop->mode->info->pixels_per_scan_line * 4;
-            probe.pixel_format     = gop->mode->info->pixel_format;
+            probe.pixel_format     = format;
             probe.have_framebuffer = true;
         }
 
@@ -531,9 +598,16 @@ namespace astia::uki {
         serial_write_hex(initrd_size);
         serial_write("\r\n");
 
+        if (!have_map ||
+            !build_regions(descriptors, size, descriptor_size, staged_regions)) {
+            serial_write("UKI: memory map unavailable\r\n");
+
+            return false;
+        }
+
         u64 entry = 0;
 
-        if (!load_kernel(kernel, kernel_size, entry)) {
+        if (!load_kernel(kernel, kernel_size, staged_regions, entry)) {
             serial_write("UKI: kernel ELF is not loadable\r\n");
 
             return false;

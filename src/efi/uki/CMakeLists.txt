@@ -75,11 +75,14 @@ add_custom_command(
         VERBATIM
 )
 
-# The payload sections need a kernel image and an initrd.  Without the test
-# build there is no boot initrd, so embed an empty one: the kernel then boots
-# without a ramdisk.
+# The payload sections need a kernel image and an initrd.  A real-hardware
+# image points ASTIA_UKI_INITRD at an initrd with /sbin/init; otherwise the
+# test fixture is used when available, and an empty file keeps the section
+# present for a kernel that boots without a ramdisk.
 set(ASTIA_UKI_INITRD "${CMAKE_CURRENT_BINARY_DIR}/empty.initrd")
 file(WRITE "${ASTIA_UKI_INITRD}" "")
+set(ASTIA_UKI_INITRD_OVERRIDE "" CACHE FILEPATH
+        "Initrd to embed into the UKI image instead of the test fixture")
 
 if (TARGET astiakrn)
     set(ASTIA_UKI_KERNEL "$<TARGET_FILE:astiakrn>")
@@ -90,7 +93,10 @@ else ()
     set(ASTIA_UKI_KERNEL_TARGET "")
 endif ()
 
-if (TARGET astia_boot_initrd)
+if (ASTIA_UKI_INITRD_OVERRIDE)
+    set(ASTIA_UKI_INITRD "${ASTIA_UKI_INITRD_OVERRIDE}")
+    set(ASTIA_UKI_INITRD_TARGET "")
+elseif (TARGET astia_boot_initrd)
     set(ASTIA_UKI_INITRD "${CMAKE_BINARY_DIR}/kernel/tests/fixtures/boot_initrd.cpio")
     set(ASTIA_UKI_INITRD_TARGET astia_boot_initrd)
 else ()
