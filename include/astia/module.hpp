@@ -107,6 +107,123 @@ namespace astia::module {
         return device == nullptr ? 0 : pci_bar_size(*device, index);
     }
 
+    /// Move-only owner of one mapped PCI BAR. A refused unmap keeps ownership
+    /// so the caller can retry; destruction attempts the release again.
+    class pci_mmio_region final {
+        public:
+        pci_mmio_region() = default;
+
+        ~pci_mmio_region() {
+            (void) release();
+        }
+
+        pci_mmio_region(const pci_mmio_region&)            = delete;
+        pci_mmio_region& operator=(const pci_mmio_region&) = delete;
+
+        pci_mmio_region(pci_mmio_region&& other) noexcept
+            : _device(other._device), _index(other._index), _base(other._base),
+              _length(other._length), _owned(other._owned) {
+            other.clear();
+        }
+
+        pci_mmio_region& operator=(pci_mmio_region&& other) noexcept {
+            if (this != &other) {
+                (void) release();
+
+                _device = other._device;
+                _index  = other._index;
+                _base   = other._base;
+                _length = other._length;
+                _owned  = other._owned;
+
+                other.clear();
+            }
+
+            return *this;
+        }
+
+        bool acquire(hw::pci_device& device, u8 index) {
+            if (_owned || !module::pci_map_bar(device, index))
+                return false;
+
+            _device = &device;
+            _index  = index;
+            _base   = module::pci_bar_mapped(device, index);
+            _length = module::pci_bar_size(device, index);
+            _owned  = true;
+
+            return true;
+        }
+
+        bool release() {
+            if (!_owned)
+                return true;
+
+            if (!module::pci_unmap_bar(*_device, _index))
+                return false;
+
+            clear();
+
+            return true;
+        }
+
+        /// Relinquish ownership without unmapping. Used when a device must
+        /// stay quarantined with its BAR still mapped until reboot.
+        void detach_without_release() {
+            clear();
+        }
+
+        bool valid() const {
+            return _owned;
+        }
+
+        explicit operator bool() const {
+            return _owned;
+        }
+
+        u64 base() const {
+            return _owned ? _base : 0;
+        }
+
+        u64 length() const {
+            return _owned ? _length : 0;
+        }
+
+        u8 index() const {
+            return _owned ? _index : 0;
+        }
+
+        private:
+        void clear() {
+            _device = nullptr;
+            _index  = 0;
+            _base   = 0;
+            _length = 0;
+            _owned  = false;
+        }
+
+        hw::pci_device* _device = nullptr;
+        u8              _index  = 0;
+        u64             _base   = 0;
+        u64             _length = 0;
+        bool            _owned  = false;
+    };
+
+    /// Acquire a BAR for the duration of `body` and release it even when the
+    /// body fails. Returns true only when the body succeeded and the release
+    /// was accepted.
+    template <typename Body>
+    bool with_mapped_bar(hw::pci_device& device, u8 index, Body&& body) {
+        pci_mmio_region region;
+
+        if (!region.acquire(device, index))
+            return false;
+
+        const bool result = body(region);
+
+        return region.release() && result;
+    }
+
     u32 pci_read32(const hw::pci_device& device, u16 offset);
 
     inline u32 pci_read32(const hw::pci_device* device, u16 offset) {

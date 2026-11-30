@@ -35,8 +35,10 @@ namespace astia::elf::loader {
 
     /// Fixed caps used by the loader's stack-backed metadata tables. Real
     /// modules built as C++20 coroutines carry many COMDAT function sections;
-    /// a task-shaped entry can take a hardware driver past 320 headers.
-    inline constexpr usz max_sections           = 640;
+    /// a task-shaped entry can take a hardware driver past 320 headers. The
+    /// shared PCI BAR owner adds one COMDAT group per inline method, so the
+    /// NVMe driver needs headroom above 640.
+    inline constexpr usz max_sections           = 768;
     inline constexpr usz max_program_headers    = 64;
     inline constexpr usz max_init_array_entries = 64;
 

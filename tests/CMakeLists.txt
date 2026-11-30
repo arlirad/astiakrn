@@ -711,6 +711,8 @@ target_link_libraries(astia_device_test PRIVATE Threads::Threads)
 astia_remove_test_label(astia_device_test "sanitizer-host")
 astia_add_test_label(astia_device_test "sanitizer-host-partial")
 
+astia_add_host_test(astia_pci_mmio_region_test pci_mmio_region_test.cpp)
+
 astia_add_host_test(astia_pci_core_test
         pci_core_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/pci.cpp
