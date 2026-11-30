@@ -1663,6 +1663,19 @@ namespace astia::fs {
         return 0;
     }
 
+    long chmod_verified(const char* path, const node_identity& expected,
+                        file_permissions permissions) {
+        const node_identity current = node_identity_of(path);
+
+        if (expected.device != 0 && current.device != expected.device)
+            return -EAGAIN;
+
+        if (expected.inode != 0 && current.inode != expected.inode)
+            return -EAGAIN;
+
+        return chmod_path(path, permissions);
+    }
+
     long chown_path(const char*, uid_t uid, gid_t gid, bool follow_final) {
         ::astia::io::aio::test_support::detail::last_chown_path_record = {true, uid, gid,
                                                                           follow_final};

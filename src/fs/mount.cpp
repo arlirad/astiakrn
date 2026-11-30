@@ -138,6 +138,14 @@ namespace astia::fs {
         return -ENOSYS;
     }
 
+    long mount::chmod_verified(const char* path, u64 inode,
+                               file_permissions permissions) {
+        if (inode != 0 && node_inode(path) != inode)
+            return -EAGAIN;
+
+        return chmod(path, permissions);
+    }
+
     long mount::chown(const char*, uid_t, gid_t) {
         return -ENOSYS;
     }

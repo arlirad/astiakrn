@@ -257,6 +257,8 @@ namespace astia::fs::filesystems {
         gid_t     node_gid(const char* path) const override;
         file_timestamps node_timestamps(const char* path) const override;
         long            chmod(const char* path, file_permissions permissions) override;
+        long            chmod_verified(const char* path, u64 inode,
+                                       file_permissions permissions) override;
         long            chown(const char* path, uid_t uid, gid_t gid) override;
         long chown_verified(const char* path, u64 inode, uid_t uid, gid_t gid) override;
         long symlink(const char* target, const char* path) override;

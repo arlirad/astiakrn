@@ -41,6 +41,8 @@ namespace astia::fs::filesystems {
         long                 link(const char* old_path, const char* new_path) override;
         long                 symlink(const char* target, const char* path) override;
         long      chmod(const char* path, file_permissions permissions) override;
+        long      chmod_verified(const char* path, u64 inode,
+                                 file_permissions permissions) override;
         long      chown(const char* path, uid_t uid, gid_t gid) override;
         file_type node_type(const char* path) const override;
         file_mode node_mode(const char* path) const override;

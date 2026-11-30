@@ -1,4 +1,5 @@
 #include "../../io/aio/handler.hpp"
+#include "../events.hpp"
 #include "common.hpp"
 
 namespace astia::io::aio::operations {
@@ -50,11 +51,18 @@ namespace astia::io::aio::operations {
             if (resolve_rc < 0)
                 co_return (i32) resolve_rc;
 
-            if (current->euid() != 0 &&
-                current->euid() != static_cast<u32>(fs::node_uid(resolved)))
+            // Capture the identity before the ownership read so the same node
+            // the check authorizes is the one the backend changes.
+            const fs::node_identity checked      = fs::node_identity_of(resolved);
+            const uid_t             existing_uid = fs::node_uid(resolved);
+
+            if (current->euid() != 0 && current->euid() != static_cast<u32>(existing_uid))
                 co_return -EPERM;
 
-            co_return static_cast<i32>(fs::chmod_path(resolved, requested.value));
+            fs::events::chmod_checked::emit(resolved);
+
+            co_return static_cast<i32>(
+                fs::chmod_verified(resolved, checked, requested.value));
         }
     };
 

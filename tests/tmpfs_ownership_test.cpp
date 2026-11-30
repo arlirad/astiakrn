@@ -131,3 +131,75 @@ ASTIA_TEST(tmpfs_ownership_is_per_directory_inode) {
     ASTIA_CHECK(mount.node_uid("/renamed/child") == astia::uid_t{7000});
     ASTIA_CHECK(mount.node_gid("/renamed/child") == astia::gid_t{7001});
 }
+
+ASTIA_TEST(tmpfs_chmod_verified_changes_the_named_inode) {
+    initialize_runtime();
+
+    astia::fs::filesystems::tmpfs_mount mount;
+
+    auto file = mount.open("/file", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
+
+    ASTIA_CHECK(static_cast<bool>(file));
+
+    const astia::u64 inode = mount.node_inode("/file");
+
+    ASTIA_CHECK(inode != 0);
+    ASTIA_CHECK(mount.chmod_verified("/file", inode, astia::fs::file_permissions(0600)) ==
+                0);
+    ASTIA_CHECK(mount.node_mode("/file").permissions().raw() == 0600);
+    ASTIA_CHECK(file->parent()->mode().permissions().raw() == 0600);
+
+    ASTIA_CHECK(mount.link("/file", "/alias") == 0);
+    ASTIA_CHECK(
+        mount.chmod_verified("/alias", inode, astia::fs::file_permissions(0640)) == 0);
+    ASTIA_CHECK(mount.node_mode("/file").permissions().raw() == 0640);
+    ASTIA_CHECK(mount.node_mode("/alias").permissions().raw() == 0640);
+}
+
+ASTIA_TEST(tmpfs_chmod_verified_rejects_inode_mismatch) {
+    initialize_runtime();
+
+    astia::fs::filesystems::tmpfs_mount mount;
+
+    ASTIA_CHECK(
+        static_cast<bool>(mount.open("/slot", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR)));
+    ASTIA_CHECK(
+        static_cast<bool>(mount.open("/other", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR)));
+    ASTIA_CHECK(mount.chmod("/slot", astia::fs::file_permissions(0644)) == 0);
+    ASTIA_CHECK(mount.chmod("/other", astia::fs::file_permissions(0600)) == 0);
+
+    const astia::u64 replacement = mount.node_inode("/other");
+
+    ASTIA_CHECK(replacement != 0);
+    ASTIA_CHECK(mount.chmod_verified("/slot", replacement,
+                                     astia::fs::file_permissions(0666)) == -EAGAIN);
+    ASTIA_CHECK(mount.node_mode("/slot").permissions().raw() == 0644);
+    ASTIA_CHECK(mount.node_mode("/other").permissions().raw() == 0600);
+}
+
+ASTIA_TEST(tmpfs_chmod_verified_changes_directory_mode) {
+    initialize_runtime();
+
+    astia::fs::filesystems::tmpfs_mount mount;
+
+    ASTIA_CHECK(mount.mkdir("/dir", directory_mode()) == 0);
+
+    const astia::u64 inode = mount.node_inode("/dir");
+
+    ASTIA_CHECK(inode != 0);
+    ASTIA_CHECK(mount.chmod_verified("/dir", inode, astia::fs::file_permissions(0700)) ==
+                0);
+    ASTIA_CHECK(mount.node_mode("/dir").permissions().raw() == 0700);
+}
+
+ASTIA_TEST(tmpfs_chmod_verified_skips_zero_inode) {
+    initialize_runtime();
+
+    astia::fs::filesystems::tmpfs_mount mount;
+
+    ASTIA_CHECK(
+        static_cast<bool>(mount.open("/plain", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR)));
+    ASTIA_CHECK(mount.chmod_verified("/plain", 0, astia::fs::file_permissions(0600)) ==
+                0);
+    ASTIA_CHECK(mount.node_mode("/plain").permissions().raw() == 0600);
+}
