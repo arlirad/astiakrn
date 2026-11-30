@@ -18,22 +18,59 @@ namespace astia::arch {
 
         struct table_arena {
             alignas(4096) u64 entries[policy::table_capacity][policy::table_entries]{};
-            usz used = 0;
+            usz free[policy::table_capacity]{};
+            usz free_count = 0;
+            usz used       = 0;
         };
 
         table_arena arena;
 
+        paddr_t table_frame(usz index) {
+            return reinterpret_cast<paddr_t>(arena.entries[index]);
+        }
+
+        usz table_index(paddr_t frame) {
+            const paddr_t base = reinterpret_cast<paddr_t>(arena.entries);
+            const paddr_t end  = base + sizeof(arena.entries);
+
+            if (frame < base || frame >= end)
+                return policy::table_capacity;
+
+            const paddr_t offset = frame - base;
+
+            if (offset % policy::table_bytes != 0)
+                return policy::table_capacity;
+
+            return offset / policy::table_bytes;
+        }
+
         paddr_t alloc_table() {
-            if (arena.used >= policy::table_capacity)
+            usz index = 0;
+
+            if (arena.free_count != 0)
+                index = arena.free[--arena.free_count];
+            else if (arena.used < policy::table_capacity)
+                index = arena.used++;
+            else
                 return 0;
 
-            u64* table = arena.entries[arena.used++];
+            u64* table = arena.entries[index];
 
-            for (usz index = 0; index < policy::table_entries; ++index) {
-                table[index] = 0;
+            for (usz entry = 0; entry < policy::table_entries; ++entry) {
+                table[entry] = 0;
             }
 
-            return reinterpret_cast<paddr_t>(table);
+            return table_frame(index);
+        }
+
+        void release_table(paddr_t frame) {
+            const usz index = table_index(frame);
+
+            if (index >= policy::table_capacity ||
+                arena.free_count >= policy::table_capacity)
+                return;
+
+            arena.free[arena.free_count++] = index;
         }
 
         u64* table_pointer(paddr_t phys) {
@@ -71,6 +108,38 @@ namespace astia::arch {
 
         constexpr vaddr_t descriptor_address(u64 descriptor) {
             return descriptor & policy::descriptor_address_mask;
+        }
+
+        bool table_empty(const u64* table) {
+            for (usz index = 0; index < policy::table_entries; ++index) {
+                if (is_valid(table[index]))
+                    return false;
+            }
+
+            return true;
+        }
+
+        /// Return every table below `frame` to the arena, leaving `frame`
+        /// itself attached to its parent. Level 0 is the map's root.
+        void release_table_tree(paddr_t frame, usz level) {
+            if (level < 3) {
+                const u64* table = table_pointer(frame);
+
+                for (usz index = 0; index < policy::table_entries; ++index) {
+                    const u64 entry = table[index];
+
+                    if (is_valid(entry) && is_table(entry))
+                        release_table_tree(descriptor_address(entry), level + 1);
+                }
+            }
+
+            if (level > 0)
+                release_table(frame);
+        }
+
+        void release_map(paddr_t root) {
+            release_table_tree(root, 0);
+            release_table(root);
         }
 
         constexpr vaddr_t block_2m_address(u64 descriptor) {
@@ -327,6 +396,9 @@ namespace astia::arch {
 
     page_map& page_map::operator=(page_map&& other) noexcept {
         if (this != &other) {
+            if (valid())
+                release_map(_root);
+
             _root         = other._root;
             _parent       = other._parent;
             other._root   = 0;
@@ -336,7 +408,10 @@ namespace astia::arch {
         return *this;
     }
 
-    page_map::~page_map() = default;
+    page_map::~page_map() {
+        if (valid())
+            release_map(_root);
+    }
 
     page_map page_map::create(const page_map* parent) {
         const paddr_t frame = alloc_table();
@@ -349,8 +424,11 @@ namespace astia::arch {
             // Early-stage parent semantics: clone the current tables. Later
             // parent updates are not shared; process address spaces are out
             // of scope for this static arena.
-            if (!clone_table(table_pointer(parent->root()), table_pointer(frame), 0))
+            if (!clone_table(table_pointer(parent->root()), table_pointer(frame), 0)) {
+                release_map(frame);
+
                 return page_map{};
+            }
         }
 
         return map;
@@ -428,23 +506,47 @@ namespace astia::arch {
             level != leaf_level::level3_page)
             return false;
 
-        const u64* level0 = table_pointer(_root);
+        u64* level0 = table_pointer(_root);
 
-        const u64 entry0 = level0[level0_index(virt)];
+        const usz index0 = level0_index(virt);
 
-        u64* level1 = table_pointer(descriptor_address(entry0));
+        u64* level1 = table_pointer(descriptor_address(level0[index0]));
 
-        const u64 entry1 = level1[level1_index(virt)];
+        const usz index1 = level1_index(virt);
 
-        u64* level2 = table_pointer(descriptor_address(entry1));
+        u64* level2 = table_pointer(descriptor_address(level1[index1]));
 
-        const u64 entry2 = level2[level2_index(virt)];
+        const usz index2 = level2_index(virt);
 
-        u64* level3 = table_pointer(descriptor_address(entry2));
+        u64* level3 = table_pointer(descriptor_address(level2[index2]));
 
-        level3[level3_index(virt)] = 0;
+        const usz index3 = level3_index(virt);
+
+        level3[index3] = 0;
+
+        const bool release3 = table_empty(level3);
+
+        if (release3)
+            level2[index2] = 0;
+
+        const bool release2 = release3 && table_empty(level2);
+        if (release2)
+            level1[index1] = 0;
+
+        const bool release1 = release2 && table_empty(level1);
+        if (release1)
+            level0[index0] = 0;
 
         invalidate(virt);
+
+        if (release3)
+            release_table(reinterpret_cast<paddr_t>(level3));
+
+        if (release2)
+            release_table(reinterpret_cast<paddr_t>(level2));
+
+        if (release1)
+            release_table(reinterpret_cast<paddr_t>(level1));
 
         return true;
     }
@@ -594,3 +696,9 @@ namespace astia::arch {
         return &kernel_map_storage;
     }
 } // namespace astia::arch
+
+namespace astia::arch::aarch64 {
+    usz page_table_arena_available() {
+        return arena.free_count + (policy::table_capacity - arena.used);
+    }
+} // namespace astia::arch::aarch64
