@@ -50,10 +50,12 @@ namespace astia::io::aio::test_support {
     };
 
     struct mkdir_record {
-        bool          called = false;
-        char          path[fs::path_max]{};
-        fs::file_mode mode{};
+        bool                    called = false;
+        char                    path[fs::path_max]{};
+        fs::creation_attributes attributes{};
     };
+
+    using mkfifo_record = mkdir_record;
 
     struct symlink_record {
         char target[fs::path_max]{};
@@ -88,6 +90,7 @@ namespace astia::io::aio::test_support {
     const chmod_record&    last_chmod_path();
     const creation_record& last_creation();
     const mkdir_record&    last_mkdir();
+    const mkfifo_record&   last_mkfifo();
     const symlink_record&  last_symlink();
     const remove_record&   last_remove_path();
     const link_record&     last_link();

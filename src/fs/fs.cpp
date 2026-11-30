@@ -1149,7 +1149,7 @@ namespace astia::fs {
         return read_directory(path, index, name, capacity, type, inode);
     }
 
-    long make_directory(const char* path, file_mode mode) {
+    long make_directory(const char* path, const creation_attributes& attributes) {
         if (path == nullptr || path[0] != '/')
             return -EINVAL;
 
@@ -1167,10 +1167,10 @@ namespace astia::fs {
             return -EROFS;
 
         return operation.instance()->mkdir(relative_path(*operation.entry(), resolved),
-                                           mode);
+                                           attributes);
     }
 
-    long make_fifo(const char* path, file_mode mode) {
+    long make_fifo(const char* path, const creation_attributes& attributes) {
         if (path == nullptr || path[0] != '/')
             return -EINVAL;
 
@@ -1188,7 +1188,7 @@ namespace astia::fs {
             return -EROFS;
 
         return operation.instance()->mkfifo(relative_path(*operation.entry(), resolved),
-                                            mode);
+                                            attributes);
     }
 
     namespace {

@@ -64,11 +64,11 @@ namespace astia::fs {
         return read_directory(path, index, name, capacity, type, out_inode);
     }
 
-    long mount::mkdir(const char*, file_mode) {
+    long mount::mkdir(const char*, const creation_attributes&) {
         return -ENOSYS;
     }
 
-    long mount::mkfifo(const char*, file_mode) {
+    long mount::mkfifo(const char*, const creation_attributes&) {
         return -ENOSYS;
     }
 

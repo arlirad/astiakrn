@@ -330,7 +330,7 @@ namespace astia::fs::filesystems {
         return file ? mm::share<open_file>(file, flags) : mm::shptr<open_file>{};
     }
 
-    long initrd_mount::mkdir(const char*, file_mode) {
+    long initrd_mount::mkdir(const char*, const creation_attributes&) {
         return -EROFS;
     }
 

@@ -23,6 +23,18 @@ namespace astia::fs::events {
     /// target here to prove the check and the change observe one identity.
     struct chmod_checked : core::hook::event<chmod_checked, const char*> {};
 
+    /// Emitted after mkdirat has resolved and checked its pathname, just before
+    /// the backend publishes the directory with its final owner.  There is no
+    /// second pathname operation afterwards, so a fault-injection test that
+    /// plants a replacement here proves the replacement is refused instead of
+    /// being chowned.
+    struct mkdir_checked : core::hook::event<mkdir_checked, const char*> {};
+
+    /// Emitted after mkfifo has resolved and checked its pathname, just before
+    /// the backend publishes the FIFO.  Same fault-injection contract as
+    /// mkdir_checked.
+    struct mkfifo_checked : core::hook::event<mkfifo_checked, const char*> {};
+
     /// Emitted after renameat has resolved and checked both pathnames, just
     /// before the VFS renames the source node.  Fault-injection tests swap the
     /// source here to prove the check and the rename observe one identity.

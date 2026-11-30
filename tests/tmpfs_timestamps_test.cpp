@@ -65,9 +65,9 @@ namespace {
         clock_nsec = nsec;
     }
 
-    astia::fs::file_mode directory_mode() {
-        return astia::fs::file_mode(astia::fs::directory_dir,
-                                    astia::fs::default_directory_permissions);
+    astia::fs::creation_attributes directory_attributes() {
+        return astia::fs::creation_attributes{astia::fs::default_directory_permissions,
+                                              astia::uid_t{}, astia::gid_t{}};
     }
 } // namespace
 
@@ -156,7 +156,7 @@ ASTIA_TEST(tmpfs_timestamps_cover_directories_symlinks_and_root) {
 
     set_clock(3000, 0);
 
-    ASTIA_CHECK(mount.mkdir("/d", directory_mode()) == 0);
+    ASTIA_CHECK(mount.mkdir("/d", directory_attributes()) == 0);
 
     astia::fs::file_timestamps times = mount.node_timestamps("/d");
 

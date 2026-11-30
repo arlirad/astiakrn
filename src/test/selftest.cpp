@@ -1825,11 +1825,11 @@ namespace astia::test {
             static const char second_dir[] = "/tmp/statx_dir_b";
             static const char link_path[]  = "/tmp/statx_link";
 
-            const fs::file_mode directory_mode(fs::directory_dir,
-                                               fs::file_permissions(0755));
+            const fs::creation_attributes directory_attributes{fs::file_permissions(0755),
+                                                               uid_t{}, gid_t{}};
 
-            if (fs::make_directory(first_dir, directory_mode) != 0 ||
-                fs::make_directory(second_dir, directory_mode) != 0 ||
+            if (fs::make_directory(first_dir, directory_attributes) != 0 ||
+                fs::make_directory(second_dir, directory_attributes) != 0 ||
                 fs::make_symlink("/tmp", link_path) != 0) {
                 logs::error("statx fail (identity fixtures)");
 
@@ -2013,9 +2013,9 @@ namespace astia::test {
             if (fs::mount_type("tmpfs", "/tmp/.") != -EEXIST ||
                 fs::mount_type("tmpfs", "/does-not-exist") != -ENOENT ||
                 fs::mount_type("tmpfs", "tmpfs") != -EINVAL ||
-                fs::make_directory(
-                    "/tmp/nested",
-                    fs::file_mode(fs::directory_dir, fs::file_permissions(0755))) != 0) {
+                fs::make_directory("/tmp/nested",
+                                   fs::creation_attributes{fs::file_permissions(0755),
+                                                           uid_t{}, gid_t{}}) != 0) {
                 logs::error("mount lifecycle fail (normalization/nesting)");
 
                 return false;
@@ -2060,9 +2060,9 @@ namespace astia::test {
                 return false;
             }
 
-            if (fs::make_directory(
-                    "/tmp/registry",
-                    fs::file_mode(fs::directory_dir, fs::file_permissions(0755))) != 0) {
+            if (fs::make_directory("/tmp/registry",
+                                   fs::creation_attributes{fs::file_permissions(0755),
+                                                           uid_t{}, gid_t{}}) != 0) {
                 logs::error("filesystem registry fail (test mountpoint)");
 
                 return false;

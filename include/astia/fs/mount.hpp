@@ -66,10 +66,16 @@ namespace astia::fs {
         /// node directly overrides it.
         virtual long read_directory_node(u64 inode, u64 index, char* name, u32 capacity,
                                          file_type* type, u64* out_inode);
-        virtual long mkdir(const char* path, file_mode mode);
-        /// Create a named FIFO at `path` carrying `mode`.  The filesystem
+        /// Create a directory at `path` carrying the final permissions and
+        /// owner in `attributes`.  A backend applies the metadata before it
+        /// publishes the node, so no observer (and no concurrent replacement
+        /// of the name) is ever handed the directory's ownership.
+        virtual long mkdir(const char* path, const creation_attributes& attributes);
+        /// Create a named FIFO at `path` carrying `attributes`.  The filesystem
         /// backs the node with a pipe buffer shared by every open endpoint.
-        virtual long mkfifo(const char* path, file_mode mode);
+        /// The owner is applied before publication for the same reason as
+        /// mkdir().
+        virtual long mkfifo(const char* path, const creation_attributes& attributes);
         virtual long unlink(const char* path, bool directory);
         /// Unlink `path` only when the filesystem still reports `inode` for
         /// it.  A backend that resolves and removes under one namespace lock

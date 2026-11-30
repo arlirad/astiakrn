@@ -64,9 +64,9 @@ namespace {
         return static_cast<astia::i64>(*task.value());
     }
 
-    astia::fs::file_mode fifo_mode(astia::u16 permissions) {
-        return astia::fs::file_mode(astia::fs::file_type::fifo,
-                                    astia::fs::file_permissions{permissions});
+    astia::fs::creation_attributes fifo_attributes(astia::u16 permissions) {
+        return astia::fs::creation_attributes{astia::fs::file_permissions{permissions},
+                                              astia::uid_t{}, astia::gid_t{}};
     }
 } // namespace
 
@@ -213,7 +213,7 @@ ASTIA_TEST(tmpfs_mkfifo_publishes_fifo_node_with_mode_and_inode) {
 
     astia::fs::filesystems::tmpfs_mount mount;
 
-    ASTIA_CHECK(mount.mkfifo("/control", fifo_mode(0640)) == 0);
+    ASTIA_CHECK(mount.mkfifo("/control", fifo_attributes(0640)) == 0);
 
     const astia::fs::file_mode mode = mount.node_mode("/control");
 
@@ -223,10 +223,10 @@ ASTIA_TEST(tmpfs_mkfifo_publishes_fifo_node_with_mode_and_inode) {
     ASTIA_CHECK(mount.node_type("/control") == astia::fs::directory_fifo);
     ASTIA_CHECK(mount.node_inode("/control") != 0);
 
-    ASTIA_CHECK(mount.mkfifo("/control", fifo_mode(0600)) == -EEXIST);
+    ASTIA_CHECK(mount.mkfifo("/control", fifo_attributes(0600)) == -EEXIST);
     ASTIA_CHECK(mount.node_mode("/control").permissions().raw() == 0640);
 
-    ASTIA_CHECK(mount.mkfifo("/missing/control", fifo_mode(0600)) == -ENOENT);
+    ASTIA_CHECK(mount.mkfifo("/missing/control", fifo_attributes(0600)) == -ENOENT);
 }
 
 ASTIA_TEST(tmpfs_fifo_endpoints_transfer_bytes_through_one_buffer) {
@@ -234,7 +234,7 @@ ASTIA_TEST(tmpfs_fifo_endpoints_transfer_bytes_through_one_buffer) {
 
     astia::fs::filesystems::tmpfs_mount mount;
 
-    ASTIA_CHECK(mount.mkfifo("/channel", fifo_mode(0666)) == 0);
+    ASTIA_CHECK(mount.mkfifo("/channel", fifo_attributes(0666)) == 0);
 
     auto reader = mount.open("/channel", ASTIA_AIO_O_RDONLY);
     auto writer = mount.open("/channel", ASTIA_AIO_O_WRONLY);
@@ -265,7 +265,7 @@ ASTIA_TEST(tmpfs_fifo_blocking_read_parks_until_writer_publishes) {
 
     astia::fs::filesystems::tmpfs_mount mount;
 
-    ASTIA_CHECK(mount.mkfifo("/wait", fifo_mode(0666)) == 0);
+    ASTIA_CHECK(mount.mkfifo("/wait", fifo_attributes(0666)) == 0);
 
     auto reader = mount.open("/wait", ASTIA_AIO_O_RDONLY);
     auto writer = mount.open("/wait", ASTIA_AIO_O_WRONLY);

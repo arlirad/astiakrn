@@ -494,6 +494,37 @@ namespace {
         return core::hook::outcome::pass;
     }
 
+    bool mkdir_swap_armed = false;
+
+    core::hook::outcome swap_mkdir_target(const char* path) {
+        if (!mkdir_swap_armed || path == nullptr || !same_text(path, "/shared/slot"))
+            return core::hook::outcome::pass;
+
+        mkdir_swap_armed = false;
+
+        aio::test_support::set_node_mode(
+            path, fs::file_mode(fs::file_type::symlink, fs::default_symlink_permissions));
+        aio::test_support::set_node_owner(path, uid_t{4096}, gid_t{4242});
+
+        return core::hook::outcome::pass;
+    }
+
+    bool mkfifo_swap_armed = false;
+
+    core::hook::outcome swap_mkfifo_target(const char* path) {
+        if (!mkfifo_swap_armed || path == nullptr ||
+            !same_text(path, "/shared/fifo-slot"))
+            return core::hook::outcome::pass;
+
+        mkfifo_swap_armed = false;
+
+        aio::test_support::set_node_mode(
+            path, fs::file_mode(fs::file_type::symlink, fs::default_symlink_permissions));
+        aio::test_support::set_node_owner(path, uid_t{4096}, gid_t{4242});
+
+        return core::hook::outcome::pass;
+    }
+
     void check_device_access_mode(astia::fs::file_type type) {
         using namespace aio::test_support;
 
@@ -812,16 +843,18 @@ ASTIA_TEST(aio_filesystem_directory_creation_uses_effective_credentials) {
     char dir[] = "/shared/euid-directory";
 
     ASTIA_CHECK(submit_mkdirat(dir, 0755) == 0);
-    ASTIA_CHECK(last_chown_path().called);
-    ASTIA_CHECK(last_chown_path().uid == uid_t{1000});
-    ASTIA_CHECK(last_chown_path().gid == gid_t{1000});
+    ASTIA_CHECK(last_mkdir().called);
+    ASTIA_CHECK(last_mkdir().attributes.uid == uid_t{1000});
+    ASTIA_CHECK(last_mkdir().attributes.gid == gid_t{1000});
+    ASTIA_CHECK(!last_chown_path().called);
 
     char fifo[] = "/shared/euid-fifo";
 
     ASTIA_CHECK(submit_mkfifo(fifo, 0010666u) == 0);
-    ASTIA_CHECK(last_chown_path().called);
-    ASTIA_CHECK(last_chown_path().uid == uid_t{1000});
-    ASTIA_CHECK(last_chown_path().gid == gid_t{1000});
+    ASTIA_CHECK(last_mkfifo().called);
+    ASTIA_CHECK(last_mkfifo().attributes.uid == uid_t{1000});
+    ASTIA_CHECK(last_mkfifo().attributes.gid == gid_t{1000});
+    ASTIA_CHECK(!last_chown_path().called);
 
     char target[] = "/shared/euid-directory";
     char link[]   = "/shared/euid-link";
@@ -1927,7 +1960,7 @@ ASTIA_TEST(aio_filesystem_mkdirat_mode_zero_uses_requested_permissions) {
 
     ASTIA_CHECK(call.called);
     ASTIA_CHECK(__builtin_strcmp(call.path, path) == 0);
-    ASTIA_CHECK(call.mode.permissions().raw() == 0);
+    ASTIA_CHECK(call.attributes.permissions.raw() == 0);
 }
 
 ASTIA_TEST(aio_filesystem_mkdirat_mode_applies_umask) {
@@ -1941,7 +1974,7 @@ ASTIA_TEST(aio_filesystem_mkdirat_mode_applies_umask) {
     char path[] = "/shared/wide";
 
     ASTIA_CHECK(submit_mkdirat(path, 0777) == 0);
-    ASTIA_CHECK(last_mkdir().mode.permissions().raw() == 0750);
+    ASTIA_CHECK(last_mkdir().attributes.permissions.raw() == 0750);
 
     set_process_umask(0);
 }
@@ -1970,6 +2003,84 @@ ASTIA_TEST(aio_filesystem_mkdirat_does_not_follow_final_symlink) {
 
     ASTIA_CHECK(submit_mkdirat(path, 0755) == -EEXIST);
     ASTIA_CHECK(!last_resolve_follow_final());
+}
+
+ASTIA_TEST(aio_filesystem_mkdirat_refuses_replacement_planted_after_check) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_process_credentials(uid_t{1000}, gid_t{1000});
+    set_directory("/shared", 0777, uid_t{0}, gid_t{0});
+    set_node_mode(fs::file_mode{});
+
+    mkdir_swap_armed = true;
+
+    ASTIA_CHECK(fs::events::mkdir_checked::add("issue1267", core::hook::priority::normal,
+                                               &swap_mkdir_target));
+
+    char path[] = "/shared/slot";
+
+    // The hook replaces the name after the handler checked it.  Creation
+    // observes the replacement and refuses it; no pathname chown follows, so
+    // the planted node keeps its owner.
+    ASTIA_CHECK(submit_mkdirat(path, 0755) == -EEXIST);
+    ASTIA_CHECK(last_mkdir().called);
+    ASTIA_CHECK(!last_chown_path().called);
+    ASTIA_CHECK(fs::node_uid(path) == uid_t{4096});
+    ASTIA_CHECK(fs::node_gid(path) == gid_t{4242});
+
+    ASTIA_CHECK(fs::events::mkdir_checked::remove("issue1267"));
+
+    mkdir_swap_armed = false;
+
+    restore_credentials();
+}
+
+ASTIA_TEST(aio_filesystem_mkfifo_refuses_replacement_planted_after_check) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_process_credentials(uid_t{1000}, gid_t{1000});
+    set_directory("/shared", 0777, uid_t{0}, gid_t{0});
+    set_node_mode(fs::file_mode{});
+
+    mkfifo_swap_armed = true;
+
+    ASTIA_CHECK(fs::events::mkfifo_checked::add("issue1267", core::hook::priority::normal,
+                                                &swap_mkfifo_target));
+
+    char path[] = "/shared/fifo-slot";
+
+    ASTIA_CHECK(submit_mkfifo(path, 0010666u) == -EEXIST);
+    ASTIA_CHECK(last_mkfifo().called);
+    ASTIA_CHECK(!last_chown_path().called);
+    ASTIA_CHECK(fs::node_uid(path) == uid_t{4096});
+    ASTIA_CHECK(fs::node_gid(path) == gid_t{4242});
+
+    ASTIA_CHECK(fs::events::mkfifo_checked::remove("issue1267"));
+
+    mkfifo_swap_armed = false;
+
+    restore_credentials();
+}
+
+ASTIA_TEST(aio_filesystem_mkfifo_mode_applies_umask) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_process_umask(0027);
+    set_node_mode(fs::file_mode{});
+    set_directory("/shared", 0777, uid_t{0}, gid_t{0});
+
+    char path[] = "/shared/fifo-wide";
+
+    ASTIA_CHECK(submit_mkfifo(path, 0010777u) == 0);
+    ASTIA_CHECK(last_mkfifo().attributes.permissions.raw() == 0750);
+
+    set_process_umask(0);
 }
 
 ASTIA_TEST(aio_filesystem_symlinkat_requires_writable_parent) {

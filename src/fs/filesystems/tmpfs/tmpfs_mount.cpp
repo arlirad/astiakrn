@@ -264,7 +264,7 @@ namespace astia::fs::filesystems {
         return mm::share<open_file>(node, flags);
     }
 
-    long tmpfs_mount::mkdir(const char* path, file_mode mode) {
+    long tmpfs_mount::mkdir(const char* path, const creation_attributes& attributes) {
         if (path == nullptr || path[0] != '/')
             return -EINVAL;
 
@@ -274,10 +274,17 @@ namespace astia::fs::filesystems {
         if (string_equal(path, "/"))
             return -EEXIST;
 
-        auto file = mm::shptr<tmpfs_file>(new tmpfs_file{
-            0, file_mode(file_type::directory, mode.permissions().chmod_mask())});
+        const file_mode node_mode(file_type::directory,
+                                  attributes.permissions.chmod_mask());
+
+        auto file = mm::shptr<tmpfs_file>(new tmpfs_file{0, node_mode});
         if (!file)
             return -ENOMEM;
+
+        // The final owner is installed on the unpublished node, so the
+        // publication below is the only moment the directory becomes visible
+        // and no pathname operation can redirect the ownership afterwards.
+        (void) file->chown(attributes.uid, attributes.gid);
 
         {
             core::spinlock_guard guard(_namespace_lock);
@@ -302,9 +309,8 @@ namespace astia::fs::filesystems {
 
                     entry_table()[i].used      = true;
                     entry_table()[i].directory = true;
-                    entry_table()[i].mode =
-                        file_mode(file_type::directory, mode.permissions().chmod_mask());
-                    entry_table()[i].target = file;
+                    entry_table()[i].mode      = node_mode;
+                    entry_table()[i].target    = file;
 
                     return 0;
                 }
@@ -314,7 +320,7 @@ namespace astia::fs::filesystems {
         return -ENOSPC;
     }
 
-    long tmpfs_mount::mkfifo(const char* path, file_mode mode) {
+    long tmpfs_mount::mkfifo(const char* path, const creation_attributes& attributes) {
         if (path == nullptr || path[0] != '/')
             return -EINVAL;
 
@@ -322,11 +328,15 @@ namespace astia::fs::filesystems {
         if (string_equal(path, "/"))
             return -EEXIST;
 
-        const file_mode node_mode(file_type::fifo, mode.permissions().chmod_mask());
+        const file_mode node_mode(file_type::fifo, attributes.permissions.chmod_mask());
 
         auto file = mm::shptr<tmpfs_file>(new tmpfs_fifo{node_mode});
         if (!file)
             return -ENOMEM;
+
+        // Applied while unpublished, exactly like the regular-file create
+        // path in open_node().
+        (void) file->chown(attributes.uid, attributes.gid);
 
         {
             core::spinlock_guard guard(_namespace_lock);
