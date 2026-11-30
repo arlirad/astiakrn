@@ -67,6 +67,73 @@ namespace {
         dma                 bounce;
     };
 
+    struct bar_mapping {
+        bar_mapping() = default;
+
+        ~bar_mapping() {
+            (void) release();
+        }
+
+        bar_mapping(const bar_mapping&)            = delete;
+        bar_mapping& operator=(const bar_mapping&) = delete;
+
+        bar_mapping(bar_mapping&& other) noexcept
+            : _device(other._device), _index(other._index), _owned(other._owned) {
+            other._device = nullptr;
+            other._index  = 0;
+            other._owned  = false;
+        }
+
+        bar_mapping& operator=(bar_mapping&& other) noexcept {
+            if (this != &other) {
+                (void) release();
+
+                _device       = other._device;
+                _index        = other._index;
+                _owned        = other._owned;
+                other._device = nullptr;
+                other._index  = 0;
+                other._owned  = false;
+            }
+
+            return *this;
+        }
+
+        bool acquire(astia::hw::pci_device& device, astia::u8 index) {
+            if (_owned || !astia::module::pci_map_bar(device, index))
+                return false;
+
+            _device = &device;
+            _index  = index;
+            _owned  = true;
+
+            return true;
+        }
+
+        bool release() {
+            if (!_owned)
+                return true;
+
+            if (!astia::module::pci_unmap_bar(*_device, _index))
+                return false;
+
+            _device = nullptr;
+            _index  = 0;
+            _owned  = false;
+
+            return true;
+        }
+
+        bool owned() const {
+            return _owned;
+        }
+
+        private:
+        astia::hw::pci_device* _device = nullptr;
+        astia::u8              _index  = 0;
+        bool                   _owned  = false;
+    };
+
     struct controller {
         astia::hw::pci_device*    pci             = nullptr;
         volatile unsigned char*   registers       = nullptr;
@@ -97,6 +164,7 @@ namespace {
         unsigned                  interrupts_seen    = 0;
         unsigned                  stale_completions  = 0;
         astia::module::msix_route msix_route{};
+        bar_mapping               bar;
         async_request             async_requests[max_async_requests]{};
         sync_request              sync_requests[max_sync_requests]{};
         dma                       admin_sq;
@@ -984,6 +1052,7 @@ namespace {
         bool start() {
             quiescing          = false;
             failed             = false;
+            quiesce_safe       = true;
             last_reset_stopped = false;
 
             if (!astia::module::pci_enable_bus_master(pci))
@@ -991,18 +1060,24 @@ namespace {
 
             dma_enabled = true;
 
-            if (!astia::module::pci_map_bar(pci, 0))
+            struct start_rollback {
+                controller& owner;
+                bool        committed = false;
+
+                ~start_rollback() {
+                    if (!committed)
+                        owner.fail_start();
+                }
+            } guard{*this};
+
+            if (!bar.acquire(*pci, 0))
                 return false;
 
             const unsigned long long mapped = astia::module::pci_bar_mapped(pci, 0);
             const unsigned long long size   = astia::module::pci_bar_size(pci, 0);
 
-            if (mapped == 0 || size < register_space) {
-                (void) astia::module::pci_unmap_bar(pci, 0);
-                (void) disable_dma();
-
+            if (mapped == 0 || size < register_space)
                 return false;
-            }
 
             if (!astia::module::pci_disable_msix(*pci))
                 return false;
@@ -1037,7 +1112,8 @@ namespace {
                 astia::module::log("nvme", "msix enabled");
             }
 
-            started = true;
+            started         = true;
+            guard.committed = true;
 
             astia::module::log_u64("nvme", "namespace count", namespace_count);
             astia::module::log_u64("nvme", "namespace blocks", namespaces[0].size);
@@ -1335,7 +1411,16 @@ namespace {
             return true;
         }
 
+        void fail_start() {
+            quiesce();
+            release();
+        }
+
         void release() {
+            const bool bar_released = bar.release();
+
+            registers = nullptr;
+
             if (!disable_dma()) {
                 release_pending = true;
 
@@ -1366,7 +1451,7 @@ namespace {
                 }
             }
 
-            release_pending = false;
+            release_pending = !bar_released;
 
             admin_sq.release();
             admin_cq.release();
@@ -1374,7 +1459,6 @@ namespace {
             io_cq.release();
             identify_page.release();
 
-            registers       = nullptr;
             started         = false;
             namespace_count = 0;
         }

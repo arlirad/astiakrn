@@ -15,6 +15,7 @@ namespace nvme_test {
     inline astia::u64  bar_size                  = 0x4000;
     inline unsigned    bus_master_enables        = 0;
     inline unsigned    bus_master_disables       = 0;
+    inline unsigned    bar_maps                  = 0;
     inline unsigned    bar_unmaps                = 0;
     inline unsigned    msix_disables             = 0;
     inline bool        map_bar_result            = true;
@@ -130,20 +131,28 @@ namespace astia::module {
     }
 
     bool pci_map_bar(hw::pci_device& device, u8 index) {
-        if (!nvme_test::map_bar_result)
+        if (!nvme_test::map_bar_result || device.bars[index].mapped_valid)
             return false;
 
         device.bars[index].mapped_valid = true;
+
+        ++nvme_test::bar_maps;
 
         return true;
     }
 
     bool pci_unmap_bar(hw::pci_device& device, u8 index) {
+        if (!device.bars[index].mapped_valid)
+            return false;
+
         ++nvme_test::bar_unmaps;
+
+        if (!nvme_test::unmap_bar_result)
+            return false;
 
         device.bars[index].mapped_valid = false;
 
-        return nvme_test::unmap_bar_result;
+        return true;
     }
 
     u64 pci_bar_mapped(const hw::pci_device&, u8) {
