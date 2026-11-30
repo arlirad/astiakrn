@@ -255,6 +255,110 @@ namespace {
         return astia::module::pci_read32(pci, static_cast<uint16_t>(offset & ~3u));
     }
 
+    struct bar_mapping {
+        bar_mapping() = default;
+
+        ~bar_mapping() {
+            (void) release();
+        }
+
+        bar_mapping(const bar_mapping&)            = delete;
+        bar_mapping& operator=(const bar_mapping&) = delete;
+
+        bar_mapping(bar_mapping&& other) noexcept
+            : _device(other._device), _index(other._index), _owned(other._owned) {
+            other._device = nullptr;
+            other._index  = 0;
+            other._owned  = false;
+        }
+
+        bar_mapping& operator=(bar_mapping&& other) noexcept {
+            if (this != &other) {
+                (void) release();
+
+                _device       = other._device;
+                _index        = other._index;
+                _owned        = other._owned;
+                other._device = nullptr;
+                other._index  = 0;
+                other._owned  = false;
+            }
+
+            return *this;
+        }
+
+        bool acquire(astia::hw::pci_device& device, astia::u8 index) {
+            if (_owned || !astia::module::pci_map_bar(device, index))
+                return false;
+
+            _device = &device;
+            _index  = index;
+            _owned  = true;
+
+            return true;
+        }
+
+        bool release() {
+            if (!_owned)
+                return true;
+
+            if (!astia::module::pci_unmap_bar(*_device, _index))
+                return false;
+
+            _device = nullptr;
+            _index  = 0;
+            _owned  = false;
+
+            return true;
+        }
+
+        bool owned() const {
+            return _owned;
+        }
+
+        private:
+        astia::hw::pci_device* _device = nullptr;
+        astia::u8              _index  = 0;
+        bool                   _owned  = false;
+    };
+
+    class bar_set {
+        public:
+        bar_set() = default;
+
+        ~bar_set() {
+            (void) release();
+        }
+
+        bar_set(const bar_set&)            = delete;
+        bar_set& operator=(const bar_set&) = delete;
+
+        bool acquire(astia::hw::pci_device& device, astia::u8 index) {
+            if (index >= astia::resource_limits::abi::pci_bar_count)
+                return false;
+
+            return _bars[index].acquire(device, index);
+        }
+
+        bool release() {
+            bool released = true;
+
+            for (auto& bar : _bars) {
+                released = bar.release() && released;
+            }
+
+            return released;
+        }
+
+        bool owned(astia::u8 index) const {
+            return index < astia::resource_limits::abi::pci_bar_count &&
+                   _bars[index].owned();
+        }
+
+        private:
+        bar_mapping _bars[astia::resource_limits::abi::pci_bar_count];
+    };
+
     struct controller {
         astia::hw::pci_device* pci = nullptr;
         mmio                   common{};
@@ -277,6 +381,7 @@ namespace {
         bool                   quiesce_safe         = true;
         bool                   release_pending      = false;
         bool                   dma_enabled          = false;
+        bar_set                bars{};
         queue                  _requestqueue{};
 
         bool region_valid(const capability_region& region, unsigned required) const {
@@ -297,7 +402,7 @@ namespace {
 
             uint64_t mapped = astia::module::pci_bar_mapped(pci, region.bar);
             if (mapped == 0) {
-                if (!astia::module::pci_map_bar(pci, region.bar))
+                if (!bars.acquire(*pci, region.bar))
                     return false;
 
                 mapped = astia::module::pci_bar_mapped(pci, region.bar);
@@ -553,8 +658,19 @@ namespace {
             return true;
         }
 
+        void fail_start() {
+            quiesce();
+            release();
+        }
+
         void release() {
             quiesce();
+
+            const bool bar_released = bars.release();
+
+            common        = {};
+            notify        = {};
+            device_config = {};
 
             if (!disable_dma()) {
                 release_pending = true;
@@ -574,14 +690,11 @@ namespace {
                 return;
             }
 
-            release_pending = false;
+            release_pending = !bar_released;
 
             _requestqueue.memory.release();
 
-            common        = {};
-            notify        = {};
-            device_config = {};
-            started       = false;
+            started = false;
         }
 
         void quiesce() {
@@ -633,12 +746,24 @@ namespace {
         }
 
         bool start() {
-            quiescing = false;
+            quiescing    = false;
+            quiesce_safe = true;
+            failed       = false;
 
             if (!astia::module::pci_enable_bus_master(pci))
                 return false;
 
             dma_enabled = true;
+
+            struct start_rollback {
+                controller& owner;
+                bool        committed = false;
+
+                ~start_rollback() {
+                    if (!committed)
+                        owner.fail_start();
+                }
+            } guard{*this};
 
             if (!astia::module::pci_disable_msix(pci) || !find_capabilities())
                 return false;
@@ -665,7 +790,8 @@ namespace {
             if ((common.read<uint8_t>(0x14) & status_driver_ok) == 0)
                 return false;
 
-            started = true;
+            started         = true;
+            guard.committed = true;
 
             astia::module::log_u64("vblk", "sectors", capacity);
 
