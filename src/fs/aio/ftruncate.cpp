@@ -10,6 +10,10 @@ namespace astia::io::aio::operations {
             if (!handle)
                 co_return -EBADF;
 
+            const long reject = handle->truncate_error();
+            if (reject != 0)
+                co_return static_cast<i32>(reject);
+
             if ((handle->flags() & fs::open_file_access_mask) == 0)
                 co_return -EBADF;
 

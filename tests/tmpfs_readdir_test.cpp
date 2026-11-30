@@ -1073,3 +1073,78 @@ ASTIA_TEST(tmpfs_readdir_reports_fifo_entries) {
     ASTIA_CHECK(std::strcmp(name, "control") == 0);
     ASTIA_CHECK(type == astia::fs::directory_fifo);
 }
+
+ASTIA_TEST(tmpfs_truncate_rejects_directory_node) {
+    initialize_runtime();
+
+    astia::fs::filesystems::tmpfs_mount mount;
+
+    ASTIA_CHECK(mount.mkdir("/trunc-dir", directory_mode()) == 0);
+
+    long error = 0;
+
+    auto directory = mount.open("/trunc-dir", ASTIA_AIO_O_DIRECTORY, &error);
+
+    ASTIA_CHECK(directory);
+    ASTIA_CHECK(error == 0);
+    ASTIA_CHECK(directory->truncate(0) == -EISDIR);
+}
+
+ASTIA_TEST(tmpfs_truncate_regular_file_grows_and_shrinks) {
+    initialize_runtime();
+
+    astia::fs::filesystems::tmpfs_mount mount;
+
+    long error = 0;
+
+    auto file = mount.open("/data", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR, &error);
+
+    ASTIA_CHECK(file);
+    ASTIA_CHECK(error == 0);
+    ASTIA_CHECK(file->truncate(16) == 0);
+    ASTIA_CHECK(file->size() == 16);
+    ASTIA_CHECK(file->truncate(3) == 0);
+    ASTIA_CHECK(file->size() == 3);
+}
+
+ASTIA_TEST(tmpfs_truncate_rejects_fifo_node) {
+    initialize_runtime();
+
+    astia::fs::filesystems::tmpfs_mount mount;
+
+    ASTIA_CHECK(mount.mkfifo("/control", fifo_mode(0644)) == 0);
+
+    long error = 0;
+
+    auto fifo = mount.open("/control", ASTIA_AIO_O_RDWR, &error);
+
+    ASTIA_CHECK(fifo);
+    ASTIA_CHECK(error == 0);
+    ASTIA_CHECK(fifo->truncate(0) == -EINVAL);
+}
+
+ASTIA_TEST(tmpfs_open_write_directory_is_eisdir) {
+    initialize_filesystem();
+
+    ASTIA_CHECK(astia::fs::make_directory("/tmp/trunc-open", directory_mode()) == 0);
+
+    long error = 0;
+
+    ASTIA_CHECK(!astia::fs::open("/tmp/trunc-open", ASTIA_AIO_O_WRONLY, &error));
+    ASTIA_CHECK(error == -EISDIR);
+
+    error = 0;
+
+    ASTIA_CHECK(!astia::fs::open("/tmp/trunc-open",
+                                 ASTIA_AIO_O_WRONLY | ASTIA_AIO_O_TRUNC, &error));
+    ASTIA_CHECK(error == -EISDIR);
+
+    auto directory = astia::fs::open("/tmp/trunc-open", ASTIA_AIO_O_RDONLY, &error);
+
+    ASTIA_CHECK(directory);
+    ASTIA_CHECK(directory->truncate(0) == -EISDIR);
+
+    directory = {};
+
+    ASTIA_CHECK(astia::fs::remove_path("/tmp/trunc-open", true) == 0);
+}

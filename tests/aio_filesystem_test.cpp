@@ -83,6 +83,21 @@ namespace {
         return capture.result(0);
     }
 
+    i32 submit_ftruncate(i32 fd, u64 length) {
+        using namespace aio::test_support;
+
+        cq_capture           capture;
+        aio::ring::ring_slot slot{};
+        astia_sqe            sqe = sqe_for(OP_FTRUNCATE, fd);
+
+        sqe.offset = length;
+
+        if (!aio::registry::dispatch(slot, &capture.ring, sqe))
+            return -EIO;
+
+        return capture.result(0);
+    }
+
     i32 submit_linkat(char* old_path, char* new_path, u32 flags = 0) {
         using namespace aio::test_support;
 
@@ -2365,6 +2380,68 @@ ASTIA_TEST(aio_filesystem_fsync_and_ftruncate_use_production_file) {
     ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, truncate));
     ASTIA_CHECK(capture.result(1) == 0);
     ASTIA_CHECK(node->size_value == 9);
+}
+
+ASTIA_TEST(aio_filesystem_ftruncate_directory_is_eisdir) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    auto* node = new aio_test::fake_file(fs::file_type::directory);
+
+    const i32 fd = install_descriptor(aio_test::make_open_file(node));
+
+    ASTIA_CHECK(submit_ftruncate(fd, 0) == -EISDIR);
+    ASTIA_CHECK(node->size_value == 0);
+}
+
+ASTIA_TEST(aio_filesystem_ftruncate_fifo_is_einval) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    auto* node = new aio_test::fake_file(fs::file_type::fifo);
+
+    const i32 fd = install_descriptor(aio_test::make_open_file(node, ASTIA_AIO_O_RDWR));
+
+    ASTIA_CHECK(submit_ftruncate(fd, 0) == -EINVAL);
+}
+
+ASTIA_TEST(aio_filesystem_ftruncate_regular_file_grows_and_shrinks) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    auto* node = new aio_test::fake_file;
+
+    node->size_value = 5;
+
+    const i32 fd = install_descriptor(aio_test::make_open_file(node, ASTIA_AIO_O_RDWR));
+
+    ASTIA_CHECK(submit_ftruncate(fd, 12) == 0);
+    ASTIA_CHECK(node->size_value == 12);
+    ASTIA_CHECK(submit_ftruncate(fd, 3) == 0);
+    ASTIA_CHECK(node->size_value == 3);
+}
+
+ASTIA_TEST(aio_filesystem_openat_truncate_directory_is_eisdir) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_directory("/shared", 0777, uid_t{0}, gid_t{0});
+
+    char path[] = "/shared";
+
+    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_WRONLY | ASTIA_AIO_O_TRUNC) == -EISDIR);
+    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_RDONLY | ASTIA_AIO_O_TRUNC) == -EISDIR);
+    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_WRONLY | ASTIA_AIO_O_DIRECTORY) ==
+                -EISDIR);
+    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_WRONLY | ASTIA_AIO_O_TRUNC |
+                                        ASTIA_AIO_O_DIRECTORY) == -EISDIR);
 }
 
 ASTIA_TEST(aio_filesystem_statx_reports_directory_identity) {

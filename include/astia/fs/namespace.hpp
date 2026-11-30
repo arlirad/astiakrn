@@ -43,6 +43,20 @@ namespace astia::fs {
     mm::shptr<open_file> open(const char* path, u32 flags = 0, long* error = nullptr);
     mm::shptr<open_file> open_directory(const char* path);
 
+    /// Why an open of an existing directory with `flags` is invalid, or 0
+    /// when it may proceed.  A directory opens read-only: write access or
+    /// O_TRUNC is -EISDIR.  Callers apply this to the mode their resolution
+    /// captured, so the answer never depends on the backend.
+    inline long directory_open_error(const file_mode& mode, u32 flags) {
+        if (!mode.is_directory())
+            return 0;
+
+        const bool writable = (flags & ASTIA_AIO_O_ACCMODE) != ASTIA_AIO_O_RDONLY;
+        const bool truncate = (flags & ASTIA_AIO_O_TRUNC) != 0;
+
+        return writable || truncate ? -EISDIR : 0;
+    }
+
     /// Identity of one namespace node: the backing mount and the inode the
     /// filesystem reports for it.  Callers that must check a node before
     /// opening it capture this once and pass it to open_verified(), so the
