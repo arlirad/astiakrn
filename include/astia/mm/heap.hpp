@@ -11,6 +11,11 @@ namespace astia::mm::heap {
 
     /// The heap's virtual window size; the arch paging step publishes the
     /// window address (image window, right after the kernel image).
+    ///
+    /// The window is backed by frames during init(), so this is also the
+    /// boot-time physical cost.  It has to hold what used to live in BSS: the
+    /// RCU domain (~1.5 MiB) and the per-CPU resume queues, plus ordinary
+    /// allocations.
     inline constexpr bytes_t region_bytes = 8_mib;
 
     /// Backing-page size used while wiring up the region.
