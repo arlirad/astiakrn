@@ -121,6 +121,15 @@ namespace astia::module {
         return true;
     }
 
+    bool pci_unmap_bar(hw::pci_device& device, u8 index) {
+        if (!device.bars[index].mapped_valid)
+            return false;
+
+        device.bars[index].mapped_valid = false;
+
+        return true;
+    }
+
     bool pci_msix_disable(msix_route*) {
         return true;
     }

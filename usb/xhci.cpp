@@ -779,6 +779,13 @@ namespace astia::usb::xhci {
                         command & ~(operational_run_stop | (1u << 2) | (1u << 3)));
 
                     if (!wait_status(status_halted, status_halted)) {
+                        // The controller never acknowledged the halt, so its
+                        // state and any in-flight DMA are unknowable. Unmapping
+                        // the BAR or returning the DMA buffers now would let a
+                        // still-running controller write into memory the
+                        // allocator may hand out again. Quarantine the device
+                        // and retain both until reboot; start() refuses a
+                        // quarantined controller.
                         quarantined_ = true;
 
                         abandon_dma();
