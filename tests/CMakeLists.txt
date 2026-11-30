@@ -545,6 +545,9 @@ astia_add_host_test(astia_unix_socket_accept_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/ipc/unix_socket.cpp)
 target_compile_definitions(astia_unix_socket_accept_test PRIVATE
         ASTIA_AIO_TEST_REAL_UNIX_SOCKETS=1)
+astia_add_host_test(astia_unix_pathname_test
+        unix_pathname_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/unix_pathname.cpp)
 astia_add_host_test(astia_unix_control_test
         unix_control_test.cpp
         ${ASTIA_AIO_REGISTRY_TEST_SOURCES})

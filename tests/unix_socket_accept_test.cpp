@@ -309,6 +309,11 @@ namespace astia::fs {
 
     long register_unix_path(const char* path, const mm::shptr<file>& endpoint, uid_t,
                             gid_t) {
+        for (u32 i = 0; i < registration_count; ++i) {
+            if (astia::string_equal(registrations[i].path, path))
+                return -EADDRINUSE;
+        }
+
         if (registration_count == registration_capacity)
             return -ENFILE;
 
@@ -350,7 +355,7 @@ namespace astia::fs {
         return 0;
     }
 
-    void unregister_unix_path(const char*, file* endpoint) {
+    void unregister_unix_path(file* endpoint) {
         for (u32 i = 0; i < registration_count; ++i) {
             if (registrations[i].endpoint.get() != endpoint)
                 continue;
@@ -363,6 +368,60 @@ namespace astia::fs {
 
             break;
         }
+    }
+
+    long rename_unix_path(const char* old_path, const char* new_path, mount*) {
+        if (astia::string_equal(old_path, new_path))
+            return 0;
+
+        mm::shptr<file> source;
+
+        bool found_target = false;
+
+        for (auto& registration : registrations) {
+            if (!registration.endpoint)
+                continue;
+
+            if (astia::string_equal(registration.path, old_path))
+                source = registration.endpoint;
+
+            if (astia::string_equal(registration.path, new_path))
+                found_target = true;
+        }
+
+        if (!source)
+            return 0;
+
+        if (found_target) {
+            for (u32 i = 0; i < registration_count; ++i) {
+                if (!astia::string_equal(registrations[i].path, new_path))
+                    continue;
+
+                for (u32 j = i + 1; j < registration_count; ++j) {
+                    registrations[j - 1] = registrations[j];
+                }
+
+                registrations[--registration_count] = {};
+
+                break;
+            }
+        }
+
+        for (auto& registration : registrations) {
+            if (registration.endpoint.get() != source.get())
+                continue;
+
+            for (u32 i = 0; i < path_max; ++i) {
+                registration.path[i] = new_path[i];
+
+                if (!new_path[i])
+                    break;
+            }
+
+            break;
+        }
+
+        return 1;
     }
 
     void reset_unix_registrations() {
@@ -709,6 +768,188 @@ ASTIA_TEST(unix_socket_rejected_second_bind_keeps_first_binding_until_close) {
 
     socket = {};
 
+    ASTIA_CHECK(fs::unix_registration_count() == 0);
+}
+
+ASTIA_TEST(unix_socket_rename_then_close_releases_new_name) {
+    using namespace astia::io::aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    fs::reset_unix_registrations();
+
+    mm::shptr<fs::open_file> socket;
+
+    ASTIA_CHECK(fs::create_unix_socket(socket, SOCK_STREAM) == 0);
+
+    if (!socket)
+        return;
+
+    auto ops = socket->parent()->as_stream_sock();
+
+    ASTIA_CHECK(ops.has_value);
+
+    if (!ops)
+        return;
+
+    ASTIA_CHECK(ops->bind(socket_address("/tmp/rename-a"), "/tmp/rename-a") == 0);
+    ASTIA_CHECK(fs::rename_unix_path("/tmp/rename-a", "/tmp/rename-b", nullptr) == 1);
+    ASTIA_CHECK(fs::unix_registration_count() == 1);
+    ASTIA_CHECK(astia::string_equal(fs::unix_registration_path(0), "/tmp/rename-b"));
+
+    socket = {};
+
+    ASTIA_CHECK(fs::unix_registration_count() == 0);
+
+    mm::shptr<fs::open_file> rebound;
+
+    ASTIA_CHECK(fs::create_unix_socket(rebound, SOCK_STREAM) == 0);
+
+    if (!rebound)
+        return;
+
+    auto rebound_ops = rebound->parent()->as_stream_sock();
+
+    ASTIA_CHECK(rebound_ops.has_value);
+
+    if (!rebound_ops)
+        return;
+
+    ASTIA_CHECK(rebound_ops->bind(socket_address("/tmp/rename-b"), "/tmp/rename-b") == 0);
+}
+
+ASTIA_TEST(unix_socket_rename_frees_old_name_and_keeps_new_name) {
+    using namespace astia::io::aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    fs::reset_unix_registrations();
+
+    mm::shptr<fs::open_file> renamed;
+
+    ASTIA_CHECK(fs::create_unix_socket(renamed, SOCK_STREAM) == 0);
+
+    if (!renamed)
+        return;
+
+    auto renamed_ops = renamed->parent()->as_stream_sock();
+
+    ASTIA_CHECK(renamed_ops.has_value);
+
+    if (!renamed_ops)
+        return;
+
+    ASTIA_CHECK(renamed_ops->bind(socket_address("/tmp/rename-old"), "/tmp/rename-old") ==
+                0);
+    ASTIA_CHECK(fs::rename_unix_path("/tmp/rename-old", "/tmp/rename-new", nullptr) == 1);
+    ASTIA_CHECK(fs::unix_registration_count() == 1);
+    ASTIA_CHECK(astia::string_equal(fs::unix_registration_path(0), "/tmp/rename-new"));
+
+    mm::shptr<fs::open_file> reuse_old;
+
+    ASTIA_CHECK(fs::create_unix_socket(reuse_old, SOCK_STREAM) == 0);
+
+    if (!reuse_old)
+        return;
+
+    auto reuse_old_ops = reuse_old->parent()->as_stream_sock();
+
+    ASTIA_CHECK(reuse_old_ops.has_value);
+
+    if (!reuse_old_ops)
+        return;
+
+    ASTIA_CHECK(
+        reuse_old_ops->bind(socket_address("/tmp/rename-old"), "/tmp/rename-old") == 0);
+
+    mm::shptr<fs::open_file> conflict;
+
+    ASTIA_CHECK(fs::create_unix_socket(conflict, SOCK_STREAM) == 0);
+
+    if (!conflict)
+        return;
+
+    auto conflict_ops = conflict->parent()->as_stream_sock();
+
+    ASTIA_CHECK(conflict_ops.has_value);
+
+    if (!conflict_ops)
+        return;
+
+    ASTIA_CHECK(conflict_ops->bind(socket_address("/tmp/rename-new"),
+                                   "/tmp/rename-new") == -EADDRINUSE);
+
+    renamed = {};
+
+    mm::shptr<fs::open_file> reuse_new;
+
+    ASTIA_CHECK(fs::create_unix_socket(reuse_new, SOCK_STREAM) == 0);
+
+    if (!reuse_new)
+        return;
+
+    auto reuse_new_ops = reuse_new->parent()->as_stream_sock();
+
+    ASTIA_CHECK(reuse_new_ops.has_value);
+
+    if (!reuse_new_ops)
+        return;
+
+    ASTIA_CHECK(
+        reuse_new_ops->bind(socket_address("/tmp/rename-new"), "/tmp/rename-new") == 0);
+}
+
+ASTIA_TEST(unix_socket_two_sockets_rename_in_sequence) {
+    using namespace astia::io::aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    fs::reset_unix_registrations();
+
+    mm::shptr<fs::open_file> first;
+    mm::shptr<fs::open_file> second;
+
+    ASTIA_CHECK(fs::create_unix_socket(first, SOCK_STREAM) == 0);
+    ASTIA_CHECK(fs::create_unix_socket(second, SOCK_DGRAM) == 0);
+
+    if (!first || !second)
+        return;
+
+    auto first_ops  = first->parent()->as_stream_sock();
+    auto second_ops = second->parent()->as_dgram_sock();
+
+    ASTIA_CHECK(first_ops.has_value);
+    ASTIA_CHECK(second_ops.has_value);
+
+    if (!first_ops || !second_ops)
+        return;
+
+    ASTIA_CHECK(first_ops->bind(socket_address("/tmp/rename-one"), "/tmp/rename-one") ==
+                0);
+    ASTIA_CHECK(second_ops->bind(socket_address("/tmp/rename-two"), "/tmp/rename-two") ==
+                0);
+    ASTIA_CHECK(fs::rename_unix_path("/tmp/rename-one", "/tmp/rename-three", nullptr) ==
+                1);
+    ASTIA_CHECK(fs::rename_unix_path("/tmp/rename-two", "/tmp/rename-four", nullptr) ==
+                1);
+    ASTIA_CHECK(fs::unix_registration_count() == 2);
+    ASTIA_CHECK(astia::string_equal(fs::unix_registration_path(0), "/tmp/rename-three"));
+    ASTIA_CHECK(astia::string_equal(fs::unix_registration_path(1), "/tmp/rename-four"));
+
+    first  = {};
+    second = {};
+
+    ASTIA_CHECK(fs::unix_registration_count() == 0);
+}
+
+ASTIA_TEST(unix_socket_rename_of_unregistered_path_is_unaffected) {
+    using namespace astia::io::aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    fs::reset_unix_registrations();
+
+    ASTIA_CHECK(fs::rename_unix_path("/tmp/plain-a", "/tmp/plain-b", nullptr) == 0);
     ASTIA_CHECK(fs::unix_registration_count() == 0);
 }
 
