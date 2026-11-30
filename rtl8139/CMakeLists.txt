@@ -15,9 +15,10 @@ set(ASTIA_RTL8139_ABI_HEADERS
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/tx_path.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/tx_request.hpp)
 
-add_custom_command(
+astia_add_module_object(
         OUTPUT ${ASTIA_RTL8139_OBJECT}
-        COMMAND ${CMAKE_CXX_COMPILER}
+        SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139.cpp
+        COMPILE_OPTIONS
                 -std=c++20 -O2 -ffreestanding -fno-builtin -fno-pic -fno-pie
                 -fno-exceptions -fno-rtti -fno-threadsafe-statics
                 -fno-stack-protector -fno-omit-frame-pointer -mno-red-zone
@@ -27,28 +28,24 @@ add_custom_command(
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${CMAKE_CURRENT_SOURCE_DIR}
-                -c ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139.cpp -o ${ASTIA_RTL8139_OBJECT}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139_protocol.hpp
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139_protocol.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139_teardown.hpp
                 ${ASTIA_RTL8139_ABI_HEADERS}
-        COMMENT "Compiling RTL8139 loadable module"
-        VERBATIM)
+        COMMENT "Compiling RTL8139 loadable module")
 
 add_custom_target(rtl8139_module ALL DEPENDS ${ASTIA_RTL8139_OBJECT})
 
-add_custom_command(
+astia_add_host_unit(
         OUTPUT ${ASTIA_RTL8139_UNIT}
-        COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -Wall -Wextra -Werror -pedantic
+        COMPILE_OPTIONS
+                -std=c++20 -Wall -Wextra -Werror -pedantic
                 ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${CMAKE_CURRENT_SOURCE_DIR}
-                ${CMAKE_CURRENT_SOURCE_DIR}/tests/rtl8139_protocol_test.cpp
-                ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
-                -o ${ASTIA_RTL8139_UNIT}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/rtl8139_protocol_test.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139_protocol.hpp
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/rtl8139_protocol_test.cpp
+        LINK_OPTIONS ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139_protocol.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139_teardown.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net.hpp
@@ -57,32 +54,27 @@ add_custom_command(
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/packet_view.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/registry.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/tx_path.hpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/tx_request.hpp
-        VERBATIM)
+                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/tx_request.hpp)
 
 add_custom_target(rtl8139_unit_target ALL DEPENDS ${ASTIA_RTL8139_UNIT})
 
 set(ASTIA_RTL8139_TEARDOWN_UNIT ${CMAKE_CURRENT_BINARY_DIR}/rtl8139_teardown_unit)
-add_custom_command(
+astia_add_host_unit(
         OUTPUT ${ASTIA_RTL8139_TEARDOWN_UNIT}
-        COMMAND ${CMAKE_CXX_COMPILER}
+        COMPILE_OPTIONS
                 -std=c++20 -Wall -Wextra -Werror -pedantic
                 -ffunction-sections -fdata-sections
                 ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${CMAKE_CURRENT_SOURCE_DIR}
-                ${CMAKE_CURRENT_SOURCE_DIR}/tests/rtl8139_teardown_test.cpp
-                -Wl,--gc-sections
-                ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
-                -o ${ASTIA_RTL8139_TEARDOWN_UNIT}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/rtl8139_teardown_test.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139.cpp
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/rtl8139_teardown_test.cpp
+        LINK_OPTIONS -Wl,--gc-sections ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139_protocol.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139_teardown.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/mm/dma_buffer.hpp
-        VERBATIM)
+                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/mm/dma_buffer.hpp)
 add_custom_target(rtl8139_teardown_target ALL DEPENDS ${ASTIA_RTL8139_TEARDOWN_UNIT})
 
 if(ASTIA_BUILD_TESTS)

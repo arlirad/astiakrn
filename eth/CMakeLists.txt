@@ -37,28 +37,24 @@ set(ASTIA_ETH_OBJECTS)
 foreach(_astia_eth_source IN LISTS ASTIA_ETH_SOURCES)
     get_filename_component(_astia_eth_name ${_astia_eth_source} NAME_WE)
     set(_astia_eth_object ${CMAKE_CURRENT_BINARY_DIR}/${_astia_eth_name}.module.o)
-    add_custom_command(
+    astia_add_module_object(
             OUTPUT ${_astia_eth_object}
-            COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -O2 -c
+            SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/${_astia_eth_source}
+            COMPILE_OPTIONS
+                    -std=c++20 -O2
                     -ffreestanding -fno-builtin -fno-pic -fno-pie
                     -fno-exceptions -fno-rtti -fno-threadsafe-statics
                     -fno-stack-protector -fno-omit-frame-pointer -mno-red-zone
                     -mcmodel=large -fno-asynchronous-unwind-tables
                     -fno-use-cxa-atexit -DASTIA_MODULE_ET_REL=1
                     -Wall -Wextra -Werror -pedantic
-                    -MMD -MF ${_astia_eth_object}.d -MT ${_astia_eth_object}
                     -I${ASTIA_KERNEL_SOURCE_DIR}/include
                     -I${ASTIA_ARCH_INCLUDE_DIR}
                     -I${CMAKE_CURRENT_SOURCE_DIR}
                     -I${CMAKE_CURRENT_SOURCE_DIR}/link
-                    -c ${CMAKE_CURRENT_SOURCE_DIR}/${_astia_eth_source}
-                    -o ${_astia_eth_object}
-            DEPFILE ${_astia_eth_object}.d
-            DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${_astia_eth_source}
-                    ${ASTIA_ETH_ABI_HEADERS}
+            DEPENDS ${ASTIA_ETH_ABI_HEADERS}
                     ${ASTIA_ETH_LOCAL_HEADERS}
-            COMMENT "Compiling Ethernet module ${_astia_eth_source}"
-            VERBATIM)
+            COMMENT "Compiling Ethernet module ${_astia_eth_source}")
     list(APPEND ASTIA_ETH_OBJECTS ${_astia_eth_object})
 endforeach()
 

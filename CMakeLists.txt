@@ -7,6 +7,8 @@ endif()
 set(ASTIA_ARCH_INCLUDE_DIR
         ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH})
 
+include(${CMAKE_SOURCE_DIR}/cmake/AstiaCompile.cmake)
+
 add_subdirectory(tests)
 add_subdirectory(devfs)
 add_subdirectory(nvme)

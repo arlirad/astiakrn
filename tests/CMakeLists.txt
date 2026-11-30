@@ -18,36 +18,32 @@ foreach(ASTIA_TYPED_HEADER IN LISTS ASTIA_TYPED_HEADERS)
     string(REPLACE "." "_" ASTIA_TYPED_HEADER_NAME ${ASTIA_TYPED_HEADER_NAME})
     set(ASTIA_TYPED_HEADER_OBJECT
             ${CMAKE_CURRENT_BINARY_DIR}/${ASTIA_TYPED_HEADER_NAME}_typed_standalone_cxx.o)
-    add_custom_command(
+    astia_add_module_object(
             OUTPUT ${ASTIA_TYPED_HEADER_OBJECT}
-            COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -Wall -Wextra -Werror -pedantic
+            SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/typed_header_alone.cpp
+            COMPILE_OPTIONS
+                    -std=c++20 -Wall -Wextra -Werror -pedantic
                     -I${ASTIA_KERNEL_SOURCE_DIR}/include
                     -include ${ASTIA_TYPED_HEADER}
-                    -c ${CMAKE_CURRENT_SOURCE_DIR}/typed_header_alone.cpp
-                    -o ${ASTIA_TYPED_HEADER_OBJECT}
-            DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/typed_header_alone.cpp
-                    ${ASTIA_TYPED_HEADER}
-            VERBATIM)
+            DEPENDS ${ASTIA_TYPED_HEADER})
     list(APPEND ASTIA_TYPED_HEADER_OBJECTS ${ASTIA_TYPED_HEADER_OBJECT})
 endforeach()
 add_custom_target(astia_typed_header_alone ALL DEPENDS ${ASTIA_TYPED_HEADER_OBJECTS})
 
 set(ASTIA_TYPED_MODULE_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/typed_block_module.km)
-add_custom_command(
+astia_add_module_object(
         OUTPUT ${ASTIA_TYPED_MODULE_OBJECT}
-        COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -Wall -Wextra -Werror -pedantic
+        SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/typed_block_module.cpp
+        COMPILE_OPTIONS
+                -std=c++20 -Wall -Wextra -Werror -pedantic
                 -ffreestanding -fno-pic -fno-pie -fno-exceptions -fno-rtti
                 -fno-threadsafe-statics -fno-stack-protector -fno-omit-frame-pointer
                 -mcmodel=large -fno-asynchronous-unwind-tables
                 -DASTIA_MODULE_ET_REL=1
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                -c ${CMAKE_CURRENT_SOURCE_DIR}/typed_block_module.cpp
-                -o ${ASTIA_TYPED_MODULE_OBJECT}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/typed_block_module.cpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/core/task.hpp
+        DEPENDS ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/core/task.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/core/resume_queue.hpp
-                ${ASTIA_TYPED_HEADERS}
-        VERBATIM)
+                ${ASTIA_TYPED_HEADERS})
 add_custom_target(astia_typed_module ALL DEPENDS ${ASTIA_TYPED_MODULE_OBJECT})
 
 # A module may include the port-owned context classes.  That view is the
@@ -55,24 +51,22 @@ add_custom_target(astia_typed_module ALL DEPENDS ${ASTIA_TYPED_MODULE_OBJECT})
 # module SDK ships for the target.
 set(ASTIA_ARCH_CONTEXT_MODULE_OBJECT
         ${CMAKE_CURRENT_BINARY_DIR}/arch_context_module.km)
-add_custom_command(
+astia_add_module_object(
         OUTPUT ${ASTIA_ARCH_CONTEXT_MODULE_OBJECT}
-        COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -Wall -Wextra -Werror -pedantic
+        SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/arch_context_module.cpp
+        COMPILE_OPTIONS
+                -std=c++20 -Wall -Wextra -Werror -pedantic
                 -ffreestanding -fno-pic -fno-pie -fno-exceptions -fno-rtti
                 -fno-threadsafe-statics -fno-stack-protector -fno-omit-frame-pointer
                 -mcmodel=large -fno-asynchronous-unwind-tables
                 -DASTIA_MODULE_ET_REL=1
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
-                -c ${CMAKE_CURRENT_SOURCE_DIR}/arch_context_module.cpp
-                -o ${ASTIA_ARCH_CONTEXT_MODULE_OBJECT}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/arch_context_module.cpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/arch/context.hpp
+        DEPENDS ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/arch/context.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/arch/interrupts.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/arch/signal.hpp
                 ${ASTIA_ARCH_INCLUDE_DIR}/astia/arch/syscall_image.hpp
-                ${ASTIA_ARCH_INCLUDE_DIR}/astia/arch/interrupt_frame.hpp
-        VERBATIM)
+                ${ASTIA_ARCH_INCLUDE_DIR}/astia/arch/interrupt_frame.hpp)
 add_custom_target(astia_arch_context_module ALL
         DEPENDS ${ASTIA_ARCH_CONTEXT_MODULE_OBJECT})
 if(ASTIA_BUILD_TESTS)
@@ -86,17 +80,15 @@ if(ASTIA_BUILD_TESTS)
 endif()
 
 set(ASTIA_TYPED_LAYOUT ${CMAKE_CURRENT_BINARY_DIR}/typed_contract_layout)
-add_custom_command(
+astia_add_host_unit(
         OUTPUT ${ASTIA_TYPED_LAYOUT}
-        COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -Wall -Wextra -Werror -pedantic
+        COMPILE_OPTIONS
+                -std=c++20 -Wall -Wextra -Werror -pedantic
                 ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                ${CMAKE_CURRENT_SOURCE_DIR}/typed_contract_layout.cpp
-                ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
-                -o ${ASTIA_TYPED_LAYOUT}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/typed_contract_layout.cpp
-                ${ASTIA_TYPED_HEADERS}
-        VERBATIM)
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/typed_contract_layout.cpp
+        LINK_OPTIONS ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
+        DEPENDS ${ASTIA_TYPED_HEADERS})
 add_custom_target(astia_typed_contract_layout_target ALL DEPENDS ${ASTIA_TYPED_LAYOUT})
 if(ASTIA_BUILD_TESTS)
     add_test(NAME astia_typed_contract_layout COMMAND ${ASTIA_TYPED_LAYOUT})

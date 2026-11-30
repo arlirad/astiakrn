@@ -8,9 +8,10 @@ set(ASTIA_USB_MMIO_WIDTH_UNIT ${CMAKE_CURRENT_BINARY_DIR}/usb_mmio_width_unit)
 set(ASTIA_USB_ABI_HEADERS
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp)
 
-add_custom_command(
+astia_add_module_object(
         OUTPUT ${ASTIA_USB_OBJECT}
-        COMMAND ${CMAKE_CXX_COMPILER}
+        SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/xhci.cpp
+        COMPILE_OPTIONS
                 -std=c++20 -O2 -ffreestanding -fno-builtin -fno-pic -fno-pie
                 -fno-exceptions -fno-rtti -fno-threadsafe-statics
                 -fno-stack-protector -fno-omit-frame-pointer -mno-red-zone
@@ -20,21 +21,19 @@ add_custom_command(
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${CMAKE_CURRENT_SOURCE_DIR}
-                -c ${CMAKE_CURRENT_SOURCE_DIR}/xhci.cpp -o ${ASTIA_USB_OBJECT}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/xhci.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/usb_protocol.hpp
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/usb_protocol.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/xhci.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/mmio_width.hpp
                 ${ASTIA_USB_ABI_HEADERS}
-        COMMENT "Compiling USB xHCI foundation loadable module"
-        VERBATIM)
+        COMMENT "Compiling USB xHCI foundation loadable module")
 
 add_custom_target(usb_module ALL DEPENDS ${ASTIA_USB_OBJECT})
 
 set(ASTIA_USB_FAILURE_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/usb-failure.km)
-add_custom_command(
+astia_add_module_object(
         OUTPUT ${ASTIA_USB_FAILURE_OBJECT}
-        COMMAND ${CMAKE_CXX_COMPILER}
+        SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/xhci.cpp
+        COMPILE_OPTIONS
                 -DASTIA_USB_TEST_BAR_MAP_FAILURE=1
                 -std=c++20 -O2 -ffreestanding -fno-builtin -fno-pic -fno-pie
                 -fno-exceptions -fno-rtti -fno-threadsafe-statics
@@ -45,63 +44,53 @@ add_custom_command(
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${CMAKE_CURRENT_SOURCE_DIR}
-                -c ${CMAKE_CURRENT_SOURCE_DIR}/xhci.cpp
-                -o ${ASTIA_USB_FAILURE_OBJECT}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/xhci.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/usb_protocol.hpp
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/usb_protocol.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/xhci.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/mmio_width.hpp
                 ${ASTIA_USB_ABI_HEADERS}
-        COMMENT "Compiling USB xHCI rollback test module"
-        VERBATIM)
+        COMMENT "Compiling USB xHCI rollback test module")
 add_custom_target(usb_failure_module DEPENDS ${ASTIA_USB_FAILURE_OBJECT})
 
-add_custom_command(
+astia_add_host_unit(
         OUTPUT ${ASTIA_USB_UNIT}
-        COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -Wall -Wextra -Werror -pedantic
+        COMPILE_OPTIONS
+                -std=c++20 -Wall -Wextra -Werror -pedantic
                 ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -I${CMAKE_CURRENT_SOURCE_DIR}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
-                ${CMAKE_CURRENT_SOURCE_DIR}/tests/usb_protocol_test.cpp
-                -o ${ASTIA_USB_UNIT}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/usb_protocol_test.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/usb_protocol.hpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/xhci.hpp
-        VERBATIM)
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/usb_protocol_test.cpp
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/usb_protocol.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/xhci.hpp)
 
 add_custom_target(usb_unit_target ALL DEPENDS ${ASTIA_USB_UNIT})
 
-add_custom_command(
+astia_add_host_unit(
         OUTPUT ${ASTIA_USB_ENUMERATION_UNIT}
-        COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -Wall -Wextra -Werror -pedantic
+        COMPILE_OPTIONS
+                -std=c++20 -Wall -Wextra -Werror -pedantic
                 ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -I${CMAKE_CURRENT_SOURCE_DIR}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
-                ${CMAKE_CURRENT_SOURCE_DIR}/tests/xhci_enumeration_test.cpp
-                -o ${ASTIA_USB_ENUMERATION_UNIT}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/xhci_enumeration_test.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/usb_protocol.hpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/xhci.hpp
-        VERBATIM)
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/xhci_enumeration_test.cpp
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/usb_protocol.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/xhci.hpp)
 
 add_custom_target(usb_enumeration_unit_target ALL DEPENDS ${ASTIA_USB_ENUMERATION_UNIT})
 
-add_custom_command(
+astia_add_host_unit(
         OUTPUT ${ASTIA_USB_DMA_UNIT}
-        COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -Wall -Wextra -Werror -pedantic
+        COMPILE_OPTIONS
+                -std=c++20 -Wall -Wextra -Werror -pedantic
                 -fno-rtti -ffunction-sections -fdata-sections
                 ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -I${CMAKE_CURRENT_SOURCE_DIR}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
-                ${CMAKE_CURRENT_SOURCE_DIR}/tests/xhci_dma_test.cpp
-                -Wl,--gc-sections
-                ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
-                -o ${ASTIA_USB_DMA_UNIT}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/xhci_dma_test.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/tests/xhci_test_support.hpp
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/xhci_dma_test.cpp
+        LINK_OPTIONS -Wl,--gc-sections ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/xhci_test_support.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/xhci.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/usb_protocol.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/xhci.hpp
@@ -109,22 +98,19 @@ add_custom_command(
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/core/task.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/mm/dma_buffer.hpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/hw/pci.hpp
-        VERBATIM)
+                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/hw/pci.hpp)
 
 add_custom_target(usb_dma_unit_target ALL DEPENDS ${ASTIA_USB_DMA_UNIT})
 
-add_custom_command(
+astia_add_host_unit(
         OUTPUT ${ASTIA_USB_MMIO_WIDTH_UNIT}
-        COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -Wall -Wextra -Werror -pedantic
+        COMPILE_OPTIONS
+                -std=c++20 -Wall -Wextra -Werror -pedantic
                 ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -I${CMAKE_CURRENT_SOURCE_DIR}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                ${CMAKE_CURRENT_SOURCE_DIR}/tests/mmio_width_test.cpp
-                -o ${ASTIA_USB_MMIO_WIDTH_UNIT}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/mmio_width_test.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/mmio_width.hpp
-        VERBATIM)
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/mmio_width_test.cpp
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/mmio_width.hpp)
 
 add_custom_target(usb_mmio_width_unit_target ALL DEPENDS ${ASTIA_USB_MMIO_WIDTH_UNIT})
 add_dependencies(usb_unit_target usb_mmio_width_unit_target)

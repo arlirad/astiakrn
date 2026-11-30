@@ -47,27 +47,23 @@ foreach(_astia_udp_source IN LISTS ASTIA_UDP_SOURCES)
     string(REPLACE "/" "_" _astia_udp_name "${_astia_udp_source}")
     string(REPLACE ".cpp" "" _astia_udp_name "${_astia_udp_name}")
     set(_astia_udp_object ${CMAKE_CURRENT_BINARY_DIR}/${_astia_udp_name}.module.o)
-    add_custom_command(
+    astia_add_module_object(
             OUTPUT ${_astia_udp_object}
-            COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -O2 -c
+            SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/${_astia_udp_source}
+            COMPILE_OPTIONS
+                    -std=c++20 -O2
                     -ffreestanding -fno-builtin -fno-pic -fno-pie
                     -fno-exceptions -fno-rtti -fno-threadsafe-statics
                     -fno-stack-protector -fno-omit-frame-pointer -mno-red-zone
                     -mcmodel=large -fno-asynchronous-unwind-tables
                     -fno-use-cxa-atexit -DASTIA_MODULE_ET_REL=1
                     -Wall -Wextra -Werror -pedantic
-                    -MMD -MF ${_astia_udp_object}.d -MT ${_astia_udp_object}
                     -I${ASTIA_KERNEL_SOURCE_DIR}/include
                     -I${ASTIA_ARCH_INCLUDE_DIR}
                     -I${CMAKE_CURRENT_SOURCE_DIR}
-                    -c ${CMAKE_CURRENT_SOURCE_DIR}/${_astia_udp_source}
-                    -o ${_astia_udp_object}
-            DEPFILE ${_astia_udp_object}.d
-            DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${_astia_udp_source}
-                    ${ASTIA_UDP_ABI_HEADERS}
+            DEPENDS ${ASTIA_UDP_ABI_HEADERS}
                     ${ASTIA_UDP_LOCAL_HEADERS}
-            COMMENT "Compiling UDP module ${_astia_udp_source}"
-            VERBATIM)
+            COMMENT "Compiling UDP module ${_astia_udp_source}")
     list(APPEND ASTIA_UDP_OBJECTS ${_astia_udp_object})
 endforeach()
 
@@ -83,16 +79,17 @@ add_custom_target(udp_module ALL DEPENDS ${ASTIA_UDP_OBJECT})
 
 set(ASTIA_UDP_UNIT ${CMAKE_CURRENT_BINARY_DIR}/udp_unit)
 
-add_custom_command(
+astia_add_host_unit(
         OUTPUT ${ASTIA_UDP_UNIT}
-        COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -DASTIA_HOST_TEST=1
+        COMPILE_OPTIONS
+                -std=c++20 -DASTIA_HOST_TEST=1
                 -Wall -Wextra -Werror -pedantic
                 ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/tests
                 -I${CMAKE_CURRENT_SOURCE_DIR}
-                ${CMAKE_CURRENT_SOURCE_DIR}/tests/udp_test.cpp
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/udp_test.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/proto/udp.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/udp_socket.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/net/protocol.cpp
@@ -104,25 +101,11 @@ add_custom_command(
                 ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/timer_host.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/freestanding_new.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/placement_new.cpp
-                ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
-                -o ${ASTIA_UDP_UNIT}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/udp_test.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/proto/udp.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/udp_socket.cpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/src/net/protocol.cpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/src/net/net.cpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/src/net/address_helper.cpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/src/core/rcu_runtime.cpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/cpu_relax_host.cpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/interrupts_host.cpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/timer_host.cpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/timer_host.hpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/freestanding_new.cpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/placement_new.cpp
+        LINK_OPTIONS ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
+        DEPENDS ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/timer_host.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/net/net_lock.hpp
                 ${ASTIA_UDP_LOCAL_HEADERS}
-                ${ASTIA_UDP_ABI_HEADERS}
-        VERBATIM)
+                ${ASTIA_UDP_ABI_HEADERS})
 
 add_custom_target(udp_unit_target ALL DEPENDS ${ASTIA_UDP_UNIT})
 

@@ -23,9 +23,10 @@ set(ASTIA_NVME_COMMON_DEPENDS
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/hw/pci.hpp)
 
 function(astia_nvme_add_variant target output)
-        add_custom_command(
+        astia_add_module_object(
                 OUTPUT ${output}
-                COMMAND ${CMAKE_CXX_COMPILER}
+                SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/nvme.cpp
+                COMPILE_OPTIONS
                         -std=c++20 -ffreestanding -fno-builtin -fno-pic -fno-pie -fno-exceptions -fno-rtti -fno-use-cxa-atexit -fno-unwind-tables
                         -fno-exceptions -fno-rtti -fno-threadsafe-statics
                         -fno-stack-protector -fno-omit-frame-pointer -mno-red-zone
@@ -35,10 +36,8 @@ function(astia_nvme_add_variant target output)
                         ${ARGN}
                         -I${ASTIA_KERNEL_SOURCE_DIR}/include
                         -I${ASTIA_ARCH_INCLUDE_DIR}
-                        -c ${CMAKE_CURRENT_SOURCE_DIR}/nvme.cpp -o ${output}
                 DEPENDS ${ASTIA_NVME_COMMON_DEPENDS}
-                COMMENT "Compiling NVMe ${target} loadable module"
-                VERBATIM)
+                COMMENT "Compiling NVMe ${target} loadable module")
         add_custom_target(${target} ALL DEPENDS ${output})
 endfunction()
 
@@ -53,78 +52,66 @@ add_custom_target(nvme_host_tests
         VERBATIM)
 
 set(ASTIA_NVME_TEARDOWN_UNIT ${CMAKE_CURRENT_BINARY_DIR}/nvme_teardown_unit)
-add_custom_command(
+astia_add_host_unit(
         OUTPUT ${ASTIA_NVME_TEARDOWN_UNIT}
-        COMMAND ${CMAKE_CXX_COMPILER}
+        COMPILE_OPTIONS
                 -std=c++20 -Wall -Wextra -Werror -pedantic
                 -ffunction-sections -fdata-sections
                 ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${CMAKE_CURRENT_SOURCE_DIR}/../..
-                ${CMAKE_CURRENT_SOURCE_DIR}/tests/nvme_teardown_test.cpp
-                -Wl,--gc-sections
-                ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
-                -o ${ASTIA_NVME_TEARDOWN_UNIT}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/nvme_teardown_test.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/tests/nvme_test_support.hpp
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/nvme_teardown_test.cpp
+        LINK_OPTIONS -Wl,--gc-sections ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/nvme_test_support.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/nvme.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/nvme_protocol.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/io.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/mm/dma_buffer.hpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/hw/pci.hpp
-        VERBATIM)
+                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/hw/pci.hpp)
 add_custom_target(nvme_teardown_target ALL DEPENDS ${ASTIA_NVME_TEARDOWN_UNIT})
 
 set(ASTIA_NVME_START_UNIT ${CMAKE_CURRENT_BINARY_DIR}/nvme_start_unit)
-add_custom_command(
+astia_add_host_unit(
         OUTPUT ${ASTIA_NVME_START_UNIT}
-        COMMAND ${CMAKE_CXX_COMPILER}
+        COMPILE_OPTIONS
                 -std=c++20 -Wall -Wextra -Werror -pedantic
                 -ffunction-sections -fdata-sections
                 ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${CMAKE_CURRENT_SOURCE_DIR}/../..
-                ${CMAKE_CURRENT_SOURCE_DIR}/tests/nvme_start_test.cpp
-                -Wl,--gc-sections
-                ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
-                -o ${ASTIA_NVME_START_UNIT}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/nvme_start_test.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/tests/nvme_test_support.hpp
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/nvme_start_test.cpp
+        LINK_OPTIONS -Wl,--gc-sections ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/nvme_test_support.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/nvme.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/nvme_protocol.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/io.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/mm/dma_buffer.hpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/hw/pci.hpp
-        VERBATIM)
+                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/hw/pci.hpp)
 add_custom_target(nvme_start_target ALL DEPENDS ${ASTIA_NVME_START_UNIT})
 
 set(ASTIA_NVME_ASYNC_UNIT ${CMAKE_CURRENT_BINARY_DIR}/nvme_async_unit)
-add_custom_command(
+astia_add_host_unit(
         OUTPUT ${ASTIA_NVME_ASYNC_UNIT}
-        COMMAND ${CMAKE_CXX_COMPILER}
+        COMPILE_OPTIONS
                 -std=c++20 -Wall -Wextra -Werror -pedantic
                 -ffunction-sections -fdata-sections
                 ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${CMAKE_CURRENT_SOURCE_DIR}/../..
-                ${CMAKE_CURRENT_SOURCE_DIR}/tests/nvme_async_test.cpp
-                -Wl,--gc-sections
-                ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
-                -o ${ASTIA_NVME_ASYNC_UNIT}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/nvme_async_test.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/tests/nvme_test_support.hpp
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/nvme_async_test.cpp
+        LINK_OPTIONS -Wl,--gc-sections ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/nvme_test_support.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/nvme.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/nvme_protocol.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/io.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/mm/dma_buffer.hpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/hw/pci.hpp
-        VERBATIM)
+                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/hw/pci.hpp)
 add_custom_target(nvme_async_target ALL DEPENDS ${ASTIA_NVME_ASYNC_UNIT})
 if(ASTIA_BUILD_TESTS)
     add_test(NAME nvme_protocol_unit

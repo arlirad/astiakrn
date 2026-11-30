@@ -45,27 +45,23 @@ foreach(_astia_tcp_source IN LISTS ASTIA_TCP_SOURCES)
     string(REPLACE "/" "_" _astia_tcp_name "${_astia_tcp_source}")
     string(REPLACE ".cpp" "" _astia_tcp_name "${_astia_tcp_name}")
     set(_astia_tcp_object ${CMAKE_CURRENT_BINARY_DIR}/${_astia_tcp_name}.module.o)
-    add_custom_command(
+    astia_add_module_object(
             OUTPUT ${_astia_tcp_object}
-            COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -O2 -c
+            SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/${_astia_tcp_source}
+            COMPILE_OPTIONS
+                    -std=c++20 -O2
                     -ffreestanding -fno-builtin -fno-pic -fno-pie
                     -fno-exceptions -fno-rtti -fno-threadsafe-statics
                     -fno-stack-protector -fno-omit-frame-pointer -mno-red-zone
                     -mcmodel=large -fno-asynchronous-unwind-tables
                     -fno-use-cxa-atexit -DASTIA_MODULE_ET_REL=1
                     -Wall -Wextra -Werror -pedantic
-                    -MMD -MF ${_astia_tcp_object}.d -MT ${_astia_tcp_object}
                     -I${ASTIA_KERNEL_SOURCE_DIR}/include
                     -I${ASTIA_ARCH_INCLUDE_DIR}
                     -I${CMAKE_CURRENT_SOURCE_DIR}
-                    -c ${CMAKE_CURRENT_SOURCE_DIR}/${_astia_tcp_source}
-                    -o ${_astia_tcp_object}
-            DEPFILE ${_astia_tcp_object}.d
-            DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${_astia_tcp_source}
-                    ${ASTIA_TCP_ABI_HEADERS}
+            DEPENDS ${ASTIA_TCP_ABI_HEADERS}
                     ${ASTIA_TCP_LOCAL_HEADERS}
-            COMMENT "Compiling TCP module ${_astia_tcp_source}"
-            VERBATIM)
+            COMMENT "Compiling TCP module ${_astia_tcp_source}")
     list(APPEND ASTIA_TCP_OBJECTS ${_astia_tcp_object})
 endforeach()
 
@@ -82,9 +78,10 @@ add_custom_target(tcp_module ALL DEPENDS ${ASTIA_TCP_OBJECT})
 
 set(ASTIA_TCP_UNIT ${CMAKE_CURRENT_BINARY_DIR}/tcp_unit)
 
-add_custom_command(
+astia_add_host_unit(
         OUTPUT ${ASTIA_TCP_UNIT}
-        COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -DASTIA_HOST_TEST=1
+        COMPILE_OPTIONS
+                -std=c++20 -DASTIA_HOST_TEST=1
                 -Wall -Wextra -Werror -pedantic
                 ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -pthread
@@ -92,7 +89,7 @@ add_custom_command(
                 -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/tests
                 -I${CMAKE_CURRENT_SOURCE_DIR}
-                ${CMAKE_CURRENT_SOURCE_DIR}/tests/tcp_test.cpp
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/tcp_test.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/proto/tcp.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/net/protocol.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/net/net.cpp
@@ -102,22 +99,9 @@ add_custom_command(
                 ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/timer_host.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/freestanding_new.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/placement_new.cpp
-                ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
-                -pthread
-                -o ${ASTIA_TCP_UNIT}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/tcp_test.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/proto/tcp.cpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/src/net/protocol.cpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/src/net/net.cpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/src/core/rcu_runtime.cpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/cpu_relax_host.cpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/interrupts_host.cpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/timer_host.cpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/freestanding_new.cpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/placement_new.cpp
-                ${ASTIA_TCP_LOCAL_HEADERS}
-                ${ASTIA_TCP_ABI_HEADERS}
-        VERBATIM)
+        LINK_OPTIONS ${ASTIA_HOST_SANITIZER_LINK_OPTIONS} -pthread
+        DEPENDS ${ASTIA_TCP_LOCAL_HEADERS}
+                ${ASTIA_TCP_ABI_HEADERS})
 
 add_custom_target(tcp_unit_target ALL DEPENDS ${ASTIA_TCP_UNIT})
 

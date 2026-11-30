@@ -68,27 +68,23 @@ set(ASTIA_EXT4_OBJECTS)
 foreach(_astia_ext4_source IN LISTS ASTIA_EXT4_SOURCES)
     get_filename_component(_astia_ext4_name ${_astia_ext4_source} NAME_WE)
     set(_astia_ext4_object ${CMAKE_CURRENT_BINARY_DIR}/${_astia_ext4_name}.module.o)
-    add_custom_command(
+    astia_add_module_object(
             OUTPUT ${_astia_ext4_object}
-            COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -O2 -c
+            SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/${_astia_ext4_source}
+            COMPILE_OPTIONS
+                    -std=c++20 -O2
                     -ffreestanding -fno-builtin -fno-pic -fno-pie
                     -fno-exceptions -fno-rtti -fno-threadsafe-statics
                     -fno-stack-protector -fno-omit-frame-pointer -mno-red-zone
                     -mcmodel=large -fno-asynchronous-unwind-tables
                     -fno-use-cxa-atexit -mgeneral-regs-only -DASTIA_MODULE_ET_REL=1
                     -Wall -Wextra -Werror -pedantic
-                    -MMD -MF ${_astia_ext4_object}.d -MT ${_astia_ext4_object}
                     -I${ASTIA_KERNEL_SOURCE_DIR}/include
                     -I${ASTIA_ARCH_INCLUDE_DIR}
                     -I${CMAKE_CURRENT_SOURCE_DIR}
-                    -c ${CMAKE_CURRENT_SOURCE_DIR}/${_astia_ext4_source}
-                    -o ${_astia_ext4_object}
-            DEPFILE ${_astia_ext4_object}.d
-            DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${_astia_ext4_source}
-                    ${ASTIA_EXT4_ABI_HEADERS}
+            DEPENDS ${ASTIA_EXT4_ABI_HEADERS}
                     ${ASTIA_EXT4_LOCAL_HEADERS}
-            COMMENT "Compiling ext4 module ${_astia_ext4_source}"
-            VERBATIM)
+            COMMENT "Compiling ext4 module ${_astia_ext4_source}")
     list(APPEND ASTIA_EXT4_OBJECTS ${_astia_ext4_object})
 endforeach()
 
@@ -103,107 +99,87 @@ add_custom_target(ext4_module ALL DEPENDS ${ASTIA_EXT4_OBJECT})
 
 set(ASTIA_EXT4_UNIT ${CMAKE_CURRENT_BINARY_DIR}/ext4_unit)
 
-add_custom_command(
+astia_add_host_unit(
         OUTPUT ${ASTIA_EXT4_UNIT}
-        COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -DASTIA_HOST_TEST=1
+        COMPILE_OPTIONS
+                -std=c++20 -DASTIA_HOST_TEST=1
                 -Wall -Wextra -Werror -pedantic
                 ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/tests/support
                 -I${CMAKE_CURRENT_SOURCE_DIR}
-                ${CMAKE_CURRENT_SOURCE_DIR}/tests/test.cpp
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/test.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/reader.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/disk.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/main.cpp
                 ${ASTIA_EXT4_TASK_RUNTIME}
-                ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
-                -o ${ASTIA_EXT4_UNIT}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/test.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/reader.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/disk.cpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/main.cpp
-                ${ASTIA_EXT4_TASK_RUNTIME}
-                ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/test.hpp
+        LINK_OPTIONS ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
+        DEPENDS ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/test.hpp
                 ${ASTIA_EXT4_LOCAL_HEADERS}
-                ${ASTIA_EXT4_ABI_HEADERS}
-        VERBATIM)
+                ${ASTIA_EXT4_ABI_HEADERS})
 
 add_custom_target(ext4_unit_target ALL DEPENDS ${ASTIA_EXT4_UNIT})
 
 set(ASTIA_EXT4_DISK_UNIT ${CMAKE_CURRENT_BINARY_DIR}/ext4_disk_unit)
 
-add_custom_command(
+astia_add_host_unit(
         OUTPUT ${ASTIA_EXT4_DISK_UNIT}
-        COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -DASTIA_HOST_TEST=1
+        COMPILE_OPTIONS
+                -std=c++20 -DASTIA_HOST_TEST=1
                 -Wall -Wextra -Werror -pedantic
                 ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${CMAKE_CURRENT_SOURCE_DIR}
-                ${CMAKE_CURRENT_SOURCE_DIR}/tests/disk_test.cpp
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/disk_test.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/disk.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/reader.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/space.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/indirect.cpp
                 ${ASTIA_EXT4_TASK_RUNTIME}
-                ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
-                -o ${ASTIA_EXT4_DISK_UNIT}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/disk_test.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/disk.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/reader.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/space.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/indirect.cpp
-                ${ASTIA_EXT4_TASK_RUNTIME}
-                ${ASTIA_EXT4_LOCAL_HEADERS}
-                ${ASTIA_EXT4_ABI_HEADERS}
-        VERBATIM)
+        LINK_OPTIONS ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
+        DEPENDS ${ASTIA_EXT4_LOCAL_HEADERS}
+                ${ASTIA_EXT4_ABI_HEADERS})
 
 add_custom_target(ext4_disk_unit_target ALL DEPENDS ${ASTIA_EXT4_DISK_UNIT})
 
 set(ASTIA_EXT4_EXTENT_UNIT ${CMAKE_CURRENT_BINARY_DIR}/ext4_extent_unit)
 
-add_custom_command(
+astia_add_host_unit(
         OUTPUT ${ASTIA_EXT4_EXTENT_UNIT}
-        COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -DASTIA_HOST_TEST=1
+        COMPILE_OPTIONS
+                -std=c++20 -DASTIA_HOST_TEST=1
                 -Wall -Wextra -Werror -pedantic
                 ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${CMAKE_CURRENT_SOURCE_DIR}
-                ${CMAKE_CURRENT_SOURCE_DIR}/tests/extent_test.cpp
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/extent_test.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/disk.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/reader.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/space.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/extent.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/indirect.cpp
                 ${ASTIA_EXT4_TASK_RUNTIME}
-                ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
-                -o ${ASTIA_EXT4_EXTENT_UNIT}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/extent_test.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/disk.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/reader.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/space.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/extent.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/indirect.cpp
-                ${ASTIA_EXT4_TASK_RUNTIME}
-                ${ASTIA_EXT4_LOCAL_HEADERS}
-                ${ASTIA_EXT4_ABI_HEADERS}
-        VERBATIM)
+        LINK_OPTIONS ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
+        DEPENDS ${ASTIA_EXT4_LOCAL_HEADERS}
+                ${ASTIA_EXT4_ABI_HEADERS})
 
 add_custom_target(ext4_extent_unit_target ALL DEPENDS ${ASTIA_EXT4_EXTENT_UNIT})
 
 set(ASTIA_EXT4_DIR_UNIT ${CMAKE_CURRENT_BINARY_DIR}/ext4_dir_unit)
 
-add_custom_command(
+astia_add_host_unit(
         OUTPUT ${ASTIA_EXT4_DIR_UNIT}
-        COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -DASTIA_HOST_TEST=1
+        COMPILE_OPTIONS
+                -std=c++20 -DASTIA_HOST_TEST=1
                 -Wall -Wextra -Werror -pedantic
                 ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${CMAKE_CURRENT_SOURCE_DIR}
-                ${CMAKE_CURRENT_SOURCE_DIR}/tests/dir_test.cpp
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/dir_test.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/disk.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/reader.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/space.cpp
@@ -212,35 +188,25 @@ add_custom_command(
                 ${CMAKE_CURRENT_SOURCE_DIR}/dir.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/hash.cpp
                 ${ASTIA_EXT4_TASK_RUNTIME}
-                ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
-                -o ${ASTIA_EXT4_DIR_UNIT}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/dir_test.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/disk.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/reader.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/space.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/extent.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/indirect.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/dir.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/hash.cpp
-                ${ASTIA_EXT4_TASK_RUNTIME}
-                ${ASTIA_EXT4_LOCAL_HEADERS}
-                ${ASTIA_EXT4_ABI_HEADERS}
-        VERBATIM)
+        LINK_OPTIONS ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
+        DEPENDS ${ASTIA_EXT4_LOCAL_HEADERS}
+                ${ASTIA_EXT4_ABI_HEADERS})
 
 add_custom_target(ext4_dir_unit_target ALL DEPENDS ${ASTIA_EXT4_DIR_UNIT})
 
 set(ASTIA_EXT4_JOURNAL_UNIT ${CMAKE_CURRENT_BINARY_DIR}/ext4_journal_unit)
 
-add_custom_command(
+astia_add_host_unit(
         OUTPUT ${ASTIA_EXT4_JOURNAL_UNIT}
-        COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -DASTIA_HOST_TEST=1
+        COMPILE_OPTIONS
+                -std=c++20 -DASTIA_HOST_TEST=1
                 -DASTIA_EXT4_TEST_HOOKS=1
                 -Wall -Wextra -Werror -pedantic
                 ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS}
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${CMAKE_CURRENT_SOURCE_DIR}
-                ${CMAKE_CURRENT_SOURCE_DIR}/tests/journal_test.cpp
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/journal_test.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/disk.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/reader.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/space.cpp
@@ -250,20 +216,9 @@ add_custom_command(
                 ${CMAKE_CURRENT_SOURCE_DIR}/hash.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/journal.cpp
                 ${ASTIA_EXT4_TASK_RUNTIME}
-                ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
-                -o ${ASTIA_EXT4_JOURNAL_UNIT}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/journal_test.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/disk.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/reader.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/space.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/extent.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/indirect.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/dir.cpp
-                ${CMAKE_CURRENT_SOURCE_DIR}/journal.cpp
-                ${ASTIA_EXT4_TASK_RUNTIME}
-                ${ASTIA_EXT4_LOCAL_HEADERS}
-                ${ASTIA_EXT4_ABI_HEADERS}
-        VERBATIM)
+        LINK_OPTIONS ${ASTIA_HOST_SANITIZER_LINK_OPTIONS}
+        DEPENDS ${ASTIA_EXT4_LOCAL_HEADERS}
+                ${ASTIA_EXT4_ABI_HEADERS})
 
 add_custom_target(ext4_journal_unit_target ALL DEPENDS ${ASTIA_EXT4_JOURNAL_UNIT})
 
