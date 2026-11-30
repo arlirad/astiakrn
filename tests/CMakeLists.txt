@@ -1429,6 +1429,7 @@ target_link_libraries(astia_rcu_hashmap_test PRIVATE Threads::Threads)
 
 astia_add_arena_test(astia_frame_allocator_test
         frame_allocator_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/virt/pvh.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
 )
 astia_add_arena_test(astia_aarch64_boot_memory_test

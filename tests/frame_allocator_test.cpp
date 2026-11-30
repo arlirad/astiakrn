@@ -1,3 +1,5 @@
+#include <astia/boot/virt/pvh.hpp>
+#include <astia/memory.hpp>
 #include <astia/mm/frame_allocator.hpp>
 
 #include "arena.hpp"
@@ -8,6 +10,41 @@ namespace {
     using astia::mm::frame_flags;
     using astia::mm::memory_map;
     using astia::mm::memory_type;
+
+    struct raw_start_info {
+        astia::u32 magic;
+        astia::u32 version;
+        astia::u32 flags;
+        astia::u32 nr_modules;
+        astia::u64 modlist_paddr;
+        astia::u64 cmdline_paddr;
+        astia::u64 rsdp_paddr;
+        astia::u64 memmap_paddr;
+        astia::u32 memmap_entries;
+        astia::u32 reserved;
+    };
+
+    struct raw_memmap_entry {
+        astia::u64 addr;
+        astia::u64 size;
+        astia::u32 type;
+        astia::u32 reserved;
+    };
+
+    bool parse_memmap(const raw_memmap_entry* entries, astia::u32 count,
+                      astia::boot::boot_info& out) {
+        raw_start_info info = {};
+
+        info.magic          = 0x336EC578u;
+        info.version        = 1;
+        info.memmap_paddr   = reinterpret_cast<astia::u64>(entries);
+        info.memmap_entries = count;
+
+        return astia::boot::virt::parse_start_info(
+            astia::span<const astia::u8>(reinterpret_cast<const astia::u8*>(&info),
+                                         sizeof(info)),
+            astia::span<const astia::u8>::bytes(0, static_cast<astia::usz>(-1)), out);
+    }
 
     // A fresh allocator per test, built from the shared arena window.
     void init_with_arena(frame_allocator& alloc) {
@@ -32,6 +69,34 @@ namespace {
     bool intersects(astia::u64 base, astia::u64 size, astia::u64 other_base,
                     astia::u64 other_size) {
         return base < other_base + other_size && other_base < base + size;
+    }
+
+    void check_unaligned_usable_region(const memory_map& map, astia::u64 base,
+                                       astia::u64 size) {
+        frame_allocator alloc;
+
+        alloc.init(map);
+
+        const astia::u64 end     = base + size;
+        const astia::u64 aligned = astia::align_up(base, frame_size);
+
+        ASTIA_CHECK(alloc.initialized());
+        ASTIA_CHECK(alloc.total_frames() == end / frame_size);
+        ASTIA_CHECK(alloc.available_frames() ==
+                    end / frame_size - aligned / frame_size - bitmap_frames(alloc));
+
+        const astia::usz free_frames = alloc.available_frames();
+
+        for (astia::usz i = 0; i < free_frames; ++i) {
+            const astia::u64 frame = alloc.alloc(1);
+
+            ASTIA_CHECK(frame != frame_allocator::invalid_frame);
+            ASTIA_CHECK(frame >= aligned);
+            ASTIA_CHECK(frame < end / frame_size * frame_size);
+        }
+
+        ASTIA_CHECK(alloc.available_frames() == 0);
+        ASTIA_CHECK(alloc.alloc(1) == frame_allocator::invalid_frame);
     }
 } // namespace
 
@@ -270,4 +335,87 @@ ASTIA_TEST(frame_allocator_uses_minimum_free_block_for_bitmap) {
     ASTIA_CHECK(free_frames > 0);
     ASTIA_CHECK(alloc.alloc(free_frames) != frame_allocator::invalid_frame);
     ASTIA_CHECK(alloc.available_frames() == 0);
+}
+
+ASTIA_TEST(frame_allocator_narrow_unaligned_region_frees_nothing) {
+    astia_test::map_arena();
+
+    const astia::u64 host_end     = astia_test::arena_base + 0x10000;
+    const astia::u64 partial_base = astia_test::arena_base + 0x100000 - 0x100;
+
+    memory_map map;
+
+    map.add(astia_test::arena_base, 0x10000, memory_type::usable);
+    map.add(partial_base, 0x100, memory_type::usable);
+
+    frame_allocator alloc;
+
+    alloc.init(map);
+
+    ASTIA_CHECK(alloc.initialized());
+    ASTIA_CHECK(alloc.total_frames() == (partial_base + 0x100) / frame_size);
+    ASTIA_CHECK(alloc.available_frames() ==
+                0x10000 / frame_size - astia_test::kernel_image_size / frame_size -
+                    bitmap_frames(alloc));
+
+    const astia::usz free_frames = alloc.available_frames();
+
+    for (astia::usz i = 0; i < free_frames; ++i) {
+        const astia::u64 frame = alloc.alloc(1);
+
+        ASTIA_CHECK(frame != frame_allocator::invalid_frame);
+        ASTIA_CHECK(frame >= astia_test::arena_base);
+        ASTIA_CHECK(frame < host_end);
+    }
+
+    ASTIA_CHECK(alloc.available_frames() == 0);
+    ASTIA_CHECK(alloc.alloc(1) == frame_allocator::invalid_frame);
+}
+
+ASTIA_TEST(frame_allocator_frees_only_whole_unaligned_frames) {
+    astia_test::map_arena();
+
+    const astia::u64 base = astia_test::arena_base + 0x100000 + 0x100;
+    const astia::u64 size = 0x10000;
+
+    memory_map map;
+
+    map.add(base, size, memory_type::usable);
+
+    check_unaligned_usable_region(map, base, size);
+}
+
+ASTIA_TEST(frame_allocator_aligned_region_is_unchanged) {
+    astia_test::map_arena();
+
+    const astia::u64 base = astia_test::arena_base + 0x100000;
+    const astia::u64 size = 0x10000;
+
+    memory_map map;
+
+    map.add(base, size, memory_type::usable);
+
+    frame_allocator alloc;
+
+    alloc.init(map);
+
+    ASTIA_CHECK(alloc.initialized());
+    ASTIA_CHECK(alloc.available_frames() == size / frame_size - bitmap_frames(alloc));
+    ASTIA_CHECK(alloc.alloc(1) == base + bitmap_frames(alloc) * frame_size);
+}
+
+ASTIA_TEST(frame_allocator_uses_parsed_unaligned_region_safely) {
+    const astia::u64 base = astia_test::arena_base + 0x100000 + 0x100;
+    const astia::u64 size = 0x10000;
+
+    const raw_memmap_entry entries[1] = {{base, size, 1, 0}};
+
+    astia::boot::boot_info info{};
+
+    ASTIA_CHECK(parse_memmap(entries, 1, info));
+    ASTIA_CHECK(info.memory.count() == 1);
+
+    astia_test::map_arena();
+
+    check_unaligned_usable_region(info.memory, base, size);
 }

@@ -16,6 +16,14 @@ namespace astia::mm {
             return reinterpret_cast<u64>(address);
         }
 
+        constexpr u64 frame_floor(u64 address) {
+            return address / frame_allocator::frame_size;
+        }
+
+        constexpr u64 frame_ceil(u64 address) {
+            return frame_floor(address) + (address % frame_allocator::frame_size != 0);
+        }
+
         /// A half-open physical span that the bitmap must not touch.
         struct occupied_range {
             u64 base = 0;
@@ -303,8 +311,8 @@ namespace astia::mm {
         if (size == 0 || !range_end(base, size, end))
             return;
 
-        const u64 first = base / frame_size;
-        const u64 last  = end / frame_size + (end % frame_size != 0);
+        const u64 first = used ? frame_floor(base) : frame_ceil(base);
+        const u64 last  = used ? frame_ceil(end) : frame_floor(end);
         const u64 stop  = last < _frame_count ? last : _frame_count;
 
         for (u64 index = first; index < stop; ++index) {
