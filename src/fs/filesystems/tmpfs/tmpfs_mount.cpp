@@ -687,9 +687,6 @@ namespace astia::fs::filesystems {
         if (string_equal(old_path, "/"))
             return -EBUSY;
 
-        if (string_equal(old_path, new_path))
-            return 0;
-
         char* parent = _path_scratch;
 
         if (!copy_path(parent, old_path))
@@ -745,6 +742,9 @@ namespace astia::fs::filesystems {
         if (inode != 0 && (!entry_table()[source].target ||
                            entry_table()[source].target->inode() != inode))
             return -EAGAIN;
+
+        if (string_equal(old_path, new_path))
+            return 0;
 
         if (entry_table()[source].directory && parent_of(old_path, new_path))
             return -EINVAL;
