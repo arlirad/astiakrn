@@ -5,6 +5,8 @@
 #include <astia/core/resume_queue.hpp>
 #include <astia/resource_limits.hpp>
 
+#include <new>
+
 namespace astia::core {
     namespace {
         constexpr u32 max_cpus       = arch::platform::max_cpu_count;
@@ -32,8 +34,12 @@ namespace astia::core {
             u32                             used = 0;
         };
 
-        cpu_queue queues[max_cpus];
-        bool      queues_initialized = false;
+        // Allocated for the CPUs the machine actually has: a static
+        // max_cpus array is 11 MiB of BSS on x86_64 for 256 CPUs that a
+        // typical machine never has.
+        cpu_queue* queues             = nullptr;
+        u32        queue_count        = 0;
+        bool       queues_initialized = false;
 
         bool is_state(resume_slot& slot, slot_state expected) {
             return astia::atomic_ref<u8>(slot.state).load(astia::memory_order::acquire) ==
@@ -74,9 +80,22 @@ namespace astia::core {
                 .load(astia::memory_order::acquire))
             return;
 
-        for (cpu_queue& queue : queues) {
-            queue.ready.initialize();
-            queue.overflow.initialize();
+        u32 online = arch::platform::online_cpu_count();
+        if (online == 0)
+            online = 1;
+
+        if (online > max_cpus)
+            online = max_cpus;
+
+        queues = new (std::nothrow) cpu_queue[online];
+        if (queues == nullptr)
+            return;
+
+        queue_count = online;
+
+        for (u32 i = 0; i < queue_count; ++i) {
+            queues[i].ready.initialize();
+            queues[i].overflow.initialize();
         }
 
         astia::atomic_ref<bool>(queues_initialized)
@@ -92,7 +111,7 @@ namespace astia::core {
             return false;
 
         const u32 cpu = arch::cpu::current_index();
-        if (cpu >= max_cpus)
+        if (cpu >= queue_count)
             return false;
 
         cpu_queue& queue = queues[cpu];
@@ -162,17 +181,9 @@ namespace astia::core {
         if (!continuation)
             return;
 
-        // Only online CPUs can own a queued handle.  max_cpus is the array
-        // bound (256), so walking it made every task destruction scan all
-        // 256 queues even on a single-CPU boot.
-        u32 online = arch::platform::online_cpu_count();
-        if (online == 0)
-            online = 1;
-
-        if (online > max_cpus)
-            online = max_cpus;
-
-        for (u32 cpu = 0; cpu < online; ++cpu) {
+        // Only online CPUs can own a queued handle; the queue array is
+        // sized for exactly those CPUs.
+        for (u32 cpu = 0; cpu < queue_count; ++cpu) {
             cpu_queue& queue = queues[cpu];
 
             while (true) {
@@ -251,7 +262,7 @@ namespace astia::core {
             return 0;
 
         const u32 cpu = arch::cpu::current_index();
-        if (cpu >= max_cpus)
+        if (cpu >= queue_count)
             return 0;
 
         cpu_queue& queue = queues[cpu];
