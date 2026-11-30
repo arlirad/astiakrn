@@ -28,7 +28,7 @@ set(ASTIA_UKI_OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/astia-uki.efi")
 
 # A real target (rather than only add_custom_command) keeps main.cpp in
 # compile_commands.json, so the changed-lines clang-tidy job can analyse it.
-add_library(astia_uki_stub OBJECT main.cpp)
+add_library(astia_uki_stub OBJECT main.cpp serial.cpp)
 target_compile_options(astia_uki_stub PRIVATE
         --target=${ASTIA_UKI_TARGET}
         -std=c++20
@@ -57,6 +57,7 @@ add_custom_command(
                 /out:${ASTIA_UKI_OUTPUT}
         DEPENDS astia_uki_stub
         COMMENT "Linking Astia UKI stub (${ASTIA_UKI_TARGET})"
+        COMMAND_EXPAND_LISTS
         VERBATIM
 )
 
