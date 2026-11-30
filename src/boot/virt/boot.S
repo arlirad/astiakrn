@@ -190,14 +190,20 @@ boot_gdt_ptr:
 /* ---- zero-initialised tables --------------------------------------- */
 .section .boot.bss, "aw", @nobits
 .align 4096
+/* Shared with the 64-bit EFI entry in efi.S. */
+.global boot_pml4
 boot_pml4:
     .skip 4096
+.global boot_pdpt
 boot_pdpt:
     .skip 4096
+.global boot_pd
 boot_pd:
     .skip 4096
+.global boot_pdpt_hi
 boot_pdpt_hi:
     .skip 4096
+.global boot_pdpt_img
 boot_pdpt_img:
     .skip 4096
 .align 16

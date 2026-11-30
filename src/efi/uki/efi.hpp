@@ -19,6 +19,12 @@ namespace astia::efi {
 
     inline constexpr status success          = 0;
     inline constexpr status buffer_too_small = 0x8000000000000005ull;
+    inline constexpr status load_error       = 0x8000000000000001ull;
+
+    /// AllocatePages: place the range at or below *address.
+    inline constexpr unsigned int allocate_max_address = 1;
+    /// EFI_MEMORY_TYPE used for the handoff page.
+    inline constexpr unsigned int loader_data = 2;
 
     struct guid {
         unsigned int   data1;
@@ -118,8 +124,8 @@ namespace astia::efi {
         table_header header;
         void*        raise_tpl;
         void*        restore_tpl;
-        void*        allocate_pages;
-        void*        free_pages;
+        status (*allocate_pages)(unsigned int, unsigned int, uintn, physical_address*);
+        void* free_pages;
         status (*get_memory_map)(uintn*, memory_descriptor*, uintn*, uintn*,
                                  unsigned int*);
         void* allocate_pool;

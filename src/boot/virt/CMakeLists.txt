@@ -1,5 +1,7 @@
 add_library(boot_virt STATIC
         boot.S
+        efi.S
+        efi.cpp
         pvh.cpp
         multiboot2.cpp
         ../init.cpp

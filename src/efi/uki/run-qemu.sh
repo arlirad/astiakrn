@@ -19,7 +19,12 @@ ovmf_vars=${OVMF_VARS:-/usr/share/ovmf/x64/OVMF_VARS.4m.fd}
 markers="Astia UKI: EFI application entered
 UKI: memory descriptors=
 UKI: rsdp=0x
-UKI: framebuffer=0x"
+UKI: framebuffer=0x
+UKI: boot services left, jumping entry=0x
+core: version=
+boot framebuffer: paddr=
+framebuffer: ready
+init result=ok"
 timeout_seconds=${ASTIA_UKI_TIMEOUT:-30}
 
 command -v mformat >/dev/null 2>&1 || {
