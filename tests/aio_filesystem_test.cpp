@@ -1117,6 +1117,10 @@ ASTIA_TEST(aio_filesystem_openat_write_directory_is_eisdir) {
     char path[] = "/shared";
 
     ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_WRONLY) == -EISDIR);
+    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_WRONLY | ASTIA_AIO_O_DIRECTORY) ==
+                -EISDIR);
+    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_RDWR) == -EISDIR);
+    ASTIA_CHECK(submit_openat(path, ASTIA_AIO_O_RDWR | ASTIA_AIO_O_DIRECTORY) == -EISDIR);
 }
 
 ASTIA_TEST(aio_filesystem_openat_non_directory_component_is_enotdir) {
@@ -2847,13 +2851,83 @@ ASTIA_TEST(aio_filesystem_statx_reports_device_rdev) {
     ASTIA_CHECK(regular.rdev == 0);
 }
 
+ASTIA_TEST(aio_filesystem_readdir_descriptor_requires_read_access) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    astia_dirent entry{};
+
+    const i32 write_only = install_descriptor(aio_test::make_open_file(
+        new aio_test::fake_file(fs::file_type::directory), ASTIA_AIO_O_WRONLY));
+
+    ASTIA_CHECK(submit_readdir(write_only, &entry, 0) == -EBADF);
+
+    clear_descriptor(write_only);
+
+    const i32 read_only = install_descriptor(aio_test::make_open_file(
+        new aio_test::fake_file(fs::file_type::directory), ASTIA_AIO_O_RDONLY));
+
+    ASTIA_CHECK(submit_readdir(read_only, &entry, 0) == 1);
+    ASTIA_CHECK(entry.namelen == 1);
+    ASTIA_CHECK(entry.name[0] == 'x');
+
+    clear_descriptor(read_only);
+
+    const i32 read_write = install_descriptor(aio_test::make_open_file(
+        new aio_test::fake_file(fs::file_type::directory), ASTIA_AIO_O_RDWR));
+
+    ASTIA_CHECK(submit_readdir(read_write, &entry, 0) == 1);
+
+    clear_descriptor(read_write);
+
+    const i32 regular = install_descriptor(aio_test::make_open_file(
+        new aio_test::fake_file(fs::file_type::regular), ASTIA_AIO_O_RDONLY));
+
+    ASTIA_CHECK(submit_readdir(regular, &entry, 0) == -ENOTDIR);
+
+    clear_descriptor(regular);
+
+    const i32 write_regular = install_descriptor(aio_test::make_open_file(
+        new aio_test::fake_file(fs::file_type::regular), ASTIA_AIO_O_WRONLY));
+
+    ASTIA_CHECK(submit_readdir(write_regular, &entry, 0) == -ENOTDIR);
+
+    clear_descriptor(write_regular);
+
+    ASTIA_CHECK(submit_readdir(regular, &entry, 0) == -EBADF);
+}
+
+ASTIA_TEST(aio_filesystem_openat_directory_read_only_readdir) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_node_mode(fs::file_mode(fs::file_type::directory, fs::file_permissions(0755)));
+    set_directory("/shared", 0755, uid_t{0}, gid_t{0});
+    set_open_file(aio_test::make_open_file(
+        new aio_test::fake_file(fs::file_type::directory), ASTIA_AIO_O_RDONLY));
+
+    char path[] = "/shared";
+
+    const i32 fd = submit_openat(path, ASTIA_AIO_O_RDONLY | ASTIA_AIO_O_DIRECTORY);
+
+    ASTIA_CHECK(fd >= 3);
+
+    astia_dirent entry{};
+
+    ASTIA_CHECK(submit_readdir(fd, &entry, 0) == 1);
+}
+
 ASTIA_TEST(aio_filesystem_readdir_reports_posix_d_type_values) {
     using namespace aio::test_support;
 
     reset_environment();
     install_current_process();
 
-    const i32 fd = install_descriptor(aio_test::make_open_file(new aio_test::fake_file));
+    const i32 fd = install_descriptor(
+        aio_test::make_open_file(new aio_test::fake_file(fs::file_type::directory)));
 
     struct type_case {
         fs::file_type type;
