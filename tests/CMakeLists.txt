@@ -1408,13 +1408,13 @@ add_test(NAME astia_kernel_symbol_visibility
                 ${ASTIA_KERNEL_SOURCE_DIR}/scripts/generate_module_symbols.py)
 
 astia_add_host_test(astia_ext4_test
-        ${CMAKE_SOURCE_DIR}/modules/ext4/tests/test.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/reader.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/disk.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/tests/test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/reader.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/disk.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
 )
 target_include_directories(astia_ext4_test PRIVATE
-        ${CMAKE_SOURCE_DIR}/modules/ext4)
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4)
 find_program(ASTIA_MKFS_EXT4 mkfs.ext4)
 find_program(ASTIA_E2FSCK e2fsck)
 if (ASTIA_MKFS_EXT4 AND ASTIA_E2FSCK)
@@ -1431,9 +1431,9 @@ if (ASTIA_MKFS_EXT4 AND ASTIA_E2FSCK)
     )
     add_custom_target(astia_ext4_real_fixture DEPENDS ${_ext4_real_fixture})
     add_executable(astia_ext4_real_test
-            ${CMAKE_SOURCE_DIR}/modules/ext4/tests/real_test.cpp
-            ${CMAKE_SOURCE_DIR}/modules/ext4/reader.cpp
-            ${CMAKE_SOURCE_DIR}/modules/ext4/disk.cpp
+            ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/tests/real_test.cpp
+            ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/reader.cpp
+            ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/disk.cpp
             ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
             support/cpu_relax_host.cpp
             support/interrupts_host.cpp
@@ -1443,7 +1443,7 @@ if (ASTIA_MKFS_EXT4 AND ASTIA_E2FSCK)
     astia_apply_host_sanitizers(astia_ext4_real_test)
     target_include_directories(astia_ext4_real_test PRIVATE
             ${_astia_test_includes}
-            ${CMAKE_SOURCE_DIR}/modules/ext4)
+            ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4)
     add_dependencies(astia_ext4_real_test astia_ext4_real_fixture)
     add_test(NAME astia_ext4_real_test
             COMMAND astia_ext4_real_test ${_ext4_real_fixture})
@@ -1659,19 +1659,19 @@ astia_add_arena_test(astia_tls_arena_test
 )
 
 astia_add_arena_test(astia_ext4_vfs_test
-        ${CMAKE_SOURCE_DIR}/modules/ext4/tests/vfs_test.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/mount.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/quota.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/file.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/reader.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/disk.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/space.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/extent.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/indirect.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/dir.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/hash.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/journal.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/module_main.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/tests/vfs_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/mount.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/quota.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/file.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/reader.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/disk.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/space.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/extent.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/indirect.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/dir.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/hash.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/journal.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/module_main.cpp
         ${ASTIA_MODULES_SOURCE_DIR}/devfs/devfs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
@@ -1687,7 +1687,7 @@ target_compile_definitions(astia_ext4_vfs_test PRIVATE ASTIA_DEVFS_HOST_TEST=1)
 target_include_directories(astia_ext4_vfs_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev
         ${ASTIA_MODULES_SOURCE_DIR}/devfs
-        ${CMAKE_SOURCE_DIR}/modules/ext4)
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4)
 astia_remove_test_label(astia_ext4_vfs_test "sanitizer-host")
 astia_add_test_label(astia_ext4_vfs_test "sanitizer-host-partial")
 
@@ -1695,19 +1695,19 @@ astia_add_test_label(astia_ext4_vfs_test "sanitizer-host-partial")
 # back, so its CTest entry runs the e2fsck/debugfs script rather than the
 # binary directly.  Build configuration still matches an arena test.
 add_executable(astia_ext4_rw_vfs_test
-        ${CMAKE_SOURCE_DIR}/modules/ext4/tests/rw_vfs_test.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/mount.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/quota.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/file.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/module_main.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/disk.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/space.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/extent.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/indirect.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/dir.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/hash.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/journal.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/reader.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/tests/rw_vfs_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/mount.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/quota.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/file.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/module_main.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/disk.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/space.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/extent.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/indirect.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/dir.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/hash.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/journal.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/reader.cpp
         ${ASTIA_MODULES_SOURCE_DIR}/devfs/devfs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
@@ -1724,7 +1724,7 @@ target_include_directories(astia_ext4_rw_vfs_test PRIVATE
         ${_astia_test_includes}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev
         ${ASTIA_MODULES_SOURCE_DIR}/devfs
-        ${CMAKE_SOURCE_DIR}/modules/ext4)
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4)
 target_compile_options(astia_ext4_rw_vfs_test PRIVATE
         -fno-threadsafe-statics -fno-rtti -fno-pie)
 target_compile_definitions(astia_ext4_rw_vfs_test PRIVATE ASTIA_HOST_TEST=1
@@ -1735,7 +1735,7 @@ target_link_options(astia_ext4_rw_vfs_test PRIVATE
         "-Wl,--defsym=__kernel_end=0x08002000")
 astia_apply_host_sanitizers(astia_ext4_rw_vfs_test)
 add_test(NAME astia_ext4_rw_vfs_test
-        COMMAND sh ${CMAKE_SOURCE_DIR}/modules/ext4/tests/run_rw_vfs_test.sh
+        COMMAND sh ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/tests/run_rw_vfs_test.sh
                 "${ASTIA_SETARCH}"
                 $<TARGET_FILE:astia_ext4_rw_vfs_test>)
 set_tests_properties(astia_ext4_rw_vfs_test PROPERTIES
@@ -1745,19 +1745,19 @@ astia_add_test_label(astia_ext4_rw_vfs_test "ext4;filesystem;sanitizer-host-part
 # The sparse-image tool addresses blocks past 2^32 on a 17 TiB mke2fs image.
 # Its CTest entry runs the script that builds and checks that image.
 add_executable(astia_ext4_sparse_test
-        ${CMAKE_SOURCE_DIR}/modules/ext4/tests/sparse_test.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/mount.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/quota.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/file.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/module_main.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/disk.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/space.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/extent.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/indirect.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/dir.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/hash.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/journal.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/reader.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/tests/sparse_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/mount.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/quota.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/file.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/module_main.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/disk.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/space.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/extent.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/indirect.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/dir.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/hash.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/journal.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/reader.cpp
         ${ASTIA_MODULES_SOURCE_DIR}/devfs/devfs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
@@ -1774,7 +1774,7 @@ target_include_directories(astia_ext4_sparse_test PRIVATE
         ${_astia_test_includes}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev
         ${ASTIA_MODULES_SOURCE_DIR}/devfs
-        ${CMAKE_SOURCE_DIR}/modules/ext4)
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4)
 target_compile_options(astia_ext4_sparse_test PRIVATE
         -fno-threadsafe-statics -fno-rtti -fno-pie)
 target_compile_definitions(astia_ext4_sparse_test PRIVATE ASTIA_HOST_TEST=1
@@ -1786,7 +1786,7 @@ target_link_options(astia_ext4_sparse_test PRIVATE
 astia_apply_host_sanitizers(astia_ext4_sparse_test)
 
 add_test(NAME ext4_journal_vfs_test
-        COMMAND sh ${CMAKE_SOURCE_DIR}/modules/ext4/tests/run_journal_vfs_test.sh
+        COMMAND sh ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/tests/run_journal_vfs_test.sh
                 $<TARGET_FILE:astia_ext4_rw_vfs_test>
                 ${CMAKE_CURRENT_BINARY_DIR}/ext4-journal-vfs)
 set_tests_properties(ext4_journal_vfs_test PROPERTIES
@@ -1795,7 +1795,7 @@ astia_add_test_label(ext4_journal_vfs_test "ext4;filesystem;sanitizer-host-parti
 add_custom_target(astia_ext4_journal_vfs_test DEPENDS astia_ext4_rw_vfs_test)
 
 add_test(NAME ext4_stock_test
-        COMMAND sh ${CMAKE_SOURCE_DIR}/modules/ext4/tests/run_stock_test.sh
+        COMMAND sh ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/tests/run_stock_test.sh
                 $<TARGET_FILE:astia_ext4_rw_vfs_test>
                 ${CMAKE_CURRENT_BINARY_DIR}/ext4-stock)
 set_tests_properties(ext4_stock_test PROPERTIES
@@ -1803,7 +1803,7 @@ set_tests_properties(ext4_stock_test PROPERTIES
 astia_add_test_label(ext4_stock_test "ext4;filesystem;sanitizer-host-partial")
 
 add_test(NAME ext4_mmp_test
-        COMMAND sh ${CMAKE_SOURCE_DIR}/modules/ext4/tests/run_mmp_test.sh
+        COMMAND sh ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/tests/run_mmp_test.sh
                 $<TARGET_FILE:astia_ext4_rw_vfs_test>
                 ${CMAKE_CURRENT_BINARY_DIR}/ext4-mmp)
 set_tests_properties(ext4_mmp_test PROPERTIES
@@ -1812,7 +1812,7 @@ set_tests_properties(ext4_mmp_test PROPERTIES
 astia_add_test_label(ext4_mmp_test "ext4;filesystem;mmp;sanitizer-host-partial")
 
 add_test(NAME ext4_meta_bg_test
-        COMMAND sh ${CMAKE_SOURCE_DIR}/modules/ext4/tests/run_meta_bg_test.sh
+        COMMAND sh ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/tests/run_meta_bg_test.sh
                 $<TARGET_FILE:astia_ext4_rw_vfs_test>
                 $<TARGET_FILE:astia_ext4_sparse_test>
                 ${CMAKE_CURRENT_BINARY_DIR}/ext4-meta-bg)
@@ -1822,7 +1822,7 @@ set_tests_properties(ext4_meta_bg_test PROPERTIES
 astia_add_test_label(ext4_meta_bg_test "ext4;filesystem;meta-bg;sanitizer-host-partial")
 
 add_test(NAME ext4_big_test
-        COMMAND sh ${CMAKE_SOURCE_DIR}/modules/ext4/tests/run_big_test.sh
+        COMMAND sh ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/tests/run_big_test.sh
                 $<TARGET_FILE:astia_ext4_sparse_test>
                 ${CMAKE_CURRENT_BINARY_DIR}/ext4-big)
 set_tests_properties(ext4_big_test PROPERTIES
@@ -1831,7 +1831,7 @@ set_tests_properties(ext4_big_test PROPERTIES
 astia_add_test_label(ext4_big_test "ext4;filesystem;big;sanitizer-host-partial")
 
 add_test(NAME ext4_legacy_test
-        COMMAND sh ${CMAKE_SOURCE_DIR}/modules/ext4/tests/run_legacy_test.sh
+        COMMAND sh ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/tests/run_legacy_test.sh
                 $<TARGET_FILE:astia_ext4_rw_vfs_test>
                 ${CMAKE_CURRENT_BINARY_DIR}/ext4-legacy)
 set_tests_properties(ext4_legacy_test PROPERTIES
@@ -1839,7 +1839,7 @@ set_tests_properties(ext4_legacy_test PROPERTIES
 astia_add_test_label(ext4_legacy_test "ext4;filesystem;sanitizer-host-partial")
 
 add_test(NAME ext4_ext3_rw_test
-        COMMAND sh ${CMAKE_SOURCE_DIR}/modules/ext4/tests/run_ext3_rw_test.sh
+        COMMAND sh ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/tests/run_ext3_rw_test.sh
                 $<TARGET_FILE:astia_ext4_rw_vfs_test>
                 ${CMAKE_CURRENT_BINARY_DIR}/ext3-rw)
 set_tests_properties(ext4_ext3_rw_test PROPERTIES
@@ -1847,7 +1847,7 @@ set_tests_properties(ext4_ext3_rw_test PROPERTIES
 astia_add_test_label(ext4_ext3_rw_test "ext4;filesystem;sanitizer-host-partial")
 
 add_test(NAME ext4_orphan_test
-        COMMAND sh ${CMAKE_SOURCE_DIR}/modules/ext4/tests/run_orphan_test.sh
+        COMMAND sh ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/tests/run_orphan_test.sh
                 $<TARGET_FILE:astia_ext4_rw_vfs_test>
                 ${CMAKE_CURRENT_BINARY_DIR}/ext4-orphan)
 set_tests_properties(ext4_orphan_test PROPERTIES
@@ -1855,7 +1855,7 @@ set_tests_properties(ext4_orphan_test PROPERTIES
 astia_add_test_label(ext4_orphan_test "ext4;filesystem;sanitizer-host-partial")
 
 add_test(NAME ext4_indexed_test
-        COMMAND sh ${CMAKE_SOURCE_DIR}/modules/ext4/tests/run_indexed_test.sh
+        COMMAND sh ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/tests/run_indexed_test.sh
                 $<TARGET_FILE:astia_ext4_rw_vfs_test>
                 ${CMAKE_CURRENT_BINARY_DIR}/ext4-indexed)
 set_tests_properties(ext4_indexed_test PROPERTIES
@@ -1863,14 +1863,14 @@ set_tests_properties(ext4_indexed_test PROPERTIES
 astia_add_test_label(ext4_indexed_test "ext4;filesystem;sanitizer-host-partial")
 
 add_executable(ext4_quota_test
-        ${CMAKE_SOURCE_DIR}/modules/ext4/tests/quota_test.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/quota.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/disk.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/reader.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/space.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/extent.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/indirect.cpp
-        ${CMAKE_SOURCE_DIR}/modules/ext4/journal.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/tests/quota_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/quota.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/disk.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/reader.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/space.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/extent.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/indirect.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/journal.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/placement_new.cpp
         support/cpu_relax_host.cpp
@@ -1880,12 +1880,12 @@ add_executable(ext4_quota_test
 set_target_properties(ext4_quota_test PROPERTIES LINK_OPTIONS "")
 target_include_directories(ext4_quota_test PRIVATE
         ${_astia_test_includes}
-        ${CMAKE_SOURCE_DIR}/modules/ext4)
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4)
 target_compile_options(ext4_quota_test PRIVATE -fno-threadsafe-statics)
 target_compile_definitions(ext4_quota_test PRIVATE ASTIA_HOST_TEST=1)
 astia_apply_host_sanitizers(ext4_quota_test)
 add_test(NAME ext4_quota_test
-        COMMAND sh ${CMAKE_SOURCE_DIR}/modules/ext4/tests/run_quota_test.sh
+        COMMAND sh ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/tests/run_quota_test.sh
                 $<TARGET_FILE:ext4_quota_test>
                 ${CMAKE_CURRENT_BINARY_DIR}/ext4-quota)
 set_tests_properties(ext4_quota_test PROPERTIES
