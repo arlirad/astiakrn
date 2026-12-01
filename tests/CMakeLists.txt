@@ -1655,7 +1655,7 @@ astia_add_arena_test(astia_ext4_vfs_test
         ${CMAKE_SOURCE_DIR}/modules/ext4/hash.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/journal.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/module_main.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp
+        ${ASTIA_MODULES_SOURCE_DIR}/devfs/devfs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
@@ -1669,7 +1669,7 @@ target_compile_options(astia_ext4_vfs_test PRIVATE -fno-rtti)
 target_compile_definitions(astia_ext4_vfs_test PRIVATE ASTIA_DEVFS_HOST_TEST=1)
 target_include_directories(astia_ext4_vfs_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev
-        ${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs
+        ${ASTIA_MODULES_SOURCE_DIR}/devfs
         ${CMAKE_SOURCE_DIR}/modules/ext4)
 astia_remove_test_label(astia_ext4_vfs_test "sanitizer-host")
 astia_add_test_label(astia_ext4_vfs_test "sanitizer-host-partial")
@@ -1691,7 +1691,7 @@ add_executable(astia_ext4_rw_vfs_test
         ${CMAKE_SOURCE_DIR}/modules/ext4/hash.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/journal.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/reader.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp
+        ${ASTIA_MODULES_SOURCE_DIR}/devfs/devfs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
@@ -1706,7 +1706,7 @@ target_link_libraries(astia_ext4_rw_vfs_test PRIVATE c astia_test_support fs)
 target_include_directories(astia_ext4_rw_vfs_test PRIVATE
         ${_astia_test_includes}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev
-        ${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs
+        ${ASTIA_MODULES_SOURCE_DIR}/devfs
         ${CMAKE_SOURCE_DIR}/modules/ext4)
 target_compile_options(astia_ext4_rw_vfs_test PRIVATE
         -fno-threadsafe-statics -fno-rtti -fno-pie)
@@ -1741,7 +1741,7 @@ add_executable(astia_ext4_sparse_test
         ${CMAKE_SOURCE_DIR}/modules/ext4/hash.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/journal.cpp
         ${CMAKE_SOURCE_DIR}/modules/ext4/reader.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp
+        ${ASTIA_MODULES_SOURCE_DIR}/devfs/devfs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
@@ -1756,7 +1756,7 @@ target_link_libraries(astia_ext4_sparse_test PRIVATE c astia_test_support fs)
 target_include_directories(astia_ext4_sparse_test PRIVATE
         ${_astia_test_includes}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev
-        ${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs
+        ${ASTIA_MODULES_SOURCE_DIR}/devfs
         ${CMAKE_SOURCE_DIR}/modules/ext4)
 target_compile_options(astia_ext4_sparse_test PRIVATE
         -fno-threadsafe-statics -fno-rtti -fno-pie)
@@ -1877,7 +1877,7 @@ astia_add_test_label(ext4_quota_test "ext4;filesystem;sanitizer-host-partial")
 
 astia_add_arena_test(astia_devfs_tty_test
         devfs_tty_test.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp
+        ${ASTIA_MODULES_SOURCE_DIR}/devfs/devfs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
@@ -1891,13 +1891,13 @@ target_compile_options(astia_devfs_tty_test PRIVATE -fno-rtti)
 target_compile_definitions(astia_devfs_tty_test PRIVATE ASTIA_DEVFS_HOST_TEST=1)
 target_include_directories(astia_devfs_tty_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev
-        ${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs)
+        ${ASTIA_MODULES_SOURCE_DIR}/devfs)
 astia_remove_test_label(astia_devfs_tty_test "sanitizer-host")
 astia_add_test_label(astia_devfs_tty_test "sanitizer-host-partial")
 
 astia_add_arena_test(astia_devfs_device_permissions_test
         devfs_device_permissions_test.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp
+        ${ASTIA_MODULES_SOURCE_DIR}/devfs/devfs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
@@ -1911,13 +1911,13 @@ target_compile_options(astia_devfs_device_permissions_test PRIVATE -fno-rtti)
 target_compile_definitions(astia_devfs_device_permissions_test PRIVATE ASTIA_DEVFS_HOST_TEST=1)
 target_include_directories(astia_devfs_device_permissions_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev
-        ${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs)
+        ${ASTIA_MODULES_SOURCE_DIR}/devfs)
 astia_remove_test_label(astia_devfs_device_permissions_test "sanitizer-host")
 astia_add_test_label(astia_devfs_device_permissions_test "sanitizer-host-partial")
 
 astia_add_arena_test(astia_device_registry_test
         device_registry_test.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp
+        ${ASTIA_MODULES_SOURCE_DIR}/devfs/devfs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
         support/device_ready_host.cpp
         support/pty_vfs_host.cpp
@@ -1928,7 +1928,7 @@ target_compile_options(astia_device_registry_test PRIVATE -fno-rtti)
 target_compile_definitions(astia_device_registry_test PRIVATE ASTIA_DEVFS_HOST_TEST=1)
 target_include_directories(astia_device_registry_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev
-        ${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs)
+        ${ASTIA_MODULES_SOURCE_DIR}/devfs)
 astia_remove_test_label(astia_device_registry_test "sanitizer-host")
 astia_add_test_label(astia_device_registry_test "sanitizer-host-partial")
 
