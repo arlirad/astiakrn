@@ -399,7 +399,7 @@ def main():
                     args.base,
                     args.head,
                     "--",
-                    "kernel",
+                    args.source_prefix or ".",
                 ],
                 args.root,
             )
@@ -413,7 +413,7 @@ def main():
                 args.base,
                 args.head,
                 "--",
-                "kernel",
+                args.source_prefix or ".",
             ],
             args.root,
         ).decode("utf-8", "strict")
