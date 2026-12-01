@@ -34,7 +34,8 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja \
             -DARCH=x86_64 -DPLATFORM=virt -DBOOT=virt \
-            -DASTIA_BUILD_TESTS=OFF \
+            -DASTIA_BUILD_TESTS=ON \
+            -DASTIA_CROSS_USERSPACE=OFF \
             -DCMAKE_BUILD_TYPE=Debug \
             -DCMAKE_C_COMPILER=clang-18 \
             -DCMAKE_CXX_COMPILER=clang++-18 \
@@ -45,3 +46,6 @@ jobs:
 
       - name: Check the image
         run: file build/src/astiakrn
+
+      - name: Run the host test suite
+        run: ctest --test-dir build --output-on-failure
