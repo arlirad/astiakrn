@@ -6,16 +6,10 @@
 namespace astia::fs::filesystems {
     namespace {
         u64 next_inode = 2;
-
-        void zero_range(u8* bytes, u64 begin, u64 end) {
-            for (u64 i = begin; i < end; ++i) {
-                bytes[i] = 0;
-            }
-        }
     } // namespace
 
     tmpfs_file::tmpfs_file(usz pages, file_mode mode)
-        : _storage(mode.is_directory() ? nullptr : mm::phys_region::create(pages, true)),
+        : _storage(mode.is_directory() ? nullptr : mm::phys_region::create_lazy(pages)),
           _mode(mode), _inode(astia::atomic_ref<u64>(next_inode)
                                   .fetch_add(1u, astia::memory_order::relaxed)) {}
 
@@ -48,11 +42,32 @@ namespace astia::fs::filesystems {
 
         const u64 count = (_size - offset) < length ? _size - offset : length;
 
-        const auto* source = static_cast<const u8*>(_storage->page_direct(0));
-        auto*       target = static_cast<u8*>(buffer);
+        auto*     target     = static_cast<u8*>(buffer);
+        const u64 page_bytes = mm::phys_region::frame_size;
 
-        for (u64 i = 0; i < count; ++i) {
-            target[i] = source[offset + i];
+        u64 done = 0;
+
+        while (done < count) {
+            const u64 position = offset + done;
+            const u64 page     = position / page_bytes;
+            const u64 within   = position % page_bytes;
+            const u64 chunk    = (count - done) < (page_bytes - within)
+                                     ? (count - done)
+                                     : (page_bytes - within);
+
+            // A lazy page that was never written reads as zero.
+            const auto* source = static_cast<const u8*>(_storage->page_direct(page));
+
+            if (source == nullptr) {
+                for (u64 i = 0; i < chunk; ++i)
+                    target[done + i] = 0;
+            }
+            else {
+                for (u64 i = 0; i < chunk; ++i)
+                    target[done + i] = source[within + i];
+            }
+
+            done += chunk;
         }
 
         if (count != 0)
@@ -75,14 +90,56 @@ namespace astia::fs::filesystems {
         if (offset >= capacity || static_cast<u64>(length) > capacity - offset)
             return -ENOSPC;
 
-        const auto* source = static_cast<const u8*>(buffer);
-        auto*       target = static_cast<u8*>(_storage->page_direct(0));
+        const auto* source     = static_cast<const u8*>(buffer);
+        const u64   page_bytes = mm::phys_region::frame_size;
 
-        if (offset > _size)
-            zero_range(target, _size, offset);
+        // A seek past the end leaves a hole; materialise and zero it so a
+        // later read cannot observe stale frames.
+        for (u64 position = _size; position < offset;) {
+            const u64 page   = position / page_bytes;
+            const u64 within = position % page_bytes;
+            const u64 chunk  = (offset - position) < (page_bytes - within)
+                                   ? (offset - position)
+                                   : (page_bytes - within);
 
-        for (u64 i = 0; i < length; ++i) {
-            target[offset + i] = source[i];
+            if (!_storage->ensure_page(static_cast<usz>(page), true))
+                return -ENOMEM;
+
+            auto* target =
+                static_cast<u8*>(_storage->page_direct(static_cast<usz>(page)));
+
+            if (target == nullptr)
+                return -EIO;
+
+            for (u64 i = 0; i < chunk; ++i)
+                target[within + i] = 0;
+
+            position += chunk;
+        }
+
+        u64 done = 0;
+
+        while (done < length) {
+            const u64 position = offset + done;
+            const u64 page     = position / page_bytes;
+            const u64 within   = position % page_bytes;
+            const u64 chunk    = (length - done) < (page_bytes - within)
+                                     ? (length - done)
+                                     : (page_bytes - within);
+
+            if (!_storage->ensure_page(static_cast<usz>(page), true))
+                return -ENOMEM;
+
+            auto* target =
+                static_cast<u8*>(_storage->page_direct(static_cast<usz>(page)));
+
+            if (target == nullptr)
+                return -EIO;
+
+            for (u64 i = 0; i < chunk; ++i)
+                target[within + i] = source[done + i];
+
+            done += chunk;
         }
 
         if (offset + length > _size)
@@ -125,6 +182,9 @@ namespace astia::fs::filesystems {
             const u64 page_end      = current + page_bytes;
             const u64 visible_start = current < _size ? current : _size;
             const u64 visible_end   = page_end < _size ? page_end : _size;
+
+            if (!_storage->ensure_page(static_cast<usz>(current / page_bytes), true))
+                co_return -ENOMEM;
 
             const auto* source = static_cast<const u8*>(
                 mapping->page_direct(static_cast<usz>(current / page_bytes)));
@@ -173,12 +233,30 @@ namespace astia::fs::filesystems {
         if (length > capacity)
             return -ENOSPC;
 
-        auto* bytes = static_cast<u8*>(_storage->page_direct(0));
+        const u64 page_bytes = mm::phys_region::frame_size;
 
-        if (length < _size)
-            zero_range(bytes, length, _size);
-        else if (length > _size)
-            zero_range(bytes, _size, length);
+        // Zero the bytes the size change exposes or hides.  Unmaterialised
+        // pages already read as zero, so only materialised frames need work.
+        const u64 begin = length < _size ? length : _size;
+        const u64 end   = length < _size ? _size : length;
+
+        for (u64 position = begin; position < end;) {
+            const u64 page   = position / page_bytes;
+            const u64 within = position % page_bytes;
+            const u64 chunk  = (end - position) < (page_bytes - within)
+                                   ? (end - position)
+                                   : (page_bytes - within);
+
+            auto* target =
+                static_cast<u8*>(_storage->page_direct(static_cast<usz>(page)));
+
+            if (target != nullptr) {
+                for (u64 i = 0; i < chunk; ++i)
+                    target[within + i] = 0;
+            }
+
+            position += chunk;
+        }
 
         _size = length;
 
