@@ -119,6 +119,10 @@ def scan_cmake_links(root):
     graph = defaultdict(set)
     violations = []
     for path in sorted(root.rglob("CMakeLists.txt")):
+        relative = path.relative_to(root)
+        if any(part == "build" or part.startswith(("build-", "build_"))
+               for part in relative.parts[:-1]):
+            continue
         text = path.read_text(encoding="utf-8")
         for body in matching_call_bodies(text):
             tokens = re.findall(r"[A-Za-z0-9_.$<>{}:-]+", body)

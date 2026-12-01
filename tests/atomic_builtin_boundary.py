@@ -13,21 +13,40 @@ import sys
 import tempfile
 
 
-# (path pattern, root, suffix); suffix None means a directory tree.
-CPP_ALLOWLIST = (
-    ("kernel/include/astia/atomic.hpp", "kernel", ".hpp"),
-)
-OUT_OF_SCOPE_ALLOWLIST = (
-    ("kernel/include/astia/api/aio.h", "kernel", ".h"),
-    ("kernel/tests/init_libc.c", "kernel", ".c"),
-    ("libc/src/process/pthread.c", "libc", ".c"),
-    ("libc/src/process/semaphore.c", "libc", ".c"),
-    ("user/gnulib/**", "user", None),
-)
-ALLOWLIST = CPP_ALLOWLIST + OUT_OF_SCOPE_ALLOWLIST
-SCAN_ROOTS = ("kernel", "modules")
+# (path pattern, root, suffix); suffix None means a directory tree.  The
+# integration tree keeps the kernel under kernel/; the kernel repository is its
+# own root and has no libc/user trees, so those entries disappear.
 CPP_SUFFIXES = (".cpp", ".hpp")
 TOKEN = "__atomic_"
+
+CPP_ALLOWLIST = ()
+OUT_OF_SCOPE_ALLOWLIST = ()
+ALLOWLIST = ()
+SCAN_ROOTS = ()
+
+
+def configure(root):
+    global CPP_ALLOWLIST, OUT_OF_SCOPE_ALLOWLIST, ALLOWLIST, SCAN_ROOTS
+
+    if (root / "kernel").is_dir():
+        CPP_ALLOWLIST = (("kernel/include/astia/atomic.hpp", "kernel", ".hpp"),)
+        OUT_OF_SCOPE_ALLOWLIST = (
+            ("kernel/include/astia/api/aio.h", "kernel", ".h"),
+            ("kernel/tests/init_libc.c", "kernel", ".c"),
+            ("libc/src/process/pthread.c", "libc", ".c"),
+            ("libc/src/process/semaphore.c", "libc", ".c"),
+            ("user/gnulib/**", "user", None),
+        )
+        SCAN_ROOTS = ("kernel", "modules")
+    else:
+        CPP_ALLOWLIST = (("include/astia/atomic.hpp", "include", ".hpp"),)
+        OUT_OF_SCOPE_ALLOWLIST = (
+            ("include/astia/api/aio.h", "include", ".h"),
+            ("tests/init_libc.c", "tests", ".c"),
+        )
+        SCAN_ROOTS = ("include", "src", "tests", "modules")
+
+    ALLOWLIST = CPP_ALLOWLIST + OUT_OF_SCOPE_ALLOWLIST
 
 
 def allowlist_entry(relative_path):
@@ -154,6 +173,7 @@ def self_test():
             "mic_load_n(nullptr, __ATOMIC_RELAXED); }\n",
         )
 
+        configure(root)
         violations = scan(root)
         for violation in violations:
             print(violation)
@@ -192,6 +212,7 @@ def main():
                         default=Path(__file__).resolve().parents[2])
     parser.add_argument("--self-test", action="store_true")
     arguments = parser.parse_args()
+    configure(arguments.root)
 
     allowlist_errors = validate_allowlist(arguments.root)
     for error in allowlist_errors:
