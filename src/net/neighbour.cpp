@@ -286,6 +286,21 @@ namespace astia::net {
             address.size() > protocol_address::max_length)
             co_return error_t::einval;
 
+        // Loopback needs no L2 resolution; the send path ignores the link
+        // destination, but callers still expect a valid address.
+        {
+            link* attached = resolve_link(egress);
+
+            if (attached == nullptr)
+                co_return error_t::enodev;
+
+            if (attached->kind() == link_kind::loopback) {
+                const u8 zero[6]{};
+
+                co_return address::from_packet(zero, sizeof zero);
+            }
+        }
+
         {
             detail::lock_guard guard(entries_lock);
 
@@ -346,6 +361,12 @@ namespace astia::net {
     core::task<address> discover(link& egress, protocol_id protocol,
                                  span<const u8> address, core::cltoken token,
                                  bool nonblock) {
+        if (egress.kind() == link_kind::loopback) {
+            const u8 zero[6]{};
+
+            co_return address::from_packet(zero, sizeof zero);
+        }
+
         const auto result =
             co_await discover(link_ref::of(egress), protocol, address, token, nonblock);
 

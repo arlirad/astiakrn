@@ -232,6 +232,73 @@ namespace astia::net {
         if (protocol == protocol_id::none)
             return {};
 
+        // Local delivery: an address owned by any interface, or a prefix
+        // assigned to loopback, never leaves the host.
+        link* loopback_egress = nullptr;
+
+        for (u32 i = 0; i < devices().count(); ++i) {
+            netdev* device = devices().at(i);
+
+            if (device != nullptr && device->kind() == link_kind::loopback &&
+                device->attached() != nullptr) {
+                loopback_egress = device->attached();
+
+                break;
+            }
+        }
+
+        if (loopback_egress != nullptr) {
+            const span<const u8> target(destination.bytes, width);
+
+            for (u32 i = 0; i < devices().count(); ++i) {
+                netdev* device = devices().at(i);
+                link*   value  = device == nullptr ? nullptr : device->attached();
+
+                if (value == nullptr || value == loopback_egress)
+                    continue;
+
+                if (!value->contains_address(protocol, target))
+                    continue;
+
+                route_decision decision{};
+
+                decision.egress   = link_ref::of(*loopback_egress);
+                decision.next_hop = destination;
+                decision.source   = destination;
+
+                return decision;
+            }
+
+            for (u32 i = 0; i < loopback_egress->address_count(); ++i) {
+                const protocol_address* value = loopback_egress->address_at(i);
+
+                if (value == nullptr || value->protocol != protocol ||
+                    value->length != width)
+                    continue;
+
+                if (!prefix_matches(target.data(), value->bytes, value->prefix))
+                    continue;
+
+                const protocol_address* source =
+                    choose_source(*loopback_egress, protocol, destination);
+
+                if (source == nullptr)
+                    return {};
+
+                route_decision decision{};
+
+                decision.egress   = link_ref::of(*loopback_egress);
+                decision.next_hop = destination;
+                decision.source = address::from_address(destination.family, source->bytes,
+                                                        source->length);
+
+                if (!decision.source.valid())
+                    return {};
+
+                return decision;
+            }
+        }
+
         if (is_limited_broadcast(destination)) {
             const mm::shptr<address_helper> helper =
                 address_helper_for(destination.family);
@@ -245,6 +312,9 @@ namespace astia::net {
                 netdev* device = devices().at(i);
 
                 if (device == nullptr || device->attached() == nullptr)
+                    continue;
+
+                if (device->kind() == link_kind::loopback)
                     continue;
 
                 if (fallback == nullptr)
@@ -311,7 +381,8 @@ namespace astia::net {
                 link*   candidate = device == nullptr ? nullptr : device->attached();
 
                 if (candidate == nullptr ||
-                    candidate->protocol_address_count(protocol) == 0)
+                    candidate->protocol_address_count(protocol) == 0 ||
+                    candidate->kind() == link_kind::loopback)
                     continue;
 
                 egress = candidate;
