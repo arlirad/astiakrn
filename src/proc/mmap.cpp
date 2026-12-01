@@ -617,13 +617,14 @@ namespace astia::proc {
         if (!vma->backing->ensure_page(backing_page, true))
             return false;
 
-        // A shared lazy page becomes readable through this mapping; a write
-        // still has to split it in cow_fault(), so only a sole owner gets
-        // the write bit here.
-        const bool unique = vma->backing->uniquely_held(backing_page);
+        // A shared mapping writes straight into the backing frame, so a
+        // materialised page is writable for it.  A private lazy page still has
+        // to split in cow_fault(), so only a sole owner gets the write bit
+        // here.
+        const bool writable = vma->shared || vma->backing->uniquely_held(backing_page);
 
         const auto flags = pte_flags(
-            unique
+            writable
                 ? vma->prot
                 : static_cast<map_protection>(static_cast<u32>(vma->prot) &
                                               ~static_cast<u32>(map_protection::write)));
@@ -1962,9 +1963,10 @@ namespace astia::proc {
             if (!materialize_lazy_page(vma, virt, backing_page, write))
                 return false;
 
-            // A sole owner is writable now; a shared page stays read-only
-            // and falls through to the ordinary CoW split below.
-            if (!write || back->uniquely_held(backing_page))
+            // A shared page now points at the backing frame, and a sole private
+            // owner has its write bit back.  Only a shared private page falls
+            // through to the ordinary CoW split below.
+            if (vma->shared || !write || back->uniquely_held(backing_page))
                 return true;
         }
 
