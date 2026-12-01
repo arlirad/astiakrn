@@ -3074,8 +3074,8 @@ if (ARCH STREQUAL "x86_64")
                 ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/stop.c
                 ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/reply.c)
         astia_add_native_program(native_daemondctl
-                ${ASTIA_KERNEL_SOURCE_DIR}/../utils/coreutils/src/daemonctl.c
-                ${ASTIA_KERNEL_SOURCE_DIR}/../utils/coreutils/src)
+                ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/daemonctl.c
+                ${ASTIA_KERNEL_SOURCE_DIR}/../daemond)
         astia_add_native_program(native_ps
                 ${ASTIA_KERNEL_SOURCE_DIR}/../utils/coreutils/src/ps.c
                 ${ASTIA_KERNEL_SOURCE_DIR}/../utils/coreutils/src)
