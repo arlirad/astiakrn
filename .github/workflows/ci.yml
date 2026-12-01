@@ -25,7 +25,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
-            binutils clang-18 cmake lld-18 llvm-18 ninja-build python3
+            binutils clang-18 cmake g++-aarch64-linux-gnu gcc-aarch64-linux-gnu \
+            lld-18 llvm-18 ninja-build python3 xxd
 
       - name: Expose the pinned LLVM tools
         run: echo "/usr/lib/llvm-18/bin" >> "$GITHUB_PATH"
