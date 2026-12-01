@@ -7,7 +7,7 @@ set(ASTIA_DEVFS_MODULE_BLOB ${CMAKE_CURRENT_BINARY_DIR}/devfs_resident_blob.cpp)
 # The resident devfs is a module from the integration tree.  A bare kernel
 # checkout has no modules/, so link an empty image instead and let the
 # integration build provide the real one.
-if(EXISTS "${ASTIA_KERNEL_SOURCE_DIR}/../modules/devfs/devfs.cpp")
+if(EXISTS "${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp")
     set(ASTIA_DEVFS_MODULE_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/devfs_resident.o)
 
     add_custom_command(
@@ -21,12 +21,12 @@ if(EXISTS "${ASTIA_KERNEL_SOURCE_DIR}/../modules/devfs/devfs.cpp")
                     -I${ASTIA_KERNEL_SOURCE_DIR}/include
                     -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                     -MMD -MF ${ASTIA_DEVFS_MODULE_OBJECT}.d
-                    -c ${ASTIA_KERNEL_SOURCE_DIR}/../modules/devfs/devfs.cpp
+                    -c ${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp
                     -o ${ASTIA_DEVFS_MODULE_OBJECT}
             DEPFILE ${ASTIA_DEVFS_MODULE_OBJECT}.d
             DEPENDS
-                    ${ASTIA_KERNEL_SOURCE_DIR}/../modules/devfs/devfs.cpp
-                    ${ASTIA_KERNEL_SOURCE_DIR}/../modules/devfs/devfs.hpp
+                    ${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp
+                    ${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.hpp
             COMMENT "Compiling resident devfs boot module"
             VERBATIM)
 
