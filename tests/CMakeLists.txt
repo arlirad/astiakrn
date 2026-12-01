@@ -5,39 +5,47 @@ set(CMAKE_CXX_FLAGS "-Wall -Wextra")
 set(CMAKE_C_FLAGS "-Wall -Wextra")
 set_property(DIRECTORY PROPERTY LINK_OPTIONS "")
 option(ASTIA_CROSS_USERSPACE "Use the Clang Astia sysroot for init_libc" OFF)
+if(EXISTS "${ASTIA_KERNEL_SOURCE_DIR}/../kernel")
+    set(ASTIA_SOURCE_TREE_ROOT "${ASTIA_KERNEL_SOURCE_DIR}/..")
+else()
+    set(ASTIA_SOURCE_TREE_ROOT "${ASTIA_KERNEL_SOURCE_DIR}")
+endif()
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/AstiaCTest.cmake")
     include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/AstiaCTest.cmake")
 else()
     include(${ASTIA_KERNEL_SOURCE_DIR}/../cmake/AstiaCTest.cmake)
 endif()
 
+if(EXISTS "${ASTIA_SOURCE_TREE_ROOT}/docs/manifest.json")
 add_test(NAME astia_man_generator_layout
         COMMAND ${Python3_EXECUTABLE}
-                ${ASTIA_KERNEL_SOURCE_DIR}/../tools/man/test_syscall_layout.py)
+                ${ASTIA_SOURCE_TREE_ROOT}/tools/man/test_syscall_layout.py)
 set_tests_properties(astia_man_generator_layout PROPERTIES
         LABELS "docs;deterministic")
 add_test(NAME astia_syscall_abi_migration
         COMMAND ${Python3_EXECUTABLE}
-                ${ASTIA_KERNEL_SOURCE_DIR}/../tools/man/test_syscall_layout.py --abi-only)
+                ${ASTIA_SOURCE_TREE_ROOT}/tools/man/test_syscall_layout.py --abi-only)
 set_tests_properties(astia_syscall_abi_migration PROPERTIES
         LABELS "docs;abi;deterministic")
 add_test(NAME astia_man_generator_unit
         COMMAND ${Python3_EXECUTABLE}
-                ${ASTIA_KERNEL_SOURCE_DIR}/../tools/man/test_generate.py)
+                ${ASTIA_SOURCE_TREE_ROOT}/tools/man/test_generate.py)
 set_tests_properties(astia_man_generator_unit PROPERTIES
         LABELS "docs;deterministic")
+
+endif()
 
 # A filesystem source that no target compiles is invisible to every other
 # check: it builds, tests pass, and a fix lands in dead code.  Keep the
 # orphaned-source check next to the other repository-wide guards.
 add_test(NAME astia_filesystem_sources_are_built
         COMMAND ${Python3_EXECUTABLE}
-                ${ASTIA_KERNEL_SOURCE_DIR}/../tools/check_filesystem_sources.py)
+                ${ASTIA_SOURCE_TREE_ROOT}/tools/check_filesystem_sources.py)
 set_tests_properties(astia_filesystem_sources_are_built PROPERTIES
         LABELS "build;deterministic")
 add_test(NAME astia_filesystem_sources_guard_unit
         COMMAND ${Python3_EXECUTABLE}
-                ${ASTIA_KERNEL_SOURCE_DIR}/../tools/test_check_filesystem_sources.py)
+                ${ASTIA_SOURCE_TREE_ROOT}/tools/test_check_filesystem_sources.py)
 set_tests_properties(astia_filesystem_sources_guard_unit PROPERTIES
         LABELS "build;deterministic")
 
@@ -860,14 +868,14 @@ set_tests_properties(astia_arch_include_boundaries
 add_test(NAME astia_atomic_builtin_boundary
         COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/atomic_builtin_boundary.py
-                --root ${ASTIA_KERNEL_SOURCE_DIR}/..
+                --root ${ASTIA_SOURCE_TREE_ROOT}
                 --self-test)
 set_tests_properties(astia_atomic_builtin_boundary
         PROPERTIES LABELS "kernel;atomic;deterministic;core")
 
 add_test(NAME astia_experimental_core_removal
         COMMAND ${CMAKE_COMMAND}
-        -DASTIA_REPO_ROOT=${ASTIA_KERNEL_SOURCE_DIR}/..
+        -DASTIA_REPO_ROOT=${ASTIA_SOURCE_TREE_ROOT}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/experimental_core_removal_test.cmake)
 set_tests_properties(astia_experimental_core_removal
         PROPERTIES LABELS "kernel;deterministic")
@@ -884,7 +892,7 @@ add_test(NAME astia_nvme_warning_flags
         -DASTIA_OUTPUT=${CMAKE_CURRENT_BINARY_DIR}/warning-regression/nvme.o
         -DASTIA_CXX_COMPILER=${CMAKE_CXX_COMPILER}
         -DASTIA_KERNEL_INCLUDE=${ASTIA_KERNEL_SOURCE_DIR}/include
-        -DASTIA_SOURCE=${ASTIA_KERNEL_SOURCE_DIR}/../modules/nvme/nvme.cpp
+        -DASTIA_SOURCE=${ASTIA_KERNEL_SOURCE_DIR}/modules/nvme/nvme.cpp
         -P ${CMAKE_CURRENT_SOURCE_DIR}/production_warning_flags_test.cmake)
 add_test(NAME astia_virtio_blk_warning_flags
         COMMAND ${CMAKE_COMMAND}
@@ -892,13 +900,13 @@ add_test(NAME astia_virtio_blk_warning_flags
         -DASTIA_OUTPUT=${CMAKE_CURRENT_BINARY_DIR}/warning-regression/virtio_blk.o
         -DASTIA_CXX_COMPILER=${CMAKE_CXX_COMPILER}
         -DASTIA_KERNEL_INCLUDE=${ASTIA_KERNEL_SOURCE_DIR}/include
-        -DASTIA_SOURCE=${ASTIA_KERNEL_SOURCE_DIR}/../modules/virtio-blk/virtio_blk.cpp
+        -DASTIA_SOURCE=${ASTIA_KERNEL_SOURCE_DIR}/modules/virtio-blk/virtio_blk.cpp
         -P ${CMAKE_CURRENT_SOURCE_DIR}/production_warning_flags_test.cmake)
 
 # --- ELF fixtures: compile real images with the host toolchain and byte-embed
 # them, so the loader sees genuine gcc output rather than hand-written ELF.
 set(_fix_dir ${CMAKE_CURRENT_BINARY_DIR}/fixtures)
-set(ASTIA_MODULES_SOURCE_DIR ${ASTIA_KERNEL_SOURCE_DIR}/../modules)
+set(ASTIA_MODULES_SOURCE_DIR ${ASTIA_KERNEL_SOURCE_DIR}/modules)
 
 # Embed an object as a C++ TU exposing `unsigned char <blob_name>[]` + `_len`.
 function(astia_embed_blob out_cpp obj_path blob_name)
@@ -1084,6 +1092,7 @@ target_compile_options(astia_module_lifecycle_fixture_compile_db PRIVATE
 # the QEMU initrd rule, which do not appear in compile_commands.json.  Keep
 # this at directory scope so the entries exist even when QEMU is not found;
 # nothing links these objects.
+if(EXISTS "${ASTIA_KERNEL_SOURCE_DIR}/../dl")
 add_library(astia_dl_boot_fixture_compile_db OBJECT
         fixture_gnu.c
         fixture_semihash.c
@@ -1120,6 +1129,7 @@ target_include_directories(astia_dl_boot_fixture_compile_db PRIVATE
 target_compile_options(astia_dl_boot_fixture_compile_db PRIVATE
         -ffreestanding -fno-builtin -fno-stack-protector
         -fno-asynchronous-unwind-tables -mno-red-zone)
+endif()
 
 # ET_DYN (PIE) executable: self-contained, entry at fixture_entry, with a data
 # pointer that forces an R_X86_64_RELATIVE dynamic relocation.

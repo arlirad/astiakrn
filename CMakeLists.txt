@@ -37,6 +37,12 @@ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-exceptions -fno-rtti -mgeneral-regs
 
 # Host-side unit tests (built with the system toolchain, run via CTest).
 option(ASTIA_BUILD_TESTS "Build and register host-side unit tests" OFF)
+
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/AstiaCTest.cmake)
+
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    add_subdirectory(modules EXCLUDE_FROM_ALL)
+endif()
 option(ASTIA_EXPERIMENTAL_AARCH64
         "Expose the standalone, compile-only AArch64 bring-up port" OFF)
 find_package(Python3 COMPONENTS Interpreter REQUIRED)

@@ -25,7 +25,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
-            binutils clang-18 cmake lld-18 llvm-18 ninja-build python3
+            binutils clang-18 cmake g++-aarch64-linux-gnu gcc-aarch64-linux-gnu \
+            lld-18 llvm-18 ninja-build python3 xxd
 
       - name: Expose the pinned LLVM tools
         run: echo "/usr/lib/llvm-18/bin" >> "$GITHUB_PATH"
@@ -34,7 +35,8 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja \
             -DARCH=x86_64 -DPLATFORM=virt -DBOOT=virt \
-            -DASTIA_BUILD_TESTS=OFF \
+            -DASTIA_BUILD_TESTS=ON \
+            -DASTIA_CROSS_USERSPACE=OFF \
             -DCMAKE_BUILD_TYPE=Debug \
             -DCMAKE_C_COMPILER=clang-18 \
             -DCMAKE_CXX_COMPILER=clang++-18 \
@@ -45,3 +47,6 @@ jobs:
 
       - name: Check the image
         run: file build/src/astiakrn
+
+      - name: Run the host test suite
+        run: ctest --test-dir build --output-on-failure
