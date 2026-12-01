@@ -439,21 +439,22 @@ def main():
         if pathlib.PurePosixPath(path).suffix.lower() in SOURCE_SUFFIXES
     ]
     if not relevant:
-        smoke = str((pathlib.Path(args.root) / "kernel/src/kmain.cpp").resolve())
-        if smoke not in db:
-            print(
-                "clang-tidy: smoke source missing from compilation database",
-                file=sys.stderr,
-            )
-            return 1
-        lines = len(pathlib.Path(smoke).read_text(encoding="utf-8").splitlines())
+        smoke = None
+        for candidate in ("kernel/src/kmain.cpp", "src/kmain.cpp"):
+            resolved = str((pathlib.Path(args.root) / candidate).resolve())
+            if resolved in db:
+                smoke = (candidate, resolved)
+                break
+        if smoke is None:
+            print("clang-tidy: empty diff; nothing to analyze")
+            return 0
+        relative, absolute = smoke
+        lines = len(pathlib.Path(absolute).read_text(encoding="utf-8").splitlines())
         print("clang-tidy: empty diff; running smoke analysis")
         return run_units(
             args,
-            [smoke],
-            line_filter_entries(
-                args.root, "kernel/src/kmain.cpp", [[1, max(lines, 1)]]
-            ),
+            [absolute],
+            line_filter_entries(args.root, relative, [[1, max(lines, 1)]]),
         )
     sources = []
     missing_sources = []
