@@ -757,13 +757,10 @@ namespace astia::fs::filesystems {
             whiteout_remove(old_path);
         }
 
-        if (new_lower_type != directory_unknown && !new_upper) {
-            if (!whiteout_add(new_path))
-                return -ENOMEM;
-        }
-        else {
-            whiteout_remove(new_path);
-        }
+        // The renamed file now lives in the upper layer at new_path, so it
+        // covers any lower entry there; a whiteout would hide it again
+        // (node_type() consults the whiteouts before the upper layer).
+        whiteout_remove(new_path);
 
         return 0;
     }
