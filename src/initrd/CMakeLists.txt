@@ -1,4 +1,4 @@
-set(_astia_third_party ${ASTIA_KERNEL_SOURCE_DIR}/../third_party)
+set(_astia_third_party ${ASTIA_KERNEL_SOURCE_DIR}/vendor)
 
 # Vendored, allocation-free decoder subset.  The upstream sources are kept
 # outside the kernel tree and excluded from Astia style/format rules; this

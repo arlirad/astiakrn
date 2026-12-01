@@ -16,12 +16,12 @@ add_custom_command(
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 -MMD -MF ${ASTIA_DEVFS_MODULE_OBJECT}.d
-                -c ${ASTIA_KERNEL_SOURCE_DIR}/../modules/devfs/devfs.cpp
+                -c ${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp
                 -o ${ASTIA_DEVFS_MODULE_OBJECT}
         DEPFILE ${ASTIA_DEVFS_MODULE_OBJECT}.d
         DEPENDS
-                ${ASTIA_KERNEL_SOURCE_DIR}/../modules/devfs/devfs.cpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/../modules/devfs/devfs.hpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.hpp
         COMMENT "Compiling resident devfs boot module"
         VERBATIM)
 

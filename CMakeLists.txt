@@ -1,7 +1,11 @@
 cmake_minimum_required(VERSION 3.20)
 
 if(NOT DEFINED ASTIA_VERSION)
-    include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/AstiaVersion.cmake)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/AstiaVersion.cmake")
+        include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/AstiaVersion.cmake)
+    else()
+        include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/AstiaVersion.cmake)
+    endif()
 endif()
 
 project(astiakernel
