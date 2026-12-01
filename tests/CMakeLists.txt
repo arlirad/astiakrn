@@ -5,7 +5,11 @@ set(CMAKE_CXX_FLAGS "-Wall -Wextra")
 set(CMAKE_C_FLAGS "-Wall -Wextra")
 set_property(DIRECTORY PROPERTY LINK_OPTIONS "")
 option(ASTIA_CROSS_USERSPACE "Use the Clang Astia sysroot for init_libc" OFF)
-include(${ASTIA_KERNEL_SOURCE_DIR}/../cmake/AstiaCTest.cmake)
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/AstiaCTest.cmake")
+    include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/AstiaCTest.cmake")
+else()
+    include(${ASTIA_KERNEL_SOURCE_DIR}/../cmake/AstiaCTest.cmake)
+endif()
 
 add_test(NAME astia_man_generator_layout
         COMMAND ${Python3_EXECUTABLE}
@@ -289,6 +293,8 @@ astia_add_host_test(astia_atomic_test atomic_test.cpp)
 astia_add_test_label(astia_atomic_test "deterministic;core")
 astia_add_host_test(astia_hook_test hook_test.cpp)
 astia_add_host_test(astia_dl_test dl_test.cpp)
+# The loader host tests compile the sibling dl/ sources.
+if(EXISTS "${ASTIA_KERNEL_SOURCE_DIR}/../dl/symcount.c")
 astia_add_host_test(astia_dl_symcount_test dl_symcount_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/../dl/symcount.c)
 astia_add_test_label(astia_dl_symcount_test "dl;host;deterministic")
@@ -324,6 +330,7 @@ astia_add_test_label(astia_dl_error_test "dl;host;deterministic")
 astia_add_host_test(astia_dl_aio_wait_test dl_aio_wait_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/../dl/aio_wait.c)
 astia_add_test_label(astia_dl_aio_wait_test "dl;host;deterministic")
+endif()
 astia_add_host_test(astia_task_test
         task_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -1246,7 +1253,7 @@ astia_add_host_test(astia_initrd_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/initrd/initrd.cpp
 )
 
-set(_initrd_decoder_third_party ${ASTIA_KERNEL_SOURCE_DIR}/../third_party)
+set(_initrd_decoder_third_party ${ASTIA_VENDOR_DIR})
 set(_initrd_decoder_sources
         ${ASTIA_KERNEL_SOURCE_DIR}/src/initrd/initrd.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/initrd/decompress.cpp
@@ -2205,6 +2212,9 @@ if (ARCH STREQUAL "x86_64")
         # The libc in ring 3: the same sources the host tests link, but
         # freestanding and non-PIE, with the AIO ports as Astia's side of the
         # seams.  Userspace images link this against tests/crt0.S.
+        # Ring-3 fixtures need the sibling libc; the integration tree has it,
+        # a bare kernel checkout only runs its own host tests.
+        if(EXISTS "${ASTIA_KERNEL_SOURCE_DIR}/../libc/sources.cmake")
         include(${ASTIA_KERNEL_SOURCE_DIR}/../libc/sources.cmake)
         set(_astia_libc_abs_sources)
         foreach(_astia_libc_source IN LISTS ASTIA_LIBC_ALL_SOURCES)
@@ -3553,6 +3563,7 @@ if (ARCH STREQUAL "x86_64")
     else ()
         message(STATUS "astia: qemu-system-x86_64 not found; skipping astia_kernel_boot")
     endif ()
+        endif()
 endif ()
 
 astia_append_test_label("kernel;deterministic")

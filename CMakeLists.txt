@@ -15,6 +15,14 @@ project(astiakernel
 
 # Keep paths rooted at the kernel when it is included by the repository-level
 # IDE project.  Direct `cmake -S kernel` builds get the same value.
+# The initrd decoders are vendored in this repository; the integration tree
+# keeps the historical copy under third_party/ for older checkouts.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/vendor/zstd")
+    set(ASTIA_VENDOR_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vendor")
+else()
+    set(ASTIA_VENDOR_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third_party")
+endif()
+
 set(ASTIA_KERNEL_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}" CACHE INTERNAL
         "Astia kernel source directory")
 
