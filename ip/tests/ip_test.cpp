@@ -2,12 +2,17 @@
 #include <astia/net/checksum.hpp>
 #include <astia/net/link.hpp>
 #include <astia/net/neighbour.hpp>
+#include <astia/net/protocol.hpp>
+#include <astia/net/registry.hpp>
+#include <astia/net/route.hpp>
 
 #include "../discoverers/arp.hpp"
 #include "../headers/icmp.hpp"
 #include "../headers/ipv4.hpp"
+#include "../loopback.hpp"
 #include "../proto/icmp.hpp"
 #include "../proto/ipv4.hpp"
+#include "../types/address_helper.hpp"
 #include "support/timer_host.hpp"
 
 #include <cassert>
@@ -621,6 +626,93 @@ namespace {
     }
 } // namespace
 
+namespace {
+    struct loopback_sink final : astia::net::protocol {
+        int        calls  = 0;
+        astia::u32 length = 0;
+        astia::u8  first  = 0;
+
+        astia::net::protocol_id id() const override {
+            return astia::net::protocol_id::ipv4;
+        }
+
+        void receive(const astia::net::protocol_packet& packet) override {
+            ++calls;
+            length = packet.payload.length;
+
+            if (packet.payload.length != 0)
+                first = packet.payload.first.data()[0];
+        }
+    };
+
+    void test_loopback() {
+        astia::ip::inet_address_helper helper;
+
+        assert(astia::net::register_address_helper(helper));
+
+        assert(astia::ip::ensure_loopback());
+
+        astia::net::link* lo = astia::ip::loopback_link();
+
+        assert(lo != nullptr);
+        assert(lo->kind() == astia::net::link_kind::loopback);
+        assert(lo->protocol_address_count(astia::net::protocol_id::ipv4) == 1);
+
+        const astia::u8 loopback_bytes[4] = {127, 0, 0, 1};
+
+        const auto loopback_address = astia::net::address::from_address(
+            astia::net::address_family::inet, loopback_bytes, sizeof loopback_bytes);
+
+        const auto decision = astia::net::select_route(loopback_address);
+
+        assert(decision.has_value);
+        assert(astia::net::resolve_link(decision.value.egress) == lo);
+        assert(decision.value.next_hop == loopback_address);
+        assert(decision.value.source == loopback_address);
+
+        auto resolved = astia::net::discover(
+            *lo, astia::net::protocol_id::ipv4,
+            astia::span<const astia::u8>(loopback_bytes, sizeof loopback_bytes));
+
+        while (!resolved.done()) {
+            assert(resolved.resume());
+        }
+
+        assert(resolved.value() != nullptr);
+        assert((*resolved.value()).valid());
+        assert((*resolved.value()).length == 6);
+
+        loopback_sink sink;
+
+        astia::net::unregister_protocol(ipv4_handler);
+
+        assert(astia::net::register_protocol(sink));
+
+        astia::u8 datagram[28]{};
+
+        datagram[0] = 0x45;
+
+        auto sent = lo->send(astia::net::address{}, astia::net::protocol_id::ipv4,
+                             astia::span<const astia::u8>(datagram, sizeof datagram));
+
+        while (!sent.done()) {
+            assert(sent.resume());
+        }
+
+        assert(sent.error() == astia::error_t::enone);
+        assert(sink.calls == 1);
+        assert(sink.length == sizeof datagram);
+        assert(sink.first == 0x45);
+
+        astia::net::unregister_protocol(sink);
+
+        assert(astia::net::register_protocol(ipv4_handler));
+
+        astia::net::unregister_address_helper(helper);
+        astia::ip::remove_loopback();
+    }
+} // namespace
+
 int main() {
     astia::ip::icmp_protocol icmp;
 
@@ -641,6 +733,7 @@ int main() {
     test_arp_request_answer();
     test_arp_reply_learns();
     test_arp_discover_request();
+    test_loopback();
 
     return 0;
 }

@@ -2,12 +2,14 @@
 
 set(ASTIA_IP_SOURCES
         ip.cpp
+        loopback.cpp
         proto/ipv4.cpp
         proto/icmp.cpp
         discoverers/arp.cpp
         types/address_helper.cpp)
 
 set(ASTIA_IP_LOCAL_HEADERS
+        ${CMAKE_CURRENT_SOURCE_DIR}/loopback.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/discoverers/arp.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/proto/icmp.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/proto/ipv4.hpp
@@ -93,12 +95,17 @@ astia_add_host_unit(
                 -I${ASTIA_KERNEL_SOURCE_DIR}/tests
                 -I${CMAKE_CURRENT_SOURCE_DIR}
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/ip_test.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/loopback.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/proto/ipv4.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/types/address_helper.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/proto/icmp.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/discoverers/arp.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/net/protocol.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/net/neighbour.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/net/net.cpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/src/net/route.cpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/src/net/address_helper.cpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/src/net/control.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/core/rcu_runtime.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/cpu_relax_host.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/interrupts_host.cpp

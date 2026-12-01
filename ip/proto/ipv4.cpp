@@ -46,7 +46,11 @@ namespace astia::ip {
             unspecified = unspecified && destination[byte] == 0x00;
         }
 
-        if (!broadcast && !unspecified &&
+        // Loopback traffic was routed locally by construction, so the
+        // interface does not need to own the destination address.
+        const bool loopback = packet.egress->kind() == net::link_kind::loopback;
+
+        if (!broadcast && !unspecified && !loopback &&
             !packet.egress->contains_address(net::protocol_id::ipv4, destination))
             return;
 

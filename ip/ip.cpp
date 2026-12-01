@@ -6,6 +6,7 @@
 #include <astia/net/registry.hpp>
 
 #include "discoverers/arp.hpp"
+#include "loopback.hpp"
 #include "proto/icmp.hpp"
 #include "proto/ipv4.hpp"
 #include "types/address_helper.hpp"
@@ -26,6 +27,7 @@ namespace {
     // The async module ABI runs fini handlers synchronously inside the exit
     // task, so teardown must not suspend.
     [[gnu::destructor]] void module_exit_now() {
+        astia::ip::remove_loopback();
         astia::net::unregister_address_helper(inet_helper);
         astia::net::unregister_protocol(ipv4);
         astia::net::unregister_protocol(icmp);
@@ -78,6 +80,12 @@ astia::core::task<void> module_main() {
         astia::net::unregister_protocol(icmp);
 
         logs::error("ARP discoverer registration failed");
+
+        co_return astia::error_t::enomem;
+    }
+
+    if (!astia::ip::ensure_loopback()) {
+        logs::error("loopback device creation failed");
 
         co_return astia::error_t::enomem;
     }
