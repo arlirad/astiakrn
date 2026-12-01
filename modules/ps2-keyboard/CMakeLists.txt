@@ -1,4 +1,4 @@
-include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/AstiaCTest.cmake)
+include(${ASTIA_KERNEL_SOURCE_DIR}/cmake/AstiaCTest.cmake)
 
 set(ASTIA_PS2_SOURCES
         ps2_controller.cpp

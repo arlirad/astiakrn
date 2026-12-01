@@ -1,8 +1,8 @@
 add_library(astia_module_fixtures INTERFACE)
-include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/AstiaCTest.cmake)
+include(${ASTIA_KERNEL_SOURCE_DIR}/cmake/AstiaCTest.cmake)
 
 target_include_directories(astia_module_fixtures INTERFACE
-        ${CMAKE_CURRENT_SOURCE_DIR}/../../kernel/include)
+        ${ASTIA_KERNEL_SOURCE_DIR}/include)
 
 set(ASTIA_TYPED_HEADERS
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp
