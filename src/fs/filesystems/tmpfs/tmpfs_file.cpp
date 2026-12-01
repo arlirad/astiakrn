@@ -42,7 +42,8 @@ namespace astia::fs::filesystems {
 
         const u64 count = (_size - offset) < length ? _size - offset : length;
 
-        auto*     target     = static_cast<u8*>(buffer);
+        auto* target = static_cast<u8*>(buffer);
+
         const u64 page_bytes = mm::phys_region::frame_size;
 
         u64 done = 0;
@@ -59,12 +60,14 @@ namespace astia::fs::filesystems {
             const auto* source = static_cast<const u8*>(_storage->page_direct(page));
 
             if (source == nullptr) {
-                for (u64 i = 0; i < chunk; ++i)
+                for (u64 i = 0; i < chunk; ++i) {
                     target[done + i] = 0;
+                }
             }
             else {
-                for (u64 i = 0; i < chunk; ++i)
+                for (u64 i = 0; i < chunk; ++i) {
                     target[done + i] = source[within + i];
+                }
             }
 
             done += chunk;
@@ -90,8 +93,9 @@ namespace astia::fs::filesystems {
         if (offset >= capacity || static_cast<u64>(length) > capacity - offset)
             return -ENOSPC;
 
-        const auto* source     = static_cast<const u8*>(buffer);
-        const u64   page_bytes = mm::phys_region::frame_size;
+        const auto* source = static_cast<const u8*>(buffer);
+
+        const u64 page_bytes = mm::phys_region::frame_size;
 
         // A seek past the end leaves a hole; materialise and zero it so a
         // later read cannot observe stale frames.
@@ -107,12 +111,12 @@ namespace astia::fs::filesystems {
 
             auto* target =
                 static_cast<u8*>(_storage->page_direct(static_cast<usz>(page)));
-
             if (target == nullptr)
                 return -EIO;
 
-            for (u64 i = 0; i < chunk; ++i)
+            for (u64 i = 0; i < chunk; ++i) {
                 target[within + i] = 0;
+            }
 
             position += chunk;
         }
@@ -132,12 +136,12 @@ namespace astia::fs::filesystems {
 
             auto* target =
                 static_cast<u8*>(_storage->page_direct(static_cast<usz>(page)));
-
             if (target == nullptr)
                 return -EIO;
 
-            for (u64 i = 0; i < chunk; ++i)
+            for (u64 i = 0; i < chunk; ++i) {
                 target[within + i] = source[done + i];
+            }
 
             done += chunk;
         }
@@ -251,8 +255,9 @@ namespace astia::fs::filesystems {
                 static_cast<u8*>(_storage->page_direct(static_cast<usz>(page)));
 
             if (target != nullptr) {
-                for (u64 i = 0; i < chunk; ++i)
+                for (u64 i = 0; i < chunk; ++i) {
                     target[within + i] = 0;
+                }
             }
 
             position += chunk;
