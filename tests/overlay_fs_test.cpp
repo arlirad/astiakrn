@@ -262,6 +262,26 @@ ASTIA_TEST(overlay_renames_files_and_keeps_lower_hidden) {
     ASTIA_CHECK(f.overlay.node_type("/etc/final-name") == file_type::regular);
 }
 
+ASTIA_TEST(overlay_rename_over_a_lower_name_keeps_the_new_file) {
+    initialize_runtime();
+
+    fixture f;
+
+    // The destination exists in the lower layer only.  The renamed copy in
+    // the upper layer must be visible: a whiteout on the destination would
+    // hide it, because node_type() consults the whiteouts before the upper
+    // layer.
+    ASTIA_CHECK(write_all(f.overlay, "/etc/replacement", "replacement") == 0);
+    ASTIA_CHECK(f.overlay.rename("/etc/replacement", "/etc/astia/conf") == 0);
+    ASTIA_CHECK(f.overlay.node_type("/etc/replacement") == directory_unknown);
+    ASTIA_CHECK(f.overlay.node_type("/etc/astia/conf") == file_type::regular);
+
+    char buffer[64]{};
+
+    ASTIA_CHECK(read_all(f.overlay, "/etc/astia/conf", buffer, sizeof buffer, nullptr));
+    ASTIA_CHECK(std::strcmp(buffer, "replacement") == 0);
+}
+
 ASTIA_TEST(overlay_metadata_changes_copy_up) {
     initialize_runtime();
 
