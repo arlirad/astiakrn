@@ -3,7 +3,11 @@ if (NOT DEFINED ASTIA_REPO_ROOT)
 endif ()
 
 set(removed_reference_pattern "fib(er|re)")
-set(scan_self ":(exclude)kernel/tests/experimental_core_removal_test.cmake")
+if (EXISTS "${ASTIA_REPO_ROOT}/kernel/tests")
+    set(scan_self ":(exclude)kernel/tests/experimental_core_removal_test.cmake")
+else ()
+    set(scan_self ":(exclude)tests/experimental_core_removal_test.cmake")
+endif ()
 
 execute_process(
         COMMAND git -C "${ASTIA_REPO_ROOT}" grep -n -i -E
