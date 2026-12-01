@@ -20,6 +20,18 @@ jobs:
     steps:
       - name: Check out this kernel
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: kernel
+
+      - name: Check out the module sources
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: arlirad/astia
+          path: modules-src
+          submodules: false
+
+      - name: Link the sibling module tree
+        run: ln -s "$GITHUB_WORKSPACE/modules-src/modules" "$GITHUB_WORKSPACE/modules"
 
       - name: Install build dependencies
         run: |
@@ -32,7 +44,7 @@ jobs:
 
       - name: Configure
         run: |
-          cmake -S . -B build -G Ninja \
+          cmake -S kernel -B build -G Ninja \
             -DARCH=x86_64 -DPLATFORM=virt -DBOOT=virt \
             -DASTIA_BUILD_TESTS=OFF \
             -DASTIA_ENABLE_EXPERIMENTAL_AARCH64=ON \
