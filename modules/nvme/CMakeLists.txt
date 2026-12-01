@@ -1,7 +1,7 @@
 set(ASTIA_NVME_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/nvme.km)
 set(ASTIA_NVME_MSIX_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/nvme-msix.km)
 set(ASTIA_NVME_POLLING_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/nvme-polling.km)
-include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/AstiaCTest.cmake)
+include(${ASTIA_KERNEL_SOURCE_DIR}/cmake/AstiaCTest.cmake)
 
 option(ASTIA_NVME_FORCE_POLLING "Build the NVMe fixture without MSI-X" OFF)
 if (ASTIA_NVME_FORCE_POLLING)
