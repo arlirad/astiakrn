@@ -2956,6 +2956,7 @@ if (ARCH STREQUAL "x86_64")
                 "astia: setpgid exec ok"
                 "astia: libc.so ok"
                 "astia: dlopen ok"
+                LABELS "component;boot;qemu;kernel;deterministic"
         )
 
         astia_add_qemu_boot_test(astia_chroot
