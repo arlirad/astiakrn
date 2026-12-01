@@ -1,5 +1,5 @@
 set(ASTIA_USB_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/usb.km)
-include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/AstiaCTest.cmake)
+include(${ASTIA_KERNEL_SOURCE_DIR}/cmake/AstiaCTest.cmake)
 set(ASTIA_USB_UNIT ${CMAKE_CURRENT_BINARY_DIR}/usb_unit)
 set(ASTIA_USB_ENUMERATION_UNIT ${CMAKE_CURRENT_BINARY_DIR}/usb_enumeration_unit)
 set(ASTIA_USB_DMA_UNIT ${CMAKE_CURRENT_BINARY_DIR}/usb_dma_unit)

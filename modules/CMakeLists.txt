@@ -13,7 +13,7 @@ if(ASTIA_BUILD_TESTS)
     add_test(NAME astia_custom_command_depfiles
             COMMAND ${Python3_EXECUTABLE}
                     ${CMAKE_SOURCE_DIR}/tools/check_custom_command_depfiles.py
-                    ${CMAKE_SOURCE_DIR}/modules)
+                    ${CMAKE_CURRENT_SOURCE_DIR})
     astia_add_test_label(astia_custom_command_depfiles "build;deterministic")
     add_test(NAME astia_custom_command_depfiles_self_test
             COMMAND ${Python3_EXECUTABLE}
