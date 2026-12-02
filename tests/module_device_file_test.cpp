@@ -220,7 +220,9 @@ namespace {
 
         auto file = astia::mm::share<astia::fs::open_file>(
             node, static_cast<u32>(ASTIA_AIO_O_RDONLY));
+
         ASTIA_CHECK(file);
+
         if (file)
             file->attach_node_lease(lease);
 
@@ -299,9 +301,11 @@ ASTIA_TEST(module_device_file_open_blocks_unload_until_last_close) {
         ASTIA_CHECK(astia::mod::unload(id) == astia::mod::module_error::busy);
 
         first = {};
+
         ASTIA_CHECK(astia::mod::unload(id) == astia::mod::module_error::busy);
 
         second = {};
+
         ASTIA_CHECK(astia::mod::unload(id) == astia::mod::module_error::ok);
     }
 
