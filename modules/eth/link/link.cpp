@@ -9,8 +9,17 @@
 
 namespace astia::eth {
     bool link::attach(net::netdev& device, const mm::shptr<net::netdev>& reference) {
-        if (_bound || !reference)
+        if (!reference)
             return false;
+
+        {
+            core::spinlock_guard guard(_bind_lock);
+
+            if (_state != binding_state::free)
+                return false;
+
+            _state = binding_state::attaching;
+        }
 
         for (tx_slot& slot : _tx) {
             if (slot.buffer)
@@ -21,6 +30,10 @@ namespace astia::eth {
                     allocated.buffer.release();
                 }
 
+                core::spinlock_guard guard(_bind_lock);
+
+                _state = binding_state::free;
+
                 return false;
             }
         }
@@ -28,12 +41,24 @@ namespace astia::eth {
         _dev     = mm::shweak<net::netdev>(reference);
         _mac     = mac::from_link_address(device.address());
         _address = device.address();
-        _bound   = true;
+
+        core::spinlock_guard guard(_bind_lock);
+
+        _state = binding_state::bound;
 
         return true;
     }
 
     void link::detach() {
+        {
+            core::spinlock_guard guard(_bind_lock);
+
+            if (_state != binding_state::bound)
+                return;
+
+            _state = binding_state::detaching;
+        }
+
         // Reclaim queued requests while this module is still mapped; their
         // callbacks point into link::reclaim.
         if (auto device = _dev.lock())
@@ -51,7 +76,10 @@ namespace astia::eth {
         _dev     = {};
         _mac     = {};
         _address = {};
-        _bound   = false;
+
+        core::spinlock_guard guard(_bind_lock);
+
+        _state = binding_state::free;
     }
 
     net::link_kind link::kind() const {
