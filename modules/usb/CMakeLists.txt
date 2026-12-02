@@ -149,21 +149,23 @@ if(ASTIA_BUILD_TESTS)
     set_tests_properties(usb_xhci_stop_quarantine_policy PROPERTIES
             LABELS "module;usb;xhci;host;deterministic")
     astia_add_test_label(usb_xhci_stop_quarantine_policy "sanitizer-host-support")
-    add_test(NAME usb_xhci_qemu_enumeration
-            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/run-qemu.sh)
-    set_tests_properties(usb_xhci_qemu_enumeration PROPERTIES
-            LABELS "module;usb;xhci;qemu;deterministic"
-            ENVIRONMENT "ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR}"
-            FIXTURES_REQUIRED astia-qemu-artifacts
-            RESOURCE_LOCK "astia-qemu;astia-build-tree")
-    add_test(NAME usb_xhci_qemu_rollback
-            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/run-qemu.sh)
-    set_tests_properties(usb_xhci_qemu_rollback PROPERTIES
-            LABELS "module;usb;xhci;qemu;deterministic"
-            ENVIRONMENT
-            "ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR};ASTIA_USB_ROLLBACK_TEST=1;ASTIA_USB_MODULE=${CMAKE_CURRENT_BINARY_DIR}/usb-failure.km;ASTIA_USB_MODULE_TARGET=usb_failure_module"
-            FIXTURES_REQUIRED astia-qemu-artifacts
-            RESOURCE_LOCK "astia-qemu;astia-build-tree")
+    if(ASTIA_MODULE_QEMU)
+        add_test(NAME usb_xhci_qemu_enumeration
+                COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/run-qemu.sh)
+        set_tests_properties(usb_xhci_qemu_enumeration PROPERTIES
+                LABELS "module;usb;xhci;qemu;deterministic"
+                ENVIRONMENT "ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR}"
+                FIXTURES_REQUIRED astia-qemu-artifacts
+                RESOURCE_LOCK "astia-qemu;astia-build-tree")
+        add_test(NAME usb_xhci_qemu_rollback
+                COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/run-qemu.sh)
+        set_tests_properties(usb_xhci_qemu_rollback PROPERTIES
+                LABELS "module;usb;xhci;qemu;deterministic"
+                ENVIRONMENT
+                "ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR};ASTIA_USB_ROLLBACK_TEST=1;ASTIA_USB_MODULE=${CMAKE_CURRENT_BINARY_DIR}/usb-failure.km;ASTIA_USB_MODULE_TARGET=usb_failure_module"
+                FIXTURES_REQUIRED astia-qemu-artifacts
+                RESOURCE_LOCK "astia-qemu;astia-build-tree")
+    endif()
 endif()
 
 add_custom_target(usb_qemu_capability_smoke

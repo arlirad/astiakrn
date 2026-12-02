@@ -74,8 +74,7 @@ namespace astia::dev {
     void device_file::detach() {
         io::request* requests[max_pending_requests]{};
 
-        bool retained[max_pending_requests]{};
-        u32  count = 0;
+        u32 count = 0;
 
         {
             core::spinlock_guard guard(pending_lock_);
@@ -90,18 +89,20 @@ namespace astia::dev {
                     continue;
 
                 requests[count] = pending_[i];
-                retained[count] = true;
 
                 ++count;
             }
         }
 
+        // The keep-alive above lets cancel and untrack run on a request whose
+        // submitting scope has already returned.  Untracking drops the entry's
+        // own counted reference: once a detached device has cancelled the
+        // request its stay is over, and the engine's cancellation path is the
+        // only thing left to release the submitter's reference.
         for (u32 i = 0; i < count; ++i) {
-            if (requests[i] != nullptr)
-                requests[i]->cancel_device(true, core::cancel_reason::detach);
-
-            if (retained[i])
-                requests[i]->release_for_device();
+            requests[i]->cancel_device(true, core::cancel_reason::detach);
+            untrack_request(*requests[i]);
+            requests[i]->release_for_device();
         }
     }
 
@@ -233,6 +234,13 @@ namespace astia::dev {
 
         const long result = value->submit(request);
 
+        // Ownership rule: a parked entry owns a counted reference to a
+        // lifetime-tracked operation (track_request took it above), and that
+        // reference is what keeps the request descriptor alive after this
+        // call returns.  A request whose operation has no managed lifetime —
+        // a synchronous adapter's stack operation — cannot be kept: cancel it
+        // and drop the entry before returning, or a later wake would
+        // dereference the caller's dead stack frame.
         if (result == 0 && !request.complete() && !request.stable()) {
             request.cancel_device(false);
             untrack_request(request);

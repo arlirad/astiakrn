@@ -12,6 +12,7 @@ case "$artifact_build" in
     /*) ;;
     *) artifact_build=$root/$artifact_build ;;
 esac
+. "$root/modules/kernel-image.sh"
 source_image=${VIRTIO_BLK_IMAGE:-$root/modules/virtio-blk/fixture.raw}
 image=${VIRTIO_BLK_CASE_IMAGE:-$build/fixture.raw}
 timeout_seconds=${VIRTIO_BLK_TIMEOUT:-40}
@@ -25,10 +26,10 @@ if [ -z "${ASTIA_TEST_BUILD:-}" ]; then
     cmake -S "$root" -B "$build" -DARCH=x86_64 -DPLATFORM=virt -DBOOT=virt \
         -DASTIA_RUNTIME_SKIP_LIFECYCLE=ON
     cmake --build "$build" --target astiakrn_runtime virtio_blk_module
-    kernel=$build/kernel/src/astiakrn_runtime
+    kernel=$(astia_kernel_image "$build" astiakrn_runtime)
 else
     cmake --build "$artifact_build" --target astiakrn_module_runtime virtio_blk_module
-    kernel=$artifact_build/kernel/src/astiakrn_module_runtime
+    kernel=$(astia_kernel_image "$artifact_build" astiakrn_module_runtime)
 fi
 mkdir -p "$build"
 cp "$source_image" "$image"

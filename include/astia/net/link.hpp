@@ -100,9 +100,42 @@ namespace astia::net {
         bool operator==(const link_ref&) const = default;
     };
 
-    /// Resolves `value` to the live link, or nullptr once the device detached
-    /// or the link object went away.  Never dereferences a stale pointer.
-    link* resolve_link(const link_ref& value);
+    /// A re-resolving lease on a link.  It stores the handle, never the
+    /// object: every access resolves through the registry again, so a detach
+    /// between acquisition and use yields nullptr instead of freed memory.
+    /// Use the result immediately; do not cache a pointer from `get()`.
+    class link_lease {
+        public:
+        link_lease() = default;
+
+        explicit link_lease(const link_ref& value) : _ref(value) {}
+
+        link* get() const;
+
+        link* operator->() const {
+            return get();
+        }
+
+        link& operator*() const {
+            return *get();
+        }
+
+        explicit operator bool() const {
+            return get() != nullptr;
+        }
+
+        const link_ref& ref() const {
+            return _ref;
+        }
+
+        private:
+        link_ref _ref{};
+    };
+
+    /// Resolves `value` to a lease on the live link, or an empty lease once
+    /// the device detached or the link object went away.  Never dereferences a
+    /// stale pointer.
+    link_lease resolve_link(const link_ref& value);
 
     /// One protocol address assigned to a link (IPv4, IPv6, ...).  Bounded so
     /// a link never allocates; bytes stay in protocol order.  `prefix` is the

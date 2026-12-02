@@ -3697,7 +3697,7 @@ void test_link_teardown_aborts_connection() {
 
     link.invalidate_identity();
 
-    assert(astia::net::resolve_link(handle) == nullptr);
+    assert(astia::net::resolve_link(handle).get() == nullptr);
 
     protocol.link_down(handle);
 
@@ -3717,11 +3717,11 @@ void test_stale_link_handle_does_not_dereference() {
 
     const astia::net::link_ref stale = astia::net::link_ref::of(*transient);
 
-    assert(astia::net::resolve_link(stale) == transient);
+    assert(astia::net::resolve_link(stale).get() == transient);
 
     delete transient;
 
-    assert(astia::net::resolve_link(stale) == nullptr);
+    assert(astia::net::resolve_link(stale).get() == nullptr);
 }
 
 int main() {

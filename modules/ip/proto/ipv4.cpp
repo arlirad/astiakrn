@@ -80,7 +80,7 @@ namespace astia::ip {
         if (request.token.canceled())
             co_return error_t::ecanceled;
 
-        if (request.egress == nullptr || request.builder == nullptr ||
+        if (!request.egress || request.builder == nullptr ||
             request.source.family != net::address_family::inet ||
             request.source.length != ipv4_address::size ||
             request.destination.family != net::address_family::inet ||
@@ -116,8 +116,12 @@ namespace astia::ip {
         header->checksum_value =
             net::internet_checksum_value(header_bytes, sizeof *header);
 
-        co_return co_await request.egress->send(request.link_destination,
-                                                net::protocol_id::ipv4,
-                                                request.builder->data(), request.token);
+        net::link_lease egress = net::resolve_link(request.egress);
+
+        if (!egress)
+            co_return error_t::enodev;
+
+        co_return co_await egress->send(request.link_destination, net::protocol_id::ipv4,
+                                        request.builder->data(), request.token);
     }
 } // namespace astia::ip

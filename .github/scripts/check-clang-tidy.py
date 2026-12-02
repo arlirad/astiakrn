@@ -51,41 +51,25 @@ UNSUPPORTED_FILES = {
 # the compilation database: they are built with bespoke flags (freestanding,
 # -nostdlib, custom linkers) by design.  Detect them from the build files
 # instead of keeping a hand-maintained deny list that every new fixture has to
-# extend.  The module helpers expand to `add_custom_command` internally, so
-# their recipes are matched by name too.
+# extend.  The helper functions below expand to add_custom_command recipes, so
+# their sources are just as absent from the database.
 CUSTOM_COMMAND_PATTERN = re.compile(
-    r"(?:add_custom_command|astia_add_module_object|astia_add_host_unit)\s*"
-    r"\(((?:[^()]|\([^()]*\))*)\)",
+    r"(?:add_custom_command|astia_add_host_unit|astia_add_module_object)"
+    r"\s*\(((?:[^()]|\([^()]*\))*)\)",
     re.S,
 )
-_CUSTOM_COMMAND_CACHE: dict[str, set[tuple[str, str]]] = {}
+SOURCE_LIST_PATTERN = re.compile(
+    r"set\s*\(\s*ASTIA_\w+_SOURCES\s+((?:[^()]|\([^()]*\))*)\)", re.S
+)
+_CUSTOM_COMMAND_CACHE: dict[str, set[str]] = {}
 
 
-def custom_source_key(directory: str, raw: str) -> tuple[str, str]:
-    for prefix in (
-        "${CMAKE_CURRENT_SOURCE_DIR}/",
-        "${CMAKE_SOURCE_DIR}/",
-        "${ASTIA_KERNEL_SOURCE_DIR}/",
-    ):
-        if raw.startswith(prefix):
-            raw = raw[len(prefix) :]
-
-            break
-
-    path = pathlib.PurePosixPath(raw)
-
-    if path.parent.as_posix() == ".":
-        return directory, path.name
-
-    return str(pathlib.PurePosixPath(directory) / path.parent), path.name
-
-
-def custom_command_sources(root: pathlib.Path) -> set[tuple[str, str]]:
+def custom_command_sources(root: pathlib.Path) -> set[str]:
     key = str(root)
     cached = _CUSTOM_COMMAND_CACHE.get(key)
     if cached is not None:
         return cached
-    sources: set[tuple[str, str]] = set()
+    sources: set[str] = set()
     for cmake in root.rglob("CMakeLists.txt"):
         try:
             text = cmake.read_text(encoding="utf-8", errors="replace")
@@ -96,11 +80,17 @@ def custom_command_sources(root: pathlib.Path) -> set[tuple[str, str]]:
         except ValueError:
             continue
         for block in CUSTOM_COMMAND_PATTERN.findall(text):
-            for match in re.finditer(r"[\w./${}+-]+\.(?:cpp|cc|c)", block):
-                raw = match.group(0)
-
-                sources.add(custom_source_key(directory, raw))
-                sources.add(("", pathlib.PurePosixPath(raw).name))
+            for prefix in (
+                "${CMAKE_CURRENT_SOURCE_DIR}/",
+                "${CMAKE_SOURCE_DIR}/",
+                "${ASTIA_KERNEL_SOURCE_DIR}/",
+            ):
+                block = block.replace(prefix, "")
+            for match in re.finditer(r"[\w./+-]+\.(?:cpp|cc|c)", block):
+                sources.add(str(pathlib.PurePosixPath(directory) / match.group(0)))
+        for block in SOURCE_LIST_PATTERN.findall(text):
+            for match in re.finditer(r"[\w./+-]+\.(?:cpp|cc|c)", block):
+                sources.add(str(pathlib.PurePosixPath(directory) / match.group(0)))
     _CUSTOM_COMMAND_CACHE[key] = sources
     return sources
 CONFIG = pathlib.Path(__file__).with_name("clang-tidy-config.yml").resolve()
@@ -498,10 +488,7 @@ def main():
             sources.append((path, absolute))
         elif path.startswith(UNSUPPORTED_PREFIXES) or path in UNSUPPORTED_FILES:
             print(f"clang-tidy: explicitly unsupported source: {path}")
-        elif (
-            str(pathlib.PurePosixPath(path).parent),
-            pathlib.PurePosixPath(path).name,
-        ) in custom_command_sources(pathlib.Path(args.root)):
+        elif path in custom_command_sources(pathlib.Path(args.root)):
             print(f"clang-tidy: custom-command source not analyzed: {path}")
         else:
             missing_sources.append(path)

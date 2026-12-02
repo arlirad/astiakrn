@@ -24,8 +24,10 @@ namespace astia::net {
 
     /// Egress counterpart: the payload already sits at the back of
     /// `builder`; each layer prepends its header and passes the request on.
+    /// `egress` is a handle so the link is resolved at the point of
+    /// transmission, after every suspension.
     struct protocol_tx {
-        link*       egress = nullptr;
+        link_ref    egress{};
         address     link_destination{};
         address     source{};
         address     destination{};
