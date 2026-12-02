@@ -58,6 +58,22 @@ add_test(NAME astia_filesystem_sources_guard_unit
 set_tests_properties(astia_filesystem_sources_guard_unit PROPERTIES
         LABELS "build;deterministic")
 
+# The depfile guard registers here, not in modules/, because this directory is
+# processed after the top-level enable_testing(); add_test in modules/ runs
+# before it and never reaches CTest.  The ordering itself is tracked in #37.
+add_test(NAME astia_custom_command_depfiles
+        COMMAND ${Python3_EXECUTABLE}
+                ${ASTIA_SOURCE_TREE_ROOT}/tools/check_custom_command_depfiles.py
+                ${ASTIA_KERNEL_SOURCE_DIR})
+set_tests_properties(astia_custom_command_depfiles PROPERTIES
+        LABELS "build;deterministic")
+add_test(NAME astia_custom_command_depfiles_self_test
+        COMMAND ${Python3_EXECUTABLE}
+                ${ASTIA_SOURCE_TREE_ROOT}/tools/check_custom_command_depfiles.py
+                --self-test)
+set_tests_properties(astia_custom_command_depfiles_self_test PROPERTIES
+        LABELS "build;deterministic")
+
 find_package(Threads REQUIRED)
 find_program(ASTIA_OBJDUMP NAMES llvm-objdump objdump REQUIRED)
 
