@@ -23,34 +23,42 @@ namespace astia::ip {
         }
     } // namespace
 
-    bool arp_discoverer::supports(const net::link& egress,
-                                  net::protocol_id protocol) const {
-        return protocol == net::protocol_id::ipv4 && egress.local_address().valid();
+    bool arp_discoverer::supports(const net::link_ref& egress,
+                                  net::protocol_id     protocol) const {
+        const net::link_lease target = net::resolve_link(egress);
+
+        return protocol == net::protocol_id::ipv4 && target &&
+               target->local_address().valid();
     }
 
-    core::task<void> arp_discoverer::discover(net::link&       egress,
-                                              net::protocol_id protocol,
-                                              span<const u8>   address,
-                                              core::cltoken    token) {
+    core::task<void> arp_discoverer::discover(const net::link_ref& egress,
+                                              net::protocol_id     protocol,
+                                              span<const u8>       address,
+                                              core::cltoken        token) {
         if (token.canceled())
             co_return error_t::ecanceled;
 
         if (protocol != net::protocol_id::ipv4 || address.size() != ipv4_address::size)
             co_return error_t::einval;
 
-        const net::address& local = egress.local_address();
+        const net::link_lease target = net::resolve_link(egress);
+
+        if (!target)
+            co_return error_t::enodev;
+
+        const net::address& local = target->local_address();
 
         if (!local.valid() || local.length != eth::mac::size)
             co_return error_t::enodev;
 
         ipv4_address sender{};
 
-        if (!local_ipv4(egress, sender))
+        if (!local_ipv4(*target, sender))
             co_return error_t::enodev;
 
         arp_packet request{};
 
-        request.header.hardware_type   = egress.hardware();
+        request.header.hardware_type   = target->hardware();
         request.header.protocol_type   = eth::ethertype::ipv4;
         request.header.hardware_length = local.length;
         request.header.protocol_length = ipv4_address::size;
@@ -60,8 +68,8 @@ namespace astia::ip {
         memcpy(request.sender_protocol().data(), sender.bytes(), ipv4_address::size);
         memcpy(request.target_protocol().data(), address.data(), ipv4_address::size);
 
-        co_return co_await egress.send(eth::mac::broadcast_address().to_link_address(),
-                                       net::protocol_id::arp, request.bytes(), token);
+        co_return co_await target->send(eth::mac::broadcast_address().to_link_address(),
+                                        net::protocol_id::arp, request.bytes(), token);
     }
 
     net::protocol_id arp_protocol::id() const {

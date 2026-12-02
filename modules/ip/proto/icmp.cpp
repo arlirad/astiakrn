@@ -153,7 +153,7 @@ namespace astia::ip {
             if (length != 0) {
                 net::protocol_tx request{};
 
-                request.egress           = packet.egress;
+                request.egress           = net::link_ref::of(*packet.egress);
                 request.link_destination = packet.link_source;
                 request.source           = packet.destination;
                 request.destination      = packet.source;

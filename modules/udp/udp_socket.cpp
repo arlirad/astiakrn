@@ -136,8 +136,8 @@ namespace astia::udp {
             !path.link_destination.valid())
             co_return -EINVAL;
 
-        net::link* egress = net::resolve_link(path.egress);
-        if (egress == nullptr)
+        net::link_lease egress = net::resolve_link(path.egress);
+        if (!egress)
             co_return -ENODEV;
 
         if (payload.size() > 65535 - header_bytes)
@@ -183,7 +183,7 @@ namespace astia::udp {
 
         net::protocol_tx request{};
 
-        request.egress           = egress;
+        request.egress           = path.egress;
         request.link_destination = path.link_destination;
         request.source           = path.source;
         request.destination      = path.destination;
