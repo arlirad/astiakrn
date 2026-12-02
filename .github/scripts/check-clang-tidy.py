@@ -80,7 +80,12 @@ def custom_command_sources(root: pathlib.Path) -> set[str]:
         except ValueError:
             continue
         for block in CUSTOM_COMMAND_PATTERN.findall(text):
-            block = block.replace("${CMAKE_CURRENT_SOURCE_DIR}/", "")
+            for prefix in (
+                "${CMAKE_CURRENT_SOURCE_DIR}/",
+                "${CMAKE_SOURCE_DIR}/",
+                "${ASTIA_KERNEL_SOURCE_DIR}/",
+            ):
+                block = block.replace(prefix, "")
             for match in re.finditer(r"[\w./+-]+\.(?:cpp|cc|c)", block):
                 sources.add(str(pathlib.PurePosixPath(directory) / match.group(0)))
         for block in SOURCE_LIST_PATTERN.findall(text):
