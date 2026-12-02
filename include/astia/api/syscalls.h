@@ -160,6 +160,7 @@ enum {
     SYS_TIMES                 = 83,
     SYS_SETITIMER             = 84,
     SYS_GETITIMER             = 85,
+    SYS_PIVOT_ROOT            = 86,
 };
 
 /* System power operations for astia_power().  These values are part of the
@@ -803,6 +804,13 @@ static inline long astia_chdir(const char* path) {
 
 static inline long astia_chroot(const char* path) {
     return astia_raw6(SYS_CHROOT, (long) path, 0, 0, 0, 0, 0);
+}
+
+/* Make new_root the filesystem root and move the current root, with every
+ * mount below it, underneath put_old.  Requires effective UID zero; the caller
+ * must own the filesystem root (root is "/"). */
+static inline long astia_pivot_root(const char* new_root, const char* put_old) {
+    return astia_raw6(SYS_PIVOT_ROOT, (long) new_root, (long) put_old, 0, 0, 0, 0);
 }
 
 /* Request a whole-system power transition.  Shutdown enters the ordered ACPI S5
