@@ -19,9 +19,13 @@ function(astia_add_module_object)
     if(NOT M_OUTPUT OR NOT M_SOURCE)
         message(FATAL_ERROR "astia_add_module_object requires OUTPUT and SOURCE")
     endif()
+    # Modules run in the kernel and never save FPU state; keep the compiler
+    # off SSE the same way the kernel is built.  Without this clang emits
+    # movss/movaps for plain copies, and an SSE store to a device BAR is not
+    # emulated by KVM (KVM internal error, suberror 1).
     _astia_add_compile_command(
             "${M_OUTPUT}"
-            COMMAND ${CMAKE_CXX_COMPILER} ${M_COMPILE_OPTIONS}
+            COMMAND ${CMAKE_CXX_COMPILER} -mgeneral-regs-only ${M_COMPILE_OPTIONS}
                     -c "${M_SOURCE}" -o "${M_OUTPUT}"
             DEPENDS "${M_SOURCE}" ${M_DEPENDS}
             COMMENT "${M_COMMENT}")
