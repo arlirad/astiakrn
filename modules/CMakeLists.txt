@@ -10,6 +10,12 @@ set(ASTIA_ARCH_INCLUDE_DIR
 include(${CMAKE_SOURCE_DIR}/cmake/AstiaCompile.cmake)
 include(${ASTIA_KERNEL_SOURCE_DIR}/cmake/AstiaCTest.cmake)
 
+find_program(ASTIA_MODULE_QEMU qemu-system-x86_64)
+if(ASTIA_BUILD_TESTS AND NOT ASTIA_MODULE_QEMU)
+    message(STATUS
+            "Astia modules: qemu-system-x86_64 not found; skipping module QEMU tests")
+endif()
+
 if(ASTIA_BUILD_TESTS)
     add_test(NAME astia_custom_command_depfiles
             COMMAND ${Python3_EXECUTABLE}
