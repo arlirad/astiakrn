@@ -201,6 +201,14 @@ if(ASTIA_BUILD_TESTS)
                 FIXTURES_REQUIRED astia-qemu-artifacts
                 RESOURCE_LOCK "astia-qemu;astia-build-tree")
         if(ASTIA_USB_QEMU AND TARGET astia_usb_keyboard_iso)
+            add_test(NAME usb_keyboard_prepare
+                    COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR}
+                            --target astia_usb_keyboard_iso)
+            set_tests_properties(usb_keyboard_prepare PROPERTIES
+                    LABELS "build;module;usb;xhci;hid;keyboard;deterministic"
+                    FIXTURES_SETUP usb-keyboard-artifacts
+                    RESOURCE_LOCK astia-build-tree
+                    TIMEOUT 300)
             add_test(NAME usb_keyboard_qemu
                     COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/run-keyboard-qemu.sh
                             ${ASTIA_USB_QEMU}
@@ -209,7 +217,7 @@ if(ASTIA_BUILD_TESTS)
             set_tests_properties(usb_keyboard_qemu PROPERTIES
                     LABELS "module;usb;xhci;hid;keyboard;ttv0;qemu;deterministic"
                     TIMEOUT 120
-                    FIXTURES_REQUIRED astia-qemu-artifacts
+                    FIXTURES_REQUIRED "astia-qemu-artifacts;usb-keyboard-artifacts"
                     RESOURCE_LOCK "astia-qemu;astia-build-tree")
         endif()
     endif()
