@@ -9,9 +9,10 @@ namespace astia::ip {
     /// link reports HTYPE/HLEN correctly.
     class arp_discoverer final : public net::discoverer {
         public:
-        bool supports(const net::link& egress, net::protocol_id protocol) const override;
+        bool supports(const net::link_ref& egress,
+                      net::protocol_id     protocol) const override;
 
-        core::task<void> discover(net::link& egress, net::protocol_id protocol,
+        core::task<void> discover(const net::link_ref& egress, net::protocol_id protocol,
                                   span<const u8> address, core::cltoken token) override;
     };
 

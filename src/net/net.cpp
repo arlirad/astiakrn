@@ -55,6 +55,15 @@ namespace astia::net {
                 }
             }
         }
+
+        link* find_live_locked(link_registry& registry, const link_ref& value) {
+            for (const link_slot& slot : registry.slots) {
+                if (slot.identity == value.identity)
+                    return slot.value;
+            }
+
+            return nullptr;
+        }
     } // namespace
 
     registry& devices() {
@@ -104,20 +113,29 @@ namespace astia::net {
         return link_ref{value.identity()};
     }
 
-    link* resolve_link(const link_ref& value) {
-        if (!value)
+    link* link_lease::get() const {
+        if (!_ref)
             return nullptr;
 
         link_registry& registry = live_links();
 
         core::spinlock_guard guard(registry.lock);
 
-        for (const link_slot& slot : registry.slots) {
-            if (slot.identity == value.identity)
-                return slot.value;
-        }
+        return find_live_locked(registry, _ref);
+    }
 
-        return nullptr;
+    link_lease resolve_link(const link_ref& value) {
+        if (!value)
+            return {};
+
+        link_registry& registry = live_links();
+
+        core::spinlock_guard guard(registry.lock);
+
+        if (find_live_locked(registry, value) == nullptr)
+            return {};
+
+        return link_lease{value};
     }
 
     void netdev::dispatch_rx(packet_view packet) {
