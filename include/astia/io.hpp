@@ -31,13 +31,28 @@ extern "C" void __tsan_release(void const*);
 //         done, and nothing moved (a read at end of file).  See complete().
 //   < 0   -errno: done with an error
 //
-// A request is a *stable* object for its whole flight.  The engine builds
-// it inside the parked-operation slot and hands the same reference back on
-// every resume, so a device may stash device_state (a DMA descriptor, a
-// sector list, a controller tag) and expect to find it again.  That is the
-// property a retry-by-signature contract cannot offer: `read(buf, len, off)`
-// identifies an operation only by its arguments, and two parked reads on the
-// same descriptor are indistinguishable.
+// Ownership rule: a parked entry may keep a request only when that request's
+// operation is lifetime-tracked — heap-allocated and reference-counted, which
+// is what operation::heap_owned(true) declares.  The entry takes a counted
+// reference through retain_for_device(); that reference keeps the operation,
+// and the request descriptor embedded in it, alive after the submitting scope
+// returns.  stable() reports exactly this property, so a request built from a
+// stack operation (a synchronous adapter) is never retained: the device layer
+// must complete it inline or cancel it and drop it before returning.  Buffers
+// are the submitting engine's concern: the ring pins user pages for the whole
+// flight, and a kernel caller keeps its buffer alive for the call.
+//
+// A request is therefore a *stable* object for its whole flight.  The engine
+// builds it inside the lifetime-tracked operation and hands the same
+// reference back on every resume, so a device may stash device_state (a DMA
+// descriptor, a sector list, a controller tag) and expect to find it again.
+// A device must identify a parked request through the reference the engine
+// hands it on re-drive, never by keeping the address of the request it was
+// first given: the engine may cancel and drop an untracked request as soon as
+// submit() returns.  That is the property a retry-by-signature contract
+// cannot offer: `read(buf, len, off)` identifies an operation only by its
+// arguments, and two parked reads on the same descriptor are
+// indistinguishable.
 //
 // stage is the device's own continuation counter.  It is 0 at first
 // submission and whatever the device set before parking, so a multi-step
@@ -304,11 +319,19 @@ namespace astia::io {
             _owner = value;
         }
 
-        bool stable() const {
-            return _operation != nullptr;
-        }
+        /// True when this request's operation is lifetime-tracked: heap-owned
+        /// and reference-counted, so a retained reference keeps the request
+        /// descriptor alive past submit().  False for an operation built on a
+        /// caller's stack, which dies with the submitting scope; a device
+        /// layer must not park such a request.
+        bool stable() const;
 
+        /// Take the counted reference a parked entry needs.  Refused for an
+        /// operation without a managed lifetime: incrementing its reference
+        /// count would not keep it alive.  The device layer turns the refusal
+        /// into -EAGAIN before the submitting scope can return.
         bool retain_for_device();
+
         void release_for_device();
 
         void stretch(void* buffer, u32 length, u64 offset) {
@@ -501,12 +524,22 @@ namespace astia::io {
         friend class request;
 
         public:
+        /// Declare this operation lifetime-tracked: it is heap-allocated, and
+        /// the last counted reference frees it.  Set once, immediately after
+        /// allocation and before the request is published to any engine.
         void heap_owned(bool value) {
             _heap_owned = value;
         }
 
+        /// True when a retained reference really owns this operation.  A
+        /// stack operation has no managed lifetime: its reference count must
+        /// never be used as a keep-alive.
+        bool lifetime_tracked() const {
+            return _heap_owned;
+        }
+
         bool retain_for_device() {
-            if (_request._operation != this)
+            if (_request._operation != this || !_heap_owned)
                 return false;
 
             astia::atomic_ref<u32>(_refs).add_fetch(1u, astia::memory_order::acq_rel);
@@ -696,6 +729,10 @@ namespace astia::io {
 
     inline bool request::park_device() {
         return _operation != nullptr && _operation->park_device();
+    }
+
+    inline bool request::stable() const {
+        return _operation != nullptr && _operation->lifetime_tracked();
     }
 
     inline bool request::retain_for_device() {
