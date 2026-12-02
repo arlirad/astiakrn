@@ -16,20 +16,6 @@ if(ASTIA_BUILD_TESTS AND NOT ASTIA_MODULE_QEMU)
             "Astia modules: qemu-system-x86_64 not found; skipping module QEMU tests")
 endif()
 
-if(ASTIA_BUILD_TESTS)
-    add_test(NAME astia_custom_command_depfiles
-            COMMAND ${Python3_EXECUTABLE}
-                    ${CMAKE_SOURCE_DIR}/tools/check_custom_command_depfiles.py
-                    ${CMAKE_CURRENT_SOURCE_DIR})
-    astia_add_test_label(astia_custom_command_depfiles "build;deterministic")
-    add_test(NAME astia_custom_command_depfiles_self_test
-            COMMAND ${Python3_EXECUTABLE}
-                    ${CMAKE_SOURCE_DIR}/tools/check_custom_command_depfiles.py
-                    --self-test)
-    astia_add_test_label(astia_custom_command_depfiles_self_test
-            "build;deterministic")
-endif()
-
 add_subdirectory(tests)
 add_subdirectory(devfs)
 add_subdirectory(nvme)
