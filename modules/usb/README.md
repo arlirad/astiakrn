@@ -16,7 +16,9 @@ The xHCI module enables bus mastering, allocates page-aligned DMA rings and
 contexts, resets a port, enables a slot, performs Address Device and control
 transfers, configures a HID interrupt endpoint, requests boot protocol, and
 routes decoded input through the kernel's selected `/dev/ttv0` backend. The
-serial fallback remains independent.
+interrupt endpoint is serviced by a 1 ms polling timer: the driver keeps MSI-X
+masked so the event ring stays under explicit software control. The serial
+fallback remains independent.
 
 The parser rejects truncated and zero-length descriptors, invalid standard
 lengths, malformed HID descriptors, endpoint zero descriptors, reserved
@@ -28,6 +30,10 @@ otherwise ignored.
 Build the ET_REL object and host tests with CMake. The host test includes a
 synthetic xHCI register image and exercises setup, TRB, ring, cancellation,
 descriptor, keyboard lifecycle, report, keymap, modifier, and rollover paths.
-`usb_qemu_keyboard_vga_smoke` verifies the QEMU xHCI, `usb-kbd`, and VGA
-topology. Set `ASTIA_USB_VGA_ISO` to additionally boot an ISO and deliver
-sample keys through QMP.
+`usb_keyboard_qemu` builds a GRUB Multiboot2 ISO containing the module and a
+`/dev/ttv0` reader, boots it with `qemu-system-x86_64`, waits for
+`usb: keyboard ready` and `USB_READY`, injects `a`, `b`, `c`, Enter through
+QMP, and requires `USB_KEYS:abc` from the reader. It attaches a QEMU
+`qemu-xhci` controller and `usb-kbd` device, so it exercises the complete
+enumeration → HID boot protocol → interrupt polling → tty path. The
+`usb_qemu_keyboard_vga_smoke` target remains a lightweight topology check.

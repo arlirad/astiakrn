@@ -26,7 +26,7 @@ namespace {
     }
 
     void assert_low_allocations() {
-        assert(xhci_test::allocation_count == 7);
+        assert(xhci_test::allocation_count == 8);
 
         for (unsigned i = 0; i < xhci_test::allocation_count; ++i) {
             const astia::u64 physical = xhci_test::allocation_physical[i];
@@ -38,7 +38,7 @@ namespace {
     }
 
     void assert_high_allocations() {
-        assert(xhci_test::allocation_count == 7);
+        assert(xhci_test::allocation_count == 8);
 
         for (unsigned i = 0; i < xhci_test::allocation_count; ++i) {
             const astia::u64 physical = xhci_test::allocation_physical[i];
