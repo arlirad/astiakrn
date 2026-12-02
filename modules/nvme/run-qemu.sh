@@ -12,6 +12,7 @@ case "$artifact_build" in
     /*) ;;
     *) artifact_build=$root/$artifact_build ;;
 esac
+. "$root/modules/kernel-image.sh"
 image=${NVME_IMAGE:-$root/modules/nvme/fixture.raw}
 timeout_seconds=${NVME_TIMEOUT:-40}
 qemu=${QEMU:-qemu-system-x86_64}
@@ -41,7 +42,7 @@ run_case() {
             -DASTIA_RUNTIME_SKIP_LIFECYCLE=ON -DASTIA_NVME_FORCE_POLLING="$force_polling"
         cmake --build "$case_build" --target astiakrn_runtime nvme_module
         kernel_build=$case_build
-        kernel=$case_build/kernel/src/astiakrn_runtime
+        kernel=$(astia_kernel_image "$case_build" astiakrn_runtime)
         if test "$force_polling" = ON; then
             module=$case_build/modules/nvme/nvme-polling.km
         else
@@ -50,7 +51,7 @@ run_case() {
     else
         cmake --build "$artifact_build" --target astiakrn_module_runtime "nvme_${label}_module"
         kernel_build=$artifact_build
-        kernel=$artifact_build/kernel/src/astiakrn_module_runtime
+        kernel=$(astia_kernel_image "$artifact_build" astiakrn_module_runtime)
         if test "$force_polling" = ON; then
             module=$artifact_build/modules/nvme/nvme-polling.km
         else

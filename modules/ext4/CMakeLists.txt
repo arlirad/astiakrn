@@ -298,7 +298,7 @@ add_custom_target(ext4_qemu_probe_smoke
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
         VERBATIM)
 
-if(ASTIA_BUILD_TESTS)
+if(ASTIA_BUILD_TESTS AND ASTIA_MODULE_QEMU)
     add_test(NAME ext4_qemu_module_load
              COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/run-qemu-load.sh)
     set_tests_properties(ext4_qemu_module_load

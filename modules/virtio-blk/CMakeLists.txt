@@ -1,6 +1,5 @@
 set(ASTIA_VIRTIO_BLK_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/virtio_blk.km)
 include(${ASTIA_KERNEL_SOURCE_DIR}/cmake/AstiaCTest.cmake)
-enable_testing()
 
 set(ASTIA_VIRTIO_BLK_UNIT ${CMAKE_CURRENT_BINARY_DIR}/virtio_blk_unit)
 astia_add_host_unit(
