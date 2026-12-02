@@ -2359,11 +2359,11 @@ if (ARCH STREQUAL "x86_64")
         # DEPFILE, and -MMD keeps only the last translation unit of a
         # multi-source invocation, so neither is enough here.
         function(astia_add_boot_fixture output source)
-            cmake_parse_arguments(B "" "" "FLAGS;DEPENDS;COMMENT" ${ARGN})
+            cmake_parse_arguments(B "" "" "FLAGS;LIBS;DEPENDS;COMMENT" ${ARGN})
             astia_add_compile_command("${output}"
                     COMMAND ${CMAKE_C_COMPILER} ${B_FLAGS}
-                            -o "${output}" "${source}"
-                    DEPENDS "${source}" ${B_DEPENDS}
+                            -o "${output}" "${source}" ${B_LIBS}
+                    DEPENDS "${source}" ${B_LIBS} ${B_DEPENDS}
                     COMMENT "${B_COMMENT}")
         endfunction()
 
@@ -2489,21 +2489,21 @@ if (ARCH STREQUAL "x86_64")
                 -Wl,-rpath-link,${_fix_dir}
                 -Wl,--dynamic-linker=/lib/ld.astia.so
                 -I ${ASTIA_KERNEL_SOURCE_DIR}/include
-                DEPENDS ${_fix_dir}/libcopyfixture.so
+                LIBS ${_fix_dir}/libcopyfixture.so
                 COMMENT "Compiling interp_copy")
         astia_add_boot_fixture(${_fix_dir}/libfixture.so
                 ${CMAKE_CURRENT_SOURCE_DIR}/fixture_lib.c
                 FLAGS -nostdlib -shared -fPIC -ftls-model=initial-exec
                 -fno-stack-protector -Wl,--hash-style=sysv -Wl,-z,now
                 -Wl,-soname,libfixture.so
-                DEPENDS ${_fix_dir}/libfixture_base.so
+                LIBS ${_fix_dir}/libfixture_base.so
                 COMMENT "Compiling libfixture.so")
         astia_add_boot_fixture(${_fix_dir}/libfixture_ifunc.so
                 ${CMAKE_CURRENT_SOURCE_DIR}/fixture_ifunc.c
                 FLAGS -nostdlib -shared -fPIC -fno-stack-protector
                 -Wl,--hash-style=sysv -Wl,-z,now
                 -Wl,-soname,libfixture_ifunc.so
-                DEPENDS ${_fix_dir}/libfixture_base.so
+                LIBS ${_fix_dir}/libfixture_base.so
                 COMMENT "Compiling libfixture_ifunc.so")
         astia_add_boot_fixture(${_fix_dir}/libfixture_versions.so
                 ${CMAKE_CURRENT_SOURCE_DIR}/fixture_versions.c
@@ -2519,7 +2519,7 @@ if (ARCH STREQUAL "x86_64")
                 -Wl,-rpath-link,${_fix_dir}
                 -Wl,--dynamic-linker=/lib/ld.astia.so
                 -I ${ASTIA_KERNEL_SOURCE_DIR}/include
-                DEPENDS ${_fix_dir}/libfixture_ifunc.so
+                LIBS ${_fix_dir}/libfixture_ifunc.so
                 COMMENT "Compiling interp_ifunc")
         astia_add_boot_fixture(${_fix_dir}/interp_ver
                 ${CMAKE_CURRENT_SOURCE_DIR}/interp_ver.c
@@ -2528,7 +2528,7 @@ if (ARCH STREQUAL "x86_64")
                 -Wl,-rpath-link,${_fix_dir}
                 -Wl,--dynamic-linker=/lib/ld.astia.so
                 -I ${ASTIA_KERNEL_SOURCE_DIR}/include
-                DEPENDS ${_fix_dir}/libfixture_versions.so
+                LIBS ${_fix_dir}/libfixture_versions.so
                 COMMENT "Compiling interp_ver")
         astia_add_boot_fixture(${_fix_dir}/libverstub_v1.so
                 ${CMAKE_CURRENT_SOURCE_DIR}/fixture_badver.c
@@ -2551,7 +2551,7 @@ if (ARCH STREQUAL "x86_64")
                 -Wl,-rpath-link,${_fix_dir}
                 -Wl,--dynamic-linker=/lib/ld.astia.so
                 -I ${ASTIA_KERNEL_SOURCE_DIR}/include
-                DEPENDS ${_fix_dir}/libverstub_v1.so
+                LIBS ${_fix_dir}/libverstub_v1.so
                 COMMENT "Compiling interp_badver")
         astia_add_boot_fixture(${_fix_dir}/interp_link
                 ${CMAKE_CURRENT_SOURCE_DIR}/interp_link.c
@@ -2560,7 +2560,7 @@ if (ARCH STREQUAL "x86_64")
                 -Wl,-rpath-link,${_fix_dir}
                 -Wl,--dynamic-linker=/lib/ld.astia.so
                 -I ${ASTIA_KERNEL_SOURCE_DIR}/include
-                DEPENDS ${_fix_dir}/libfixture.so
+                LIBS ${_fix_dir}/libfixture.so
                 COMMENT "Compiling interp_link")
         astia_add_boot_fixture(${_fix_dir}/libdlfixture.so
                 ${CMAKE_CURRENT_SOURCE_DIR}/dl_fixture.c
@@ -2592,7 +2592,7 @@ if (ARCH STREQUAL "x86_64")
                 -Wl,--hash-style=sysv -Wl,-z,now
                 -Wl,-soname,libdlfixture_user.so
                 -Wl,-rpath-link,${_fix_dir}
-                DEPENDS ${_fix_dir}/libdlfixture_dep.so
+                LIBS ${_fix_dir}/libdlfixture_dep.so
                 COMMENT "Compiling libdlfixture_user.so")
         astia_add_boot_fixture(${_fix_dir}/libdlctor_dep.so
                 ${CMAKE_CURRENT_SOURCE_DIR}/dl_ctor_dep.c
@@ -2626,7 +2626,7 @@ if (ARCH STREQUAL "x86_64")
                 -Wl,--hash-style=sysv -Wl,-z,now
                 -Wl,-soname,libdl_dep_b.so
                 -Wl,-rpath-link,${_fix_dir}
-                DEPENDS ${_fix_dir}/libdl_dep_base.so
+                LIBS ${_fix_dir}/libdl_dep_base.so
                 COMMENT "Compiling libdl_dep_b.so")
         astia_add_boot_fixture(${_fix_dir}/libdl_dep_c.so
                 ${CMAKE_CURRENT_SOURCE_DIR}/dl_dep_c.c
@@ -2634,7 +2634,7 @@ if (ARCH STREQUAL "x86_64")
                 -Wl,--hash-style=sysv -Wl,-z,now
                 -Wl,-soname,libdl_dep_c.so
                 -Wl,-rpath-link,${_fix_dir}
-                DEPENDS ${_fix_dir}/libdl_dep_base.so
+                LIBS ${_fix_dir}/libdl_dep_base.so
                 COMMENT "Compiling libdl_dep_c.so")
         astia_add_boot_fixture(${_fix_dir}/libdl_dep_a.so
                 ${CMAKE_CURRENT_SOURCE_DIR}/dl_dep_a.c
@@ -2642,7 +2642,7 @@ if (ARCH STREQUAL "x86_64")
                 -Wl,--hash-style=sysv -Wl,-z,now
                 -Wl,-soname,libdl_dep_a.so
                 -Wl,-rpath-link,${_fix_dir}
-                DEPENDS ${_fix_dir}/libdl_dep_b.so ${_fix_dir}/libdl_dep_c.so
+                LIBS ${_fix_dir}/libdl_dep_b.so ${_fix_dir}/libdl_dep_c.so
                 COMMENT "Compiling libdl_dep_a.so")
         astia_add_boot_fixture(${_fix_dir}/interp_dlopen
                 ${CMAKE_CURRENT_SOURCE_DIR}/interp_dlopen.c
@@ -2659,7 +2659,7 @@ if (ARCH STREQUAL "x86_64")
                 -Wl,-rpath-link,${_fix_dir}
                 -Wl,--dynamic-linker=/lib/ld.astia.so
                 -I ${ASTIA_KERNEL_SOURCE_DIR}/include
-                DEPENDS ${_fix_dir}/libfixture.so
+                LIBS ${_fix_dir}/libfixture.so
                 COMMENT "Compiling interp_now")
 
         add_custom_command(
@@ -2687,14 +2687,14 @@ if (ARCH STREQUAL "x86_64")
                 -Wl,-rpath-link,${_fix_dir}
                 -Wl,--dynamic-linker=/lib/ld.astia.so
                 -I ${ASTIA_KERNEL_SOURCE_DIR}/include
-                DEPENDS ${_fix_dir}/libfixture_gnu.so
+                LIBS ${_fix_dir}/libfixture_gnu.so
                 ${_fix_dir}/libfixture_semihash.so
                 COMMENT "Compiling interp_gnu")
         astia_add_boot_fixture(${_fix_dir}/libfixture_tpoff32.link.so
                 ${CMAKE_CURRENT_SOURCE_DIR}/fixture_tpoff32.S
                 FLAGS -nostdlib -shared -fPIC -Wl,--hash-style=sysv
                 -Wl,-soname,libfixture_tpoff32.so
-                DEPENDS ${_fix_dir}/libfixture_base.so
+                LIBS ${_fix_dir}/libfixture_base.so
                 COMMENT "Compiling libfixture_tpoff32.link.so")
         add_custom_command(
                 OUTPUT ${_fix_dir}/libfixture_tpoff32.so
@@ -2702,7 +2702,7 @@ if (ARCH STREQUAL "x86_64")
                 ${CMAKE_CURRENT_SOURCE_DIR}/reloc_type_rewrite.py 18 23
                 ${_fix_dir}/libfixture_tpoff32.link.so
                 ${_fix_dir}/libfixture_tpoff32.so
-                DEPENDS ${_fix_dir}/libfixture_tpoff32.link.so
+                LIBS ${_fix_dir}/libfixture_tpoff32.link.so
                 ${CMAKE_CURRENT_SOURCE_DIR}/reloc_type_rewrite.py
                 COMMENT "Rewriting fixture relocation types")
         astia_add_boot_fixture(${_fix_dir}/interp_tpoff32
@@ -2712,7 +2712,7 @@ if (ARCH STREQUAL "x86_64")
                 -Wl,-rpath-link,${_fix_dir}
                 -Wl,--dynamic-linker=/lib/ld.astia.so
                 -I ${ASTIA_KERNEL_SOURCE_DIR}/include
-                DEPENDS ${_fix_dir}/libfixture_tpoff32.so
+                LIBS ${_fix_dir}/libfixture_tpoff32.so
                 COMMENT "Compiling interp_tpoff32")
         astia_add_boot_fixture(${_fix_dir}/interp_relative_ro-c.o
                 ${CMAKE_CURRENT_SOURCE_DIR}/interp_relative_ro.c
@@ -2758,7 +2758,7 @@ if (ARCH STREQUAL "x86_64")
                 -Wl,-rpath-link,${_fix_dir} -Wl,--allow-shlib-undefined
                 -Wl,--dynamic-linker=/lib/ld.astia.so
                 -I ${ASTIA_KERNEL_SOURCE_DIR}/include
-                DEPENDS ${_fix_dir}/libfixture_dynamic_tls.so
+                LIBS ${_fix_dir}/libfixture_dynamic_tls.so
                 COMMENT "Compiling interp_dyntls")
         astia_add_boot_fixture(${_fix_dir}/dyn_libc_main.o
                 ${CMAKE_CURRENT_SOURCE_DIR}/dyn_libc.c
