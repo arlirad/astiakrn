@@ -73,7 +73,8 @@ namespace astia::proc {
         for (usz index = 0; index < source.pages; ++index) {
             const vma_page_index     page    = {index};
             const backing_page_index backing = backing_page_of(source, page);
-            const bool materialized          = source.backing->page_base(backing.value) !=
+
+            const bool materialized = source.backing->page_base(backing.value) !=
                                       mm::frame_allocator::invalid_frame;
 
             if (!materialized && index != tp.page.value)
@@ -89,11 +90,13 @@ namespace astia::proc {
         }
 
         auto* page = static_cast<u8*>(copy.page_direct(tp.page.value));
-
         if (page == nullptr)
             return false;
 
-        *reinterpret_cast<u64*>(page + tp.byte_offset) = fs_base;
+        // The thread pointer is aligned to the image's p_align, which may be
+        // smaller than a u64; write the self reference bytewise so the store
+        // stays defined for an unaligned TP.
+        __builtin_memcpy(page + tp.byte_offset, &fs_base, sizeof(fs_base));
 
         return true;
     }
