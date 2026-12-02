@@ -150,15 +150,17 @@ namespace {
             return -EIO;
         }
 
+        // Models the park protocol: keep no address of the request, only the
+        // fact that the engine was asked to resume it later.
         long submit(astia::io::request& request) override {
-            if (pending != nullptr)
-                return -EBUSY;
-            pending = &request;
+            ++parks;
             request.device_state(this);
+            request.stage(1);
+
             return 0;
         }
 
-        astia::io::request* pending = nullptr;
+        astia::u32 parks = 0;
     };
 
     class queue_device final : public astia::dev::device {
@@ -298,20 +300,224 @@ ASTIA_TEST(device_file_detach_cancels_parked_operation_once) {
 
     char buffer[1]{};
 
-    astia::io::operation operation(buffer, sizeof buffer, 0, astia::io::direction::input);
+    auto* operation =
+        new astia::io::operation(buffer, sizeof buffer, 0, astia::io::direction::input);
 
-    auto& request = operation.request();
+    operation->heap_owned(true);
 
+    auto& request = operation->request();
+
+    ASTIA_CHECK(request.stable());
     ASTIA_CHECK(request.park_device());
     ASTIA_CHECK(file.submit(request) == 0);
-    ASTIA_CHECK(device.pending == &request);
+    ASTIA_CHECK(device.parks == 1);
 
     file.detach();
     ASTIA_CHECK(request.cancellation_requested());
     ASTIA_CHECK(request.cancellation_reason() == astia::core::cancel_reason::detach);
+    ASTIA_CHECK(file.quiescent());
 
-    operation.release_owner();
+    operation->release_owner();
     ASTIA_CHECK(request.cancellation_requested());
+    request.acknowledge();
+}
+
+ASTIA_TEST(device_file_refuses_to_park_a_stack_operation) {
+    parked_device device;
+
+    astia::dev::device_file file(&device);
+
+    std::atomic<bool> quiesced{false};
+
+    {
+        char buffer[8]{};
+
+        astia::io::operation operation(buffer, sizeof buffer, 0,
+                                       astia::io::direction::input);
+
+        auto& request = operation.request();
+
+        ASTIA_CHECK(!request.stable());
+        ASTIA_CHECK(request.park_device());
+
+        // The device parks, but the operation lives on this stack frame: the
+        // file must refuse to keep it and cancel it before returning.
+        ASTIA_CHECK(file.submit(request) == -EAGAIN);
+        ASTIA_CHECK(device.parks == 1);
+        ASTIA_CHECK(request.cancellation_requested());
+        ASTIA_CHECK(request.cancellation_reason() == astia::core::cancel_reason::request);
+    }
+
+    // The submitting scope is gone.  Nothing may point into it, so the file
+    // holds no entry and reaches quiescence without touching the dead frame.
+    file.detach();
+
+    ASTIA_CHECK(file.quiescent());
+    ASTIA_CHECK(file.arm_quiescence_handler(mark_quiesced, &quiesced, 1));
+    ASTIA_CHECK(quiesced.load(std::memory_order_acquire));
+}
+
+ASTIA_TEST(open_file_sync_read_on_a_parking_device_leaves_nothing_behind) {
+    queue_device device;
+
+    astia::dev::device_file file(&device);
+
+    auto                 parent = astia::mm::shptr<astia::fs::file>::borrowed(&file);
+    astia::fs::open_file handle(parent, astia::fs::open_file_status_flags::readwrite);
+
+    char buffer[4]{};
+
+    // The synchronous adapter builds its operation on this frame; the device
+    // parks it, so the adapter returns -EAGAIN and its frame goes away.
+    ASTIA_CHECK(handle.read(buffer, sizeof buffer, 0) == -EAGAIN);
+
+    device.ready = true;
+
+    // A readiness pass and a detach both walk the device's parked state; with
+    // the adapter's frame gone, neither may reach it.
+    file.service_ready();
+    file.detach();
+
+    ASTIA_CHECK(file.quiescent());
+}
+
+ASTIA_TEST(device_file_parked_request_outlives_its_submitting_scope) {
+    queue_device device;
+
+    astia::dev::device_file file(&device);
+
+    char buffer[4]{};
+
+    // `engine_slot` models the ring's parked-operation slot, which keeps the
+    // submitting engine's reference; the function frame that built the
+    // request is gone by the time it returns.
+    astia::io::operation* engine_slot = nullptr;
+
+    auto* operation =
+        new astia::io::operation(buffer, sizeof buffer, 0, astia::io::direction::input);
+
+    operation->heap_owned(true);
+
+    engine_slot = operation;
+
+    {
+        auto& submitted = operation->request();
+
+        ASTIA_CHECK(submitted.stable());
+        ASTIA_CHECK(submitted.park_device());
+        ASTIA_CHECK(file.submit(submitted) == 0);
+        ASTIA_CHECK(!submitted.complete());
+    }
+
+    device.ready = true;
+
+    ASTIA_CHECK(file.submit(engine_slot->request()) == static_cast<long>(sizeof buffer));
+    ASTIA_CHECK(!engine_slot->request().cancellation_requested());
+    ASTIA_CHECK(buffer[0] == 0x5a);
+
+    engine_slot->request().acknowledge();
+    engine_slot->release_owner();
+}
+
+ASTIA_TEST(device_file_cancelled_parked_request_releases_its_entry) {
+    parked_device device;
+
+    astia::dev::device_file file(&device);
+
+    char buffer[1]{};
+
+    auto* operation =
+        new astia::io::operation(buffer, sizeof buffer, 0, astia::io::direction::input);
+
+    operation->heap_owned(true);
+
+    auto& request = operation->request();
+
+    ASTIA_CHECK(request.park_device());
+    ASTIA_CHECK(file.submit(request) == 0);
+
+    operation->release_owner();
+    ASTIA_CHECK(request.cancellation_requested());
+    ASTIA_CHECK(request.cancellation_reason() == astia::core::cancel_reason::owner);
+
+    request.acknowledge();
+
+    // The engine's next drive of a cancelled request drops the entry, and with
+    // it the last reference to the operation.
+    ASTIA_CHECK(file.submit(request) == -ECANCELED);
+
+    file.detach();
+    ASTIA_CHECK(file.quiescent());
+}
+
+ASTIA_TEST(device_file_refuses_a_saturated_parked_queue) {
+    parked_device device;
+
+    astia::dev::device_file file(&device);
+
+    constexpr astia::u32  capacity = 64;
+    astia::io::operation* operations[capacity]{};
+
+    astia::u32 tracked = 0;
+
+    for (; tracked < capacity; ++tracked) {
+        auto* operation =
+            new astia::io::operation(nullptr, 0, 0, astia::io::direction::input);
+
+        operation->heap_owned(true);
+
+        auto& request = operation->request();
+
+        ASTIA_CHECK(request.park_device());
+        ASTIA_CHECK(file.submit(request) == 0);
+
+        operations[tracked] = operation;
+    }
+
+    auto* overflow = new astia::io::operation(nullptr, 0, 0, astia::io::direction::input);
+
+    overflow->heap_owned(true);
+
+    auto& refused = overflow->request();
+
+    ASTIA_CHECK(refused.park_device());
+    ASTIA_CHECK(file.submit(refused) == -EBUSY);
+    ASTIA_CHECK(!refused.cancellation_requested());
+
+    for (astia::u32 i = 0; i < tracked; ++i) {
+        auto& request = operations[i]->request();
+
+        operations[i]->release_owner();
+        request.acknowledge();
+        ASTIA_CHECK(file.submit(request) == -ECANCELED);
+    }
+
+    refused.acknowledge();
+    overflow->release_owner();
+
+    file.detach();
+    ASTIA_CHECK(file.quiescent());
+}
+
+ASTIA_TEST(device_file_inline_submission_is_unchanged) {
+    queue_device device;
+
+    device.ready = true;
+
+    astia::dev::device_file file(&device);
+
+    char buffer[4]{};
+
+    astia::io::operation operation(buffer, sizeof buffer, 0, astia::io::direction::input);
+
+    auto& request = operation.request();
+
+    ASTIA_CHECK(!request.stable());
+    ASTIA_CHECK(request.park_device());
+    ASTIA_CHECK(file.submit(request) == static_cast<long>(sizeof buffer));
+    ASTIA_CHECK(!request.cancellation_requested());
+    ASTIA_CHECK(buffer[0] == 0x5a);
+
     request.acknowledge();
 }
 
@@ -357,10 +563,12 @@ ASTIA_TEST(aio_parked_request_stays_stable_across_stretch) {
     char first[4]{};
     char second[8]{};
 
-    astia::io::operation operation(first, sizeof first, 0x10, 0x1234,
-                                   astia::io::direction::input);
+    auto* operation = new astia::io::operation(first, sizeof first, 0x10, 0x1234,
+                                               astia::io::direction::input);
 
-    auto& request = operation.request();
+    operation->heap_owned(true);
+
+    auto& request = operation->request();
 
     ASTIA_CHECK(request.stable());
     ASTIA_CHECK(request.park_device());
@@ -379,7 +587,7 @@ ASTIA_TEST(aio_parked_request_stays_stable_across_stretch) {
     ASTIA_CHECK(request.offset() == 0x2000);
     ASTIA_CHECK(request.user_data() == 0x1234);
     ASTIA_CHECK(request.direction() == astia::io::direction::input);
-    operation.release_owner();
+    operation->release_owner();
     ASTIA_CHECK(request.cancellation_requested());
     request.acknowledge();
 }
@@ -435,7 +643,9 @@ ASTIA_TEST(open_file_falls_back_to_submit_only_file) {
     auto* submitter = static_cast<submit_only_file*>(parent.get());
 
     ASTIA_CHECK(submitter->calls == 1);
-    ASTIA_CHECK(submitter->stable);
+    // The adapter submits through a stack operation: it can complete inline,
+    // but it has no managed lifetime, so it may never be parked.
+    ASTIA_CHECK(!submitter->stable);
     ASTIA_CHECK(submitter->direction == astia::io::direction::input);
 }
 
