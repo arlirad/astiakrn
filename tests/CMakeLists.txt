@@ -1658,6 +1658,17 @@ astia_add_arena_test(astia_tls_arena_test
         support/interrupts_host.cpp
 )
 
+# proc TLS clone: VMA-relative pages are translated to backing pages through
+# one named conversion, including for a VMA that covers a backing subrange.
+astia_add_arena_test(astia_tls_clone_test
+        tls_clone_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/heap.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        support/interrupts_host.cpp
+)
+astia_add_test_label(astia_tls_clone_test "proc;host;deterministic")
+
 astia_add_arena_test(astia_ext4_vfs_test
         ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/tests/vfs_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/mount.cpp
