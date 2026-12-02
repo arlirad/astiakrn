@@ -109,7 +109,7 @@ if(ASTIA_BUILD_TESTS)
     astia_add_test_label(tcp_unit "sanitizer-host")
 endif()
 
-if(ASTIA_BUILD_TESTS)
+if(ASTIA_BUILD_TESTS AND ASTIA_MODULE_QEMU)
     add_test(NAME tcp_qemu_module_load
              COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/run-qemu-load.sh)
     set_tests_properties(tcp_qemu_module_load
