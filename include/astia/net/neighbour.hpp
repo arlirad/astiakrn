@@ -22,11 +22,12 @@ namespace astia::net {
         /// Whether this implementation can resolve `protocol` on `egress`.
         /// It decides from the link's hardware type and address length, so
         /// one ARP implementation serves every medium and protocol it knows.
-        virtual bool supports(const link& egress, protocol_id protocol) const = 0;
+        virtual bool supports(const link_ref& egress, protocol_id protocol) const = 0;
 
         /// Emits one request for `address`; may suspend while it is sent.
-        /// The reply arrives later through `learn()`.
-        virtual core::task<void> discover(link& egress, protocol_id protocol,
+        /// The reply arrives later through `learn()`.  The link is re-resolved
+        /// from the handle after every suspension.
+        virtual core::task<void> discover(const link_ref& egress, protocol_id protocol,
                                           span<const u8> address,
                                           core::cltoken  token) = 0;
     };
