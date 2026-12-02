@@ -178,7 +178,8 @@ namespace astia::net {
             }
         };
 
-        mm::shptr<discoverer> acquire_discoverer(link& egress, protocol_id protocol) {
+        mm::shptr<discoverer> acquire_discoverer(const link_ref& egress,
+                                                 protocol_id     protocol) {
             for (u32 index = 0; index < max_discoverers; ++index) {
                 mm::shptr<discoverer> candidate{};
 
@@ -289,9 +290,9 @@ namespace astia::net {
         // Loopback needs no L2 resolution; the send path ignores the link
         // destination, but callers still expect a valid address.
         {
-            link* attached = resolve_link(egress);
+            link_lease attached = resolve_link(egress);
 
-            if (attached == nullptr)
+            if (!attached)
                 co_return error_t::enodev;
 
             if (attached->kind() == link_kind::loopback) {
@@ -323,11 +324,11 @@ namespace astia::net {
             if (token.canceled())
                 co_return error_t::ecanceled;
 
-            link* attached = resolve_link(egress);
-            if (attached == nullptr)
+            link_lease attached = resolve_link(egress);
+            if (!attached)
                 co_return error_t::enodev;
 
-            mm::shptr<discoverer> value = acquire_discoverer(*attached, protocol);
+            mm::shptr<discoverer> value = acquire_discoverer(egress, protocol);
             if (!value)
                 co_return error_t::enodev;
 
@@ -341,7 +342,7 @@ namespace astia::net {
                 co_return error_t::eagain;
 
             const error_t emitted =
-                co_await value->discover(*attached, protocol, address, token);
+                co_await value->discover(egress, protocol, address, token);
 
             if (emitted != error_t::enone)
                 co_return emitted;

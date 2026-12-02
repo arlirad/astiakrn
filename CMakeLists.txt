@@ -40,8 +40,18 @@ option(ASTIA_BUILD_TESTS "Build and register host-side unit tests" OFF)
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/AstiaCTest.cmake)
 
+# CTest only records add_test() calls made after enable_testing() in this
+# directory tree, so enable it before the first subtree that registers tests.
+if(ASTIA_BUILD_TESTS)
+    enable_testing()
+endif()
+
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     add_subdirectory(modules EXCLUDE_FROM_ALL)
+    if(ASTIA_BUILD_TESTS)
+        add_custom_target(astia_module_tests ALL)
+        add_dependencies(astia_module_tests astia_module_test_binaries)
+    endif()
 endif()
 option(ASTIA_EXPERIMENTAL_AARCH64
         "Expose the standalone, compile-only AArch64 bring-up port" OFF)
@@ -108,8 +118,8 @@ endif ()
 
 # Host-side unit tests (opt-in).
 if (ASTIA_BUILD_TESTS)
-    enable_testing()
     add_subdirectory(tests)
+    astia_report_test_subtree("tests" "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 endif ()
 
 # UEFI (UKI) boot stub.  Built independently of the kernel toolchain because

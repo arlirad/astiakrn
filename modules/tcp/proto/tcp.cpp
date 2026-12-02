@@ -2561,8 +2561,8 @@ namespace astia::tcp {
         if (storage.data == nullptr)
             co_return error_t::enomem;
 
-        net::link* egress = net::resolve_link(value.egress);
-        if (egress == nullptr)
+        net::link_lease egress = net::resolve_link(value.egress);
+        if (!egress)
             co_return error_t::enodev;
 
 #ifdef ASTIA_HOST_TEST
@@ -2652,7 +2652,7 @@ namespace astia::tcp {
 
         net::protocol_tx request{};
 
-        request.egress           = egress;
+        request.egress           = value.egress;
         request.link_destination = value.link_destination;
         request.source           = value.source;
         request.destination      = value.destination;

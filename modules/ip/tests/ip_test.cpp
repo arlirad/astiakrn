@@ -487,6 +487,40 @@ namespace {
         astia::net::forget(link);
     }
 
+    void test_arp_pending_detach_fails() {
+        capture_link link;
+
+        link.address = astia::net::address::from_packet(local_mac, 6);
+
+        (void) link.assign_address(astia::net::protocol_id::ipv4,
+                                   span<const u8>(our_ip, 4));
+
+        astia::test::timer_reset();
+
+        assert(astia::net::register_discoverer(arp_discoverer));
+
+        const astia::net::link_ref handle = astia::net::link_ref::of(link);
+
+        auto operation = astia::net::discover(handle, astia::net::protocol_id::ipv4,
+                                              span<const u8>(peer_ip, 4));
+
+        operation.resume();
+
+        assert(!operation.done());
+        assert(link.sends == 1);
+
+        link.invalidate_identity();
+        astia::net::forget(handle);
+
+        operation.resume();
+
+        assert(operation.done());
+        assert(operation.error() == astia::error_t::enodev);
+        assert(link.sends == 1);
+
+        astia::net::unregister_discoverer(arp_discoverer);
+    }
+
     struct capture_pmtu final : astia::net::protocol {
         int                 calls = 0;
         u16                 mtu   = 0;
@@ -534,7 +568,7 @@ namespace {
 
         astia::net::protocol_tx request{};
 
-        request.egress           = &link;
+        request.egress           = astia::net::link_ref::of(link);
         request.link_destination = astia::net::address::from_packet(source_mac, 6);
         request.source           = astia::net::address::from_address(
             astia::net::address_family::inet, our_ip, 4);
@@ -666,7 +700,7 @@ namespace {
         const auto decision = astia::net::select_route(loopback_address);
 
         assert(decision.has_value);
-        assert(astia::net::resolve_link(decision.value.egress) == lo);
+        assert(astia::net::resolve_link(decision.value.egress).get() == lo);
         assert(decision.value.next_hop == loopback_address);
         assert(decision.value.source == loopback_address);
 
@@ -733,6 +767,7 @@ int main() {
     test_arp_request_answer();
     test_arp_reply_learns();
     test_arp_discover_request();
+    test_arp_pending_detach_fails();
     test_loopback();
 
     return 0;

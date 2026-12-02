@@ -14,7 +14,8 @@
 #include "../ipc/futex.hpp"
 #include "../sys/aio.hpp"
 #include "proc.hpp"
-#include "run_queue.hpp"
+#include "runnable_queue.hpp"
+#include "wake_policy.hpp"
 
 namespace astia::mod {
     // Provided when the module registry is linked into the kernel. Host tests
@@ -24,7 +25,7 @@ namespace astia::mod {
 
 namespace astia::proc::scheduler {
     namespace {
-        using queue_type = run_queue<thread, run_queue_capacity>;
+        using queue_type = runnable_queue<thread, run_queue_capacity>;
 
         struct cpu_state {
             core::spinlock lock;
@@ -67,53 +68,14 @@ namespace astia::proc::scheduler {
             return &cpus[index];
         }
 
-        /// Record that `value` now occupies `slot`.  Caller holds the lock.
-        bool adopt(thread* value, u32 slot) {
-            if (slot == queue_type::none)
-                return false;
-
-            value->queued(true);
-            value->run_slot(slot);
-
-            return true;
-        }
-
-        /// Insert `value` and record the slot it landed in.  Caller holds the lock.
-        bool insert_locked(cpu_state& state, thread* value) {
-            return adopt(value, state.queue.insert(value, queue_policy(value)));
-        }
-
-        /// Refresh the entry `value` already owns.  Caller holds the lock.
-        bool reactivate_locked(cpu_state& state, thread* value) {
-            const u32 slot = value->run_slot();
-
-            if (!value->queued() || state.queue.value_at(slot) != value)
-                return false;
-
-            return state.queue.reactivate(slot, queue_policy(value));
-        }
-
         bool runnable(thread* value) {
             return value->state() == thread_state::runnable &&
                    value->owner()->state() != process_state::stopped;
         }
 
-        /// Clear the run-queue position `value` held before it starts running.
-        void detach(thread* value) {
-            value->queued(false);
-            value->run_slot(queue_type::none);
-        }
-
-        /// Pick the thread to run next, detaching it from the queue.
-        /// Caller holds the lock.
-        thread* pick_locked(cpu_state& state) {
-            thread* value = state.queue.pick(runnable);
-            if (value != nullptr)
-                detach(value);
-
-            return value;
-        }
-
+        /// Admit `value` to its owner's run queue, deferring the wake when the
+        /// queue is saturated.  Returns false only when the CPU cannot take it
+        /// at all; the caller must then not leave the thread runnable.
         bool enqueue(thread* value) {
             if (value == nullptr)
                 return false;
@@ -124,60 +86,19 @@ namespace astia::proc::scheduler {
 
             arch::interrupt_spinlock_guard guard(state->lock);
 
-            return reactivate_locked(*state, value) || insert_locked(*state, value);
+            return state->queue.enqueue(value, queue_policy(value));
         }
 
-        struct requeue_result {
-            thread* next   = nullptr;
-            bool    queued = false;
-        };
-
         /// Queue `previous` for another turn and choose what runs next.
-        /// The run queue holds no slot for the running thread, so a saturated
-        /// queue would make a yield return without dispatching anybody:
-        /// instead the entry `pick` would have chosen next is detached and
-        /// handed back in `next`, and the caller takes its slot.  A voluntary
-        /// yield hands off whenever another runnable thread exists, and keeps
-        /// the caller running when none does.  Every decision is made under a
-        /// single queue lock, so no thread is dropped or queued twice.
-        requeue_result requeue(thread* previous, bool voluntary) {
+        queue_type::requeue_result requeue(thread* previous, bool voluntary) {
             auto* state = queue_for(previous);
             if (state == nullptr)
                 return {};
 
             arch::interrupt_spinlock_guard guard(state->lock);
 
-            if (!reactivate_locked(*state, previous)) {
-                const queue_type::admission admitted = state->queue.insert_or_handoff(
-                    previous, queue_policy(previous), runnable);
-
-                if (!adopt(previous, admitted.slot))
-                    return {};
-
-                if (admitted.next != nullptr) {
-                    detach(admitted.next);
-
-                    return {.next = admitted.next, .queued = true};
-                }
-            }
-
-            thread* next = pick_locked(*state);
-
-            if (!voluntary || next != previous)
-                return {.next = next, .queued = true};
-
-            // A voluntary yield must hand off when another runnable thread
-            // exists, even if vruntime still prefers the caller.  Otherwise a
-            // thread charged by a timer tick can starve a fresh thread while
-            // repeatedly selecting itself.
-            next = pick_locked(*state);
-            if (next == nullptr)
-                return {};
-
-            // pick() detached `next`, so the caller's slot is free again.
-            (void) insert_locked(*state, previous);
-
-            return {.next = next, .queued = true};
+            return state->queue.requeue(previous, queue_policy(previous), voluntary,
+                                        runnable, queue_policy);
         }
 
         bool rebalance_idle_cpu(u32 target_index) {
@@ -228,16 +149,13 @@ namespace astia::proc::scheduler {
 
                 source.queue.erase(position);
 
-                const u32 inserted = target.queue.insert(value, queue_policy(value));
-
-                if (inserted == queue_type::none) {
-                    value->run_slot(source.queue.insert(value, queue_policy(value)));
+                if (!target.queue.insert(value, queue_policy(value))) {
+                    (void) source.queue.insert(value, queue_policy(value));
 
                     continue;
                 }
 
                 value->cpu_owner(target_index);
-                value->run_slot(inserted);
 
                 return true;
             }
@@ -250,7 +168,7 @@ namespace astia::proc::scheduler {
 
             arch::interrupt_spinlock_guard guard(state.lock);
 
-            return pick_locked(state);
+            return state.queue.pick(runnable, queue_policy);
         }
 
         u64 nice_charge(i32 nice) {
@@ -294,6 +212,9 @@ namespace astia::proc::scheduler {
             return false;
 
         idle->idle(true);
+        // The idle thread is the scheduler's fallback rather than a queued
+        // thread: it is runnable but never enqueued, so it is the one value
+        // outside the "runnable implies queued or deferred" invariant.
         idle->state(thread_state::runnable);
         idle->cpu_owner(cpu_index);
 
@@ -425,17 +346,13 @@ namespace astia::proc::scheduler {
 
         source.queue.erase(slot);
 
-        const u32 inserted = target.queue.insert(value, queue_policy(value));
-
-        if (inserted == queue_type::none) {
-            value->run_slot(source.queue.insert(value, queue_policy(value)));
+        if (!target.queue.insert(value, queue_policy(value))) {
+            (void) source.queue.insert(value, queue_policy(value));
 
             return false;
         }
 
         value->cpu_owner(cpu_index);
-        value->queued(true);
-        value->run_slot(inserted);
 
         arch::cpu::request_reschedule();
 
@@ -443,18 +360,14 @@ namespace astia::proc::scheduler {
     }
 
     bool wake(thread* value) {
-        if (value == nullptr || value->state() == thread_state::dead)
-            return false;
-
         arch::interrupt_guard gate;
 
-        value->state(thread_state::runnable);
+        if (!wake_thread(value, enqueue))
+            return false;
 
-        const bool queued = enqueue(value);
-        if (queued)
-            arch::cpu::request_reschedule();
+        arch::cpu::request_reschedule();
 
-        return queued;
+        return true;
     }
 
     bool runnable_ready() {
@@ -528,7 +441,7 @@ namespace astia::proc::scheduler {
                                   previous->state() == thread_state::runnable)) {
             previous->state(thread_state::runnable);
 
-            const requeue_result requeued = requeue(previous, gate_open);
+            const auto requeued = requeue(previous, gate_open);
 
             if (!requeued.queued) {
                 previous->state(thread_state::running);

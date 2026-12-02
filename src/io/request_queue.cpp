@@ -4,6 +4,13 @@
 
 namespace astia::io {
     bool request_queue::park(request& request) {
+        // Same ownership rule as dev::device_file's pending list: the queue
+        // stores a raw request pointer with no counted reference of its own,
+        // so it may only hold a lifetime-tracked operation the submitter keeps
+        // alive for the queue's whole stay.
+        if (!request.stable())
+            return false;
+
         core::spinlock_guard guard(_lock);
 
         if (_count >= max_pending)

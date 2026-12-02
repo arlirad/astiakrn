@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build and run the host-side unit tests.
+# Build and run the complete host-side suite (kernel tests and module tests).
 set -e
 
 # Source root = this script's parent's parent, so it works from any directory;

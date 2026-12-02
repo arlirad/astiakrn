@@ -281,6 +281,8 @@ target_include_directories(astia_aarch64_scheduler_test PRIVATE
 astia_add_test_label(astia_aarch64_scheduler_test "aarch64;host;deterministic")
 astia_add_host_test(astia_run_queue_test run_queue_test.cpp)
 astia_add_test_label(astia_run_queue_test "host;deterministic")
+astia_add_host_test(astia_wake_test wake_test.cpp)
+astia_add_test_label(astia_wake_test "host;deterministic;proc")
 add_test(NAME astia_init_launch_shape
         COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/init_launch_shape.py
@@ -1657,6 +1659,17 @@ astia_add_arena_test(astia_tls_arena_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
         support/interrupts_host.cpp
 )
+
+# proc TLS clone: VMA-relative pages are translated to backing pages through
+# one named conversion, including for a VMA that covers a backing subrange.
+astia_add_arena_test(astia_tls_clone_test
+        tls_clone_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/heap.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        support/interrupts_host.cpp
+)
+astia_add_test_label(astia_tls_clone_test "proc;host;deterministic")
 
 astia_add_arena_test(astia_ext4_vfs_test
         ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/tests/vfs_test.cpp
