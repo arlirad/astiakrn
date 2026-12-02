@@ -1714,7 +1714,7 @@ namespace {
                 }
 
                 astia::mm::shptr<astia::dev::device> owner = block;
-                auto file = astia::mm::share<astia::dev::device_file>(owner);
+                auto file = astia::dev::make_device_file(owner);
                 if (!file) {
                     rollback_probe();
 
