@@ -6,10 +6,28 @@ namespace {
     using queue = proc::run_queue<struct item, 32>;
 
     struct item {
-        u64  vruntime = 0;
-        u8   priority = 0;
-        bool realtime = false;
-        bool eligible = true;
+        u64   vruntime = 0;
+        u8    priority = 0;
+        bool  realtime = false;
+        bool  eligible = true;
+        bool  pending  = false;
+        item* next     = nullptr;
+
+        bool wake_pending() const {
+            return pending;
+        }
+
+        void wake_pending(bool value) {
+            pending = value;
+        }
+
+        item* wake_next() const {
+            return next;
+        }
+
+        void wake_next(item* value) {
+            next = value;
+        }
     };
 
     queue::policy policy_for(const item& value) {
@@ -397,4 +415,53 @@ ASTIA_TEST(run_queue_admission_inserts_without_handoff_when_a_slot_is_free) {
     ASTIA_CHECK(values.size() == 2);
     ASTIA_CHECK(values.pick(ready) == &second);
     ASTIA_CHECK(values.pick(ready) == &first);
+}
+
+ASTIA_TEST(run_queue_deferred_wake_keeps_a_saturated_admission) {
+    queue values;
+    item  items[33];
+
+    for (u32 i = 0; i < 32; ++i) {
+        ASTIA_CHECK(values.insert(&items[i], policy_for(items[i])) != queue::none);
+    }
+
+    // Plain insertion at capacity drops the wake; the deferred list records
+    // it instead, and a pick frees the slot it then occupies.
+    ASTIA_CHECK(values.insert(&items[32], policy_for(items[32])) == queue::none);
+    ASTIA_CHECK(values.defer_wake(&items[32]));
+    ASTIA_CHECK(values.deferred_wake_count() == 1);
+    ASTIA_CHECK(items[32].wake_pending());
+
+    const eligible ready{};
+
+    ASTIA_CHECK(values.pick(ready) == &items[0]);
+
+    item* deferred = values.take_deferred_wake();
+
+    ASTIA_CHECK(deferred == &items[32]);
+    ASTIA_CHECK(!items[32].wake_pending());
+    ASTIA_CHECK(values.insert(deferred, policy_for(*deferred)) != queue::none);
+}
+
+ASTIA_TEST(run_queue_deferred_wake_is_idempotent) {
+    queue values;
+    item  extra;
+
+    ASTIA_CHECK(values.defer_wake(&extra));
+    ASTIA_CHECK(!values.defer_wake(&extra));
+    ASTIA_CHECK(values.deferred_wake_count() == 1);
+    ASTIA_CHECK(values.take_deferred_wake() == &extra);
+    ASTIA_CHECK(!extra.wake_pending());
+}
+
+ASTIA_TEST(run_queue_deferred_wakes_are_fifo) {
+    queue values;
+    item  first;
+    item  second;
+
+    ASTIA_CHECK(values.defer_wake(&first));
+    ASTIA_CHECK(values.defer_wake(&second));
+    ASTIA_CHECK(values.take_deferred_wake() == &first);
+    ASTIA_CHECK(values.take_deferred_wake() == &second);
+    ASTIA_CHECK(values.take_deferred_wake() == nullptr);
 }
