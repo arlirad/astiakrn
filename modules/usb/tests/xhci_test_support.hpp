@@ -225,7 +225,39 @@ namespace astia::mm {
 
 namespace astia::core {
     void cancel_resume(std::coroutine_handle<>, u64) {}
+
+    namespace detail {
+        bool arm_timer_callback(void*, void (*)(void*), u64) {
+            return false;
+        }
+
+        bool quiesce_timer(void*) {
+            return false;
+        }
+    } // namespace detail
 } // namespace astia::core
+
+namespace astia::arch {
+    void cpu::nointerrupts() {}
+
+    void cpu::interrupts() {}
+
+    void cpu::relax() noexcept {}
+
+    bool cpu::check_interrupts() {
+        return true;
+    }
+
+    u32 timer_hz() {
+        return 0;
+    }
+} // namespace astia::arch
+
+namespace astia::dev {
+    bool tty_input_write(u8) {
+        return true;
+    }
+} // namespace astia::dev
 
 namespace astia::hw {
     const pci_device_info* pci_device_info::get(const device_info&) {
