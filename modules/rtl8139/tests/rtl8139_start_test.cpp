@@ -169,6 +169,10 @@ namespace astia::core::detail {
     bool arm_timer_callback(void*, void (*)(void*), u64) {
         return false;
     }
+
+    bool quiesce_timer(void*) {
+        return true;
+    }
 }
 
 namespace astia::module {
@@ -293,7 +297,7 @@ namespace {
         }
 
         static astia::rtl8139::device_state state(const rtl8139_controller& value) {
-            return value._state;
+            return value.state();
         }
     };
 

@@ -14,5 +14,13 @@ namespace astia::core {
 
         /// Removes `owner` from the queue; false when it already fired.
         bool disarm_timer(void* owner);
+
+        /// Removes `owner` from the queue and waits until a callback the timer
+        /// core already dequeued for `owner` has returned.  On return no
+        /// callback for `owner` is queued or running, so the caller may release
+        /// the resources (or unmap the module code) the callback uses.
+        /// Returns true when an entry was found.  Must not be called from the
+        /// owner's own callback: that would wait on itself.
+        bool quiesce_timer(void* owner);
     } // namespace detail
 } // namespace astia::core
