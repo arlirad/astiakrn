@@ -611,11 +611,11 @@ namespace {
 
         const astia::net::link_ref stale = astia::net::link_ref::of(*transient);
 
-        assert(astia::net::resolve_link(stale) == transient);
+        assert(astia::net::resolve_link(stale).get() == transient);
 
         delete transient;
 
-        assert(astia::net::resolve_link(stale) == nullptr);
+        assert(astia::net::resolve_link(stale).get() == nullptr);
 
         astia::udp::socket* socket = protocol.create();
 
