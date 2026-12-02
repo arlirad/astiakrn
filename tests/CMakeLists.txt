@@ -2702,7 +2702,7 @@ if (ARCH STREQUAL "x86_64")
                 ${CMAKE_CURRENT_SOURCE_DIR}/reloc_type_rewrite.py 18 23
                 ${_fix_dir}/libfixture_tpoff32.link.so
                 ${_fix_dir}/libfixture_tpoff32.so
-                LIBS ${_fix_dir}/libfixture_tpoff32.link.so
+                DEPENDS ${_fix_dir}/libfixture_tpoff32.link.so
                 ${CMAKE_CURRENT_SOURCE_DIR}/reloc_type_rewrite.py
                 COMMENT "Rewriting fixture relocation types")
         astia_add_boot_fixture(${_fix_dir}/interp_tpoff32
