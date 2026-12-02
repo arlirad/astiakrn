@@ -298,12 +298,32 @@ namespace astia::module {
     /// the module owns its entrypoint context.
     bool make_resident();
 
+    /// Identity of a module image.  Capture it with current_image() while the
+    /// module owns its entrypoint; holding it later works from any context
+    /// (driver probe/start/selftest) and fails once the image is unloaded.
+    struct image_id {
+        u32 slot       = ~u32{0};
+        u64 generation = 0;
+
+        constexpr bool valid() const {
+            return slot != ~u32{0};
+        }
+    };
+
+    /// The image the caller's entrypoint belongs to, or an invalid id outside
+    /// a module entrypoint.
+    image_id current_image();
+
     /// Take a reference on the calling module's image and return an opaque
     /// token, or nullptr outside a module entrypoint, once the module is
     /// quiescing, or when the token cannot be allocated. The reference keeps
     /// the image mapped; release it with release_image() after every object
     /// whose destructor can execute module text has been destroyed.
     void* hold_image();
+
+    /// Take a reference on a previously captured image.  Returns nullptr when
+    /// the image is no longer loaded.
+    void* hold_image(image_id image);
 
     /// Drop the reference returned by hold_image().
     void release_image(void* token);

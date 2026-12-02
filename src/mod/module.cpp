@@ -1807,24 +1807,44 @@ namespace astia::mod {
 } // namespace astia::mod
 
 namespace astia::module {
-    void* hold_image() {
+    namespace {
+        void* hold_module_image(mod::module_id id) {
+            if (!id.valid())
+                return nullptr;
+
+            if (mod::acquire(id) != mod::module_error::ok)
+                return nullptr;
+
+            auto* token = new (std::nothrow) mod::module_id(id);
+
+            if (token == nullptr) {
+                (void) mod::release(id);
+
+                return nullptr;
+            }
+
+            return token;
+        }
+    } // namespace
+
+    image_id current_image() {
         const mod::module_id id = mod::active_module_id();
 
         if (!id.valid())
+            return {};
+
+        return image_id{id.slot, id.generation};
+    }
+
+    void* hold_image() {
+        return hold_module_image(mod::active_module_id());
+    }
+
+    void* hold_image(image_id image) {
+        if (!image.valid())
             return nullptr;
 
-        if (mod::acquire(id) != mod::module_error::ok)
-            return nullptr;
-
-        auto* token = new (std::nothrow) mod::module_id(id);
-
-        if (token == nullptr) {
-            (void) mod::release(id);
-
-            return nullptr;
-        }
-
-        return token;
+        return hold_module_image(mod::module_id{image.slot, image.generation});
     }
 
     void release_image(void* token) {

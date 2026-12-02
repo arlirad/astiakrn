@@ -4,6 +4,7 @@
 #include <astia/dev/device.hpp>
 #include <astia/fs.hpp>
 #include <astia/mm/shptr.hpp>
+#include <astia/module.hpp>
 
 namespace astia::dev {
     class device_file : public fs::file,
@@ -92,6 +93,8 @@ namespace astia::dev {
 
         private:
         friend mm::shptr<device_file> make_device_file(const mm::shptr<device>& device);
+        friend mm::shptr<device_file> make_device_file(const mm::shptr<device>& device,
+                                                       module::image_id         image);
 
         device*                    borrowed_ = nullptr;
         mm::shptr<device>          owner_;
@@ -130,4 +133,9 @@ namespace astia::dev {
     /// instantiate the destroy callback inside the module image, which is
     /// unmapped before an open file can release its last reference.
     mm::shptr<device_file> make_device_file(const mm::shptr<device>& device);
+
+    /// Same, for a driver callback that runs outside the module entrypoint:
+    /// pass the image id captured there with module::current_image().
+    mm::shptr<device_file> make_device_file(const mm::shptr<device>& device,
+                                            module::image_id         image);
 } // namespace astia::dev

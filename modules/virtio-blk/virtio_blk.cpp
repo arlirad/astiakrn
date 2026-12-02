@@ -1499,7 +1499,7 @@ namespace {
                 co_return -ENODEV;
             }
             astia::mm::shptr<astia::dev::device> owner = block;
-            auto file = astia::dev::make_device_file(owner);
+            auto file = astia::dev::make_device_file(owner, _image);
             if (!file) {
                 device.release();
 
@@ -1622,7 +1622,12 @@ namespace {
             co_return true;
         }
 
+        void image(astia::module::image_id value) {
+            _image = value;
+        }
+
         private:
+        astia::module::image_id     _image{};
         static constexpr astia::u64 teardown_claiming        = 1;
         static constexpr astia::u64 teardown_waiting         = 2;
         static constexpr astia::u64 teardown_complete        = 4;
@@ -1729,6 +1734,8 @@ namespace {
 
 astia::core::task<void> module_main() {
     astia::hw::driver_handle handle{};
+
+    driver.image(astia::module::current_image());
 
     co_return astia::hw::drivers().register_driver(
         driver, handle, astia::hw::kernel_owner,
