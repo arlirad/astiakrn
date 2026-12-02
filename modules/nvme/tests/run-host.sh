@@ -12,7 +12,7 @@ run_test() {
     "${ASTIA_HOST_CXX_COMPILER:-${CXX:-c++}}" -std=c++20 -Wall -Wextra -Werror -pedantic \
         -ffunction-sections -fdata-sections \
         ${ASTIA_HOST_SANITIZER_FLAGS:-} \
-        -I"$root" -I"$root/kernel/include" "$root/modules/nvme/tests/$name.cpp" \
+        -I"$root/include" "$root/modules/nvme/tests/$name.cpp" \
         -Wl,--gc-sections \
         ${ASTIA_HOST_SANITIZER_FLAGS:-} \
         -o "$out/$name"
