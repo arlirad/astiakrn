@@ -6,6 +6,7 @@ set(ASTIA_USB_DMA_UNIT ${CMAKE_CURRENT_BINARY_DIR}/usb_dma_unit)
 set(ASTIA_USB_MMIO_WIDTH_UNIT ${CMAKE_CURRENT_BINARY_DIR}/usb_mmio_width_unit)
 
 set(ASTIA_USB_ABI_HEADERS
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/dev/tty_input.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp)
 
 astia_add_module_object(
@@ -95,7 +96,8 @@ astia_add_host_unit(
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/core/task.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/mm/dma_buffer.hpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/hw/pci.hpp)
+                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/hw/pci.hpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/dev/tty_input.hpp)
 
 add_custom_target(usb_dma_unit_target ALL DEPENDS ${ASTIA_USB_DMA_UNIT})
 
@@ -110,6 +112,39 @@ astia_add_host_unit(
 
 add_custom_target(usb_mmio_width_unit_target ALL DEPENDS ${ASTIA_USB_MMIO_WIDTH_UNIT})
 add_dependencies(usb_unit_target usb_mmio_width_unit_target)
+
+find_program(ASTIA_USB_QEMU qemu-system-x86_64)
+find_program(ASTIA_USB_CPIO cpio)
+find_program(ASTIA_USB_GRUB_FILE grub-file)
+find_program(ASTIA_USB_GRUB_MKRESCUE grub-mkrescue)
+
+set(ASTIA_USB_KEYBOARD_ISO ${CMAKE_CURRENT_BINARY_DIR}/astia-usb-keyboard.iso)
+
+if(ASTIA_USB_CPIO AND ASTIA_USB_GRUB_FILE AND ASTIA_USB_GRUB_MKRESCUE
+        AND TARGET astiakrn_runtime)
+    add_custom_command(
+            OUTPUT ${ASTIA_USB_KEYBOARD_ISO}
+            COMMAND ${CMAKE_COMMAND} -E env
+                    BUILD=${CMAKE_CURRENT_BINARY_DIR}
+                    ISO=${ASTIA_USB_KEYBOARD_ISO}
+                    KERNEL=${CMAKE_BINARY_DIR}/kernel/src/astiakrn_runtime
+                    MODULE=${ASTIA_USB_OBJECT}
+                    SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+                    INCLUDE_DIR=${ASTIA_KERNEL_SOURCE_DIR}/include
+                    CC=${CMAKE_C_COMPILER}
+                    CPIO=${ASTIA_USB_CPIO}
+                    GRUB_FILE=${ASTIA_USB_GRUB_FILE}
+                    GRUB_MKRESCUE=${ASTIA_USB_GRUB_MKRESCUE}
+                    sh ${CMAKE_CURRENT_SOURCE_DIR}/make-keyboard-iso.sh
+            DEPENDS ${ASTIA_USB_OBJECT}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/make-keyboard-iso.sh
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/usb_ttv0_probe.c
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tests/usb_noop.c
+                    astiakrn_runtime
+            COMMENT "Building USB keyboard boot ISO"
+            VERBATIM)
+    add_custom_target(astia_usb_keyboard_iso ALL DEPENDS ${ASTIA_USB_KEYBOARD_ISO})
+endif()
 
 if(ASTIA_BUILD_TESTS)
     add_test(NAME usb_protocol_unit COMMAND ${ASTIA_USB_UNIT})
@@ -165,6 +200,18 @@ if(ASTIA_BUILD_TESTS)
                 "ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR};ASTIA_USB_ROLLBACK_TEST=1;ASTIA_USB_MODULE=${CMAKE_CURRENT_BINARY_DIR}/usb-failure.km;ASTIA_USB_MODULE_TARGET=usb_failure_module"
                 FIXTURES_REQUIRED astia-qemu-artifacts
                 RESOURCE_LOCK "astia-qemu;astia-build-tree")
+        if(ASTIA_USB_QEMU AND TARGET astia_usb_keyboard_iso)
+            add_test(NAME usb_keyboard_qemu
+                    COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/run-keyboard-qemu.sh
+                            ${ASTIA_USB_QEMU}
+                            ${ASTIA_USB_KEYBOARD_ISO}
+                            ${CMAKE_CURRENT_BINARY_DIR}/usb-keyboard-serial.log)
+            set_tests_properties(usb_keyboard_qemu PROPERTIES
+                    LABELS "module;usb;xhci;hid;keyboard;ttv0;qemu;deterministic"
+                    TIMEOUT 120
+                    FIXTURES_REQUIRED astia-qemu-artifacts
+                    RESOURCE_LOCK "astia-qemu;astia-build-tree")
+        endif()
     endif()
 endif()
 
