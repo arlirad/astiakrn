@@ -26,6 +26,8 @@ namespace astia::dev {
             : owner_(device), permissions_(permissions), uid_(uid), gid_(gid),
               permissions_supplied_(true) {}
 
+        ~device_file() override;
+
         optional<fs::readable&> as_readable() override {
             return *this;
         }
@@ -89,6 +91,8 @@ namespace astia::dev {
         }
 
         private:
+        friend mm::shptr<device_file> make_device_file(const mm::shptr<device>& device);
+
         device*                    borrowed_ = nullptr;
         mm::shptr<device>          owner_;
         fs::file_permissions       permissions_{};
@@ -105,6 +109,8 @@ namespace astia::dev {
         mutable void*              quiescence_context_    = nullptr;
         mutable u64                quiescence_generation_ = 0;
         mutable bool               detached_              = false;
+        void*                      image_hold_            = nullptr;
+        void (*image_release_)(void*)                     = nullptr;
 
         device* device_instance() const {
             return owner_ ? owner_.get() : borrowed_;
@@ -117,4 +123,11 @@ namespace astia::dev {
         bool    tracked_request(const io::request& request) const;
         void    untrack_request(io::request& request) const;
     };
+
+    /// Allocate a device file whose shared-ownership destroy callback lives in
+    /// kernel text, and pin the calling module's image for the file's lifetime.
+    /// Module drivers must use this factory; `mm::share<device_file>` would
+    /// instantiate the destroy callback inside the module image, which is
+    /// unmapped before an open file can release its last reference.
+    mm::shptr<device_file> make_device_file(const mm::shptr<device>& device);
 } // namespace astia::dev

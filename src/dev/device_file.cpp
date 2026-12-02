@@ -7,6 +7,15 @@
 #include <astia/mapping.hpp>
 
 namespace astia::dev {
+    device_file::~device_file() {
+        // The device object may be the last reference to module-instantiated
+        // code; destroy it while the image reference is still held.
+        owner_ = {};
+
+        if (image_release_ != nullptr)
+            image_release_(image_hold_);
+    }
+
     bool device_file::quiescent() const {
         core::spinlock_guard guard(pending_lock_);
 

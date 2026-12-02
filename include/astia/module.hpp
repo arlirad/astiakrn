@@ -297,4 +297,14 @@ namespace astia::module {
     /// Permanently mark the calling module non-unloadable. Only valid while
     /// the module owns its entrypoint context.
     bool make_resident();
+
+    /// Take a reference on the calling module's image and return an opaque
+    /// token, or nullptr outside a module entrypoint, once the module is
+    /// quiescing, or when the token cannot be allocated. The reference keeps
+    /// the image mapped; release it with release_image() after every object
+    /// whose destructor can execute module text has been destroyed.
+    void* hold_image();
+
+    /// Drop the reference returned by hold_image().
+    void release_image(void* token);
 } // namespace astia::module

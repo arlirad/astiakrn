@@ -14,6 +14,7 @@
 #include <astia/core/spinlock.hpp>
 #include <astia/elf.hpp>
 #include <astia/mm/frame_allocator.hpp>
+#include <astia/module.hpp>
 
 #include <new>
 
@@ -1804,6 +1805,39 @@ namespace astia::mod {
         return count;
     }
 } // namespace astia::mod
+
+namespace astia::module {
+    void* hold_image() {
+        const mod::module_id id = mod::active_module_id();
+
+        if (!id.valid())
+            return nullptr;
+
+        if (mod::acquire(id) != mod::module_error::ok)
+            return nullptr;
+
+        auto* token = new (std::nothrow) mod::module_id(id);
+
+        if (token == nullptr) {
+            (void) mod::release(id);
+
+            return nullptr;
+        }
+
+        return token;
+    }
+
+    void release_image(void* token) {
+        if (token == nullptr)
+            return;
+
+        auto* id = static_cast<mod::module_id*>(token);
+
+        (void) mod::release(*id);
+
+        delete id;
+    }
+} // namespace astia::module
 
 extern "C" int astia_module_register_atexit(void (*handler)(void)) {
     return astia::mod::register_exit_handler(handler);

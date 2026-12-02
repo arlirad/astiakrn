@@ -996,6 +996,8 @@ astia_add_et_rel_fixture(module_lifecycle_atexit
         ${CMAKE_CURRENT_SOURCE_DIR}/module_lifecycle_atexit_fixture.cpp)
 astia_add_et_rel_fixture(module_lifecycle_async
         ${CMAKE_CURRENT_SOURCE_DIR}/module_lifecycle_async_fixture.cpp)
+astia_add_et_rel_fixture(module_device_file
+        ${CMAKE_CURRENT_SOURCE_DIR}/module_device_file_fixture.cpp)
 astia_add_et_rel_fixture(module_sync_entry
         ${CMAKE_CURRENT_SOURCE_DIR}/module_sync_entry_fixture.cpp)
 foreach(_lifecycle_extra_fixture limit dso)
@@ -1085,6 +1087,7 @@ add_library(astia_module_lifecycle_fixture_compile_db OBJECT
         module_lifecycle_wait_fixture.cpp
         module_lifecycle_module_api_fixture.cpp
         module_lifecycle_reloc32_fixture.cpp
+        module_device_file_fixture.cpp
         module_sync_entry_fixture.cpp)
 target_compile_options(astia_module_lifecycle_fixture_compile_db PRIVATE
         -ffreestanding -fno-pic -fno-pie -mcmodel=large
@@ -1366,6 +1369,32 @@ target_compile_definitions(astia_module_lifecycle_test PRIVATE
         ASTIA_MODULE_HOST_TEST=1)
 target_link_options(astia_module_lifecycle_test PRIVATE
         "-Wl,-no-pie" "-Wl,--gc-sections")
+
+astia_add_arena_test(astia_module_device_file_test
+        module_device_file_test.cpp
+        ${_module_device_file_cpp}
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mod/module.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mod/module_device_file.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mod/irq_route.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mod/exports.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/driver.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
+        support/resume_queue_host.cpp
+        support/interrupts_host.cpp
+        support/device_ready_host.cpp
+        support/pty_vfs_host.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/elf/elf.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/elf/loader/exec.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/elf/loader/reloc.cpp)
+target_link_libraries(astia_module_device_file_test PRIVATE fs Threads::Threads)
+target_compile_options(astia_module_device_file_test PRIVATE
+        -ffunction-sections -fdata-sections)
+target_compile_definitions(astia_module_device_file_test PRIVATE
+        ASTIA_MODULE_HOST_TEST=1)
+target_link_options(astia_module_device_file_test PRIVATE "-Wl,--gc-sections")
 
 astia_add_host_test(astia_module_syscall_test
         module_syscall_test.cpp
