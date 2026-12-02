@@ -12,6 +12,7 @@ case "$artifact_build" in
     /*) ;;
     *) artifact_build=$root/$artifact_build ;;
 esac
+. "$root/modules/kernel-image.sh"
 log=${RTL8139_LOG:-${TMPDIR:-/tmp}/astia-rtl8139-load.log}
 qemu=${QEMU:-qemu-system-x86_64}
 timeout_seconds=${RTL8139_TIMEOUT:-30}
@@ -22,10 +23,10 @@ if [ -z "${ASTIA_TEST_BUILD:-}" ]; then
     cmake -S "$root" -B "$build" -DARCH=x86_64 -DPLATFORM=virt -DBOOT=virt \
         -DASTIA_RUNTIME_SKIP_LIFECYCLE=ON
     cmake --build "$build" --target astiakrn_runtime rtl8139_module
-    kernel=$build/kernel/src/astiakrn_runtime
+    kernel=$(astia_kernel_image "$build" astiakrn_runtime)
 else
     cmake --build "$artifact_build" --target astiakrn_module_runtime rtl8139_module
-    kernel=$artifact_build/kernel/src/astiakrn_module_runtime
+    kernel=$(astia_kernel_image "$artifact_build" astiakrn_module_runtime)
 fi
 rm -rf "$staging"
 mkdir -p "$staging"

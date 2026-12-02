@@ -48,6 +48,10 @@ endif()
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     add_subdirectory(modules EXCLUDE_FROM_ALL)
+    if(ASTIA_BUILD_TESTS)
+        add_custom_target(astia_module_tests ALL)
+        add_dependencies(astia_module_tests astia_module_test_binaries)
+    endif()
 endif()
 option(ASTIA_EXPERIMENTAL_AARCH64
         "Expose the standalone, compile-only AArch64 bring-up port" OFF)
