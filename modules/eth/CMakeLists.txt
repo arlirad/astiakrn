@@ -67,3 +67,35 @@ add_custom_command(
         VERBATIM)
 
 add_custom_target(eth_module ALL DEPENDS ${ASTIA_ETH_OBJECT})
+
+set(ASTIA_ETH_UNIT ${CMAKE_CURRENT_BINARY_DIR}/eth_unit)
+
+astia_add_host_unit(
+        OUTPUT ${ASTIA_ETH_UNIT}
+        COMPILE_OPTIONS
+                -std=c++20 -DASTIA_HOST_TEST=1
+                -Wall -Wextra -Werror -pedantic
+                -pthread
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${ASTIA_KERNEL_SOURCE_DIR}/tests
+                -I${CMAKE_CURRENT_SOURCE_DIR}/link
+                -I${CMAKE_CURRENT_SOURCE_DIR}
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/eth_test.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/link/link.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/link/driver.cpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/src/net/net.cpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/cpu_relax_host.cpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/interrupts_host.cpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/freestanding_new.cpp
+        LINK_OPTIONS -pthread
+        DEPENDS ${ASTIA_ETH_ABI_HEADERS}
+                ${ASTIA_ETH_LOCAL_HEADERS})
+
+add_custom_target(eth_unit_target ALL DEPENDS ${ASTIA_ETH_UNIT})
+
+if(ASTIA_BUILD_TESTS)
+    add_test(NAME eth_unit COMMAND ${ASTIA_ETH_UNIT})
+    astia_add_test_label(eth_unit "module;eth;host;deterministic;bind")
+    astia_add_test_label(eth_unit "sanitizer-host")
+endif()
