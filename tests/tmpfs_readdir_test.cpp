@@ -16,6 +16,7 @@
 #include "../src/fs/filesystems/tmpfs/tmpfs.hpp"
 
 #include <cstring>
+#include <new>
 
 static_assert(astia::fs::path_max == 4096, "kernel path_max must match libc PATH_MAX");
 
@@ -81,6 +82,16 @@ namespace {
         }
 
         path[length] = '\0';
+    }
+
+    void long_path(char* out, astia::u32 length, char fill) {
+        out[0] = '/';
+
+        for (astia::u32 i = 1; i < length; ++i) {
+            out[i] = fill;
+        }
+
+        out[length] = '\0';
     }
 
     void child_path(char* out, const char* parent, const char* name) {
@@ -821,6 +832,145 @@ ASTIA_TEST(tmpfs_rename_directory_onto_itself_is_a_noop) {
     ASTIA_CHECK(mount.node_type("/dir") == astia::fs::directory_dir);
     ASTIA_CHECK(mount.node_type("/dir/child") == astia::fs::directory_dir);
     ASTIA_CHECK(mount.rename_verified("/dir", "/dir", inode) == 0);
+}
+
+ASTIA_TEST(tmpfs_rename_overlong_descendant_keeps_the_destination) {
+    initialize_runtime();
+
+    astia::fs::filesystems::tmpfs_mount mount;
+
+    ASTIA_CHECK(mount.mkdir("/src", directory_attributes()) == 0);
+    ASTIA_CHECK(mount.mkdir("/src/child", directory_attributes()) == 0);
+
+    char destination[astia::fs::path_max + 1]{};
+
+    long_path(destination, astia::fs::path_max - 2, 'd');
+
+    ASTIA_CHECK(mount.mkdir(destination, directory_attributes()) == 0);
+
+    const astia::u64 source_inode      = mount.node_inode("/src");
+    const astia::u64 destination_inode = mount.node_inode(destination);
+
+    ASTIA_CHECK(source_inode != 0);
+    ASTIA_CHECK(destination_inode != 0);
+
+    ASTIA_CHECK(mount.rename("/src", destination) == -ENAMETOOLONG);
+    ASTIA_CHECK(mount.rename_verified("/src", destination, source_inode) ==
+                -ENAMETOOLONG);
+
+    ASTIA_CHECK(mount.node_type("/src") == astia::fs::directory_dir);
+    ASTIA_CHECK(mount.node_type("/src/child") == astia::fs::directory_dir);
+    ASTIA_CHECK(mount.node_inode("/src") == source_inode);
+    ASTIA_CHECK(mount.node_type(destination) == astia::fs::directory_dir);
+    ASTIA_CHECK(mount.node_inode(destination) == destination_inode);
+}
+
+ASTIA_TEST(tmpfs_rename_overlong_destination_keeps_the_replaced_file) {
+    initialize_runtime();
+
+    astia::fs::filesystems::tmpfs_mount mount;
+
+    auto source = mount.open("/source", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY);
+
+    ASTIA_CHECK(source);
+    ASTIA_CHECK(source->write("source", 6, 0) == 6);
+
+    auto destination = mount.open("/destination", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY);
+
+    ASTIA_CHECK(destination);
+    ASTIA_CHECK(destination->write("keep", 4, 0) == 4);
+
+    const astia::u64 destination_inode = mount.node_inode("/destination");
+
+    char overlong[astia::fs::path_max + 1]{};
+
+    long_path(overlong, astia::fs::path_max, 'x');
+
+    ASTIA_CHECK(mount.rename("/source", overlong) == -ENAMETOOLONG);
+    ASTIA_CHECK(mount.node_type("/source") == astia::fs::directory_reg);
+    ASTIA_CHECK(mount.node_inode("/destination") == destination_inode);
+
+    char readback[8]{};
+
+    ASTIA_CHECK(destination->read(readback, 4, 0) == 4);
+    ASTIA_CHECK(std::strcmp(readback, "keep") == 0);
+}
+
+ASTIA_TEST(tmpfs_rename_replaces_an_empty_destination_directory) {
+    initialize_runtime();
+
+    astia::fs::filesystems::tmpfs_mount mount;
+
+    ASTIA_CHECK(mount.mkdir("/from", directory_attributes()) == 0);
+    ASTIA_CHECK(mount.mkdir("/from/child", directory_attributes()) == 0);
+    ASTIA_CHECK(mount.mkdir("/onto", directory_attributes()) == 0);
+
+    const astia::u64 from_inode = mount.node_inode("/from");
+    const astia::u64 onto_inode = mount.node_inode("/onto");
+
+    ASTIA_CHECK(from_inode != 0);
+    ASTIA_CHECK(onto_inode != 0);
+    ASTIA_CHECK(from_inode != onto_inode);
+    ASTIA_CHECK(mount.rename("/from", "/onto") == 0);
+
+    ASTIA_CHECK(mount.node_inode("/onto") == from_inode);
+    ASTIA_CHECK(mount.node_type("/onto/child") == astia::fs::directory_dir);
+    ASTIA_CHECK(mount.node_type("/from") == astia::fs::directory_unknown);
+    ASTIA_CHECK(mount.node_inode("/from") == 0);
+}
+
+ASTIA_TEST(tmpfs_rename_refuses_a_non_empty_destination_without_touching_it) {
+    initialize_runtime();
+
+    astia::fs::filesystems::tmpfs_mount mount;
+
+    ASTIA_CHECK(mount.mkdir("/full-source", directory_attributes()) == 0);
+    ASTIA_CHECK(mount.mkdir("/full-source/child", directory_attributes()) == 0);
+    ASTIA_CHECK(mount.mkdir("/full-destination", directory_attributes()) == 0);
+
+    auto kept =
+        mount.open("/full-destination/keep", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY);
+
+    ASTIA_CHECK(kept);
+    ASTIA_CHECK(kept->write("keep", 4, 0) == 4);
+
+    const astia::u64 kept_inode = mount.node_inode("/full-destination/keep");
+
+    ASTIA_CHECK(mount.rename("/full-source", "/full-destination") == -ENOTEMPTY);
+    ASTIA_CHECK(mount.node_type("/full-source") == astia::fs::directory_dir);
+    ASTIA_CHECK(mount.node_type("/full-source/child") == astia::fs::directory_dir);
+    ASTIA_CHECK(mount.node_inode("/full-destination/keep") == kept_inode);
+
+    char readback[8]{};
+
+    ASTIA_CHECK(kept->read(readback, 4, 0) == 4);
+    ASTIA_CHECK(std::strcmp(readback, "keep") == 0);
+}
+
+ASTIA_TEST(tmpfs_rename_commits_after_validation_without_allocating) {
+    initialize_runtime();
+
+    astia::fs::filesystems::tmpfs_mount mount;
+
+    ASTIA_CHECK(mount.mkdir("/alloc-source", directory_attributes()) == 0);
+    ASTIA_CHECK(mount.mkdir("/alloc-source/child", directory_attributes()) == 0);
+    ASTIA_CHECK(mount.mkdir("/alloc-destination", directory_attributes()) == 0);
+
+    const astia::u64 source_inode = mount.node_inode("/alloc-source");
+
+    ASTIA_CHECK(source_inode != 0);
+
+    astia_test::fail_next_allocation();
+
+    ASTIA_CHECK(mount.rename("/alloc-source", "/alloc-destination") == 0);
+    ASTIA_CHECK(mount.node_inode("/alloc-destination") == source_inode);
+    ASTIA_CHECK(mount.node_type("/alloc-destination/child") == astia::fs::directory_dir);
+    ASTIA_CHECK(mount.node_type("/alloc-source") == astia::fs::directory_unknown);
+
+    auto* probe = new (std::nothrow) char[1];
+
+    ASTIA_CHECK(probe == nullptr);
+    delete[] probe;
 }
 
 ASTIA_TEST(fs_rename_missing_path_onto_itself_is_enoent) {
