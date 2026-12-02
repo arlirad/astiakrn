@@ -1,6 +1,11 @@
 #include "xhci.hpp"
 
+#include <astia/arch/spinlock_guard.hpp>
+#include <astia/arch/timer.hpp>
+#include <astia/core/spinlock.hpp>
 #include <astia/core/task.hpp>
+#include <astia/core/timer.hpp>
+#include <astia/dev/tty_input.hpp>
 #include <astia/mm/dma_buffer.hpp>
 #include <astia/module.hpp>
 
@@ -41,9 +46,14 @@ namespace astia::usb::xhci {
         constexpr unsigned slot_speed_shift            = 20;
         constexpr unsigned slot_port_shift             = 16;
         constexpr unsigned endpoint_type_control       = 4u << 3;
+        constexpr unsigned endpoint_type_interrupt_in  = 7u << 3;
         constexpr unsigned endpoint_error_count        = 3u << 1;
         constexpr unsigned address_bsr                 = 1u << 9;
         constexpr uint64_t dma_32bit_limit             = uint64_t{1} << 32;
+
+        constexpr unsigned input_context_endpoint(unsigned endpoint_id) {
+            return 1u << endpoint_id;
+        }
 
         using dma = astia::mm::dma_buffer;
 
@@ -92,6 +102,10 @@ namespace astia::usb::xhci {
             return event.status.get() & 0x00ffffffu;
         }
 
+        bool keyboard_tty_put(void*, uint8_t value) {
+            return astia::dev::tty_input_write(value);
+        }
+
         class exclusive_scope {
             bool& active_;
 
@@ -121,7 +135,9 @@ namespace astia::usb::xhci {
             dma                                                input_memory_{};
             dma                                                device_context_{};
             dma                                                transfer_memory_{};
+            dma                                                interrupt_memory_{};
             control_transfer_engine<1, transfer_ring_capacity> control_{};
+            interrupt_transfer_engine<1>                       interrupt_{};
 
             enumeration_engine enumerator_{*this};
 
@@ -133,6 +149,7 @@ namespace astia::usb::xhci {
             uint64_t                       command_physical_ = 0;
             uint64_t                       event_physical_   = 0;
             uint8_t                        next_address_     = 1;
+            uint8_t                        slot_             = 0;
             bool                           started_          = false;
             bool                           quarantined_      = false;
             astia::module::pci_mmio_region bar_{};
@@ -141,7 +158,22 @@ namespace astia::usb::xhci {
             uint16_t                       original_command_   = 0;
             uint16_t                       original_msix_      = 0;
 
+            astia::core::spinlock keyboard_lock_{};
+            hid::input_sink       keyboard_sink_{nullptr, keyboard_tty_put};
+            hid::boot_keyboard    keyboard_{};
+            uint8_t               keyboard_endpoint_id_     = 0;
+            uint16_t              keyboard_packet_size_     = 0;
+            uint64_t              keyboard_ring_physical_   = 0;
+            uint64_t              keyboard_buffer_physical_ = 0;
+            unsigned              keyboard_enqueue_         = 0;
+            bool                  keyboard_cycle_           = true;
+            transfer_handle       keyboard_transfer_{};
+            bool                  keyboard_active_           = false;
+            bool                  keyboard_transfer_pending_ = false;
+            bool                  keyboard_polling_          = false;
+
             void abandon_dma() {
+                interrupt_memory_.abandon();
                 transfer_memory_.abandon();
                 device_context_.abandon();
                 input_memory_.abandon();
@@ -152,14 +184,14 @@ namespace astia::usb::xhci {
             }
 
             void rollback_pci() {
-                if (bar_)
-                    (void) bar_.release();
-
                 if (msix_modified_) {
                     (void) astia::module::pci_restore_msix(pci_, original_msix_);
 
                     msix_modified_ = false;
                 }
+
+                if (bar_)
+                    (void) bar_.release();
 
                 if (bus_master_changed_) {
                     (void) astia::module::pci_disable_bus_master(pci_);
@@ -217,6 +249,8 @@ namespace astia::usb::xhci {
                        device_context_.physical() + astia::mm::page_size <=
                            physical_limit &&
                        transfer_memory_.physical() + astia::mm::page_size * 2 <=
+                           physical_limit &&
+                       interrupt_memory_.physical() + astia::mm::page_size * 2 <=
                            physical_limit;
             }
 
@@ -228,6 +262,7 @@ namespace astia::usb::xhci {
                     !input_memory_.allocate(1, true, physical_limit) ||
                     !device_context_.allocate(1, true, physical_limit) ||
                     !transfer_memory_.allocate(2, true, physical_limit) ||
+                    !interrupt_memory_.allocate(2, true, physical_limit) ||
                     !allocation_below(physical_limit))
                     return false;
 
@@ -238,9 +273,19 @@ namespace astia::usb::xhci {
                 clear_bytes(input_memory_.data(), astia::mm::page_size);
                 clear_bytes(device_context_.data(), astia::mm::page_size);
                 clear_bytes(transfer_memory_.data(), astia::mm::page_size * 2);
+                clear_bytes(interrupt_memory_.data(), astia::mm::page_size * 2);
 
                 command_physical_ = command_memory_.physical();
                 event_physical_   = event_memory_.physical();
+
+                keyboard_ring_physical_ = interrupt_memory_.physical();
+                keyboard_buffer_physical_ =
+                    interrupt_memory_.physical() + astia::mm::page_size;
+
+                auto* interrupt_ring = static_cast<trb*>(interrupt_memory_.data());
+
+                interrupt_ring[transfer_ring_capacity - 1] =
+                    make_link_trb(keyboard_ring_physical_, true);
 
                 auto* command = static_cast<trb*>(command_memory_.data());
 
@@ -385,7 +430,8 @@ namespace astia::usb::xhci {
                     result > capabilities_.max_slots)
                     return false;
 
-                slot = result;
+                slot  = result;
+                slot_ = result;
 
                 astia::module::log_u64("usb", "xhci enable slot trb", command_address);
                 astia::module::log_u64("usb", "xhci enable slot", result);
@@ -450,6 +496,318 @@ namespace astia::usb::xhci {
                 return true;
             }
 
+            void advance_keyboard_ring() {
+                ++keyboard_enqueue_;
+
+                if (keyboard_enqueue_ != transfer_ring_capacity - 1)
+                    return;
+
+                auto* ring = static_cast<trb*>(interrupt_memory_.data());
+
+                ring[keyboard_enqueue_] =
+                    make_link_trb(keyboard_ring_physical_, keyboard_cycle_);
+                keyboard_cycle_   = !keyboard_cycle_;
+                keyboard_enqueue_ = 0;
+            }
+
+            bool configure_keyboard_endpoint(uint8_t slot, uint8_t port, usb_speed speed,
+                                             uint16_t              control_packet,
+                                             const endpoint_model& endpoint) {
+                if (slot == 0 || endpoint.number == 0 || endpoint.number > 15 ||
+                    !endpoint.in || endpoint.type != transfer_type::interrupt ||
+                    endpoint.max_packet_size < 8 || endpoint.interval == 0)
+                    return false;
+
+                const uint8_t endpoint_id =
+                    static_cast<uint8_t>((endpoint.number << 1) | 1u);
+                const uint8_t slot_speed = slot_context_speed(speed);
+
+                if (slot_speed == 0)
+                    return false;
+
+                const unsigned context_size = capabilities_.context_size_64 ? 64 : 32;
+
+                clear_bytes(input_memory_.data(), astia::mm::page_size);
+                store32(input_memory_.data(), 4,
+                        (1u << 0) | input_context_endpoint(endpoint_id));
+                store32(
+                    input_memory_.data(), context_size + 0,
+                    (static_cast<uint32_t>(slot_speed) << slot_speed_shift) |
+                        (static_cast<uint32_t>(endpoint_id) << context_entries_shift));
+                store32(input_memory_.data(), context_size + 4,
+                        static_cast<uint32_t>(port) << slot_port_shift);
+
+                const unsigned control_offset = context_size + context_size;
+
+                store32(input_memory_.data(), control_offset + 4,
+                        endpoint_error_count | endpoint_type_control |
+                            (static_cast<uint32_t>(control_packet) << 16));
+                store64(input_memory_.data(), control_offset + 8,
+                        transfer_memory_.physical() | 1u);
+                store32(input_memory_.data(), control_offset + 16, 8);
+
+                const unsigned endpoint_offset =
+                    context_size + endpoint_id * context_size;
+
+                store32(input_memory_.data(), endpoint_offset,
+                        static_cast<uint32_t>(endpoint.interval) << 16);
+                store32(input_memory_.data(), endpoint_offset + 4,
+                        endpoint_error_count | endpoint_type_interrupt_in |
+                            (static_cast<uint32_t>(endpoint.max_packet_size) << 16));
+                store64(input_memory_.data(), endpoint_offset + 8,
+                        keyboard_ring_physical_ | 1u);
+                store32(input_memory_.data(), endpoint_offset + 16,
+                        endpoint.max_packet_size);
+
+                keyboard_enqueue_ = 0;
+                keyboard_cycle_   = true;
+                keyboard_         = {};
+                interrupt_        = {};
+
+                auto* ring = static_cast<trb*>(interrupt_memory_.data());
+
+                for (unsigned index = 0; index < transfer_ring_capacity; ++index) {
+                    ring[index] = {};
+                }
+
+                ring[transfer_ring_capacity - 1] =
+                    make_link_trb(keyboard_ring_physical_, true);
+
+                uint64_t       command_address = 0;
+                const uint32_t control = trb_type_bits(trb_type::configure_endpoint);
+
+                if (!enqueue_command(slot, input_memory_.physical(), control,
+                                     command_address) ||
+                    !wait_command(command_address))
+                    return false;
+
+                keyboard_endpoint_id_ = endpoint_id;
+                keyboard_packet_size_ = endpoint.max_packet_size;
+
+                return true;
+            }
+
+            bool submit_keyboard_transfer_locked() {
+                if (keyboard_transfer_pending_ || !keyboard_active_ ||
+                    keyboard_packet_size_ == 0 || interrupt_memory_.data() == nullptr)
+                    return false;
+
+                auto* buffer = static_cast<uint8_t*>(interrupt_memory_.data()) +
+                               astia::mm::page_size;
+                transfer_handle handle{};
+
+                if (!interrupt_.submit(buffer, keyboard_buffer_physical_,
+                                       keyboard_packet_size_, 0, handle))
+                    return false;
+
+                auto* ring = static_cast<trb*>(interrupt_memory_.data());
+
+                ring[keyboard_enqueue_] = make_normal_trb(
+                    keyboard_buffer_physical_, keyboard_packet_size_, 0, keyboard_cycle_);
+
+                advance_keyboard_ring();
+
+                keyboard_transfer_         = handle;
+                keyboard_transfer_pending_ = true;
+
+                memory_barrier();
+                doorbells_.write<uint32_t>(slot_ * 4, keyboard_endpoint_id_);
+
+                return true;
+            }
+
+            void service_keyboard_locked() {
+                for (unsigned spin = 0; spin < event_capacity; ++spin) {
+                    trb event{};
+
+                    if (!next_event(event))
+                        break;
+
+                    if (static_cast<trb_type>((event.control.get() >> 10) & 0x3fu) !=
+                        trb_type::transfer_event)
+                        continue;
+
+                    if (completion_slot(event) != slot_)
+                        continue;
+
+                    const uint8_t endpoint =
+                        static_cast<uint8_t>((event.control.get() >> 16) & 0x1fu);
+
+                    if (endpoint != keyboard_endpoint_id_ || !keyboard_transfer_pending_)
+                        continue;
+
+                    if (!interrupt_.complete(keyboard_transfer_, completion(event),
+                                             residual(event))) {
+                        keyboard_transfer_pending_ = false;
+
+                        continue;
+                    }
+
+                    const int64_t  result = interrupt_.result(keyboard_transfer_);
+                    const uint32_t actual = interrupt_.actual(keyboard_transfer_);
+
+                    (void) interrupt_.release(keyboard_transfer_);
+
+                    keyboard_transfer_         = {};
+                    keyboard_transfer_pending_ = false;
+
+                    if (result >= 0) {
+                        auto* buffer = static_cast<uint8_t*>(interrupt_memory_.data()) +
+                                       astia::mm::page_size;
+
+                        (void) keyboard_.receive(buffer, actual, keyboard_sink_);
+                    }
+                    else {
+                        astia::module::log("usb", "keyboard transfer failed");
+
+                        keyboard_active_  = false;
+                        keyboard_polling_ = false;
+                    }
+                }
+
+                if (keyboard_active_ && !keyboard_transfer_pending_)
+                    (void) submit_keyboard_transfer_locked();
+            }
+
+            static void keyboard_poll_entry(void* context) {
+                auto* self = static_cast<controller*>(context);
+
+                {
+                    astia::arch::interrupt_spinlock_guard guard(self->keyboard_lock_);
+
+                    self->keyboard_polling_ = false;
+
+                    if (!self->started_ || self->quarantined_ || !self->keyboard_active_)
+                        return;
+
+                    self->service_keyboard_locked();
+                }
+
+                (void) self->start_keyboard_polling();
+            }
+
+            bool start_keyboard_polling() {
+                const astia::u32 hz = astia::arch::timer_hz();
+                if (hz == 0)
+                    return false;
+
+                astia::u64 ticks = (static_cast<astia::u64>(hz) + 999u) / 1000u;
+                if (ticks == 0)
+                    ticks = 1;
+
+                {
+                    astia::arch::interrupt_spinlock_guard guard(keyboard_lock_);
+
+                    if (!keyboard_active_ || keyboard_polling_)
+                        return keyboard_active_;
+
+                    keyboard_polling_ = true;
+                }
+
+                if (!astia::core::detail::arm_timer_callback(this, keyboard_poll_entry,
+                                                             ticks)) {
+                    astia::arch::interrupt_spinlock_guard guard(keyboard_lock_);
+
+                    keyboard_polling_ = false;
+                    keyboard_active_  = false;
+
+                    astia::module::log("usb", "keyboard poll unavailable");
+
+                    return false;
+                }
+
+                return true;
+            }
+
+            void deactivate_keyboard() {
+                {
+                    astia::arch::interrupt_spinlock_guard guard(keyboard_lock_);
+
+                    keyboard_active_           = false;
+                    keyboard_polling_          = false;
+                    keyboard_transfer_pending_ = false;
+                    keyboard_transfer_         = {};
+                    keyboard_                  = {};
+                    interrupt_                 = {};
+                }
+
+                (void) astia::core::detail::quiesce_timer(this);
+            }
+
+            public:
+            int start_keyboard(uint8_t port, const device_model& device) {
+                if (device.configuration_count == 0)
+                    return -95;
+
+                const configuration_model& configuration = device.configurations[0];
+
+                const interface_model* selected = nullptr;
+                const endpoint_model*  endpoint = nullptr;
+
+                for (unsigned index = 0; index < configuration.interface_count; ++index) {
+                    const interface_model& current = configuration.interfaces[index];
+
+                    if (!hid::is_boot_keyboard(current))
+                        continue;
+
+                    const endpoint_model* candidate = hid::interrupt_in_endpoint(current);
+
+                    if (candidate == nullptr || candidate->max_packet_size < 8 ||
+                        candidate->interval == 0)
+                        continue;
+
+                    selected = &current;
+                    endpoint = candidate;
+
+                    break;
+                }
+
+                if (selected == nullptr || endpoint == nullptr) {
+                    astia::module::log("usb", "keyboard interface unavailable");
+
+                    return -95;
+                }
+
+                if (!configure_keyboard_endpoint(slot_, port, device.speed,
+                                                 device.descriptor.max_packet_size0,
+                                                 *endpoint)) {
+                    astia::module::log("usb", "keyboard endpoint unavailable");
+
+                    return -95;
+                }
+
+                const setup_packet protocol{0x21, 0x0b, 0, selected->number, 0};
+
+                if (control_transfer(slot_, protocol, device.descriptor.max_packet_size0,
+                                     nullptr, 0) < 0) {
+                    astia::module::log("usb", "keyboard boot protocol failed");
+
+                    return -95;
+                }
+
+                {
+                    astia::arch::interrupt_spinlock_guard guard(keyboard_lock_);
+
+                    keyboard_active_ = true;
+
+                    if (!submit_keyboard_transfer_locked()) {
+                        keyboard_active_ = false;
+
+                        astia::module::log("usb", "keyboard report submit failed");
+
+                        return -110;
+                    }
+                }
+
+                if (!start_keyboard_polling())
+                    return -110;
+
+                astia::module::log("usb", "keyboard ready");
+
+                return 0;
+            }
+
+            private:
             bool reset_port(uint8_t port, usb_speed& speed) override {
                 if (port == 0 || port > capabilities_.max_ports)
                     return false;
@@ -767,6 +1125,8 @@ namespace astia::usb::xhci {
                 if (quarantined_)
                     return false;
 
+                deactivate_keyboard();
+
                 if (common_.mapped()) {
                     const uint32_t command = common_.read<uint32_t>(operational(0));
 
@@ -798,6 +1158,7 @@ namespace astia::usb::xhci {
 
                 pci_ = nullptr;
 
+                interrupt_memory_.release();
                 transfer_memory_.release();
                 device_context_.release();
                 input_memory_.release();
@@ -806,6 +1167,7 @@ namespace astia::usb::xhci {
                 command_memory_.release();
                 dcbaa_.release();
 
+                slot_      = 0;
                 common_    = {};
                 doorbells_ = {};
                 runtime_   = {};
@@ -900,6 +1262,10 @@ namespace astia::usb::xhci {
                 for (uint8_t port = 1; port <= controller_instance.max_ports(); ++port)
                     if (controller_instance.enumerate_port(port, *model) == 0) {
                         astia::module::log_u64("usb", "xhci port enumerated", port);
+
+                        if (controller_instance.start_keyboard(port, *model) != 0)
+                            astia::module::log("usb", "keyboard unavailable");
+
                         delete model;
 
                         co_return 0;
