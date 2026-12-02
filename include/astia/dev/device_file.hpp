@@ -91,7 +91,8 @@ namespace astia::dev {
         }
 
         private:
-        friend mm::shptr<device_file> make_device_file(const mm::shptr<device>& device);
+        friend mm::shptr<device_file> make_device_file(const mm::shptr<device>& device,
+                                                       hw::owner_id             owner);
 
         device*                    borrowed_ = nullptr;
         mm::shptr<device>          owner_;
@@ -125,9 +126,15 @@ namespace astia::dev {
     };
 
     /// Allocate a device file whose shared-ownership destroy callback lives in
-    /// kernel text, and pin the calling module's image for the file's lifetime.
+    /// kernel text, and pin the owning module's image for the file's lifetime.
     /// Module drivers must use this factory; `mm::share<device_file>` would
     /// instantiate the destroy callback inside the module image, which is
     /// unmapped before an open file can release its last reference.
-    mm::shptr<device_file> make_device_file(const mm::shptr<device>& device);
+    ///
+    /// Pass `driver::owner()`.  `kernel_owner` means "the module whose
+    /// entrypoint is running", for callers inside module context; a driver
+    /// callback runs outside that context and must pass its registration
+    /// owner so the right image is pinned.
+    mm::shptr<device_file> make_device_file(const mm::shptr<device>& device,
+                                            hw::owner_id             owner = {});
 } // namespace astia::dev

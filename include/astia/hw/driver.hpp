@@ -121,6 +121,18 @@ namespace astia::hw {
         virtual core::task<bool> selftest() {
             co_return true;
         }
+
+        /// Owner recorded when the registry accepted the registration.  Driver
+        /// callbacks run outside the module entrypoint, so image references
+        /// (device files) resolve against this instead of the active module.
+        owner_id owner() const {
+            return _owner;
+        }
+
+        private:
+        friend class driver_registry;
+
+        owner_id _owner{};
     };
 
     class driver_registry {

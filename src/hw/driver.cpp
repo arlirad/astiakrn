@@ -188,6 +188,11 @@ namespace astia::hw {
         item.resources = resources;
         item.used      = true;
 
+        // Driver callbacks execute from the registry, not from the module
+        // entrypoint, so remember the owner on the driver for image references
+        // taken by probe() and friends.
+        value._owner = owner;
+
         ++_driver_count;
 
         out = driver_handle{slot + 1};
