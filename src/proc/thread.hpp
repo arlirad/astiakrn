@@ -114,6 +114,25 @@ namespace astia::proc {
             _run_slot = value;
         }
 
+        /// True while the thread sits on its CPU's deferred-wake list: it is
+        /// runnable but the run queue was full when it was woken, and the
+        /// next dispatch that frees a slot inserts it.
+        bool wake_pending() const {
+            return _wake_pending;
+        }
+
+        void wake_pending(bool value) {
+            _wake_pending = value;
+        }
+
+        thread* wake_next() const {
+            return _wake_next;
+        }
+
+        void wake_next(thread* value) {
+            _wake_next = value;
+        }
+
         scheduling_class sched_class() const {
             return _sched_class;
         }
@@ -442,6 +461,8 @@ namespace astia::proc {
         bool                    _gate_open            = true;
         bool                    _queued               = false;
         bool                    _migratable           = false;
+        bool                    _wake_pending         = false;
+        thread*                 _wake_next            = nullptr;
         core::spinlock          _lifecycle_lock       = {};
         u32                     _cpu_owner            = 0;
         u32                     _run_slot             = ~u32{0};

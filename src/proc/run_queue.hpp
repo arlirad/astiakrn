@@ -44,6 +44,57 @@ namespace astia::proc {
             return _probes;
         }
 
+        /// Record `value` on the deferred-wake list.  A wake that found every
+        /// run slot taken waits here until a dispatch frees one, so a
+        /// saturated queue never drops it.  Returns false when the value is
+        /// null or already recorded, which makes a repeated wake a no-op
+        /// instead of a second queue entry.
+        bool defer_wake(Value* value) {
+            if (value == nullptr || value->wake_pending())
+                return false;
+
+            value->wake_pending(true);
+            value->wake_next(nullptr);
+
+            if (_deferred_tail != nullptr)
+                _deferred_tail->wake_next(value);
+            else
+                _deferred_head = value;
+
+            _deferred_tail = value;
+
+            ++_deferred_count;
+
+            return true;
+        }
+
+        /// Remove and return the oldest deferred wake, or null when none is
+        /// recorded.  The caller re-queues it with a real run slot.
+        Value* take_deferred_wake() {
+            Value* value = _deferred_head;
+            if (value == nullptr)
+                return nullptr;
+
+            _deferred_head = value->wake_next();
+            if (_deferred_head == nullptr)
+                _deferred_tail = nullptr;
+
+            value->wake_next(nullptr);
+            value->wake_pending(false);
+
+            --_deferred_count;
+
+            return value;
+        }
+
+        bool is_deferred_wake(const Value* value) const {
+            return value != nullptr && value->wake_pending();
+        }
+
+        u32 deferred_wake_count() const {
+            return _deferred_count;
+        }
+
         u32 insert(Value* value, const policy& bounds) {
             if (value == nullptr)
                 return none;
@@ -477,15 +528,18 @@ namespace astia::proc {
             _slots[removed].heap_index = none;
         }
 
-        slot _slots[Capacity]{};
-        u32  _heap[Capacity]{};
-        u32  _heap_count = 0;
-        u32  _count      = 0;
-        u32  _next_slot  = 0;
-        u32  _free       = none;
-        u64  _sequence   = 0;
-        u64  _probes     = 0;
-        u64  _rt_bitmap[rt_word_count]{};
-        u8   _rt_head[rt_priority_count]{};
+        slot   _slots[Capacity]{};
+        u32    _heap[Capacity]{};
+        u32    _heap_count     = 0;
+        u32    _count          = 0;
+        u32    _next_slot      = 0;
+        u32    _free           = none;
+        u64    _sequence       = 0;
+        u64    _probes         = 0;
+        Value* _deferred_head  = nullptr;
+        Value* _deferred_tail  = nullptr;
+        u32    _deferred_count = 0;
+        u64    _rt_bitmap[rt_word_count]{};
+        u8     _rt_head[rt_priority_count]{};
     };
 } // namespace astia::proc
