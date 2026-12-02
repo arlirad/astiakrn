@@ -16,6 +16,15 @@ else()
     include(${ASTIA_KERNEL_SOURCE_DIR}/../cmake/AstiaCTest.cmake)
 endif()
 
+# Fixture images and helper programs are built by add_custom_command rather
+# than a compiler target, so CMake cannot see their include graph.  Route
+# every compile through the shared wrapper: it appends
+# -MMD -MF <output>.d -MT <output> and declares DEPFILE, so a header edit
+# invalidates the fixture instead of leaving a stale test image behind.
+if(NOT COMMAND astia_add_compile_command)
+    include("${ASTIA_KERNEL_SOURCE_DIR}/cmake/AstiaCompile.cmake")
+endif()
+
 if(EXISTS "${ASTIA_SOURCE_TREE_ROOT}/docs/manifest.json")
 add_test(NAME astia_man_generator_layout
         COMMAND ${Python3_EXECUTABLE}
@@ -47,6 +56,22 @@ add_test(NAME astia_filesystem_sources_guard_unit
         COMMAND ${Python3_EXECUTABLE}
                 ${ASTIA_SOURCE_TREE_ROOT}/tools/test_check_filesystem_sources.py)
 set_tests_properties(astia_filesystem_sources_guard_unit PROPERTIES
+        LABELS "build;deterministic")
+
+# The depfile guard registers here, not in modules/, because this directory is
+# processed after the top-level enable_testing(); add_test in modules/ runs
+# before it and never reaches CTest.  The ordering itself is tracked in #37.
+add_test(NAME astia_custom_command_depfiles
+        COMMAND ${Python3_EXECUTABLE}
+                ${ASTIA_SOURCE_TREE_ROOT}/tools/check_custom_command_depfiles.py
+                ${ASTIA_KERNEL_SOURCE_DIR})
+set_tests_properties(astia_custom_command_depfiles PROPERTIES
+        LABELS "build;deterministic")
+add_test(NAME astia_custom_command_depfiles_self_test
+        COMMAND ${Python3_EXECUTABLE}
+                ${ASTIA_SOURCE_TREE_ROOT}/tools/check_custom_command_depfiles.py
+                --self-test)
+set_tests_properties(astia_custom_command_depfiles_self_test PROPERTIES
         LABELS "build;deterministic")
 
 find_package(Threads REQUIRED)
@@ -908,6 +933,7 @@ add_test(NAME astia_virtio_blk_warning_flags
 # --- ELF fixtures: compile real images with the host toolchain and byte-embed
 # them, so the loader sees genuine gcc output rather than hand-written ELF.
 set(_fix_dir ${CMAKE_CURRENT_BINARY_DIR}/fixtures)
+file(MAKE_DIRECTORY ${_fix_dir})
 set(ASTIA_MODULES_SOURCE_DIR ${ASTIA_KERNEL_SOURCE_DIR}/modules)
 
 # Embed an object as a C++ TU exposing `unsigned char <blob_name>[]` + `_len`.
@@ -942,17 +968,11 @@ set(ASTIA_ET_REL_FIXTURE_FLAGS
 
 function(astia_add_et_rel_fixture name source)
     set(_obj ${_fix_dir}/${name}.o)
-    add_custom_command(
-            OUTPUT ${_obj}
-            COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}
+    astia_add_compile_command(${_obj}
             COMMAND ${CMAKE_CXX_COMPILER} ${ASTIA_ET_REL_FIXTURE_FLAGS}
                     -o ${_obj} ${source}
             DEPENDS ${source}
-                    ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/core/task.hpp
-                    ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/core/completion.hpp
-                    ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/core/resume_queue.hpp
-            COMMENT "Compiling ET_REL fixture ${name}"
-            VERBATIM)
+            COMMENT "Compiling ET_REL fixture ${name}")
     astia_embed_blob(_${name}_cpp ${_obj} ${name}_blob)
     set(_${name}_cpp ${_${name}_cpp} PARENT_SCOPE)
 endfunction()
@@ -983,9 +1003,7 @@ foreach(_lifecycle_extra_fixture limit dso)
             ${CMAKE_CURRENT_SOURCE_DIR}/module_lifecycle_${_lifecycle_extra_fixture}_fixture.cpp)
 endforeach()
 
-add_custom_command(
-        OUTPUT ${_fix_dir}/module_lifecycle_no_fini.km
-        COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}
+astia_add_compile_command(${_fix_dir}/module_lifecycle_no_fini.km
         COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -c -ffreestanding -fno-pic -fno-pie
         -mcmodel=large -fno-exceptions -fno-rtti -fno-use-cxa-atexit
         -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables
@@ -993,14 +1011,11 @@ add_custom_command(
         -o ${_fix_dir}/module_lifecycle_no_fini.km
         ${CMAKE_CURRENT_SOURCE_DIR}/module_lifecycle_no_fini_fixture.cpp
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/module_lifecycle_no_fini_fixture.cpp
-        COMMENT "Compiling ET_REL no-fini lifecycle fixture"
-)
+        COMMENT "Compiling ET_REL no-fini lifecycle fixture")
 astia_embed_blob(_lifecycle_no_fini_fixture_cpp
         ${_fix_dir}/module_lifecycle_no_fini.km module_lifecycle_no_fini_blob)
 
-add_custom_command(
-        OUTPUT ${_fix_dir}/module_lifecycle_reloc32.o
-        COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}
+astia_add_compile_command(${_fix_dir}/module_lifecycle_reloc32.o
         COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -c -ffreestanding -fno-pic -fno-pie
         -mcmodel=small -fno-exceptions -fno-rtti -fno-use-cxa-atexit
         -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables
@@ -1008,14 +1023,11 @@ add_custom_command(
         -o ${_fix_dir}/module_lifecycle_reloc32.o
         ${CMAKE_CURRENT_SOURCE_DIR}/module_lifecycle_reloc32_fixture.cpp
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/module_lifecycle_reloc32_fixture.cpp
-        COMMENT "Compiling ET_REL 32-bit-absolute relocation fixture"
-)
+        COMMENT "Compiling ET_REL 32-bit-absolute relocation fixture")
 astia_embed_blob(_lifecycle_reloc32_fixture_cpp
         ${_fix_dir}/module_lifecycle_reloc32.o module_lifecycle_reloc32_blob)
 
-add_custom_command(
-        OUTPUT ${_fix_dir}/module_lifecycle_module_api.km
-        COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}
+astia_add_compile_command(${_fix_dir}/module_lifecycle_module_api.km
         COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -c -ffreestanding -fno-pic -fno-pie
         -mcmodel=large -fno-exceptions -fno-rtti -fno-use-cxa-atexit
         -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables
@@ -1023,14 +1035,11 @@ add_custom_command(
         -o ${_fix_dir}/module_lifecycle_module_api.km
         ${CMAKE_CURRENT_SOURCE_DIR}/module_lifecycle_module_api_fixture.cpp
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/module_lifecycle_module_api_fixture.cpp
-        COMMENT "Compiling ET_REL module API lifecycle fixture"
-)
+        COMMENT "Compiling ET_REL module API lifecycle fixture")
 astia_embed_blob(_lifecycle_module_api_fixture_cpp
         ${_fix_dir}/module_lifecycle_module_api.km module_lifecycle_module_api_blob)
 
-add_custom_command(
-        OUTPUT ${_fix_dir}/module_lifecycle_priority.km
-        COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}
+astia_add_compile_command(${_fix_dir}/module_lifecycle_priority.km
         COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -c -ffreestanding -fno-pic -fno-pie
         -mcmodel=large -fno-exceptions -fno-rtti -fno-use-cxa-atexit
         -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables
@@ -1038,14 +1047,11 @@ add_custom_command(
         -o ${_fix_dir}/module_lifecycle_priority.km
         ${CMAKE_CURRENT_SOURCE_DIR}/module_lifecycle_priority_fixture.cpp
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/module_lifecycle_priority_fixture.cpp
-        COMMENT "Compiling ET_REL lifecycle priority fixture"
-)
+        COMMENT "Compiling ET_REL lifecycle priority fixture")
 astia_embed_blob(_lifecycle_priority_fixture_cpp
         ${_fix_dir}/module_lifecycle_priority.km module_lifecycle_priority_blob)
 
-add_custom_command(
-        OUTPUT ${_fix_dir}/module_lifecycle_wait.km
-        COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}
+astia_add_compile_command(${_fix_dir}/module_lifecycle_wait.km
         COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -c -ffreestanding -fno-pic -fno-pie
         -mcmodel=large -fno-exceptions -fno-rtti -fno-use-cxa-atexit
         -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables
@@ -1053,14 +1059,11 @@ add_custom_command(
         -o ${_fix_dir}/module_lifecycle_wait.km
         ${CMAKE_CURRENT_SOURCE_DIR}/module_lifecycle_wait_fixture.cpp
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/module_lifecycle_wait_fixture.cpp
-        COMMENT "Compiling ET_REL lifecycle wait fixture"
-)
+        COMMENT "Compiling ET_REL lifecycle wait fixture")
 astia_embed_blob(_lifecycle_wait_fixture_cpp
         ${_fix_dir}/module_lifecycle_wait.km module_lifecycle_wait_blob)
 
-add_custom_command(
-        OUTPUT ${_fix_dir}/module_lifecycle_reentrant.km
-        COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}
+astia_add_compile_command(${_fix_dir}/module_lifecycle_reentrant.km
         COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -c -ffreestanding -fno-pic -fno-pie
         -mcmodel=large -fno-exceptions -fno-rtti -fno-use-cxa-atexit
         -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables
@@ -1068,8 +1071,7 @@ add_custom_command(
         -o ${_fix_dir}/module_lifecycle_reentrant.km
         ${CMAKE_CURRENT_SOURCE_DIR}/module_lifecycle_reentrant_fixture.cpp
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/module_lifecycle_reentrant_fixture.cpp
-        COMMENT "Compiling ET_REL lifecycle reentrant fixture"
-)
+        COMMENT "Compiling ET_REL lifecycle reentrant fixture")
 astia_embed_blob(_lifecycle_reentrant_fixture_cpp
         ${_fix_dir}/module_lifecycle_reentrant.km module_lifecycle_reentrant_blob)
 
@@ -1135,42 +1137,33 @@ endif()
 
 # ET_DYN (PIE) executable: self-contained, entry at fixture_entry, with a data
 # pointer that forces an R_X86_64_RELATIVE dynamic relocation.
-add_custom_command(
-        OUTPUT ${_fix_dir}/fixture_dyn.so
-        COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}
+astia_add_compile_command(${_fix_dir}/fixture_dyn.so
         COMMAND ${CMAKE_C_COMPILER} -shared -fPIC -nostdlib -O0
         -Wl,-e,fixture_entry
         -o ${_fix_dir}/fixture_dyn.so ${CMAKE_CURRENT_SOURCE_DIR}/fixture_exec.c
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/fixture_exec.c
-        COMMENT "Compiling ET_DYN fixture fixture_dyn.so"
-)
+        COMMENT "Compiling ET_DYN fixture fixture_dyn.so")
 astia_add_fixture_producer(astia_fixture_dyn ${_fix_dir}/fixture_dyn.so)
 astia_embed_blob(_fixture_dyn_cpp ${_fix_dir}/fixture_dyn.so fixture_dyn_blob)
 
 # PIE executable without dynamic relocations: the host exec transaction test
 # loads it without an active user page table.
-add_custom_command(
-        OUTPUT ${_fix_dir}/fixture_plain.so
-        COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}
+astia_add_compile_command(${_fix_dir}/fixture_plain.so
         COMMAND ${CMAKE_C_COMPILER} -shared -fPIC -nostdlib -O0
         -Wl,-e,plain_entry
         -o ${_fix_dir}/fixture_plain.so ${CMAKE_CURRENT_SOURCE_DIR}/fixture_plain.c
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/fixture_plain.c
-        COMMENT "Compiling ET_DYN fixture fixture_plain.so"
-)
+        COMMENT "Compiling ET_DYN fixture fixture_plain.so")
 astia_add_fixture_producer(astia_fixture_plain ${_fix_dir}/fixture_plain.so)
 astia_embed_blob(_fixture_plain_cpp ${_fix_dir}/fixture_plain.so fixture_plain_blob)
 
 # ET_EXEC (fixed-address) executable, linked at 0x10000000.
-add_custom_command(
-        OUTPUT ${_fix_dir}/fixture_exec.elf
-        COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}
+astia_add_compile_command(${_fix_dir}/fixture_exec.elf
         COMMAND ${CMAKE_C_COMPILER} -nostdlib -O0 -Wl,-no-pie
         -Wl,-Ttext-segment=0x10000000 -Wl,-e,fixture_entry
         -o ${_fix_dir}/fixture_exec.elf ${CMAKE_CURRENT_SOURCE_DIR}/fixture_exec.c
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/fixture_exec.c
-        COMMENT "Compiling ET_EXEC fixture fixture_exec.elf"
-)
+        COMMENT "Compiling ET_EXEC fixture fixture_exec.elf")
 astia_add_fixture_producer(astia_fixture_exec ${_fix_dir}/fixture_exec.elf)
 astia_embed_blob(_fixture_exec_cpp ${_fix_dir}/fixture_exec.elf fixture_exec_blob)
 
@@ -2218,18 +2211,14 @@ if (ARCH STREQUAL "x86_64")
         # End-to-end initrd: the same kernel, but the boot module is a cpio image
         # carrying a self-contained ET_REL module. QEMU's PVH path puts -initrd in
         # the modlist, so this covers modlist -> cpio walk -> ELF load -> run.
-        add_custom_command(
-                OUTPUT ${_fix_dir}/hello_initrd.km
-                COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}
+        astia_add_compile_command(${_fix_dir}/hello_initrd.km
                 COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -c -ffreestanding -fno-pic -fno-pie
                 -mcmodel=large -fno-stack-protector -fno-asynchronous-unwind-tables
                 -fno-exceptions -fno-rtti -fno-use-cxa-atexit -fno-unwind-tables
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
                 -o ${_fix_dir}/hello_initrd.km ${ASTIA_MODULES_SOURCE_DIR}/tests/hello_initrd.cpp
                 DEPENDS ${ASTIA_MODULES_SOURCE_DIR}/tests/hello_initrd.cpp
-                ${ASTIA_ET_REL_FIXTURE_HEADERS}
-                COMMENT "Compiling ET_REL fixture hello_initrd.km"
-        )
+                COMMENT "Compiling ET_REL fixture hello_initrd.km")
         astia_add_fixture_producer(astia_fixture_hello_initrd
                 ${_fix_dir}/hello_initrd.km)
         # The libc in ring 3: the same sources the host tests link, but
@@ -2284,9 +2273,7 @@ if (ARCH STREQUAL "x86_64")
         # Prefer the standalone Clang sysroot so this image cannot silently
         # depend on the host compiler's headers or libgcc.
         find_program(ASTIA_CLANG clang)
-        add_custom_command(
-                OUTPUT ${_fix_dir}/crt0.o
-                COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}
+        astia_add_compile_command(${_fix_dir}/crt0.o
                 COMMAND ${CMAKE_C_COMPILER} -c -ffreestanding -fPIE -fno-builtin
                 -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone
                 -o ${_fix_dir}/crt0.o ${CMAKE_CURRENT_SOURCE_DIR}/crt0.S
@@ -2328,20 +2315,23 @@ if (ARCH STREQUAL "x86_64")
             set(_init_libc_image ${_cross_dir}/image/init_libc)
             set(_libc_shared_so ${_cross_dir}/image/libc.so)
         else ()
-            add_custom_command(
-                    OUTPUT ${_fix_dir}/init_libc
+            astia_add_compile_command(${_fix_dir}/init_libc_main.o
                     COMMAND ${CMAKE_C_COMPILER} -c -fPIE -ffreestanding
                     -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone
                     -fno-builtin -I${ASTIA_KERNEL_SOURCE_DIR}/include
                     -I${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
                     -o ${_fix_dir}/init_libc_main.o
                     ${CMAKE_CURRENT_SOURCE_DIR}/init_libc.c
+                    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/init_libc.c
+                    COMMENT "Compiling libc-backed userspace image init_libc")
+            add_custom_command(
+                    OUTPUT ${_fix_dir}/init_libc
                     COMMAND ${CMAKE_C_COMPILER} -nostdlib -pie -Wl,-e,_start
                     -Wl,--dynamic-linker=/lib/ld.astia.so
                     -Wl,-rpath-link,${_fix_dir} -lgcc
                     -o ${_fix_dir}/init_libc ${_fix_dir}/crt0.o
                     ${_fix_dir}/init_libc_main.o ${_libc_shared_so}
-                    DEPENDS ${_fix_dir}/crt0.o
+                    DEPENDS ${_fix_dir}/crt0.o ${_fix_dir}/init_libc_main.o
                     ${CMAKE_CURRENT_SOURCE_DIR}/crt0.S
                     ${CMAKE_CURRENT_SOURCE_DIR}/init_libc.c
                     astia_userspace_libc_shared
@@ -2365,19 +2355,484 @@ if (ARCH STREQUAL "x86_64")
     string(REPEAT "b" 130 _exec_long_b)
     set(_exec_long_rel "bin/exec-long-path/${_exec_long_a}/${_exec_long_b}")
 
-    add_custom_command(
-            OUTPUT ${_fix_dir}/boot_initrd.cpio
+        # Every fixture image below is compiled by its own command so the
+        # depfile wrapper can record its include graph.  A single custom
+        # command with several compiler invocations can carry only one
+        # DEPFILE, and -MMD keeps only the last translation unit of a
+        # multi-source invocation, so neither is enough here.
+        function(astia_add_boot_fixture output source)
+            cmake_parse_arguments(B "" "" "FLAGS;LIBS;DEPENDS;COMMENT" ${ARGN})
+            astia_add_compile_command("${output}"
+                    COMMAND ${CMAKE_C_COMPILER} ${B_FLAGS}
+                            -o "${output}" "${source}" ${B_LIBS}
+                    DEPENDS "${source}" ${B_LIBS} ${B_DEPENDS}
+                    COMMENT "${B_COMMENT}")
+        endfunction()
+
+        function(astia_add_boot_link output)
+            cmake_parse_arguments(B "" "" "OBJECTS;FLAGS;DEPENDS;COMMENT" ${ARGN})
+            add_custom_command(
+                    OUTPUT "${output}"
+                    COMMAND ${CMAKE_C_COMPILER} ${B_OBJECTS} ${B_FLAGS}
+                            -o "${output}"
+                    DEPENDS ${B_OBJECTS} ${B_DEPENDS}
+                    COMMENT "${B_COMMENT}"
+                    VERBATIM)
+        endfunction()
+
+        astia_add_boot_fixture(${_fix_dir}/init_user.o
+                ${CMAKE_CURRENT_SOURCE_DIR}/init_user.c
+                FLAGS -c -ffreestanding -fno-pic -fno-pie -fno-builtin
+                -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include
+                COMMENT "Compiling init_user")
+        astia_add_boot_link(${_fix_dir}/init_user
+                OBJECTS ${_fix_dir}/init_user.o
+                FLAGS -nostdlib -static -Wl,-no-pie
+                -Wl,-e,_start -Wl,-Ttext-segment=0x40000000
+                COMMENT "Linking init_user")
+        astia_add_boot_fixture(${_fix_dir}/exec_argv_probe.o
+                ${CMAKE_CURRENT_SOURCE_DIR}/exec_argv_probe.c
+                FLAGS -c -ffreestanding -fno-pic -fno-pie -fno-builtin
+                -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include
+                COMMENT "Compiling exec_argv_probe")
+        astia_add_boot_link(${_fix_dir}/exec_argv_probe
+                OBJECTS ${_fix_dir}/exec_argv_probe.o
+                FLAGS -nostdlib -static -Wl,-no-pie
+                -Wl,-e,_start -Wl,-Ttext-segment=0x40000000
+                COMMENT "Linking exec_argv_probe")
+        astia_add_boot_fixture(${_fix_dir}/ld.stub.so
+                ${CMAKE_CURRENT_SOURCE_DIR}/interp_stub.S
+                FLAGS -nostdlib -shared -fPIC -Wl,-e,_start
+                COMMENT "Compiling dynamic linker stub")
+        astia_add_boot_fixture(${_fix_dir}/interp_main
+                ${CMAKE_CURRENT_SOURCE_DIR}/interp_main.S
+                FLAGS -nostdlib -pie -Wl,-e,_start
+                -Wl,--dynamic-linker=/lib/ld.stub.so
+                COMMENT "Compiling interpreter fixture")
+        astia_add_boot_fixture(${_fix_dir}/interp_exec_perm
+                ${CMAKE_CURRENT_SOURCE_DIR}/interp_main.S
+                FLAGS -nostdlib -pie -Wl,-e,_start
+                -Wl,--dynamic-linker=/tmp/ld.stub.so
+                COMMENT "Compiling non-executable interpreter fixture")
+        astia_add_boot_fixture(${_fix_dir}/interp_exec_search
+                ${CMAKE_CURRENT_SOURCE_DIR}/interp_main.S
+                FLAGS -nostdlib -pie -Wl,-e,_start
+                -Wl,--dynamic-linker=/tmp/exec-search-interp/ld.stub.so
+                COMMENT "Compiling PATH-searched interpreter fixture")
+
+        set(_ld_astia_objects
+                ${_fix_dir}/ld.astia-start.o
+                ${_fix_dir}/ld.astia-resolve.o
+                ${_fix_dir}/ld.astia-error.o
+                ${_fix_dir}/ld.astia-ld.o
+                ${_fix_dir}/ld.astia-aio_wait.o
+                ${_fix_dir}/ld.astia-mode.o
+                ${_fix_dir}/ld.astia-symcount.o)
+        set(_ld_astia_compile_flags
+                -c -fPIC -fno-stack-protector -fno-plt -ffreestanding
+                -mno-red-zone -fno-builtin -fno-asynchronous-unwind-tables
+                -Wall -Wextra
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/../dl/arch/x86_64)
+        astia_add_boot_fixture(${_fix_dir}/ld.astia-start.o
+                ${ASTIA_KERNEL_SOURCE_DIR}/../dl/arch/x86_64/start.S
+                FLAGS ${_ld_astia_compile_flags}
+                COMMENT "Compiling ld.astia start.S")
+        astia_add_boot_fixture(${_fix_dir}/ld.astia-resolve.o
+                ${ASTIA_KERNEL_SOURCE_DIR}/../dl/arch/x86_64/resolve.S
+                FLAGS ${_ld_astia_compile_flags}
+                COMMENT "Compiling ld.astia resolve.S")
+        astia_add_boot_fixture(${_fix_dir}/ld.astia-error.o
+                ${ASTIA_KERNEL_SOURCE_DIR}/../dl/error.c
+                FLAGS ${_ld_astia_compile_flags}
+                COMMENT "Compiling ld.astia error.c")
+        astia_add_boot_fixture(${_fix_dir}/ld.astia-ld.o
+                ${ASTIA_KERNEL_SOURCE_DIR}/../dl/ld.c
+                FLAGS ${_ld_astia_compile_flags}
+                COMMENT "Compiling ld.astia ld.c")
+        astia_add_boot_fixture(${_fix_dir}/ld.astia-aio_wait.o
+                ${ASTIA_KERNEL_SOURCE_DIR}/../dl/aio_wait.c
+                FLAGS ${_ld_astia_compile_flags}
+                COMMENT "Compiling ld.astia aio_wait.c")
+        astia_add_boot_fixture(${_fix_dir}/ld.astia-mode.o
+                ${ASTIA_KERNEL_SOURCE_DIR}/../dl/mode.c
+                FLAGS ${_ld_astia_compile_flags}
+                COMMENT "Compiling ld.astia mode.c")
+        astia_add_boot_fixture(${_fix_dir}/ld.astia-symcount.o
+                ${ASTIA_KERNEL_SOURCE_DIR}/../dl/symcount.c
+                FLAGS ${_ld_astia_compile_flags}
+                COMMENT "Compiling ld.astia symcount.c")
+        astia_add_boot_link(${_fix_dir}/ld.astia.so
+                OBJECTS ${_ld_astia_objects}
+                FLAGS -nostdlib -shared -fPIC
+                -Wl,-e,ld_start -Wl,--hash-style=sysv -Wl,-Bsymbolic -Wl,-z,now
+                COMMENT "Linking ld.astia.so")
+
+        astia_add_boot_fixture(${_fix_dir}/libfixture_base.so
+                ${CMAKE_CURRENT_SOURCE_DIR}/fixture_base.c
+                FLAGS -nostdlib -shared -fPIC -ftls-model=initial-exec
+                -fno-stack-protector -Wl,--hash-style=sysv -Wl,-z,now
+                -Wl,-soname,libfixture_base.so
+                COMMENT "Compiling libfixture_base.so")
+        astia_add_boot_fixture(${_fix_dir}/libcopyfixture.so
+                ${CMAKE_CURRENT_SOURCE_DIR}/interp_copy_lib.c
+                FLAGS -nostdlib -shared -fPIC -fno-stack-protector
+                -Wl,--hash-style=sysv -Wl,-z,now
+                -Wl,-soname,libcopyfixture.so
+                COMMENT "Compiling libcopyfixture.so")
+        astia_add_boot_fixture(${_fix_dir}/interp_copy
+                ${CMAKE_CURRENT_SOURCE_DIR}/interp_copy.c
+                FLAGS -nostdlib -no-pie -fno-pic -fno-stack-protector
+                -Wl,--hash-style=sysv -Wl,-z,now
+                -Wl,-Ttext-segment=0x40000000
+                -Wl,-rpath-link,${_fix_dir}
+                -Wl,--dynamic-linker=/lib/ld.astia.so
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                LIBS ${_fix_dir}/libcopyfixture.so
+                COMMENT "Compiling interp_copy")
+        astia_add_boot_fixture(${_fix_dir}/libfixture.so
+                ${CMAKE_CURRENT_SOURCE_DIR}/fixture_lib.c
+                FLAGS -nostdlib -shared -fPIC -ftls-model=initial-exec
+                -fno-stack-protector -Wl,--hash-style=sysv -Wl,-z,now
+                -Wl,-soname,libfixture.so
+                LIBS ${_fix_dir}/libfixture_base.so
+                COMMENT "Compiling libfixture.so")
+        astia_add_boot_fixture(${_fix_dir}/libfixture_ifunc.so
+                ${CMAKE_CURRENT_SOURCE_DIR}/fixture_ifunc.c
+                FLAGS -nostdlib -shared -fPIC -fno-stack-protector
+                -Wl,--hash-style=sysv -Wl,-z,now
+                -Wl,-soname,libfixture_ifunc.so
+                LIBS ${_fix_dir}/libfixture_base.so
+                COMMENT "Compiling libfixture_ifunc.so")
+        astia_add_boot_fixture(${_fix_dir}/libfixture_versions.so
+                ${CMAKE_CURRENT_SOURCE_DIR}/fixture_versions.c
+                FLAGS -nostdlib -shared -fPIC -fno-stack-protector
+                -Wl,--hash-style=sysv -Wl,-z,now
+                -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/fixture_versions.map
+                -Wl,-soname,libfixture_versions.so
+                COMMENT "Compiling libfixture_versions.so")
+        astia_add_boot_fixture(${_fix_dir}/interp_ifunc
+                ${CMAKE_CURRENT_SOURCE_DIR}/interp_ifunc.c
+                FLAGS -nostdlib -pie -fPIC -fno-stack-protector
+                -Wl,--hash-style=sysv -Wl,-z,now
+                -Wl,-rpath-link,${_fix_dir}
+                -Wl,--dynamic-linker=/lib/ld.astia.so
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                LIBS ${_fix_dir}/libfixture_ifunc.so
+                COMMENT "Compiling interp_ifunc")
+        astia_add_boot_fixture(${_fix_dir}/interp_ver
+                ${CMAKE_CURRENT_SOURCE_DIR}/interp_ver.c
+                FLAGS -nostdlib -pie -fPIC -fno-stack-protector
+                -Wl,--hash-style=sysv -Wl,-z,now
+                -Wl,-rpath-link,${_fix_dir}
+                -Wl,--dynamic-linker=/lib/ld.astia.so
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                LIBS ${_fix_dir}/libfixture_versions.so
+                COMMENT "Compiling interp_ver")
+        astia_add_boot_fixture(${_fix_dir}/libverstub_v1.so
+                ${CMAKE_CURRENT_SOURCE_DIR}/fixture_badver.c
+                FLAGS -nostdlib -shared -fPIC -fno-stack-protector
+                -Wl,--hash-style=sysv -Wl,-z,now
+                -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/fixture_badver.map
+                -Wl,-soname,libverstub.so
+                COMMENT "Compiling libverstub_v1.so")
+        astia_add_boot_fixture(${_fix_dir}/libverstub.so
+                ${CMAKE_CURRENT_SOURCE_DIR}/fixture_badver.c
+                FLAGS -nostdlib -shared -fPIC -DONLY_V2 -fno-stack-protector
+                -Wl,--hash-style=sysv -Wl,-z,now
+                -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/fixture_badver_v2.map
+                -Wl,-soname,libverstub.so
+                COMMENT "Compiling libverstub.so")
+        astia_add_boot_fixture(${_fix_dir}/interp_badver
+                ${CMAKE_CURRENT_SOURCE_DIR}/interp_badver.c
+                FLAGS -nostdlib -pie -fPIC -fno-stack-protector
+                -Wl,--hash-style=sysv -Wl,-z,now
+                -Wl,-rpath-link,${_fix_dir}
+                -Wl,--dynamic-linker=/lib/ld.astia.so
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                LIBS ${_fix_dir}/libverstub_v1.so
+                COMMENT "Compiling interp_badver")
+        astia_add_boot_fixture(${_fix_dir}/interp_link
+                ${CMAKE_CURRENT_SOURCE_DIR}/interp_link.c
+                FLAGS -nostdlib -pie -fPIC -fno-stack-protector
+                -Wl,--hash-style=sysv -Wl,-z,lazy
+                -Wl,-rpath-link,${_fix_dir}
+                -Wl,--dynamic-linker=/lib/ld.astia.so
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                LIBS ${_fix_dir}/libfixture.so
+                COMMENT "Compiling interp_link")
+        astia_add_boot_fixture(${_fix_dir}/libdlfixture.so
+                ${CMAKE_CURRENT_SOURCE_DIR}/dl_fixture.c
+                FLAGS -nostdlib -shared -fPIC -fno-stack-protector
+                -Wl,--hash-style=sysv -Wl,-z,now
+                -Wl,-soname,libdlfixture.so
+                COMMENT "Compiling libdlfixture.so")
+        astia_add_boot_fixture(${_fix_dir}/libdlglobal.so
+                ${CMAKE_CURRENT_SOURCE_DIR}/dl_fixture_global.c
+                FLAGS -nostdlib -shared -fPIC -fno-stack-protector
+                -Wl,--hash-style=sysv -Wl,-z,now
+                -Wl,-soname,libdlglobal.so
+                COMMENT "Compiling libdlglobal.so")
+        astia_add_boot_fixture(${_fix_dir}/libdlnd.so
+                ${CMAKE_CURRENT_SOURCE_DIR}/dl_fixture_nd.c
+                FLAGS -nostdlib -shared -fPIC -fno-stack-protector
+                -Wl,--hash-style=sysv -Wl,-z,now
+                -Wl,-soname,libdlnd.so
+                COMMENT "Compiling libdlnd.so")
+        astia_add_boot_fixture(${_fix_dir}/libdlfixture_dep.so
+                ${CMAKE_CURRENT_SOURCE_DIR}/dl_fixture_dep.c
+                FLAGS -nostdlib -shared -fPIC -fno-stack-protector
+                -Wl,--hash-style=sysv -Wl,-z,now
+                -Wl,-soname,libdlfixture_dep.so
+                COMMENT "Compiling libdlfixture_dep.so")
+        astia_add_boot_fixture(${_fix_dir}/libdlfixture_user.so
+                ${CMAKE_CURRENT_SOURCE_DIR}/dl_fixture_user.c
+                FLAGS -nostdlib -shared -fPIC -fno-stack-protector
+                -Wl,--hash-style=sysv -Wl,-z,now
+                -Wl,-soname,libdlfixture_user.so
+                -Wl,-rpath-link,${_fix_dir}
+                LIBS ${_fix_dir}/libdlfixture_dep.so
+                COMMENT "Compiling libdlfixture_user.so")
+        astia_add_boot_fixture(${_fix_dir}/libdlctor_dep.so
+                ${CMAKE_CURRENT_SOURCE_DIR}/dl_ctor_dep.c
+                FLAGS -nostdlib -shared -fPIC -fno-stack-protector
+                -Wl,--hash-style=sysv -Wl,-z,now
+                -Wl,-soname,libdlctor_dep.so
+                COMMENT "Compiling libdlctor_dep.so")
+        astia_add_boot_fixture(${_fix_dir}/libdlctor_fini.so
+                ${CMAKE_CURRENT_SOURCE_DIR}/dl_ctor_fini.c
+                FLAGS -nostdlib -shared -fPIC -fno-stack-protector
+                -Wl,--hash-style=sysv -Wl,-z,now
+                -Wl,-soname,libdlctor_fini.so
+                COMMENT "Compiling libdlctor_fini.so")
+        astia_add_boot_fixture(${_fix_dir}/libdlctor.so
+                ${CMAKE_CURRENT_SOURCE_DIR}/dl_fixture_ctor.c
+                FLAGS -nostdlib -shared -fPIC -fno-stack-protector
+                -Wl,--hash-style=sysv -Wl,-z,now
+                -Wl,-soname,libdlctor.so
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
+                COMMENT "Compiling libdlctor.so")
+        astia_add_boot_fixture(${_fix_dir}/libdl_dep_base.so
+                ${CMAKE_CURRENT_SOURCE_DIR}/dl_dep_base.c
+                FLAGS -nostdlib -shared -fPIC -fno-stack-protector
+                -Wl,--hash-style=sysv -Wl,-z,now
+                -Wl,-soname,libdl_dep_base.so
+                COMMENT "Compiling libdl_dep_base.so")
+        astia_add_boot_fixture(${_fix_dir}/libdl_dep_b.so
+                ${CMAKE_CURRENT_SOURCE_DIR}/dl_dep_b.c
+                FLAGS -nostdlib -shared -fPIC -fno-stack-protector
+                -Wl,--hash-style=sysv -Wl,-z,now
+                -Wl,-soname,libdl_dep_b.so
+                -Wl,-rpath-link,${_fix_dir}
+                LIBS ${_fix_dir}/libdl_dep_base.so
+                COMMENT "Compiling libdl_dep_b.so")
+        astia_add_boot_fixture(${_fix_dir}/libdl_dep_c.so
+                ${CMAKE_CURRENT_SOURCE_DIR}/dl_dep_c.c
+                FLAGS -nostdlib -shared -fPIC -fno-stack-protector
+                -Wl,--hash-style=sysv -Wl,-z,now
+                -Wl,-soname,libdl_dep_c.so
+                -Wl,-rpath-link,${_fix_dir}
+                LIBS ${_fix_dir}/libdl_dep_base.so
+                COMMENT "Compiling libdl_dep_c.so")
+        astia_add_boot_fixture(${_fix_dir}/libdl_dep_a.so
+                ${CMAKE_CURRENT_SOURCE_DIR}/dl_dep_a.c
+                FLAGS -nostdlib -shared -fPIC -fno-stack-protector
+                -Wl,--hash-style=sysv -Wl,-z,now
+                -Wl,-soname,libdl_dep_a.so
+                -Wl,-rpath-link,${_fix_dir}
+                LIBS ${_fix_dir}/libdl_dep_b.so ${_fix_dir}/libdl_dep_c.so
+                COMMENT "Compiling libdl_dep_a.so")
+        astia_add_boot_fixture(${_fix_dir}/interp_dlopen
+                ${CMAKE_CURRENT_SOURCE_DIR}/interp_dlopen.c
+                FLAGS -nostdlib -pie -fPIC -fno-stack-protector
+                -Wl,--hash-style=sysv -Wl,-z,now
+                -Wl,--dynamic-linker=/lib/ld.astia.so
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
+                COMMENT "Compiling interp_dlopen")
+        astia_add_boot_fixture(${_fix_dir}/interp_now
+                ${CMAKE_CURRENT_SOURCE_DIR}/interp_link.c
+                FLAGS -nostdlib -pie -fPIC -fno-stack-protector
+                -Wl,--hash-style=sysv -Wl,-z,now -DEXPECT_EAGER
+                -Wl,-rpath-link,${_fix_dir}
+                -Wl,--dynamic-linker=/lib/ld.astia.so
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                LIBS ${_fix_dir}/libfixture.so
+                COMMENT "Compiling interp_now")
+
+        add_custom_command(
+                OUTPUT ${_fix_dir}/interp_nophdr
+                COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/strip_pt_phdr.py
+                ${_fix_dir}/interp_link ${_fix_dir}/interp_nophdr
+                DEPENDS ${_fix_dir}/interp_link
+                ${CMAKE_CURRENT_SOURCE_DIR}/strip_pt_phdr.py
+                COMMENT "Stripping the PT_PHDR program header")
+        astia_add_boot_fixture(${_fix_dir}/libfixture_gnu.so
+                ${CMAKE_CURRENT_SOURCE_DIR}/fixture_gnu.c
+                FLAGS -nostdlib -shared -fPIC -fno-stack-protector
+                -Wl,--hash-style=gnu -Wl,-soname,libfixture_gnu.so
+                COMMENT "Compiling libfixture_gnu.so")
+        astia_add_boot_fixture(${_fix_dir}/libfixture_semihash.so
+                ${CMAKE_CURRENT_SOURCE_DIR}/fixture_semihash.c
+                FLAGS -nostdlib -shared -fPIC -fno-stack-protector
+                -Wl,--hash-style=both -Wl,-soname,libfixture_semihash.so
+                COMMENT "Compiling libfixture_semihash.so")
+        astia_add_boot_fixture(${_fix_dir}/interp_gnu
+                ${CMAKE_CURRENT_SOURCE_DIR}/interp_gnu.c
+                FLAGS -nostdlib -pie -fPIC -fno-stack-protector
+                -Wl,--hash-style=gnu
+                -Wl,-rpath-link,${_fix_dir}
+                -Wl,--dynamic-linker=/lib/ld.astia.so
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                LIBS ${_fix_dir}/libfixture_gnu.so
+                ${_fix_dir}/libfixture_semihash.so
+                COMMENT "Compiling interp_gnu")
+        astia_add_boot_fixture(${_fix_dir}/libfixture_tpoff32.link.so
+                ${CMAKE_CURRENT_SOURCE_DIR}/fixture_tpoff32.S
+                FLAGS -nostdlib -shared -fPIC -Wl,--hash-style=sysv
+                -Wl,-soname,libfixture_tpoff32.so
+                LIBS ${_fix_dir}/libfixture_base.so
+                COMMENT "Compiling libfixture_tpoff32.link.so")
+        add_custom_command(
+                OUTPUT ${_fix_dir}/libfixture_tpoff32.so
+                COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/reloc_type_rewrite.py 18 23
+                ${_fix_dir}/libfixture_tpoff32.link.so
+                ${_fix_dir}/libfixture_tpoff32.so
+                DEPENDS ${_fix_dir}/libfixture_tpoff32.link.so
+                ${CMAKE_CURRENT_SOURCE_DIR}/reloc_type_rewrite.py
+                COMMENT "Rewriting fixture relocation types")
+        astia_add_boot_fixture(${_fix_dir}/interp_tpoff32
+                ${CMAKE_CURRENT_SOURCE_DIR}/interp_tpoff32.c
+                FLAGS -nostdlib -pie -fPIC -fno-stack-protector
+                -Wl,--hash-style=sysv
+                -Wl,-rpath-link,${_fix_dir}
+                -Wl,--dynamic-linker=/lib/ld.astia.so
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                LIBS ${_fix_dir}/libfixture_tpoff32.so
+                COMMENT "Compiling interp_tpoff32")
+        astia_add_boot_fixture(${_fix_dir}/interp_relative_ro-c.o
+                ${CMAKE_CURRENT_SOURCE_DIR}/interp_relative_ro.c
+                FLAGS -c -fPIC -fno-stack-protector
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                COMMENT "Compiling interp_relative_ro.c")
+        astia_add_boot_fixture(${_fix_dir}/interp_relative_ro-S.o
+                ${CMAKE_CURRENT_SOURCE_DIR}/interp_relative_ro.S
+                FLAGS -c -fPIC -fno-stack-protector
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                COMMENT "Compiling interp_relative_ro.S")
+        astia_add_boot_link(${_fix_dir}/interp_relative_ro
+                OBJECTS ${_fix_dir}/interp_relative_ro-c.o
+                ${_fix_dir}/interp_relative_ro-S.o
+                FLAGS -nostdlib -pie
+                -Wl,--hash-style=sysv
+                -Wl,--dynamic-linker=/lib/ld.astia.so
+                COMMENT "Linking interp_relative_ro")
+        astia_add_boot_fixture(${_fix_dir}/interp_relro
+                ${CMAKE_CURRENT_SOURCE_DIR}/interp_relro.c
+                FLAGS -nostdlib -pie -fPIC
+                -Wl,-z,relro -Wl,-z,now -Wl,--hash-style=sysv
+                -Wl,--dynamic-linker=/lib/ld.astia.so
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                COMMENT "Compiling interp_relro")
+        astia_add_boot_fixture(${_fix_dir}/interp_relro_ok
+                ${CMAKE_CURRENT_SOURCE_DIR}/interp_relro.c
+                FLAGS -nostdlib -pie -fPIC -DRELRO_CONTROL
+                -Wl,-z,relro -Wl,-z,now -Wl,--hash-style=sysv
+                -Wl,--dynamic-linker=/lib/ld.astia.so
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                COMMENT "Compiling interp_relro_ok")
+        astia_add_boot_fixture(${_fix_dir}/libfixture_dynamic_tls.so
+                ${CMAKE_CURRENT_SOURCE_DIR}/fixture_dynamic_tls.c
+                FLAGS -nostdlib -shared -fPIC -fno-stack-protector
+                -Wl,--hash-style=sysv -Wl,-z,now
+                -Wl,-soname,libfixture_dynamic_tls.so
+                COMMENT "Compiling libfixture_dynamic_tls.so")
+        astia_add_boot_fixture(${_fix_dir}/interp_dyntls
+                ${CMAKE_CURRENT_SOURCE_DIR}/interp_dyntls.c
+                FLAGS -nostdlib -pie -fPIC -fno-stack-protector
+                -Wl,--hash-style=sysv -Wl,-z,now
+                -Wl,-rpath-link,${_fix_dir} -Wl,--allow-shlib-undefined
+                -Wl,--dynamic-linker=/lib/ld.astia.so
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                LIBS ${_fix_dir}/libfixture_dynamic_tls.so
+                COMMENT "Compiling interp_dyntls")
+        astia_add_boot_fixture(${_fix_dir}/dyn_libc_main.o
+                ${CMAKE_CURRENT_SOURCE_DIR}/dyn_libc.c
+                FLAGS -c -fPIE -ffreestanding -fno-stack-protector
+                -mno-red-zone
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                COMMENT "Compiling dyn_libc")
+        astia_add_boot_link(${_fix_dir}/dyn_libc
+                OBJECTS ${_fix_dir}/crt0.o ${_fix_dir}/dyn_libc_main.o
+                ${_libc_shared_so}
+                FLAGS -nostdlib -pie -Wl,-e,_start
+                -Wl,--dynamic-linker=/lib/ld.astia.so
+                -Wl,-rpath-link,${_fix_dir} -lgcc
+                DEPENDS ${_init_libc_dep} ${_libc_shared_target}
+                COMMENT "Linking dyn_libc")
+
+        set(_boot_fixture_artifacts
+                ${_fix_dir}/hello_initrd.km
+                ${_fix_dir}/init_user
+                ${_fix_dir}/exec_argv_probe
+                ${_fix_dir}/ld.stub.so
+                ${_fix_dir}/interp_main
+                ${_fix_dir}/interp_exec_perm
+                ${_fix_dir}/interp_exec_search
+                ${_fix_dir}/ld.astia.so
+                ${_fix_dir}/interp_copy
+                ${_fix_dir}/libcopyfixture.so
+                ${_fix_dir}/libfixture.so
+                ${_fix_dir}/libfixture_base.so
+                ${_fix_dir}/libfixture_ifunc.so
+                ${_fix_dir}/libfixture_versions.so
+                ${_fix_dir}/interp_ifunc
+                ${_fix_dir}/interp_ver
+                ${_fix_dir}/libverstub_v1.so
+                ${_fix_dir}/libverstub.so
+                ${_fix_dir}/interp_badver
+                ${_fix_dir}/interp_link
+                ${_fix_dir}/interp_nophdr
+                ${_fix_dir}/libdlfixture.so
+                ${_fix_dir}/libdlglobal.so
+                ${_fix_dir}/libdlnd.so
+                ${_fix_dir}/libdlfixture_dep.so
+                ${_fix_dir}/libdlfixture_user.so
+                ${_fix_dir}/libdlctor.so
+                ${_fix_dir}/libdlctor_dep.so
+                ${_fix_dir}/libdlctor_fini.so
+                ${_fix_dir}/libdl_dep_base.so
+                ${_fix_dir}/libdl_dep_b.so
+                ${_fix_dir}/libdl_dep_c.so
+                ${_fix_dir}/libdl_dep_a.so
+                ${_fix_dir}/interp_dlopen
+                ${_fix_dir}/interp_now
+                ${_fix_dir}/libfixture_gnu.so
+                ${_fix_dir}/libfixture_semihash.so
+                ${_fix_dir}/interp_gnu
+                ${_fix_dir}/libfixture_tpoff32.so
+                ${_fix_dir}/interp_tpoff32
+                ${_fix_dir}/interp_relative_ro
+                ${_fix_dir}/interp_relro
+                ${_fix_dir}/interp_relro_ok
+                ${_fix_dir}/libfixture_dynamic_tls.so
+                ${_fix_dir}/interp_dyntls
+                ${_fix_dir}/dyn_libc
+                ${_fix_dir}/fixture_exec.elf)
+
+        add_custom_command(
+                OUTPUT ${_fix_dir}/boot_initrd.cpio
                 COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}/boot_stage
                 COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}/boot_stage/mod
                 COMMAND ${CMAKE_COMMAND} -E copy
                 ${_fix_dir}/hello_initrd.km ${_fix_dir}/boot_stage/mod/
-                COMMAND ${CMAKE_C_COMPILER} -c -ffreestanding -fno-pic -fno-pie -fno-builtin
-                -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                -o ${_fix_dir}/init_user.o ${CMAKE_CURRENT_SOURCE_DIR}/init_user.c
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -static -Wl,-no-pie
-                -Wl,-e,_start -Wl,-Ttext-segment=0x40000000
-                -o ${_fix_dir}/init_user ${_fix_dir}/init_user.o
                 COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}/boot_stage/sbin
                 COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}/boot_stage/etc
                 COMMAND ${CMAKE_COMMAND} -E copy ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/passwd ${_fix_dir}/boot_stage/etc/passwd
@@ -2389,29 +2844,8 @@ if (ARCH STREQUAL "x86_64")
                 COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}/boot_stage/bin
                 COMMAND ${CMAKE_COMMAND} -E copy
                 ${_init_libc_image} ${_fix_dir}/boot_stage/bin/init_libc
-                COMMAND ${CMAKE_C_COMPILER} -c -ffreestanding -fno-pic -fno-pie
-                -fno-builtin -fno-stack-protector -fno-asynchronous-unwind-tables
-                -mno-red-zone -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                -o ${_fix_dir}/exec_argv_probe.o
-                ${CMAKE_CURRENT_SOURCE_DIR}/exec_argv_probe.c
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -static -Wl,-no-pie
-                -Wl,-e,_start -Wl,-Ttext-segment=0x40000000
-                -o ${_fix_dir}/exec_argv_probe ${_fix_dir}/exec_argv_probe.o
                 COMMAND ${CMAKE_COMMAND} -E copy
                 ${_fix_dir}/exec_argv_probe ${_fix_dir}/boot_stage/bin/
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -shared -fPIC
-                -Wl,-e,_start -o ${_fix_dir}/ld.stub.so
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_stub.S
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -pie -Wl,-e,_start
-                -Wl,--dynamic-linker=/lib/ld.stub.so -o ${_fix_dir}/interp_main
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_main.S
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -pie -Wl,-e,_start
-                -Wl,--dynamic-linker=/tmp/ld.stub.so -o ${_fix_dir}/interp_exec_perm
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_main.S
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -pie -Wl,-e,_start
-                -Wl,--dynamic-linker=/tmp/exec-search-interp/ld.stub.so
-                -o ${_fix_dir}/interp_exec_search
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_main.S
                 COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}/boot_stage/lib
                 COMMAND ${CMAKE_COMMAND} -E copy
                 ${_fix_dir}/ld.stub.so ${_fix_dir}/boot_stage/lib/
@@ -2426,163 +2860,6 @@ if (ARCH STREQUAL "x86_64")
                 ${_fix_dir}/interp_exec_perm ${_fix_dir}/boot_stage/bin/
                 COMMAND ${CMAKE_COMMAND} -E copy
                 ${_fix_dir}/interp_exec_search ${_fix_dir}/boot_stage/bin/
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -shared -fPIC
-                -fno-stack-protector -fno-plt -ffreestanding -mno-red-zone
-                -fno-builtin -fno-asynchronous-unwind-tables -Wall -Wextra
-                -Wl,-e,ld_start
-                -Wl,--hash-style=sysv -Wl,-Bsymbolic -Wl,-z,now
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/../dl/arch/x86_64
-                -o ${_fix_dir}/ld.astia.so
-                ${ASTIA_KERNEL_SOURCE_DIR}/../dl/arch/x86_64/start.S
-                ${ASTIA_KERNEL_SOURCE_DIR}/../dl/arch/x86_64/resolve.S
-                ${ASTIA_KERNEL_SOURCE_DIR}/../dl/error.c
-                ${ASTIA_KERNEL_SOURCE_DIR}/../dl/ld.c
-                ${ASTIA_KERNEL_SOURCE_DIR}/../dl/aio_wait.c
-                ${ASTIA_KERNEL_SOURCE_DIR}/../dl/mode.c
-                ${ASTIA_KERNEL_SOURCE_DIR}/../dl/symcount.c
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -shared -fPIC
-                -ftls-model=initial-exec -fno-stack-protector
-                -Wl,--hash-style=sysv -Wl,-z,now
-                -Wl,-soname,libfixture_base.so -o ${_fix_dir}/libfixture_base.so
-                ${CMAKE_CURRENT_SOURCE_DIR}/fixture_base.c
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -shared -fPIC
-                -fno-stack-protector -Wl,--hash-style=sysv -Wl,-z,now
-                -Wl,-soname,libcopyfixture.so -o ${_fix_dir}/libcopyfixture.so
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_copy_lib.c
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -no-pie -fno-pic
-                -fno-stack-protector -Wl,--hash-style=sysv -Wl,-z,now
-                -Wl,-Ttext-segment=0x40000000
-                -Wl,-rpath-link,${_fix_dir}
-                -Wl,--dynamic-linker=/lib/ld.astia.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
-                -o ${_fix_dir}/interp_copy
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_copy.c ${_fix_dir}/libcopyfixture.so
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -shared -fPIC
-                -ftls-model=initial-exec -fno-stack-protector
-                -Wl,--hash-style=sysv -Wl,-z,now
-                -Wl,-soname,libfixture.so -o ${_fix_dir}/libfixture.so
-                ${CMAKE_CURRENT_SOURCE_DIR}/fixture_lib.c
-                ${_fix_dir}/libfixture_base.so
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -shared -fPIC
-                -fno-stack-protector -Wl,--hash-style=sysv -Wl,-z,now
-                -Wl,-soname,libfixture_ifunc.so -o ${_fix_dir}/libfixture_ifunc.so
-                ${CMAKE_CURRENT_SOURCE_DIR}/fixture_ifunc.c
-                ${_fix_dir}/libfixture_base.so
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -shared -fPIC
-                -fno-stack-protector -Wl,--hash-style=sysv -Wl,-z,now
-                -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/fixture_versions.map
-                -Wl,-soname,libfixture_versions.so
-                -o ${_fix_dir}/libfixture_versions.so
-                ${CMAKE_CURRENT_SOURCE_DIR}/fixture_versions.c
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -pie -fPIC
-                -fno-stack-protector -Wl,--hash-style=sysv -Wl,-z,now
-                -Wl,-rpath-link,${_fix_dir}
-                -Wl,--dynamic-linker=/lib/ld.astia.so -I ${ASTIA_KERNEL_SOURCE_DIR}/include
-                -o ${_fix_dir}/interp_ifunc
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_ifunc.c ${_fix_dir}/libfixture_ifunc.so
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -pie -fPIC
-                -fno-stack-protector -Wl,--hash-style=sysv -Wl,-z,now
-                -Wl,-rpath-link,${_fix_dir}
-                -Wl,--dynamic-linker=/lib/ld.astia.so -I ${ASTIA_KERNEL_SOURCE_DIR}/include
-                -o ${_fix_dir}/interp_ver
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_ver.c ${_fix_dir}/libfixture_versions.so
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -shared -fPIC
-                -fno-stack-protector -Wl,--hash-style=sysv -Wl,-z,now
-                -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/fixture_badver.map
-                -Wl,-soname,libverstub.so
-                -o ${_fix_dir}/libverstub_v1.so
-                ${CMAKE_CURRENT_SOURCE_DIR}/fixture_badver.c
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -shared -fPIC -DONLY_V2
-                -fno-stack-protector -Wl,--hash-style=sysv -Wl,-z,now
-                -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/fixture_badver_v2.map
-                -Wl,-soname,libverstub.so
-                -o ${_fix_dir}/libverstub.so
-                ${CMAKE_CURRENT_SOURCE_DIR}/fixture_badver.c
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -pie -fPIC
-                -fno-stack-protector -Wl,--hash-style=sysv -Wl,-z,now
-                -Wl,-rpath-link,${_fix_dir}
-                -Wl,--dynamic-linker=/lib/ld.astia.so -I ${ASTIA_KERNEL_SOURCE_DIR}/include
-                -o ${_fix_dir}/interp_badver
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_badver.c ${_fix_dir}/libverstub_v1.so
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -pie -fPIC
-                -fno-stack-protector -Wl,--hash-style=sysv -Wl,-z,lazy
-                -Wl,-rpath-link,${_fix_dir}
-                -Wl,--dynamic-linker=/lib/ld.astia.so -I ${ASTIA_KERNEL_SOURCE_DIR}/include
-                -o ${_fix_dir}/interp_link
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_link.c ${_fix_dir}/libfixture.so
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -shared -fPIC
-                -fno-stack-protector -Wl,--hash-style=sysv -Wl,-z,now
-                -Wl,-soname,libdlfixture.so -o ${_fix_dir}/libdlfixture.so
-                ${CMAKE_CURRENT_SOURCE_DIR}/dl_fixture.c
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -shared -fPIC
-                -fno-stack-protector -Wl,--hash-style=sysv -Wl,-z,now
-                -Wl,-soname,libdlglobal.so -o ${_fix_dir}/libdlglobal.so
-                ${CMAKE_CURRENT_SOURCE_DIR}/dl_fixture_global.c
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -shared -fPIC
-                -fno-stack-protector -Wl,--hash-style=sysv -Wl,-z,now
-                -Wl,-soname,libdlnd.so -o ${_fix_dir}/libdlnd.so
-                ${CMAKE_CURRENT_SOURCE_DIR}/dl_fixture_nd.c
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -shared -fPIC
-                -fno-stack-protector -Wl,--hash-style=sysv -Wl,-z,now
-                -Wl,-soname,libdlfixture_dep.so -o ${_fix_dir}/libdlfixture_dep.so
-                ${CMAKE_CURRENT_SOURCE_DIR}/dl_fixture_dep.c
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -shared -fPIC
-                -fno-stack-protector -Wl,--hash-style=sysv -Wl,-z,now
-                -Wl,-soname,libdlfixture_user.so -Wl,-rpath-link,${_fix_dir}
-                -o ${_fix_dir}/libdlfixture_user.so
-                ${CMAKE_CURRENT_SOURCE_DIR}/dl_fixture_user.c
-                ${_fix_dir}/libdlfixture_dep.so
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -shared -fPIC
-                -fno-stack-protector -Wl,--hash-style=sysv -Wl,-z,now
-                -Wl,-soname,libdlctor_dep.so -o ${_fix_dir}/libdlctor_dep.so
-                ${CMAKE_CURRENT_SOURCE_DIR}/dl_ctor_dep.c
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -shared -fPIC
-                -fno-stack-protector -Wl,--hash-style=sysv -Wl,-z,now
-                -Wl,-soname,libdlctor_fini.so -o ${_fix_dir}/libdlctor_fini.so
-                ${CMAKE_CURRENT_SOURCE_DIR}/dl_ctor_fini.c
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -shared -fPIC
-                -fno-stack-protector -Wl,--hash-style=sysv -Wl,-z,now
-                -Wl,-soname,libdlctor.so -o ${_fix_dir}/libdlctor.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
-                ${CMAKE_CURRENT_SOURCE_DIR}/dl_fixture_ctor.c
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -shared -fPIC
-                -fno-stack-protector -Wl,--hash-style=sysv -Wl,-z,now
-                -Wl,-soname,libdl_dep_base.so -o ${_fix_dir}/libdl_dep_base.so
-                ${CMAKE_CURRENT_SOURCE_DIR}/dl_dep_base.c
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -shared -fPIC
-                -fno-stack-protector -Wl,--hash-style=sysv -Wl,-z,now
-                -Wl,-soname,libdl_dep_b.so -Wl,-rpath-link,${_fix_dir}
-                -o ${_fix_dir}/libdl_dep_b.so
-                ${CMAKE_CURRENT_SOURCE_DIR}/dl_dep_b.c
-                ${_fix_dir}/libdl_dep_base.so
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -shared -fPIC
-                -fno-stack-protector -Wl,--hash-style=sysv -Wl,-z,now
-                -Wl,-soname,libdl_dep_c.so -Wl,-rpath-link,${_fix_dir}
-                -o ${_fix_dir}/libdl_dep_c.so
-                ${CMAKE_CURRENT_SOURCE_DIR}/dl_dep_c.c
-                ${_fix_dir}/libdl_dep_base.so
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -shared -fPIC
-                -fno-stack-protector -Wl,--hash-style=sysv -Wl,-z,now
-                -Wl,-soname,libdl_dep_a.so -Wl,-rpath-link,${_fix_dir}
-                -o ${_fix_dir}/libdl_dep_a.so
-                ${CMAKE_CURRENT_SOURCE_DIR}/dl_dep_a.c
-                ${_fix_dir}/libdl_dep_b.so ${_fix_dir}/libdl_dep_c.so
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -pie -fPIC
-                -fno-stack-protector -Wl,--hash-style=sysv -Wl,-z,now
-                -Wl,--dynamic-linker=/lib/ld.astia.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
-                -o ${_fix_dir}/interp_dlopen
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_dlopen.c
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -pie -fPIC
-                -fno-stack-protector -Wl,--hash-style=sysv -Wl,-z,now -DEXPECT_EAGER
-                -Wl,-rpath-link,${_fix_dir}
-                -Wl,--dynamic-linker=/lib/ld.astia.so -I ${ASTIA_KERNEL_SOURCE_DIR}/include
-                -o ${_fix_dir}/interp_now
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_link.c ${_fix_dir}/libfixture.so
                 COMMAND ${CMAKE_COMMAND} -E copy
                 ${_fix_dir}/ld.astia.so ${_fix_dir}/boot_stage/lib/
                 COMMAND ${CMAKE_COMMAND} -E copy
@@ -2606,102 +2883,21 @@ if (ARCH STREQUAL "x86_64")
                 COMMAND ${CMAKE_COMMAND} -E copy
                 ${_fix_dir}/interp_ver ${_fix_dir}/interp_badver
                 ${_fix_dir}/boot_stage/bin/
-                COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/strip_pt_phdr.py
-                ${_fix_dir}/interp_link ${_fix_dir}/interp_nophdr
                 COMMAND ${CMAKE_COMMAND} -E copy
                 ${_fix_dir}/interp_nophdr ${_fix_dir}/boot_stage/bin/
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -shared -fPIC
-                -fno-stack-protector -Wl,--hash-style=gnu
-                -Wl,-soname,libfixture_gnu.so -o ${_fix_dir}/libfixture_gnu.so
-                ${CMAKE_CURRENT_SOURCE_DIR}/fixture_gnu.c
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -shared -fPIC
-                -fno-stack-protector -Wl,--hash-style=both
-                -Wl,-soname,libfixture_semihash.so
-                -o ${_fix_dir}/libfixture_semihash.so
-                ${CMAKE_CURRENT_SOURCE_DIR}/fixture_semihash.c
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -pie -fPIC
-                -fno-stack-protector -Wl,--hash-style=gnu
-                -Wl,-rpath-link,${_fix_dir}
-                -Wl,--dynamic-linker=/lib/ld.astia.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
-                -o ${_fix_dir}/interp_gnu
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_gnu.c
-                ${_fix_dir}/libfixture_gnu.so ${_fix_dir}/libfixture_semihash.so
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -shared -fPIC
-                -Wl,--hash-style=sysv -Wl,-soname,libfixture_tpoff32.so
-                -o ${_fix_dir}/libfixture_tpoff32.link.so
-                ${CMAKE_CURRENT_SOURCE_DIR}/fixture_tpoff32.S
-                ${_fix_dir}/libfixture_base.so
-                COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/reloc_type_rewrite.py 18 23
-                ${_fix_dir}/libfixture_tpoff32.link.so
-                ${_fix_dir}/libfixture_tpoff32.so
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -pie -fPIC
-                -fno-stack-protector -Wl,--hash-style=sysv
-                -Wl,-rpath-link,${_fix_dir}
-                -Wl,--dynamic-linker=/lib/ld.astia.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
-                -o ${_fix_dir}/interp_tpoff32
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_tpoff32.c
-                ${_fix_dir}/libfixture_tpoff32.so
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -pie -fPIC
-                -fno-stack-protector -Wl,--hash-style=sysv
-                -Wl,--dynamic-linker=/lib/ld.astia.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
-                -o ${_fix_dir}/interp_relative_ro
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_relative_ro.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_relative_ro.S
                 COMMAND ${CMAKE_COMMAND} -E copy
                 ${_fix_dir}/libfixture_gnu.so ${_fix_dir}/libfixture_semihash.so
                 ${_fix_dir}/libfixture_tpoff32.so ${_fix_dir}/boot_stage/lib/
                 COMMAND ${CMAKE_COMMAND} -E copy
                 ${_fix_dir}/interp_gnu ${_fix_dir}/interp_tpoff32
                 ${_fix_dir}/interp_relative_ro ${_fix_dir}/boot_stage/bin/
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -pie -fPIC
-                -Wl,-z,relro -Wl,-z,now -Wl,--hash-style=sysv
-                -Wl,--dynamic-linker=/lib/ld.astia.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
-                -o ${_fix_dir}/interp_relro
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_relro.c
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -pie -fPIC
-                -DRELRO_CONTROL
-                -Wl,-z,relro -Wl,-z,now -Wl,--hash-style=sysv
-                -Wl,--dynamic-linker=/lib/ld.astia.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
-                -o ${_fix_dir}/interp_relro_ok
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_relro.c
                 COMMAND ${CMAKE_COMMAND} -E copy
                 ${_fix_dir}/interp_relro ${_fix_dir}/interp_relro_ok
                 ${_fix_dir}/boot_stage/bin/
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -shared -fPIC
-                -fno-stack-protector -Wl,--hash-style=sysv -Wl,-z,now
-                -Wl,-soname,libfixture_dynamic_tls.so
-                -o ${_fix_dir}/libfixture_dynamic_tls.so
-                ${CMAKE_CURRENT_SOURCE_DIR}/fixture_dynamic_tls.c
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -pie -fPIC
-                -fno-stack-protector -Wl,--hash-style=sysv -Wl,-z,now
-                -Wl,-rpath-link,${_fix_dir} -Wl,--allow-shlib-undefined
-                -Wl,--dynamic-linker=/lib/ld.astia.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
-                -o ${_fix_dir}/interp_dyntls
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_dyntls.c
-                ${_fix_dir}/libfixture_dynamic_tls.so
                 COMMAND ${CMAKE_COMMAND} -E copy
                 ${_fix_dir}/libfixture_dynamic_tls.so ${_fix_dir}/boot_stage/lib/
                 COMMAND ${CMAKE_COMMAND} -E copy
                 ${_fix_dir}/interp_dyntls ${_fix_dir}/boot_stage/bin/
-                COMMAND ${CMAKE_C_COMPILER} -c -fPIE -ffreestanding
-                -fno-stack-protector -mno-red-zone
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
-                -o ${_fix_dir}/dyn_libc_main.o ${CMAKE_CURRENT_SOURCE_DIR}/dyn_libc.c
-                COMMAND ${CMAKE_C_COMPILER} -nostdlib -pie -Wl,-e,_start
-                -Wl,--dynamic-linker=/lib/ld.astia.so
-                -Wl,-rpath-link,${_fix_dir}
-                -o ${_fix_dir}/dyn_libc ${_fix_dir}/crt0.o
-                ${_fix_dir}/dyn_libc_main.o ${_libc_shared_so}
-                -lgcc
                 COMMAND ${CMAKE_COMMAND} -E copy
                 ${_libc_shared_so} ${_fix_dir}/boot_stage/lib/
                 COMMAND ${CMAKE_COMMAND} -E copy
@@ -2744,57 +2940,13 @@ if (ARCH STREQUAL "x86_64")
                 lib/libfixture_tpoff32.so bin/interp_gnu bin/interp_tpoff32
                 bin/interp_relative_ro
                 jail/init_libc jail/lib/libc.so jail/lib/ld.astia.so jail/etc/passwd
-                DEPENDS ${_fix_dir}/hello_initrd.km ${_fix_dir}/fixture_exec.elf
+                DEPENDS ${_boot_fixture_artifacts}
+                ${_init_libc_dep}
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_truncated_elf.sh
-                ${CMAKE_CURRENT_SOURCE_DIR}/init_user.c ${_init_libc_dep}
-                ${CMAKE_CURRENT_SOURCE_DIR}/exec_argv_probe.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_stub.S
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_main.S
-                ${ASTIA_KERNEL_SOURCE_DIR}/../dl/error.c
-                ${ASTIA_KERNEL_SOURCE_DIR}/../dl/error.h
-                ${ASTIA_KERNEL_SOURCE_DIR}/../dl/ld.c
-                ${ASTIA_KERNEL_SOURCE_DIR}/../dl/ld.h
-                ${ASTIA_KERNEL_SOURCE_DIR}/../dl/aio_wait.c
-                ${ASTIA_KERNEL_SOURCE_DIR}/../dl/aio_wait.h
-                ${ASTIA_KERNEL_SOURCE_DIR}/../dl/mode.c
-                ${ASTIA_KERNEL_SOURCE_DIR}/../dl/mode.h
-                ${ASTIA_KERNEL_SOURCE_DIR}/../dl/symcount.c
-                ${ASTIA_KERNEL_SOURCE_DIR}/../dl/symcount.h
-                ${ASTIA_KERNEL_SOURCE_DIR}/../libc/include/dlfcn.h
-                ${ASTIA_KERNEL_SOURCE_DIR}/../dl/arch/x86_64/start.S
-                ${ASTIA_KERNEL_SOURCE_DIR}/../dl/arch/x86_64/resolve.S
-                ${ASTIA_KERNEL_SOURCE_DIR}/../dl/arch/x86_64/reloc.h
-                ${CMAKE_CURRENT_SOURCE_DIR}/fixture_lib.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/fixture_base.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/fixture_gnu.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/fixture_semihash.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/fixture_tpoff32.S
-                ${CMAKE_CURRENT_SOURCE_DIR}/fixture_ifunc.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_link.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_copy.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_copy_lib.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_gnu.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_tpoff32.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_relative_ro.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_relative_ro.S
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_ifunc.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/reloc_type_rewrite.py
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_relro.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_dlopen.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/fixture_dynamic_tls.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_dyntls.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/fixture_versions.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/fixture_versions.map
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_ver.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/fixture_badver.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/fixture_badver.map
-                ${CMAKE_CURRENT_SOURCE_DIR}/fixture_badver_v2.map
-                ${CMAKE_CURRENT_SOURCE_DIR}/interp_badver.c
-                ${CMAKE_CURRENT_SOURCE_DIR}/dyn_libc.c
-                ${_fix_dir}/crt0.o
-                ${_libc_shared_target}
-                ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/passwd ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/group
+                ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/passwd
+                ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/group
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
+                ${_libc_shared_target}
                 COMMENT "Packing boot initrd boot_initrd.cpio"
         )
         # Cpio images are test inputs, not sources of any target, so build them as
@@ -3052,8 +3204,7 @@ if (ARCH STREQUAL "x86_64")
             foreach (_extra_source IN LISTS ARGN)
                 get_filename_component(_extra_name ${_extra_source} NAME_WE)
                 set(_extra_object ${_fix_dir}/${name}-${_extra_name}.o)
-                add_custom_command(
-                        OUTPUT ${_extra_object}
+                astia_add_compile_command(${_extra_object}
                         COMMAND ${CMAKE_C_COMPILER} -c -fPIE -ffreestanding
                         -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone
                         -fno-builtin -I${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
@@ -3065,19 +3216,22 @@ if (ARCH STREQUAL "x86_64")
                 list(APPEND _native_extra_objects ${_extra_object})
                 list(APPEND _native_sources ${_extra_source})
             endforeach ()
-            add_custom_command(
-                    OUTPUT ${_fix_dir}/${name}
+            astia_add_compile_command(${_native_object}
                     COMMAND ${CMAKE_C_COMPILER} -c -fPIE -ffreestanding
                     -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone
                     -fno-builtin -I${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
                     -I${ASTIA_KERNEL_SOURCE_DIR}/include ${_native_extra_include}
                     -o ${_native_object} ${source}
+                    DEPENDS ${source}
+                    COMMENT "Building native ${name} object")
+            add_custom_command(
+                    OUTPUT ${_fix_dir}/${name}
                     COMMAND ${CMAKE_C_COMPILER} -nostdlib -pie -Wl,-e,_start
                     -Wl,--dynamic-linker=/lib/ld.astia.so
                     -Wl,-rpath-link,${_fix_dir}
                     -o ${_fix_dir}/${name} ${_fix_dir}/crt0.o ${_native_objects}
                     ${_libc_shared_so} -lgcc
-                    DEPENDS ${_native_sources} ${_native_extra_objects}
+                    DEPENDS ${_native_object} ${_native_extra_objects}
                     ${_fix_dir}/crt0.o ${_init_libc_dep}
                     ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/daemond.h
                     ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/reply.h
@@ -3449,23 +3603,26 @@ if (ARCH STREQUAL "x86_64")
                 astia_native_escalation_boot_initrd)
 
         function(astia_add_power_syscall_fixture name operation)
-            add_custom_command(
-                    OUTPUT ${_fix_dir}/${name}_initrd.cpio
-                    COMMAND ${CMAKE_COMMAND} -E make_directory
-                    ${_fix_dir}/${name}_stage/sbin
+            astia_add_compile_command(${_fix_dir}/${name}.o
                     COMMAND ${CMAKE_C_COMPILER} -c -ffreestanding -fno-pic -fno-pie
                     -fno-builtin -fno-stack-protector -fno-asynchronous-unwind-tables
                     -mno-red-zone -I${ASTIA_KERNEL_SOURCE_DIR}/include
                     -DASTIA_POWER_FIXTURE_OPERATION=${operation}
                     -o ${_fix_dir}/${name}.o
                     ${CMAKE_CURRENT_SOURCE_DIR}/power_syscall_qemu_fixture.c
+                    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/power_syscall_qemu_fixture.c
+                    COMMENT "Compiling ${name} userspace power fixture")
+            add_custom_command(
+                    OUTPUT ${_fix_dir}/${name}_initrd.cpio
+                    COMMAND ${CMAKE_COMMAND} -E make_directory
+                    ${_fix_dir}/${name}_stage/sbin
                     COMMAND ${CMAKE_C_COMPILER} -nostdlib -static -Wl,-no-pie
                     -Wl,-e,_start -Wl,-Ttext-segment=0x40000000
                     -o ${_fix_dir}/${name}_stage/sbin/init ${_fix_dir}/${name}.o
                     COMMAND ${CMAKE_COMMAND} -E env ASTIA_CPIO=${ASTIA_CPIO}
                     sh ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                     ${_fix_dir}/${name}_stage ${_fix_dir}/${name}_initrd.cpio sbin/init
-                    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/power_syscall_qemu_fixture.c
+                    DEPENDS ${_fix_dir}/${name}.o
                     ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                     COMMENT "Building ${name} userspace power fixture")
         endfunction()

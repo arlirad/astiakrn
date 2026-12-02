@@ -13,6 +13,10 @@ function(_astia_add_compile_command output)
             VERBATIM)
 endfunction()
 
+function(astia_add_compile_command output)
+    _astia_add_compile_command("${output}" ${ARGN})
+endfunction()
+
 function(astia_add_module_object)
     cmake_parse_arguments(M "" "OUTPUT;SOURCE;COMMENT" "COMPILE_OPTIONS;DEPENDS"
             ${ARGN})
