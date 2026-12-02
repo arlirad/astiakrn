@@ -511,6 +511,29 @@ namespace astia::io::aio::dispatch {
             return true;
         }
 
+        /// A reserved park slot always has an outcome: a live operation that
+        /// will complete it, or a completion-only entry (`oom_completion`)
+        /// whose error is retried against the CQ on the next ring pass.  With
+        /// no operation to run, the entry must be marked completion-only
+        /// before it is parked so readiness, cancellation, and timer matching
+        /// never consult a null operation.
+        bool settle_without_operation(astia_rings* ring, parked_op& op, u64 user_data,
+                                      i32 result) {
+            op.type = parked_op::kind::oom_completion;
+
+            if (cq_post(ring, user_data, result)) {
+                op.done = true;
+
+                return true;
+            }
+
+            op.pending_cqe       = true;
+            op.pending_user_data = user_data;
+            op.pending_result    = result;
+
+            return false;
+        }
+
         void retry_pending(ring_slot& slot, astia_rings* ring) {
             for (u32 i = 0; i < kernel_ring_max_entries; ++i) {
                 auto& pending = slot.pending_detached[i];
@@ -611,15 +634,11 @@ namespace astia::io::aio::dispatch {
                     // does not leave a partial pin behind.
                     // Leave the resources in the slot until task context
                     // reaps it below; pin/file release must not run under the
-                    // ring lock, even for a rejected submission.
-                    if (!cq_post(ring, s.user_data, static_cast<i32>(pinned))) {
-                        p->pending_cqe       = true;
-                        p->pending_user_data = s.user_data;
-                        p->pending_result    = static_cast<i32>(pinned);
-                    }
-                    else {
-                        p->done = true;
-                    }
+                    // ring lock, even for a rejected submission.  Pinning runs
+                    // before the operation exists, so the reserved slot is
+                    // settled as completion-only.
+                    (void) settle_without_operation(ring, *p, s.user_data,
+                                                    static_cast<i32>(pinned));
 
                     return true;
                 }
@@ -642,16 +661,7 @@ namespace astia::io::aio::dispatch {
                 s.user_data, direction, {}, cancel_token);
 
             if (p->operation == nullptr) {
-                p->type = parked_op::kind::oom_completion;
-
-                if (cq_post(ring, s.user_data, -ENOMEM)) {
-                    p->done = true;
-                }
-                else {
-                    p->pending_cqe       = true;
-                    p->pending_user_data = s.user_data;
-                    p->pending_result    = -ENOMEM;
-                }
+                (void) settle_without_operation(ring, *p, s.user_data, -ENOMEM);
 
                 return true;
             }
@@ -663,13 +673,7 @@ namespace astia::io::aio::dispatch {
                            : submitter{});
 
             if (!p->operation->request().park_device()) {
-                p->done = true;
-
-                if (!cq_post(ring, s.user_data, -EAGAIN)) {
-                    p->pending_cqe       = true;
-                    p->pending_user_data = s.user_data;
-                    p->pending_result    = -EAGAIN;
-                }
+                (void) settle_without_operation(ring, *p, s.user_data, -EAGAIN);
 
                 return true;
             }
