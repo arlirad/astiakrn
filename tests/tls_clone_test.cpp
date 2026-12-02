@@ -55,7 +55,6 @@ namespace {
     bool page_is(phys_region& region, astia::usz index, astia::u8 value,
                  astia::usz skip = page_bytes) {
         const auto* bytes = static_cast<const astia::u8*>(region.page_direct(index));
-
         if (bytes == nullptr)
             return false;
 
@@ -70,9 +69,21 @@ namespace {
         return true;
     }
 
+    astia::u64 read_word(phys_region& region, astia::usz index, astia::usz offset) {
+        astia::u64 value = 0;
+
+        const auto* bytes = static_cast<const astia::u8*>(region.page_direct(index));
+
+        if (bytes != nullptr)
+            __builtin_memcpy(&value, bytes + offset, sizeof(value));
+
+        return value;
+    }
+
     astia::proc::mmap_region make_vma(phys_region& backing, astia::u64 base,
                                       astia::usz pages, astia::usz region_page) {
         astia::proc::mmap_region vma{};
+
         vma.base        = base;
         vma.pages       = pages;
         vma.backing     = &backing;
@@ -86,6 +97,7 @@ ASTIA_TEST(tls_clone_page_aligned_single_page_copies_image_and_self_pointer) {
     init_world();
 
     auto* backing = phys_region::create_lazy(1);
+
     ASTIA_CHECK(backing != nullptr);
 
     if (backing == nullptr)
@@ -96,20 +108,20 @@ ASTIA_TEST(tls_clone_page_aligned_single_page_copies_image_and_self_pointer) {
     auto source = make_vma(*backing, 0x200000, 1, 0);
 
     astia::proc::tls_thread_pointer tp{};
+
     ASTIA_CHECK(astia::proc::locate_tls_thread_pointer(source, 0x200010, tp));
     ASTIA_CHECK(tp.page.value == 0);
     ASTIA_CHECK(tp.byte_offset == 0x10);
 
     auto* copy = phys_region::create_lazy(source.pages);
+
     ASTIA_CHECK(copy != nullptr);
 
     if (copy != nullptr) {
         ASTIA_CHECK(astia::proc::clone_tls_image(source, *copy, tp, 0x300010));
         ASTIA_CHECK(page_is(*copy, 0, 0x41, tp.byte_offset));
 
-        const auto* tcb = reinterpret_cast<const astia::u64*>(
-            static_cast<const astia::u8*>(copy->page_direct(0)) + tp.byte_offset);
-        ASTIA_CHECK(*tcb == 0x300010);
+        ASTIA_CHECK(read_word(*copy, 0, tp.byte_offset) == 0x300010);
 
         copy->release();
     }
@@ -121,6 +133,7 @@ ASTIA_TEST(tls_clone_multi_page_copies_every_materialised_page) {
     init_world();
 
     auto* backing = phys_region::create_lazy(5);
+
     ASTIA_CHECK(backing != nullptr);
 
     if (backing == nullptr)
@@ -133,12 +146,14 @@ ASTIA_TEST(tls_clone_multi_page_copies_every_materialised_page) {
     auto source = make_vma(*backing, 0x400000, 5, 0);
 
     astia::proc::tls_thread_pointer tp{};
+
     ASTIA_CHECK(
         astia::proc::locate_tls_thread_pointer(source, 0x400000 + 4 * page_bytes, tp));
     ASTIA_CHECK(tp.page.value == 4);
     ASTIA_CHECK(tp.byte_offset == 0);
 
     auto* copy = phys_region::create_lazy(source.pages);
+
     ASTIA_CHECK(copy != nullptr);
 
     if (copy != nullptr) {
@@ -146,6 +161,7 @@ ASTIA_TEST(tls_clone_multi_page_copies_every_materialised_page) {
 
         for (astia::usz page = 0; page < 5; ++page) {
             const astia::usz skip = page == tp.page.value ? tp.byte_offset : page_bytes;
+
             ASTIA_CHECK(page_is(*copy, page, static_cast<astia::u8>(0x50 + page), skip));
         }
 
@@ -163,6 +179,7 @@ ASTIA_TEST(tls_clone_nonzero_region_page_copies_the_backing_subrange) {
     constexpr astia::usz pages         = 3;
 
     auto* backing = phys_region::create_lazy(backing_pages);
+
     ASTIA_CHECK(backing != nullptr);
 
     if (backing == nullptr)
@@ -177,12 +194,14 @@ ASTIA_TEST(tls_clone_nonzero_region_page_copies_the_backing_subrange) {
     auto source = make_vma(*backing, 0x600000, pages, region_page);
 
     astia::proc::tls_thread_pointer tp{};
+
     ASTIA_CHECK(
         astia::proc::locate_tls_thread_pointer(source, 0x600000 + page_bytes, tp));
     ASTIA_CHECK(tp.page.value == 1);
     ASTIA_CHECK(tp.byte_offset == 0);
 
     auto* copy = phys_region::create_lazy(source.pages);
+
     ASTIA_CHECK(copy != nullptr);
 
     if (copy != nullptr) {
@@ -205,6 +224,7 @@ ASTIA_TEST(tls_clone_unaligned_thread_pointer_keeps_in_page_offset_and_alignment
     constexpr astia::usz offset = page_bytes + 17;
 
     auto* backing = phys_region::create_lazy(2);
+
     ASTIA_CHECK(backing != nullptr);
 
     if (backing == nullptr)
@@ -216,6 +236,7 @@ ASTIA_TEST(tls_clone_unaligned_thread_pointer_keeps_in_page_offset_and_alignment
     auto source = make_vma(*backing, base, 2, 0);
 
     astia::proc::tls_thread_pointer tp{};
+
     ASTIA_CHECK(astia::proc::locate_tls_thread_pointer(source, base + offset, tp));
     ASTIA_CHECK(tp.page.value == 1);
     ASTIA_CHECK(tp.byte_offset == 17);
@@ -224,6 +245,7 @@ ASTIA_TEST(tls_clone_unaligned_thread_pointer_keeps_in_page_offset_and_alignment
     const astia::u64 fs_base          = destination_base + offset;
 
     auto* copy = phys_region::create_lazy(source.pages);
+
     ASTIA_CHECK(copy != nullptr);
 
     if (copy != nullptr) {
@@ -231,9 +253,7 @@ ASTIA_TEST(tls_clone_unaligned_thread_pointer_keeps_in_page_offset_and_alignment
         ASTIA_CHECK(page_is(*copy, 0, 0x11));
         ASTIA_CHECK(page_is(*copy, 1, 0x22, tp.byte_offset));
 
-        const auto* tcb = reinterpret_cast<const astia::u64*>(
-            static_cast<const astia::u8*>(copy->page_direct(1)) + tp.byte_offset);
-        ASTIA_CHECK(*tcb == fs_base);
+        ASTIA_CHECK(read_word(*copy, 1, tp.byte_offset) == fs_base);
 
         // The destination base is page-aligned, so the thread pointer keeps
         // the alignment its p_align gave it in the source image.
@@ -249,6 +269,7 @@ ASTIA_TEST(tls_clone_materialises_an_untouched_thread_pointer_page) {
     init_world();
 
     auto* backing = phys_region::create_lazy(3);
+
     ASTIA_CHECK(backing != nullptr);
 
     if (backing == nullptr)
@@ -259,10 +280,12 @@ ASTIA_TEST(tls_clone_materialises_an_untouched_thread_pointer_page) {
     auto source = make_vma(*backing, 0xa00000, 3, 0);
 
     astia::proc::tls_thread_pointer tp{};
+
     ASTIA_CHECK(
         astia::proc::locate_tls_thread_pointer(source, 0xa00000 + 2 * page_bytes, tp));
 
     auto* copy = phys_region::create_lazy(source.pages);
+
     ASTIA_CHECK(copy != nullptr);
 
     if (copy != nullptr) {
@@ -273,8 +296,7 @@ ASTIA_TEST(tls_clone_materialises_an_untouched_thread_pointer_page) {
         ASTIA_CHECK(copy->page_direct(2) != nullptr);
         ASTIA_CHECK(page_is(*copy, 2, 0x00, 0));
 
-        const auto tcb = *static_cast<const astia::u64*>(copy->page_direct(2));
-        ASTIA_CHECK(tcb == 0xb00000 + 2 * page_bytes);
+        ASTIA_CHECK(read_word(*copy, 2, 0) == 0xb00000 + 2 * page_bytes);
 
         copy->release();
     }
@@ -286,6 +308,7 @@ ASTIA_TEST(tls_clone_rejects_a_thread_pointer_outside_the_vma) {
     init_world();
 
     auto* backing = phys_region::create_lazy(1);
+
     ASTIA_CHECK(backing != nullptr);
 
     if (backing == nullptr)
@@ -294,16 +317,19 @@ ASTIA_TEST(tls_clone_rejects_a_thread_pointer_outside_the_vma) {
     auto source = make_vma(*backing, 0xc00000, 1, 0);
 
     astia::proc::tls_thread_pointer tp{};
+
     ASTIA_CHECK(!astia::proc::locate_tls_thread_pointer(source, source.base, tp));
     ASTIA_CHECK(!astia::proc::locate_tls_thread_pointer(source, source.end(), tp));
     ASTIA_CHECK(!astia::proc::locate_tls_thread_pointer(source, source.base - 1, tp));
     ASTIA_CHECK(!astia::proc::locate_tls_thread_pointer(source, source.end() + 1, tp));
 
     auto* copy = phys_region::create_lazy(source.pages);
+
     ASTIA_CHECK(copy != nullptr);
 
     if (copy != nullptr) {
-        const astia::proc::tls_thread_pointer past{1, 0};
+        const astia::proc::tls_thread_pointer past{{1}, 0};
+
         ASTIA_CHECK(!astia::proc::clone_tls_image(source, *copy, past, 0xd00000));
 
         copy->release();
