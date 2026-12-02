@@ -299,11 +299,13 @@ namespace {
         bool supported = true;
         int  requests  = 0;
 
-        bool supports(const astia::net::link&, astia::net::protocol_id) const override {
+        bool supports(const astia::net::link_ref&,
+                      astia::net::protocol_id) const override {
             return supported;
         }
 
-        astia::core::task<void> discover(astia::net::link&, astia::net::protocol_id,
+        astia::core::task<void> discover(const astia::net::link_ref&,
+                                         astia::net::protocol_id,
                                          astia::span<const astia::u8>,
                                          astia::core::cltoken) override {
             ++requests;
@@ -1323,7 +1325,11 @@ int main() {
         astia::net::link*          attached = device.attached();
         const astia::net::link_ref stale    = astia::net::link_ref::of(*attached);
 
-        assert(astia::net::resolve_link(stale) == attached);
+        assert(astia::net::resolve_link(stale).get() == attached);
+
+        const astia::net::link_lease old_lease = astia::net::resolve_link(stale);
+
+        assert(old_lease);
 
         const astia::u8 local_bytes[4] = {10, 9, 0, 1};
 
@@ -1348,7 +1354,7 @@ int main() {
         const auto before = astia::net::select_route(remote);
 
         assert(before.has_value);
-        assert(astia::net::resolve_link(before.value.egress) == attached);
+        assert(astia::net::resolve_link(before.value.egress).get() == attached);
 
         fake_discoverer discoverer;
 
@@ -1370,7 +1376,8 @@ int main() {
         assert(unbound.done());
         assert(unbound.error() == astia::error_t::enone);
         assert(device.attached() == nullptr);
-        assert(astia::net::resolve_link(stale) == nullptr);
+        assert(astia::net::resolve_link(stale).get() == nullptr);
+        assert(!old_lease);
 
         pending.resume();
         assert(pending.done());
@@ -1392,8 +1399,9 @@ int main() {
         const astia::net::link_ref fresh = astia::net::link_ref::of(*device.attached());
 
         assert(fresh != stale);
-        assert(astia::net::resolve_link(stale) == nullptr);
-        assert(astia::net::resolve_link(fresh) == device.attached());
+        assert(astia::net::resolve_link(stale).get() == nullptr);
+        assert(astia::net::resolve_link(fresh).get() == device.attached());
+        assert(!old_lease);
 
         auto final_unbind = astia::net::bus::unbind(device);
 
@@ -1408,16 +1416,24 @@ int main() {
     }
 
     {
-        // Resolving a handle after the link object is gone must not touch the
-        // freed object; the registry only ever holds live links.
+        // A lease obtained while the link is live must not keep a pointer to
+        // it: every access re-resolves, so using it after destruction is a
+        // clean miss instead of a use-after-free.
         auto* transient = new fake_link;
 
         const astia::net::link_ref stale = astia::net::link_ref::of(*transient);
 
-        assert(astia::net::resolve_link(stale) == transient);
+        assert(astia::net::resolve_link(stale).get() == transient);
+
+        const astia::net::link_lease lease = astia::net::resolve_link(stale);
+
+        assert(lease);
+        assert(lease->identity() == stale.identity);
 
         delete transient;
 
-        assert(astia::net::resolve_link(stale) == nullptr);
+        assert(!lease);
+        assert(lease.get() == nullptr);
+        assert(astia::net::resolve_link(stale).get() == nullptr);
     }
 }

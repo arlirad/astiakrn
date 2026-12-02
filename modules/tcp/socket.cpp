@@ -65,12 +65,12 @@ namespace astia::tcp {
             if (!decision || decision.value.reject)
                 co_return -ENETUNREACH;
 
-            net::link* egress = net::resolve_link(decision.value.egress);
-            if (egress == nullptr)
+            net::link_lease egress = net::resolve_link(decision.value.egress);
+            if (!egress)
                 co_return -ENODEV;
 
             const auto resolved = co_await net::discover(
-                *egress, net::protocol_id::ipv4,
+                decision.value.egress, net::protocol_id::ipv4,
                 span<const u8>(decision.value.next_hop.bytes, 4), token);
             if (!resolved)
                 co_return error_errno(resolved.error);
