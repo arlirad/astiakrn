@@ -770,15 +770,6 @@ namespace astia::fs::filesystems {
                         return -ENOTEMPTY;
                 }
             }
-
-            if (entry_table()[target].target)
-                entry_table()[target].target->drop_link();
-
-            entry_table()[target].used      = false;
-            entry_table()[target].directory = false;
-            entry_table()[target].mode      = {};
-            entry_table()[target].path[0]   = '\0';
-            entry_table()[target].target    = {};
         }
 
         const u32 old_len = [&] {
@@ -812,8 +803,7 @@ namespace astia::fs::filesystems {
             if (!match)
                 continue;
 
-            u32 suffix =
-                string_equal(entry_table()[i].path, old_path) ? old_len : old_len;
+            const u32 suffix     = old_len;
             const u32 suffix_len = [&] {
                 u32 n = 0;
 
@@ -826,6 +816,13 @@ namespace astia::fs::filesystems {
 
             if (new_len + suffix_len >= path_max)
                 return -ENAMETOOLONG;
+        }
+
+        if (target != node_capacity()) {
+            if (entry_table()[target].target)
+                entry_table()[target].target->drop_link();
+
+            entry_table()[target] = entry{};
         }
 
         for (u32 i = 0; i < node_capacity(); ++i) {
