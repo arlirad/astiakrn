@@ -127,6 +127,25 @@ fixed CPU/resource capacities need centralized policy; intentional stubs need
 an explicit inventory; and the existing production warnings need to become
 errors after their allocation and ownership fixes.
 
+## Tests
+
+The host-side suite is opt-in and builds with the system toolchain:
+
+```bash
+cmake -S . -B build -DARCH=x86_64 -DASTIA_BUILD_TESTS=ON
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+`scripts/test.sh` does the same in `build-tests/`.  A standalone build
+registers the full suite from both `tests/` and `modules/`; on the reference
+x86_64 configuration that is 216 tests (173 from `tests/`, 43 from
+`modules/`).  Configure prints those counts (`Astia modules: ...`,
+`Astia tests: ...`) and fails if the module subtree registers no CTest tests,
+so a future ordering change cannot silently drop them.  Tests that need an
+unavailable host tool (QEMU, GRUB, `mkfs.ext4`, ...) are omitted at configure
+time and the count is lower; CI installs those tools.
+
 ## TTY foreground process-group contract
 
 The libc `tcgetpgrp()` and `tcsetpgrp()` wrappers are deliberately thin:
