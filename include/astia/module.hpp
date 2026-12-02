@@ -305,6 +305,12 @@ namespace astia::module {
     /// whose destructor can execute module text has been destroyed.
     void* hold_image();
 
-    /// Drop the reference returned by hold_image().
+    /// Take a reference on a module by the owner token the driver registry
+    /// recorded for it, or nullptr when the owner is not a live module.  Driver
+    /// callbacks use this because they run outside the module entrypoint and
+    /// hold_image() cannot see their module.  Release with release_image().
+    void* hold_owner_image(u32 owner_token);
+
+    /// Drop the reference returned by hold_image() or hold_owner_image().
     void release_image(void* token);
 } // namespace astia::module
