@@ -76,7 +76,8 @@ if(ASTIA_BUILD_TESTS)
             ext4_disk_unit_target
             ext4_extent_unit_target
             ext4_dir_unit_target
-            ext4_journal_unit_target)
+            ext4_journal_unit_target
+            eth_unit_target)
 
     astia_count_registered_tests(ASTIA_MODULES_TEST_COUNT
             "${CMAKE_CURRENT_SOURCE_DIR}")
