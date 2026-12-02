@@ -271,6 +271,7 @@ namespace astia::fs {
         // Callers serialize publication with mount_registry_lock (or run before
         // concurrency during init), so one bounded scratch copy is enough.
         mount_snapshot_entry mount_snapshot_scratch[max_mounts];
+        char                 pivot_target_scratch[max_mounts][path_max];
 
         void publish_mount_snapshot_locked() {
             for (u32 i = 0; i < max_mounts; ++i) {
@@ -707,6 +708,133 @@ namespace astia::fs {
         entry->type              = nullptr;
         entry->active_operations = 0;
         entry->mount_count       = 0;
+
+        return 0;
+    }
+
+    long pivot_root_type(const char* new_root, const char* put_old) {
+        if (!ready || new_root == nullptr || put_old == nullptr)
+            return -EINVAL;
+
+        if (new_root[0] != '/' || put_old[0] != '/')
+            return -EINVAL;
+
+        const u32 root_length = length_of(new_root);
+        if (root_length <= 1)
+            return -EINVAL;
+
+        bool prefix_matches = true;
+
+        for (u32 i = 0; i < root_length; ++i) {
+            if (put_old[i] != new_root[i]) {
+                prefix_matches = false;
+
+                break;
+            }
+        }
+
+        if (!prefix_matches || put_old[root_length] != '/' ||
+            put_old[root_length + 1] == '\0')
+            return -EINVAL;
+
+        // Both directories must exist before anything moves: put_old becomes
+        // the old root's new home inside the new root.
+        if (node_type(new_root) != directory_dir || node_type(put_old) != directory_dir)
+            return -ENOENT;
+
+        const char* suffix = put_old + root_length;
+
+        core::spinlock_guard registry_guard(mount_registry_lock);
+
+        mount_entry* new_root_entry = nullptr;
+
+        for (u32 i = 0; i < max_mounts; ++i) {
+            if (mounts[i].used && string_equal(mounts[i].target, new_root)) {
+                new_root_entry = &mounts[i];
+
+                break;
+            }
+        }
+
+        if (new_root_entry == nullptr)
+            return -EINVAL;
+
+        for (u32 i = 0; i < max_mounts; ++i) {
+            if (!mounts[i].used) {
+                pivot_target_scratch[i][0] = '\0';
+
+                continue;
+            }
+
+            const char* target = mounts[i].target;
+
+            if (&mounts[i] == new_root_entry) {
+                if (!copy_path(pivot_target_scratch[i], "/"))
+                    return -ENAMETOOLONG;
+
+                continue;
+            }
+
+            bool inside_new_root = true;
+
+            for (u32 j = 0; j < root_length; ++j) {
+                if (target[j] != new_root[j]) {
+                    inside_new_root = false;
+
+                    break;
+                }
+            }
+
+            if (inside_new_root && target[root_length] == '/') {
+                if (!copy_path(pivot_target_scratch[i], target + root_length))
+                    return -ENAMETOOLONG;
+
+                continue;
+            }
+
+            if (string_equal(target, "/")) {
+                if (!copy_path(pivot_target_scratch[i], suffix))
+                    return -ENAMETOOLONG;
+
+                continue;
+            }
+
+            const u32 suffix_length = length_of(suffix);
+            const u32 target_length = length_of(target);
+
+            if (suffix_length + target_length >= path_max)
+                return -ENAMETOOLONG;
+
+            for (u32 j = 0; j < suffix_length; ++j) {
+                pivot_target_scratch[i][j] = suffix[j];
+            }
+
+            for (u32 j = 0; j <= target_length; ++j) {
+                pivot_target_scratch[i][suffix_length + j] = target[j];
+            }
+        }
+
+        // The rebase must not leave two mounts on the same path.
+        for (u32 i = 0; i < max_mounts; ++i) {
+            if (!mounts[i].used)
+                continue;
+
+            for (u32 j = i + 1; j < max_mounts; ++j) {
+                if (mounts[j].used &&
+                    string_equal(pivot_target_scratch[i], pivot_target_scratch[j]))
+                    return -EBUSY;
+            }
+        }
+
+        for (u32 i = 0; i < max_mounts; ++i) {
+            if (mounts[i].used && !copy_path(mounts[i].target, pivot_target_scratch[i]))
+                return -ENAMETOOLONG;
+        }
+
+        ++mount_registry_generation;
+        publish_mount_snapshot_locked();
+
+        mount_lookup_hint = {};
 
         return 0;
     }
@@ -1156,7 +1284,6 @@ namespace astia::fs {
         }
 
         const file_type initial_type = node_type(path);
-
         if (initial_type != directory_dir) {
             if (error != nullptr)
                 *error = initial_type == directory_unknown ? -ENOENT : -ENOTDIR;
@@ -1204,7 +1331,6 @@ namespace astia::fs {
             }
 
             const file_type current_type = node_type(path);
-
             if (current_type != directory_dir) {
                 if (error != nullptr)
                     *error = current_type == directory_unknown ? -ENOENT : -ENOTDIR;

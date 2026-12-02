@@ -103,6 +103,7 @@ namespace astia::sys {
         times                 = 83,
         setitimer             = 84,
         getitimer             = 85,
+        pivot_root            = 86,
     };
 
     /// How many registers the ABI hands every trap — and so the most

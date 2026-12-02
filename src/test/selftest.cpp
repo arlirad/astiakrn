@@ -645,8 +645,10 @@ namespace astia::test {
             static_assert(static_cast<u32>(sys::syscall_id::modclose) == 76);
             static_assert(static_cast<u32>(sys::syscall_id::getrandom) == 77);
             static_assert(static_cast<u32>(sys::syscall_id::chroot) == 78);
+            static_assert(static_cast<u32>(sys::syscall_id::pivot_root) == 86);
             static_assert(static_cast<u32>(sys::syscall_id::power) == 79);
             static_assert(SYS_CHROOT == 78);
+            static_assert(SYS_PIVOT_ROOT == 86);
             static_assert(SYS_POWER == 79);
             static_assert(SYS_FCHDIR == 69);
             static_assert(SYS_UNAME == 70);
@@ -718,9 +720,12 @@ namespace astia::test {
 
             arch::syscall_return unassigned{};
 
-            if (sys::dispatch(static_cast<sys::syscall_id>(86), 0, 0, 0, 0, 0, 0,
+            // The first id past the syscall table's last assignment must stay
+            // unassigned, so a missing handler never falls through to a
+            // neighbouring one.
+            if (sys::dispatch(static_cast<sys::syscall_id>(87), 0, 0, 0, 0, 0, 0,
                               unassigned) != -ENOSYS) {
-                logs::error("syscall id 86 is not unassigned");
+                logs::error("syscall id 87 is not unassigned");
 
                 return false;
             }
