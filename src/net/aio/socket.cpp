@@ -7,6 +7,14 @@ namespace astia::io::aio::operations {
         constexpr u32 protocol_tcp = 6;
         constexpr u32 protocol_udp = 17;
 
+        // socket(2) packs flags into the type word, exactly like Linux: the
+        // low nibble is the type, the rest asks for close-on-exec and
+        // non-blocking descriptors.  libc's sys/socket.h advertises both, so
+        // a caller may pass SOCK_STREAM | SOCK_CLOEXEC.
+        constexpr u32 socket_type_mask = 0x0f;
+        constexpr u32 socket_nonblock  = 0x0800;
+        constexpr u32 socket_cloexec   = 0x80000;
+
         /// getaddrinfo fills ai_protocol, so accept the protocol that belongs
         /// to the requested socket type and reject a mismatched one.
         bool protocol_matches(u32 type, u32 protocol) {
@@ -28,7 +36,12 @@ namespace astia::io::aio::operations {
                                              [[maybe_unused]] astia_rings*     ring,
                                              astia_sqe                         sqe,
                                              core::cltoken token) noexcept {
-            if (!protocol_matches(sqe.op_flags, sqe.aux))
+            const u32  flags    = static_cast<u32>(sqe.op_flags);
+            const u32  type     = flags & socket_type_mask;
+            const bool nonblock = (flags & socket_nonblock) != 0;
+            const bool cloexec  = (flags & socket_cloexec) != 0;
+
+            if (!protocol_matches(type, sqe.aux))
                 co_return -EPROTONOSUPPORT;
 
             proc::process* current = proc::current_process();
@@ -37,7 +50,7 @@ namespace astia::io::aio::operations {
 
             const u16 family = static_cast<u16>(sqe.fd);
 
-            mm::shptr<fs::socketer> factory = fs::find_socketer(family, sqe.op_flags);
+            mm::shptr<fs::socketer> factory = fs::find_socketer(family, type);
             if (!factory)
                 co_return -EAFNOSUPPORT;
 
@@ -51,11 +64,17 @@ namespace astia::io::aio::operations {
             if (!created)
                 co_return static_cast<i32>(error_errno(created.error));
 
-            auto handle = mm::share<fs::open_file>(created.value, ASTIA_AIO_O_RDWR);
+            const u32 status = static_cast<u32>(ASTIA_AIO_O_RDWR) |
+                               (nonblock ? static_cast<u32>(ASTIA_AIO_O_NONBLOCK) : 0u);
+
+            auto handle = mm::share<fs::open_file>(created.value, status);
             if (!handle)
                 co_return -ENOMEM;
 
-            const auto installed = current->allocate_descriptor(handle);
+            const u32 descriptor_flags =
+                cloexec ? static_cast<u32>(ASTIA_FD_CLOEXEC) : 0u;
+
+            const auto installed = current->allocate_descriptor(handle, descriptor_flags);
 
             co_return installed ? installed.value.value : -EMFILE;
         }

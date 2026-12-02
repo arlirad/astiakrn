@@ -80,6 +80,32 @@ ASTIA_TEST(aio_socket_creates_production_socket_descriptor) {
     ASTIA_CHECK(descriptor_present(capture.result(0)));
 }
 
+ASTIA_TEST(aio_socket_honours_type_flags) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_socket_file(aio_test::make_open_file(new aio_test::fake_file));
+
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+    astia_sqe            sqe = sqe_for(OP_SOCKET, AF_UNIX);
+
+    // libc advertises SOCK_CLOEXEC/SOCK_NONBLOCK and callers such as libcurl
+    // pack them into the type word.
+    constexpr astia::u32 sock_cloexec = 0x80000;
+
+    sqe.op_flags = SOCK_STREAM | sock_cloexec;
+    sqe.aux      = 0;
+
+    ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
+
+    const i32 fd = capture.result(0);
+
+    ASTIA_CHECK(fd >= 3);
+    ASTIA_CHECK((descriptor_flags(fd) & ASTIA_FD_CLOEXEC) != 0);
+}
+
 ASTIA_TEST(aio_socket_reuses_lowest_free_descriptor) {
     using namespace aio::test_support;
 
