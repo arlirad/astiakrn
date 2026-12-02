@@ -46,25 +46,28 @@ namespace {
         friend struct rtl8139_test_access;
 #endif
 
-        astia::hw::pci_device*    _pci        = nullptr;
-        bool                      _bus_master = false;
-        pci_mmio_region           _bar;
-        register_file             _registers;
-        dma_buffer                _rx_ring_dma;
-        rx_ring                   _rx_ring;
-        tx_ring                   _tx_ring;
-        astia::module::msix_route _irq_route{};
-        net_device                _net_device{"rtl8139", this};
-        device_state              _state           = device_state::detached;
-        static constexpr unsigned poll_interval_ms = 1;
+        astia::hw::pci_device*      _pci        = nullptr;
+        bool                        _bus_master = false;
+        pci_mmio_region             _bar;
+        register_file               _registers;
+        dma_buffer                  _rx_ring_dma;
+        rx_ring                     _rx_ring;
+        tx_ring                     _tx_ring;
+        astia::module::msix_route   _irq_route{};
+        net_device                  _net_device{"rtl8139", this};
+        astia::atomic<device_state> _state{device_state::detached};
+        static constexpr unsigned   poll_interval_ms = 1;
 #ifdef ASTIA_RTL8139_START_TEST
         static inline bool (*_reset_hook)() = nullptr;
+#endif
+#ifdef ASTIA_RTL8139_TEARDOWN_TEST
+        static inline void (*_poll_hook)() = nullptr;
 #endif
 
         bool                              _irq_active = false;
         intx_claim                        _intx;
         static inline rtl8139_controller* _intx_owner = nullptr;
-        bool                              _polling    = false;
+        astia::atomic<bool>               _polling{false};
         uint64_t                          _generation = 1;
         astia::core::spinlock             _process{};
         unsigned                          _tx_selftest_reclaimed = 0;
@@ -76,6 +79,24 @@ namespace {
 
             if (controller != nullptr && status == 0)
                 ++controller->_tx_selftest_reclaimed;
+        }
+
+        device_state state() const {
+            return _state.load(astia::memory_order::acquire);
+        }
+
+        void set_state(device_state value) {
+            _state.store(value, astia::memory_order::release);
+        }
+
+        /// True while polled service may touch the device.  Takes `_process`
+        /// so the answer cannot change until the caller releases the lock; the
+        /// teardown path publishes `stopping` under the same lock before it
+        /// quiesces the timer.
+        bool polling_allowed() {
+            astia::arch::interrupt_spinlock_guard guard(_process);
+
+            return state() == device_state::probed_no_irq;
         }
 
         uint8_t* rx_buffer() const {
@@ -183,7 +204,7 @@ namespace {
         static bool intx_enter(void* context) {
             const auto* self = static_cast<const rtl8139_controller*>(context);
 
-            return self != nullptr && self->_state != device_state::detached;
+            return self != nullptr && self->state() != device_state::detached;
         }
 
         static void intx_leave(void*) {}
@@ -242,16 +263,23 @@ namespace {
         }
 
         void stop_polling() {
-            if (!_polling)
-                return;
+            _polling.store(false, astia::memory_order::release);
 
-            (void) astia::core::detail::disarm_timer(this);
+            // Ordering guarantee: quiesce_timer removes this controller's
+            // queued entry and waits until a callback the timer core already
+            // dequeued has returned.  Callers release the BAR and RX DMA (and
+            // the module may unload) only after this returns, so the callback
+            // never runs module code against unmapped state.
+            (void) astia::core::detail::quiesce_timer(this);
 
-            _polling = false;
+            // A callback that raced with the stop may have re-armed before it
+            // observed `stopping`; quiesce_timer removed that entry too.
+            _polling.store(false, astia::memory_order::release);
         }
 
         void start_polling() {
-            if (_polling || _state == device_state::detached)
+            if (_polling.load(astia::memory_order::acquire) ||
+                state() == device_state::detached || state() == device_state::stopping)
                 return;
 
             const astia::u32 hz = astia::arch::timer_hz();
@@ -265,16 +293,31 @@ namespace {
 
             if (astia::core::detail::arm_timer_callback(
                     this, &rtl8139_controller::poll_entry, ticks))
-                _polling = true;
+                _polling.store(true, astia::memory_order::release);
         }
 
         static void poll_entry(void* context) {
             auto* self = static_cast<rtl8139_controller*>(context);
 
-            self->_polling = false; // the one-shot timer has fired
+            self->_polling.store(false, astia::memory_order::release);
+
+            // Teardown publishes `stopping` under `_process` before it
+            // quiesces the timer.  Observing it under the same lock means a
+            // concurrent detach either waits for this callback (when it passed
+            // the check first) or the callback returns without touching the
+            // device (when teardown won).
+            if (!self->polling_allowed())
+                return;
+
+#ifdef ASTIA_RTL8139_TEARDOWN_TEST
+            if (_poll_hook != nullptr)
+                _poll_hook();
+#endif
 
             self->service_polled();
-            self->start_polling();
+
+            if (self->polling_allowed())
+                self->start_polling();
         }
 
         bool release_irq() {
@@ -384,7 +427,7 @@ namespace {
 
             astia::arch::interrupt_spinlock_guard guard(self->_process);
 
-            if (self->_state == device_state::detached)
+            if (self->state() == device_state::detached)
                 return;
 
             self->quiesce_tx_locked();
@@ -430,11 +473,12 @@ namespace {
             _registers = {};
             _pci       = nullptr;
             _tx_next   = 0;
-            _state     = device_state::detached;
+
+            set_state(device_state::detached);
         }
 
         int attach(astia::hw::pci_device* device) {
-            if (!pci_match(device) || _state != device_state::detached)
+            if (!pci_match(device) || state() != device_state::detached)
                 return -19;
 
             uint8_t bar = 0xff;
@@ -496,9 +540,10 @@ namespace {
             _net_device.tx().set_quiesce(&rtl8139_controller::quiesce_tx, this);
             _net_device.tx().set_kick(&rtl8139_controller::kick_tx, this);
 
-            _state = request_irq() ? device_state::running : device_state::probed_no_irq;
+            set_state(request_irq() ? device_state::running
+                                    : device_state::probed_no_irq);
 
-            if (_state == device_state::probed_no_irq) {
+            if (state() == device_state::probed_no_irq) {
                 _registers.write16(register_offset::interrupt_mask, 0);
                 astia::module::log("rtl8139", "polling rx fallback");
                 start_polling();
@@ -525,8 +570,8 @@ namespace {
         }
 
         int submit(const tx_request& request) {
-            if ((_state != device_state::running &&
-                 _state != device_state::probed_no_irq) ||
+            if ((state() != device_state::running &&
+                 state() != device_state::probed_no_irq) ||
                 request.data == nullptr || request.physical > UINT32_MAX ||
                 request.length == 0 || request.length > astia::rtl8139::tx_max_frame ||
                 request.reclaim == nullptr)
@@ -577,7 +622,7 @@ namespace {
         /// Legacy/no-MSI path: the chip raises no usable ISR bits, so service
         /// RX and TX from the poll tick directly.
         void service_polled() {
-            if (_state == device_state::detached)
+            if (state() != device_state::probed_no_irq)
                 return;
 
             drain_rx_irq();
@@ -587,7 +632,8 @@ namespace {
         }
 
         void interrupt() {
-            if (_state != device_state::running && _state != device_state::probed_no_irq)
+            if (state() != device_state::running &&
+                state() != device_state::probed_no_irq)
                 return;
 
             const uint16_t status = _registers.read16(register_offset::interrupt_status);
@@ -605,7 +651,7 @@ namespace {
         }
 
         int reset_process() {
-            if (_state == device_state::detached)
+            if (state() == device_state::detached)
                 return -19;
 
             if (!release_irq())
@@ -628,15 +674,15 @@ namespace {
                 _net_device.set_generation(_generation);
 
                 if (!reset_hardware() || !configure_hardware()) {
-                    _state = device_state::reset;
+                    set_state(device_state::reset);
 
                     return -5;
                 }
 
-                _state =
-                    request_irq() ? device_state::running : device_state::probed_no_irq;
+                set_state(request_irq() ? device_state::running
+                                        : device_state::probed_no_irq);
 
-                if (_state == device_state::probed_no_irq) {
+                if (state() == device_state::probed_no_irq) {
                     _registers.write16(register_offset::interrupt_mask, 0);
                     start_polling();
                 }
@@ -649,19 +695,22 @@ namespace {
         }
 
         int detach_process() {
-            if (_state == device_state::detached && !_bar)
+            if (state() == device_state::detached && !_bar)
                 return 0;
 
-            if (_state != device_state::detached) {
+            if (state() != device_state::detached) {
                 {
                     astia::arch::interrupt_spinlock_guard guard(_process);
+
+                    // Publish the teardown state before stopping the device so
+                    // a poll callback that starts now returns without touching
+                    // either the controller or the queue.
+                    set_state(device_state::stopping);
 
                     stop_device();
 
                     if (!disable_dma())
                         return -16;
-
-                    _state = device_state::stopping;
                 }
 
                 if (!release_irq())
@@ -683,7 +732,7 @@ namespace {
                 _registers = {};
                 _tx_next   = 0;
 
-                _state = device_state::detached;
+                set_state(device_state::detached);
             }
 
             return 0;
@@ -700,7 +749,7 @@ namespace {
                 }
 
                 ~poll_guard() {
-                    if (self->_state == device_state::probed_no_irq)
+                    if (self->state() == device_state::probed_no_irq)
                         self->start_polling();
                 }
             } poll{this};
