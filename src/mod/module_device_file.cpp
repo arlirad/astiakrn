@@ -5,7 +5,6 @@
 namespace astia::dev {
     mm::shptr<device_file> make_device_file(const mm::shptr<device>& device) {
         auto file = mm::share<device_file>(device);
-
         if (!file)
             return {};
 
@@ -14,7 +13,6 @@ namespace astia::dev {
         // closed rather than hand back a file whose destructor and vtable can
         // outlive the image.
         void* image_hold = module::hold_image();
-
         if (image_hold == nullptr)
             return {};
 
