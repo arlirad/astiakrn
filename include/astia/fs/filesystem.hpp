@@ -36,4 +36,10 @@ namespace astia::fs {
     long mount_type(const char* type, const char* target, const char* source = nullptr);
     /// Remove a non-root mount after all handles and child mounts are gone.
     long unmount_type(const char* target);
+
+    /// Make `new_root` (an existing mount point) the filesystem root.  Every
+    /// mount that currently sits on the old root moves below `put_old`, which
+    /// must be a directory below `new_root`; mounts already inside the new
+    /// root are rebased onto it.  The caller owns the root and its cwd.
+    long pivot_root_type(const char* new_root, const char* put_old);
 } // namespace astia::fs
