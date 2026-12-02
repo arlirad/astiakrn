@@ -20,6 +20,7 @@
 #include "rlimit_policy.hpp"
 #include "scheduler.hpp"
 #include "search_permission.hpp"
+#include "tls_clone.hpp"
 
 void* operator new[](astia::usz size, void* where) noexcept;
 
@@ -1970,6 +1971,11 @@ namespace astia::proc {
         if (!free)
             return false;
 
+        tls_thread_pointer tp{};
+
+        if (!locate_tls_thread_pointer(*source, _tls_tp, tp))
+            return false;
+
         // Give the thread its own lazy TLS image: only pages the process has
         // already materialised are copied, the unused reserve stays
         // demand-zero.  Sharing the region itself would require lazy page
@@ -1979,25 +1985,13 @@ namespace astia::proc {
         if (copy == nullptr)
             return false;
 
-        const usz tp_index =
-            source->region_page + static_cast<usz>((_tls_tp - source->base) / page_bytes);
+        const u64 new_fs_base =
+            base + static_cast<u64>(tp.page.value) * page_bytes + tp.byte_offset;
 
-        for (usz page = 0; page < source->pages; ++page) {
-            const bool materialized =
-                source->backing->page_base(page) != mm::frame_allocator::invalid_frame;
+        if (!clone_tls_image(*source, *copy, tp, new_fs_base)) {
+            copy->release();
 
-            if (!materialized && page != tp_index)
-                continue;
-
-            if (!copy->ensure_page(page, true)) {
-                copy->release();
-
-                return false;
-            }
-
-            if (materialized)
-                __builtin_memcpy(copy->page_direct(page),
-                                 source->backing->page_direct(page), page_bytes);
+            return false;
         }
 
         u64 installed = 0;
@@ -2010,17 +2004,9 @@ namespace astia::proc {
             return false;
         }
 
-        // The thread pointer's self-reference is per thread; its page was
-        // materialised above so it cannot be a demand-zero mapping.
-        fs_base = base + (_tls_tp - source->base);
-
-        auto* tcb = static_cast<u8*>(copy->page_direct(tp_index)) +
-                    ((fs_base - base) % page_bytes);
-
-        *reinterpret_cast<u64*>(tcb) = fs_base;
-
         mapping_base  = base;
         mapping_pages = source->pages;
+        fs_base       = new_fs_base;
 
         return true;
     }
