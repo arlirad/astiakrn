@@ -1827,6 +1827,38 @@ namespace astia::module {
         return token;
     }
 
+    void* hold_owner_image(u32 owner_token) {
+        if (owner_token == 0)
+            return hold_image();
+
+        mod::module_id id{};
+
+        {
+            astia::arch::interrupt_spinlock_guard guard(mod::registry_lock);
+
+            const u32 slot = owner_token - 1;
+
+            if (slot >= mod::max_modules ||
+                mod::slots[slot].state == mod::module_state::free)
+                return nullptr;
+
+            id = mod::slots[slot].module.id;
+        }
+
+        if (mod::acquire(id) != mod::module_error::ok)
+            return nullptr;
+
+        auto* token = new (std::nothrow) mod::module_id(id);
+
+        if (token == nullptr) {
+            (void) mod::release(id);
+
+            return nullptr;
+        }
+
+        return token;
+    }
+
     void release_image(void* token) {
         if (token == nullptr)
             return;

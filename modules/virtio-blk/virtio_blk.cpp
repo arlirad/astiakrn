@@ -1498,8 +1498,8 @@ namespace {
 
                 co_return -ENODEV;
             }
-            astia::mm::shptr<astia::dev::device> owner = block;
-            auto file = astia::dev::make_device_file(owner);
+            astia::mm::shptr<astia::dev::device> block_owner = block;
+            auto file = astia::dev::make_device_file(block_owner, owner());
             if (!file) {
                 device.release();
 
