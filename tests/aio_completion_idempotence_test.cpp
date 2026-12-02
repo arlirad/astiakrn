@@ -2,11 +2,13 @@
 #include <astia/core/completion.hpp>
 
 #include "aio_registry_test_support.hpp"
+#include "support/aio_test_file.hpp"
 #include "support/test.hpp"
 
 using namespace astia;
 #include <io/aio/dispatch.hpp>
 #include <io/aio/handler.hpp>
+#include <io/aio/registry.hpp>
 #include <io/aio/ring.hpp>
 #include <io/aio/runner.hpp>
 
@@ -228,4 +230,224 @@ ASTIA_TEST(aio_suspended_completion_is_delivered_once_when_cq_fills) {
 
     aio::dispatch::retry_pending(slot, &capture.ring);
     ASTIA_CHECK(capture.count() == 1);
+}
+
+namespace {
+    constexpr u32 pin_failure_segments = mm::iovec::max_segments + 1;
+
+    bool submit_pin_failure(aio::ring::ring_slot& slot, astia_rings* ring,
+                            u64 user_data) {
+        static char bytes[pin_failure_segments]{};
+
+        static span<u8> ranges[pin_failure_segments];
+
+        for (u32 i = 0; i < pin_failure_segments; ++i) {
+            ranges[i] = span<u8>::bytes(reinterpret_cast<u64>(&bytes[i]), 1);
+        }
+
+        astia_sqe sqe{};
+
+        sqe.user_data = user_data;
+
+        return aio::dispatch::submit_socket_request(
+            slot, ring, sqe, {}, ranges, pin_failure_segments,
+            astia::io::direction::input, false, false, {});
+    }
+
+    u32 free_park_slots(const aio::ring::ring_slot& slot) {
+        u32 free = 0;
+
+        for (u32 i = 0; i < aio::ring::parked_operation_slots; ++i) {
+            if (!slot.park[i].used)
+                ++free;
+        }
+
+        return free;
+    }
+} // namespace
+
+ASTIA_TEST(aio_pin_failure_with_full_cq_keeps_a_completion_only_outcome) {
+    using namespace aio::test_support;
+
+    reset_environment();
+
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+
+    const u32 baseline = free_park_slots(slot);
+
+    fill_completion_queue(capture);
+
+    ASTIA_CHECK(submit_pin_failure(slot, &capture.ring, 0x1301));
+    ASTIA_CHECK(slot.park[0].used);
+    ASTIA_CHECK(slot.park[0].type == aio::ring::parked_op::kind::oom_completion);
+    ASTIA_CHECK(slot.park[0].operation == nullptr);
+    ASTIA_CHECK(!slot.park[0].done);
+    ASTIA_CHECK(slot.park[0].pending_cqe);
+    ASTIA_CHECK(slot.park[0].pending_user_data == 0x1301);
+    ASTIA_CHECK(slot.park[0].pending_result == -ENOMEM);
+    ASTIA_CHECK(free_park_slots(slot) == baseline - 1);
+    ASTIA_CHECK(capture.count() == capture.cq.entries);
+
+    capture.consume(capture.cq.entries);
+    aio::dispatch::retry_pending(slot, &capture.ring);
+
+    ASTIA_CHECK(capture.count() == 1);
+    ASTIA_CHECK(capture.user_data(0) == 0x1301);
+    ASTIA_CHECK(capture.result(0) == -ENOMEM);
+    ASTIA_CHECK(!slot.park[0].pending_cqe);
+    ASTIA_CHECK(slot.park[0].done);
+
+    capture.consume(1);
+    aio::dispatch::retry_pending(slot, &capture.ring);
+    ASTIA_CHECK(capture.count() == 0);
+
+    release_parked(slot);
+    slot.park[0].entries.release();
+    ASTIA_CHECK(free_park_slots(slot) == baseline);
+
+    install_current_process();
+
+    auto* node = new aio_test::fake_file;
+
+    node->submit_result = 1;
+
+    const i32 fd = install_descriptor(aio_test::make_open_file(node));
+
+    char byte = 'x';
+
+    astia_sqe sqe{};
+
+    sqe.fd        = fd;
+    sqe.address   = reinterpret_cast<u64>(&byte);
+    sqe.length    = 1;
+    sqe.user_data = 0x1302;
+
+    ASTIA_CHECK(aio::dispatch::submit_io(slot, &capture.ring, sqe,
+                                         astia::io::direction::input, false));
+    ASTIA_CHECK(capture.count() == 1);
+    ASTIA_CHECK(capture.user_data(0) == 0x1302);
+    ASTIA_CHECK(capture.result(0) == 1);
+
+    release_parked(slot);
+    clear_descriptor(fd);
+    ASTIA_CHECK(free_park_slots(slot) == baseline);
+}
+
+ASTIA_TEST(aio_pin_failure_with_free_cq_delivers_the_error_once) {
+    using namespace aio::test_support;
+
+    reset_environment();
+
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+
+    const u32 baseline = free_park_slots(slot);
+
+    ASTIA_CHECK(submit_pin_failure(slot, &capture.ring, 0x1401));
+    ASTIA_CHECK(slot.park[0].used);
+    ASTIA_CHECK(slot.park[0].type == aio::ring::parked_op::kind::oom_completion);
+    ASTIA_CHECK(slot.park[0].operation == nullptr);
+    ASTIA_CHECK(slot.park[0].done);
+    ASTIA_CHECK(!slot.park[0].pending_cqe);
+    ASTIA_CHECK(capture.count() == 1);
+    ASTIA_CHECK(capture.user_data(0) == 0x1401);
+    ASTIA_CHECK(capture.result(0) == -ENOMEM);
+
+    aio::dispatch::retry_pending(slot, &capture.ring);
+    ASTIA_CHECK(capture.count() == 1);
+
+    release_parked(slot);
+    ASTIA_CHECK(free_park_slots(slot) == baseline);
+}
+
+ASTIA_TEST(aio_pin_failure_saturation_reclaims_every_parked_slot) {
+    using namespace aio::test_support;
+
+    reset_environment();
+
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+
+    const u32 baseline = free_park_slots(slot);
+
+    fill_completion_queue(capture);
+
+    u32 submitted = 0;
+
+    while (free_park_slots(slot) != 0) {
+        ASTIA_CHECK(submit_pin_failure(slot, &capture.ring, 0x2000 + submitted));
+
+        ++submitted;
+    }
+
+    ASTIA_CHECK(submitted == baseline);
+    ASTIA_CHECK(capture.count() == capture.cq.entries);
+    ASTIA_CHECK(!submit_pin_failure(slot, &capture.ring, 0x2fff));
+
+    for (u32 i = 0; i < aio::ring::parked_operation_slots; ++i) {
+        ASTIA_CHECK(slot.park[i].used);
+        ASTIA_CHECK(slot.park[i].type == aio::ring::parked_op::kind::oom_completion);
+        ASTIA_CHECK(slot.park[i].operation == nullptr);
+        ASTIA_CHECK(slot.park[i].pending_cqe);
+        ASTIA_CHECK(!slot.park[i].done);
+    }
+
+    capture.consume(capture.cq.entries);
+    aio::dispatch::retry_pending(slot, &capture.ring);
+
+    ASTIA_CHECK(capture.count() == baseline);
+
+    for (u32 i = 0; i < baseline; ++i) {
+        ASTIA_CHECK(capture.user_data(i) == 0x2000 + i);
+        ASTIA_CHECK(capture.result(i) == -ENOMEM);
+    }
+
+    for (u32 i = 0; i < aio::ring::parked_operation_slots; ++i) {
+        ASTIA_CHECK(!slot.park[i].pending_cqe);
+        ASTIA_CHECK(slot.park[i].done);
+    }
+
+    capture.consume(baseline);
+    release_parked(slot);
+    ASTIA_CHECK(free_park_slots(slot) == baseline);
+}
+
+ASTIA_TEST(aio_cancel_delivers_a_pending_pin_failure_once) {
+    using namespace aio::test_support;
+
+    reset_environment();
+
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+
+    const u32 baseline = free_park_slots(slot);
+
+    fill_completion_queue(capture);
+    ASTIA_CHECK(submit_pin_failure(slot, &capture.ring, 0x1501));
+
+    capture.consume(capture.cq.entries);
+
+    astia_sqe cancel{};
+
+    cancel.op        = OP_CANCEL;
+    cancel.offset    = 0x1501;
+    cancel.user_data = 0x1502;
+
+    ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, cancel));
+    ASTIA_CHECK(capture.count() == 2);
+    ASTIA_CHECK(capture.user_data(0) == 0x1501);
+    ASTIA_CHECK(capture.result(0) == -ENOMEM);
+    ASTIA_CHECK(capture.user_data(1) == 0x1502);
+    ASTIA_CHECK(capture.result(1) == 0);
+    ASTIA_CHECK(!slot.park[0].pending_cqe);
+    ASTIA_CHECK(slot.park[0].done);
+
+    capture.consume(2);
+    ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, cancel));
+    ASTIA_CHECK(capture.count() == 1);
+    ASTIA_CHECK(capture.result(0) == -ENOENT);
+
+    release_parked(slot);
+    ASTIA_CHECK(free_park_slots(slot) == baseline);
 }
