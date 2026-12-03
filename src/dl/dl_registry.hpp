@@ -1,13 +1,21 @@
 #pragma once
 
+#include <astia/atomic.hpp>
 #include <astia/common.hpp>
 
 namespace astia::dl::detail {
+    /// One image binding.  Rows are immutable snapshots; `handles` counts
+    /// duplicate dlopen references to the same image inside one process and is
+    /// the only mutable field.
     template <typename ImagePointer>
     struct binding {
-        ImagePointer img;
-        u64          base    = 0;
-        u32          handles = 0;
+        ImagePointer       img;
+        u64                base = 0;
+        astia::atomic<u32> handles{1};
+
+        binding(ImagePointer image, u64 image_base, u32 handle_count = 1)
+            : img(static_cast<ImagePointer&&>(image)), base(image_base),
+              handles(handle_count) {}
     };
 
     template <typename Owner, typename Binding, u32 MaxBindings>
@@ -18,17 +26,14 @@ namespace astia::dl::detail {
     };
 
     /// What `adopt` does when the target already has a non-empty row.
-    /// `reject_occupied` keeps the target and releases the staging row, as
-    /// the registry always has.  `replace_occupied` is the exec commit: the
-    /// old target row is released and the staging row takes its place, so
-    /// the handoff is the only step that discards the old bindings.
     enum class adopt_policy {
         reject_occupied,
         replace_occupied,
     };
 
-    /// Fixed registry rows keyed by owner.  `adopt` republishes the staging
-    /// row in place, so a full table can never strand the staged bindings.
+    /// Fixed row table used by the host registry tests.  The shipping DL
+    /// registry is the scalable rcu::tree; this helper keeps the old row
+    /// semantics covered without forcing them back into the kernel.
     template <typename Owner, typename Binding, u32 MaxRows, u32 MaxBindings>
     class row_table {
         public:
