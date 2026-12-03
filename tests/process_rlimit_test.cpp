@@ -32,7 +32,7 @@ ASTIA_TEST(process_getrlimit_reports_every_recognised_resource) {
     astia_rlimit value{};
 
     ASTIA_CHECK(p->get_rlimit(RLIMIT_STACK, &value) == 0);
-    ASTIA_CHECK(value.current == astia::proc::user_stack_bytes);
+    ASTIA_CHECK(value.current == astia::proc::user_stack_default_bytes);
     ASTIA_CHECK(value.maximum == astia::proc::user_stack_bytes);
 
     ASTIA_CHECK(p->get_rlimit(RLIMIT_CORE, &value) == 0);
