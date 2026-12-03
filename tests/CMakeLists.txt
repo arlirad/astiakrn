@@ -335,6 +335,8 @@ astia_add_host_test(astia_wake_test wake_test.cpp)
 astia_add_test_label(astia_wake_test "host;deterministic;proc")
 astia_add_host_test(astia_cpu_offline_test cpu_offline_test.cpp)
 astia_add_test_label(astia_cpu_offline_test "host;deterministic;proc")
+astia_add_host_test(astia_ipi_targets_test ipi_targets_test.cpp)
+astia_add_test_label(astia_ipi_targets_test "arch;host;deterministic;smp")
 add_test(NAME astia_init_launch_shape
         COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/init_launch_shape.py
