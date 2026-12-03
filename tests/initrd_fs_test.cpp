@@ -202,7 +202,8 @@ ASTIA_TEST(initrd_mounts_zero_length_regular_files) {
 
     ASTIA_CHECK(mount.node_type("/emptydir") == astia::fs::file_type::directory);
 
-    char                 name[astia::fs::path_max]{};
+    char name[astia::fs::path_max]{};
+
     astia::fs::file_type type  = astia::fs::directory_unknown;
     astia::u64           inode = 1;
 
@@ -215,12 +216,12 @@ ASTIA_TEST(initrd_mounts_zero_length_regular_files) {
     for (astia::u64 index = 0;; ++index) {
         const long listed =
             mount.read_directory("/", index, name, sizeof name, &type, &inode);
-
         if (listed <= 0)
             break;
 
         if (std::strcmp(name, "empty") == 0) {
             saw_empty = true;
+
             ASTIA_CHECK(type == astia::fs::file_type::regular);
         }
         else if (std::strcmp(name, "filled") == 0) {
