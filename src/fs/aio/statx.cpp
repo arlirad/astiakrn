@@ -140,7 +140,6 @@ namespace astia::io::aio::operations {
                 }
 
                 handle = fs::open_path(resolved);
-
                 if (!handle) {
                     char child[256]{};
 
@@ -186,6 +185,7 @@ namespace astia::io::aio::operations {
                 co_return -ENOSYS;
 
             long size = handle->parent() ? handle->size() : 0;
+
             // An unseekable file (tty, pipe, socket) has no byte size; that is
             // metadata, not an error, so fstat still succeeds with st_size 0.
             if (size == -ESPIPE)
