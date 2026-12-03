@@ -67,6 +67,20 @@ namespace astia::hw {
     void     set_owner_resolver(owner_resolver resolver);
     owner_id current_owner();
 
+    /// Pin the module image behind `owner` for the lifetime of a lease.
+    /// `retain` returns false when the image cannot be kept mapped; the caller
+    /// must not enter driver text in that case.  `release` drops the token.
+    /// The kernel owner needs no pin and is always retained with a null token.
+    using owner_retain  = bool (*)(owner_id owner, void** token);
+    using owner_release = void (*)(void* token);
+
+    struct owner_lifetime_hooks {
+        owner_retain  retain  = nullptr;
+        owner_release release = nullptr;
+    };
+
+    void set_owner_lifetime_hooks(const owner_lifetime_hooks& hooks);
+
     /// Registry handles.  Slot 0 is invalid; a handle stays valid until the
     /// matching unregister_driver()/unbind().  Do not retain one across its
     /// release: slot reuse aliases the new entry.
@@ -149,7 +163,8 @@ namespace astia::hw {
                             u32      resources = driver_resource_supported);
 
         /// Release a registration.  Refused with -EBUSY while a device is
-        /// bound through it.  Returns 0 or -ENOENT (unknown/released handle).
+        /// bound through it or a probe/selftest lease is active.  Returns 0 or
+        /// -ENOENT (unknown/released handle).
         i64 unregister_driver(driver_handle value);
 
         /// Number of registrations owned by `owner`.
@@ -157,7 +172,8 @@ namespace astia::hw {
 
         /// Release every registration owned by `owner`, all or nothing.
         /// Refused with -EBUSY, leaving every registration in place, while any
-        /// of them still has a device bound.  The kernel owner is rejected
+        /// of them still has a device bound or an active probe/selftest lease.
+        /// The kernel owner is rejected
         /// with -EINVAL: it has no lifetime that ends, so its registrations
         /// are never bulk-released.  Returns the number released.
         ///
@@ -197,8 +213,10 @@ namespace astia::hw {
         bool     driver_of(device_handle value, driver_handle& out) const;
         u32      devices_owned_by(owner_id owner) const;
 
-        /// Run each registered driver's optional selftest.
-        core::task<bool> selftests() const;
+        /// Run each registered driver's optional selftest under an image
+        /// lease.  A driver whose owner cannot be pinned is not entered and
+        /// makes the run fail.
+        core::task<bool> selftests();
 
         u32 driver_count() const {
             return _driver_count;
@@ -219,8 +237,40 @@ namespace astia::hw {
         struct registration {
             driver*  value = nullptr;
             owner_id owner{};
-            u32      resources = 0;
-            bool     used      = false;
+            u32      resources     = 0;
+            u32      active_leases = 0;
+            bool     used          = false;
+        };
+
+        /// One in-flight probe/start/selftest on a registration.  It counts as
+        /// an active lease so unregistration is refused, and pins the owner's
+        /// module image independently of the driver object.  Destruction
+        /// releases both, including on cancellation or task destruction.
+        class registration_reference {
+            public:
+            registration_reference()                                         = default;
+            registration_reference(const registration_reference&)            = delete;
+            registration_reference& operator=(const registration_reference&) = delete;
+
+            ~registration_reference();
+
+            /// Returns 0, -ENOENT when the registration vanished, or -EBUSY
+            /// when the owner image cannot be pinned.
+            i64  acquire(driver_registry& registry, driver_handle value);
+            void release();
+
+            driver* value() const {
+                return _item != nullptr ? _item->value : nullptr;
+            }
+
+            owner_id owner() const {
+                return _item != nullptr ? _item->owner : kernel_owner;
+            }
+
+            private:
+            driver_registry* _registry = nullptr;
+            registration*    _item     = nullptr;
+            void*            _token    = nullptr;
         };
 
         struct binding {
