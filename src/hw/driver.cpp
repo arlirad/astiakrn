@@ -5,7 +5,28 @@
 // Hardware-layer implementation.
 namespace astia::hw {
     namespace {
-        owner_resolver owner_hook = nullptr;
+        owner_resolver       owner_hook = nullptr;
+        owner_lifetime_hooks lifetime_hooks{};
+
+        bool retain_owner(owner_id owner, void** token) {
+            if (token == nullptr)
+                return false;
+
+            *token = nullptr;
+
+            if (owner == kernel_owner)
+                return true;
+
+            if (lifetime_hooks.retain == nullptr)
+                return false;
+
+            return lifetime_hooks.retain(owner, token);
+        }
+
+        void release_owner(void* token) {
+            if (token != nullptr && lifetime_hooks.release != nullptr)
+                lifetime_hooks.release(token);
+        }
 
         i64 validate_registration(driver& value, u32 resources) {
             if (value.name() == nullptr || value.name()[0] == '\0')
@@ -28,6 +49,67 @@ namespace astia::hw {
 
     owner_id current_owner() {
         return owner_hook != nullptr ? owner_hook() : kernel_owner;
+    }
+
+    void set_owner_lifetime_hooks(const owner_lifetime_hooks& hooks) {
+        lifetime_hooks = hooks;
+    }
+
+    driver_registry::registration_reference::~registration_reference() {
+        release();
+    }
+
+    i64 driver_registry::registration_reference::acquire(driver_registry& registry,
+                                                         driver_handle    value) {
+        release();
+
+        owner_id owner{};
+
+        {
+            core::spinlock_guard guard(registry._lock);
+
+            registration* item = registry.registration_for(value);
+            if (item == nullptr)
+                return -ENOENT;
+
+            ++item->active_leases;
+
+            _registry = &registry;
+            _item     = item;
+            owner     = item->owner;
+        }
+
+        void* token = nullptr;
+
+        if (!retain_owner(owner, &token)) {
+            release();
+
+            return -EBUSY;
+        }
+
+        _token = token;
+
+        return 0;
+    }
+
+    void driver_registry::registration_reference::release() {
+        if (_item == nullptr)
+            return;
+
+        {
+            core::spinlock_guard guard(_registry->_lock);
+
+            if (_item->active_leases > 0)
+                --_item->active_leases;
+        }
+
+        void* token = _token;
+
+        _registry = nullptr;
+        _item     = nullptr;
+        _token    = nullptr;
+
+        release_owner(token);
     }
 
     u32 driver_registry::take_driver_slot() {
@@ -201,19 +283,25 @@ namespace astia::hw {
     }
 
     i64 driver_registry::unregister_driver(driver_handle value) {
+        core::spinlock_guard guard(_lock);
+
         registration* item = registration_for(value);
         if (item == nullptr)
             return -ENOENT;
+
+        if (item->active_leases != 0)
+            return -EBUSY;
 
         for (u32 i = 0; i < max_devices; ++i) {
             if (_bindings[i].state != binding_state::free && _bindings[i].driver == value)
                 return -EBUSY;
         }
 
-        item->value     = nullptr;
-        item->resources = 0;
-        item->owner     = {};
-        item->used      = false;
+        item->value         = nullptr;
+        item->resources     = 0;
+        item->active_leases = 0;
+        item->owner         = {};
+        item->used          = false;
 
         --_driver_count;
 
@@ -242,7 +330,10 @@ namespace astia::hw {
         for (u32 i = 0; i < max_drivers; ++i) {
             const registration& item = _drivers[i];
 
-            if (item.used && item.owner == owner &&
+            if (!item.used || item.owner != owner)
+                continue;
+
+            if (item.active_leases != 0 ||
                 registration_is_bound_locked(driver_handle{i + 1}))
                 return -EBUSY;
         }
@@ -287,12 +378,20 @@ namespace astia::hw {
         i64 last_error = -ENODEV;
 
         for (u32 i = 0; i < max_drivers; ++i) {
-            registration& candidate = _drivers[i];
+            registration_reference lease;
 
-            if (!candidate.used)
+            const i64 leased = lease.acquire(*this, driver_handle{i + 1});
+
+            if (leased == -ENOENT)
                 continue;
 
-            driver& value = *candidate.value;
+            if (leased < 0) {
+                last_error = leased;
+
+                continue;
+            }
+
+            driver& value = *lease.value();
 
             if (!value.match(*device))
                 continue;
@@ -314,8 +413,8 @@ namespace astia::hw {
 
             product_handle product = value.publish(*device);
 
-            const bool attached = attach_binding(driver_handle{i + 1}, candidate.owner,
-                                                 device, product, out);
+            const bool attached =
+                attach_binding(driver_handle{i + 1}, lease.owner(), device, product, out);
 
             if (!attached) {
                 (void) co_await value.stop(*device);
@@ -453,14 +552,19 @@ namespace astia::hw {
         return count;
     }
 
-    core::task<bool> driver_registry::selftests() const {
+    core::task<bool> driver_registry::selftests() {
         for (u32 i = 0; i < max_drivers; ++i) {
-            const registration& item = _drivers[i];
+            registration_reference lease;
 
-            if (!item.used)
+            const i64 leased = lease.acquire(*this, driver_handle{i + 1});
+
+            if (leased == -ENOENT)
                 continue;
 
-            auto result = co_await item.value->selftest();
+            if (leased < 0)
+                co_return false;
+
+            auto result = co_await lease.value()->selftest();
 
             if (!result || !result.value)
                 co_return false;
