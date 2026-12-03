@@ -3,6 +3,7 @@
 #include <astia/memory.hpp>
 #include <astia/mm/frame_allocator.hpp>
 
+#include "dl_address_space.hpp"
 #include "dl_registry.hpp"
 #include "proc/events.hpp"
 #include "proc/exec_hooks.hpp"
@@ -27,46 +28,13 @@ namespace astia::dl {
 
         mm::shptr<image> g_images[max_images]{};
         u32              g_image_count = 0;
-        u64              g_next_base   = proc::user_mmap_top;
 
-        struct free_span {
-            u64 base = 0;
-            u64 span = 0;
-        };
-
-        free_span g_free[max_images]{};
-        u32       g_free_count = 0;
-
-        /// Hand ranges that sit exactly at the bump top back to the allocator.
-        /// An exec loop loads the interpreter and libc, drops them on reap and
-        /// loads them again; without this the bump would walk the whole DSO
-        /// gap and every later exec would fail with no image address left.
-        void reclaim_top() {
-            bool again = true;
-
-            while (again) {
-                again = false;
-
-                for (u32 i = 0; i < g_free_count; ++i) {
-                    if (g_free[i].base + g_free[i].span != g_next_base)
-                        continue;
-
-                    g_next_base          = g_free[i].base;
-                    g_free[i]            = g_free[--g_free_count];
-                    g_free[g_free_count] = {};
-                    again                = true;
-
-                    break;
-                }
-            }
-        }
-
-        void note_free(u64 base, u64 span) {
-            if (span != 0 && g_free_count < max_images)
-                g_free[g_free_count++] = free_span{base, span};
-
-            reclaim_top();
-        }
+        /// One allocator owns the whole dynamic-image gap.  Holes left by a
+        /// non-LIFO unload are reused before the high-water mark advances, so
+        /// churn cannot permanently walk the range.  `g_lock` serialises every
+        /// reserve/release; the loader itself is serialised by `g_loading`.
+        constinit detail::address_range_allocator<max_images> g_address_space{
+            proc::user_mmap_top, proc::user_tls_base, alignment};
 
         bool           g_loading = false;
         core::spinlock g_lock;
@@ -137,7 +105,7 @@ namespace astia::dl {
                 g_images[g_image_count - 1] = {};
 
                 --g_image_count;
-                note_free(value->base, value->reserved);
+                (void) g_address_space.release({value->base, value->reserved});
                 break;
             }
         }
@@ -159,13 +127,14 @@ namespace astia::dl {
         }
 
         struct load_context {
-            mm::shptr<fs::open_file> file;
-            core::cltoken            token;
-            u64                      base   = 0;
-            u64                      frames = mm::frame_allocator::invalid_frame;
-            usz                      pages  = 0;
-            u64                      mapped = 0;
-            usz                      span   = 0;
+            mm::shptr<fs::open_file>          file;
+            core::cltoken                     token;
+            detail::address_reservation       reservation{};
+            u64                               base   = 0;
+            u64                               frames = mm::frame_allocator::invalid_frame;
+            usz                               pages  = 0;
+            u64                               mapped = 0;
+            usz                               span   = 0;
         };
 
         void* map_span(void* opaque, u64 hint, usz size, usz align, bool fixed) {
@@ -173,20 +142,38 @@ namespace astia::dl {
 
             if (context.frames != mm::frame_allocator::invalid_frame || size == 0 ||
                 align == 0 || (align & (align - 1)) != 0 || fixed || align > alignment ||
-                (context.base % alignment) != 0)
+                hint > ~u64{0} - static_cast<u64>(size))
+                return nullptr;
+
+            detail::address_reservation reservation{};
+
+            {
+                core::spinlock_guard guard(g_lock);
+
+                reservation = g_address_space.reserve(static_cast<u64>(size) + hint);
+            }
+
+            if (!reservation.valid())
                 return nullptr;
 
             const u64 pages = (static_cast<u64>(size) + mm::phys_region::frame_size - 1) /
                               mm::phys_region::frame_size;
             const u64 frames = mm::kernel_frames().alloc(pages, mm::frame_flags::zeroed);
 
-            if (frames == mm::frame_allocator::invalid_frame)
-                return nullptr;
+            if (frames == mm::frame_allocator::invalid_frame) {
+                core::spinlock_guard guard(g_lock);
 
-            context.frames = frames;
-            context.pages  = static_cast<usz>(pages);
-            context.mapped = context.base + hint;
-            context.span   = size;
+                (void) g_address_space.release(reservation);
+
+                return nullptr;
+            }
+
+            context.reservation = reservation;
+            context.base        = reservation.base;
+            context.frames      = frames;
+            context.pages       = static_cast<usz>(pages);
+            context.mapped      = context.base + hint;
+            context.span        = size;
 
             return reinterpret_cast<void*>(context.mapped);
         }
@@ -214,6 +201,13 @@ namespace astia::dl {
                 mm::kernel_frames().release(context.frames, context.pages);
 
                 context.frames = mm::frame_allocator::invalid_frame;
+            }
+
+            if (context.reservation.valid()) {
+                core::spinlock_guard guard(g_lock);
+
+                (void) g_address_space.release(context.reservation);
+                context.reservation = {};
             }
         }
 
@@ -248,14 +242,12 @@ namespace astia::dl {
 
         core::task<mm::shptr<image>> load_image(mm::shptr<fs::open_file> file, u64 mount,
                                                 u64 inode, u64 size, core::cltoken token,
-                                                u64 base, bool defer_symbols) {
+                                                bool defer_symbols) {
             auto value = mm::share<image>();
             if (!value)
                 co_return error_t::enomem;
 
             load_context context{static_cast<mm::shptr<fs::open_file>&&>(file), token};
-
-            context.base = base;
 
             elf::loader::async_env environment{&context,  map_span,  nullptr,
                                                read_span, copy_span, unmap_span};
@@ -339,9 +331,12 @@ namespace astia::dl {
 
             if (!valid || value->segment_count == 0) {
                 region->release();
+                unmap_span(&context, nullptr, 0);
 
                 co_return error_t::einval;
             }
+
+            value->reserved = context.reservation.span;
 
             co_return value;
         }
@@ -454,7 +449,6 @@ namespace astia::dl {
         bool found = false;
 
         bool created = false;
-        u64  base    = 0;
 
         {
             core::spinlock_guard guard(g_lock);
@@ -491,7 +485,6 @@ namespace astia::dl {
                 }
                 else {
                     g_loading = true;
-                    base      = g_next_base;
                     created   = true;
                 }
             }
@@ -505,7 +498,7 @@ namespace astia::dl {
 
         if (created) {
             auto loaded = co_await load_image(file, mount, inode, static_cast<u64>(size),
-                                              target.io_token(), base, defer_symbols);
+                                              target.io_token(), defer_symbols);
             if (!loaded) {
                 {
                     core::spinlock_guard guard(g_lock);
@@ -518,8 +511,7 @@ namespace astia::dl {
 
             value = loaded.value;
 
-            const u64 advance =
-                (page_align_up(value->span) + alignment - 1) & ~(alignment - 1);
+            const u64 advance = value->reserved;
 
             mm::phys_region* rejected = nullptr;
 
@@ -528,15 +520,13 @@ namespace astia::dl {
 
                 g_loading = false;
 
-                if (g_image_count == max_images || advance >= proc::user_tls_base ||
-                    g_next_base > proc::user_tls_base - advance) {
+                if (g_image_count == max_images || advance == 0) {
+                    (void) g_address_space.release({value->base, advance});
                     rejected = value->region;
                 }
                 else {
                     value->map_count = 1;
-                    value->reserved  = advance;
                     value->loading   = false;
-                    g_next_base += advance;
                     g_images[g_image_count++] = value;
                 }
             }
