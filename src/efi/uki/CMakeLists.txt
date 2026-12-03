@@ -101,7 +101,13 @@ if (ASTIA_UKI_INITRD_OVERRIDE)
 elseif (TARGET astia_boot_initrd_zstd)
     # The kernel detects the container from its magic and decompresses the
     # archive, so the image carries the compressed initrd.
-    set(ASTIA_UKI_INITRD "${CMAKE_BINARY_DIR}/kernel/tests/fixtures/boot_initrd.cpio.zst")
+    set(ASTIA_UKI_INITRD "${ASTIA_TEST_FIXTURES_DIR}/boot_initrd.cpio.zst")
+    if(NOT EXISTS "${ASTIA_TEST_FIXTURES_DIR}")
+        message(FATAL_ERROR
+                "Astia: UKI initrd fixture directory not found: "
+                "${ASTIA_TEST_FIXTURES_DIR} (expected ${ASTIA_UKI_INITRD} "
+                "from target astia_boot_initrd_zstd)")
+    endif()
     set(ASTIA_UKI_INITRD_TARGET astia_boot_initrd_zstd)
 else ()
     set(ASTIA_UKI_INITRD_TARGET "")
