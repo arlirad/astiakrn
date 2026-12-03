@@ -3,6 +3,45 @@
 #include "common.hpp"
 
 namespace astia::io::aio::operations {
+    namespace {
+        /// The Unix backend installs the descriptor inside accept_async()
+        /// before it hands back the peer address, so a failure after that
+        /// point has to undo an installation the caller never saw.  The
+        /// guard covers both shapes: an fd the backend already installed and
+        /// a handle this operation installed itself.
+        class accepted_descriptor_rollback final {
+            public:
+            accepted_descriptor_rollback(proc::process& owner, fs::accepted& accepted)
+                : _owner(owner), _accepted(accepted) {}
+
+            ~accepted_descriptor_rollback() {
+                if (!_committed)
+                    release();
+            }
+
+            accepted_descriptor_rollback(const accepted_descriptor_rollback&) = delete;
+            accepted_descriptor_rollback&
+            operator=(const accepted_descriptor_rollback&) = delete;
+
+            void commit() {
+                _committed = true;
+            }
+
+            private:
+            void release() {
+                if (_accepted.fd >= 0)
+                    (void) _owner.clear_descriptor(fd_t{static_cast<i32>(_accepted.fd)});
+
+                _accepted.handle = {};
+                _accepted.fd     = -1;
+            }
+
+            proc::process& _owner;
+            fs::accepted&  _accepted;
+            bool           _committed = false;
+        };
+    } // namespace
+
     struct accept : handler<accept, opcode::accept> {
         static core::task<aio_result> invoke(ring::ring_slot&              slot,
                                              [[maybe_unused]] astia_rings* ring,
@@ -16,10 +55,17 @@ namespace astia::io::aio::operations {
             if (stream == nullptr)
                 co_return -EOPNOTSUPP;
 
+            auto* current = proc::current_process();
+            if (current == nullptr)
+                co_return -ESRCH;
+
             const auto address = memory::user_ptr<astia_sockaddr>(sqe.address).validate();
 
-            if (sqe.address != 0 && !address)
-                co_return -EFAULT;
+            if (sqe.address != 0) {
+                if (!address ||
+                    !memory::user_span_writable_ok_for(current, address.value.bytes()))
+                    co_return -EFAULT;
+            }
 
             astia::atomic<bool>* seal = runner::result_seal(slot, token);
 
@@ -29,11 +75,9 @@ namespace astia::io::aio::operations {
 
             fs::accepted accepted = result.value;
 
-            if (accepted.handle) {
-                auto* current = proc::current_process();
-                if (current == nullptr)
-                    co_return -ESRCH;
+            accepted_descriptor_rollback rollback(*current, accepted);
 
+            if (accepted.handle) {
                 auto accepted_handle =
                     mm::share<fs::open_file>(accepted.handle, ASTIA_AIO_O_RDWR);
                 if (!accepted_handle)
@@ -52,6 +96,8 @@ namespace astia::io::aio::operations {
             if (address && !memory::copy_out_for(proc::current_process(),
                                                  address.value.bytes(), &accepted.peer))
                 co_return -EFAULT;
+
+            rollback.commit();
 
             if (seal != nullptr)
                 seal->store(true, astia::memory_order::release);
