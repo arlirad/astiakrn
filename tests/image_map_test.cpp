@@ -125,8 +125,8 @@ ASTIA_TEST(kernel_image_direct_map_alias_carries_the_segment_permissions) {
         {phys + 0x4000, 0x1000, kernel_image_data_flags},
     };
 
-    ASTIA_CHECK(protect_kernel_image_direct_map(pm, astia::arch::kernel_base, segments,
-                                                4));
+    ASTIA_CHECK(
+        protect_kernel_image_direct_map(pm, astia::arch::kernel_base, segments, 4));
 
     check_entry(leaf_entry(pm.root(), astia::arch::kernel_base + phys + 0x1000), false,
                 true);
