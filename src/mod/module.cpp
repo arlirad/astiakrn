@@ -110,20 +110,6 @@ namespace astia::mod {
             return active != nullptr;
         }
 
-        module_id module_for_owner(hw::owner_id owner) {
-            if (owner.token == 0 || owner.token > max_modules)
-                return {};
-
-            arch::interrupt_spinlock_guard guard(registry_lock);
-            const registry_slot&           slot = slots[owner.token - 1];
-
-            if (slot.state == module_state::free || slot.state == module_state::loading ||
-                slot.state == module_state::unloading)
-                return {};
-
-            return module_id{owner.token - 1, slot.generation};
-        }
-
         void park_waiter_locked(close_waiter* waiter) {
             if (waiter == nullptr)
                 return;
@@ -1619,20 +1605,9 @@ namespace astia::mod {
         if (owner == hw::kernel_owner)
             return true;
 
-        const module_id id = module_for_owner(owner);
-        if (!id.valid() || acquire(id) != module_error::ok)
-            return false;
+        *token = module::hold_owner_image(owner.token);
 
-        auto* held = new (std::nothrow) module_id(id);
-        if (held == nullptr) {
-            (void) release(id);
-
-            return false;
-        }
-
-        *token = held;
-
-        return true;
+        return *token != nullptr;
     }
 
     void release_owner(void* token) {
