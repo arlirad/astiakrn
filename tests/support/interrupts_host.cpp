@@ -83,6 +83,14 @@ namespace astia::arch {
         reschedule_pending = true;
     }
 
+    void cpu::note_online(u32 cpu_index) {
+        (void) cpu_index;
+    }
+
+    void cpu::note_offline(u32 cpu_index) {
+        (void) cpu_index;
+    }
+
     namespace test {
         void clear_reschedule_request() {
             reschedule_pending = false;

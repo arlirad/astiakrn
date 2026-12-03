@@ -53,6 +53,11 @@ namespace astia::arch {
         /// making a C call while its register frame is still live.
         static bool consume_should_yield();
         static void request_reschedule();
+        /// Publish that `cpu_index` has entered or left the scheduler
+        /// lifecycle, which is the predicate remote reschedule IPIs target.
+        /// `note_offline` must run before the CPU stops accepting interrupts.
+        static void note_online(u32 cpu_index);
+        static void note_offline(u32 cpu_index);
         /// Ask this CPU to schedule at the next safe return boundary.
         static void request_local_reschedule();
         /// Consume this CPU's deferred scheduling request.
