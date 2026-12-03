@@ -847,6 +847,11 @@ astia_add_host_test(astia_net_test
 target_compile_definitions(astia_net_test PRIVATE ASTIA_HOST_TEST=1)
 set_tests_properties(astia_net_test PROPERTIES TIMEOUT 30)
 
+astia_add_host_test(astia_packet_view_test
+        net_packet_view_test.cpp)
+set_tests_properties(astia_packet_view_test PROPERTIES TIMEOUT 30)
+astia_add_test_label(astia_packet_view_test "net;host;deterministic")
+
 astia_add_host_test(astia_route_test
         route_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/net/route.cpp
