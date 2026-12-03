@@ -34,7 +34,7 @@ namespace astia::acpi::detail {
 
         reader = {
             identity_limit,       mapped,  window, astia::arch::kernel_base,
-            read_through_mapping, nullptr,
+            read_through_mapping, nullptr, &map,
         };
 
         return true;
