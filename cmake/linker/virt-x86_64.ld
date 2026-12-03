@@ -8,6 +8,10 @@ ENTRY(_start_efi)
  * tables (src/boot/virt/boot.S). */
 kernel_image_base = 0xFFFFFFFF80000000;
 
+/* The build passes the measured size with --defsym; this is the fallback for
+ * a direct link that does not use scripts/link_kernel_symbols.py. */
+PROVIDE_HIDDEN(__kernel_symbol_reservation = 1048576);
+
 SECTIONS
 {
     /* AP reset vectors must be below 1 MiB. The frame allocator reserves
@@ -116,23 +120,23 @@ SECTIONS
         __stop_astia_syscall_handlers = .;
     }
 
-    /* Filled after the final link from this image's own ELF symtab. The
-     * reserved bytes keep the linked addresses stable while the build tool
-     * writes the exact names and addresses into the loadable image.
+    /* Filled after the final link from this image's own ELF symtab.  The
+     * build links once with a small placeholder, measures the exported
+     * symbols, and relinks with --defsym setting __kernel_symbol_reservation
+     * to that measurement plus headroom (scripts/link_kernel_symbols.py).
+     * The reservation therefore tracks the compiler: GCC's extra weak
+     * template instantiations no longer share a hand-tuned size with Clang.
      *
-     * The reservation is deliberately generous: the table's size grows with
-     * every exported symbol, and GCC emits roughly 500 more default-visibility
-     * weak template instantiations than Clang for the same sources. At 512 KiB
-     * a GCC build of the tree sat ~0.1% below the limit, so any change adding
-     * a handful of symbols failed to link with a bare "section is too small".
-     * The generator warns at 85% and fails with the exact numbers, so growth
-     * is visible long before it becomes urgent. */
+     * Only the byte count crosses between the two links.  The measurement
+     * pass never feeds addresses into the final image: growing the
+     * reservation shifts everything after it, but the post-link generator
+     * reads the final image's own symtab, so every address it writes is from
+     * the final layout.  1048576 is the fallback for a link that bypasses the
+     * wrapper; it keeps the image linkable on its own. */
     . = ALIGN(8);
     .kernel_symbols : AT(ADDR(.kernel_symbols) - kernel_image_base) {
         __kernel_symbol_table_start = .;
-        FILL(0)
-        BYTE(0)
-        . += 1048575;
+        . += __kernel_symbol_reservation;
         __kernel_symbol_table_end = .;
     }
 

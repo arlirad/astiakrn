@@ -75,6 +75,15 @@ set(_astia_kernel_libs
         -Wl,--no-whole-archive
 )
 
+# Every kernel executable carries .kernel_symbols.  Link it once with a tiny
+# placeholder, measure the exported symbols from that image, then relink with
+# the measured reservation.  The wrapper only passes the byte count between
+# links; the post-link generator fills the table from the final image.
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    set(CMAKE_CXX_LINK_EXECUTABLE
+            "${Python3_EXECUTABLE} ${ASTIA_KERNEL_SOURCE_DIR}/scripts/link_kernel_symbols.py <CMAKE_CXX_COMPILER> ${ASTIA_KERNEL_SOURCE_DIR}/scripts/generate_module_symbols.py <FLAGS> <CMAKE_CXX_LINK_FLAGS> <LINK_FLAGS> <OBJECTS> -o <TARGET> <LINK_LIBRARIES>")
+endif ()
+
 function(astia_configure_kernel target)
     target_include_directories(${target} PRIVATE
             ${ASTIA_KERNEL_SOURCE_DIR}/include

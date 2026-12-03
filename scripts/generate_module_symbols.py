@@ -12,10 +12,26 @@ STB_WEAK = 2
 STV_DEFAULT = 0
 SHT_SYMTAB = 2
 SHT_STRTAB = 3
+RESERVATION_ALIGN = 4096
+RESERVATION_MARGIN = 64 * 1024
+RESERVATION_MARGIN_DIVISOR = 4
 
 
 def fail(message):
     raise SystemExit(message)
+
+
+def required_size(entries):
+    return HEADER_SIZE + ENTRY_SIZE * len(entries) + \
+        sum(len(name) + 1 for name, _ in entries)
+
+
+def reservation_size(required):
+    margin = max(required // RESERVATION_MARGIN_DIVISOR,
+                 RESERVATION_MARGIN)
+    total = required + margin
+    return (total + RESERVATION_ALIGN - 1) // RESERVATION_ALIGN * \
+        RESERVATION_ALIGN
 
 
 def section_headers(data, header):
@@ -96,25 +112,49 @@ def symbols(data, sections):
     fail("kernel symtab is missing")
 
 
-def main():
-    if len(sys.argv) != 2:
-        fail("usage: generate_module_symbols.py kernel.elf")
-    path = sys.argv[1]
+def read_image(path):
     with open(path, "rb") as stream:
         data = bytearray(stream.read())
     if len(data) < 64 or data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
         fail("not an ELF64 little-endian image")
     header = struct.unpack_from("<16sHHIQQQIHHHHHH", data, 0)
     sections, shstrndx = section_headers(data, header)
+    return data, sections, shstrndx
+
+
+def table_section(data, sections, shstrndx):
     table_index = next((i for i in range(len(sections))
                         if section_name(data, sections, shstrndx, i) == ".kernel_symbols"),
                        None)
     if table_index is None:
         fail(".kernel_symbols section is missing")
     table = sections[table_index]
-    section_offset, section_size = table[4], table[5]
-    if section_offset + section_size > len(data):
+    if table[4] + table[5] > len(data):
         fail("truncated .kernel_symbols section")
+    return table
+
+
+def measure(path):
+    data, sections, shstrndx = read_image(path)
+    table_section(data, sections, shstrndx)
+    entries = symbols(data, sections)
+    required = required_size(entries)
+    return len(entries), required, reservation_size(required)
+
+
+def main():
+    arguments = sys.argv[1:]
+    if len(arguments) == 2 and arguments[0] == "--measure":
+        count, required, reserved = measure(arguments[1])
+        print("symbols={} required={} reservation={}".format(
+            count, required, reserved))
+        return
+    if len(arguments) != 1:
+        fail("usage: generate_module_symbols.py [--measure] kernel.elf")
+    path = arguments[0]
+    data, sections, shstrndx = read_image(path)
+    table = table_section(data, sections, shstrndx)
+    section_offset, section_size = table[4], table[5]
 
     entries = symbols(data, sections)
     names = bytearray()
@@ -126,7 +166,9 @@ def main():
         encoded_entries.extend(struct.pack("<QI", address, name_offset))
         encoded_entries.extend(b"\0\0\0\0")
     strings_offset = HEADER_SIZE + len(encoded_entries)
-    total_size = strings_offset + len(names)
+    total_size = required_size(entries)
+    if strings_offset + len(names) != total_size:
+        fail("internal kernel symbol table size mismatch")
     if total_size > section_size:
         fail(".kernel_symbols section is too small: the image has {} exported "
              "symbols needing {} bytes, the linker reserves {}. Grow the "
@@ -146,6 +188,9 @@ def main():
     data[section_offset:section_offset + section_size] = encoded
     with open(path, "wb") as stream:
         stream.write(data)
+    print("kernel_symbols: {} symbols, {} / {} bytes used ({}%)".format(
+        len(entries), total_size, section_size,
+        (total_size * 100) // section_size))
 
 
 if __name__ == "__main__":

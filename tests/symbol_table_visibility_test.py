@@ -13,6 +13,25 @@ def main():
     spec = importlib.util.spec_from_file_location("symbol_generator", generator)
     symbol_generator = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(symbol_generator)
+
+    def check_sizing(entries):
+        required = symbol_generator.required_size(entries)
+        reserved = symbol_generator.reservation_size(required)
+        margin = max(required // symbol_generator.RESERVATION_MARGIN_DIVISOR,
+                     symbol_generator.RESERVATION_MARGIN)
+        assert reserved >= required + margin
+        assert reserved % symbol_generator.RESERVATION_ALIGN == 0
+        assert symbol_generator.reservation_size(required) == reserved
+        return required, reserved
+
+    required, _ = check_sizing([(b"alpha", 0x1000), (b"beta", 0x2000)])
+    assert required == (symbol_generator.HEADER_SIZE +
+                        symbol_generator.ENTRY_SIZE * 2 +
+                        len(b"alpha") + 1 + len(b"beta") + 1)
+    for count in (0, 1, 100, 7000):
+        check_sizing([(("symbol_%d" % index).encode(), index)
+                      for index in range(count)])
+
     selected = {}
     symbol_generator.select_symbol(selected, b"duplicate", symbol_generator.STB_WEAK, 0x10)
     symbol_generator.select_symbol(selected, b"duplicate", symbol_generator.STB_GLOBAL, 0x20)
@@ -38,7 +57,7 @@ def main():
         assembly.write_text(
             ".section .kernel_symbols,\"a\"\n"
             ".balign 8\n"
-            ".zero 65536\n"
+            ".zero 131072\n"
         )
         subprocess.run([compiler, "-fno-pie", "-fno-pic", "-no-pie", str(source),
                         str(assembly), "-o", str(image)], check=True)
@@ -64,6 +83,19 @@ def main():
         assert b"_Z21visible_kernel_symbolv" in found
         assert not any(b"hidden_kernel_symbol" in name for name in found)
         assert not any(b"local_kernel_symbol" in name for name in found)
+
+        measured = subprocess.run(
+            [sys.executable, generator, "--measure", str(image)],
+            capture_output=True, text=True)
+        assert measured.returncode == 0, measured.stderr
+        fields = dict(field.split("=", 1)
+                      for field in measured.stdout.split() if "=" in field)
+        assert int(fields["symbols"]) == count
+        assert int(fields["required"]) == total_size
+        measured_reservation = int(fields["reservation"])
+        assert measured_reservation == \
+            symbol_generator.reservation_size(total_size)
+        assert measured_reservation < 131072
 
         def reject(mutator):
             malformed = root / ("malformed-%d.elf" % reject.counter)
@@ -124,6 +156,16 @@ def main():
                                 capture_output=True, text=True)
         assert result.returncode == 0, result.stderr
         assert "warning: .kernel_symbols is" in result.stderr, result.stderr
+
+        sized = root / "sized.elf"
+        corrupted = bytearray(data)
+        resize_table(corrupted, sections, shoff, measured_reservation)
+        sized.write_bytes(corrupted)
+        result = subprocess.run([sys.executable, generator, str(sized)],
+                                capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+        assert "warning:" not in result.stderr, result.stderr
+        assert "kernel_symbols:" in result.stdout, result.stdout
 
 
 if __name__ == "__main__":
