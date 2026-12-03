@@ -47,8 +47,10 @@ astia_nvme_add_variant(nvme_polling_module ${ASTIA_NVME_POLLING_OBJECT}
         -DASTIA_NVME_FORCE_POLLING=1)
 
 add_custom_target(nvme_host_tests
-        COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/run-host.sh
-        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../..
+        COMMAND ${CMAKE_COMMAND} -E env
+                NVME_HOST_TEST_BUILD=${CMAKE_CURRENT_BINARY_DIR}/nvme-host-artifacts
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/run-host.sh
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         VERBATIM)
 
 set(ASTIA_NVME_TEARDOWN_UNIT ${CMAKE_CURRENT_BINARY_DIR}/nvme_teardown_unit)
@@ -113,6 +115,8 @@ add_custom_target(nvme_async_target ALL DEPENDS ${ASTIA_NVME_ASYNC_UNIT})
 if(ASTIA_BUILD_TESTS)
     add_test(NAME nvme_protocol_unit
              COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/run-host.sh)
+    set_tests_properties(nvme_protocol_unit PROPERTIES
+            ENVIRONMENT "NVME_HOST_TEST_BUILD=${CMAKE_CURRENT_BINARY_DIR}/nvme-host-artifacts")
     astia_add_test_label(nvme_protocol_unit "module;nvme;host;deterministic")
     astia_add_test_label(nvme_protocol_unit "sanitizer-host")
     set_tests_properties(nvme_protocol_unit PROPERTIES

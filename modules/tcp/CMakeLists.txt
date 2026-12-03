@@ -114,7 +114,7 @@ if(ASTIA_BUILD_TESTS AND ASTIA_MODULE_QEMU)
              COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/run-qemu-load.sh)
     set_tests_properties(tcp_qemu_module_load
                          PROPERTIES LABELS "module;tcp;qemu;deterministic"
-                         ENVIRONMENT "ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR}"
+                         ENVIRONMENT "ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR};ASTIA_TEST_ARTIFACTS=${CMAKE_CURRENT_BINARY_DIR}/tcp-artifacts"
                          FIXTURES_REQUIRED astia-qemu-artifacts
                          RESOURCE_LOCK astia-qemu)
 endif()

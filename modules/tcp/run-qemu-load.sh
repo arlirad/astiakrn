@@ -12,12 +12,17 @@ case "$artifact_build" in
     /*) ;;
     *) artifact_build=$root/$artifact_build ;;
 esac
+artifacts=${ASTIA_TEST_ARTIFACTS:-$build}
+case "$artifacts" in
+    /*) ;;
+    *) artifacts=$root/$artifacts ;;
+esac
 . "$root/modules/kernel-image.sh"
 log=${TCP_LOG:-${TMPDIR:-/tmp}/astia-tcp-load.log}
 qemu=${QEMU:-qemu-system-x86_64}
 timeout_seconds=${TCP_TIMEOUT:-30}
-staging=${build}/tcp-initrd
-initrd=${build}/tcp-initrd.cpio
+staging=${artifacts}/tcp-initrd
+initrd=${artifacts}/tcp-initrd.cpio
 
 if [ -z "${ASTIA_TEST_BUILD:-}" ]; then
     cmake -S "$root" -B "$build" -DARCH=x86_64 -DPLATFORM=virt -DBOOT=virt \
