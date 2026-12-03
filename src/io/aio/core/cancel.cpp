@@ -25,15 +25,25 @@ namespace astia::io::aio::operations {
                     if (!has_capacity(2))
                         co_return aio_result::retry;
 
-                    if (!cq_post(ring, target, -ECANCELED))
-                        co_return aio_result::retry;
-
                     if (p.cancel)
                         (void) p.cancel->cancel(astia::core::cancel_reason::request);
 
                     (void) p.operation->request().cancel_device(
                         false, astia::core::cancel_reason::request);
                     p.operation->request().acknowledge();
+
+                    // A queued result already owns this operation's only
+                    // completion.  Deliver that record as the cancellation
+                    // instead of posting a second one for the same user_data.
+                    if (p.pending_cqe) {
+                        p.pending_result = -ECANCELED;
+
+                        if (!publish_pending(ring, p))
+                            co_return aio_result::retry;
+                    }
+                    else if (!cq_post(ring, target, -ECANCELED)) {
+                        co_return aio_result::retry;
+                    }
 
                     p.done = true;
 

@@ -499,6 +499,15 @@ namespace astia::io::aio::dispatch {
             if (!op.pending_cqe)
                 return true;
 
+            // `done` and `pending_cqe` are mutually exclusive: a finished
+            // operation has already published its completion, so a queued
+            // record left on the slot is stale and must never be posted.
+            if (op.done) {
+                op.pending_cqe = false;
+
+                return true;
+            }
+
             if (op.token.canceled())
                 op.pending_result = -ECANCELED;
 
@@ -552,7 +561,7 @@ namespace astia::io::aio::dispatch {
             for (u32 i = 0; i < parked_operation_slots; ++i) {
                 parked_op& op = slot.park[i];
 
-                if (op.used && op.pending_cqe && !publish_pending(ring, op))
+                if (op.used && op.pending_cqe && !op.done && !publish_pending(ring, op))
                     break;
             }
         }
