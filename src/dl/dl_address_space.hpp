@@ -78,10 +78,12 @@ namespace astia::dl::detail {
         /// the high-water mark advances.
         address_reservation reserve(u64 bytes) {
             const u64 span = rounded(bytes);
+
             if (span == 0 || _live_count == MaxLive)
                 return {};
 
             u64 base = 0;
+
             if (!take_from_hole(span, base)) {
                 if (_high_water > _high || span > _high - _high_water)
                     return {};
@@ -102,6 +104,7 @@ namespace astia::dl::detail {
                 return false;
 
             u32 index = _live_count;
+
             for (u32 i = 0; i < _live_count; ++i) {
                 if (_live[i].base == value.base && _live[i].span == value.span) {
                     index = i;
@@ -113,7 +116,7 @@ namespace astia::dl::detail {
             if (index == _live_count)
                 return false;
 
-            _live[index] = _live[--_live_count];
+            _live[index]       = _live[--_live_count];
             _live[_live_count] = {};
 
             if (!insert_hole(value))
@@ -129,9 +132,9 @@ namespace astia::dl::detail {
         /// reasoning: every live extent and hole stays inside the configured
         /// range, is aligned, and no two of them overlap.
         constexpr bool invariant_holds() const {
-            if (_alignment == 0 || (_alignment & (_alignment - 1)) != 0 ||
-                _low > _high || _high_water < _low || _high_water > _high ||
-                _live_count > MaxLive || _hole_count > max_holes)
+            if (_alignment == 0 || (_alignment & (_alignment - 1)) != 0 || _low > _high ||
+                _high_water < _low || _high_water > _high || _live_count > MaxLive ||
+                _hole_count > max_holes)
                 return false;
 
             for (u32 i = 0; i < _live_count; ++i) {
@@ -153,6 +156,7 @@ namespace astia::dl::detail {
                 return _high_water == _low && _hole_count == 0;
 
             u64 highest = 0;
+
             for (u32 i = 0; i < _live_count; ++i) {
                 if (_live[i].end() > highest)
                     highest = _live[i].end();
@@ -168,7 +172,8 @@ namespace astia::dl::detail {
         }
 
         template <u32 Capacity>
-        constexpr bool overlaps_any(address_extent value, const address_extent (&list)[Capacity],
+        constexpr bool overlaps_any(address_extent value,
+                                    const address_extent (&list)[Capacity],
                                     u32 count) const {
             for (u32 i = 0; i < count; ++i) {
                 if (value.base < list[i].end() && list[i].base < value.end())
@@ -181,8 +186,8 @@ namespace astia::dl::detail {
         /// Round up to the alignment, rejecting zero, overflow, and spans
         /// larger than the whole configured range.
         constexpr u64 rounded(u64 bytes) const {
-            if (bytes == 0 || _alignment == 0 || _high < _low ||
-                bytes > _high - _low || bytes > ~u64{0} - (_alignment - 1))
+            if (bytes == 0 || _alignment == 0 || _high < _low || bytes > _high - _low ||
+                bytes > ~u64{0} - (_alignment - 1))
                 return 0;
 
             return (bytes + _alignment - 1) & ~(_alignment - 1);
@@ -197,8 +202,9 @@ namespace astia::dl::detail {
 
                 base = value.base;
 
-                if (value.span == span)
+                if (value.span == span) {
                     remove_hole(i);
+                }
                 else {
                     value.base += span;
                     value.span -= span;
@@ -215,27 +221,33 @@ namespace astia::dl::detail {
                 return false;
 
             u32 index = 0;
-            while (index < _hole_count && _holes[index].base < value.base)
-                ++index;
 
-            for (u32 i = _hole_count; i > index; --i)
+            while (index < _hole_count && _holes[index].base < value.base) {
+                ++index;
+            }
+
+            for (u32 i = _hole_count; i > index; --i) {
                 _holes[i] = _holes[i - 1];
+            }
 
             _holes[index] = value;
+
             ++_hole_count;
 
             return true;
         }
 
         void remove_hole(u32 index) {
-            for (u32 i = index; i + 1 < _hole_count; ++i)
+            for (u32 i = index; i + 1 < _hole_count; ++i) {
                 _holes[i] = _holes[i + 1];
+            }
 
             _holes[--_hole_count] = {};
         }
 
         void coalesce() {
             u32 i = 0;
+
             while (i + 1 < _hole_count) {
                 if (_holes[i].end() != _holes[i + 1].base) {
                     ++i;
@@ -244,6 +256,7 @@ namespace astia::dl::detail {
                 }
 
                 _holes[i].span += _holes[i + 1].span;
+
                 remove_hole(i + 1);
             }
         }
@@ -251,17 +264,18 @@ namespace astia::dl::detail {
         void rewind() {
             while (_hole_count != 0 && _holes[_hole_count - 1].end() == _high_water) {
                 _high_water = _holes[_hole_count - 1].base;
+
                 remove_hole(_hole_count - 1);
             }
         }
 
-        u64 _low       = 0;
-        u64 _high      = 0;
-        u64 _alignment = 0;
-        u64 _high_water = 0;
+        u64            _low        = 0;
+        u64            _high       = 0;
+        u64            _alignment  = 0;
+        u64            _high_water = 0;
         address_extent _holes[max_holes]{};
-        u32 _hole_count = 0;
+        u32            _hole_count = 0;
         address_extent _live[MaxLive]{};
-        u32 _live_count = 0;
+        u32            _live_count = 0;
     };
 } // namespace astia::dl::detail
