@@ -467,6 +467,7 @@ ASTIA_TEST(aio_cancel_publishes_a_pending_completion_exactly_once) {
 
     cq_capture           capture;
     aio::ring::ring_slot slot{};
+
     char                 buffer = 0;
     const i32            fd     = install_read_file(1);
 
@@ -506,6 +507,7 @@ ASTIA_TEST(aio_late_completion_after_cancel_is_a_noop) {
 
     cq_capture           capture;
     aio::ring::ring_slot slot{};
+
     char                 buffer = 0;
     const i32            fd     = install_read_file(0);
 
@@ -540,6 +542,7 @@ ASTIA_TEST(aio_cancel_of_a_completed_operation_posts_only_the_ack) {
 
     cq_capture           capture;
     aio::ring::ring_slot slot{};
+
     char                 buffer = 0;
     const i32            fd     = install_read_file(1);
 
@@ -574,6 +577,7 @@ ASTIA_TEST(aio_cancel_with_a_full_cq_leaves_the_sqe_and_operation_untouched) {
 
     cq_capture           capture;
     aio::ring::ring_slot slot{};
+
     char                 buffer = 0;
     const i32            fd     = install_read_file(0);
 
@@ -643,6 +647,7 @@ ASTIA_TEST(aio_cancel_and_completion_post_exactly_two_cqes_under_stress) {
 
         cq_capture           capture;
         aio::ring::ring_slot slot{};
+
         char                 buffer = 0;
         const i32            fd     = install_read_file(1);
         const u64            target = 0x10000 + round;
@@ -672,6 +677,7 @@ ASTIA_TEST(aio_cancel_and_completion_post_exactly_two_cqes_under_stress) {
 
         cq_capture           capture;
         aio::ring::ring_slot slot{};
+
         char                 buffer = 0;
         const i32            fd     = install_read_file(0);
         const u64            target = 0x30000 + round;
