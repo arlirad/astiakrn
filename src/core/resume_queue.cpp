@@ -75,10 +75,21 @@ namespace astia::core {
         }
     }
 
-    void initialize_resume_queues() {
+    const char* init_error_text(init_error error) {
+        switch (error) {
+        case init_error::none:
+            return "ok";
+        case init_error::allocation_failed:
+            return "allocation failed";
+        }
+
+        return "unknown";
+    }
+
+    init_error initialize_resume_queues() {
         if (astia::atomic_ref<bool>(queues_initialized)
                 .load(astia::memory_order::acquire))
-            return;
+            return init_error::none;
 
         u32 online = arch::platform::online_cpu_count();
         if (online == 0)
@@ -89,7 +100,7 @@ namespace astia::core {
 
         queues = new (std::nothrow) cpu_queue[online];
         if (queues == nullptr)
-            return;
+            return init_error::allocation_failed;
 
         queue_count = online;
 
@@ -100,7 +111,23 @@ namespace astia::core {
 
         astia::atomic_ref<bool>(queues_initialized)
             .store(true, astia::memory_order::release);
+
+        return init_error::none;
     }
+
+#ifdef ASTIA_HOST_TEST
+    namespace detail {
+        void reset_resume_queues_for_test() {
+            delete[] queues;
+
+            queues      = nullptr;
+            queue_count = 0;
+
+            astia::atomic_ref<bool>(queues_initialized)
+                .store(false, astia::memory_order::release);
+        }
+    } // namespace detail
+#endif
 
     bool schedule_resume(std::coroutine_handle<> continuation, u64 generation) {
         if (!continuation)
