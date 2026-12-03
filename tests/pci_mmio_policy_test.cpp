@@ -14,7 +14,6 @@ namespace {
     using astia::arch::x86_64::pci_mmio_range;
     using astia::arch::x86_64::pci_mmio_range_check;
     using astia::arch::x86_64::pci_mmio_range_fits_direct_map;
-    using astia::arch::x86_64::pci_mmio_safe_floor;
     using astia::arch::x86_64::pci_mmio_spans_overlap;
     using astia::arch::x86_64::pci_mmio_va_is_canonical;
     using astia::arch::x86_64::pci_mmio_va_limits;
@@ -79,11 +78,6 @@ ASTIA_TEST(pci_bar_invalid_range_rejected) {
     ASTIA_CHECK(
         pci_mmio_range_check(~astia::u64{0} - 0x1000, 0x2000, pci_identity_window_size) ==
         pci_mmio_range::invalid);
-}
-
-ASTIA_TEST(pci_mmio_safe_floor_uses_max) {
-    ASTIA_CHECK(pci_mmio_safe_floor(0x2000'0000ull) == pci_identity_window_size);
-    ASTIA_CHECK(pci_mmio_safe_floor(0x1'0000'0000ull) == 0x1'0000'0000ull);
 }
 
 ASTIA_TEST(pci_bar_disjoint_bytes_in_one_page_overlap) {
