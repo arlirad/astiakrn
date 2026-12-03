@@ -867,7 +867,7 @@ ASTIA_TEST(driver_manager_sync_adapter_rejects_a_suspension) {
     task.resume();
     ASTIA_CHECK(!task.done());
     ASTIA_CHECK(!bound.valid());
-    ASTIA_CHECK(manager.device_count() == 0);
+    ASTIA_CHECK(manager.device_count() == 1);
 }
 
 ASTIA_TEST(driver_manager_selftest_is_task_shaped) {
@@ -1111,4 +1111,216 @@ ASTIA_TEST(driver_manager_concurrent_probe_unregister_never_calls_dead_image) {
 
         ASTIA_CHECK(manager.registrations_owned_by(owner_id{7}) == 0);
     }
+}
+
+ASTIA_TEST(driver_manager_claim_rejects_concurrent_bind_across_probe) {
+    using namespace astia::hw;
+
+    driver_registry manager;
+    typed_state     state;
+    test_driver     driver(state);
+
+    suspend_gate gate;
+
+    state.probe_gate = &gate;
+
+    driver_handle registered{};
+
+    ASTIA_CHECK(manager.register_driver(driver, registered) == 0);
+
+    device_handle first{};
+    device_handle second{};
+
+    astia::i64 first_result  = -1;
+    astia::i64 second_result = -1;
+
+    std::barrier parked{2};
+    std::barrier finished{2};
+
+    std::thread winner([&] {
+        auto task = manager.bind_device(typed_device(30), first);
+
+        task.resume();
+
+        parked.arrive_and_wait();
+
+        auto handle = gate.parked.load(std::memory_order_acquire);
+        if (handle)
+            handle.resume();
+
+        finished.arrive_and_wait();
+
+        first_result = task.done() && task.value() != nullptr ? *task.value() : -1;
+    });
+
+    std::thread rival([&] {
+        parked.arrive_and_wait();
+
+        second_result = bind_sync(manager, typed_device(30), second);
+
+        finished.arrive_and_wait();
+    });
+
+    winner.join();
+    rival.join();
+
+    ASTIA_CHECK(first_result == 0);
+    ASTIA_CHECK(second_result == -EEXIST);
+    ASTIA_CHECK(first.valid());
+    ASTIA_CHECK(!second.valid());
+    ASTIA_CHECK(manager.device_count() == 1);
+    ASTIA_CHECK(state.match_calls == 1);
+    ASTIA_CHECK(state.probe_calls == 1);
+    ASTIA_CHECK(state.start_calls == 1);
+    ASTIA_CHECK(unbind_sync(manager, first) == 0);
+}
+
+ASTIA_TEST(driver_manager_claim_released_after_probe_failure) {
+    using namespace astia::hw;
+
+    driver_registry manager;
+    typed_state     state;
+    test_driver     driver(state);
+
+    state.probe_result = -EIO;
+
+    driver_handle registered{};
+
+    ASTIA_CHECK(manager.register_driver(driver, registered) == 0);
+
+    device_handle first{};
+
+    ASTIA_CHECK(bind_sync(manager, typed_device(31), first) == -EIO);
+    ASTIA_CHECK(!first.valid());
+    ASTIA_CHECK(manager.device_count() == 0);
+
+    state.probe_result = 0;
+
+    device_handle second{};
+
+    ASTIA_CHECK(bind_sync(manager, typed_device(31), second) == 0);
+    ASTIA_CHECK(second.valid());
+    ASTIA_CHECK(manager.device_count() == 1);
+    ASTIA_CHECK(unbind_sync(manager, second) == 0);
+    ASTIA_CHECK(manager.device_count() == 0);
+}
+
+ASTIA_TEST(driver_manager_claim_released_when_bind_task_destroyed) {
+    using namespace astia::hw;
+
+    driver_registry manager;
+    typed_state     state;
+    test_driver     driver(state);
+
+    suspend_gate gate;
+
+    state.probe_gate = &gate;
+
+    driver_handle registered{};
+
+    ASTIA_CHECK(manager.register_driver(driver, registered) == 0);
+
+    device_handle first{};
+
+    {
+        auto task = manager.bind_device(typed_device(32), first);
+
+        task.resume();
+
+        ASTIA_CHECK(!task.done());
+        ASTIA_CHECK(static_cast<bool>(gate.parked.load(std::memory_order_acquire)));
+        ASTIA_CHECK(manager.device_count() == 1);
+        ASTIA_CHECK(manager.unregister_driver(registered) == -EBUSY);
+    }
+
+    ASTIA_CHECK(!first.valid());
+    ASTIA_CHECK(manager.device_count() == 0);
+
+    state.probe_gate = nullptr;
+
+    device_handle second{};
+
+    ASTIA_CHECK(bind_sync(manager, typed_device(32), second) == 0);
+    ASTIA_CHECK(second.valid());
+    ASTIA_CHECK(unbind_sync(manager, second) == 0);
+    ASTIA_CHECK(manager.unregister_driver(registered) == 0);
+}
+
+ASTIA_TEST(driver_manager_claim_sequential_bind_unbind) {
+    using namespace astia::hw;
+
+    driver_registry manager;
+    typed_state     state;
+    test_driver     driver(state);
+
+    driver_handle registered{};
+
+    ASTIA_CHECK(manager.register_driver(driver, registered) == 0);
+
+    for (astia::u32 iteration = 0; iteration < 4; ++iteration) {
+        device_handle bound{};
+
+        ASTIA_CHECK(bind_sync(manager, typed_device(33), bound) == 0);
+        ASTIA_CHECK(bound.valid());
+        ASTIA_CHECK(manager.device_count() == 1);
+
+        ASTIA_CHECK(unbind_sync(manager, bound) == 0);
+        ASTIA_CHECK(!manager.valid(bound));
+        ASTIA_CHECK(manager.device_count() == 0);
+    }
+}
+
+ASTIA_TEST(driver_manager_concurrent_bind_yields_one_winner) {
+    using namespace astia::hw;
+
+    driver_registry manager;
+    typed_state     state;
+    test_driver     driver(state);
+
+    driver_handle registered{};
+
+    ASTIA_CHECK(manager.register_driver(driver, registered) == 0);
+
+    constexpr astia::u32 rivals = 4;
+
+    for (astia::u32 iteration = 0; iteration < 100; ++iteration) {
+        std::barrier  start{rivals};
+        astia::i64    results[rivals];
+        device_handle handles[rivals];
+        std::thread   threads[rivals];
+
+        for (astia::u32 i = 0; i < rivals; ++i) {
+            results[i] = -1;
+
+            threads[i] = std::thread([&, i] {
+                start.arrive_and_wait();
+
+                results[i] = bind_sync(manager, typed_device(34), handles[i]);
+            });
+        }
+
+        for (std::thread& thread : threads) {
+            thread.join();
+        }
+
+        astia::u32 winners = 0;
+
+        for (astia::u32 i = 0; i < rivals; ++i) {
+            if (results[i] != 0) {
+                ASTIA_CHECK(results[i] == -EEXIST);
+                ASTIA_CHECK(!handles[i].valid());
+
+                continue;
+            }
+
+            ++winners;
+
+            ASTIA_CHECK(unbind_sync(manager, handles[i]) == 0);
+        }
+
+        ASTIA_CHECK(winners == 1);
+        ASTIA_CHECK(manager.device_count() == 0);
+    }
+
+    ASTIA_CHECK(manager.unregister_driver(registered) == 0);
 }
