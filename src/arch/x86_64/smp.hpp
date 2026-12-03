@@ -15,6 +15,9 @@ namespace astia::arch::x86_64::smp {
 
     u32  online_cpus();
     void request_reschedule();
+    /// Publish the scheduler lifecycle used to select reschedule IPI targets.
+    void note_online(u32 cpu_index);
+    void note_offline(u32 cpu_index);
     void request_local_reschedule();
     void request_local_reschedule_from_interrupt();
     bool consume_reschedule(u32 cpu_index);
