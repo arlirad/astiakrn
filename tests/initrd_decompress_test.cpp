@@ -78,7 +78,7 @@ ASTIA_TEST(initrd_decoded_archive_passes_full_validation) {
 
     ASTIA_CHECK(astia::initrd::open(gzip.bytes.data(), gzip.bytes.size(), archive));
     ASTIA_CHECK(astia::initrd::validate(archive));
-    ASTIA_CHECK(astia::initrd::count(archive) == 3);
+    ASTIA_CHECK(astia::initrd::count(archive) == 4);
 }
 
 ASTIA_TEST(initrd_rejects_truncated_compressed_input) {
