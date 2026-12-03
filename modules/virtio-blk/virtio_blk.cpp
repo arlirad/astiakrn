@@ -246,16 +246,16 @@ namespace {
 
     uint8_t pci_byte(const astia::hw::pci_device* pci, uint16_t offset) {
         const uint32_t value =
-            astia::module::pci_read32(pci, static_cast<uint16_t>(offset & ~3u));
+            astia::hw::pci_read32(pci, static_cast<uint16_t>(offset & ~3u));
 
         return static_cast<uint8_t>(value >> ((offset & 3u) * 8u));
     }
 
     uint32_t pci_dword(const astia::hw::pci_device* pci, uint16_t offset) {
-        return astia::module::pci_read32(pci, static_cast<uint16_t>(offset & ~3u));
+        return astia::hw::pci_read32(pci, static_cast<uint16_t>(offset & ~3u));
     }
 
-    using astia::module::pci_mmio_region;
+    using astia::hw::pci_mmio_region;
 
     class bar_set {
         public:
@@ -328,7 +328,7 @@ namespace {
         bool region_valid(const capability_region& region, unsigned required) const {
             if (!region.present || region.bar >= 6 ||
                 region.offset > ~uint64_t{0} - required ||
-                region.offset + required > astia::module::pci_bar_size(pci, region.bar))
+                region.offset + required > astia::hw::pci_bar_size(pci, region.bar))
                 return false;
 
             return true;
@@ -337,8 +337,7 @@ namespace {
         bool map_region(const capability_region& region, mmio& result) {
             if (!region.present || region.bar >= 6 ||
                 region.offset > ~uint64_t{0} - region.length ||
-                region.offset + region.length >
-                    astia::module::pci_bar_size(pci, region.bar))
+                region.offset + region.length > astia::hw::pci_bar_size(pci, region.bar))
                 return false;
 
             uint64_t mapped = bars.base(region.bar);
@@ -591,7 +590,7 @@ namespace {
             if (!dma_enabled)
                 return true;
 
-            if (pci == nullptr || !astia::module::pci_disable_bus_master(pci))
+            if (pci == nullptr || !astia::hw::pci_disable_bus_master(pci))
                 return false;
 
             dma_enabled = false;
@@ -691,7 +690,7 @@ namespace {
             quiesce_safe = true;
             failed       = false;
 
-            if (!astia::module::pci_enable_bus_master(pci))
+            if (!astia::hw::pci_enable_bus_master(pci))
                 return false;
 
             dma_enabled = true;
@@ -706,7 +705,7 @@ namespace {
                 }
             } guard{*this};
 
-            if (!astia::module::pci_disable_msix(pci) || !find_capabilities())
+            if (!astia::hw::pci_disable_msix(pci) || !find_capabilities())
                 return false;
 
             if (!map_region(common_cap, common) || !map_region(notify_cap, notify) ||

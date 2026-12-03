@@ -1,4 +1,5 @@
 #include <astia/core/timer.hpp>
+#include <astia/hw/pci.hpp>
 #include <astia/mm/dma_buffer.hpp>
 #include <astia/module.hpp>
 
@@ -134,21 +135,21 @@ namespace astia::arch {
     }
 }
 
-namespace astia::module {
-    msix_route::~msix_route() {}
+namespace astia::hw {
+    pci_msix_route::~pci_msix_route() {}
 
-    msix_route& msix_route::operator=(msix_route&&) noexcept {
+    pci_msix_route& pci_msix_route::operator=(pci_msix_route&&) noexcept {
         return *this;
     }
 
-    bool pci_enable_bus_master(hw::pci_device& device) {
+    bool pci_enable_bus_master(pci_device& device) {
         device.command |= 1u << 2;
         device.bus_master_enabled = true;
 
         return true;
     }
 
-    bool pci_disable_bus_master(hw::pci_device& device) {
+    bool pci_disable_bus_master(pci_device& device) {
         stopped_at_disable = rtl_stopped();
 
         device.command &= ~(1u << 2);
@@ -159,7 +160,7 @@ namespace astia::module {
         return true;
     }
 
-    bool pci_unmap_bar(hw::pci_device& device, u8 index) {
+    bool pci_unmap_bar(pci_device& device, u8 index) {
         if (!device.bars[index].mapped_valid)
             return false;
 
@@ -168,14 +169,17 @@ namespace astia::module {
         return true;
     }
 
-    bool pci_msix_disable(msix_route*) {
+    bool pci_msix_disable(pci_msix_route*) {
         return true;
     }
 
-    bool pci_msix_release(msix_route*) {
+    bool pci_msix_release(pci_msix_route*) {
         return true;
     }
 
+} // namespace astia::hw
+
+namespace astia::module {
     void log(const char*, const char*) {}
 
     void log_u64(const char*, const char*, u64) {}

@@ -3,6 +3,7 @@
 #include <astia/core/spinlock.hpp>
 #include <astia/dev/device.hpp>
 #include <astia/fs.hpp>
+#include <astia/hw/driver.hpp>
 #include <astia/mm/shptr.hpp>
 
 namespace astia::dev {
@@ -135,6 +136,16 @@ namespace astia::dev {
     /// entrypoint is running", for callers inside module context; a driver
     /// callback runs outside that context and must pass its registration
     /// owner so the right image is pinned.
+    using image_owner_resolve = hw::owner_id (*)();
+    using image_owner_retain  = bool (*)(hw::owner_id owner, void** token);
+    using image_owner_release = void (*)(void* token);
+
+    /// Install the module-image lifetime hooks behind make_device_file(). The
+    /// module layer supplies them; without hooks the factory fails closed.
+    void set_device_file_owner_hooks(image_owner_resolve resolve,
+                                     image_owner_retain  retain,
+                                     image_owner_release release);
+
     mm::shptr<device_file> make_device_file(const mm::shptr<device>& device,
                                             hw::owner_id             owner = {});
 } // namespace astia::dev

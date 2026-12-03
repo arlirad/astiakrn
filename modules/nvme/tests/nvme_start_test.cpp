@@ -1,6 +1,8 @@
 #include "nvme_test_support.hpp"
 
 #define ASTIA_TEARDOWN_TEST 1
+#include <astia/hw/pci.hpp>
+
 #include "../nvme.cpp"
 }
 

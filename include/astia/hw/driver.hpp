@@ -81,6 +81,12 @@ namespace astia::hw {
 
     void set_owner_lifetime_hooks(const owner_lifetime_hooks& hooks);
 
+    /// Pin (or release) the image behind `owner` through the installed hooks.
+    /// The kernel owner retains with a null token.  Device files use this to
+    /// keep a module mapped while their destructor can still run module text.
+    bool retain_owner(owner_id owner, void** token);
+    void release_owner(void* token);
+
     /// Registry handles.  Slot 0 is invalid; a handle stays valid until the
     /// matching unregister_driver()/unbind().  Do not retain one across its
     /// release: slot reuse aliases the new entry.

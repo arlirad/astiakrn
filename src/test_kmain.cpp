@@ -11,7 +11,7 @@
 
 #include "debug_exit.hpp"
 #include "dev/chr/tty/uart16550.hpp"
-#include "mod/module_driver.hpp"
+#include "mod/module.hpp"
 #include "panic.hpp"
 #include "proc.hpp"
 #include "scheduler.hpp"

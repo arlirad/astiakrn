@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/hw/pci.hpp>
 #include <astia/mm/dma_buffer.hpp>
 #include <astia/module.hpp>
 
@@ -161,8 +162,8 @@ namespace astia::mm {
     void dma_buffer::swap(dma_buffer&) noexcept {}
 }
 
-namespace astia::module {
-    bool pci_enable_bus_master(hw::pci_device& device) {
+namespace astia::hw {
+    bool pci_enable_bus_master(pci_device& device) {
         device.command |= 1u << 2;
         device.bus_master_enabled = true;
 
@@ -171,7 +172,7 @@ namespace astia::module {
         return true;
     }
 
-    bool pci_disable_bus_master(hw::pci_device& device) {
+    bool pci_disable_bus_master(pci_device& device) {
         ++virtio_test::bus_master_disables;
 
         if (!virtio_test::disable_bus_master_result)
@@ -183,13 +184,13 @@ namespace astia::module {
         return true;
     }
 
-    bool pci_disable_msix(hw::pci_device&) {
+    bool pci_disable_msix(pci_device&) {
         ++virtio_test::msix_disables;
 
         return virtio_test::disable_msix_result;
     }
 
-    bool pci_map_bar(hw::pci_device& device, u8 index) {
+    bool pci_map_bar(pci_device& device, u8 index) {
         if (!virtio_test::map_bar_result || device.bars[index].mapped_valid)
             return false;
 
@@ -200,7 +201,7 @@ namespace astia::module {
         return true;
     }
 
-    bool pci_unmap_bar(hw::pci_device& device, u8 index) {
+    bool pci_unmap_bar(pci_device& device, u8 index) {
         if (!device.bars[index].mapped_valid)
             return false;
 
@@ -214,24 +215,27 @@ namespace astia::module {
         return true;
     }
 
-    u64 pci_bar_mapped(const hw::pci_device& device, u8 index) {
+    u64 pci_bar_mapped(const pci_device& device, u8 index) {
         return device.bars[index].mapped_valid
                    ? reinterpret_cast<u64>(virtio_test::bar_memory)
                    : 0;
     }
 
-    u64 pci_bar_size(const hw::pci_device&, u8) {
+    u64 pci_bar_size(const pci_device&, u8) {
         return virtio_test::bar_size;
     }
 
-    u32 pci_read32(const hw::pci_device&, u16 offset) {
+    u32 pci_read32(const pci_device&, u16 offset) {
         const auto* bytes = virtio_test::config + offset;
 
         return static_cast<u32>(bytes[0]) | (static_cast<u32>(bytes[1]) << 8) |
                (static_cast<u32>(bytes[2]) << 16) | (static_cast<u32>(bytes[3]) << 24);
     }
 
+}
+
+namespace astia::module {
     void log(const char*, const char*) {}
 
     void log_u64(const char*, const char*, u64) {}
-}
+} // namespace astia::module

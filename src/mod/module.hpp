@@ -74,6 +74,13 @@ namespace astia::proc {
 }
 
 namespace astia::mod {
+    /// Install the owner resolver/lifetime hooks the driver registry and the
+    /// device-file factory use to keep module images mapped.  Boot init and
+    /// the module host tests call this before running any module code.
+    void install_owner_hooks();
+
+    core::task<bool> run_selftests();
+
     /// Stable, generation-checked module handle. `slot` indexes the fixed
     /// registry; `generation` changes on every slot release. Wraparound would
     /// require 2^64 releases of one slot, so a stale id cannot alias a later
