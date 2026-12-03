@@ -327,3 +327,63 @@ ASTIA_TEST(pvh_rejects_null) {
     ASTIA_CHECK(
         !astia::boot::virt::parse_start_info(astia::span<const astia::u8>(), out));
 }
+
+// QEMU places -initrd above 1 GiB once the guest has more than about 1 GiB
+// of RAM.  The ramdisk is not read through the early identity map, so the
+// parser must not constrain its physical range to that window.
+ASTIA_TEST(pvh_accepts_payload_above_identity_window) {
+    struct fixture {
+        raw_memmap_entry  entries[1];
+        raw_modlist_entry modlist[1];
+    } data = {
+        {{0x100000, 0x4ae00000, 1, 0}},
+        {{0x4ae9e000, 0x139a00, 0, 0}},
+    };
+
+    raw_start_info info = {};
+
+    info.magic          = 0x336EC578u;
+    info.version        = 1;
+    info.modlist_paddr  = reinterpret_cast<astia::u64>(data.modlist);
+    info.nr_modules     = 1;
+    info.memmap_paddr   = reinterpret_cast<astia::u64>(data.entries);
+    info.memmap_entries = 1;
+
+    astia::boot::boot_info out{};
+
+    const astia::usz base = reinterpret_cast<astia::usz>(&data);
+
+    ASTIA_CHECK(astia::boot::virt::parse_start_info(
+        astia::span<const astia::u8>(reinterpret_cast<const astia::u8*>(&info),
+                                     sizeof(info)),
+        astia::span<const astia::u8>::bytes(base, sizeof(data)), out));
+
+    ASTIA_CHECK(out.initrd.paddr == 0x4ae9e000);
+    ASTIA_CHECK(out.initrd.size == 0x139a00);
+}
+
+ASTIA_TEST(pvh_rejects_payload_above_physical_limit) {
+    const astia::u64       top        = 1ull << 52;
+    const raw_memmap_entry entries[1] = {
+        {0x100000, 0x400000, 1, 0},
+    };
+    const raw_modlist_entry modlist[1] = {
+        {top, 0x1000, 0, 0},
+    };
+
+    raw_start_info info = {};
+
+    info.magic          = 0x336EC578u;
+    info.version        = 1;
+    info.modlist_paddr  = reinterpret_cast<astia::u64>(modlist);
+    info.nr_modules     = 1;
+    info.memmap_paddr   = reinterpret_cast<astia::u64>(entries);
+    info.memmap_entries = 1;
+
+    astia::boot::boot_info out{};
+
+    ASTIA_CHECK(!astia::boot::virt::parse_start_info(
+        astia::span<const astia::u8>(reinterpret_cast<const astia::u8*>(&info),
+                                     sizeof(info)),
+        astia::span<const astia::u8>::bytes(0, static_cast<astia::usz>(-1)), out));
+}
