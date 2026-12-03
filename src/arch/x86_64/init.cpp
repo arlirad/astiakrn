@@ -11,6 +11,8 @@
 #include <astia/mm/memory_map.hpp>
 
 #include "gdt.hpp"
+#include "image_map.hpp"
+#include "io.hpp"
 #include "pci_mmio_owner.hpp"
 #include "smp.hpp"
 
@@ -19,6 +21,19 @@
 // [__kernel_start, __kernel_end) and parks its bitmap right after it.
 extern "C" char __kernel_start[];
 extern "C" char __kernel_end[];
+extern "C" char __image_boot_headers_start[];
+extern "C" char __image_boot_headers_end[];
+extern "C" char __image_boot_text_start[];
+extern "C" char __image_boot_text_end[];
+extern "C" char __image_boot_rodata_start[];
+extern "C" char __image_boot_rodata_end[];
+extern "C" char __image_boot_bss_start[];
+extern "C" char __image_boot_bss_end[];
+extern "C" char __image_text_start[];
+extern "C" char __image_text_end[];
+extern "C" char __image_rodata_start[];
+extern "C" char __image_rodata_end[];
+extern "C" char __image_data_start[];
 
 namespace astia::arch {
     namespace {
@@ -48,9 +63,39 @@ namespace astia::arch {
 } // namespace astia::arch
 
 namespace astia::arch::x86_64 {
+    namespace {
+        void enable_execute_disable() {
+            constexpr u64 msr_efer = 0xC0000080;
+            constexpr u64 efer_nxe = 1ull << 11;
+
+            wrmsr(msr_efer, rdmsr(msr_efer) | efer_nxe);
+        }
+
+        void enable_write_protect() {
+            constexpr u64 cr0_wp = 1ull << 16;
+
+            u64 value = 0;
+
+            asm volatile("mov %%cr0, %0" : "=r"(value));
+
+            value |= cr0_wp;
+
+            asm volatile("mov %0, %%cr0" : : "r"(value) : "memory");
+        }
+
+        kernel_image_segment image_span(char* start, char* end, page_flags flags) {
+            const u64 first = reinterpret_cast<u64>(start);
+            const u64 last  = reinterpret_cast<u64>(end);
+
+            return {first, last - first, flags};
+        }
+    } // namespace
+
     static bool step_paging(init::context& ctx) {
         if (!ctx.info)
             return false;
+
+        enable_execute_disable();
 
         page_map map = page_map::create();
 
@@ -125,15 +170,40 @@ namespace astia::arch::x86_64 {
             }
         }
 
-        // The kernel image at image_base + physical address, one page at a
-        // time (the image is not 2 MiB aligned).
+        // The kernel image is split into permission classes from the
+        // linker-provided boundaries, then mapped twice: at image_base (where
+        // the kernel links) and at its identity address (the boot window the
+        // loader and the boot stack still use).
         const u64 phys_start = reinterpret_cast<u64>(__kernel_start);
         const u64 phys_end   = reinterpret_cast<u64>(__kernel_end);
 
-        for (u64 p = phys_start; p < phys_end; p += mm::page_size) {
-            if (!map.map_4k(image_base + p, p, rw))
-                return false;
-        }
+        const kernel_image_segment segments[] = {
+            image_span(__image_boot_headers_start, __image_boot_headers_end,
+                       kernel_image_rodata_flags),
+            image_span(__image_boot_text_start, __image_boot_text_end,
+                       kernel_image_text_flags),
+            image_span(__image_boot_rodata_start, __image_boot_rodata_end,
+                       kernel_image_rodata_flags),
+            image_span(__image_boot_bss_start, __image_boot_bss_end,
+                       kernel_image_data_flags),
+            image_span(__image_text_start, __image_text_end, kernel_image_text_flags),
+            image_span(__image_rodata_start, __image_rodata_end,
+                       kernel_image_rodata_flags),
+            image_span(__image_data_start, __kernel_end, kernel_image_data_flags),
+        };
+
+        constexpr usz segment_count = sizeof(segments) / sizeof(segments[0]);
+
+        if (!map_kernel_image_segments(map, image_base, segments, segment_count))
+            return false;
+
+        if (!map_kernel_image_segments(map, 0, segments, segment_count))
+            return false;
+
+        // kernel_base + physical aliases the same frames; leaving it writable
+        // (or executable) would make the image window's W^X cosmetic.
+        if (!protect_kernel_image_direct_map(map, phys_start, phys_end))
+            return false;
 
         // Publish the heap window: it starts right after the image in the
         // image window and gets its frames + mappings in the heap step.
@@ -146,6 +216,7 @@ namespace astia::arch::x86_64 {
         kernel_map_live = true;
 
         kernel_map.activate();
+        enable_write_protect();
         mm::kernel_frames().configure_access(direct_access, direct_physical);
         // The boot identity window is always write-back; everything else is
         // checked page by page against the live page map.
