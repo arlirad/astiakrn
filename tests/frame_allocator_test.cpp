@@ -1,6 +1,7 @@
 #include <astia/boot/virt/pvh.hpp>
 #include <astia/memory.hpp>
 #include <astia/mm/frame_allocator.hpp>
+#include <astia/strings.hpp>
 
 #include "arena.hpp"
 #include "test.hpp"
@@ -321,6 +322,65 @@ ASTIA_TEST(frame_allocator_ignores_wrapping_usable_region) {
     ASTIA_CHECK(alloc.initialized());
     ASTIA_CHECK(alloc.total_frames() == astia_test::arena_end / frame_size);
     ASTIA_CHECK(alloc.available_frames() == astia_test::arena_size / frame_size - 4);
+}
+
+ASTIA_TEST(frame_allocator_reports_no_usable_memory) {
+    frame_allocator alloc;
+
+    memory_map map;
+
+    const auto result = alloc.init(map);
+
+    ASTIA_CHECK(!result.ok());
+    ASTIA_CHECK(result.error == frame_allocator::init_error::no_usable_memory);
+    ASTIA_CHECK(
+        astia::string_view::from_c_str(frame_allocator::init_error_text(result.error))
+            .equals(astia::string_view::from_c_str("no usable memory")));
+    ASTIA_CHECK(!alloc.initialized());
+    ASTIA_CHECK(alloc.total_frames() == 0);
+    ASTIA_CHECK(result.usable_end == 0);
+    ASTIA_CHECK(result.bitmap_bytes == 0);
+}
+
+ASTIA_TEST(frame_allocator_reports_no_bitmap_span) {
+    frame_allocator alloc;
+
+    memory_map map;
+
+    // One frame at the top of the 52-bit physical range: the map accepts the
+    // range, but the bitmap sized for that extent cannot fit inside it.
+    map.add(0xffffffffffffe000ull, frame_size, memory_type::usable);
+
+    const auto result = alloc.init(map);
+
+    ASTIA_CHECK(!result.ok());
+    ASTIA_CHECK(result.error == frame_allocator::init_error::no_bitmap_span);
+    ASTIA_CHECK(
+        astia::string_view::from_c_str(frame_allocator::init_error_text(result.error))
+            .equals(astia::string_view::from_c_str("no span can hold the bitmap")));
+    ASTIA_CHECK(!alloc.initialized());
+    ASTIA_CHECK(result.usable_end == 0xfffffffffffff000ull);
+    ASTIA_CHECK(result.bitmap_bytes > frame_size);
+    ASTIA_CHECK(result.dropped_regions == 0);
+}
+
+ASTIA_TEST(frame_allocator_reports_dropped_regions_but_still_initializes) {
+    frame_allocator alloc;
+
+    astia_test::map_arena();
+
+    memory_map map;
+
+    map.add(astia_test::arena_base, astia_test::arena_size, memory_type::usable);
+    // A usable tail smaller than one frame is dropped, not counted as free.
+    map.add(astia_test::arena_end + frame_size + 0x100, 0x100, memory_type::usable);
+
+    const auto result = alloc.init(map);
+
+    ASTIA_CHECK(result.ok());
+    ASTIA_CHECK(alloc.initialized());
+    ASTIA_CHECK(result.dropped_regions == 1);
+    ASTIA_CHECK(alloc.available_frames() > 0);
 }
 
 ASTIA_TEST(frame_allocator_uses_minimum_free_block_for_bitmap) {

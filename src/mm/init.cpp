@@ -1,9 +1,14 @@
 #include <astia/boot.hpp>
 #include <astia/init.hpp>
+#include <astia/log.hpp>
 #include <astia/mm/frame_allocator.hpp>
+
+#include "init_internal.hpp"
 
 namespace astia::mm {
     namespace {
+        using logs = astia::log::context<"mm">;
+
         void add_boot_range(memory_map& reserved, u64 physical, u64 size) {
             if (size == 0 || physical > ~u64{0} - size)
                 return;
@@ -35,11 +40,28 @@ namespace astia::mm {
         }
     } // namespace
 
-    static bool step_frames(init::context& ctx) {
+    bool step_frames(init::context& ctx) {
         if (!ctx.info)
             return false;
 
-        kernel_frames().init(ctx.info->memory, boot_reservations(*ctx.info));
+        const auto result =
+            kernel_frames().init(ctx.info->memory, boot_reservations(*ctx.info));
+
+        if (!result.ok()) {
+            logs::error("frame allocator: %s (range=[0,%llu) bitmap=%llu bytes)",
+                        frame_allocator::init_error_text(result.error),
+                        static_cast<unsigned long long>(result.usable_end),
+                        static_cast<unsigned long long>(result.bitmap_bytes));
+
+            astia::log::flush();
+
+            return false;
+        }
+
+        if (result.dropped_regions != 0)
+            logs::warning("frame allocator: dropped %llu usable region(s) with no "
+                          "whole frame",
+                          static_cast<unsigned long long>(result.dropped_regions));
 
         return true;
     }

@@ -37,7 +37,10 @@ namespace {
 
         astia::log::info("init result=%s", ok ? "ok" : "fail");
 
-        if (!ok || !astia::sys::validate_registry())
+        if (!ok)
+            astia::core::kpanic("init failed");
+
+        if (!astia::sys::validate_registry())
             astia::core::kpanic("syscall registry invalid");
 
         const astia::boot::init_selection selected =
@@ -46,11 +49,8 @@ namespace {
         if (selected.error != astia::boot::init_option_error::none)
             astia::core::kpanic("invalid --init command-line option");
 
-        if (ok && !astia::arch::init_scheduler())
+        if (!astia::arch::init_scheduler())
             astia::core::kpanic("SMP scheduler initialization failed");
-
-        if (!ok)
-            astia::core::kpanic("init failed");
 
         astia::arch::cpu::interrupts();
 

@@ -1542,6 +1542,11 @@ astia_add_arena_test(astia_frame_allocator_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/virt/pvh.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
 )
+astia_add_arena_test(astia_mm_init_test
+        mm_init_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/init.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+)
 astia_add_arena_test(astia_aarch64_boot_memory_test
         aarch64_boot_memory_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
