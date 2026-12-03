@@ -16,6 +16,7 @@ ASTIA_TEST(resource_limits_publish_fixed_contracts) {
     ASTIA_CHECK(astia::resource_limits::abi::aio_parked_operations == 64);
     ASTIA_CHECK(astia::resource_limits::abi::syscall_table_capacity == 128);
     ASTIA_CHECK(astia::resource_limits::policy::process_count == 64);
+    ASTIA_CHECK(astia::resource_limits::policy::process_rlimit == 4096);
     ASTIA_CHECK(astia::resource_limits::policy::threads_per_process == 16);
     ASTIA_CHECK(astia::resource_limits::policy::init_steps == 128);
     ASTIA_CHECK(astia::resource_limits::coroutine::frame_slots == 32);

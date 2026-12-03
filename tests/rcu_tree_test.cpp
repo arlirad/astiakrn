@@ -35,6 +35,20 @@ ASTIA_TEST(rcu_tree_round_trip) {
     ASTIA_CHECK(!values.remove(7, removed));
 }
 
+ASTIA_TEST(rcu_tree_insert_if_predicate) {
+    tree<u32, u32> values;
+
+    ASTIA_CHECK(!values.insert_if(5, 0, 50, [] { return false; }));
+    ASTIA_CHECK(!values.contains(5));
+
+    ASTIA_CHECK(values.insert_if(5, 0, 50, [] { return true; }));
+
+    auto found = values.retain(5);
+
+    ASTIA_CHECK(found);
+    ASTIA_CHECK(found.value == 50);
+}
+
 ASTIA_TEST(rcu_tree_handles_sparse_keys_in_order) {
     tree<u32, u32> values;
 
