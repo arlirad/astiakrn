@@ -97,12 +97,14 @@ namespace astia::fs {
                                    core::cltoken token = {});
         long            seek(i64 offset, i32 whence);
         long            submit(io::request& request);
+
         /// Forward cancellation bookkeeping to the backing file, which owns
         /// the parked tables and releases the entry there.
         void cancel(io::request& request) {
             if (_parent)
                 _parent->cancel(request);
         }
+
         /// Release the unused tail of an append reservation once the
         /// operation has finished.  `base` is the reserved offset and
         /// `written` the bytes the device actually stored, which may be

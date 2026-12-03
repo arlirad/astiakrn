@@ -75,7 +75,8 @@ ASTIA_TEST(aio_cancel_releases_device_file_pending_entries) {
     reset_environment();
     install_current_process();
 
-    parking_device   device;
+    parking_device device;
+
     dev::device_file file(&device);
 
     auto node   = mm::shptr<fs::file>::borrowed(&file);
