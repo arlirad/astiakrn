@@ -31,8 +31,11 @@ set(ASTIA_PUBLIC_HEADERS
         astia/dev/tty_input.hpp
         astia/dev/uart_platform.hpp
         astia/fs.hpp
+        astia/hw/bus.hpp
+        astia/hw/device.hpp
         astia/hw/driver.hpp
         astia/hw/mmio.hpp
+        astia/hw/node.hpp
         astia/hw/pci.hpp
         astia/io.hpp
         astia/mm/iovec.hpp

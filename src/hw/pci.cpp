@@ -7,6 +7,41 @@
 
 // Hardware-layer implementation.
 namespace astia::hw {
+    namespace {
+        void format_pci_name(const pci_device& value, char (&out)[node::max_name]) {
+            static constexpr char digits[] = "0123456789abcdef";
+
+            char* cursor = out;
+
+            *cursor++ = 'p';
+            *cursor++ = 'c';
+            *cursor++ = 'i';
+            *cursor++ = ':';
+
+            const auto byte = [&](u8 number) {
+                *cursor++ = digits[number >> 4];
+                *cursor++ = digits[number & 0xf];
+            };
+
+            byte(value.bdf.bus);
+
+            *cursor++ = ':';
+
+            byte(value.bdf.device);
+
+            *cursor++ = '.';
+            *cursor++ = digits[value.bdf.function & 0xf];
+            *cursor   = '\0';
+        }
+    } // namespace
+
+    pci_device_info::pci_device_info(const pci_device& value) : value_(value) {
+        char name[node::max_name];
+
+        format_pci_name(value, name);
+        set_name(name);
+    }
+
     const pci_device_info* pci_device_info::get(const hw::device_info& value) {
         return value.bus() == hw::bus_kind::pci && value.type_tag() == tag()
                    ? static_cast<const pci_device_info*>(&value)
@@ -475,8 +510,11 @@ namespace astia::hw {
     }
 
     void pci_registry::clear() {
-        for (u32 i = 0; i < count_; ++i) {
-            pci_device& device = devices_[i];
+        for (auto& slot : devices_) {
+            if (!slot)
+                continue;
+
+            pci_device& device = slot->mutable_device();
 
             for (u8 bar = 0;
                  bar < device.bar_count && bar < resource_limits::abi::pci_bar_count;
@@ -488,40 +526,81 @@ namespace astia::hw {
                     release_resource(device.bdf, bar);
             }
 
-            device = pci_device{};
-        }
+            slot->detach();
 
-        count_ = 0;
+            slot = {};
+        }
     }
 
-    pci_device* pci_registry::add(const pci_device& value) {
-        if (count_ == max_devices)
-            return nullptr;
+    mm::shptr<pci_device_info> pci_registry::add_shared(const pci_device& value) {
+        if (find(value.bdf) != nullptr)
+            return {};
 
-        if (pci_device* existing = find(value.bdf))
-            return existing;
+        for (auto& slot : devices_) {
+            if (slot)
+                continue;
 
-        devices_[count_] = value;
+            slot = mm::shptr<pci_device_info>(new pci_device_info(value));
+            if (!slot)
+                return {};
 
-        return &devices_[count_++];
+            return slot;
+        }
+
+        return {};
+    }
+
+    pci_device_info* pci_registry::add(const pci_device& value) {
+        return add_shared(value).get();
     }
 
     pci_device* pci_registry::find(pci_bdf address) {
-        for (u32 i = 0; i < count_; ++i) {
-            if (devices_[i].bdf == address)
-                return &devices_[i];
+        for (auto& slot : devices_) {
+            if (slot && slot->device().bdf == address)
+                return &slot->mutable_device();
         }
 
         return nullptr;
     }
 
     const pci_device* pci_registry::find(pci_bdf address) const {
-        for (u32 i = 0; i < count_; ++i) {
-            if (devices_[i].bdf == address)
-                return &devices_[i];
+        for (const auto& slot : devices_) {
+            if (slot && slot->device().bdf == address)
+                return &slot->device();
         }
 
         return nullptr;
+    }
+
+    u32 pci_registry::count() const {
+        u32 count = 0;
+
+        for (const auto& slot : devices_) {
+            if (slot)
+                ++count;
+        }
+
+        return count;
+    }
+
+    pci_device_info* pci_registry::at_info(u32 index) {
+        return index < max_devices && devices_[index] ? devices_[index].get() : nullptr;
+    }
+
+    const pci_device_info* pci_registry::at_info(u32 index) const {
+        return index < max_devices && devices_[index] ? devices_[index].get() : nullptr;
+    }
+
+    pci_device* pci_registry::at(u32 index) {
+        pci_device_info* info = at_info(index);
+
+        return info != nullptr ? &info->mutable_device() : nullptr;
+    }
+
+    const pci_device* pci_registry::at(u32 index) const {
+        const pci_device_info* info = at_info(index);
+
+        return info != nullptr ? &info->device() : nullptr;
     }
 
     pci_registry& pci_devices() {
@@ -530,7 +609,17 @@ namespace astia::hw {
         return value;
     }
 
+    bus& pci_bus() {
+        static bus value{"pci", bus_kind::pci};
+
+        if (value.parent() == nullptr)
+            (void) core_bus().add_child(value);
+
+        return value;
+    }
+
     core::task<u32> pci_enumerate(pci_filter_fn filter) {
+        (void) pci_bus();
         (void) co_await drivers().unbind_all();
         pci_devices().clear();
 
@@ -568,14 +657,18 @@ namespace astia::hw {
                         (filter != nullptr && !filter(described)))
                         continue;
 
-                    pci_device* added = pci_devices().add(described);
-                    if (added == nullptr)
+                    mm::shptr<pci_device_info> added =
+                        pci_devices().add_shared(described);
+                    if (!added)
                         co_return found;
+
+                    (void) pci_bus().add_child(added);
 
                     ++found;
 
-                    mm::shptr<hw::device_info> candidate(new pci_device_info(*added));
-                    hw::device_handle          handle{};
+                    mm::shptr<hw::device_info> candidate =
+                        mm::shptr<hw::device_info>::borrowed(added.get());
+                    hw::device_handle handle{};
 
                     (void) co_await drivers().bind_device(
                         static_cast<mm::shptr<hw::device_info>&&>(candidate), handle);
