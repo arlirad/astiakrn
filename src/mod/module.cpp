@@ -6,14 +6,20 @@
 
 #include "module.hpp"
 
+#include <astia/api/aio.h>
 #include <astia/api/errno.h>
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
 #include <astia/core/completion.hpp>
 #include <astia/core/spinlock.hpp>
+#include <astia/dev/device_file.hpp>
 #include <astia/elf.hpp>
+#include <astia/io.hpp>
+#include <astia/log.hpp>
 #include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/iovec.hpp>
+#include <astia/mm/shptr.hpp>
 #include <astia/module.hpp>
 
 #include <new>
@@ -22,6 +28,7 @@
 #include <pthread.h>
 #endif
 
+#include "../sys/user_mem.hpp"
 #include "exports.hpp"
 
 namespace astia::proc {
@@ -1596,6 +1603,46 @@ namespace astia::mod {
         return driver_owner(active_module_id());
     }
 
+    void* hold_owner_image(u32 owner_token) {
+        mod::module_id id{};
+
+        {
+            astia::arch::interrupt_spinlock_guard guard(registry_lock);
+
+            const u32 slot = owner_token == 0 ? 0 : owner_token - 1;
+
+            if (owner_token == 0 || slot >= max_modules ||
+                slots[slot].state == module_state::free)
+                return nullptr;
+
+            id = slots[slot].module.id;
+        }
+
+        if (acquire(id) != module_error::ok)
+            return nullptr;
+
+        auto* token = new (std::nothrow) module_id(id);
+
+        if (token == nullptr) {
+            (void) release(id);
+
+            return nullptr;
+        }
+
+        return token;
+    }
+
+    void release_image(void* token) {
+        if (token == nullptr)
+            return;
+
+        auto* id = static_cast<module_id*>(token);
+
+        (void) release(*id);
+
+        delete id;
+    }
+
     bool hold_owner(hw::owner_id owner, void** token) {
         if (token == nullptr)
             return false;
@@ -1605,13 +1652,21 @@ namespace astia::mod {
         if (owner == hw::kernel_owner)
             return true;
 
-        *token = module::hold_owner_image(owner.token);
+        *token = hold_owner_image(owner.token);
 
         return *token != nullptr;
     }
 
     void release_owner(void* token) {
-        module::release_image(token);
+        release_image(token);
+    }
+
+    void install_owner_hooks() {
+        hw::set_owner_resolver(&active_driver_owner);
+        hw::set_owner_lifetime_hooks({&hold_owner, &release_owner});
+
+        dev::set_device_file_owner_hooks(&hw::current_owner, &hw::retain_owner,
+                                         &hw::release_owner);
     }
 
     module_id active_module_id() {
@@ -1825,62 +1880,191 @@ namespace astia::mod {
 } // namespace astia::mod
 
 namespace astia::module {
-    void* hold_image() {
-        const mod::module_id id = mod::active_module_id();
-
-        if (!id.valid())
-            return nullptr;
-
-        void* token = nullptr;
-
-        if (!mod::hold_owner(mod::driver_owner(id), &token))
-            return nullptr;
-
-        return token;
+    user_pin::~user_pin() {
+        release();
     }
 
-    void* hold_owner_image(u32 owner_token) {
-        if (owner_token == 0)
-            return hold_image();
+    user_pin::user_pin(user_pin&& other) noexcept
+        : _value(static_cast<mm::shptr<mm::iovec>&&>(other._value)) {}
 
-        mod::module_id id{};
+    user_pin& user_pin::operator=(user_pin&& other) noexcept {
+        if (this != &other) {
+            release();
 
-        {
-            astia::arch::interrupt_spinlock_guard guard(mod::registry_lock);
-
-            const u32 slot = owner_token - 1;
-
-            if (slot >= mod::max_modules ||
-                mod::slots[slot].state == mod::module_state::free)
-                return nullptr;
-
-            id = mod::slots[slot].module.id;
+            _value = static_cast<mm::shptr<mm::iovec>&&>(other._value);
         }
 
-        if (mod::acquire(id) != mod::module_error::ok)
-            return nullptr;
-
-        auto* token = new (std::nothrow) mod::module_id(id);
-        if (token == nullptr) {
-            (void) mod::release(id);
-
-            return nullptr;
-        }
-
-        return token;
+        return *this;
     }
 
-    void release_image(void* token) {
-        if (token == nullptr)
-            return;
+    bool user_pin::acquire(void* address, u32 length, io::direction direction) {
+        release();
 
-        auto* id = static_cast<mod::module_id*>(token);
+        if (address == nullptr || length == 0)
+            return false;
 
-        (void) mod::release(*id);
+        _value = mm::shptr<mm::iovec>(new mm::iovec());
+        if (!_value)
+            return false;
 
-        delete id;
+        if (sys::pin_user_span(span<u8>(static_cast<u8*>(address), length), direction,
+                               *_value) < 0) {
+            _value = {};
+
+            return false;
+        }
+
+        return true;
+    }
+
+    void user_pin::release() {
+        _value = {};
+    }
+
+    bool pin_user_write(void* address, u32 length, u64* physical, user_pin** token) {
+        if (physical == nullptr || token == nullptr)
+            return false;
+
+        *physical = 0;
+        *token    = new user_pin();
+
+        if (*token == nullptr ||
+            !(*token)->acquire(address, length, io::direction::input)) {
+            delete *token;
+
+            *token = nullptr;
+
+            return false;
+        }
+
+        *physical = (*token)->physical();
+
+        // invalid_frame is not a failure of the pin: a kernel-memory range
+        // is recorded without frames at all, and a lazy page that could not
+        // be materialized has no address either.  A driver sees the sentinel
+        // through physical() and must fall back to a bounce buffer (or fail
+        // the operation) rather than program it into a descriptor.
+        return true;
+    }
+
+    bool pin_user_read(const void* address, u32 length, u64* physical, user_pin** token) {
+        if (!pin_user_write(const_cast<void*>(address), length, physical, token))
+            return false;
+
+        if ((*token)->acquire(const_cast<void*>(address), length, io::direction::output))
+            return true;
+
+        unpin(*token);
+
+        *token    = nullptr;
+        *physical = 0;
+
+        return false;
+    }
+
+    void unpin(user_pin* token) {
+        delete token;
+    }
+
+    bool copy_out(void* address, u32 length, const void* source) {
+        return address != nullptr && source != nullptr && length != 0 &&
+               sys::copy_out(span<u8>(static_cast<u8*>(address), length), source);
+    }
+
+    bool copy_in(void* destination, u32 length, const void* address) {
+        return destination != nullptr && address != nullptr && length != 0 &&
+               sys::copy_in(
+                   destination,
+                   span<u8>(const_cast<u8*>(static_cast<const u8*>(address)), length));
+    }
+
+    namespace {
+        core::task<i64> registered_io(const char* path, void* buffer, u32 length,
+                                      u64 offset, u32 flags, bool write) {
+            if (path == nullptr || buffer == nullptr || length == 0)
+                co_return -EINVAL;
+
+            // A deferred-ready completion can resume this task with interrupts
+            // masked (the scheduler services ready files under its yield gate).
+            // Device completions need IRQs, so restore the caller's IRQ state
+            // for the duration of the I/O and put it back before returning.
+            struct irq_scope {
+                bool was_enabled = arch::cpu::check_interrupts();
+
+                irq_scope() {
+                    if (!was_enabled)
+                        arch::cpu::interrupts();
+                }
+
+                ~irq_scope() {
+                    if (!was_enabled)
+                        arch::cpu::nointerrupts();
+                }
+            } irqs;
+
+            auto file = fs::open(path, flags);
+            if (!file)
+                co_return -ENOENT;
+
+            if (write) {
+                auto result = co_await file->write(
+                    span<const u8>(static_cast<const u8*>(buffer), length), offset, {});
+                if (!result)
+                    co_return error_errno(result.error);
+
+                co_return result.value == static_cast<i64>(length) ? 0 : result.value;
+            }
+
+            auto result = co_await file->read(span<u8>(static_cast<u8*>(buffer), length),
+                                              offset, {});
+            if (!result)
+                co_return error_errno(result.error);
+
+            co_return result.value == static_cast<i64>(length) ? 0 : result.value;
+        }
+    } // namespace
+
+    core::task<i64> read_registered(const char* path, void* buffer, u32 length,
+                                    u64 offset) {
+        return registered_io(path, buffer, length, offset, ASTIA_AIO_O_RDONLY, false);
+    }
+
+    core::task<i64> write_registered(const char* path, const void* buffer, u32 length,
+                                     u64 offset) {
+        return registered_io(path, const_cast<void*>(buffer), length, offset,
+                             ASTIA_AIO_O_WRONLY, true);
+    }
+
+    void log(const char* source, const char* message) {
+        astia::log::info("%s: %s", source == nullptr ? "module" : source,
+                         message == nullptr ? "" : message);
+    }
+
+    void log_u64(const char* source, const char* label, u64 value) {
+        astia::log::info("%s: %s=%llu", source == nullptr ? "module" : source,
+                         label == nullptr ? "value" : label,
+                         static_cast<unsigned long long>(value));
+    }
+
+    int callback_context() {
+        return arch::cpu::in_interrupt() ? 1 : 0;
     }
 } // namespace astia::module
+
+namespace astia::mod {
+    core::task<bool> run_selftests() {
+        const bool interrupts = arch::cpu::check_interrupts();
+        if (!interrupts)
+            arch::cpu::interrupts();
+
+        auto passed = co_await hw::drivers().selftests();
+
+        if (!interrupts)
+            arch::cpu::nointerrupts();
+
+        co_return passed&& passed.value;
+    }
+} // namespace astia::mod
 
 extern "C" int astia_module_register_atexit(void (*handler)(void)) {
     return astia::mod::register_exit_handler(handler);

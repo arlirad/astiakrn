@@ -1,3 +1,4 @@
+#include <astia/hw/pci.hpp>
 #include <astia/module.hpp>
 
 #include "test.hpp"
@@ -70,30 +71,30 @@ namespace {
     }
 } // namespace
 
-namespace astia::module {
-    bool pci_map_bar(hw::pci_device& device, u8 index) {
+namespace astia::hw {
+    bool pci_map_bar(pci_device& device, u8 index) {
         return map_fake(device, index);
     }
 
-    bool pci_unmap_bar(hw::pci_device& device, u8 index) {
+    bool pci_unmap_bar(pci_device& device, u8 index) {
         return unmap_fake(device, index);
     }
 
-    u64 pci_bar_mapped(const hw::pci_device&, u8 index) {
+    u64 pci_bar_mapped(const pci_device&, u8 index) {
         return index < fake_bar_count && mapped[index] ? bar_base + index * bar_stride
                                                        : 0;
     }
 
-    u64 pci_bar_size(const hw::pci_device&, u8 index) {
+    u64 pci_bar_size(const pci_device&, u8 index) {
         return index < fake_bar_count ? bar_length : 0;
     }
-} // namespace astia::module
+} // namespace astia::hw
 
 ASTIA_TEST(pci_mmio_region_acquire_exposes_base_and_length) {
     reset_fixture();
 
-    astia::hw::pci_device          device = make_device();
-    astia::module::pci_mmio_region region;
+    astia::hw::pci_device      device = make_device();
+    astia::hw::pci_mmio_region region;
 
     ASTIA_CHECK(region.acquire(device, 0));
     ASTIA_CHECK(region.valid());
@@ -111,8 +112,8 @@ ASTIA_TEST(pci_mmio_region_acquire_exposes_base_and_length) {
 ASTIA_TEST(pci_mmio_region_release_is_idempotent) {
     reset_fixture();
 
-    astia::hw::pci_device          device = make_device();
-    astia::module::pci_mmio_region region;
+    astia::hw::pci_device      device = make_device();
+    astia::hw::pci_mmio_region region;
 
     ASTIA_CHECK(region.acquire(device, 0));
 
@@ -128,8 +129,8 @@ ASTIA_TEST(pci_mmio_region_release_is_idempotent) {
 ASTIA_TEST(pci_mmio_region_refused_unmap_retains_ownership) {
     reset_fixture();
 
-    astia::hw::pci_device          device = make_device();
-    astia::module::pci_mmio_region region;
+    astia::hw::pci_device      device = make_device();
+    astia::hw::pci_mmio_region region;
 
     ASTIA_CHECK(region.acquire(device, 1));
 
@@ -155,7 +156,7 @@ ASTIA_TEST(pci_mmio_region_destructor_releases_scope_exit) {
     astia::hw::pci_device device = make_device();
 
     {
-        astia::module::pci_mmio_region region;
+        astia::hw::pci_mmio_region region;
 
         ASTIA_CHECK(region.acquire(device, 0));
         ASTIA_CHECK(map_count == 1 && unmap_count == 0);
@@ -168,13 +169,12 @@ ASTIA_TEST(pci_mmio_region_destructor_releases_scope_exit) {
 ASTIA_TEST(pci_mmio_region_move_transfers_ownership) {
     reset_fixture();
 
-    astia::hw::pci_device          device = make_device();
-    astia::module::pci_mmio_region owner;
+    astia::hw::pci_device      device = make_device();
+    astia::hw::pci_mmio_region owner;
 
     ASTIA_CHECK(owner.acquire(device, 0));
 
-    astia::module::pci_mmio_region moved{
-        static_cast<astia::module::pci_mmio_region&&>(owner)};
+    astia::hw::pci_mmio_region moved{static_cast<astia::hw::pci_mmio_region&&>(owner)};
 
     // NOLINTBEGIN(clang-analyzer-cplusplus.Move)
     ASTIA_CHECK(!owner.valid());
@@ -191,14 +191,14 @@ ASTIA_TEST(pci_mmio_region_move_transfers_ownership) {
 ASTIA_TEST(pci_mmio_region_move_assignment_releases_previous) {
     reset_fixture();
 
-    astia::hw::pci_device          device = make_device();
-    astia::module::pci_mmio_region first;
-    astia::module::pci_mmio_region second;
+    astia::hw::pci_device      device = make_device();
+    astia::hw::pci_mmio_region first;
+    astia::hw::pci_mmio_region second;
 
     ASTIA_CHECK(first.acquire(device, 0));
     ASTIA_CHECK(second.acquire(device, 1));
 
-    first = static_cast<astia::module::pci_mmio_region&&>(second);
+    first = static_cast<astia::hw::pci_mmio_region&&>(second);
 
     ASTIA_CHECK(unmap_count == 1);
 
@@ -217,8 +217,8 @@ ASTIA_TEST(pci_mmio_region_move_assignment_releases_previous) {
 ASTIA_TEST(pci_mmio_region_second_acquire_is_refused) {
     reset_fixture();
 
-    astia::hw::pci_device          device = make_device();
-    astia::module::pci_mmio_region region;
+    astia::hw::pci_device      device = make_device();
+    astia::hw::pci_mmio_region region;
 
     ASTIA_CHECK(region.acquire(device, 0));
     ASTIA_CHECK(!region.acquire(device, 1));
@@ -231,13 +231,12 @@ ASTIA_TEST(pci_mmio_region_second_acquire_is_refused) {
 ASTIA_TEST(pci_mmio_region_moved_from_cannot_be_dereferenced) {
     reset_fixture();
 
-    astia::hw::pci_device          device = make_device();
-    astia::module::pci_mmio_region owner;
+    astia::hw::pci_device      device = make_device();
+    astia::hw::pci_mmio_region owner;
 
     ASTIA_CHECK(owner.acquire(device, 0));
 
-    astia::module::pci_mmio_region moved{
-        static_cast<astia::module::pci_mmio_region&&>(owner)};
+    astia::hw::pci_mmio_region moved{static_cast<astia::hw::pci_mmio_region&&>(owner)};
 
     // NOLINTBEGIN(clang-analyzer-cplusplus.Move)
     ASTIA_CHECK(!owner.valid());
@@ -260,8 +259,8 @@ ASTIA_TEST(pci_mmio_region_with_mapped_bar_releases_on_success) {
 
     bool seen = false;
 
-    ASTIA_CHECK(astia::module::with_mapped_bar(
-        device, 0, [&](astia::module::pci_mmio_region& region) {
+    ASTIA_CHECK(
+        astia::hw::with_mapped_bar(device, 0, [&](astia::hw::pci_mmio_region& region) {
             seen = region.valid() && region.base() == bar_base &&
                    region.length() == bar_length;
 
@@ -279,12 +278,11 @@ ASTIA_TEST(pci_mmio_region_with_mapped_bar_releases_on_failure) {
 
     bool ran = false;
 
-    ASTIA_CHECK(
-        !astia::module::with_mapped_bar(device, 0, [&](astia::module::pci_mmio_region&) {
-            ran = true;
+    ASTIA_CHECK(!astia::hw::with_mapped_bar(device, 0, [&](astia::hw::pci_mmio_region&) {
+        ran = true;
 
-            return false;
-        }));
+        return false;
+    }));
 
     ASTIA_CHECK(ran);
     ASTIA_CHECK(returns_to_baseline(1, 1));
@@ -293,8 +291,8 @@ ASTIA_TEST(pci_mmio_region_with_mapped_bar_releases_on_failure) {
 ASTIA_TEST(pci_mmio_region_detach_keeps_mapping_without_ownership) {
     reset_fixture();
 
-    astia::hw::pci_device          device = make_device();
-    astia::module::pci_mmio_region region;
+    astia::hw::pci_device      device = make_device();
+    astia::hw::pci_mmio_region region;
 
     ASTIA_CHECK(region.acquire(device, 0));
 

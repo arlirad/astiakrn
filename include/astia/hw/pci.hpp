@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/arch/interrupts.hpp>
 #include <astia/arch/pci_config.hpp>
 #include <astia/common.hpp>
 #include <astia/core/task.hpp>
@@ -180,10 +181,19 @@ namespace astia::hw {
 
     using pci_filter_fn = bool (*)(const pci_device&);
 
-    core::task<u32>          pci_enumerate(pci_filter_fn filter = nullptr);
-    bool                     pci_probe_bar(pci_device& device, u8 index);
-    bool                     pci_enable_bus_master(pci_device& device);
-    bool                     pci_disable_bus_master(pci_device& device);
+    core::task<u32> pci_enumerate(pci_filter_fn filter = nullptr);
+    bool            pci_probe_bar(pci_device& device, u8 index);
+    bool            pci_enable_bus_master(pci_device& device);
+    bool            pci_disable_bus_master(pci_device& device);
+
+    inline bool pci_enable_bus_master(pci_device* device) {
+        return device != nullptr && pci_enable_bus_master(*device);
+    }
+
+    inline bool pci_disable_bus_master(pci_device* device) {
+        return device != nullptr && pci_disable_bus_master(*device);
+    }
+
     bool                     pci_refresh_capabilities(pci_device& device);
     pci_interrupt_capability pci_interrupt_capability_of(const pci_device& device);
     pci_interrupt_blocker    pci_interrupt_status(const pci_device& device);
@@ -195,4 +205,222 @@ namespace astia::hw {
     bool pci_set_mmio_mapper(pci_mmio_map_fn map, pci_mmio_unmap_fn unmap);
     bool pci_map_bar(pci_device& device, u8 index);
     bool pci_unmap_bar(pci_device& device, u8 index);
+
+    inline bool pci_map_bar(pci_device* device, u8 index) {
+        return device != nullptr && pci_map_bar(*device, index);
+    }
+
+    inline bool pci_unmap_bar(pci_device* device, u8 index) {
+        return device != nullptr && pci_unmap_bar(*device, index);
+    }
+
+    class pci_msix_route final {
+        public:
+        pci_msix_route() = default;
+        ~pci_msix_route();
+        pci_msix_route(const pci_msix_route&)            = delete;
+        pci_msix_route& operator=(const pci_msix_route&) = delete;
+        pci_msix_route(pci_msix_route&& other) noexcept;
+        pci_msix_route& operator=(pci_msix_route&& other) noexcept;
+
+        bool request(pci_device& device, arch::interrupt_vector_handler handler,
+                     void* context);
+        bool program();
+        bool enable();
+        bool unmask();
+        bool disable();
+        bool release();
+
+        bool active() const {
+            return _vector.valid();
+        }
+
+        u32 table_index() const {
+            return _table_index;
+        }
+
+        bool registered() const {
+            return _registered;
+        }
+
+        public:
+        pci_device*            _device = nullptr;
+        arch::interrupt_vector _vector{};
+        u32                    _table_offset    = 0;
+        u32                    _table_index     = 0;
+        u8                     _table_bar       = 0;
+        bool                   _mapped_by_route = false;
+        bool                   _registered      = false;
+        bool                   _vector_masked   = false;
+        bool                   _vector_unmasked = false;
+        bool                   _disable_pending = false;
+        bool                   _enabled         = false;
+    };
+
+    bool pci_disable_msix(pci_device& device);
+
+    inline bool pci_disable_msix(pci_device* device) {
+        return device != nullptr && pci_disable_msix(*device);
+    }
+
+    bool pci_restore_msix(pci_device& device, u16 original_control);
+
+    inline bool pci_restore_msix(pci_device* device, u16 original_control) {
+        return device != nullptr && pci_restore_msix(*device, original_control);
+    }
+
+    u64 pci_bar_mapped(const pci_device& device, u8 index);
+
+    inline u64 pci_bar_mapped(const pci_device* device, u8 index) {
+        return device == nullptr ? 0 : pci_bar_mapped(*device, index);
+    }
+
+    u64 pci_bar_size(const pci_device& device, u8 index);
+
+    inline u64 pci_bar_size(const pci_device* device, u8 index) {
+        return device == nullptr ? 0 : pci_bar_size(*device, index);
+    }
+
+    /// Move-only owner of one mapped PCI BAR. A refused unmap keeps ownership
+    /// so the caller can retry; destruction attempts the release again.
+    class pci_mmio_region final {
+        public:
+        pci_mmio_region() = default;
+
+        ~pci_mmio_region() {
+            (void) release();
+        }
+
+        pci_mmio_region(const pci_mmio_region&)            = delete;
+        pci_mmio_region& operator=(const pci_mmio_region&) = delete;
+
+        pci_mmio_region(pci_mmio_region&& other) noexcept
+            : _device(other._device), _index(other._index), _base(other._base),
+              _length(other._length), _owned(other._owned) {
+            other.clear();
+        }
+
+        pci_mmio_region& operator=(pci_mmio_region&& other) noexcept {
+            if (this != &other) {
+                (void) release();
+
+                _device = other._device;
+                _index  = other._index;
+                _base   = other._base;
+                _length = other._length;
+                _owned  = other._owned;
+
+                other.clear();
+            }
+
+            return *this;
+        }
+
+        bool acquire(pci_device& device, u8 index) {
+            if (_owned || !pci_map_bar(device, index))
+                return false;
+
+            _device = &device;
+            _index  = index;
+            _base   = pci_bar_mapped(device, index);
+            _length = pci_bar_size(device, index);
+            _owned  = true;
+
+            return true;
+        }
+
+        bool release() {
+            if (!_owned)
+                return true;
+
+            if (!pci_unmap_bar(*_device, _index))
+                return false;
+
+            clear();
+
+            return true;
+        }
+
+        /// Relinquish ownership without unmapping. Used when a device must
+        /// stay quarantined with its BAR still mapped until reboot.
+        void detach_without_release() {
+            clear();
+        }
+
+        bool valid() const {
+            return _owned;
+        }
+
+        explicit operator bool() const {
+            return _owned;
+        }
+
+        u64 base() const {
+            return _owned ? _base : 0;
+        }
+
+        u64 length() const {
+            return _owned ? _length : 0;
+        }
+
+        u8 index() const {
+            return _owned ? _index : 0;
+        }
+
+        private:
+        void clear() {
+            _device = nullptr;
+            _index  = 0;
+            _base   = 0;
+            _length = 0;
+            _owned  = false;
+        }
+
+        pci_device* _device = nullptr;
+        u8          _index  = 0;
+        u64         _base   = 0;
+        u64         _length = 0;
+        bool        _owned  = false;
+    };
+
+    /// Acquire a BAR for the duration of `body` and release it even when the
+    /// body fails. Returns true only when the body succeeded and the release
+    /// was accepted.
+    template <typename Body>
+    bool with_mapped_bar(pci_device& device, u8 index, Body&& body) {
+        pci_mmio_region region;
+
+        if (!region.acquire(device, index))
+            return false;
+
+        const bool result = body(region);
+
+        return region.release() && result;
+    }
+
+    u32 pci_read32(const pci_device& device, u16 offset);
+
+    inline u32 pci_read32(const pci_device* device, u16 offset) {
+        return device == nullptr ? ~u32{0} : pci_read32(*device, offset);
+    }
+
+    u16 pci_read16(const pci_device& device, u16 offset);
+
+    inline u16 pci_read16(const pci_device* device, u16 offset) {
+        return device == nullptr ? ~u16{0} : pci_read16(*device, offset);
+    }
+
+    bool pci_write16(const pci_device& device, u16 offset, u16 value);
+
+    inline bool pci_write16(const pci_device* device, u16 offset, u16 value) {
+        return device != nullptr && pci_write16(*device, offset, value);
+    }
+
+    bool pci_msix_request(pci_device* device, arch::interrupt_vector_handler handler,
+                          void* context, pci_msix_route* route);
+    bool pci_msix_program(pci_msix_route* route);
+    bool pci_msix_enable(pci_msix_route* route);
+    bool pci_msix_unmask(pci_msix_route* route);
+    bool pci_msix_disable(pci_msix_route* route);
+    bool pci_msix_release(pci_msix_route* route);
 } // namespace astia::hw

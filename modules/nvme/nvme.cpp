@@ -31,7 +31,7 @@ namespace {
 
     using dma = astia::mm::dma_buffer;
 
-    using astia::module::pci_mmio_region;
+    using astia::hw::pci_mmio_region;
 
     using command = nvme_protocol::command;
 
@@ -109,7 +109,7 @@ namespace {
         bool                      servicing_cq       = false;
         unsigned                  interrupts_seen    = 0;
         unsigned                  stale_completions  = 0;
-        astia::module::msix_route msix_route{};
+        astia::hw::pci_msix_route msix_route{};
         pci_mmio_region           bar;
         astia::u32                cid_generation = 0;
         retired_cid               retired_cids[max_retired_cids]{};
@@ -567,9 +567,8 @@ namespace {
             fail_async_requests(-5);
 
             const bool interrupts = msix_active;
-            const bool masked =
-                !interrupts || astia::module::pci_msix_disable(&msix_route);
-            const bool reset = masked && controller_reset();
+            const bool masked = !interrupts || astia::hw::pci_msix_disable(&msix_route);
+            const bool reset  = masked && controller_reset();
 
             last_reset_stopped = reset;
 
@@ -580,8 +579,8 @@ namespace {
             const bool identified = ready && identify();
             const bool queues     = identified && create_io_queues();
             const bool enabled =
-                queues && (!interrupts || (astia::module::pci_msix_enable(&msix_route) &&
-                                           astia::module::pci_msix_unmask(&msix_route)));
+                queues && (!interrupts || (astia::hw::pci_msix_enable(&msix_route) &&
+                                           astia::hw::pci_msix_unmask(&msix_route)));
 
             recovering = false;
 
@@ -1116,17 +1115,17 @@ namespace {
 #if defined(ASTIA_NVME_FORCE_POLLING)
             return false;
 #else
-            if (!astia::module::pci_msix_request(pci, msix_interrupt, this, &msix_route))
+            if (!astia::hw::pci_msix_request(pci, msix_interrupt, this, &msix_route))
                 return false;
 
-            if (!astia::module::pci_msix_program(&msix_route)) {
-                astia::module::pci_msix_release(&msix_route);
+            if (!astia::hw::pci_msix_program(&msix_route)) {
+                astia::hw::pci_msix_release(&msix_route);
 
                 return false;
             }
 
-            if (!astia::module::pci_msix_enable(&msix_route)) {
-                astia::module::pci_msix_release(&msix_route);
+            if (!astia::hw::pci_msix_enable(&msix_route)) {
+                astia::hw::pci_msix_release(&msix_route);
 
                 return false;
             }
@@ -1143,7 +1142,7 @@ namespace {
             quiesce_safe       = true;
             last_reset_stopped = false;
 
-            if (!astia::module::pci_enable_bus_master(pci))
+            if (!astia::hw::pci_enable_bus_master(pci))
                 return false;
 
             dma_enabled = true;
@@ -1167,7 +1166,7 @@ namespace {
             if (mapped == 0 || size < register_space)
                 return false;
 
-            if (!astia::module::pci_disable_msix(*pci))
+            if (!astia::hw::pci_disable_msix(*pci))
                 return false;
 
             registers  = reinterpret_cast<volatile unsigned char*>(mapped);
@@ -1186,7 +1185,7 @@ namespace {
                 return false;
 
             if (!setup_msix()) {
-                (void) astia::module::pci_disable_msix(*pci);
+                (void) astia::hw::pci_disable_msix(*pci);
                 astia::module::log("nvme", "polling fallback");
             }
 
@@ -1194,7 +1193,7 @@ namespace {
                 return false;
 
             if (msix_active) {
-                if (!astia::module::pci_msix_unmask(&msix_route))
+                if (!astia::hw::pci_msix_unmask(&msix_route))
                     return false;
 
                 astia::module::log("nvme", "msix enabled");
@@ -1446,7 +1445,7 @@ namespace {
 
             if (msix_active) {
                 quiesce_safe =
-                    astia::module::pci_msix_release(&msix_route) == 0 && quiesce_safe;
+                    astia::hw::pci_msix_release(&msix_route) == 0 && quiesce_safe;
                 msix_active = false;
             }
 
@@ -1491,7 +1490,7 @@ namespace {
             if (!dma_enabled)
                 return true;
 
-            if (pci == nullptr || !astia::module::pci_disable_bus_master(pci))
+            if (pci == nullptr || !astia::hw::pci_disable_bus_master(pci))
                 return false;
 
             dma_enabled = false;

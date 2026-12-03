@@ -1348,7 +1348,7 @@ astia_add_host_test(astia_mod_test
 
 astia_add_host_test(astia_module_msix_test
         module_msix_test.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mod/module_driver.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/pci_msix.cpp
 )
 target_compile_options(astia_module_msix_test PRIVATE
         -ffunction-sections -fdata-sections)
@@ -1390,7 +1390,6 @@ astia_add_arena_test(astia_module_device_file_test
         module_device_file_test.cpp
         ${_module_device_file_cpp}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mod/module.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mod/module_device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mod/irq_route.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mod/exports.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/driver.cpp

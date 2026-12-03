@@ -3,6 +3,7 @@ add_library(hw STATIC
         mmio.cpp
         pci.cpp
         pci_ecam.cpp
+        pci_msix.cpp
 )
 
 target_include_directories(hw PUBLIC

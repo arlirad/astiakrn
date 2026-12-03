@@ -5,6 +5,7 @@
 // deliberate quarantine detach). It cannot cover a real module load or real
 // hardware; the per-driver host tests exercise those drivers directly.
 
+#include <astia/hw/pci.hpp>
 #include <astia/module.hpp>
 
 #include <cassert>
@@ -77,30 +78,30 @@ namespace {
     }
 } // namespace
 
-namespace astia::module {
-    bool pci_map_bar(hw::pci_device& device, u8 index) {
+namespace astia::hw {
+    bool pci_map_bar(pci_device& device, u8 index) {
         return map_fake(device, index);
     }
 
-    bool pci_unmap_bar(hw::pci_device& device, u8 index) {
+    bool pci_unmap_bar(pci_device& device, u8 index) {
         return unmap_fake(device, index);
     }
 
-    u64 pci_bar_mapped(const hw::pci_device&, u8 index) {
+    u64 pci_bar_mapped(const pci_device&, u8 index) {
         return index < bar_count && mapped[index] ? bar_base + index * bar_stride : 0;
     }
 
-    u64 pci_bar_size(const hw::pci_device&, u8 index) {
+    u64 pci_bar_size(const pci_device&, u8 index) {
         return index < bar_count ? bar_length : 0;
     }
-} // namespace astia::module
+} // namespace astia::hw
 
 namespace {
     void single_bar_success_teardown() {
         reset_fake();
 
-        astia::hw::pci_device          device = make_device();
-        astia::module::pci_mmio_region region;
+        astia::hw::pci_device      device = make_device();
+        astia::hw::pci_mmio_region region;
 
         assert(region.acquire(device, 0));
         assert(map_count == 1 && unmap_count == 0);
@@ -114,7 +115,7 @@ namespace {
         astia::hw::pci_device device = make_device();
 
         {
-            astia::module::pci_mmio_region region;
+            astia::hw::pci_mmio_region region;
 
             assert(region.acquire(device, 0));
         }
@@ -126,8 +127,8 @@ namespace {
     void refused_unmap_retry_teardown() {
         reset_fake();
 
-        astia::hw::pci_device          device = make_device();
-        astia::module::pci_mmio_region region;
+        astia::hw::pci_device      device = make_device();
+        astia::hw::pci_mmio_region region;
 
         assert(region.acquire(device, 0));
 
@@ -148,9 +149,9 @@ namespace {
 
         astia::hw::pci_device device = make_device();
 
-        astia::module::pci_mmio_region common;
-        astia::module::pci_mmio_region notify;
-        astia::module::pci_mmio_region device_config;
+        astia::hw::pci_mmio_region common;
+        astia::hw::pci_mmio_region notify;
+        astia::hw::pci_mmio_region device_config;
 
         assert(common.acquire(device, 1));
         assert(notify.acquire(device, 2));
@@ -173,8 +174,8 @@ namespace {
         astia::hw::pci_device device = make_device();
 
         {
-            astia::module::pci_mmio_region common;
-            astia::module::pci_mmio_region notify;
+            astia::hw::pci_mmio_region common;
+            astia::hw::pci_mmio_region notify;
 
             assert(common.acquire(device, 1));
             assert(notify.acquire(device, 2));
@@ -189,8 +190,8 @@ namespace {
 
         astia::hw::pci_device device = make_device();
 
-        assert(!astia::module::with_mapped_bar(
-            device, 0, [](astia::module::pci_mmio_region&) { return false; }));
+        assert(!astia::hw::with_mapped_bar(
+            device, 0, [](astia::hw::pci_mmio_region&) { return false; }));
 
         assert(map_count == 1 && unmap_count == 1);
         assert_balanced();
@@ -199,8 +200,8 @@ namespace {
     void quarantine_detach_keeps_mapping() {
         reset_fake();
 
-        astia::hw::pci_device          device = make_device();
-        astia::module::pci_mmio_region region;
+        astia::hw::pci_device      device = make_device();
+        astia::hw::pci_mmio_region region;
 
         assert(region.acquire(device, 0));
 
