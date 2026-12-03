@@ -10,6 +10,7 @@
 
 #include <astia/boot/efi_handoff.hpp>
 
+#include "kernel_image.hpp"
 #include "memory_map.hpp"
 #include "pe.hpp"
 #include "serial.hpp"
@@ -26,8 +27,6 @@ namespace astia::uki {
 
         constexpr u64 handoff_max_address    = 0x3fffffffull; // stay under 1 GiB
         constexpr u64 handoff_pages          = 2;
-        constexpr u32 elf_program_load       = 1;
-        constexpr u16 elf_machine_x86_64     = 62;
         constexpr u64 system_table_signature = 0x5453595320494249ull; // "IBI SYST"
 
         // Firmware publishes a handful of configuration tables; real machines
@@ -48,42 +47,19 @@ namespace astia::uki {
             bool have_framebuffer = false;
         };
 
-        struct elf64_header {
-            u8  ident[16];
-            u16 type;
-            u16 machine;
-            u32 version;
-            u64 entry;
-            u64 program_offset;
-            u64 section_offset;
-            u32 flags;
-            u16 header_size;
-            u16 program_entry_size;
-            u16 program_count;
-            u16 section_entry_size;
-            u16 section_count;
-            u16 section_names;
-        };
-
-        struct elf64_program_header {
-            u32 type;
-            u32 flags;
-            u64 offset;
-            u64 virtual_address;
-            u64 physical_address;
-            u64 file_size;
-            u64 memory_size;
-            u64 align;
-        };
-
         // File-scope so the loader never needs a multi-kilobyte stack frame:
         // the Microsoft x64 ABI would ask for __chkstk past one page.
         region_list staged_regions;
         region_list final_regions;
 
         /// True when every byte of [base, base + size) is in a usable region.
-        /// The list is not sorted (the initrd carve appends), so scan it.
+        /// A range that is not representable, or a usable region whose own
+        /// extent wraps, is never reported usable.  The list is not sorted
+        /// (the initrd carve appends), so scan it.
         bool range_is_usable(const region_list& list, u64 base, u64 size) {
+            if (size > ~u64{0} - base)
+                return false;
+
             const u64 end = base + size;
 
             for (u64 cursor = base; cursor < end;) {
@@ -92,13 +68,16 @@ namespace astia::uki {
                 for (unsigned int i = 0; i < list.count; ++i) {
                     const boot::efi_memory_region& region = list.entries[i];
 
-                    if (region.kind != boot::efi_region_kind::usable)
+                    if (region.kind != boot::efi_region_kind::usable ||
+                        region.size > ~u64{0} - region.base)
                         continue;
 
-                    if (cursor < region.base || cursor >= region.base + region.size)
+                    const u64 region_end = region.base + region.size;
+
+                    if (cursor < region.base || cursor >= region_end)
                         continue;
 
-                    next = region.base + region.size;
+                    next = region_end;
 
                     break;
                 }
@@ -112,80 +91,44 @@ namespace astia::uki {
             return true;
         }
 
+        bool segment_range_usable(void* context, u64 base, u64 size) {
+            return range_is_usable(*static_cast<const region_list*>(context), base, size);
+        }
+
+        void copy_segment(void*, u64 destination, const u8* source, u64 size) {
+            __builtin_memcpy(reinterpret_cast<void*>(destination), source, size);
+        }
+
+        void zero_segment_area(void*, u64 destination, u64 size) {
+            __builtin_memset(reinterpret_cast<void*>(destination), 0, size);
+        }
+
         bool load_kernel(const void* image, u64 size, const region_list& usable,
                          u64& entry) {
-            if (size < sizeof(elf64_header))
-                return false;
+            kernel_load_target target{};
 
-            const auto* bytes = static_cast<const u8*>(image);
+            target.context      = const_cast<region_list*>(&usable);
+            target.range_usable = segment_range_usable;
+            target.copy         = copy_segment;
+            target.zero         = zero_segment_area;
 
-            elf64_header header{};
+            const kernel_load_result result = load_kernel_image(image, size, target);
 
-            __builtin_memcpy(&header, bytes, sizeof(header));
-
-            if (header.ident[0] != 0x7f || header.ident[1] != 'E' ||
-                header.ident[2] != 'L' || header.ident[3] != 'F')
-                return false;
-
-            if (header.ident[4] != 2 || header.machine != elf_machine_x86_64 ||
-                header.program_entry_size != sizeof(elf64_program_header) ||
-                header.program_count == 0)
-                return false;
-
-            const u64 table_bytes =
-                static_cast<u64>(header.program_count) * header.program_entry_size;
-
-            if (header.program_offset > size ||
-                table_bytes > size - header.program_offset)
-                return false;
-
-            const auto* table = bytes + header.program_offset;
-
-            entry = 0;
-
-            for (u16 i = 0; i < header.program_count; ++i) {
-                elf64_program_header program{};
-
-                __builtin_memcpy(&program,
-                                 table + static_cast<u64>(i) * header.program_entry_size,
-                                 sizeof(program));
-
-                if (program.type != elf_program_load)
-                    continue;
-
-                if (program.offset > size || program.file_size > size - program.offset ||
-                    program.memory_size < program.file_size)
-                    return false;
-
-                // The kernel is linked at fixed physical addresses, so it
-                // cannot be relocated.  Refuse to overwrite memory firmware
-                // still owns instead of corrupting a real machine.
-                if (!range_is_usable(usable, program.physical_address,
-                                     program.memory_size)) {
+            if (result.status != kernel_image_result::ok) {
+                if (result.rejected_size != 0) {
                     serial_write("UKI: segment paddr=");
-                    serial_write_hex(program.physical_address);
+                    serial_write_hex(result.rejected_address);
                     serial_write(" size=");
-                    serial_write_hex(program.memory_size);
+                    serial_write_hex(result.rejected_size);
                     serial_write("\r\n");
-
-                    return false;
                 }
 
-                __builtin_memcpy(reinterpret_cast<void*>(program.physical_address),
-                                 bytes + program.offset, program.file_size);
-
-                if (program.memory_size > program.file_size)
-                    __builtin_memset(reinterpret_cast<void*>(program.physical_address +
-                                                             program.file_size),
-                                     0, program.memory_size - program.file_size);
-
-                if (header.entry >= program.virtual_address &&
-                    header.entry - program.virtual_address < program.memory_size)
-                    entry = program.physical_address +
-                            (header.entry - program.virtual_address);
+                return false;
             }
 
-            return entry != 0;
+            entry = result.entry;
+
+            return true;
         }
 
         /// Usable regions that contain the initrd are split so the kernel
