@@ -199,7 +199,12 @@ namespace astia::fs {
     long chown_verified(const char* path, const node_identity& expected, uid_t uid,
                         gid_t gid);
     long touch_path(const char* path, const file_timestamps& times, bool follow_final);
-    long make_symlink(const char* target, const char* path);
+    /// Create a symbolic link.  `attributes` describes the link node itself,
+    /// never the object `target` names, so it carries lchown semantics: the
+    /// mount applies the owner to the unpublished link, exactly like
+    /// make_directory() does for a directory, and no pathname chown follows.
+    long make_symlink(const char* target, const char* path,
+                      const creation_attributes& attributes);
     long read_symlink(const char* path, char* buffer, u32 capacity);
     long resolve_path(const char* path, char* buffer, u32 capacity,
                       bool follow_final = true);

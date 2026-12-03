@@ -39,7 +39,8 @@ namespace astia::fs::filesystems {
         long      unlink(const char* path, bool directory) override;
         long      rename(const char* old_path, const char* new_path) override;
         long      link(const char* old_path, const char* new_path) override;
-        long      symlink(const char* target, const char* path) override;
+        long      symlink(const char* target, const char* path,
+                          const creation_attributes& attributes) override;
         long      chmod(const char* path, file_permissions permissions) override;
         long      chmod_verified(const char* path, u64 inode,
                                  file_permissions permissions) override;

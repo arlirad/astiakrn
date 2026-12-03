@@ -343,7 +343,7 @@ namespace astia::fs::filesystems {
                 return length;
 
             target[length] = '\0';
-            rc             = _upper->symlink(target, path);
+            rc             = _upper->symlink(target, path, attributes);
 
             break;
         }
@@ -793,7 +793,8 @@ namespace astia::fs::filesystems {
         return rc;
     }
 
-    long overlay_mount::symlink(const char* target, const char* path) {
+    long overlay_mount::symlink(const char* target, const char* path,
+                                const creation_attributes& attributes) {
         if (target == nullptr || path == nullptr || path[0] != '/')
             return -EINVAL;
 
@@ -804,7 +805,7 @@ namespace astia::fs::filesystems {
         if (rc < 0)
             return rc;
 
-        rc = _upper->symlink(target, path);
+        rc = _upper->symlink(target, path, attributes);
         if (rc == 0)
             whiteout_remove(path);
 
