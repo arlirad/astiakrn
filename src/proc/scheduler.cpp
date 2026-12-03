@@ -248,6 +248,7 @@ namespace astia::proc::scheduler {
             state.idle_thread = idle;
             state.status      = cpu_state::lifecycle::online;
 
+            core::resume_queue_online(cpu_index);
             arch::cpu::note_online(cpu_index);
         }
 
@@ -304,6 +305,13 @@ namespace astia::proc::scheduler {
             const thread* current = proc::current_thread_on(cpu_index);
 
             if (current != nullptr && current != source.idle_thread)
+                return false;
+
+            // Move the parked continuations first: a capacity failure must
+            // leave the CPU online and still draining rather than strand
+            // them.  A publisher that races this close is redirected by the
+            // resume queue, so no entry is lost.
+            if (!core::resume_queue_offline(cpu_index, self))
                 return false;
 
             (void) source.queue.move_all_to(

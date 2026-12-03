@@ -58,6 +58,7 @@ set(ASTIA_EXT4_ABI_HEADERS
 set(ASTIA_EXT4_TASK_RUNTIME
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/placement_new.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/cpu_reschedule_host.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/interrupts_host.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/platform_host.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/cpu_relax_host.cpp)

@@ -119,6 +119,7 @@ add_library(astia_test_support STATIC
         support/main.cpp
         support/arena.cpp
         support/cpu_relax_host.cpp
+        support/cpu_reschedule_host.cpp
         support/interrupts_host.cpp
         support/platform_host.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/io/request_queue.cpp
@@ -492,6 +493,11 @@ astia_add_host_test(astia_resume_queue_init_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp)
 target_compile_definitions(astia_resume_queue_init_test PRIVATE ASTIA_HOST_TEST=1)
 astia_add_test_label(astia_resume_queue_init_test "core;host;deterministic")
+astia_add_host_test(astia_resume_queue_offline_test
+        resume_queue_offline_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp)
+target_compile_definitions(astia_resume_queue_offline_test PRIVATE ASTIA_HOST_TEST=1)
+astia_add_test_label(astia_resume_queue_offline_test "core;host;deterministic")
 astia_add_host_test(astia_utsname_test utsname_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/identity.cpp)
 add_test(NAME astia_kernel_stack_usage_budget
@@ -1510,6 +1516,7 @@ if (ASTIA_MKFS_EXT4 AND ASTIA_E2FSCK)
             ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/disk.cpp
             ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
             support/cpu_relax_host.cpp
+            support/cpu_reschedule_host.cpp
             support/interrupts_host.cpp
             support/platform_host.cpp
     )
@@ -2002,6 +2009,7 @@ add_executable(ext4_quota_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/placement_new.cpp
         support/cpu_relax_host.cpp
+        support/cpu_reschedule_host.cpp
         support/interrupts_host.cpp
         support/platform_host.cpp
 )

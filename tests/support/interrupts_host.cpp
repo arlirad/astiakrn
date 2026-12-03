@@ -4,6 +4,7 @@
 #include <astia/arch/interrupts.hpp>
 #include <astia/core/spinlock.hpp>
 
+#include "host_cpu.hpp"
 #include "resume_queue_host.hpp"
 
 namespace astia::arch {
@@ -73,8 +74,10 @@ namespace astia::arch {
         return irq_bindings[irq].handler != nullptr;
     }
 
+    static thread_local u32 current_cpu_index = 0;
+
     u32 cpu::current_index() {
-        return 0;
+        return current_cpu_index;
     }
 
     static thread_local bool reschedule_pending = false;
@@ -98,6 +101,14 @@ namespace astia::arch {
 
         bool reschedule_requested() {
             return reschedule_pending;
+        }
+
+        void set_current_cpu(u32 cpu) {
+            current_cpu_index = cpu;
+        }
+
+        u32 current_cpu() {
+            return current_cpu_index;
         }
     } // namespace test
 
