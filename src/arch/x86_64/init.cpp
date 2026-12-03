@@ -71,10 +71,15 @@ namespace astia::arch::x86_64 {
                 return false;
         }
 
-        // Direct physical map: kernel_base + p -> p, up to the top of usable
-        // RAM (in 2 MiB pages; reserved gaps inside the window are mapped
-        // but only ever touched on demand). Reserved firmware above usable
-        // RAM is read through the ACPI reader's on-demand mapping instead.
+        // Direct physical map: kernel_base + p -> p for every firmware-
+        // described range below the usable-RAM top, except explicitly
+        // unusable or disabled address space.  Undescribed holes stay
+        // unmapped: the PCI MMIO hole must remain free so a BAR placed there
+        // can be mapped uncached, and mapping the hole write-back is what
+        // made 4 GiB guests reject their NIC.  Region ends are clipped to the
+        // old contiguous extent so high reserved MMIO is not mapped.  The
+        // 2 MiB rounding can map a page shared with a hole; a BAR there is
+        // then refused by the alias check.
         u64 usable_top = 0;
 
         if (!mm::usable_top(ctx.info->memory, usable_top))
@@ -82,9 +87,23 @@ namespace astia::arch::x86_64 {
 
         const u64 top = align_up(usable_top, two_m);
 
-        for (u64 p = 0; p < top; p += two_m) {
-            if (!map.map_2m(kernel_base + p, p, rw))
+        for (const auto& region : ctx.info->memory) {
+            if (!mm::direct_map_type(region.type))
+                continue;
+
+            u64 end = 0;
+
+            if (!mm::region_end(region, end))
                 return false;
+
+            const u64 first = region.base & ~(two_m - 1);
+            const u64 last  = align_up(end, two_m);
+            const u64 stop  = last < top ? last : top;
+
+            for (u64 p = first; p < stop; p += two_m) {
+                if (!map.map_2m(kernel_base + p, p, rw))
+                    return false;
+            }
         }
 
         if (ctx.info->framebuffer.valid()) {
@@ -128,7 +147,9 @@ namespace astia::arch::x86_64 {
 
         kernel_map.activate();
         mm::kernel_frames().configure_access(direct_access, direct_physical);
-        pci_mmio_owner_configure(pci_mmio_safe_floor(top),
+        // The boot identity window is always write-back; everything else is
+        // checked page by page against the live page map.
+        pci_mmio_owner_configure(pci_identity_window_size,
                                  pci_mmio_va_limits_for(kernel_base, direct_map_limit,
                                                         mmio_window().base,
                                                         recursive_base, image_base));

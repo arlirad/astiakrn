@@ -9,13 +9,6 @@ namespace astia::arch::x86_64 {
     /// write-back and aliases the same physical pages as the direct map.
     inline constexpr u64 pci_identity_window_size = 1ull << 30;
 
-    /// Physical floor below which a BAR would alias an existing write-back
-    /// mapping: max(identity window, page-aligned usable-RAM top).
-    constexpr u64 pci_mmio_safe_floor(u64 direct_map_top) {
-        return direct_map_top > pci_identity_window_size ? direct_map_top
-                                                         : pci_identity_window_size;
-    }
-
     struct pci_mmio_va_limits {
         u64 kernel_base      = 0;
         u64 direct_map_limit = 0;

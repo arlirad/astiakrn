@@ -989,6 +989,10 @@ ASTIA_TEST(acpi_physical_reader_uses_mapped_window) {
 
     u8 source[8] = {1, 2, 3, 4, 5, 6, 7, 8};
 
+    astia::mm::memory_map map;
+
+    map.add(base, sizeof(source), astia::mm::memory_type::usable);
+
     astia::acpi::detail::physical_reader reader{
         0,
         base + sizeof(source),
@@ -996,6 +1000,7 @@ ASTIA_TEST(acpi_physical_reader_uses_mapped_window) {
         reinterpret_cast<u64>(source) - base,
         nullptr,
         nullptr,
+        &map,
     };
 
     u8 data[4]{};
@@ -1017,7 +1022,7 @@ ASTIA_TEST(acpi_physical_reader_uses_identity_window) {
     const u64 address = reinterpret_cast<u64>(source);
 
     astia::acpi::detail::physical_reader reader{
-        address + sizeof(source), 0, 0, 0, nullptr, nullptr,
+        address + sizeof(source), 0, 0, 0, nullptr, nullptr, nullptr,
     };
 
     u8 data[4]{};
@@ -1048,7 +1053,7 @@ ASTIA_TEST(acpi_physical_reader_maps_tables_above_usable_ram) {
     fallback_reader state{source, sizeof(source), table_address, 0};
 
     astia::acpi::detail::physical_reader reader{
-        0, mapped, window, 0, read_fallback, &state,
+        0, mapped, window, 0, read_fallback, &state, &map,
     };
 
     u8 data[4]{};
