@@ -402,16 +402,25 @@ namespace astia::io::aio::dispatch {
                 const usz ask = static_cast<usz>(op.operation->request().length());
                 long      n   = 0;
 
-                if (op.operation->request().cancellation_requested() ||
-                    !op.operation->request().begin_device()) {
+                if (op.operation->request().cancellation_requested()) {
+                    // The request may have been parked in the file's own
+                    // table; release that entry now so cancellation is the
+                    // end of its flight even if no submit() re-drive follows.
+                    if (op.handle)
+                        op.handle->cancel(op.operation->request());
+
                     result = -ECANCELED;
 
                     return io_outcome::completed;
                 }
 
-                else {
-                    n = op.handle->submit(op.operation->request());
+                if (!op.operation->request().begin_device()) {
+                    result = -ECANCELED;
+
+                    return io_outcome::completed;
                 }
+
+                n = op.handle->submit(op.operation->request());
 
                 if (op.control) {
                     if (n == 0 && !op.operation->request().complete()) {
@@ -819,6 +828,9 @@ namespace astia::io::aio::dispatch {
                 (void) op.operation->request().cancel_device(
                     false, core::cancel_reason::request);
                 op.operation->request().acknowledge();
+
+                if (op.handle)
+                    op.handle->cancel(op.operation->request());
 
                 result = -ECANCELED;
             }

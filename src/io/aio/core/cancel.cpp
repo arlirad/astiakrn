@@ -32,6 +32,13 @@ namespace astia::io::aio::operations {
                         false, astia::core::cancel_reason::request);
                     p.operation->request().acknowledge();
 
+                    // Let the owning file release the entry the request was
+                    // parked in.  The entry holds a counted reference, so
+                    // waiting for a later submit() re-drive would leak the
+                    // slot when cancellation is the end of the flight.
+                    if (p.handle)
+                        p.handle->cancel(p.operation->request());
+
                     // A queued result already owns this operation's only
                     // completion.  Deliver that record as the cancellation
                     // instead of posting a second one for the same user_data.

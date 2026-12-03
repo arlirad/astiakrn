@@ -22,6 +22,10 @@ namespace astia::fs {
         return result;
     }
 
+    void file::cancel(io::request& request) {
+        _pending.cancel(request);
+    }
+
     long file::acquire_controlling_terminal(i32) {
         return -ENOTTY;
     }

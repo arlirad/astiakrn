@@ -61,6 +61,7 @@ namespace astia::io {
     bool request_queue::drive(request& request) {
         if (request.cancellation_requested()) {
             request.acknowledge();
+            _owner.cancel(request);
 
             if (request.completion() != nullptr)
                 request.completion()->fail(error_t::ecanceled);

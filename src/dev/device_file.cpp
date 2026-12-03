@@ -204,6 +204,17 @@ namespace astia::dev {
         notify_quiescent();
     }
 
+    void device_file::cancel(io::request& request) {
+        untrack_request(request);
+        file::cancel(request);
+    }
+
+    u32 device_file::pending_requests() const {
+        core::spinlock_guard guard(pending_lock_);
+
+        return astia::atomic_ref<u32>(pending_count_).load(astia::memory_order::acquire);
+    }
+
     device* device_file::begin_operation(const io::request* request) const {
         astia::atomic_ref<u32>(active_).add_fetch(1u, astia::memory_order::acq_rel);
 

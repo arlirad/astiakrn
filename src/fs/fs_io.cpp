@@ -28,7 +28,7 @@ namespace astia::fs {
                     return;
 
                 if (node != nullptr)
-                    node->pending().cancel(operation->request());
+                    node->cancel(operation->request());
 
                 operation->release_owner();
             }

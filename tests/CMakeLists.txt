@@ -609,6 +609,11 @@ astia_add_host_test(astia_aio_static_handlers_test
         aio_static_handlers_test.cpp ${ASTIA_AIO_REGISTRY_TEST_SOURCES})
 astia_add_host_test(astia_aio_filesystem_test
         aio_filesystem_test.cpp ${ASTIA_AIO_REGISTRY_TEST_SOURCES})
+astia_add_host_test(astia_aio_device_file_cancel_test
+        aio_device_file_cancel_test.cpp ${ASTIA_AIO_REGISTRY_TEST_SOURCES}
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp)
 astia_add_host_test(astia_aio_readiness_test
         aio_readiness_test.cpp ${ASTIA_AIO_REGISTRY_TEST_SOURCES})
 astia_add_host_test(astia_aio_completion_idempotence_test
@@ -651,8 +656,9 @@ astia_add_host_test(astia_unix_control_test
         unix_control_test.cpp
         ${ASTIA_AIO_REGISTRY_TEST_SOURCES})
 foreach(_astia_aio_test IN ITEMS astia_aio_static_handlers_test astia_aio_filesystem_test
-        astia_aio_readiness_test astia_aio_completion_idempotence_test
-        astia_aio_socket_test astia_unix_socket_accept_test)
+        astia_aio_device_file_cancel_test astia_aio_readiness_test
+        astia_aio_completion_idempotence_test astia_aio_socket_test
+        astia_unix_socket_accept_test)
     target_compile_options(${_astia_aio_test} PRIVATE -fno-pie)
     target_link_options(${_astia_aio_test} PRIVATE
             "-Wl,-no-pie"
