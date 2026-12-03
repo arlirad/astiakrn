@@ -337,6 +337,9 @@ namespace astia::io::aio::ring {
                     slot.park[i].operation->request().cancel_device(
                         false, core::cancel_reason::shutdown);
                     slot.park[i].operation->request().acknowledge();
+
+                    if (slot.park[i].handle)
+                        slot.park[i].handle->cancel(slot.park[i].operation->request());
                 }
             }
         }
