@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/core/spinlock.hpp>
 #include <astia/mm/dma_buffer.hpp>
 #include <astia/net.hpp>
 #include <astia/net/link.hpp>
@@ -35,6 +36,13 @@ namespace astia::eth {
         static constexpr u32 min_frame = 60;   // without FCS
         static constexpr u32 tx_slots  = 4;
 
+        enum class binding_state : u32 {
+            free,
+            attaching,
+            bound,
+            detaching,
+        };
+
         struct tx_slot {
             mm::dma_buffer buffer{};
             link*          owner = nullptr;
@@ -46,10 +54,11 @@ namespace astia::eth {
 
         static void reclaim(void* owner, const net::tx_request* request, int status);
 
+        mutable core::spinlock  _bind_lock{};
         mm::shweak<net::netdev> _dev{};
         mac                     _mac{};
         net::address            _address{};
-        bool                    _bound = false;
+        binding_state           _state = binding_state::free;
         tx_slot                 _tx[tx_slots]{};
     };
 } // namespace astia::eth
