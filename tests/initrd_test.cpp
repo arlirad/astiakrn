@@ -1,3 +1,4 @@
+#include "cpio_writer.hpp"
 #include "initrd.hpp"
 #include "test.hpp"
 
@@ -15,14 +16,34 @@ extern unsigned int  initrd_zstd_blob_len;
 
 namespace {
     struct collect {
-        const char* names[4];
+        const char* names[8];
         astia::usz  n = 0;
     };
 
     bool collect_visit(void* ctx, const astia::initrd::file& f) {
         auto* c = static_cast<collect*>(ctx);
 
-        if (c->n < 4)
+        if (c->n < 8)
+            c->names[c->n] = f.name;
+
+        ++c->n;
+
+        return true;
+    }
+
+    struct directory_collect {
+        const char* names[8];
+        astia::usz  n           = 0;
+        bool        saw_regular = false;
+    };
+
+    bool collect_directory_visit(void* ctx, const astia::initrd::file& f) {
+        auto* c = static_cast<directory_collect*>(ctx);
+
+        if (!f.directory)
+            c->saw_regular = true;
+
+        if (c->n < 8)
             c->names[c->n] = f.name;
 
         ++c->n;
@@ -45,8 +66,8 @@ ASTIA_TEST(initrd_detects_newc_and_crc) {
     ASTIA_CHECK(astia::initrd::open(initrd_crc_blob, initrd_crc_blob_len, crc));
     ASTIA_CHECK(newc.format == astia::initrd::archive_format::cpio_newc);
     ASTIA_CHECK(crc.format == astia::initrd::archive_format::cpio_crc);
-    ASTIA_CHECK(astia::initrd::count(newc) == 3);
-    ASTIA_CHECK(astia::initrd::count(crc) == 3);
+    ASTIA_CHECK(astia::initrd::count(newc) == 4);
+    ASTIA_CHECK(astia::initrd::count(crc) == 4);
 }
 
 ASTIA_TEST(initrd_detects_compressed_containers) {
@@ -78,9 +99,88 @@ ASTIA_TEST(initrd_counts_regular_files_only) {
     astia::initrd::archive a;
 
     ASTIA_CHECK(astia::initrd::open(initrd_newc_blob, initrd_newc_blob_len, a));
-    // alpha.txt, beta.bin, sub/gamma.txt — the `sub/` directory entry is not a
-    // regular file and must not be counted.
-    ASTIA_CHECK(astia::initrd::count(a) == 3);
+    // alpha.txt, beta.bin, empty.txt, sub/gamma.txt — the `sub/` and
+    // `emptydir/` directory entries are not regular files and must not be
+    // counted, while the zero-length empty.txt must be.
+    ASTIA_CHECK(astia::initrd::count(a) == 4);
+}
+
+ASTIA_TEST(initrd_reads_zero_length_regular_files) {
+    astia::initrd::archive a;
+    astia::initrd::file    f;
+
+    ASTIA_CHECK(astia::initrd::open(initrd_newc_blob, initrd_newc_blob_len, a));
+    ASTIA_CHECK(astia::initrd::find(a, "empty.txt", f));
+    ASTIA_CHECK(!f.directory);
+    ASTIA_CHECK(f.size == 0);
+    ASTIA_CHECK(f.data != nullptr);
+
+    ASTIA_CHECK(astia::initrd::open(initrd_crc_blob, initrd_crc_blob_len, a));
+    ASTIA_CHECK(astia::initrd::find(a, "empty.txt", f));
+    ASTIA_CHECK(!f.directory);
+    ASTIA_CHECK(f.size == 0);
+    ASTIA_CHECK(f.data != nullptr);
+}
+
+ASTIA_TEST(initrd_reports_empty_directories) {
+    astia::initrd::archive a;
+
+    ASTIA_CHECK(astia::initrd::open(initrd_newc_blob, initrd_newc_blob_len, a));
+
+    directory_collect c;
+
+    ASTIA_CHECK(astia::initrd::each_directory(a, collect_directory_visit, &c));
+    ASTIA_CHECK(!c.saw_regular);
+    ASTIA_CHECK(c.n == 2);
+    ASTIA_CHECK(std::strcmp(c.names[0], "sub") == 0);
+    ASTIA_CHECK(std::strcmp(c.names[1], "emptydir") == 0);
+}
+
+ASTIA_TEST(initrd_round_trips_written_zero_length_regular_files) {
+    astia_test::cpio_writer writer;
+    const astia::u8         payload[] = {'o', 'k'};
+
+    writer.add_regular("filled", astia::span<const astia::u8>(payload, sizeof payload));
+    writer.add_empty_regular("empty");
+    writer.add_directory("emptydir");
+    writer.add_symlink("link", "filled");
+    writer.add_empty_symlink("empty-link");
+
+    std::vector<astia::u8> image = writer.finish();
+
+    astia::initrd::archive a;
+    astia::initrd::file    f;
+
+    ASTIA_CHECK(astia::initrd::open(image.data(), image.size(), a));
+    ASTIA_CHECK(astia::initrd::validate(a));
+    ASTIA_CHECK(astia::initrd::count(a) == 2);
+
+    ASTIA_CHECK(astia::initrd::find(a, "filled", f));
+    ASTIA_CHECK(f.size == sizeof payload);
+    ASTIA_CHECK(std::memcmp(f.data, payload, sizeof payload) == 0);
+
+    ASTIA_CHECK(astia::initrd::find(a, "empty", f));
+    ASTIA_CHECK(!f.directory);
+    ASTIA_CHECK(f.size == 0);
+    ASTIA_CHECK(f.data != nullptr);
+
+    // Links are special entries and stay skipped, even with no target data.
+    ASTIA_CHECK(!astia::initrd::find(a, "link", f));
+    ASTIA_CHECK(!astia::initrd::find(a, "empty-link", f));
+
+    collect c;
+
+    ASTIA_CHECK(astia::initrd::each(a, collect_visit, &c));
+    ASTIA_CHECK(c.n == 2);
+    ASTIA_CHECK(std::strcmp(c.names[0], "filled") == 0);
+    ASTIA_CHECK(std::strcmp(c.names[1], "empty") == 0);
+
+    directory_collect directories;
+
+    ASTIA_CHECK(astia::initrd::each_directory(a, collect_directory_visit, &directories));
+    ASTIA_CHECK(!directories.saw_regular);
+    ASTIA_CHECK(directories.n == 1);
+    ASTIA_CHECK(std::strcmp(directories.names[0], "emptydir") == 0);
 }
 
 ASTIA_TEST(initrd_finds_files_and_their_bytes) {
@@ -132,10 +232,11 @@ ASTIA_TEST(initrd_enumerates_in_archive_order) {
     collect c;
 
     ASTIA_CHECK(astia::initrd::each(a, collect_visit, &c));
-    ASTIA_CHECK(c.n == 3);
+    ASTIA_CHECK(c.n == 4);
     ASTIA_CHECK(std::strcmp(c.names[0], "alpha.txt") == 0);
     ASTIA_CHECK(std::strcmp(c.names[1], "beta.bin") == 0);
-    ASTIA_CHECK(std::strcmp(c.names[2], "sub/gamma.txt") == 0);
+    ASTIA_CHECK(std::strcmp(c.names[2], "empty.txt") == 0);
+    ASTIA_CHECK(std::strcmp(c.names[3], "sub/gamma.txt") == 0);
 }
 
 ASTIA_TEST(initrd_visit_stops_on_false) {
@@ -299,7 +400,7 @@ ASTIA_TEST(initrd_skips_nonregular_cpio_types) {
     astia::initrd::archive a;
 
     ASTIA_CHECK(astia::initrd::open(image.data(), image.size(), a));
-    ASTIA_CHECK(astia::initrd::count(a) == 2);
+    ASTIA_CHECK(astia::initrd::count(a) == 3);
 }
 
 ASTIA_TEST(initrd_rejects_truncated_cpio) {
