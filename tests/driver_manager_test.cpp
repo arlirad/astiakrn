@@ -90,6 +90,7 @@ namespace {
         int            destroyed_products = 0;
         astia::error_t remove_error       = astia::error_t::enone;
         suspend_gate*  remove_gate        = nullptr;
+        suspend_gate*  probe_gate         = nullptr;
     };
 
     class test_driver final : public astia::hw::driver {
@@ -109,6 +110,10 @@ namespace {
 
         astia::core::task<astia::i64> probe(const astia::hw::device_info&) override {
             ++state_.probe_calls;
+
+            if (state_.probe_gate != nullptr)
+                co_await *state_.probe_gate;
+
             co_return state_.probe_result;
         }
 
@@ -290,6 +295,99 @@ namespace {
 
         return result;
     }
+
+    std::atomic<bool> owner_pinnable{true};
+    std::atomic<int>  owner_retained{0};
+    std::atomic<int>  owner_released{0};
+    int               owner_token = 1;
+
+    bool retain_test_owner(astia::hw::owner_id, void** token) {
+        if (!owner_pinnable.load(std::memory_order_acquire))
+            return false;
+
+        *token = &owner_token;
+        owner_retained.fetch_add(1, std::memory_order_acq_rel);
+
+        return true;
+    }
+
+    void release_test_owner(void*) {
+        owner_released.fetch_add(1, std::memory_order_acq_rel);
+    }
+
+    struct owner_lifetime_installer {
+        owner_lifetime_installer() {
+            astia::hw::set_owner_lifetime_hooks(
+                {&retain_test_owner, &release_test_owner});
+        }
+    };
+
+    owner_lifetime_installer owner_lifetime_installer_instance;
+
+    void reset_owner_lifetime() {
+        owner_pinnable.store(true, std::memory_order_release);
+        owner_retained.store(0, std::memory_order_release);
+        owner_released.store(0, std::memory_order_release);
+    }
+
+    struct marker_state {
+        std::atomic<bool> dead{false};
+        std::atomic<int>  calls_after_death{0};
+        std::atomic<int>  probe_calls{0};
+    };
+
+    class marker_driver final : public astia::hw::driver {
+        public:
+        explicit marker_driver(marker_state& state) : state_(state) {}
+
+        const char* name() const override {
+            return "marker";
+        }
+
+        bool match(const astia::hw::device_info&) const override {
+            note();
+
+            return true;
+        }
+
+        astia::core::task<astia::i64> probe(const astia::hw::device_info&) override {
+            note();
+            state_.probe_calls.fetch_add(1, std::memory_order_acq_rel);
+
+            for (int i = 0; i < 64; ++i) {
+                note();
+                std::this_thread::yield();
+            }
+
+            co_return 0;
+        }
+
+        astia::core::task<astia::i64> start(const astia::hw::device_info&) override {
+            note();
+
+            co_return 0;
+        }
+
+        astia::core::task<void> stop(const astia::hw::device_info&) override {
+            note();
+
+            co_return astia::error_t::enone;
+        }
+
+        astia::core::task<void> remove(const astia::hw::device_info&) override {
+            note();
+
+            co_return astia::error_t::enone;
+        }
+
+        private:
+        void note() const {
+            if (state_.dead.load(std::memory_order_acquire))
+                state_.calls_after_death.fetch_add(1, std::memory_order_acq_rel);
+        }
+
+        marker_state& state_;
+    };
 } // namespace
 
 ASTIA_TEST(driver_manager_registers_driver_with_owner) {
@@ -813,4 +911,202 @@ ASTIA_TEST(driver_manager_resolves_current_owner_for_kernel_requests) {
 
     ASTIA_CHECK(current_owner() == kernel_owner);
     ASTIA_CHECK(manager.unregister_driver(registered) == 0);
+}
+
+ASTIA_TEST(driver_manager_probe_lease_blocks_unregistration) {
+    using namespace astia::hw;
+
+    reset_owner_lifetime();
+
+    driver_registry manager;
+    typed_state     state;
+    test_driver     driver(state);
+
+    suspend_gate gate;
+
+    state.probe_gate = &gate;
+
+    driver_handle registered{};
+
+    ASTIA_CHECK(manager.register_driver(driver, registered, owner_id{5}) == 0);
+
+    device_handle bound{};
+    auto          task = manager.bind_device(typed_device(20), bound);
+
+    task.resume();
+    ASTIA_CHECK(!task.done());
+    ASTIA_CHECK(state.probe_calls == 1);
+    ASTIA_CHECK(owner_retained.load(std::memory_order_acquire) == 1);
+    ASTIA_CHECK(manager.unregister_driver(registered) == -EBUSY);
+    ASTIA_CHECK(manager.unregister_owner(owner_id{5}) == -EBUSY);
+
+    auto parked = gate.parked.load(std::memory_order_acquire);
+
+    ASTIA_CHECK(static_cast<bool>(parked));
+    if (parked)
+        parked.resume();
+
+    ASTIA_CHECK(task.done());
+    ASTIA_CHECK(task.value() != nullptr && *task.value() == 0);
+    ASTIA_CHECK(owner_released.load(std::memory_order_acquire) == 1);
+    ASTIA_CHECK(bound.valid());
+
+    ASTIA_CHECK(unbind_sync(manager, bound) == 0);
+    ASTIA_CHECK(manager.unregister_owner(owner_id{5}) == 1);
+}
+
+ASTIA_TEST(driver_manager_failed_probe_releases_lease) {
+    using namespace astia::hw;
+
+    reset_owner_lifetime();
+
+    driver_registry manager;
+    typed_state     state;
+    test_driver     driver(state);
+
+    state.probe_result = -EIO;
+
+    driver_handle registered{};
+
+    ASTIA_CHECK(manager.register_driver(driver, registered, owner_id{6}) == 0);
+
+    device_handle bound{};
+
+    ASTIA_CHECK(bind_sync(manager, typed_device(21), bound) == -EIO);
+    ASTIA_CHECK(owner_released.load(std::memory_order_acquire) == 1);
+    ASTIA_CHECK(!bound.valid());
+    ASTIA_CHECK(manager.unregister_driver(registered) == 0);
+}
+
+ASTIA_TEST(driver_manager_destroyed_probe_releases_lease) {
+    using namespace astia::hw;
+
+    reset_owner_lifetime();
+
+    driver_registry manager;
+    typed_state     state;
+    test_driver     driver(state);
+
+    suspend_gate gate;
+
+    state.probe_gate = &gate;
+
+    driver_handle registered{};
+
+    ASTIA_CHECK(manager.register_driver(driver, registered, owner_id{8}) == 0);
+
+    device_handle bound{};
+
+    {
+        auto task = manager.bind_device(typed_device(22), bound);
+
+        task.resume();
+        ASTIA_CHECK(!task.done());
+        ASTIA_CHECK(owner_retained.load(std::memory_order_acquire) == 1);
+    }
+
+    ASTIA_CHECK(owner_released.load(std::memory_order_acquire) == 1);
+    ASTIA_CHECK(!bound.valid());
+    ASTIA_CHECK(manager.unregister_driver(registered) == 0);
+}
+
+ASTIA_TEST(driver_manager_unpinnable_owner_refuses_probe) {
+    using namespace astia::hw;
+
+    reset_owner_lifetime();
+
+    owner_pinnable.store(false, std::memory_order_release);
+
+    driver_registry manager;
+    typed_state     state;
+    test_driver     driver(state);
+
+    driver_handle registered{};
+
+    ASTIA_CHECK(manager.register_driver(driver, registered, owner_id{9}) == 0);
+
+    device_handle bound{};
+
+    ASTIA_CHECK(bind_sync(manager, typed_device(23), bound) == -EBUSY);
+    ASTIA_CHECK(state.match_calls == 0);
+    ASTIA_CHECK(state.probe_calls == 0);
+    ASTIA_CHECK(owner_retained.load(std::memory_order_acquire) == 0);
+    ASTIA_CHECK(!bound.valid());
+
+    owner_pinnable.store(true, std::memory_order_release);
+
+    ASTIA_CHECK(manager.unregister_driver(registered) == 0);
+}
+
+ASTIA_TEST(driver_manager_concurrent_probe_unregister_never_calls_dead_image) {
+    using namespace astia::hw;
+
+    reset_owner_lifetime();
+
+    driver_registry manager;
+
+    for (int iteration = 0; iteration < 100; ++iteration) {
+        marker_state  state;
+        marker_driver driver(state);
+
+        driver_handle registered{};
+
+        ASTIA_CHECK(manager.register_driver(driver, registered, owner_id{7}) == 0);
+
+        device_handle           bound{};
+        std::atomic<astia::i64> bind_result{-1};
+        std::atomic<astia::i64> unregister_result{-1};
+        std::atomic<bool>       bind_finished{false};
+        std::barrier            start{2};
+
+        std::thread binder([&] {
+            start.arrive_and_wait();
+
+            const astia::i64 result = bind_sync(manager, typed_device(24), bound);
+
+            bind_result.store(result, std::memory_order_release);
+            bind_finished.store(true, std::memory_order_release);
+        });
+
+        std::thread remover([&] {
+            start.arrive_and_wait();
+
+            const astia::i64 first = manager.unregister_driver(registered);
+
+            if (first == 0) {
+                state.dead.store(true, std::memory_order_release);
+                unregister_result.store(0, std::memory_order_release);
+
+                return;
+            }
+
+            if (first != -EBUSY) {
+                unregister_result.store(first, std::memory_order_release);
+
+                return;
+            }
+
+            while (!bind_finished.load(std::memory_order_acquire))
+                std::this_thread::yield();
+
+            if (bind_result.load(std::memory_order_acquire) == 0)
+                (void) unbind_sync(manager, bound);
+
+            const astia::i64 second = manager.unregister_driver(registered);
+
+            state.dead.store(true, std::memory_order_release);
+            unregister_result.store(second, std::memory_order_release);
+        });
+
+        binder.join();
+        remover.join();
+
+        ASTIA_CHECK(unregister_result.load(std::memory_order_acquire) == 0);
+        ASTIA_CHECK(state.calls_after_death.load(std::memory_order_acquire) == 0);
+
+        if (bind_result.load(std::memory_order_acquire) == 0)
+            ASTIA_CHECK(!manager.valid(bound));
+
+        ASTIA_CHECK(manager.registrations_owned_by(owner_id{7}) == 0);
+    }
 }
