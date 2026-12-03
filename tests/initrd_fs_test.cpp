@@ -291,7 +291,10 @@ ASTIA_TEST(initrd_mount_is_read_only) {
     ASTIA_CHECK(mount.unlink("/x", false) == -EROFS);
     ASTIA_CHECK(mount.rename("/a", "/b") == -EROFS);
     ASTIA_CHECK(mount.link("/a", "/b") == -EROFS);
-    ASTIA_CHECK(mount.symlink("/a", "/b") == -EROFS);
+    ASTIA_CHECK(mount.symlink("/a", "/b",
+                              astia::fs::creation_attributes{
+                                  astia::fs::default_symlink_permissions, astia::uid_t{},
+                                  astia::gid_t{}}) == -EROFS);
     ASTIA_CHECK(mount.chmod("/a", astia::fs::default_file_permissions) == -EROFS);
     ASTIA_CHECK(mount.chmod_verified("/a", 1, astia::fs::default_file_permissions) ==
                 -EROFS);

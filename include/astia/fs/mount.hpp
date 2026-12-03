@@ -118,7 +118,11 @@ namespace astia::fs {
         /// since the caller checked it fails with -EAGAIN instead of changing
         /// the replacement.
         virtual long chown_verified(const char* path, u64 inode, uid_t uid, gid_t gid);
-        virtual long symlink(const char* target, const char* path);
+        /// Create a symbolic link at `path` pointing at `target`.  `attributes`
+        /// is applied to the link node before it is published and describes
+        /// the link itself (lchown semantics), never the target.
+        virtual long symlink(const char* target, const char* path,
+                             const creation_attributes& attributes);
         virtual long readlink(const char* path, char* buffer, u32 capacity) const;
 
         void retain_open() {

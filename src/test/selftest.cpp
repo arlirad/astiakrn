@@ -1835,7 +1835,9 @@ namespace astia::test {
 
             if (fs::make_directory(first_dir, directory_attributes) != 0 ||
                 fs::make_directory(second_dir, directory_attributes) != 0 ||
-                fs::make_symlink("/tmp", link_path) != 0) {
+                fs::make_symlink("/tmp", link_path,
+                                 fs::creation_attributes{fs::default_symlink_permissions,
+                                                         uid_t{}, gid_t{}}) != 0) {
                 logs::error("statx fail (identity fixtures)");
 
                 return false;

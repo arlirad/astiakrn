@@ -74,6 +74,11 @@ namespace {
                                               astia::uid_t{}, astia::gid_t{}};
     }
 
+    astia::fs::creation_attributes symlink_attributes() {
+        return astia::fs::creation_attributes{astia::fs::default_symlink_permissions,
+                                              astia::uid_t{}, astia::gid_t{}};
+    }
+
     void make_directory_path(char* path, astia::u32 length) {
         path[0] = '/';
 
@@ -479,12 +484,12 @@ ASTIA_TEST(tmpfs_mkdir_rejects_symlink_entries_without_following) {
     astia::fs::filesystems::tmpfs_mount mount;
 
     ASTIA_CHECK(mount.mkdir("/dir", directory_attributes()) == 0);
-    ASTIA_CHECK(mount.symlink("/does/not/exist", "/dangling") == 0);
+    ASTIA_CHECK(mount.symlink("/does/not/exist", "/dangling", symlink_attributes()) == 0);
     ASTIA_CHECK(mount.mkdir("/dangling", directory_attributes()) == -EEXIST);
     ASTIA_CHECK(mount.node_type("/dangling") == astia::fs::directory_lnk);
     ASTIA_CHECK(mount.node_type("/does/not/exist") == astia::fs::directory_unknown);
 
-    ASTIA_CHECK(mount.symlink("/dir", "/dirlink") == 0);
+    ASTIA_CHECK(mount.symlink("/dir", "/dirlink", symlink_attributes()) == 0);
     ASTIA_CHECK(mount.mkdir("/dirlink", directory_attributes()) == -EEXIST);
     ASTIA_CHECK(mount.node_type("/dirlink") == astia::fs::directory_lnk);
 
@@ -498,7 +503,8 @@ ASTIA_TEST(fs_link_path_links_a_symlink_without_following) {
     (void) astia::fs::remove_path("/tmp/link-alias", false);
     (void) astia::fs::remove_path("/tmp/link-src", false);
 
-    ASTIA_CHECK(astia::fs::make_symlink("/tmp/link-missing", "/tmp/link-src") == 0);
+    ASTIA_CHECK(astia::fs::make_symlink("/tmp/link-missing", "/tmp/link-src",
+                                        symlink_attributes()) == 0);
     ASTIA_CHECK(astia::fs::link_path("/tmp/link-src", "/tmp/link-alias") == 0);
 
     ASTIA_CHECK(astia::fs::node_type("/tmp/link-alias") == astia::fs::directory_lnk);
@@ -527,7 +533,8 @@ ASTIA_TEST(fs_make_directory_through_symlinked_parent_creates_in_target) {
                     "/tmp/real-parent",
                     astia::fs::creation_attributes{astia::fs::file_permissions{0755},
                                                    astia::uid_t{}, astia::gid_t{}}) == 0);
-    ASTIA_CHECK(astia::fs::make_symlink("/tmp/real-parent", "/tmp/parent-link") == 0);
+    ASTIA_CHECK(astia::fs::make_symlink("/tmp/real-parent", "/tmp/parent-link",
+                                        symlink_attributes()) == 0);
 
     // Only the final component is exempt from symlink resolution: an
     // intermediate symlink is followed, so the new directory lands in the
@@ -568,7 +575,8 @@ ASTIA_TEST(fs_link_path_follows_a_symlink_only_when_requested) {
                                            ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY, {});
 
     ASTIA_CHECK(target);
-    ASTIA_CHECK(astia::fs::make_symlink("/tmp/follow-target", "/tmp/follow-link") == 0);
+    ASTIA_CHECK(astia::fs::make_symlink("/tmp/follow-target", "/tmp/follow-link",
+                                        symlink_attributes()) == 0);
     ASTIA_CHECK(astia::fs::link_path("/tmp/follow-link", "/tmp/follow-alias", true) == 0);
 
     ASTIA_CHECK(astia::fs::node_type("/tmp/follow-alias") == astia::fs::directory_reg);
@@ -591,7 +599,8 @@ ASTIA_TEST(fs_link_path_rejects_an_existing_new_path_without_following_it) {
                                            ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY, {});
 
     ASTIA_CHECK(source);
-    ASTIA_CHECK(astia::fs::make_symlink("/tmp/exists-missing", "/tmp/exists-new") == 0);
+    ASTIA_CHECK(astia::fs::make_symlink("/tmp/exists-missing", "/tmp/exists-new",
+                                        symlink_attributes()) == 0);
     ASTIA_CHECK(astia::fs::link_path("/tmp/exists-src", "/tmp/exists-new") == -EEXIST);
     ASTIA_CHECK(astia::fs::node_type("/tmp/exists-new") == astia::fs::directory_lnk);
 
@@ -799,7 +808,7 @@ ASTIA_TEST(tmpfs_rename_symlink_onto_itself_is_a_noop) {
 
     astia::fs::filesystems::tmpfs_mount mount;
 
-    ASTIA_CHECK(mount.symlink("/target", "/link") == 0);
+    ASTIA_CHECK(mount.symlink("/target", "/link", symlink_attributes()) == 0);
 
     const astia::u64 inode = mount.node_inode("/link");
 

@@ -35,6 +35,13 @@ namespace astia::fs::events {
     /// mkdir_checked.
     struct mkfifo_checked : core::hook::event<mkfifo_checked, const char*> {};
 
+    /// Emitted after symlinkat has resolved and checked its pathname, just
+    /// before the backend publishes the link with its final owner.  There is
+    /// no second pathname operation afterwards, so a fault-injection test that
+    /// plants a replacement here proves the replacement is refused instead of
+    /// being chowned.
+    struct symlink_checked : core::hook::event<symlink_checked, const char*> {};
+
     /// Emitted after renameat has resolved and checked both pathnames, just
     /// before the VFS renames the source node.  Fault-injection tests swap the
     /// source here to prove the check and the rename observe one identity.

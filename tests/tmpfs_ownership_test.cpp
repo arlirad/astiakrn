@@ -52,6 +52,12 @@ namespace {
         return astia::fs::creation_attributes{astia::fs::file_permissions{permissions},
                                               uid, gid};
     }
+
+    astia::fs::creation_attributes symlink_attributes(astia::uid_t uid = astia::uid_t{},
+                                                      astia::gid_t gid = astia::gid_t{}) {
+        return astia::fs::creation_attributes{astia::fs::default_symlink_permissions, uid,
+                                              gid};
+    }
 } // namespace
 
 ASTIA_TEST(tmpfs_ownership_follows_inode_across_hard_links) {
@@ -233,6 +239,85 @@ ASTIA_TEST(tmpfs_ownership_mkfifo_applies_creation_attributes) {
     ASTIA_CHECK(mount.node_gid("/control") == astia::gid_t{8201});
 }
 
+ASTIA_TEST(tmpfs_ownership_symlink_applies_creation_attributes) {
+    initialize_runtime();
+
+    astia::fs::filesystems::tmpfs_mount mount;
+
+    ASTIA_CHECK(
+        mount.symlink("/some/target", "/link",
+                      symlink_attributes(astia::uid_t{8300}, astia::gid_t{8301})) == 0);
+    ASTIA_CHECK(mount.node_type("/link") == astia::fs::directory_lnk);
+    ASTIA_CHECK(mount.node_mode("/link").permissions().raw() ==
+                astia::fs::default_symlink_permissions.raw());
+    ASTIA_CHECK(mount.node_uid("/link") == astia::uid_t{8300});
+    ASTIA_CHECK(mount.node_gid("/link") == astia::gid_t{8301});
+}
+
+ASTIA_TEST(tmpfs_ownership_symlink_keeps_the_target_owner) {
+    initialize_runtime();
+
+    astia::fs::filesystems::tmpfs_mount mount;
+
+    auto victim = mount.open("/victim", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
+
+    ASTIA_CHECK(static_cast<bool>(victim));
+    ASTIA_CHECK(mount.chown("/victim", astia::uid_t{3000}, astia::gid_t{3001}) == 0);
+
+    // lchown semantics: the link is owned by its creator, and the object its
+    // target names keeps its own owner.
+    ASTIA_CHECK(
+        mount.symlink("/victim", "/link",
+                      symlink_attributes(astia::uid_t{8400}, astia::gid_t{8401})) == 0);
+    ASTIA_CHECK(mount.node_uid("/link") == astia::uid_t{8400});
+    ASTIA_CHECK(mount.node_gid("/link") == astia::gid_t{8401});
+    ASTIA_CHECK(mount.node_uid("/victim") == astia::uid_t{3000});
+    ASTIA_CHECK(mount.node_gid("/victim") == astia::gid_t{3001});
+    ASTIA_CHECK(mount.node_inode("/link") != mount.node_inode("/victim"));
+}
+
+ASTIA_TEST(tmpfs_ownership_symlink_refuses_replacement_without_chown) {
+    initialize_runtime();
+
+    astia::fs::filesystems::tmpfs_mount mount;
+
+    auto victim = mount.open("/victim", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
+
+    ASTIA_CHECK(static_cast<bool>(victim));
+    ASTIA_CHECK(mount.chown("/victim", astia::uid_t{3000}, astia::gid_t{3001}) == 0);
+    ASTIA_CHECK(mount.symlink("/victim", "/slot", symlink_attributes()) == 0);
+
+    ASTIA_CHECK(mount.symlink("/elsewhere", "/slot",
+                              symlink_attributes(astia::uid_t{1000},
+                                                 astia::gid_t{1000})) == -EEXIST);
+    ASTIA_CHECK(mount.node_uid("/victim") == astia::uid_t{3000});
+    ASTIA_CHECK(mount.node_gid("/victim") == astia::gid_t{3001});
+    ASTIA_CHECK(mount.node_uid("/slot") == astia::uid_t{0});
+    ASTIA_CHECK(mount.node_type("/slot") == astia::fs::directory_lnk);
+
+    char target[astia::fs::path_max]{};
+
+    ASTIA_CHECK(mount.readlink("/slot", target, sizeof target) == 7);
+    ASTIA_CHECK(__builtin_strcmp(target, "/victim") == 0);
+}
+
+ASTIA_TEST(tmpfs_ownership_symlink_root_create_in_foreign_directory_keeps_root_owner) {
+    initialize_runtime();
+
+    astia::fs::filesystems::tmpfs_mount mount;
+
+    ASTIA_CHECK(mount.mkdir("/foreign", directory_attributes()) == 0);
+    ASTIA_CHECK(mount.chown("/foreign", astia::uid_t{2000}, astia::gid_t{2001}) == 0);
+
+    ASTIA_CHECK(mount.symlink("/elsewhere", "/foreign/root-made", symlink_attributes()) ==
+                0);
+    ASTIA_CHECK(mount.node_uid("/foreign/root-made") == astia::uid_t{0});
+    ASTIA_CHECK(mount.node_gid("/foreign/root-made") == astia::gid_t{0});
+
+    ASTIA_CHECK(mount.node_uid("/foreign") == astia::uid_t{2000});
+    ASTIA_CHECK(mount.node_gid("/foreign") == astia::gid_t{2001});
+}
+
 ASTIA_TEST(tmpfs_ownership_mkdir_refuses_symlink_replacement_without_chown) {
     initialize_runtime();
 
@@ -242,7 +327,7 @@ ASTIA_TEST(tmpfs_ownership_mkdir_refuses_symlink_replacement_without_chown) {
 
     ASTIA_CHECK(static_cast<bool>(victim));
     ASTIA_CHECK(mount.chown("/victim", astia::uid_t{3000}, astia::gid_t{3001}) == 0);
-    ASTIA_CHECK(mount.symlink("/victim", "/slot") == 0);
+    ASTIA_CHECK(mount.symlink("/victim", "/slot", symlink_attributes()) == 0);
 
     ASTIA_CHECK(mount.mkdir("/slot", directory_attributes(0755, astia::uid_t{1000},
                                                           astia::gid_t{1000})) ==

@@ -346,7 +346,7 @@ namespace astia::fs::filesystems {
         return -EROFS;
     }
 
-    long initrd_mount::symlink(const char*, const char*) {
+    long initrd_mount::symlink(const char*, const char*, const creation_attributes&) {
         return -EROFS;
     }
 

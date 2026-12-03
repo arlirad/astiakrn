@@ -122,7 +122,8 @@ namespace astia::ext4 {
         long link(const char* old_path, const char* new_path) override;
         long chmod(const char* path, fs::file_permissions permissions) override;
         long chown(const char* path, uid_t uid, gid_t gid) override;
-        long symlink(const char* target, const char* path) override;
+        long symlink(const char* target, const char* path,
+                     const fs::creation_attributes& attributes) override;
 
         long read_file(const inode_record& node, void* buffer, u32 length, u64 offset);
         long write_file(inode_record& node, const void* buffer, u32 length, u64 offset);

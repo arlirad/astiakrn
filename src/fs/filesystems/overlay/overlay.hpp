@@ -56,7 +56,8 @@ namespace astia::fs::filesystems {
         long rename_verified(const char* old_path, const char* new_path,
                              u64 inode) override;
         long link(const char* old_path, const char* new_path) override;
-        long symlink(const char* target, const char* path) override;
+        long symlink(const char* target, const char* path,
+                     const creation_attributes& attributes) override;
         long readlink(const char* path, char* buffer, u32 capacity) const override;
 
         file_type       node_type(const char* path) const override;
