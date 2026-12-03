@@ -386,6 +386,24 @@ ASTIA_TEST(pci_interrupt_capability_is_explicit) {
                 astia::hw::pci_interrupt_capability::msix);
 }
 
+ASTIA_TEST(pci_devices_are_named_children_of_the_pci_bus) {
+    ASTIA_CHECK(enumerate_msi_only(0) != nullptr);
+
+    ASTIA_CHECK(astia::hw::pci_bus().parent() == &astia::hw::core_bus());
+    ASTIA_CHECK(std::strcmp(astia::hw::pci_bus().name(), "pci") == 0);
+
+    const auto* info = astia::hw::pci_devices().at_info(0);
+
+    ASTIA_CHECK(info != nullptr);
+    ASTIA_CHECK(info->parent() == &astia::hw::pci_bus());
+    ASTIA_CHECK(std::strncmp(info->name(), "pci:00:03.0", 12) == 0);
+    ASTIA_CHECK(astia::hw::pci_bus().child_count() == 2);
+
+    astia::hw::pci_devices().clear();
+
+    ASTIA_CHECK(astia::hw::pci_bus().child_count() == 0);
+}
+
 ASTIA_TEST(pci_registry_accepts_exact_capacity_only) {
     astia::hw::pci_registry registry;
 
