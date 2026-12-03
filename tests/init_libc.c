@@ -3423,13 +3423,13 @@ static int exec_argument_limits_check(void) {
     }
 
     {
-        char* oversized = malloc(4097);
+        char* oversized = malloc(128 * 1024 + 1);
         if (oversized == NULL)
             return 345;
 
-        memset(oversized, 'y', 4096);
+        memset(oversized, 'y', 128 * 1024);
 
-        oversized[4096] = '\0';
+        oversized[128 * 1024] = '\0';
 
         char* child_argv[] = {(char*) probe, oversized, NULL};
 
@@ -3476,11 +3476,11 @@ static int exec_argument_limits_check(void) {
         if (fd < 0)
             return 341;
 
-        static char oversized[4097];
+        static char oversized[128 * 1024 + 1];
 
-        memset(oversized, 'r', 4096);
+        memset(oversized, 'r', 128 * 1024);
 
-        oversized[4096] = '\0';
+        oversized[128 * 1024] = '\0';
 
         for (int round = 0; round < 32; ++round) {
             const pid_t child = fork();
