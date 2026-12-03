@@ -1941,7 +1941,6 @@ ASTIA_TEST(module_lifecycle_probe_lease_keeps_image_mapped_until_completion) {
     ASTIA_CHECK(state.unmapped == 0);
 
     auto parked = gate.parked.load(std::memory_order_acquire);
-
     if (parked)
         parked.resume();
 
