@@ -9113,6 +9113,131 @@ int main(int argc, char** argv) {
         }
     }
 
+    /* 59: a dlmap whose result cannot be copied out must release the image
+       and its binding, so a failed call consumes neither the dynamic-image
+       range nor one of the eight bindings.  A read-only result page passes
+       the pre-map read validation and fails only at copy-out; a null-range
+       result is the negative control for the pre-map path. */
+    {
+        const char*    failure_source  = "/lib/libdlfixture.so";
+
+        const char     baseline_path[] = "/tmp/dl-copyout-base";
+        char           failure_paths[9][40];
+        int            failure_files[9];
+        unsigned char  pad_byte = 0xA5;
+
+        if (copy_image_file(failure_source, baseline_path, 0600) != 0)
+            return 240;
+
+        int baseline_out = open(baseline_path, O_WRONLY | O_APPEND);
+        if (baseline_out < 0)
+            return 241;
+
+        for (int byte = 0; byte < 4096; ++byte) {
+            if (write(baseline_out, &pad_byte, 1) != 1) {
+                close(baseline_out);
+
+                return 241;
+            }
+        }
+
+        if (close(baseline_out) != 0)
+            return 241;
+
+        for (int i = 0; i < 9; ++i) {
+            snprintf(failure_paths[i], sizeof failure_paths[i], "/tmp/dl-copyout-%d",
+                     i);
+
+            if (copy_image_file(failure_source, failure_paths[i], 0600) != 0)
+                return 242;
+
+            int out = open(failure_paths[i], O_WRONLY | O_APPEND);
+            if (out < 0)
+                return 243;
+
+            for (int byte = 0; byte <= i; ++byte) {
+                if (write(out, &pad_byte, 1) != 1) {
+                    close(out);
+
+                    return 244;
+                }
+            }
+
+            if (close(out) != 0)
+                return 245;
+
+            failure_files[i] = open(failure_paths[i], O_RDONLY);
+
+            if (failure_files[i] < 0)
+                return 246;
+        }
+
+        const int baseline_fd = open(baseline_path, O_RDONLY);
+        if (baseline_fd < 0)
+            return 247;
+
+        astia_dl_info baseline_info;
+
+        const long baseline = astia_dlmap(baseline_fd, 0, &baseline_info);
+
+        if (baseline <= 0 || astia_dlunmap((uint64_t) baseline) != 0)
+            return 248;
+
+        unsigned char* unwritable = mmap(NULL, 4096, PROT_READ,
+                                         MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (unwritable == MAP_FAILED)
+            return 249;
+
+        if (astia_dlmap(failure_files[0], 0, (void*) (uintptr_t) 0x1000) != -EFAULT)
+            return 250;
+
+        astia_dl_info probe;
+
+        long mapped = astia_dlmap(baseline_fd, 0, &probe);
+
+        if (mapped != baseline || astia_dlunmap((uint64_t) mapped) != 0)
+            return 251;
+
+        if (astia_dlmap(failure_files[0], 0, (astia_dl_info*) unwritable) != -EFAULT)
+            return 252;
+
+        mapped = astia_dlmap(baseline_fd, 0, &probe);
+
+        if (mapped != baseline || astia_dlunmap((uint64_t) mapped) != 0)
+            return 253;
+
+        for (int i = 1; i < 9; ++i) {
+            if (astia_dlmap(failure_files[i], 0,
+                            (astia_dl_info*) unwritable) != -EFAULT)
+                return 254;
+        }
+
+        mapped = astia_dlmap(baseline_fd, 0, &probe);
+
+        if (mapped != baseline || astia_dlunmap((uint64_t) mapped) != 0)
+            return 255;
+
+        const long valid = astia_dlmap(failure_files[0], 0, &probe);
+
+        if (valid <= 0 || probe.base != (uint64_t) valid || probe.span == 0 ||
+            probe.size != sizeof probe || probe.version != ASTIA_DL_INFO_VERSION ||
+            astia_dlunmap((uint64_t) valid) != 0)
+            return 256;
+
+        if (munmap(unwritable, 4096) != 0)
+            return 257;
+
+        close(baseline_fd);
+
+        for (int i = 0; i < 9; ++i) {
+            close(failure_files[i]);
+            (void) unlink(failure_paths[i]);
+        }
+
+        (void) unlink(baseline_path);
+        mark("astia: dlmap copy-out unwind ok\n");
+    }
+
     /* 54: the initrd namespace is immutable: create and mutation calls
        report EROFS, never ENOENT or ENOSYS. */
     {
