@@ -468,8 +468,8 @@ ASTIA_TEST(aio_cancel_publishes_a_pending_completion_exactly_once) {
     cq_capture           capture;
     aio::ring::ring_slot slot{};
 
-    char                 buffer = 0;
-    const i32            fd     = install_read_file(1);
+    char      buffer = 0;
+    const i32 fd     = install_read_file(1);
 
     fill_completion_queue(capture);
 
@@ -508,8 +508,8 @@ ASTIA_TEST(aio_late_completion_after_cancel_is_a_noop) {
     cq_capture           capture;
     aio::ring::ring_slot slot{};
 
-    char                 buffer = 0;
-    const i32            fd     = install_read_file(0);
+    char      buffer = 0;
+    const i32 fd     = install_read_file(0);
 
     ASTIA_CHECK(submit_read(slot, &capture.ring, fd, &buffer, 0x6101));
     ASTIA_CHECK(slot.park[0].used);
@@ -543,8 +543,8 @@ ASTIA_TEST(aio_cancel_of_a_completed_operation_posts_only_the_ack) {
     cq_capture           capture;
     aio::ring::ring_slot slot{};
 
-    char                 buffer = 0;
-    const i32            fd     = install_read_file(1);
+    char      buffer = 0;
+    const i32 fd     = install_read_file(1);
 
     ASTIA_CHECK(submit_read(slot, &capture.ring, fd, &buffer, 0x6201));
     ASTIA_CHECK(capture.count() == 1);
@@ -578,8 +578,8 @@ ASTIA_TEST(aio_cancel_with_a_full_cq_leaves_the_sqe_and_operation_untouched) {
     cq_capture           capture;
     aio::ring::ring_slot slot{};
 
-    char                 buffer = 0;
-    const i32            fd     = install_read_file(0);
+    char      buffer = 0;
+    const i32 fd     = install_read_file(0);
 
     ASTIA_CHECK(submit_read(slot, &capture.ring, fd, &buffer, 0x6301));
     ASTIA_CHECK(slot.park[0].used);
@@ -648,9 +648,9 @@ ASTIA_TEST(aio_cancel_and_completion_post_exactly_two_cqes_under_stress) {
         cq_capture           capture;
         aio::ring::ring_slot slot{};
 
-        char                 buffer = 0;
-        const i32            fd     = install_read_file(1);
-        const u64            target = 0x10000 + round;
+        char      buffer = 0;
+        const i32 fd     = install_read_file(1);
+        const u64 target = 0x10000 + round;
 
         fill_completion_queue(capture);
 
@@ -678,9 +678,9 @@ ASTIA_TEST(aio_cancel_and_completion_post_exactly_two_cqes_under_stress) {
         cq_capture           capture;
         aio::ring::ring_slot slot{};
 
-        char                 buffer = 0;
-        const i32            fd     = install_read_file(0);
-        const u64            target = 0x30000 + round;
+        char      buffer = 0;
+        const i32 fd     = install_read_file(0);
+        const u64 target = 0x30000 + round;
 
         ASTIA_CHECK(submit_read(slot, &capture.ring, fd, &buffer, target));
         ASTIA_CHECK(slot.park[0].used);
