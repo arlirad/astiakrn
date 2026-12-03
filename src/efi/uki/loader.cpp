@@ -10,6 +10,7 @@
 
 #include <astia/boot/efi_handoff.hpp>
 
+#include "memory_map.hpp"
 #include "pe.hpp"
 #include "serial.hpp"
 
@@ -23,11 +24,16 @@ namespace astia::uki {
         using u32 = unsigned int;
         using u64 = unsigned long long;
 
-        constexpr u64 page_bytes          = 4096;
-        constexpr u64 handoff_max_address = 0x3fffffffull; // stay under 1 GiB
-        constexpr u64 handoff_pages       = 2;
-        constexpr u32 elf_program_load    = 1;
-        constexpr u16 elf_machine_x86_64  = 62;
+        constexpr u64 handoff_max_address    = 0x3fffffffull; // stay under 1 GiB
+        constexpr u64 handoff_pages          = 2;
+        constexpr u32 elf_program_load       = 1;
+        constexpr u16 elf_machine_x86_64     = 62;
+        constexpr u64 system_table_signature = 0x5453595320494249ull; // "IBI SYST"
+
+        // Firmware publishes a handful of configuration tables; real machines
+        // report fewer than twenty.  The array's length is only the firmware
+        // count, so cap the scan instead of reading whatever it claims.
+        constexpr efi::uintn configuration_table_limit = 64;
 
         struct probe_result {
             u64  image_base       = 0;
@@ -68,35 +74,6 @@ namespace astia::uki {
             u64 file_size;
             u64 memory_size;
             u64 align;
-        };
-
-        struct region_list {
-            boot::efi_memory_region entries[boot::efi_handoff_max_regions]{};
-            unsigned int            count = 0;
-
-            bool add(u64 base, u64 size, boot::efi_region_kind kind) {
-                if (size == 0)
-                    return true;
-
-                if (count != 0) {
-                    boot::efi_memory_region& last = entries[count - 1];
-
-                    if (last.kind == kind && last.base + last.size == base) {
-                        last.size += size;
-
-                        return true;
-                    }
-                }
-
-                if (count >= boot::efi_handoff_max_regions)
-                    return false;
-
-                entries[count] = {base, size, kind, 0};
-
-                ++count;
-
-                return true;
-            }
         };
 
         // File-scope so the loader never needs a multi-kilobyte stack frame:
@@ -211,45 +188,6 @@ namespace astia::uki {
             return entry != 0;
         }
 
-        boot::efi_region_kind classify(u32 type) {
-            switch (static_cast<efi::memory_type>(type)) {
-            case efi::memory_type::conventional:
-            case efi::memory_type::loader_code:
-            case efi::memory_type::loader_data:
-            case efi::memory_type::boot_services_code:
-            case efi::memory_type::boot_services_data:
-                return boot::efi_region_kind::usable;
-            case efi::memory_type::acpi_reclaim:
-            case efi::memory_type::acpi_nvs:
-                return boot::efi_region_kind::acpi;
-            case efi::memory_type::mmio:
-            case efi::memory_type::mmio_port_space:
-                return boot::efi_region_kind::mmio;
-            default:
-                return boot::efi_region_kind::reserved;
-            }
-        }
-
-        bool build_regions(const efi::memory_descriptor* descriptors, efi::uintn size,
-                           efi::uintn descriptor_size, region_list& list) {
-            list.count = 0;
-
-            const auto* base = reinterpret_cast<const u8*>(descriptors);
-
-            for (u64 offset = 0; offset + descriptor_size <= size;
-                 offset += descriptor_size) {
-                const auto* descriptor =
-                    reinterpret_cast<const efi::memory_descriptor*>(base + offset);
-
-                if (!list.add(descriptor->physical_start,
-                              descriptor->page_count * page_bytes,
-                              classify(descriptor->type)))
-                    return false;
-            }
-
-            return true;
-        }
-
         /// Usable regions that contain the initrd are split so the kernel
         /// never hands the initrd's pages to the frame allocator.
         bool carve_initrd(const region_list& source, region_list& target, u64 base,
@@ -308,8 +246,8 @@ namespace astia::uki {
                                 probe_result& probe) {
             void* interface = nullptr;
 
-            if (system_table->boot_services->handle_protocol(
-                    image, &efi::loaded_image_guid, &interface) != efi::success ||
+            if (system_table->services->handle_protocol(image, &efi::loaded_image_guid,
+                                                        &interface) != efi::success ||
                 interface == nullptr)
                 return;
 
@@ -322,9 +260,19 @@ namespace astia::uki {
         }
 
         void probe_configuration(efi::system_table* system_table, probe_result& probe) {
+            if (system_table->config_tables == nullptr)
+                return;
+
+            if (system_table->number_of_table_entries > configuration_table_limit) {
+                serial_write("UKI: configuration table count=");
+                serial_write_dec(system_table->number_of_table_entries);
+                serial_write(" exceeds limit, ACPI ignored\r\n");
+
+                return;
+            }
+
             for (efi::uintn i = 0; i < system_table->number_of_table_entries; ++i) {
-                const efi::configuration_table& entry =
-                    system_table->configuration_table[i];
+                const efi::configuration_table& entry = system_table->config_tables[i];
 
                 if (entry.vendor_guid.data1 != efi::acpi_2_table_guid.data1 ||
                     entry.vendor_guid.data2 != efi::acpi_2_table_guid.data2 ||
@@ -340,7 +288,7 @@ namespace astia::uki {
         void probe_framebuffer(efi::system_table* system_table, probe_result& probe) {
             void* interface = nullptr;
 
-            if (system_table->boot_services->locate_protocol(
+            if (system_table->services->locate_protocol(
                     &efi::graphics_output_guid, nullptr, &interface) != efi::success ||
                 interface == nullptr)
                 return;
@@ -381,8 +329,51 @@ namespace astia::uki {
             probe.have_framebuffer = true;
         }
 
-        void report(const probe_result& probe, const efi::memory_descriptor* descriptors,
-                    efi::uintn size, efi::uintn descriptor_size) {
+        void report_memory_map(memory_map_status status, const memory_map& map,
+                               const region_list* regions) {
+            serial_write("UKI: memory descriptors=");
+
+            if (status == memory_map_status::ok) {
+                u64 usable_bytes = 0;
+
+                if (regions != nullptr) {
+                    for (unsigned int i = 0; i < regions->count; ++i) {
+                        if (regions->entries[i].kind == boot::efi_region_kind::usable)
+                            usable_bytes += regions->entries[i].size;
+                    }
+                }
+
+                serial_write_dec(map.entry_count);
+                serial_write(" usable=");
+                serial_write_dec(usable_bytes >> 20);
+                serial_write(" MiB\r\n");
+
+                return;
+            }
+
+            serial_write("0 rejected: ");
+
+            switch (status) {
+            case memory_map_status::empty:
+                serial_write("empty map");
+                break;
+            case memory_map_status::descriptor_too_small:
+                serial_write("descriptor size=");
+                serial_write_dec(map.stride);
+                break;
+            case memory_map_status::size_inconsistent:
+                serial_write("map size=");
+                serial_write_dec(map.size);
+                break;
+            case memory_map_status::ok:
+                break;
+            }
+
+            serial_write("\r\n");
+        }
+
+        void report(const probe_result& probe, memory_map_status status,
+                    const memory_map& map, const region_list* regions) {
             serial_write("UKI: image ");
 
             if (probe.have_image) {
@@ -397,29 +388,7 @@ namespace astia::uki {
 
             serial_write("\r\n");
 
-            u64 descriptor_count = 0;
-            u64 usable_bytes     = 0;
-
-            if (descriptor_size != 0) {
-                const auto* base = reinterpret_cast<const u8*>(descriptors);
-
-                for (u64 offset = 0; offset + descriptor_size <= size;
-                     offset += descriptor_size) {
-                    const auto* descriptor =
-                        reinterpret_cast<const efi::memory_descriptor*>(base + offset);
-
-                    ++descriptor_count;
-
-                    if (classify(descriptor->type) == boot::efi_region_kind::usable)
-                        usable_bytes += descriptor->page_count * page_bytes;
-                }
-            }
-
-            serial_write("UKI: memory descriptors=");
-            serial_write_dec(descriptor_count);
-            serial_write(" usable=");
-            serial_write_dec(usable_bytes >> 20);
-            serial_write(" MiB\r\n");
+            report_memory_map(status, map, regions);
 
             serial_write("UKI: rsdp=");
 
@@ -460,12 +429,21 @@ namespace astia::uki {
 
                 unsigned int version = 0;
 
-                if (system_table->boot_services->get_memory_map(&size, descriptors, &key,
-                                                                &descriptor_size,
-                                                                &version) != efi::success)
+                if (system_table->services->get_memory_map(&size, descriptors, &key,
+                                                           &descriptor_size,
+                                                           &version) != efi::success)
                     return false;
 
-                if (!build_regions(descriptors, size, descriptor_size, staged_regions))
+                memory_map map;
+
+                if (validate_memory_map(descriptors, sizeof(descriptors), size,
+                                        descriptor_size, map) != memory_map_status::ok) {
+                    serial_write("UKI: refreshed memory map rejected\r\n");
+
+                    return false;
+                }
+
+                if (!build_regions(map, staged_regions))
                     return false;
 
                 if (!carve_initrd(staged_regions, final_regions, initrd_base,
@@ -474,7 +452,7 @@ namespace astia::uki {
 
                 fill_handoff(handoff, final_regions, probe, initrd_base, initrd_size);
 
-                if (system_table->boot_services->exit_boot_services(image, key) ==
+                if (system_table->services->exit_boot_services(image, key) ==
                     efi::success)
                     return true;
             }
@@ -484,8 +462,14 @@ namespace astia::uki {
     } // namespace
 
     bool boot_kernel(efi::handle image, efi::system_table* system_table) {
-        if (system_table == nullptr || system_table->boot_services == nullptr) {
+        if (system_table == nullptr || system_table->services == nullptr) {
             serial_write("UKI: boot services unavailable\r\n");
+
+            return false;
+        }
+
+        if (system_table->header.signature != system_table_signature) {
+            serial_write("UKI: invalid system table\r\n");
 
             return false;
         }
@@ -507,10 +491,20 @@ namespace astia::uki {
         unsigned int version = 0;
 
         const bool have_map =
-            system_table->boot_services->get_memory_map(
+            system_table->services->get_memory_map(
                 &size, descriptors, &key, &descriptor_size, &version) == efi::success;
 
-        report(probe, descriptors, have_map ? size : 0, descriptor_size);
+        if (!have_map)
+            serial_write("UKI: get_memory_map failed\r\n");
+
+        memory_map        map;
+        memory_map_status map_status = validate_memory_map(
+            descriptors, sizeof(descriptors), have_map ? size : 0, descriptor_size, map);
+
+        const bool regions_ok =
+            map_status == memory_map_status::ok && build_regions(map, staged_regions);
+
+        report(probe, map_status, map, regions_ok ? &staged_regions : nullptr);
 
         if (!probe.have_image) {
             serial_write("UKI: no loaded image\r\n");
@@ -544,8 +538,7 @@ namespace astia::uki {
         serial_write_hex(initrd.size);
         serial_write("\r\n");
 
-        if (!have_map ||
-            !build_regions(descriptors, size, descriptor_size, staged_regions)) {
+        if (!regions_ok) {
             serial_write("UKI: memory map unavailable\r\n");
 
             return false;
@@ -561,9 +554,9 @@ namespace astia::uki {
 
         efi::physical_address handoff_address = handoff_max_address;
 
-        if (system_table->boot_services->allocate_pages(
-                efi::allocate_max_address, efi::loader_data, handoff_pages,
-                &handoff_address) != efi::success) {
+        if (system_table->services->allocate_pages(efi::allocate_max_address,
+                                                   efi::loader_data, handoff_pages,
+                                                   &handoff_address) != efi::success) {
             serial_write("UKI: handoff allocation failed\r\n");
 
             return false;

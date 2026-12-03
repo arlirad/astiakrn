@@ -115,9 +115,9 @@ namespace astia::efi {
         handle                       standard_error_handle;
         simple_text_output_protocol* std_err;
         void*                        runtime_services;
-        boot_services*               boot_services;
+        boot_services*               services;
         uintn                        number_of_table_entries;
-        configuration_table*         configuration_table;
+        configuration_table*         config_tables;
     };
 
     struct boot_services {
@@ -166,7 +166,7 @@ namespace astia::efi {
     struct loaded_image_protocol {
         unsigned int       revision;
         handle             parent_handle;
-        system_table*      system_table;
+        system_table*      table;
         handle             device_handle;
         void*              file_path;
         void*              reserved;
@@ -214,8 +214,8 @@ namespace astia::efi {
     static_assert(sizeof(table_header) == 24);
     static_assert(sizeof(memory_descriptor) == 40);
     static_assert(__builtin_offsetof(system_table, con_out) == 64);
-    static_assert(__builtin_offsetof(system_table, boot_services) == 96);
-    static_assert(__builtin_offsetof(system_table, configuration_table) == 112);
+    static_assert(__builtin_offsetof(system_table, services) == 96);
+    static_assert(__builtin_offsetof(system_table, config_tables) == 112);
     static_assert(__builtin_offsetof(boot_services, get_memory_map) == 56);
     static_assert(__builtin_offsetof(boot_services, handle_protocol) == 152);
     static_assert(__builtin_offsetof(boot_services, exit_boot_services) == 232);
