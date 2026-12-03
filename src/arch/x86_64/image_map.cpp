@@ -35,20 +35,9 @@ namespace astia::arch::x86_64 {
         return true;
     }
 
-    bool protect_kernel_image_direct_map(page_map& map, u64 first_physical,
-                                         u64 end_physical) {
-        if (!page_aligned(first_physical) || !page_aligned(end_physical) ||
-            first_physical > end_physical)
-            return false;
-
-        constexpr page_flags flags = page_flags::present | page_flags::no_execute;
-
-        for (u64 physical = first_physical; physical < end_physical;
-             physical += mapping_page_size) {
-            if (!map.map_4k(kernel_base + physical, physical, flags))
-                return false;
-        }
-
-        return true;
+    bool protect_kernel_image_direct_map(page_map& map, u64 virtual_base,
+                                         const kernel_image_segment* segments,
+                                         usz                         count) {
+        return map_kernel_image_segments(map, virtual_base, segments, count);
     }
 } // namespace astia::arch::x86_64

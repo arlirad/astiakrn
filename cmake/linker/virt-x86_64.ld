@@ -95,9 +95,11 @@ SECTIONS
     }
 
     /* Handler descriptors are link-time data with function-pointer
-     * relocations. Keep them in a named, mapped read-only section so lld
-     * cannot place the orphan input section at an unmapped low address. */
-    . = ALIGN(8);
+     * relocations. Keep them in a named, mapped section so lld
+     * cannot place the orphan input section at an unmapped low address.
+     * Page-align the boundary: the paging step maps permissions per page and
+     * treats this span as writable, separate from the read-only rodata. */
+    . = ALIGN(4096);
     .aio_handlers : AT(ADDR(.aio_handlers) - kernel_image_base) {
         __start_astia_aio_handlers = .;
         KEEP(*(astia_aio_handlers))
@@ -171,6 +173,8 @@ SECTIONS
     PROVIDE_HIDDEN(__image_text_start = ADDR(.text) - kernel_image_base);
     PROVIDE_HIDDEN(__image_text_end = ADDR(.rodata) - kernel_image_base);
     PROVIDE_HIDDEN(__image_rodata_start = ADDR(.rodata) - kernel_image_base);
-    PROVIDE_HIDDEN(__image_rodata_end = ADDR(.data) - kernel_image_base);
+    PROVIDE_HIDDEN(__image_rodata_end = ADDR(.aio_handlers) - kernel_image_base);
+    PROVIDE_HIDDEN(__image_tables_start = ADDR(.aio_handlers) - kernel_image_base);
+    PROVIDE_HIDDEN(__image_tables_end = ADDR(.data) - kernel_image_base);
     PROVIDE_HIDDEN(__image_data_start = ADDR(.data) - kernel_image_base);
 }

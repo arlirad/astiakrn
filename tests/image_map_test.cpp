@@ -12,6 +12,7 @@ namespace {
     using astia::arch::x86_64::kernel_image_data_flags;
     using astia::arch::x86_64::kernel_image_rodata_flags;
     using astia::arch::x86_64::kernel_image_segment;
+    using astia::arch::x86_64::kernel_image_table_flags;
     using astia::arch::x86_64::kernel_image_text_flags;
     using astia::arch::x86_64::map_kernel_image_segments;
     using astia::arch::x86_64::protect_kernel_image_direct_map;
@@ -88,10 +89,11 @@ ASTIA_TEST(kernel_image_segments_map_wx_permissions) {
     const kernel_image_segment segments[] = {
         {phys, 0x2000, kernel_image_text_flags},
         {phys + 0x2000, 0x1000, kernel_image_rodata_flags},
-        {phys + 0x3000, 0x2000, kernel_image_data_flags},
+        {phys + 0x3000, 0x1000, kernel_image_table_flags},
+        {phys + 0x4000, 0x2000, kernel_image_data_flags},
     };
 
-    ASTIA_CHECK(map_kernel_image_segments(pm, astia::arch::image_base, segments, 3));
+    ASTIA_CHECK(map_kernel_image_segments(pm, astia::arch::image_base, segments, 4));
 
     check_entry(leaf_entry(pm.root(), astia::arch::image_base + phys), false, true);
     check_entry(leaf_entry(pm.root(), astia::arch::image_base + phys + 0x1000), false,
@@ -100,13 +102,15 @@ ASTIA_TEST(kernel_image_segments_map_wx_permissions) {
                 false);
     check_entry(leaf_entry(pm.root(), astia::arch::image_base + phys + 0x3000), true,
                 false);
-    check_entry(leaf_entry(pm.root(), astia::arch::image_base + phys + 0x4fff), true,
+    check_entry(leaf_entry(pm.root(), astia::arch::image_base + phys + 0x4000), true,
+                false);
+    check_entry(leaf_entry(pm.root(), astia::arch::image_base + phys + 0x5fff), true,
                 false);
 
     ASTIA_CHECK(pm.translate(astia::arch::image_base + phys + 0x123) == phys + 0x123);
 }
 
-ASTIA_TEST(kernel_image_direct_map_alias_is_read_only_nx) {
+ASTIA_TEST(kernel_image_direct_map_alias_carries_the_segment_permissions) {
     auto             pm   = make_map();
     const astia::u64 phys = astia_test::arena_base + 0x200000;
 
@@ -114,15 +118,32 @@ ASTIA_TEST(kernel_image_direct_map_alias_is_read_only_nx) {
     ASTIA_CHECK(
         pm.map_2m(astia::arch::kernel_base + phys + 0x200000, phys + 0x200000, rw));
 
-    ASTIA_CHECK(protect_kernel_image_direct_map(pm, phys + 0x1000, phys + 0x201000));
+    const kernel_image_segment segments[] = {
+        {phys + 0x1000, 0x1000, kernel_image_text_flags},
+        {phys + 0x2000, 0x1000, kernel_image_rodata_flags},
+        {phys + 0x3000, 0x1000, kernel_image_table_flags},
+        {phys + 0x4000, 0x1000, kernel_image_data_flags},
+    };
+
+    ASTIA_CHECK(protect_kernel_image_direct_map(pm, astia::arch::kernel_base, segments,
+                                                4));
 
     check_entry(leaf_entry(pm.root(), astia::arch::kernel_base + phys + 0x1000), false,
-                false);
-    check_entry(leaf_entry(pm.root(), astia::arch::kernel_base + phys + 0x200000), false,
-                false);
-    check_entry(leaf_entry(pm.root(), astia::arch::kernel_base + phys), true, true);
-    check_entry(leaf_entry(pm.root(), astia::arch::kernel_base + phys + 0x202000), true,
                 true);
+    check_entry(leaf_entry(pm.root(), astia::arch::kernel_base + phys + 0x2000), false,
+                false);
+    check_entry(leaf_entry(pm.root(), astia::arch::kernel_base + phys + 0x3000), true,
+                false);
+    check_entry(leaf_entry(pm.root(), astia::arch::kernel_base + phys + 0x4000), true,
+                false);
+
+    check_entry(leaf_entry(pm.root(), astia::arch::kernel_base + phys), true, true);
+    check_entry(leaf_entry(pm.root(), astia::arch::kernel_base + phys + 0x5000), true,
+                true);
+    check_entry(leaf_entry(pm.root(), astia::arch::kernel_base + phys + 0x200000), true,
+                true);
+
+    ASTIA_CHECK(pm.translate(astia::arch::kernel_base + phys + 0x321) == phys + 0x321);
 }
 
 ASTIA_TEST(kernel_image_mapping_rejects_unaligned_spans) {
@@ -134,5 +155,8 @@ ASTIA_TEST(kernel_image_mapping_rejects_unaligned_spans) {
     };
 
     ASTIA_CHECK(!map_kernel_image_segments(pm, astia::arch::image_base, unaligned, 1));
-    ASTIA_CHECK(!protect_kernel_image_direct_map(pm, phys + 1, phys + 0x1000));
+    ASTIA_CHECK(
+        !protect_kernel_image_direct_map(pm, astia::arch::kernel_base, unaligned, 1));
+    ASTIA_CHECK(
+        !protect_kernel_image_direct_map(pm, astia::arch::kernel_base, nullptr, 1));
 }

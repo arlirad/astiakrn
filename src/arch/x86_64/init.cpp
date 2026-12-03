@@ -33,6 +33,8 @@ extern "C" char __image_text_start[];
 extern "C" char __image_text_end[];
 extern "C" char __image_rodata_start[];
 extern "C" char __image_rodata_end[];
+extern "C" char __image_tables_start[];
+extern "C" char __image_tables_end[];
 extern "C" char __image_data_start[];
 
 namespace astia::arch {
@@ -174,8 +176,7 @@ namespace astia::arch::x86_64 {
         // linker-provided boundaries, then mapped twice: at image_base (where
         // the kernel links) and at its identity address (the boot window the
         // loader and the boot stack still use).
-        const u64 phys_start = reinterpret_cast<u64>(__kernel_start);
-        const u64 phys_end   = reinterpret_cast<u64>(__kernel_end);
+        const u64 phys_end = reinterpret_cast<u64>(__kernel_end);
 
         const kernel_image_segment segments[] = {
             image_span(__image_boot_headers_start, __image_boot_headers_end,
@@ -189,6 +190,8 @@ namespace astia::arch::x86_64 {
             image_span(__image_text_start, __image_text_end, kernel_image_text_flags),
             image_span(__image_rodata_start, __image_rodata_end,
                        kernel_image_rodata_flags),
+            image_span(__image_tables_start, __image_tables_end,
+                       kernel_image_table_flags),
             image_span(__image_data_start, __kernel_end, kernel_image_data_flags),
         };
 
@@ -202,7 +205,7 @@ namespace astia::arch::x86_64 {
 
         // kernel_base + physical aliases the same frames; leaving it writable
         // (or executable) would make the image window's W^X cosmetic.
-        if (!protect_kernel_image_direct_map(map, phys_start, phys_end))
+        if (!protect_kernel_image_direct_map(map, kernel_base, segments, segment_count))
             return false;
 
         // Publish the heap window: it starts right after the image in the
