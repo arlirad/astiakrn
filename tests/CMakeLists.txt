@@ -3256,7 +3256,7 @@ if (ARCH STREQUAL "x86_64")
                 "astia: relative ro ok"
                 "astia: exec repeat ok"
                 "astia: dyn tls clone ok"
-                "astia: dl binding enospc ok"
+                "astia: dl binding growth ok"
                 "astia: ifunc ok"
                 "astia: sigpipe ok"
                 "astia: setpgid exec ok"
@@ -3297,7 +3297,7 @@ if (ARCH STREQUAL "x86_64")
                 "astia: exec repeat ok"
                 "astia: exec argv limits ok"
                 "astia: dyn tls clone ok"
-                "astia: dl binding enospc ok"
+                "astia: dl binding growth ok"
         )
 
         astia_add_qemu_boot_test(astia_initrd_boot_zstd
@@ -3316,7 +3316,7 @@ if (ARCH STREQUAL "x86_64")
                 "astia: exec repeat ok"
                 "astia: exec argv limits ok"
                 "astia: dyn tls clone ok"
-                "astia: dl binding enospc ok"
+                "astia: dl binding growth ok"
         )
 
         astia_add_qemu_boot_test(astia_production_init_exit
