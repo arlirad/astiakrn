@@ -307,8 +307,9 @@ namespace {
 
         make_echo_request(frame);
 
-        for (usz index = datagram_size; index < sizeof frame; ++index)
+        for (usz index = datagram_size; index < sizeof frame; ++index) {
             frame[index] = 0xa5;
+        }
 
         // The backing span holds a full, valid echo request, but the declared
         // packet length ends inside the ICMP body.  The parser must reject the
@@ -326,8 +327,9 @@ namespace {
 
         make_echo_request(frame);
 
-        for (usz index = datagram_size; index < sizeof frame; ++index)
+        for (usz index = datagram_size; index < sizeof frame; ++index) {
             frame[index] = 0xa5;
+        }
 
         astia::net::packet_view request{};
 
@@ -339,8 +341,9 @@ namespace {
 
         assert(length == datagram_size - 20);
 
-        for (usz index = 0; index < payload_size; ++index)
+        for (usz index = 0; index < payload_size; ++index) {
             assert(message[8 + index] == frame[28 + index]);
+        }
     }
 
     void test_receive_ignores_foreign_destination() {

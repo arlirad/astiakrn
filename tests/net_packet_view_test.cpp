@@ -17,8 +17,9 @@ namespace {
         u8 backing[64]{};
 
         padded_packet() {
-            for (usz index = 0; index < sizeof backing; ++index)
+            for (usz index = 0; index < sizeof backing; ++index) {
                 backing[index] = static_cast<u8>(index + 1);
+            }
         }
 
         packet_view view(u32 declared) const {
@@ -151,15 +152,17 @@ ASTIA_TEST(packet_view_copy_to_stops_at_declared_length) {
 
     u8 out[64]{};
 
-    for (usz index = 0; index < sizeof out; ++index)
+    for (usz index = 0; index < sizeof out; ++index) {
         out[index] = 0xa5;
+    }
 
     ASTIA_CHECK(!view.copy_to(out, 17));
     ASTIA_CHECK(out[0] == 0xa5);
     ASTIA_CHECK(view.copy_to(out, 16));
 
-    for (usz index = 0; index < 16; ++index)
+    for (usz index = 0; index < 16; ++index) {
         ASTIA_CHECK(out[index] == static_cast<u8>(index + 1));
+    }
 
     ASTIA_CHECK(out[16] == 0xa5);
 }
@@ -180,7 +183,8 @@ ASTIA_TEST(packet_view_split_backing_is_bounded_by_length) {
     ASTIA_CHECK(view.slice(2, 4).empty());
 
     const packet_view across = view.slice(2, 3);
-    u8                out[3]{};
+
+    u8 out[3]{};
 
     ASTIA_CHECK(across.remaining() == 3);
     ASTIA_CHECK(across.copy_to(out, 3));
