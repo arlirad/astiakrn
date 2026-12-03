@@ -6,6 +6,7 @@
 #include <astia/core/task.hpp>
 #include <astia/core/timer.hpp>
 #include <astia/dev/tty_input.hpp>
+#include <astia/hw/pci.hpp>
 #include <astia/mm/dma_buffer.hpp>
 #include <astia/module.hpp>
 
@@ -19,12 +20,11 @@ namespace astia::usb::xhci {
 
     namespace {
 #ifdef ASTIA_USB_TEST_BAR_MAP_FAILURE
-        bool map_bar(astia::hw::pci_device&, astia::module::pci_mmio_region&) {
+        bool map_bar(astia::hw::pci_device&, astia::hw::pci_mmio_region&) {
             return false;
         }
 #else
-        bool map_bar(astia::hw::pci_device&          device,
-                     astia::module::pci_mmio_region& region) {
+        bool map_bar(astia::hw::pci_device& device, astia::hw::pci_mmio_region& region) {
             return region.acquire(device, 0);
         }
 #endif
@@ -141,22 +141,22 @@ namespace astia::usb::xhci {
 
             enumeration_engine enumerator_{*this};
 
-            bool                           enumerating_      = false;
-            unsigned                       command_enqueue_  = 0;
-            bool                           command_cycle_    = true;
-            unsigned                       event_dequeue_    = 0;
-            bool                           event_cycle_      = true;
-            uint64_t                       command_physical_ = 0;
-            uint64_t                       event_physical_   = 0;
-            uint8_t                        next_address_     = 1;
-            uint8_t                        slot_             = 0;
-            bool                           started_          = false;
-            bool                           quarantined_      = false;
-            astia::module::pci_mmio_region bar_{};
-            bool                           bus_master_changed_ = false;
-            bool                           msix_modified_      = false;
-            uint16_t                       original_command_   = 0;
-            uint16_t                       original_msix_      = 0;
+            bool                       enumerating_      = false;
+            unsigned                   command_enqueue_  = 0;
+            bool                       command_cycle_    = true;
+            unsigned                   event_dequeue_    = 0;
+            bool                       event_cycle_      = true;
+            uint64_t                   command_physical_ = 0;
+            uint64_t                   event_physical_   = 0;
+            uint8_t                    next_address_     = 1;
+            uint8_t                    slot_             = 0;
+            bool                       started_          = false;
+            bool                       quarantined_      = false;
+            astia::hw::pci_mmio_region bar_{};
+            bool                       bus_master_changed_ = false;
+            bool                       msix_modified_      = false;
+            uint16_t                   original_command_   = 0;
+            uint16_t                   original_msix_      = 0;
 
             astia::core::spinlock keyboard_lock_{};
             hid::input_sink       keyboard_sink_{nullptr, keyboard_tty_put};
@@ -185,7 +185,7 @@ namespace astia::usb::xhci {
 
             void rollback_pci() {
                 if (msix_modified_) {
-                    (void) astia::module::pci_restore_msix(pci_, original_msix_);
+                    (void) astia::hw::pci_restore_msix(pci_, original_msix_);
 
                     msix_modified_ = false;
                 }
@@ -194,7 +194,7 @@ namespace astia::usb::xhci {
                     (void) bar_.release();
 
                 if (bus_master_changed_) {
-                    (void) astia::module::pci_disable_bus_master(pci_);
+                    (void) astia::hw::pci_disable_bus_master(pci_);
 
                     bus_master_changed_ = false;
                 }
@@ -1023,17 +1023,17 @@ namespace astia::usb::xhci {
                     return -19;
 
                 pci_                = device;
-                original_command_   = astia::module::pci_read16(pci_, 0x04);
+                original_command_   = astia::hw::pci_read16(pci_, 0x04);
                 bus_master_changed_ = (original_command_ & (1u << 2)) == 0;
 
-                if (!astia::module::pci_enable_bus_master(pci_))
+                if (!astia::hw::pci_enable_bus_master(pci_))
                     return rollback_pci(), -19;
 
                 if (pci_->interrupt.msix)
-                    original_msix_ = astia::module::pci_read16(
+                    original_msix_ = astia::hw::pci_read16(
                         pci_, static_cast<uint16_t>(pci_->interrupt.capability + 2));
 
-                if (!astia::module::pci_disable_msix(pci_))
+                if (!astia::hw::pci_disable_msix(pci_))
                     return rollback_pci(), -19;
 
                 msix_modified_ = pci_->interrupt.msix;
@@ -1041,9 +1041,9 @@ namespace astia::usb::xhci {
                 if (!map_bar(*pci_, bar_)) {
                     rollback_pci();
 #ifdef ASTIA_USB_TEST_BAR_MAP_FAILURE
-                    const uint16_t control = astia::module::pci_read16(
+                    const uint16_t control = astia::hw::pci_read16(
                         pci_, static_cast<uint16_t>(pci_->interrupt.capability + 2));
-                    const uint16_t command = astia::module::pci_read16(pci_, 0x04);
+                    const uint16_t command = astia::hw::pci_read16(pci_, 0x04);
 
                     const bool restored =
                         (control & 0xc000u) == (original_msix_ & 0xc000u) &&
@@ -1197,7 +1197,7 @@ namespace astia::usb::xhci {
         if (!pci_match(device))
             return -19;
 
-        astia::module::pci_mmio_region region;
+        astia::hw::pci_mmio_region region;
 
         if (!region.acquire(*device, 0))
             return -19;

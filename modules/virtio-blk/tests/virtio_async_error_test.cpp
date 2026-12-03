@@ -1,3 +1,4 @@
+#include <astia/hw/pci.hpp>
 #include <astia/io.hpp>
 #include <astia/mm/dma_buffer.hpp>
 
@@ -91,12 +92,12 @@ namespace astia::mm {
 #include "../virtio_blk.cpp"
 }
 
-namespace astia::module {
-    bool pci_disable_bus_master(hw::pci_device&) {
+namespace astia::hw {
+    bool pci_disable_bus_master(pci_device&) {
         return true;
     }
 
-    bool pci_map_bar(hw::pci_device& device, u8 index) {
+    bool pci_map_bar(pci_device& device, u8 index) {
         if (device.bars[index].mapped_valid)
             return false;
 
@@ -105,7 +106,7 @@ namespace astia::module {
         return true;
     }
 
-    bool pci_unmap_bar(hw::pci_device& device, u8 index) {
+    bool pci_unmap_bar(pci_device& device, u8 index) {
         if (!device.bars[index].mapped_valid)
             return false;
 
@@ -113,7 +114,7 @@ namespace astia::module {
 
         return true;
     }
-}
+} // namespace astia::hw
 
 namespace {
     struct fake_device {

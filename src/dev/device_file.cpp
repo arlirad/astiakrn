@@ -5,8 +5,23 @@
 #include <astia/atomic.hpp>
 #include <astia/dev/blk/blkdev.hpp>
 #include <astia/mapping.hpp>
+#include <astia/mm/share.hpp>
 
 namespace astia::dev {
+    namespace {
+        image_owner_resolve owner_resolve_hook = nullptr;
+        image_owner_retain  owner_retain_hook  = nullptr;
+        image_owner_release owner_release_hook = nullptr;
+    } // namespace
+
+    void set_device_file_owner_hooks(image_owner_resolve resolve,
+                                     image_owner_retain  retain,
+                                     image_owner_release release) {
+        owner_resolve_hook = resolve;
+        owner_retain_hook  = retain;
+        owner_release_hook = release;
+    }
+
     device_file::~device_file() {
         // The device object may be the last reference to module-instantiated
         // code; destroy it while the image reference is still held.
@@ -330,5 +345,34 @@ namespace astia::dev {
         end_operation();
 
         return result;
+    }
+
+    mm::shptr<device_file> make_device_file(const mm::shptr<device>& device,
+                                            hw::owner_id             owner) {
+        auto file = mm::share<device_file>(device);
+
+        if (!file)
+            return {};
+
+        // A driver callback runs outside the module entrypoint; the registry
+        // records its owner on the driver and the callback passes it in.  An
+        // unspecified owner (or kernel_owner) resolves to whatever module, if
+        // any, is executing on this thread, so callers inside module_main still
+        // pin their image.
+        if (owner == hw::kernel_owner && owner_resolve_hook != nullptr)
+            owner = owner_resolve_hook();
+
+        if (owner_retain_hook == nullptr)
+            return {};
+
+        void* image_hold = nullptr;
+
+        if (!owner_retain_hook(owner, &image_hold))
+            return {};
+
+        file->image_hold_    = image_hold;
+        file->image_release_ = owner_release_hook;
+
+        return file;
     }
 } // namespace astia::dev

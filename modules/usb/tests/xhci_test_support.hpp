@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/hw/pci.hpp>
 #include <astia/mm/dma_buffer.hpp>
 #include <astia/module.hpp>
 
@@ -279,8 +280,8 @@ namespace astia::hw {
     }
 } // namespace astia::hw
 
-namespace astia::module {
-    bool pci_enable_bus_master(hw::pci_device& device) {
+namespace astia::hw {
+    bool pci_enable_bus_master(pci_device& device) {
         device.bus_master_enabled = true;
 
         ++xhci_test::bus_master_enables;
@@ -288,7 +289,7 @@ namespace astia::module {
         return true;
     }
 
-    bool pci_disable_bus_master(hw::pci_device& device) {
+    bool pci_disable_bus_master(pci_device& device) {
         device.bus_master_enabled = false;
 
         ++xhci_test::bus_master_disables;
@@ -296,19 +297,19 @@ namespace astia::module {
         return true;
     }
 
-    bool pci_disable_msix(hw::pci_device&) {
+    bool pci_disable_msix(pci_device&) {
         ++xhci_test::msix_disables;
 
         return true;
     }
 
-    bool pci_restore_msix(hw::pci_device&, u16) {
+    bool pci_restore_msix(pci_device&, u16) {
         ++xhci_test::msix_restores;
 
         return true;
     }
 
-    bool pci_map_bar(hw::pci_device& device, u8 index) {
+    bool pci_map_bar(pci_device& device, u8 index) {
         device.bars[index].mapped_valid = true;
 
         ++xhci_test::map_count;
@@ -316,7 +317,7 @@ namespace astia::module {
         return true;
     }
 
-    bool pci_unmap_bar(hw::pci_device& device, u8 index) {
+    bool pci_unmap_bar(pci_device& device, u8 index) {
         device.bars[index].mapped_valid = false;
 
         ++xhci_test::unmap_count;
@@ -324,18 +325,21 @@ namespace astia::module {
         return true;
     }
 
-    u64 pci_bar_mapped(const hw::pci_device&, u8) {
+    u64 pci_bar_mapped(const pci_device&, u8) {
         return reinterpret_cast<u64>(xhci_test::bar_storage);
     }
 
-    u64 pci_bar_size(const hw::pci_device&, u8) {
+    u64 pci_bar_size(const pci_device&, u8) {
         return xhci_test::bar_size;
     }
 
-    u16 pci_read16(const hw::pci_device&, u16) {
+    u16 pci_read16(const pci_device&, u16) {
         return 0;
     }
 
+} // namespace astia::module
+
+namespace astia::module {
     void log(const char*, const char*) {}
 
     void log_u64(const char*, const char*, u64) {}

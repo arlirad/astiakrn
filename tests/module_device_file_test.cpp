@@ -34,6 +34,14 @@ namespace astia::proc {
     }
 } // namespace astia::proc
 
+namespace astia::proc {
+    class process;
+
+    process* current_process() {
+        return nullptr;
+    }
+} // namespace astia::proc
+
 namespace {
     using astia::u32;
     using astia::u64;
@@ -89,6 +97,8 @@ namespace {
         ASTIA_CHECK(astia::mm::heap::init());
         ASTIA_CHECK(astia::fs::init());
         ASTIA_CHECK(astia::fs::activate_device_namespace() == 0);
+
+        astia::mod::install_owner_hooks();
 
         initialized = true;
     }

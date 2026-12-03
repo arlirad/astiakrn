@@ -50,9 +50,7 @@ add_library(mod STATIC
         ${ASTIA_MOD_SYSCALL_SOURCES}
         ${ASTIA_DEVFS_MODULE_BLOB}
         exports.cpp
-        module_driver.cpp
         module.cpp
-        module_device_file.cpp
         module_image.cpp
         irq_route.cpp
         init.cpp
