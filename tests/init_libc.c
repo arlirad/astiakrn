@@ -2307,20 +2307,24 @@ static void* libc_cancel_sem_worker(void* opaque) {
     return result;
 }
 
-static volatile int          altstack_calls;
-static volatile int          altstack_failed;
-static stack_t               altstack_expected;
-static volatile int          child_info_seen;
-static volatile unsigned int child_status_calls;
-static siginfo_t             child_info;
-static volatile int          user_signal_info_seen;
-static siginfo_t             user_signal_info;
-static volatile uintptr_t    fault_expected_addr;
-static volatile int          fault_expected_code;
-static int                   abort_pipe_write_fd   = -1;
-static int                   sigcont_pipe_write_fd = -1;
-static const char            wx_rodata[]           = "astia-w^x-rodata";
-static unsigned char         wx_data_code[8];
+static volatile int           altstack_calls;
+static volatile int           altstack_failure;
+static volatile int           altstack_failure_errno;
+static volatile uintptr_t     altstack_observed_sp;
+static volatile unsigned long altstack_observed_size;
+static volatile int           altstack_observed_flags;
+static stack_t                altstack_expected;
+static volatile int           child_info_seen;
+static volatile unsigned int  child_status_calls;
+static siginfo_t              child_info;
+static volatile int           user_signal_info_seen;
+static siginfo_t              user_signal_info;
+static volatile uintptr_t     fault_expected_addr;
+static volatile int           fault_expected_code;
+static int                    abort_pipe_write_fd   = -1;
+static int                    sigcont_pipe_write_fd = -1;
+static const char             wx_rodata[]           = "astia-w^x-rodata";
+static unsigned char          wx_data_code[8];
 
 static void wx_fault_handler(int signal_number) {
     (void) signal_number;
@@ -2367,15 +2371,52 @@ static void altstack_handler(int signal_number) {
 
     (void) signal_number;
 
-    if (sigaltstack(NULL, &current) != 0 || current.ss_sp != altstack_expected.ss_sp ||
-        current.ss_size != altstack_expected.ss_size ||
-        (current.ss_flags & SS_ONSTACK) == 0)
-        altstack_failed = 1;
+    if (sigaltstack(NULL, &current) != 0) {
+        altstack_failure_errno = errno;
+        altstack_failure       = 1;
+    }
+    else {
+        altstack_observed_sp    = (uintptr_t) current.ss_sp;
+        altstack_observed_size  = (unsigned long) current.ss_size;
+        altstack_observed_flags = current.ss_flags;
+
+        if (current.ss_sp != altstack_expected.ss_sp)
+            altstack_failure = 2;
+        else if (current.ss_size != altstack_expected.ss_size)
+            altstack_failure = 3;
+        else if ((current.ss_flags & SS_ONSTACK) == 0)
+            altstack_failure = 4;
+    }
 
     ++altstack_calls;
 
     if (altstack_calls == 1)
         raise(SIGUSR1);
+}
+
+static void altstack_report_failure(void) {
+    if (altstack_calls == 0) {
+        mark("astia: altstack handler never ran (calls=%d)\n", altstack_calls);
+
+        return;
+    }
+
+    if (altstack_failure == 0) {
+        mark("astia: altstack handler calls=%d, expected 2\n", altstack_calls);
+
+        return;
+    }
+
+    if (altstack_failure == 1) {
+        mark("astia: altstack query failed errno=%d\n", altstack_failure_errno);
+
+        return;
+    }
+
+    mark("astia: altstack handler ran on sp=%p size=%lu flags=%d, expected sp=%p "
+         "size=%lu flags=SS_ONSTACK\n",
+         (void*) altstack_observed_sp, altstack_observed_size, altstack_observed_flags,
+         altstack_expected.ss_sp, (unsigned long) altstack_expected.ss_size);
 }
 
 static void abort_handler(int signal_number) {
@@ -4544,9 +4585,19 @@ int main(int argc, char** argv) {
         action.sa_flags    = SA_ONSTACK;
         action.sa_restorer = 0;
 
-        if (sigaction(SIGUSR1, &action, NULL) != 0 || raise(SIGUSR1) != 0 ||
-            altstack_calls != 2 || altstack_failed)
+        if (sigaction(SIGUSR1, &action, NULL) != 0 || raise(SIGUSR1) != 0) {
+            mark("astia: altstack signal setup failed\n");
+
             return 59;
+        }
+
+        if (altstack_calls != 2 || altstack_failure != 0) {
+            altstack_report_failure();
+
+            return 59;
+        }
+
+        mark("astia: altstack ok calls=%d\n", altstack_calls);
 
         if (sigaltstack(NULL, &old) != 0 || old.ss_flags != 0)
             return 60;
