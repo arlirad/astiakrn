@@ -223,8 +223,10 @@ namespace astia::mod {
             return false;
 
         // Module code registers drivers through the kernel registry; resolve
-        // those registrations to the module that is running.
+        // those registrations to the module that is running, and pin the
+        // image for every probe/start/selftest lease.
         hw::set_owner_resolver(&active_driver_owner);
+        hw::set_owner_lifetime_hooks({&hold_owner, &release_owner});
 
         // Network link drivers use the same owner resolution, and every bind
         // lease holds a module reference so unload waits for in-flight
