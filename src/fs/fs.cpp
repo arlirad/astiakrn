@@ -1734,7 +1734,8 @@ namespace astia::fs {
         return path_service::resolve_from(root, path, buffer, capacity, follow_final);
     }
 
-    long make_symlink(const char* target, const char* path) {
+    long make_symlink(const char* target, const char* path,
+                      const creation_attributes& attributes) {
         if (target == nullptr || path == nullptr || path[0] != '/')
             return -EINVAL;
 
@@ -1751,8 +1752,8 @@ namespace astia::fs {
         if (operation.instance()->read_only())
             return -EROFS;
 
-        return operation.instance()->symlink(target,
-                                             relative_path(*operation.entry(), resolved));
+        return operation.instance()->symlink(
+            target, relative_path(*operation.entry(), resolved), attributes);
     }
 
     long read_symlink(const char* path, char* buffer, u32 capacity) {

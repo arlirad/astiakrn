@@ -154,9 +154,12 @@ namespace astia::fs {
     }
 
     /// Final metadata for a node created by an open or by a namespace
-    /// creation call (mkdir/mkfifo).  A filesystem applies it while the node is
-    /// still unpublished, so no observer can see the temporary default
+    /// creation call (mkdir/mkfifo/symlink).  A filesystem applies it while the
+    /// node is still unpublished, so no observer can see the temporary default
     /// permissions and no later pathname lookup decides the owner.
+    ///
+    /// For a symlink this describes the link itself, with lchown semantics:
+    /// it is never the owner of the target the link names.
     struct creation_attributes {
         file_permissions permissions{};
         uid_t            uid{};

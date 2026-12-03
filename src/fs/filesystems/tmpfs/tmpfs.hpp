@@ -266,7 +266,8 @@ namespace astia::fs::filesystems {
                                        file_permissions permissions) override;
         long            chown(const char* path, uid_t uid, gid_t gid) override;
         long chown_verified(const char* path, u64 inode, uid_t uid, gid_t gid) override;
-        long symlink(const char* target, const char* path) override;
+        long symlink(const char* target, const char* path,
+                     const creation_attributes& attributes) override;
         long readlink(const char* path, char* buffer, u32 capacity) const override;
 
         private:
