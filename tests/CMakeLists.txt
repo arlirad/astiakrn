@@ -479,6 +479,12 @@ astia_add_host_test(astia_core_name_test
         core_name_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/name.cpp)
 astia_add_test_label(astia_core_name_test "deterministic;core")
+astia_add_host_test(astia_resume_queue_init_test
+        resume_queue_init_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/init.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp)
+target_compile_definitions(astia_resume_queue_init_test PRIVATE ASTIA_HOST_TEST=1)
+astia_add_test_label(astia_resume_queue_init_test "core;host;deterministic")
 astia_add_host_test(astia_utsname_test utsname_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/identity.cpp)
 add_test(NAME astia_kernel_stack_usage_budget
