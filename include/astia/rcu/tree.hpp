@@ -86,97 +86,20 @@ namespace astia::rcu {
         bool insert(Key key, u32 generation, const T& value) {
             core::spinlock_guard guard(_writer);
 
-            const u32 wanted = key_bits(key);
+            return insert_locked(key, generation, value);
+        }
 
-            node* root = _root.load(memory_order::relaxed);
-            if (root == nullptr) {
-                node* leaf = make_leaf(key, generation, value);
-                if (leaf == nullptr)
-                    return false;
+        /// Like insert(), but runs `predicate` under the writer lock before
+        /// publishing.  Registration uses this to keep the per-uid process
+        /// count and the insertion atomic without a second registry lock.
+        template <typename Predicate>
+        bool insert_if(Key key, u32 generation, const T& value, Predicate predicate) {
+            core::spinlock_guard guard(_writer);
 
-                publish(leaf);
-                (void) _size.fetch_add(1, memory_order::relaxed);
-
-                return true;
-            }
-
-            node* path[32]{};
-
-            u32 sides[32]{};
-            u32 depth = 0;
-
-            node* current = root;
-
-            while (current != nullptr && !current->leaf) {
-                if (depth >= 32)
-                    return false;
-
-                path[depth]  = current;
-                sides[depth] = (wanted >> current->bit) & 1u;
-                current      = current->child[sides[depth]];
-
-                ++depth;
-            }
-
-            if (current == nullptr || key_bits(current->key) == wanted)
+            if (!predicate())
                 return false;
 
-            const u32 new_bit = highest_bit(wanted ^ key_bits(current->key));
-
-            u32 level = 0;
-
-            while (level < depth && path[level]->bit > new_bit) {
-                ++level;
-            }
-
-            node* subtree = level == 0 ? root : path[level - 1]->child[sides[level - 1]];
-
-            node* leaf = make_leaf(key, generation, value);
-            if (leaf == nullptr)
-                return false;
-
-            node* branch = allocate_node();
-            if (branch == nullptr) {
-                release_node(leaf);
-
-                return false;
-            }
-
-            const u32 side = (wanted >> new_bit) & 1u;
-
-            branch->bit              = new_bit;
-            branch->child[side]      = leaf;
-            branch->child[1u - side] = subtree;
-
-            retain_node(subtree);
-
-            node* new_root = branch;
-
-            for (u32 i = level; i != 0; --i) {
-                node* old = path[i - 1];
-
-                const u32 old_side = sides[i - 1];
-
-                node* clone = allocate_node();
-                if (clone == nullptr) {
-                    release_node(new_root);
-
-                    return false;
-                }
-
-                clone->bit                  = old->bit;
-                clone->child[old_side]      = new_root;
-                clone->child[1u - old_side] = old->child[1u - old_side];
-
-                retain_node(old->child[1u - old_side]);
-
-                new_root = clone;
-            }
-
-            publish(new_root);
-            (void) _size.fetch_add(1, memory_order::relaxed);
-
-            return true;
+            return insert_locked(key, generation, value);
         }
 
         /// Unlink a key and copy its value into `removed`.  Readers that still
@@ -193,6 +116,7 @@ namespace astia::rcu {
             node* path[32]{};
 
             u32 sides[32]{};
+
             u32 depth = 0;
 
             node* current = root;
@@ -338,6 +262,100 @@ namespace astia::rcu {
         }
 
         private:
+        bool insert_locked(Key key, u32 generation, const T& value) {
+            const u32 wanted = key_bits(key);
+
+            node* root = _root.load(memory_order::relaxed);
+            if (root == nullptr) {
+                node* leaf = make_leaf(key, generation, value);
+                if (leaf == nullptr)
+                    return false;
+
+                publish(leaf);
+                (void) _size.fetch_add(1, memory_order::relaxed);
+
+                return true;
+            }
+
+            node* path[32]{};
+
+            u32 sides[32]{};
+            u32 depth = 0;
+
+            node* current = root;
+
+            while (current != nullptr && !current->leaf) {
+                if (depth >= 32)
+                    return false;
+
+                path[depth]  = current;
+                sides[depth] = (wanted >> current->bit) & 1u;
+                current      = current->child[sides[depth]];
+
+                ++depth;
+            }
+
+            if (current == nullptr || key_bits(current->key) == wanted)
+                return false;
+
+            const u32 new_bit = highest_bit(wanted ^ key_bits(current->key));
+
+            u32 level = 0;
+
+            while (level < depth && path[level]->bit > new_bit) {
+                ++level;
+            }
+
+            node* subtree = level == 0 ? root : path[level - 1]->child[sides[level - 1]];
+
+            node* leaf = make_leaf(key, generation, value);
+            if (leaf == nullptr)
+                return false;
+
+            node* branch = allocate_node();
+            if (branch == nullptr) {
+                release_node(leaf);
+
+                return false;
+            }
+
+            const u32 side = (wanted >> new_bit) & 1u;
+
+            branch->bit              = new_bit;
+            branch->child[side]      = leaf;
+            branch->child[1u - side] = subtree;
+
+            retain_node(subtree);
+
+            node* new_root = branch;
+
+            for (u32 i = level; i != 0; --i) {
+                node* old = path[i - 1];
+
+                const u32 old_side = sides[i - 1];
+
+                node* clone = allocate_node();
+                if (clone == nullptr) {
+                    release_node(new_root);
+
+                    return false;
+                }
+
+                clone->bit                  = old->bit;
+                clone->child[old_side]      = new_root;
+                clone->child[1u - old_side] = old->child[1u - old_side];
+
+                retain_node(old->child[1u - old_side]);
+
+                new_root = clone;
+            }
+
+            publish(new_root);
+            (void) _size.fetch_add(1, memory_order::relaxed);
+
+            return true;
+        }
+
         static u32 key_bits(Key key) {
             return static_cast<u32>(key);
         }

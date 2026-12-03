@@ -6,9 +6,7 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/platform.hpp>
-#include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
-#include <astia/core/spinlock.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/rcu/tree.hpp>
 
@@ -38,8 +36,6 @@ namespace astia::proc {
         // The kernel never destroys it.
         alignas(process_registry) u8 registry_storage[sizeof(process_registry)];
         process_registry* registry = nullptr;
-        // Registration is the only serialized path; lookups stay lock-free.
-        core::spinlock registry_admin_lock;
 
         bool is_live(const process* value) {
             return value != nullptr && value->state() != process_state::zombie &&
@@ -49,8 +45,6 @@ namespace astia::proc {
         bool take_registered(pid_t id, mm::shptr<process>& taken) {
             if (registry == nullptr)
                 return false;
-
-            arch::interrupt_spinlock_guard guard(registry_admin_lock);
 
             return registry->remove(raw_id(id), taken);
         }
@@ -65,25 +59,15 @@ namespace astia::proc {
         }
     }
 
-    bool register_process(const mm::shptr<process>& value, u64 nproc_limit) {
+    bool register_process(const mm::shptr<process>& value) {
         if (!value || registry == nullptr)
             return false;
 
-        arch::interrupt_spinlock_guard guard(registry_admin_lock);
+        const u64 limit = value->child_process_limit();
 
-        if (nproc_limit != ~u64{0}) {
-            u64 used = 0;
-
-            registry->for_each([&](u32, u32, const mm::shptr<process>& entry) {
-                if (raw_id(entry->pid()) != 0 && entry->uid() == value->uid())
-                    ++used;
-            });
-
-            if (used >= nproc_limit)
-                return false;
-        }
-
-        return registry->insert(raw_id(value->pid()), 0, value);
+        return registry->insert_if(raw_id(value->pid()), 0, value, [&] {
+            return limit == ~u64{0} || registry->size() < limit;
+        });
     }
 
     bool unregister_process(process* value) {
@@ -92,19 +76,15 @@ namespace astia::proc {
 
         mm::shptr<process> removed;
 
-        {
-            arch::interrupt_spinlock_guard guard(registry_admin_lock);
-
-            if (!registry->remove(raw_id(value->pid()), removed))
-                return false;
-        }
+        if (!registry->remove(raw_id(value->pid()), removed))
+            return false;
 
         return static_cast<bool>(removed);
     }
 
     pid_t allocate_pid() {
         return pid_from_raw(
-            astia::atomic_ref<u32>(next_pid).fetch_add(1u, astia::memory_order::relaxed));
+            astia::atomic_ref<u32>(next_pid).fetch_add(1u, memory_order::relaxed));
     }
 
     bool init() {
@@ -220,8 +200,7 @@ namespace astia::proc {
     }
 
     tid_t allocate_tid() {
-        return astia::atomic_ref<u32>(next_tid).fetch_add(1u,
-                                                          astia::memory_order::relaxed);
+        return astia::atomic_ref<u32>(next_tid).fetch_add(1u, memory_order::relaxed);
     }
 
     void set_current_thread(thread* value) {
@@ -286,7 +265,7 @@ namespace astia::proc {
         if (!loaded || !loaded.value)
             co_return loaded.error == error_t::enone ? error_t::einval : loaded.error;
 
-        if (!register_process(child, parent->child_process_limit()))
+        if (!register_process(child))
             co_return error_t::eagain;
 
         if (!child->create_user_thread(entry, argv, envp)) {
@@ -883,7 +862,7 @@ namespace astia::proc {
                     if (has_wait_option(options, wait_options::continued) &&
                         child->continued_event_pending()) {
                         if (status != nullptr)
-                            *status = astia::wait_continued_marker;
+                            *status = wait_continued_marker;
 
                         child->clear_continued_event();
 

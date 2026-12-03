@@ -9,7 +9,7 @@
 namespace astia::proc {
     inline constexpr u64 rlimit_infinity      = ~u64{0};
     inline constexpr u64 rlimit_stack_ceiling = user_stack_bytes;
-    inline constexpr u64 rlimit_nproc_ceiling = resource_limits::policy::process_count;
+    inline constexpr u64 rlimit_nproc_ceiling = resource_limits::policy::process_rlimit;
 
     /// Resource limits and kernel ceilings relevant to a setrlimit decision.
     struct rlimit_policy_state {
