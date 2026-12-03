@@ -177,19 +177,6 @@ namespace astia::hw {
         return item.state != binding_state::free ? &item : nullptr;
     }
 
-    bool driver_registry::device_registered(const mm::shptr<device_info>& device) const {
-        core::spinlock_guard guard(_lock);
-
-        for (u32 i = 0; i < max_devices; ++i) {
-            const binding& item = _bindings[i];
-
-            if (item.state != binding_state::free && item.device->equals(*device))
-                return true;
-        }
-
-        return false;
-    }
-
     bool driver_registry::binding_is_bound(const binding& value) const {
         core::spinlock_guard guard(_lock);
 
@@ -203,30 +190,116 @@ namespace astia::hw {
         return value.state == binding_state::bound && value.owner == owner;
     }
 
-    bool driver_registry::attach_binding(driver_handle driver_slot, owner_id owner,
-                                         mm::shptr<device_info>& device,
-                                         product_handle& product, device_handle& out) {
-        core::spinlock_guard guard(_lock);
+    driver_registry::binding_claim::~binding_claim() {
+        release();
+    }
 
-        const u32 slot = take_device_slot();
+    i64 driver_registry::binding_claim::acquire(driver_registry&              registry,
+                                                const mm::shptr<device_info>& device) {
+        release();
 
-        if (slot == max_devices)
+        core::spinlock_guard guard(registry._lock);
+
+        for (u32 i = 0; i < driver_registry::max_devices; ++i) {
+            const binding& item = registry._bindings[i];
+
+            if (item.state != binding_state::free && item.device->equals(*device))
+                return -EEXIST;
+        }
+
+        const u32 slot = registry.take_device_slot();
+
+        if (slot == driver_registry::max_devices)
+            return -ENOSPC;
+
+        binding& item = registry._bindings[slot];
+
+        item.driver  = {};
+        item.handle  = device_handle{slot + 1};
+        item.owner   = kernel_owner;
+        item.device  = device;
+        item.product = {};
+        item.state   = binding_state::claiming;
+
+        ++registry._device_count;
+
+        _registry = &registry;
+        _item     = &item;
+
+        return 0;
+    }
+
+    void driver_registry::binding_claim::select(driver_handle value, owner_id owner) {
+        if (_item == nullptr)
+            return;
+
+        core::spinlock_guard guard(_registry->_lock);
+
+        if (_item->state != binding_state::claiming)
+            return;
+
+        _item->driver = value;
+        _item->owner  = owner;
+    }
+
+    void driver_registry::binding_claim::deselect() {
+        if (_item == nullptr)
+            return;
+
+        core::spinlock_guard guard(_registry->_lock);
+
+        if (_item->state != binding_state::claiming)
+            return;
+
+        _item->driver = {};
+        _item->owner  = kernel_owner;
+    }
+
+    bool driver_registry::binding_claim::commit(driver_handle value, owner_id owner,
+                                                product_handle& product,
+                                                device_handle&  out) {
+        if (_item == nullptr)
             return false;
 
-        binding& item = _bindings[slot];
+        core::spinlock_guard guard(_registry->_lock);
 
-        item.driver  = driver_slot;
-        item.handle  = device_handle{slot + 1};
-        item.owner   = owner;
-        item.device  = static_cast<mm::shptr<device_info>&&>(device);
-        item.product = static_cast<product_handle&&>(product);
-        item.state   = binding_state::bound;
+        if (_item->state != binding_state::claiming)
+            return false;
 
-        ++_device_count;
+        _item->driver  = value;
+        _item->owner   = owner;
+        _item->product = static_cast<product_handle&&>(product);
+        _item->state   = binding_state::bound;
 
-        out = item.handle;
+        out = _item->handle;
+
+        _registry = nullptr;
+        _item     = nullptr;
 
         return true;
+    }
+
+    void driver_registry::binding_claim::release() {
+        if (_item == nullptr)
+            return;
+
+        {
+            core::spinlock_guard guard(_registry->_lock);
+
+            if (_item->state == binding_state::claiming) {
+                _item->driver  = {};
+                _item->handle  = {};
+                _item->owner   = {};
+                _item->device  = {};
+                _item->product = {};
+                _item->state   = binding_state::free;
+
+                --_registry->_device_count;
+            }
+        }
+
+        _registry = nullptr;
+        _item     = nullptr;
     }
 
     void driver_registry::finish_binding(binding& value, product_handle& product,
@@ -377,11 +450,11 @@ namespace astia::hw {
         if (!device)
             co_return -EINVAL;
 
-        if (device_registered(device))
-            co_return -EEXIST;
+        binding_claim claim;
 
-        if (_device_count == max_devices)
-            co_return -ENOSPC;
+        const i64 claimed = claim.acquire(*this, device);
+        if (claimed < 0)
+            co_return claimed;
 
         i64 last_error = -ENODEV;
 
@@ -404,8 +477,12 @@ namespace astia::hw {
             if (!value.match(*device))
                 continue;
 
+            claim.select(driver_handle{i + 1}, lease.owner());
+
             const i64 probed = task_error(co_await value.probe(*device));
             if (probed < 0) {
+                claim.deselect();
+
                 last_error = probed;
 
                 continue;
@@ -421,10 +498,7 @@ namespace astia::hw {
 
             product_handle product = value.publish(*device);
 
-            const bool attached =
-                attach_binding(driver_handle{i + 1}, lease.owner(), device, product, out);
-
-            if (!attached) {
+            if (!claim.commit(driver_handle{i + 1}, lease.owner(), product, out)) {
                 (void) co_await value.stop(*device);
                 (void) co_await value.remove(*device);
 
@@ -445,10 +519,10 @@ namespace astia::hw {
 
             if (value.state == binding_state::detaching)
                 claim_error = -EBUSY;
-            else if (value.state == binding_state::free)
-                claim_error = -ENOENT;
-            else
+            else if (value.state == binding_state::bound)
                 value.state = binding_state::detaching;
+            else
+                claim_error = -ENOENT;
         }
 
         if (claim_error < 0)
