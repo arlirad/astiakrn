@@ -1278,9 +1278,16 @@ namespace {
             pending.device_done   = false;
             pending.hardware_done = true;
 
-            const unsigned expected_length = pending.flush ? 0 : pending.length;
+            // A write (or flush) chain only makes the status byte
+            // device-writable; its data descriptor is read by the device.
+            const unsigned expected_length =
+                (pending.flush || pending.write) ? 0 : pending.length;
 
-            if (pending.used_length < expected_length + 1)
+            // OUT chains only make the status byte device-writable and some
+            // devices report a zero used length for them; the status byte below
+            // is the authoritative completion.  IN chains must have delivered
+            // the whole payload.
+            if (!pending.write && pending.used_length < expected_length + 1)
                 return complete_with_error(-5);
 
             auto* bytes = static_cast<unsigned char*>(pending.request.data());
