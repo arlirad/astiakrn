@@ -355,6 +355,8 @@ astia_add_host_test(astia_atomic_test atomic_test.cpp)
 astia_add_test_label(astia_atomic_test "deterministic;core")
 astia_add_host_test(astia_hook_test hook_test.cpp)
 astia_add_host_test(astia_dl_test dl_test.cpp)
+astia_add_host_test(astia_dl_address_space_test dl_address_space_test.cpp)
+astia_add_test_label(astia_dl_address_space_test "dl;host;deterministic")
 # The loader host tests compile the sibling dl/ sources.
 if(EXISTS "${ASTIA_KERNEL_SOURCE_DIR}/../dl/symcount.c")
 astia_add_host_test(astia_dl_symcount_test dl_symcount_test.cpp
