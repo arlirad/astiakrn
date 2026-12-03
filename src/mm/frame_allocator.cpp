@@ -137,14 +137,30 @@ namespace astia::mm {
         }
     } // namespace
 
-    void frame_allocator::init(const memory_map& map) {
-        memory_map none;
+    const char* frame_allocator::init_error_text(init_error error) {
+        switch (error) {
+        case init_error::none:
+            return "ok";
+        case init_error::no_usable_memory:
+            return "no usable memory";
+        case init_error::no_bitmap_span:
+            return "no span can hold the bitmap";
+        }
 
-        init(map, none);
+        return "unknown";
     }
 
-    void frame_allocator::init(const memory_map& map, const memory_map& reserved) {
+    frame_allocator::init_result frame_allocator::init(const memory_map& map) {
+        memory_map none;
+
+        return init(map, none);
+    }
+
+    frame_allocator::init_result frame_allocator::init(const memory_map& map,
+                                                       const memory_map& reserved) {
         arch::interrupt_spinlock_guard guard(_lock);
+
+        init_result result;
 
         // Track everything up to the highest usable byte.
         u64 limit = 0;
@@ -155,8 +171,14 @@ namespace astia::mm {
 
             u64 top = 0;
 
-            if (!region_end(region, top))
+            if (!region_end(region, top)) {
+                ++result.dropped_regions;
+
                 continue;
+            }
+
+            if (frame_ceil(region.base) >= frame_floor(top))
+                ++result.dropped_regions;
 
             if (top > limit)
                 limit = top;
@@ -182,6 +204,18 @@ namespace astia::mm {
         // span that fits.
         const u64 bitmap_bytes = words * sizeof(u64);
 
+        result.usable_end   = limit;
+        result.bitmap_bytes = bitmap_bytes;
+
+        // A zero-frame map has no bitmap to place and cannot satisfy a single
+        // allocation. Refuse it explicitly instead of publishing an allocator
+        // whose every alloc() returns invalid_frame.
+        if (frame_count == 0) {
+            result.error = init_error::no_usable_memory;
+
+            return result;
+        }
+
         u64 bitmap_base = locate_free_span(map, occupied, bitmap_bytes,
                                            reinterpret_cast<u64>(__kernel_end));
 
@@ -190,8 +224,11 @@ namespace astia::mm {
 
         // Nowhere to put the bitmap means the allocator cannot be published:
         // callers see invalid_frame instead of boot data being overwritten.
-        if (bitmap_base == invalid_frame)
-            return;
+        if (bitmap_base == invalid_frame) {
+            result.error = init_error::no_bitmap_span;
+
+            return result;
+        }
 
         _frame_count     = frame_count;
         _words           = words;
@@ -244,6 +281,8 @@ namespace astia::mm {
         mark_range(bitmap_base, _words * sizeof(u64), true);
 
         _ready = true;
+
+        return result;
     }
 
     void frame_allocator::configure_access(frame_access_fn   access,
