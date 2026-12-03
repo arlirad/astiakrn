@@ -7,16 +7,27 @@ namespace astia::eth {
         return device.kind() == net::link_kind::ethernet;
     }
 
+    bool driver::transition(atomic<u32>& state, slot_state from, slot_state to) {
+        u32 expected = static_cast<u32>(from);
+
+        return state.compare_exchange_strong(
+            expected, static_cast<u32>(to), memory_order::acq_rel, memory_order::acquire);
+    }
+
     core::task<mm::shptr<net::link>>
     driver::create(net::netdev& device, const mm::shptr<net::netdev>& reference) {
         for (u32 i = 0; i < max_links; ++i) {
-            if (_used[i])
+            if (!transition(_state[i], slot_state::free, slot_state::claiming))
                 continue;
 
-            if (!_links[i].attach(device, reference))
-                continue;
+            if (!_links[i].attach(device, reference)) {
+                _state[i].store(static_cast<u32>(slot_state::free),
+                                memory_order::release);
 
-            _used[i] = true;
+                continue;
+            }
+
+            _state[i].store(static_cast<u32>(slot_state::bound), memory_order::release);
 
             co_return mm::shptr<net::link>::borrowed(&_links[i]);
         }
@@ -29,11 +40,15 @@ namespace astia::eth {
             if (&_links[i] != &value)
                 continue;
 
+            if (!transition(_state[i], slot_state::bound, slot_state::releasing))
+                return;
+
+            _links[i].invalidate_identity();
             _links[i].detach();
 
-            _used[i] = false;
+            _state[i].store(static_cast<u32>(slot_state::free), memory_order::release);
 
-            break;
+            return;
         }
     }
 

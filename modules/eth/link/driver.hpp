@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/atomic.hpp>
 #include <astia/core/task.hpp>
 #include <astia/mm/shptr.hpp>
 #include <astia/net/driver.hpp>
@@ -20,7 +21,16 @@ namespace astia::eth {
         private:
         static constexpr u32 max_links = 4;
 
-        link _links[max_links];
-        bool _used[max_links]{};
+        enum class slot_state : u32 {
+            free,
+            claiming,
+            bound,
+            releasing,
+        };
+
+        static bool transition(atomic<u32>& state, slot_state from, slot_state to);
+
+        link        _links[max_links];
+        atomic<u32> _state[max_links]{};
     };
 } // namespace astia::eth

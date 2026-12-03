@@ -1,0 +1,322 @@
+#include <astia/mm/dma_buffer.hpp>
+#include <astia/net/link.hpp>
+#include <astia/net/netdev.hpp>
+#include <astia/net/protocol.hpp>
+
+#include "../link/driver.hpp"
+
+#include <atomic>
+#include <barrier>
+#include <cassert>
+#include <functional>
+#include <thread>
+
+namespace astia::mm {
+    namespace {
+        u8 dma_storage[4096]{};
+    }
+
+    dma_buffer::dma_buffer(dma_buffer&& other) noexcept {
+        swap(other);
+    }
+
+    dma_buffer& dma_buffer::operator=(dma_buffer&& other) noexcept {
+        if (this != &other) {
+            release();
+            swap(other);
+        }
+
+        return *this;
+    }
+
+    dma_buffer::~dma_buffer() {
+        release();
+    }
+
+    bool dma_buffer::allocate(usz pages, bool, u64) {
+        release();
+
+        if (pages == 0)
+            return false;
+
+        _physical = 1;
+        _address  = dma_storage;
+        _pages    = pages;
+
+        return true;
+    }
+
+    void dma_buffer::release() {
+        _physical = 0;
+        _address  = nullptr;
+        _pages    = 0;
+    }
+
+    void dma_buffer::abandon() {
+        release();
+    }
+
+    void dma_buffer::swap(dma_buffer& other) noexcept {
+        const u64 physical = _physical;
+
+        _physical       = other._physical;
+        other._physical = physical;
+
+        void* address = _address;
+
+        _address       = other._address;
+        other._address = address;
+
+        const usz pages = _pages;
+
+        _pages       = other._pages;
+        other._pages = pages;
+    }
+} // namespace astia::mm
+
+namespace astia::net {
+    void rx(protocol_id, const protocol_packet&) {}
+
+    void rx(protocol_id, link&, const address&, packet_view) {}
+} // namespace astia::net
+
+namespace astia::core {
+    bool schedule_resume(std::coroutine_handle<>, astia::u64) {
+        return false;
+    }
+
+    void cancel_resume(std::coroutine_handle<>, astia::u64) {}
+} // namespace astia::core
+
+namespace {
+    using astia::u32;
+    using astia::u8;
+
+    constexpr u8 mac_a[6] = {0x02, 0x00, 0x00, 0x00, 0x00, 0x0a};
+    constexpr u8 mac_b[6] = {0x02, 0x00, 0x00, 0x00, 0x00, 0x0b};
+
+    astia::net::netdev& make_device(astia::net::netdev& device, const u8* mac) {
+        device.set_kind(astia::net::link_kind::ethernet);
+        device.set_mac(mac);
+
+        return device;
+    }
+
+    astia::mm::shptr<astia::net::link> create(astia::eth::driver& driver,
+                                              astia::net::netdev& device) {
+        auto reference = astia::mm::shptr<astia::net::netdev>::borrowed(&device);
+        auto task      = driver.create(device, reference);
+
+        while (!task.done()) {
+            task.resume();
+        }
+
+        assert(!task.failed());
+        assert(task.value() != nullptr);
+
+        return *task.value();
+    }
+
+    struct create_outcome {
+        astia::mm::shptr<astia::net::link> link{};
+    };
+
+    void run_create(astia::eth::driver& driver, astia::net::netdev& device,
+                    std::barrier<>& gate, create_outcome& outcome) {
+        auto reference = astia::mm::shptr<astia::net::netdev>::borrowed(&device);
+        auto task      = driver.create(device, reference);
+
+        gate.arrive_and_wait();
+
+        while (!task.done()) {
+            task.resume();
+        }
+
+        assert(!task.failed());
+        assert(task.value() != nullptr);
+
+        outcome.link = *task.value();
+    }
+
+    void test_single_attach() {
+        astia::eth::driver driver;
+        astia::net::netdev device("eth0");
+
+        make_device(device, mac_a);
+
+        auto link = create(driver, device);
+
+        assert(link);
+        assert(link->kind() == astia::net::link_kind::ethernet);
+        assert(link->local_address() == device.address());
+
+        driver.destroy_now(*link.get());
+
+        assert(!link->local_address().valid());
+    }
+
+    void test_concurrent_same_link() {
+        for (u32 round = 0; round < 64; ++round) {
+            astia::eth::link   link;
+            astia::net::netdev devices[2] = {astia::net::netdev{"eth0"},
+                                             astia::net::netdev{"eth1"}};
+
+            make_device(devices[0], mac_a);
+            make_device(devices[1], mac_b);
+
+            std::barrier gate{3};
+
+            std::atomic<u32> wins{0};
+            std::atomic<u32> losses{0};
+            std::atomic<u32> winner{2};
+
+            auto attach = [&](u32 index) {
+                gate.arrive_and_wait();
+
+                if (link.attach(devices[index],
+                                astia::mm::shptr<astia::net::netdev>::borrowed(
+                                    &devices[index]))) {
+                    winner.store(index, std::memory_order_relaxed);
+                    wins.fetch_add(1, std::memory_order_relaxed);
+                }
+                else {
+                    losses.fetch_add(1, std::memory_order_relaxed);
+                }
+            };
+
+            std::thread first(attach, 0);
+            std::thread second(attach, 1);
+
+            gate.arrive_and_wait();
+
+            first.join();
+            second.join();
+
+            assert(wins.load(std::memory_order_relaxed) == 1);
+            assert(losses.load(std::memory_order_relaxed) == 1);
+
+            const u32 won = winner.load(std::memory_order_relaxed);
+
+            assert(won < 2);
+            assert(link.local_address() == devices[won].address());
+
+            link.detach();
+
+            const u32 lost = 1 - won;
+
+            assert(!link.local_address().valid());
+            assert(link.attach(
+                devices[lost],
+                astia::mm::shptr<astia::net::netdev>::borrowed(&devices[lost])));
+
+            link.detach();
+        }
+    }
+
+    void test_concurrent_slot_claim() {
+        astia::eth::driver driver;
+
+        astia::net::netdev fillers[3]    = {astia::net::netdev{"fill0"},
+                                            astia::net::netdev{"fill1"},
+                                            astia::net::netdev{"fill2"}};
+        astia::net::netdev contenders[2] = {astia::net::netdev{"race0"},
+                                            astia::net::netdev{"race1"}};
+
+        for (auto& filler : fillers) {
+            make_device(filler, mac_a);
+
+            auto link = create(driver, filler);
+
+            assert(link);
+        }
+
+        make_device(contenders[0], mac_a);
+        make_device(contenders[1], mac_b);
+
+        for (u32 round = 0; round < 32; ++round) {
+            std::barrier gate{3};
+
+            create_outcome outcomes[2];
+
+            std::thread first(run_create, std::ref(driver), std::ref(contenders[0]),
+                              std::ref(gate), std::ref(outcomes[0]));
+            std::thread second(run_create, std::ref(driver), std::ref(contenders[1]),
+                               std::ref(gate), std::ref(outcomes[1]));
+
+            gate.arrive_and_wait();
+
+            first.join();
+            second.join();
+
+            const bool first_won  = static_cast<bool>(outcomes[0].link);
+            const bool second_won = static_cast<bool>(outcomes[1].link);
+
+            assert(first_won != second_won);
+
+            const u32 won  = first_won ? 0 : 1;
+            const u32 lost = 1 - won;
+
+            assert(outcomes[won].link->local_address() == contenders[won].address());
+
+            driver.destroy_now(*outcomes[won].link.get());
+
+            auto retried = create(driver, contenders[lost]);
+
+            assert(retried);
+            assert(retried->local_address() == contenders[lost].address());
+
+            driver.destroy_now(*retried.get());
+        }
+    }
+
+    void test_reused_slot_generations() {
+        astia::eth::driver driver;
+        astia::net::netdev first_device("eth0");
+        astia::net::netdev second_device("eth1");
+
+        make_device(first_device, mac_a);
+        make_device(second_device, mac_b);
+
+        auto first = create(driver, first_device);
+
+        assert(first);
+        assert(first->reidentify());
+
+        const astia::net::link_ref stale = astia::net::link_ref::of(*first.get());
+
+        assert(stale);
+        assert(astia::net::resolve_link(stale));
+
+        driver.destroy_now(*first.get());
+
+        assert(first->identity() == astia::net::no_link_identity);
+        assert(!astia::net::resolve_link(stale));
+
+        auto second = create(driver, second_device);
+
+        assert(second);
+        assert(second.get() == first.get());
+        assert(second->reidentify());
+
+        const astia::net::link_ref fresh = astia::net::link_ref::of(*second.get());
+
+        assert(fresh);
+        assert(fresh.identity != stale.identity);
+        assert(!astia::net::resolve_link(stale));
+        assert(astia::net::resolve_link(fresh).get() == second.get());
+        assert(second->local_address() == second_device.address());
+
+        driver.destroy_now(*second.get());
+
+        assert(!astia::net::resolve_link(fresh));
+    }
+} // namespace
+
+int main() {
+    test_single_attach();
+    test_concurrent_same_link();
+    test_concurrent_slot_claim();
+    test_reused_slot_generations();
+
+    return 0;
+}
