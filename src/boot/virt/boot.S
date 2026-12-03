@@ -209,7 +209,7 @@ boot_pdpt_img:
 .align 16
 boot_stack:
     .global boot_stack
-    .equ boot_stack_bytes, 16384
+    .equ boot_stack_bytes, 65536
     .skip boot_stack_bytes
     .global boot_stack_top
 boot_stack_top:

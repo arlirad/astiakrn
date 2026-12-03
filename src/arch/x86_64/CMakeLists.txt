@@ -3,6 +3,7 @@ add_library(arch_x86_64 STATIC
         page_map.cpp
         layout.cpp
         identity.cpp
+        image_map.cpp
         cpu.cpp
         interrupts.cpp
         pic.cpp

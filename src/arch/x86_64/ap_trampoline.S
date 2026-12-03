@@ -27,10 +27,10 @@ astia_ap_pm32:
     movl %eax, %cr3
     movl $0xC0000080, %ecx
     rdmsr
-    orl $(1 << 8), %eax
+    orl $((1 << 8) | (1 << 11)), %eax
     wrmsr
     movl %cr0, %eax
-    orl $0x80000001, %eax
+    orl $0x80010001, %eax
     movl %eax, %cr0
     ljmp $0x18, $astia_ap_long64
 
