@@ -15,7 +15,13 @@ namespace astia::proc {
     inline constexpr u64 user_tls_base      = user_layout_policy::tls_base;
     inline constexpr u64 process_tls_first  = user_layout_policy::process_tls_first;
     inline constexpr u64 process_tls_stride = user_layout_policy::process_tls_stride;
-    inline constexpr u64 user_stack_bytes   = 256 * 1024;
+    /// Main-thread stack address-space reservation.  Stack mappings are
+    /// lazy (phys_region::create_lazy), so untouched pages cost no frames.
+    /// The default stays at 256 KiB to keep spawn/frame accounting stable;
+    /// programs that need more (compilers, deeply recursive tools) raise it
+    /// with setrlimit(RLIMIT_STACK) up to this ceiling.
+    inline constexpr u64 user_stack_bytes             = 8 * 1024 * 1024;
+    inline constexpr u64 user_stack_default_bytes     = 256 * 1024;
     inline constexpr u64 thread_stack_alignment_bytes = 16;
     inline constexpr u64 thread_stack_alignment_mask  = thread_stack_alignment_bytes - 1;
 
