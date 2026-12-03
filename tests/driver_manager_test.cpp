@@ -91,6 +91,7 @@ namespace {
         astia::error_t remove_error       = astia::error_t::enone;
         suspend_gate*  remove_gate        = nullptr;
         suspend_gate*  probe_gate         = nullptr;
+        suspend_gate*  start_gate         = nullptr;
     };
 
     class test_driver final : public astia::hw::driver {
@@ -119,6 +120,10 @@ namespace {
 
         astia::core::task<astia::i64> start(const astia::hw::device_info&) override {
             ++state_.start_calls;
+
+            if (state_.start_gate != nullptr)
+                co_await *state_.start_gate;
+
             co_return state_.start_result;
         }
 
@@ -1241,6 +1246,48 @@ ASTIA_TEST(driver_manager_claim_released_when_bind_task_destroyed) {
     device_handle second{};
 
     ASTIA_CHECK(bind_sync(manager, typed_device(32), second) == 0);
+    ASTIA_CHECK(second.valid());
+    ASTIA_CHECK(unbind_sync(manager, second) == 0);
+    ASTIA_CHECK(manager.unregister_driver(registered) == 0);
+}
+
+ASTIA_TEST(driver_manager_claim_released_when_start_task_destroyed) {
+    using namespace astia::hw;
+
+    driver_registry manager;
+    typed_state     state;
+    test_driver     driver(state);
+
+    suspend_gate gate;
+
+    state.start_gate = &gate;
+
+    driver_handle registered{};
+
+    ASTIA_CHECK(manager.register_driver(driver, registered) == 0);
+
+    device_handle first{};
+
+    {
+        auto task = manager.bind_device(typed_device(35), first);
+
+        task.resume();
+
+        ASTIA_CHECK(!task.done());
+        ASTIA_CHECK(state.probe_calls == 1);
+        ASTIA_CHECK(state.start_calls == 1);
+        ASTIA_CHECK(static_cast<bool>(gate.parked.load(std::memory_order_acquire)));
+        ASTIA_CHECK(manager.device_count() == 1);
+    }
+
+    ASTIA_CHECK(!first.valid());
+    ASTIA_CHECK(manager.device_count() == 0);
+
+    state.start_gate = nullptr;
+
+    device_handle second{};
+
+    ASTIA_CHECK(bind_sync(manager, typed_device(35), second) == 0);
     ASTIA_CHECK(second.valid());
     ASTIA_CHECK(unbind_sync(manager, second) == 0);
     ASTIA_CHECK(manager.unregister_driver(registered) == 0);
