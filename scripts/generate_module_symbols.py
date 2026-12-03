@@ -10,6 +10,7 @@ ENTRY_SIZE = 16
 STB_GLOBAL = 1
 STB_WEAK = 2
 STV_DEFAULT = 0
+SHT_PROGBITS = 1
 SHT_SYMTAB = 2
 SHT_STRTAB = 3
 RESERVATION_ALIGN = 4096
@@ -129,6 +130,8 @@ def table_section(data, sections, shstrndx):
     if table_index is None:
         fail(".kernel_symbols section is missing")
     table = sections[table_index]
+    if table[1] != SHT_PROGBITS:
+        fail(".kernel_symbols section is not PROGBITS")
     if table[4] + table[5] > len(data):
         fail("truncated .kernel_symbols section")
     return table

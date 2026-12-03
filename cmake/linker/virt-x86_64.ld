@@ -136,7 +136,9 @@ SECTIONS
     . = ALIGN(8);
     .kernel_symbols : AT(ADDR(.kernel_symbols) - kernel_image_base) {
         __kernel_symbol_table_start = .;
-        . += __kernel_symbol_reservation;
+        FILL(0)
+        BYTE(0)
+        . += __kernel_symbol_reservation - 1;
         __kernel_symbol_table_end = .;
     }
 
