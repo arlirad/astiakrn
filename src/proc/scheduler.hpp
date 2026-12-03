@@ -21,6 +21,11 @@ namespace astia::proc::scheduler {
     bool init();
     bool init_cpu(u32 cpu_index);
     bool start_cpu(u32 cpu_index);
+    /// Take an online CPU out of service, migrating every queued and deferred
+    /// runnable thread to the calling CPU.  The caller must have parked the
+    /// CPU first: a CPU whose current thread is not its idle thread is
+    /// refused.  The idle thread is retained for a later `init_cpu`.
+    bool offline_cpu(u32 cpu_index);
     mm::shptr<thread>
     create_kernel(kernel_entry entry, void* argument,
                   scheduling_class sched_class = scheduling_class::normal, i32 nice = 0,
