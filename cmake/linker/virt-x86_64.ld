@@ -118,13 +118,21 @@ SECTIONS
 
     /* Filled after the final link from this image's own ELF symtab. The
      * reserved bytes keep the linked addresses stable while the build tool
-     * writes the exact names and addresses into the loadable image. */
+     * writes the exact names and addresses into the loadable image.
+     *
+     * The reservation is deliberately generous: the table's size grows with
+     * every exported symbol, and GCC emits roughly 500 more default-visibility
+     * weak template instantiations than Clang for the same sources. At 512 KiB
+     * a GCC build of the tree sat ~0.1% below the limit, so any change adding
+     * a handful of symbols failed to link with a bare "section is too small".
+     * The generator warns at 85% and fails with the exact numbers, so growth
+     * is visible long before it becomes urgent. */
     . = ALIGN(8);
     .kernel_symbols : AT(ADDR(.kernel_symbols) - kernel_image_base) {
         __kernel_symbol_table_start = .;
         FILL(0)
         BYTE(0)
-        . += 524287;
+        . += 1048575;
         __kernel_symbol_table_end = .;
     }
 
