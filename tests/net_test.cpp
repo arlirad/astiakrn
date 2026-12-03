@@ -12,10 +12,12 @@
 #include "support/timer_host.hpp"
 #include <condition_variable>
 
+#include <array>
 #include <atomic>
 #include <barrier>
 #include <cassert>
 #include <chrono>
+#include <cstring>
 #include <mutex>
 #include <thread>
 
@@ -511,15 +513,153 @@ int main() {
     assert(device.tx().poll() == 1);
     assert(rx.reclaimed == 3 && rx.last_status == 0);
 
-    astia::net::registry registry;
-    astia::net::netdev   malformed(nullptr);
+    {
+        astia::net::registry registry;
+        astia::net::netdev   malformed(nullptr);
 
-    assert(!malformed.valid());
-    assert(!registry.register_device(malformed));
-    assert(registry.register_device(device));
-    assert(registry.count() == 1);
-    assert(registry.unregister_device(device));
-    assert(registry.count() == 0);
+        assert(!malformed.valid());
+        assert(!registry.register_device(malformed));
+        assert(registry.register_device(device));
+        assert(registry.register_device(device));
+        assert(registry.count() == 1);
+        assert(registry.index_of(device) == 1);
+
+        astia::net::netdev duplicate("hostnet");
+
+        assert(!registry.register_device(duplicate));
+        assert(!registry.unregister_device(duplicate));
+        assert(registry.count() == 1);
+
+        assert(registry.unregister_device(device));
+        assert(!registry.unregister_device(device));
+        assert(registry.count() == 0);
+        assert(registry.at(0) == nullptr);
+
+        assert(registry.register_device(device));
+        assert(registry.count() == 1);
+        assert(registry.index_of(device) == 1);
+        assert(registry.unregister_device(device));
+    }
+
+    {
+        // Concurrent writers plus a snapshot reader: every view is a
+        // complete table, with a name mapping to at most one entry.
+        constexpr unsigned device_total = 6;
+        constexpr unsigned rounds       = 300;
+
+        astia::net::registry registry;
+
+        std::array<astia::net::netdev*, device_total> devices{};
+        std::array<astia::net::netdev*, device_total> entries{};
+
+        for (unsigned i = 0; i < device_total; ++i) {
+            char name[16]{};
+
+            name[0] = 'r';
+            name[1] = static_cast<char>('0' + i);
+            name[2] = '\0';
+
+            devices[i] = new astia::net::netdev(name);
+
+            entries[i] = devices[i];
+        }
+
+        std::barrier<>        start(device_total + 2);
+        std::atomic<bool>     done{false};
+        std::atomic<unsigned> failures{0};
+
+        std::array<std::thread, device_total> writers{};
+
+        for (unsigned i = 0; i < device_total; ++i) {
+            writers[i] = std::thread([&, i] {
+                start.arrive_and_wait();
+
+                for (unsigned round = 0; round < rounds; ++round) {
+                    if (!registry.register_device(*entries[i]))
+                        failures.fetch_add(1, std::memory_order_relaxed);
+
+                    if (!registry.unregister_device(*entries[i]))
+                        failures.fetch_add(1, std::memory_order_relaxed);
+                }
+            });
+        }
+
+        std::thread observer([&] {
+            start.arrive_and_wait();
+
+            while (!done.load(std::memory_order_acquire)) {
+                const astia::net::registry::reader view{registry};
+
+                if (view.count() > device_total)
+                    failures.fetch_add(1, std::memory_order_relaxed);
+
+                for (unsigned i = 0; i < view.count(); ++i) {
+                    astia::net::netdev* current = view.at(i);
+
+                    if (current == nullptr || view.index_of(*current) != i + 1)
+                        failures.fetch_add(1, std::memory_order_relaxed);
+
+                    for (unsigned j = 0; j < i; ++j) {
+                        if (view.at(j) == current ||
+                            (view.at(j) != nullptr &&
+                             std::strcmp(view.at(j)->name(), current->name()) == 0))
+                            failures.fetch_add(1, std::memory_order_relaxed);
+                    }
+                }
+            }
+        });
+
+        start.arrive_and_wait();
+
+        for (std::thread& writer : writers) {
+            writer.join();
+        }
+
+        done.store(true, std::memory_order_release);
+
+        observer.join();
+
+        assert(failures.load(std::memory_order_relaxed) == 0);
+        assert(registry.count() == 0);
+
+        for (astia::net::netdev* device_entry : devices) {
+            delete device_entry;
+        }
+    }
+
+    {
+        // A snapshot pinned before a removal keeps its complete entry until
+        // it is released; unregister quiesces behind it before returning.
+        astia::net::registry registry;
+        astia::net::netdev   held_device("quiesce0");
+
+        assert(registry.register_device(held_device));
+
+        std::atomic<bool> removing{false};
+        std::thread       remover;
+
+        {
+            const astia::net::registry::reader held{registry};
+
+            remover = std::thread([&] {
+                removing.store(true, std::memory_order_release);
+
+                assert(registry.unregister_device(held_device));
+            });
+
+            while (!removing.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
+
+            assert(held.count() == 1);
+            assert(held.at(0) == &held_device);
+            assert(held.index_of(held_device) == 1);
+        }
+
+        remover.join();
+
+        assert(registry.count() == 0);
+    }
 
     concurrent_tracker concurrent{};
 

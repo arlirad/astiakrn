@@ -43,10 +43,12 @@ namespace astia::net {
     }
 
     u32 address_count() {
+        const registry::reader view{devices()};
+
         u32 count = 0;
 
-        for (u32 device_index = 0; device_index < devices().count(); ++device_index) {
-            const netdev* device = devices().at(device_index);
+        for (u32 device_index = 0; device_index < view.count(); ++device_index) {
+            const netdev* device = view.at(device_index);
             const link*   value  = device != nullptr ? attached(*device) : nullptr;
 
             if (value != nullptr)
@@ -57,11 +59,13 @@ namespace astia::net {
     }
 
     u32 snapshot_interfaces(span<interface_snapshot> out) {
+        const registry::reader view{devices()};
+
         u32 written = 0;
 
-        for (u32 device_index = 0;
-             device_index < devices().count() && written < out.size(); ++device_index) {
-            const netdev* device = devices().at(device_index);
+        for (u32 device_index = 0; device_index < view.count() && written < out.size();
+             ++device_index) {
+            const netdev* device = view.at(device_index);
             if (device == nullptr)
                 continue;
 
@@ -80,11 +84,13 @@ namespace astia::net {
     }
 
     u32 snapshot_addresses(span<address_snapshot> out) {
+        const registry::reader view{devices()};
+
         u32 written = 0;
 
-        for (u32 device_index = 0;
-             device_index < devices().count() && written < out.size(); ++device_index) {
-            const netdev* device = devices().at(device_index);
+        for (u32 device_index = 0; device_index < view.count() && written < out.size();
+             ++device_index) {
+            const netdev* device = view.at(device_index);
             if (device == nullptr)
                 continue;
 
@@ -118,8 +124,10 @@ namespace astia::net {
     }
 
     netdev* find_device(const char* name) {
-        for (u32 index = 0; index < devices().count(); ++index) {
-            netdev* device = devices().at(index);
+        const registry::reader view{devices()};
+
+        for (u32 index = 0; index < view.count(); ++index) {
+            netdev* device = view.at(index);
 
             if (device != nullptr && same_name(*device, name))
                 return device;
