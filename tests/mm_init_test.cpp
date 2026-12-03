@@ -55,8 +55,9 @@ namespace {
 
 namespace astia::log::detail {
     void emit(level, const char* data, u32 length) {
-        for (u32 i = 0; i < length && captured_size < sizeof(captured); ++i)
+        for (u32 i = 0; i < length && captured_size < sizeof(captured); ++i) {
             captured[captured_size++] = data[i];
+        }
     }
 
     void prefix(record_builder& record, level, const char* context, u32 length) {

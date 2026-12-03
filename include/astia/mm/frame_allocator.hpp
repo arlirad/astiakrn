@@ -50,8 +50,10 @@ namespace astia::mm {
             no_bitmap_span,
         };
 
-        /// Outcome of init(). A failed init never publishes the allocator:
-        /// `initialized()` stays false and no caller can allocate from it.
+        /// Outcome of init(). init() is one-shot: on a fresh allocator a
+        /// failure leaves `initialized()` false and publishes nothing. Calling
+        /// init() again on a published allocator and failing leaves the
+        /// previous state intact; a successful re-init replaces it.
         /// `usable_end` and `bitmap_bytes` describe the placement decision
         /// that failed; `dropped_regions` counts usable map regions that held
         /// no whole frame and were therefore skipped.
