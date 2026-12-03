@@ -12,40 +12,54 @@ import tempfile
 
 SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp"}
 COMPILE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx"}
-UNSUPPORTED_PREFIXES = ("kernel/src/arch/aarch64/",)
+UNSUPPORTED_PREFIXES = ("src/arch/aarch64/",)
 UNSUPPORTED_FILES = {
-    "kernel/src/test/selftest_aarch64.cpp",
-    "kernel/tests/public_header_alone.cpp",
-    "kernel/tests/pipe_api_test.cpp",
-    "kernel/tests/module_symbols.cpp",
-    "kernel/tests/module_priority_overflow_fixture.cpp",
-    "kernel/tests/module_priority_malformed_fixture.cpp",
-    "kernel/tests/module_priority_init_trailing_dot_fixture.cpp",
-    "kernel/tests/module_priority_fini_trailing_dot_fixture.cpp",
-    "kernel/tests/module_lifecycle_priority_fixture.cpp",
-    "kernel/tests/module_lifecycle_no_fini_fixture.cpp",
-    "kernel/tests/module_lifecycle_limit_fixture.cpp",
-    "kernel/tests/module_lifecycle_fixture.cpp",
-    "kernel/tests/module_lifecycle_dso_fixture.cpp",
-    "kernel/tests/module_lifecycle_atexit_fixture.cpp",
-    "kernel/tests/init_user.c",
-    "kernel/tests/dyn_libc.c",
-    "kernel/tests/fixture_base.c",
-    "kernel/tests/fixture_lib.c",
-    "kernel/tests/init_libc.c",
-    "kernel/tests/interp_link.c",
-    "kernel/tests/fixture_ifunc.c",
-    "kernel/tests/interp_ifunc.c",
-    "kernel/tests/interp_relro.c",
-    "kernel/tests/fixture_dynamic_tls.c",
-    "kernel/tests/interp_dyntls.c",
-    "kernel/tests/fixture_versions.c",
-    "kernel/tests/interp_ver.c",
-    "kernel/tests/fixture_badver.c",
-    "kernel/tests/interp_badver.c",
-    "kernel/tests/fixture_exec.c",
-    "kernel/tests/support/file_host.cpp",
+    "src/test/selftest_aarch64.cpp",
+    "tests/public_header_alone.cpp",
+    "tests/pipe_api_test.cpp",
+    "tests/module_symbols.cpp",
+    "tests/module_priority_overflow_fixture.cpp",
+    "tests/module_priority_malformed_fixture.cpp",
+    "tests/module_priority_init_trailing_dot_fixture.cpp",
+    "tests/module_priority_fini_trailing_dot_fixture.cpp",
+    "tests/module_lifecycle_priority_fixture.cpp",
+    "tests/module_lifecycle_no_fini_fixture.cpp",
+    "tests/module_lifecycle_limit_fixture.cpp",
+    "tests/module_lifecycle_fixture.cpp",
+    "tests/module_lifecycle_dso_fixture.cpp",
+    "tests/module_lifecycle_atexit_fixture.cpp",
+    "tests/init_user.c",
+    "tests/dyn_libc.c",
+    "tests/fixture_base.c",
+    "tests/fixture_lib.c",
+    "tests/init_libc.c",
+    "tests/interp_link.c",
+    "tests/fixture_ifunc.c",
+    "tests/interp_ifunc.c",
+    "tests/interp_relro.c",
+    "tests/fixture_dynamic_tls.c",
+    "tests/interp_dyntls.c",
+    "tests/fixture_versions.c",
+    "tests/interp_ver.c",
+    "tests/fixture_badver.c",
+    "tests/interp_badver.c",
+    "tests/fixture_exec.c",
+    "tests/support/file_host.cpp",
 }
+
+
+def source_path_key(path):
+    """Ignore-list key for a repository-relative path.
+
+    The same checker runs in the monorepo (``kernel/src/...``) and in the
+    standalone kernel checkout (``src/...``), so the lists are written without
+    the ``kernel/`` prefix and matched after dropping it here.  Keeping one
+    convention matters: with the prefix baked into the lists, a standalone
+    checkout silently failed to exclude architecture-specific and
+    deliberately-malformed fixture sources, and the tidy gate reported them as
+    "missing compile database entries" instead.
+    """
+    return path[len("kernel/"):] if path.startswith("kernel/") else path
 
 # Fixtures that are compiled by an `add_custom_command` recipe never appear in
 # the compilation database: they are built with bespoke flags (freestanding,
@@ -486,7 +500,8 @@ def main():
         absolute = str((pathlib.Path(args.root) / path).resolve())
         if absolute in db:
             sources.append((path, absolute))
-        elif path.startswith(UNSUPPORTED_PREFIXES) or path in UNSUPPORTED_FILES:
+        elif (source_path_key(path).startswith(UNSUPPORTED_PREFIXES) or
+              source_path_key(path) in UNSUPPORTED_FILES):
             print(f"clang-tidy: explicitly unsupported source: {path}")
         elif path in custom_command_sources(pathlib.Path(args.root)):
             print(f"clang-tidy: custom-command source not analyzed: {path}")
