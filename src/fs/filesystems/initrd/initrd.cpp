@@ -256,7 +256,7 @@ namespace astia::fs::filesystems {
 
     bool initrd_mount::add(const char* path, astia::span<const u8> data,
                            file_permissions permissions) {
-        if (_attached || path == nullptr || data.data() == nullptr || data.empty())
+        if (_attached || path == nullptr || (data.data() == nullptr && !data.empty()))
             return false;
 
         char normalized[path_max]{};

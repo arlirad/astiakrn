@@ -247,7 +247,7 @@ namespace astia::initrd {
                     return true;
 
                 if ((entry.mode & cpio_type_mask) == cpio_type_regular &&
-                    entry.size > 0 && visit != nullptr) {
+                    visit != nullptr) {
                     file f;
 
                     f.name      = reinterpret_cast<const char*>(entry.name);

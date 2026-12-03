@@ -12,8 +12,8 @@
 // copied out, so opening an archive costs nothing and a file's bytes can
 // be fed straight to the ELF loader.
 //
-// Scope: regular files with non-empty data. Directory and special entries
-// (links, devices, ...) are skipped rather than surfaced.
+// Scope: regular files, including zero-length ones. Directory and special
+// entries (links, devices, ...) are skipped rather than surfaced.
 
 namespace astia::initrd {
     enum class archive_format : u8 {
@@ -72,9 +72,10 @@ namespace astia::initrd {
         return open(span<const u8>(static_cast<const u8*>(image), length), out);
     }
 
-    /// Visit each regular file (non-empty) in the archive, in order. Stops
-    /// early — returning false — if `visit` returns false. Returns true only
-    /// if it walked the whole archive without hitting a malformed header.
+    /// Visit each regular file in the archive, in order.  Zero-length files
+    /// are visited with `size == 0` and a data pointer into the archive.
+    /// Stops early — returning false — if `visit` returns false. Returns true
+    /// only if it walked the whole archive without hitting a malformed header.
     bool each(const archive& a, visit_fn visit, void* ctx);
 
     /// Visit each directory entry in the archive.  Unlike `each` this also
@@ -90,6 +91,6 @@ namespace astia::initrd {
     /// Find the first regular file named `name`. Returns false if absent.
     bool find(const archive& a, const char* name, file& out);
 
-    /// Number of regular (non-empty) files in the archive.
+    /// Number of regular files (including zero-length ones) in the archive.
     usz count(const archive& a);
 } // namespace astia::initrd
