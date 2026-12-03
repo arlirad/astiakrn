@@ -80,8 +80,16 @@ namespace astia::boot::virt {
             return table != nullptr || length == 0;
         }
 
-        bool module_range(span<const u8> memory, u64 address, u64 length) {
-            return range_ok(memory, address, length);
+        // Module payloads (the ramdisk and any extra modules) are not read
+        // through the early identity map. The boot step only records their
+        // physical addresses; later steps consume them through the direct
+        // physical map, which covers all of usable RAM. Bound them by what a
+        // page-table entry can address instead of by the identity window:
+        // QEMU places -initrd above 1 GiB once the guest has more than about
+        // 1 GiB of RAM.
+        bool payload_range(u64 address, u64 length) {
+            return length <= max_physical_end && address < max_physical_end &&
+                   length <= max_physical_end - address;
         }
     } // namespace
 
@@ -156,7 +164,7 @@ namespace astia::boot::virt {
             const u64 initrd_address = load<u64>(modules);
             const u64 initrd_size    = load<u64>(modules + 8);
 
-            if (!module_range(physical_memory, initrd_address, initrd_size))
+            if (!payload_range(initrd_address, initrd_size))
                 return false;
 
             parsed.initrd = {initrd_address, initrd_size};
@@ -167,7 +175,7 @@ namespace astia::boot::virt {
                 const u64 address = load<u64>(module);
                 const u64 size    = load<u64>(module + 8);
 
-                if (!module_range(physical_memory, address, size))
+                if (!payload_range(address, size))
                     return false;
 
                 parsed.modules[parsed.module_count++] = {address, size};
