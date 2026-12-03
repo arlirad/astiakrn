@@ -1,9 +1,24 @@
 #include <astia/core/resume_queue.hpp>
 #include <astia/init.hpp>
+#include <astia/log.hpp>
+
+#include "init_internal.hpp"
 
 namespace astia::core {
-    static bool step_core(init::context&) {
-        initialize_resume_queues();
+    namespace {
+        using logs = astia::log::context<"core">;
+    }
+
+    bool step_core(init::context&) {
+        const auto status = initialize_resume_queues();
+
+        if (status != init_error::none) {
+            logs::error("resume queues: %s", init_error_text(status));
+
+            astia::log::flush();
+
+            return false;
+        }
 
         return true;
     }
