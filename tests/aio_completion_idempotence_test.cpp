@@ -627,7 +627,9 @@ ASTIA_TEST(aio_done_slot_never_publishes_a_stale_pending_record) {
 
     aio::dispatch::retry_pending(slot, &capture.ring);
     ASTIA_CHECK(capture.count() == 0);
+    ASTIA_CHECK(aio::dispatch::publish_pending(&capture.ring, slot.park[0]));
     ASTIA_CHECK(!slot.park[0].pending_cqe);
+    ASTIA_CHECK(capture.count() == 0);
 
     slot.park[0].clear();
 }
