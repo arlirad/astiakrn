@@ -19,6 +19,14 @@ namespace astia::fs {
     class device_node_lease;
 
     namespace detail {
+        /// Heap-backed descriptor path.  A user-provided default constructor
+        /// deliberately leaves `text` uninitialized; set_path() fills it.
+        struct path_buffer {
+            path_buffer() {}
+
+            char text[path_max];
+        };
+
         /// Drive a control task that every current backend completes without
         /// suspending.  A backend that does suspend reports -EAGAIN; callers
         /// that can wait should await the contract directly.
@@ -58,21 +66,14 @@ namespace astia::fs {
         open_file(const open_file& other)
             : _parent(other._parent), _position(other._position),
               _position_state(other.position_state()), _flags(other._flags),
-              _mode(other._mode), _has_path(other._has_path), _mount(other._mount),
+              _mode(other._mode), _path(other._path), _mount(other._mount),
               _node_lease(other._node_lease) {
-            for (u32 i = 0; i < path_max; ++i) {
-                _path[i] = other._path[i];
-            }
-
             if (_parent)
                 _parent->duplicate(_flags);
         }
 
-        open_file(const char* path, file_mode mode)
-            : _flags(0), _mode(mode), _has_path(true) {
-            for (u32 i = 0; i + 1 < path_max && path != nullptr && path[i] != '\0'; ++i) {
-                _path[i] = path[i];
-            }
+        open_file(const char* path, file_mode mode) : _flags(0), _mode(mode) {
+            set_path(path);
         }
 
         ~open_file();
@@ -198,7 +199,7 @@ namespace astia::fs {
         }
 
         const char* path() const {
-            return _has_path ? _path : nullptr;
+            return _path ? _path->text : nullptr;
         }
 
         void set_path(const char* path);
@@ -370,9 +371,11 @@ namespace astia::fs {
         mutable core::spinlock             _position_init_lock;
         u32                                _flags;
         file_mode                          _mode{};
-        bool                               _has_path = false;
-        char                               _path[path_max]{};
+        mm::shptr<detail::path_buffer>     _path;
         mm::shptr<mount>                   _mount;
         mm::shptr<device_node_lease>       _node_lease;
     };
+
+    static_assert(sizeof(open_file) < path_max,
+                  "open_file must not embed its path buffer");
 } // namespace astia::fs

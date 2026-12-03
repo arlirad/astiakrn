@@ -26,6 +26,11 @@ namespace astia::fs {
     }
 
     open_file::~open_file() {}
+
+    // This test mocks the filesystem, so it does not link the heap-backed
+    // descriptor path implementation.  It captures `path` directly above and
+    // never reads open_file::path().
+    void open_file::set_path(const char*) {}
 }
 
 ASTIA_TEST(console_open_requires_registered_console) {

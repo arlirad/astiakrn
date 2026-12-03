@@ -2,9 +2,9 @@
 
 #include <astia/common.hpp>
 
-// Free-list layout and validation shared by the allocator and its host tests.
-// The checks are pure so they can be exercised without a live heap; the
-// allocator wraps them with its panic path.
+// Free-list layout and validation shared by the large allocator and its host
+// tests.  The checks are pure so they can be exercised without a live heap;
+// the allocator wraps them with its panic path.
 namespace astia::mm::heap::detail {
     /// One block: header directly precedes the payload. sizeof() is a
     /// multiple of 16, so a 16-aligned region start keeps every payload
