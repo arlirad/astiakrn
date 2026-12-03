@@ -154,7 +154,7 @@ if(ASTIA_BUILD_TESTS)
                 COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/run-qemu.sh)
         set_tests_properties(usb_xhci_qemu_enumeration PROPERTIES
                 LABELS "module;usb;xhci;qemu;deterministic"
-                ENVIRONMENT "ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR}"
+                ENVIRONMENT "ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR};ASTIA_TEST_ARTIFACTS=${CMAKE_CURRENT_BINARY_DIR}/usb-artifacts"
                 FIXTURES_REQUIRED astia-qemu-artifacts
                 RESOURCE_LOCK "astia-qemu;astia-build-tree")
         add_test(NAME usb_xhci_qemu_rollback
@@ -162,23 +162,27 @@ if(ASTIA_BUILD_TESTS)
         set_tests_properties(usb_xhci_qemu_rollback PROPERTIES
                 LABELS "module;usb;xhci;qemu;deterministic"
                 ENVIRONMENT
-                "ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR};ASTIA_USB_ROLLBACK_TEST=1;ASTIA_USB_MODULE=${CMAKE_CURRENT_BINARY_DIR}/usb-failure.km;ASTIA_USB_MODULE_TARGET=usb_failure_module"
+                "ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR};ASTIA_TEST_ARTIFACTS=${CMAKE_CURRENT_BINARY_DIR}/usb-artifacts;ASTIA_USB_ROLLBACK_TEST=1;ASTIA_USB_MODULE=${CMAKE_CURRENT_BINARY_DIR}/usb-failure.km;ASTIA_USB_MODULE_TARGET=usb_failure_module"
                 FIXTURES_REQUIRED astia-qemu-artifacts
                 RESOURCE_LOCK "astia-qemu;astia-build-tree")
     endif()
 endif()
 
 add_custom_target(usb_qemu_capability_smoke
-        COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/run-qemu.sh
-        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+        COMMAND ${CMAKE_COMMAND} -E env
+                ASTIA_TEST_ARTIFACTS=${CMAKE_CURRENT_BINARY_DIR}/usb-artifacts
+                ${CMAKE_CURRENT_SOURCE_DIR}/run-qemu.sh
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         VERBATIM)
 
 add_custom_target(usb_qemu_keyboard_vga_smoke
         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/run-keyboard-vga-smoke.sh
-        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         VERBATIM)
 
 add_custom_target(usb_qemu_enumeration_smoke
-        COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/run-qemu.sh
-        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+        COMMAND ${CMAKE_COMMAND} -E env
+                ASTIA_TEST_ARTIFACTS=${CMAKE_CURRENT_BINARY_DIR}/usb-artifacts
+                ${CMAKE_CURRENT_SOURCE_DIR}/run-qemu.sh
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         VERBATIM)
