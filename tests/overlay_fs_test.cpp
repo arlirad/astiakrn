@@ -171,6 +171,47 @@ ASTIA_TEST(overlay_creates_nodes_in_the_upper_layer) {
     ASTIA_CHECK(f.overlay.node_inode("/work/notes.txt") != 0);
 }
 
+ASTIA_TEST(overlay_symlink_applies_creation_attributes) {
+    initialize_runtime();
+
+    filesystems::tmpfs_mount   lower;
+    filesystems::overlay_mount overlay{&lower, new filesystems::tmpfs_mount()};
+
+    const creation_attributes link{file_permissions{0777}, astia::uid_t{3100},
+                                   astia::gid_t{3101}};
+
+    ASTIA_CHECK(overlay.symlink("/target", "/link", link) == 0);
+    ASTIA_CHECK(overlay.node_type("/link") == file_type::symlink);
+    ASTIA_CHECK(overlay.node_uid("/link") == astia::uid_t{3100});
+    ASTIA_CHECK(overlay.node_gid("/link") == astia::gid_t{3101});
+
+    char buffer[16]{};
+
+    ASTIA_CHECK(overlay.readlink("/link", buffer, sizeof buffer) == 7);
+    ASTIA_CHECK(std::strcmp(buffer, "/target") == 0);
+}
+
+ASTIA_TEST(overlay_symlink_copy_up_keeps_lower_attributes) {
+    initialize_runtime();
+
+    filesystems::tmpfs_mount lower;
+
+    const creation_attributes link{file_permissions{0700}, astia::uid_t{3150},
+                                   astia::gid_t{3151}};
+
+    ASTIA_CHECK(lower.symlink("/target", "/link", link) == 0);
+
+    filesystems::overlay_mount overlay{&lower, new filesystems::tmpfs_mount()};
+
+    // The copy-up is triggered by a metadata change and must publish the
+    // upper link with the lower link's owner, not a default one.
+    ASTIA_CHECK(overlay.chmod("/link", file_permissions{0750}) == 0);
+    ASTIA_CHECK(overlay.node_type("/link") == file_type::symlink);
+    ASTIA_CHECK(overlay.node_uid("/link") == astia::uid_t{3150});
+    ASTIA_CHECK(overlay.node_gid("/link") == astia::gid_t{3151});
+    ASTIA_CHECK(overlay.node_mode("/link").permissions().raw() == 0750);
+}
+
 ASTIA_TEST(overlay_copies_up_before_writing) {
     initialize_runtime();
 

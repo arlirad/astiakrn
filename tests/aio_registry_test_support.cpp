@@ -1847,10 +1847,13 @@ namespace astia::fs {
         return 0;
     }
 
-    long make_symlink(const char* target, const char* path) {
+    long make_symlink(const char* target, const char* path,
+                      const creation_attributes& attributes) {
         auto& record = ::astia::io::aio::test_support::detail::last_symlink_record;
 
-        record = {};
+        record            = {};
+        record.called     = true;
+        record.attributes = attributes;
 
         if (target != nullptr)
             ::astia::io::aio::test_support::detail::copy_text(record.target, fs::path_max,
@@ -1860,9 +1863,12 @@ namespace astia::fs {
             ::astia::io::aio::test_support::detail::copy_text(record.path, fs::path_max,
                                                               path);
 
-        record.called = true;
+        // Mirror tmpfs: an existing name is refused, so a replacement planted
+        // after the handler's checks is never adopted or chowned.
+        auto* existing =
+            ::astia::io::aio::test_support::detail::find_override(path, false);
 
-        return 0;
+        return existing != nullptr && existing->mode_set ? -EEXIST : 0;
     }
 
     long read_symlink(const char*, char* buffer, u32 capacity) {
