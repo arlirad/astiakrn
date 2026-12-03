@@ -12,11 +12,16 @@ case "$artifact_build" in
     /*) ;;
     *) artifact_build=$root/$artifact_build ;;
 esac
+artifacts=${ASTIA_TEST_ARTIFACTS:-$build}
+case "$artifacts" in
+    /*) ;;
+    *) artifacts=$root/$artifacts ;;
+esac
 . "$root/modules/kernel-image.sh"
-log=${ASTIA_USB_LOG:-$build/usb-qemu.log}
-trace=${ASTIA_USB_TRACE:-$build/usb-qemu.trace}
-staging=$build/usb-initrd
-initrd=$build/usb-initrd.cpio
+log=${ASTIA_USB_LOG:-$artifacts/usb-qemu.log}
+trace=${ASTIA_USB_TRACE:-$artifacts/usb-qemu.trace}
+staging=$artifacts/usb-initrd
+initrd=$artifacts/usb-initrd.cpio
 qemu=${QEMU:-qemu-system-x86_64}
 
 if ! command -v "$qemu" >/dev/null 2>&1; then
