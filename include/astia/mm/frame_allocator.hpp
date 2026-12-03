@@ -44,10 +44,34 @@ namespace astia::mm {
 
         static constexpr u64 no_physical_limit = ~u64{0};
 
+        enum class init_error : u8 {
+            none,
+            no_usable_memory,
+            no_bitmap_span,
+        };
+
+        /// Outcome of init(). A failed init never publishes the allocator:
+        /// `initialized()` stays false and no caller can allocate from it.
+        /// `usable_end` and `bitmap_bytes` describe the placement decision
+        /// that failed; `dropped_regions` counts usable map regions that held
+        /// no whole frame and were therefore skipped.
+        struct init_result {
+            init_error error           = init_error::none;
+            u64        usable_end      = 0;
+            u64        bitmap_bytes    = 0;
+            usz        dropped_regions = 0;
+
+            bool ok() const {
+                return error == init_error::none;
+            }
+        };
+
+        static const char* init_error_text(init_error error);
+
         /// Build the allocator from a memory map. Frames for the kernel
         /// image, the first MiB (firmware/BDA/EBDA/PVH option ROM) and the
         /// bitmap itself are reserved.
-        void init(const memory_map& map);
+        init_result init(const memory_map& map);
 
         /// Build the allocator while keeping the ranges in `reserved` out of
         /// the bitmap's way and out of allocation. Used when the loader hands
@@ -56,7 +80,7 @@ namespace astia::mm {
         /// according to both the map and these ranges, so writing it can never
         /// clobber them. The ranges are marked used as part of init, before
         /// any frame can be allocated. Entry types are ignored.
-        void init(const memory_map& map, const memory_map& reserved);
+        init_result init(const memory_map& map, const memory_map& reserved);
 
         void reserve(u64 physical, u64 size);
 
