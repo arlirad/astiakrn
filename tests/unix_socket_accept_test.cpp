@@ -1169,6 +1169,155 @@ ASTIA_TEST(unix_socket_accept_rejects_unmapped_address_without_consuming) {
     release_parked(slot);
 }
 
+ASTIA_TEST(unix_socket_accept_read_only_address_does_not_consume_connection) {
+    using namespace astia::io::aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    fs::reset_unix_registrations();
+
+    accept_pair pair;
+
+    ASTIA_CHECK(prepare_accept(pair, "/accepted"));
+
+    if (pair.listener_fd < 0)
+        return;
+
+    const u32 baseline = descriptor_count();
+
+    astia_sockaddr       peer{};
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+
+    set_memory_writable(false);
+
+    ASTIA_CHECK(dispatch_accept(pair, &peer, capture, slot, 0) == -EFAULT);
+
+    set_memory_writable(true);
+
+    ASTIA_CHECK(descriptor_count() == baseline);
+    ASTIA_CHECK(pair.listener->poll(POLLIN) == POLLIN);
+
+    const i32 accepted = dispatch_accept(pair, &peer, capture, slot, 1);
+
+    ASTIA_CHECK(accepted >= 4);
+    ASTIA_CHECK(descriptor_present(accepted));
+    ASTIA_CHECK(peer.family == AF_UNIX);
+    ASTIA_CHECK(descriptor_count() == baseline + 1);
+
+    release_parked(slot);
+}
+
+ASTIA_TEST(unix_socket_accept_copy_out_fault_rolls_back_installed_descriptor) {
+    using namespace astia::io::aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    fs::reset_unix_registrations();
+
+    accept_pair pair;
+
+    ASTIA_CHECK(prepare_accept(pair, "/accepted"));
+
+    if (pair.listener_fd < 0)
+        return;
+
+    const u32 baseline = descriptor_count();
+
+    astia_sockaddr       peer{};
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+
+    set_copy_out_fault(&peer, sizeof peer);
+
+    ASTIA_CHECK(dispatch_accept(pair, &peer, capture, slot, 0) == -EFAULT);
+
+    clear_copy_out_fault();
+
+    ASTIA_CHECK(descriptor_count() == baseline);
+    ASTIA_CHECK(descriptor_present(pair.listener_fd));
+    ASTIA_CHECK(pair.listener->poll(POLLIN) == 0);
+    ASTIA_CHECK((pair.client->poll(POLLIN) & POLLERR) != 0);
+
+    release_parked(slot);
+}
+
+ASTIA_TEST(unix_socket_accept_repeated_copy_out_faults_keep_descriptors_available) {
+    using namespace astia::io::aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    fs::reset_unix_registrations();
+
+    accept_pair pair;
+
+    ASTIA_CHECK(fs::create_unix_socket(pair.listener, SOCK_STREAM) == 0);
+
+    if (!pair.listener)
+        return;
+
+    auto listener_ops = pair.listener->parent()->as_stream_sock();
+
+    ASTIA_CHECK(listener_ops.has_value);
+
+    if (!listener_ops)
+        return;
+
+    set_unix_lookup_endpoint(pair.listener->parent());
+
+    ASTIA_CHECK(listener_ops->listen(16) == 0);
+
+    pair.listener_fd = install_descriptor(pair.listener);
+
+    ASTIA_CHECK(pair.listener_fd >= 3);
+
+    if (pair.listener_fd < 0)
+        return;
+
+    const u32 baseline = descriptor_count();
+
+    astia_sockaddr       peer{};
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+
+    mm::shptr<fs::open_file> clients[17];
+
+    for (u32 i = 0; i < 16; ++i) {
+        ASTIA_CHECK(connect_client(clients[i]));
+
+        if (!clients[i])
+            return;
+
+        set_copy_out_fault(&peer, sizeof peer);
+
+        ASTIA_CHECK(dispatch_accept(pair, &peer, capture, slot, i) == -EFAULT);
+
+        clear_copy_out_fault();
+
+        ASTIA_CHECK(descriptor_count() == baseline);
+        ASTIA_CHECK(descriptor_present(pair.listener_fd));
+    }
+
+    ASTIA_CHECK(pair.listener->poll(POLLIN) == 0);
+
+    ASTIA_CHECK(connect_client(clients[16]));
+
+    if (!clients[16])
+        return;
+
+    const i32 accepted = dispatch_accept(pair, &peer, capture, slot, 16);
+
+    ASTIA_CHECK(accepted >= 4);
+    ASTIA_CHECK(descriptor_present(accepted));
+    ASTIA_CHECK(descriptor_count() == baseline + 1);
+    ASTIA_CHECK(peer.family == AF_UNIX);
+
+    release_parked(slot);
+}
+
 ASTIA_TEST(aio_unix_bind_registers_inside_caller_root) {
     using namespace astia::io::aio::test_support;
 
