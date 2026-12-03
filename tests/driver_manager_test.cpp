@@ -306,6 +306,7 @@ namespace {
             return false;
 
         *token = &owner_token;
+
         owner_retained.fetch_add(1, std::memory_order_acq_rel);
 
         return true;
@@ -943,6 +944,7 @@ ASTIA_TEST(driver_manager_probe_lease_blocks_unregistration) {
     auto parked = gate.parked.load(std::memory_order_acquire);
 
     ASTIA_CHECK(static_cast<bool>(parked));
+
     if (parked)
         parked.resume();
 
@@ -1072,7 +1074,6 @@ ASTIA_TEST(driver_manager_concurrent_probe_unregister_never_calls_dead_image) {
             start.arrive_and_wait();
 
             const astia::i64 first = manager.unregister_driver(registered);
-
             if (first == 0) {
                 state.dead.store(true, std::memory_order_release);
                 unregister_result.store(0, std::memory_order_release);
@@ -1086,8 +1087,9 @@ ASTIA_TEST(driver_manager_concurrent_probe_unregister_never_calls_dead_image) {
                 return;
             }
 
-            while (!bind_finished.load(std::memory_order_acquire))
+            while (!bind_finished.load(std::memory_order_acquire)) {
                 std::this_thread::yield();
+            }
 
             if (bind_result.load(std::memory_order_acquire) == 0)
                 (void) unbind_sync(manager, bound);

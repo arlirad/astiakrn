@@ -1861,7 +1861,6 @@ namespace astia::module {
             return nullptr;
 
         auto* token = new (std::nothrow) mod::module_id(id);
-
         if (token == nullptr) {
             (void) mod::release(id);
 
