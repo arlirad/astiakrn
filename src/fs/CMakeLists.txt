@@ -7,6 +7,7 @@ add_library(fs STATIC
         ${ASTIA_FS_SYSCALL_SOURCES}
         fs_io.cpp
         fs.cpp
+        open_file.cpp
         file.cpp
         mount.cpp
         device_registry.cpp
