@@ -54,13 +54,15 @@ namespace astia_test {
 
             append_header(mode, size, name_size);
 
-            for (astia::usz i = 0; i < name_size; ++i)
+            for (astia::usz i = 0; i < name_size; ++i) {
                 _bytes.push_back(static_cast<astia::u8>(name[i]));
+            }
 
             pad();
 
-            for (astia::usz i = 0; i < size; ++i)
+            for (astia::usz i = 0; i < size; ++i) {
                 _bytes.push_back(data[i]);
+            }
 
             pad();
         }
@@ -93,13 +95,15 @@ namespace astia_test {
         void append_field(astia::u32 value) {
             static constexpr char digits[] = "0123456789ABCDEF";
 
-            for (int shift = 28; shift >= 0; shift -= 4)
+            for (int shift = 28; shift >= 0; shift -= 4) {
                 _bytes.push_back(static_cast<astia::u8>(digits[(value >> shift) & 0xf]));
+            }
         }
 
         void pad() {
-            while (_bytes.size() % 4 != 0)
+            while (_bytes.size() % 4 != 0) {
                 _bytes.push_back(0);
+            }
         }
 
         std::vector<astia::u8> _bytes;
