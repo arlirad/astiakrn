@@ -508,10 +508,12 @@ namespace astia::net {
 
             u32 next_dump(span<u8> out) {
                 if (_dump == dump_kind::links) {
-                    while (_dump_device < interface_count()) {
+                    const registry::reader view{devices()};
+
+                    while (_dump_device < view.count()) {
                         const u32 index = _dump_device + 1;
 
-                        netdev* device = devices().at(_dump_device++);
+                        netdev* device = view.at(_dump_device++);
 
                         if (device == nullptr)
                             continue;
@@ -525,8 +527,10 @@ namespace astia::net {
                     }
                 }
                 else if (_dump == dump_kind::addresses) {
-                    while (_dump_device < interface_count()) {
-                        netdev* device = devices().at(_dump_device);
+                    const registry::reader view{devices()};
+
+                    while (_dump_device < view.count()) {
+                        netdev* device = view.at(_dump_device);
                         if (device == nullptr) {
                             ++_dump_device;
 

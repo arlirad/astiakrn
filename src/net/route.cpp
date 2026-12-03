@@ -232,12 +232,14 @@ namespace astia::net {
         if (protocol == protocol_id::none)
             return {};
 
+        const registry::reader view{devices()};
+
         // Local delivery: an address owned by any interface, or a prefix
         // assigned to loopback, never leaves the host.
         link* loopback_egress = nullptr;
 
-        for (u32 i = 0; i < devices().count(); ++i) {
-            netdev* device = devices().at(i);
+        for (u32 i = 0; i < view.count(); ++i) {
+            netdev* device = view.at(i);
 
             if (device != nullptr && device->kind() == link_kind::loopback &&
                 device->attached() != nullptr) {
@@ -250,8 +252,8 @@ namespace astia::net {
         if (loopback_egress != nullptr) {
             const span<const u8> target(destination.bytes, width);
 
-            for (u32 i = 0; i < devices().count(); ++i) {
-                netdev* device = devices().at(i);
+            for (u32 i = 0; i < view.count(); ++i) {
+                netdev* device = view.at(i);
                 link*   value  = device == nullptr ? nullptr : device->attached();
 
                 if (value == nullptr || value == loopback_egress)
@@ -281,7 +283,6 @@ namespace astia::net {
 
                 const protocol_address* source =
                     choose_source(*loopback_egress, protocol, destination);
-
                 if (source == nullptr)
                     return {};
 
@@ -308,8 +309,8 @@ namespace astia::net {
             link* egress   = nullptr;
             link* fallback = nullptr;
 
-            for (u32 i = 0; i < devices().count(); ++i) {
-                netdev* device = devices().at(i);
+            for (u32 i = 0; i < view.count(); ++i) {
+                netdev* device = view.at(i);
 
                 if (device == nullptr || device->attached() == nullptr)
                     continue;
@@ -376,8 +377,8 @@ namespace astia::net {
                 next_hop = best.value.gateway;
         }
         else {
-            for (u32 i = 0; i < devices().count() && egress == nullptr; ++i) {
-                netdev* device    = devices().at(i);
+            for (u32 i = 0; i < view.count() && egress == nullptr; ++i) {
+                netdev* device    = view.at(i);
                 link*   candidate = device == nullptr ? nullptr : device->attached();
 
                 if (candidate == nullptr ||
