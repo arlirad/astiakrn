@@ -38,6 +38,7 @@ set(ASTIA_UKI_OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/astia-uki.efi")
 add_library(astia_uki_stub OBJECT
         loader.cpp
         main.cpp
+        pe.cpp
         runtime.cpp
         serial.cpp)
 target_compile_options(astia_uki_stub PRIVATE
