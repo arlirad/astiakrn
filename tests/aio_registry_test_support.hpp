@@ -58,9 +58,10 @@ namespace astia::io::aio::test_support {
     using mkfifo_record = mkdir_record;
 
     struct symlink_record {
-        char target[fs::path_max]{};
-        char path[fs::path_max]{};
-        bool called = false;
+        char                    target[fs::path_max]{};
+        char                    path[fs::path_max]{};
+        fs::creation_attributes attributes{};
+        bool                    called = false;
     };
 
     struct remove_record {

@@ -69,6 +69,11 @@ namespace {
         return astia::fs::creation_attributes{astia::fs::default_directory_permissions,
                                               astia::uid_t{}, astia::gid_t{}};
     }
+
+    astia::fs::creation_attributes symlink_attributes() {
+        return astia::fs::creation_attributes{astia::fs::default_symlink_permissions,
+                                              astia::uid_t{}, astia::gid_t{}};
+    }
 } // namespace
 
 ASTIA_TEST(tmpfs_timestamps_track_read_write_and_metadata_changes) {
@@ -166,7 +171,7 @@ ASTIA_TEST(tmpfs_timestamps_cover_directories_symlinks_and_root) {
 
     set_clock(3100, 0);
 
-    ASTIA_CHECK(mount.symlink("target", "/d/link") == 0);
+    ASTIA_CHECK(mount.symlink("target", "/d/link", symlink_attributes()) == 0);
 
     times = mount.node_timestamps("/d/link");
 
