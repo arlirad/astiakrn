@@ -1362,14 +1362,22 @@ namespace astia::fs {
         if (path == nullptr)
             return;
 
+        auto* storage = new (std::nothrow) detail::path_buffer;
+        if (storage == nullptr) {
+            _path = {};
+
+            return;
+        }
+
         u32 i = 0;
 
         for (; i + 1 < path_max && path[i] != '\0'; ++i) {
-            _path[i] = path[i];
+            storage->text[i] = path[i];
         }
 
-        _path[i]  = '\0';
-        _has_path = true;
+        storage->text[i] = '\0';
+
+        _path = mm::shptr<detail::path_buffer>(storage);
     }
 
     long open_file::reserve_append(u32, u64* offset) {

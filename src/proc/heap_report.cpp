@@ -1,7 +1,7 @@
 #include <astia/log.hpp>
 
 #include "../core/panic.hpp"
-#include "heap_internal.hpp"
+#include "../mm/heap/internal.hpp"
 
 // The kernel's strong heap failure reporter. Keeping it out of libmm lets
 // host tests link the allocator without the kernel log/panic stack; the weak

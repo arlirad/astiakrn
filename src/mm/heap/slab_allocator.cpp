@@ -1,0 +1,305 @@
+#include "slab_allocator.hpp"
+
+#include <astia/arch/spinlock_guard.hpp>
+#include <astia/atomic.hpp>
+#include <astia/bit.hpp>
+#include <astia/memory.hpp>
+
+namespace astia::mm::heap::detail {
+    void slab_allocator::reset() {
+        _base   = nullptr;
+        _end    = nullptr;
+        _cursor = nullptr;
+
+        for (auto& cls : _classes) {
+            cls.current = nullptr;
+            cls.partial = nullptr;
+            cls.all     = nullptr;
+        }
+    }
+
+    void slab_allocator::initialize(u8* base, usz bytes) {
+        _base   = base;
+        _end    = base == nullptr ? nullptr : base + bytes;
+        _cursor = base;
+
+        const usz object_offset = align_up(sizeof(slab), slab_object_align);
+
+        for (u32 i = 0; i < small_class_count; ++i) {
+            auto& cls = _classes[i];
+
+            cls.object_size   = small_class_sizes[i];
+            cls.object_offset = static_cast<u32>(object_offset);
+            cls.object_count =
+                static_cast<u16>((slab_bytes - object_offset) / cls.object_size);
+            cls.current = nullptr;
+            cls.partial = nullptr;
+            cls.all     = nullptr;
+        }
+    }
+
+    u32 slab_allocator::class_index_for(usz bytes) const {
+        if (bytes == 0 || bytes > max_small_bytes)
+            return small_class_count;
+
+        return class_by_bucket.values[(bytes - 1) / slab_object_align];
+    }
+
+    u8* slab_allocator::object(slab* s, u32 index) const {
+        const auto& cls = _classes[s->class_index];
+
+        return reinterpret_cast<u8*>(s) + cls.object_offset + index * cls.object_size;
+    }
+
+    void slab_allocator::initialize_slab(slab* s, u32 class_index) {
+        fill_zero(s, sizeof(slab));
+
+        auto& cls = _classes[class_index];
+
+        s->magic       = slab_magic_value;
+        s->class_index = static_cast<u8>(class_index);
+        s->capacity =
+            static_cast<u16>((slab_bytes - cls.object_offset) / cls.object_size);
+        s->bitmap_words = static_cast<u16>((s->capacity + 63) / 64);
+        s->free_count   = s->capacity;
+        s->cursor       = 0;
+
+        // Bits past `capacity` are permanently allocated: ctz must never
+        // return a slot that does not exist.
+        if ((s->capacity % 64) != 0) {
+            const u32 valid = s->capacity % 64;
+
+            s->bitmap[s->bitmap_words - 1] = ~((1ull << valid) - 1);
+        }
+    }
+
+    slab* slab_allocator::carve(u32 class_index) {
+        if (_cursor == nullptr || _cursor + slab_bytes > _end)
+            return nullptr;
+
+        auto* s = reinterpret_cast<slab*>(_cursor);
+
+        _cursor += slab_bytes;
+
+        initialize_slab(s, class_index);
+
+        auto& cls = _classes[class_index];
+
+        s->next_all = cls.all;
+        cls.all     = s;
+
+        return s;
+    }
+
+    void slab_allocator::push_partial(class_state& cls, slab* s) {
+        if (astia::atomic_ref<u8>(s->on_partial).load(astia::memory_order::relaxed) != 0)
+            return;
+
+        s->next_partial = cls.partial;
+        cls.partial     = s;
+
+        astia::atomic_ref<u8>(s->on_partial).store(1, astia::memory_order::release);
+    }
+
+    slab* slab_allocator::pop_partial(class_state& cls) {
+        while (cls.partial != nullptr) {
+            slab* s = cls.partial;
+
+            cls.partial     = s->next_partial;
+            s->next_partial = nullptr;
+
+            astia::atomic_ref<u8>(s->on_partial).store(0, astia::memory_order::relaxed);
+
+            if (astia::atomic_ref<u32>(s->free_count)
+                    .load(astia::memory_order::acquire) != 0)
+                return s;
+        }
+
+        return nullptr;
+    }
+
+    bool slab_allocator::try_alloc(slab* s, u8*& out) {
+        if (s == nullptr)
+            return false;
+
+        if (astia::atomic_ref<u32>(s->free_count).load(astia::memory_order::acquire) == 0)
+            return false;
+
+        const u32 words = s->bitmap_words;
+        if (words == 0)
+            return false;
+
+        const u32 start =
+            astia::atomic_ref<u32>(s->cursor).fetch_add(1, astia::memory_order::relaxed) %
+            words;
+
+        for (u32 n = 0; n < words; ++n) {
+            u32 word = start + n;
+            if (word >= words)
+                word -= words;
+
+            while (true) {
+                u64 bits = astia::atomic_ref<u64>(s->bitmap[word])
+                               .load(astia::memory_order::acquire);
+
+                const u64 free_bits = ~bits;
+
+                if (free_bits == 0)
+                    break;
+
+                const u32 bit  = static_cast<u32>(astia::bit::countr_zero(free_bits));
+                const u64 next = bits | (1ull << bit);
+
+                if (!astia::atomic_ref<u64>(s->bitmap[word])
+                         .compare_exchange_weak(bits, next, astia::memory_order::acq_rel,
+                                                astia::memory_order::acquire))
+                    continue;
+
+                (void) astia::atomic_ref<u32>(s->free_count)
+                    .fetch_sub(1, astia::memory_order::acq_rel);
+
+                out = object(s, word * 64 + bit);
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    bool slab_allocator::alloc(usz bytes, u8*& out) {
+        if (bytes > max_small_bytes)
+            return false;
+
+        const u32 class_index = class_index_for(bytes);
+        if (class_index >= small_class_count)
+            return false;
+
+        auto& cls = _classes[class_index];
+
+        while (true) {
+            slab* s =
+                astia::atomic_ref<slab*>(cls.current).load(astia::memory_order::acquire);
+
+            if (try_alloc(s, out))
+                return true;
+
+            arch::interrupt_spinlock_guard guard(cls.lock);
+
+            if (astia::atomic_ref<slab*>(cls.current)
+                    .load(astia::memory_order::acquire) != s)
+                continue;
+
+            if (s != nullptr && astia::atomic_ref<u32>(s->free_count)
+                                        .load(astia::memory_order::acquire) != 0)
+                push_partial(cls, s);
+
+            slab* next = pop_partial(cls);
+            if (next == nullptr)
+                next = carve(class_index);
+
+            if (next == nullptr)
+                return false;
+
+            astia::atomic_ref<slab*>(cls.current)
+                .store(next, astia::memory_order::release);
+        }
+    }
+
+    void slab_allocator::free(void* ptr) {
+        const usz address = reinterpret_cast<usz>(ptr);
+
+        if (_base == nullptr || address < reinterpret_cast<usz>(_base) ||
+            address >= reinterpret_cast<usz>(_end))
+            return;
+
+        auto* s = reinterpret_cast<slab*>(address & ~(slab_bytes - 1));
+
+        if (s->magic != slab_magic_value)
+            return;
+
+        const u32 class_index = s->class_index;
+        if (class_index >= small_class_count)
+            return;
+
+        auto& cls = _classes[class_index];
+
+        const usz objects = reinterpret_cast<usz>(s) + cls.object_offset;
+
+        if (address < objects)
+            return;
+
+        const usz offset = address - objects;
+
+        if ((offset % cls.object_size) != 0)
+            return;
+
+        const u32 index = static_cast<u32>(offset / cls.object_size);
+
+        if (index >= s->capacity)
+            return;
+
+        const u32 word = index / 64;
+        const u32 bit  = index % 64;
+        const u64 mask = 1ull << bit;
+
+        if ((astia::atomic_ref<u64>(s->bitmap[word]).load(astia::memory_order::acquire) &
+             mask) == 0)
+            return; // double free
+
+        // Increment before clearing: free_count never drops below the number
+        // of free bits, so an allocator cannot underflow it.
+        (void) astia::atomic_ref<u32>(s->free_count)
+            .fetch_add(1, astia::memory_order::acq_rel);
+
+        const u64 cleared = astia::atomic_ref<u64>(s->bitmap[word])
+                                .fetch_and(~mask, astia::memory_order::acq_rel);
+
+        if ((cleared & mask) == 0) {
+            (void) astia::atomic_ref<u32>(s->free_count)
+                .fetch_sub(1, astia::memory_order::acq_rel);
+
+            return; // raced with another free
+        }
+
+        if (astia::atomic_ref<slab*>(cls.current).load(astia::memory_order::acquire) == s)
+            return; // current slab already serves this class
+
+        if (astia::atomic_ref<u8>(s->on_partial).load(astia::memory_order::relaxed) != 0)
+            return;
+
+        arch::interrupt_spinlock_guard guard(cls.lock);
+
+        if (astia::atomic_ref<slab*>(cls.current).load(astia::memory_order::acquire) == s)
+            return;
+
+        if (astia::atomic_ref<u8>(s->on_partial).load(astia::memory_order::relaxed) == 0)
+            push_partial(cls, s);
+    }
+
+    usz slab_allocator::used() {
+        usz total = 0;
+
+        for (auto& cls : _classes) {
+            arch::interrupt_spinlock_guard guard(cls.lock);
+
+            for (slab* s = cls.all; s != nullptr; s = s->next_all) {
+                u32 allocated = 0;
+
+                for (u32 word = 0; word < s->bitmap_words; ++word) {
+                    u64 bits = astia::atomic_ref<u64>(s->bitmap[word])
+                                   .load(astia::memory_order::acquire);
+
+                    if (word + 1 == s->bitmap_words && (s->capacity % 64) != 0)
+                        bits &= (1ull << (s->capacity % 64)) - 1;
+
+                    allocated += astia::bit::popcount(bits);
+                }
+
+                total += static_cast<usz>(allocated) * cls.object_size;
+            }
+        }
+
+        return total;
+    }
+} // namespace astia::mm::heap::detail
