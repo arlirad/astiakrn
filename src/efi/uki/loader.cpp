@@ -10,6 +10,7 @@
 
 #include <astia/boot/efi_handoff.hpp>
 
+#include "pe.hpp"
 #include "serial.hpp"
 
 namespace efi  = astia::efi;
@@ -27,9 +28,6 @@ namespace astia::uki {
         constexpr u64 handoff_pages       = 2;
         constexpr u32 elf_program_load    = 1;
         constexpr u16 elf_machine_x86_64  = 62;
-        constexpr u16 pe_section_header   = 40;
-        constexpr u32 pe_magic            = 0x00004550;
-        constexpr u16 mz_magic            = 0x5a4d;
 
         struct probe_result {
             u64  image_base       = 0;
@@ -135,64 +133,6 @@ namespace astia::uki {
             }
 
             return true;
-        }
-
-        template <typename value_type>
-        value_type load(const u8* bytes) {
-            value_type value{};
-
-            __builtin_memcpy(&value, bytes, sizeof(value));
-
-            return value;
-        }
-
-        bool name_matches(const char* name, const char* expected) {
-            for (unsigned int i = 0; i < 8; ++i) {
-                if (name[i] != expected[i])
-                    return false;
-
-                if (expected[i] == '\0')
-                    return true;
-            }
-
-            return false;
-        }
-
-        /// Locate a PE section in the loaded image and return its bytes.
-        const void* find_section(const void* image, const char* name, u64& size) {
-            const auto* bytes = static_cast<const u8*>(image);
-
-            if (load<u16>(bytes) != mz_magic)
-                return nullptr;
-
-            const u32 pe_offset = load<u32>(bytes + 0x3c);
-
-            const auto* pe = bytes + pe_offset;
-
-            if (load<u32>(pe) != pe_magic)
-                return nullptr;
-
-            const u16 section_count = load<u16>(pe + 6);
-            const u16 optional_size = load<u16>(pe + 20);
-
-            const auto* table = pe + 24 + optional_size;
-
-            for (u16 i = 0; i < section_count; ++i) {
-                const auto* header = table + static_cast<u32>(i) * pe_section_header;
-
-                if (!name_matches(reinterpret_cast<const char*>(header), name))
-                    continue;
-
-                const u32 virtual_size = load<u32>(header + 8);
-                const u32 address      = load<u32>(header + 12);
-                const u32 raw_size     = load<u32>(header + 16);
-
-                size = virtual_size != 0 ? virtual_size : raw_size;
-
-                return bytes + address;
-            }
-
-            return nullptr;
         }
 
         bool load_kernel(const void* image, u64 size, const region_list& usable,
@@ -580,22 +520,28 @@ namespace astia::uki {
 
         const auto* base = reinterpret_cast<const void*>(probe.image_base);
 
-        u64 kernel_size = 0;
-        u64 initrd_size = 0;
+        pe_image parsed;
 
-        const void* kernel = find_section(base, ".astia", kernel_size);
-        const void* initrd = find_section(base, ".initrd", initrd_size);
+        if (!validate_pe_image(base, probe.image_size, parsed)) {
+            serial_write("UKI: malformed PE image\r\n");
 
-        if (kernel == nullptr || initrd == nullptr) {
+            return false;
+        }
+
+        pe_section kernel;
+        pe_section initrd;
+
+        if (!find_pe_section(parsed, ".astia", kernel) ||
+            !find_pe_section(parsed, ".initrd", initrd)) {
             serial_write("UKI: image lacks .astia or .initrd\r\n");
 
             return false;
         }
 
         serial_write("UKI: kernel bytes=");
-        serial_write_hex(kernel_size);
+        serial_write_hex(kernel.size);
         serial_write(" initrd bytes=");
-        serial_write_hex(initrd_size);
+        serial_write_hex(initrd.size);
         serial_write("\r\n");
 
         if (!have_map ||
@@ -607,7 +553,7 @@ namespace astia::uki {
 
         u64 entry = 0;
 
-        if (!load_kernel(kernel, kernel_size, staged_regions, entry)) {
+        if (!load_kernel(kernel.data, kernel.size, staged_regions, entry)) {
             serial_write("UKI: kernel ELF is not loadable\r\n");
 
             return false;
@@ -627,10 +573,10 @@ namespace astia::uki {
 
         __builtin_memset(handoff, 0, sizeof(*handoff));
 
-        const u64 initrd_base = reinterpret_cast<u64>(initrd);
+        const u64 initrd_base = reinterpret_cast<u64>(initrd.data);
 
         if (!leave_boot_services(image, system_table, handoff, probe, initrd_base,
-                                 initrd_size)) {
+                                 initrd.size)) {
             serial_write("UKI: exit boot services failed\r\n");
 
             return false;
