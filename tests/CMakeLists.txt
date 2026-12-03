@@ -1474,6 +1474,11 @@ add_test(NAME astia_kernel_symbol_visibility
                 ${CMAKE_CXX_COMPILER}
                 ${ASTIA_KERNEL_SOURCE_DIR}/scripts/generate_module_symbols.py)
 
+add_test(NAME astia_clang_tidy_ignore_layout
+        COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/clang_tidy_ignore_layout_test.py
+                ${ASTIA_KERNEL_SOURCE_DIR}/.github/scripts/check-clang-tidy.py)
+
 astia_add_host_test(astia_ext4_test
         ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/tests/test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/reader.cpp
