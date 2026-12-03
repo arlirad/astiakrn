@@ -247,6 +247,8 @@ namespace astia::proc::scheduler {
 
             state.idle_thread = idle;
             state.status      = cpu_state::lifecycle::online;
+
+            arch::cpu::note_online(cpu_index);
         }
 
         // APs enter directly in their idle loop rather than through a
@@ -309,6 +311,13 @@ namespace astia::proc::scheduler {
                 [self](thread* value) { value->cpu_owner(self); });
 
             source.status = cpu_state::lifecycle::offline;
+
+            // Publish the removal under the CPU locks and before the CPU is
+            // left parked: a remote sender either addresses it while it is
+            // still interrupt-receptive, or observes the cleared bit and
+            // skips it.  A future hot-unplug must gate interrupts only after
+            // this returns.
+            arch::cpu::note_offline(cpu_index);
         }
 
         arch::cpu::request_reschedule();
