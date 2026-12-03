@@ -127,14 +127,14 @@ namespace astia::dl {
         }
 
         struct load_context {
-            mm::shptr<fs::open_file>          file;
-            core::cltoken                     token;
-            detail::address_reservation       reservation{};
-            u64                               base   = 0;
-            u64                               frames = mm::frame_allocator::invalid_frame;
-            usz                               pages  = 0;
-            u64                               mapped = 0;
-            usz                               span   = 0;
+            mm::shptr<fs::open_file>    file;
+            core::cltoken               token;
+            detail::address_reservation reservation{};
+            u64                         base   = 0;
+            u64                         frames = mm::frame_allocator::invalid_frame;
+            usz                         pages  = 0;
+            u64                         mapped = 0;
+            usz                         span   = 0;
         };
 
         void* map_span(void* opaque, u64 hint, usz size, usz align, bool fixed) {
@@ -207,6 +207,7 @@ namespace astia::dl {
                 core::spinlock_guard guard(g_lock);
 
                 (void) g_address_space.release(context.reservation);
+
                 context.reservation = {};
             }
         }
@@ -522,11 +523,12 @@ namespace astia::dl {
 
                 if (g_image_count == max_images || advance == 0) {
                     (void) g_address_space.release({value->base, advance});
+
                     rejected = value->region;
                 }
                 else {
-                    value->map_count = 1;
-                    value->loading   = false;
+                    value->map_count          = 1;
+                    value->loading            = false;
                     g_images[g_image_count++] = value;
                 }
             }

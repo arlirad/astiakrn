@@ -2,10 +2,10 @@
 #include "support/test.hpp"
 
 namespace {
-    using astia::dl::detail::address_extent;
-    using astia::dl::detail::address_range_allocator;
     using astia::u32;
     using astia::u64;
+    using astia::dl::detail::address_extent;
+    using astia::dl::detail::address_range_allocator;
 
     constexpr u64 alignment = 2ull * 1024 * 1024;
     constexpr u64 low       = 0x00007f0000000000ull;
@@ -148,7 +148,8 @@ ASTIA_TEST(dl_address_failed_reservation_does_not_consume_range) {
 
 ASTIA_TEST(dl_address_load_failure_releases_the_reservation) {
     allocator space{low, high, alignment};
-    const u64   start = space.high_water();
+
+    const u64 start = space.high_water();
 
     const auto reservation = space.reserve(3 * alignment);
 
@@ -166,10 +167,12 @@ ASTIA_TEST(dl_address_non_lifo_churn_stays_bounded) {
     allocator space{low, high, alignment};
 
     constexpr u32 slots = 3;
+
     address_extent live[slots]{};
 
     for (u32 i = 0; i < slots; ++i) {
         live[i] = space.reserve(alignment);
+
         ASTIA_CHECK(live[i].valid());
     }
 
@@ -186,6 +189,7 @@ ASTIA_TEST(dl_address_non_lifo_churn_stays_bounded) {
         ASTIA_CHECK(replacement.base >= low && replacement.end() <= peak);
 
         live[slot] = replacement;
+
         ASTIA_CHECK(space.invariant_holds());
     }
 
@@ -199,6 +203,7 @@ ASTIA_TEST(dl_address_reservations_never_overlap_live_images) {
 
     for (u32 i = 0; i < max_live; ++i) {
         live[i] = space.reserve(alignment);
+
         ASTIA_CHECK(live[i].valid());
 
         for (u32 j = 0; j < i; ++j) {
@@ -216,6 +221,7 @@ ASTIA_TEST(dl_address_reservations_never_overlap_live_images) {
     }
 
     const u64 hole = space.hole(0).base;
+
     const auto reused = space.reserve(alignment);
 
     ASTIA_CHECK(reused.valid());
