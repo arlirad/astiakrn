@@ -46,6 +46,12 @@ namespace astia::dev {
         }
 
         void detach();
+        /// Release this file's parked-entry bookkeeping for `request`.  The
+        /// engine calls it from the cancellation itself, so a cancelled
+        /// request does not keep its `pending_[]` slot (or its counted
+        /// reference) until `detach()`.
+        void cancel(io::request& request) override;
+        u32  pending_requests() const;
         using quiescence_handler = void (*)(void*, u64);
         bool            arm_quiescence_handler(quiescence_handler handler, void* context,
                                                u64 generation);

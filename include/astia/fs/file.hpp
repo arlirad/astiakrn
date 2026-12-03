@@ -67,6 +67,17 @@ namespace astia::fs {
 
         virtual long submit(io::request& request);
 
+        /// Release any bookkeeping this file owns for `request` when its
+        /// flight is cancelled.  The engine calls this from every
+        /// cancellation path, so a parked entry is reclaimed by the cancel
+        /// itself instead of waiting for a later submit() that may never
+        /// come.  The base implementation drops the request from the
+        /// synchronous pending queue; a file with its own parked table
+        /// overrides it and releases that entry too.  A request is still
+        /// retained while it is parked (see <astia/io.hpp>), so this may
+        /// never be the only reference that keeps its operation alive.
+        virtual void cancel(io::request& request);
+
         /// A device reported readiness.  The file/device services its own
         /// pending queue here (task context); ring-owned operations are
         /// untouched and are handled by the AIO engine.

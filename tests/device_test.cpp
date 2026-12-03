@@ -450,6 +450,119 @@ ASTIA_TEST(device_file_cancelled_parked_request_releases_its_entry) {
     ASTIA_CHECK(file.quiescent());
 }
 
+ASTIA_TEST(device_file_cancel_releases_a_parked_entry_without_a_redrive) {
+    parked_device device;
+
+    astia::dev::device_file file(&device);
+
+    char buffer[1]{};
+
+    auto* operation =
+        new astia::io::operation(buffer, sizeof buffer, 0, astia::io::direction::input);
+
+    operation->heap_owned(true);
+
+    auto& request = operation->request();
+
+    ASTIA_CHECK(request.park_device());
+    ASTIA_CHECK(file.submit(request) == 0);
+    ASTIA_CHECK(file.pending_requests() == 1);
+
+    ASTIA_CHECK(request.cancel_device(false, astia::core::cancel_reason::owner));
+    request.acknowledge();
+    file.cancel(request);
+
+    // The cancel itself released the entry and its counted reference; no
+    // submit() re-drive ran.
+    ASTIA_CHECK(file.pending_requests() == 0);
+
+    operation->release_owner();
+    file.detach();
+    ASTIA_CHECK(file.quiescent());
+}
+
+ASTIA_TEST(device_file_cancel_then_redrive_releases_exactly_once) {
+    parked_device device;
+
+    astia::dev::device_file file(&device);
+
+    char buffer[1]{};
+
+    auto* operation =
+        new astia::io::operation(buffer, sizeof buffer, 0, astia::io::direction::input);
+
+    operation->heap_owned(true);
+
+    auto& request = operation->request();
+
+    ASTIA_CHECK(request.park_device());
+    ASTIA_CHECK(file.submit(request) == 0);
+    ASTIA_CHECK(file.pending_requests() == 1);
+
+    ASTIA_CHECK(request.cancel_device(false, astia::core::cancel_reason::owner));
+    request.acknowledge();
+    file.cancel(request);
+    ASTIA_CHECK(file.pending_requests() == 0);
+
+    // A later drive still reports the cancellation, but must not release a
+    // second time or re-introduce the entry.
+    ASTIA_CHECK(file.submit(request) == -ECANCELED);
+    ASTIA_CHECK(file.pending_requests() == 0);
+
+    operation->release_owner();
+    file.detach();
+    ASTIA_CHECK(file.quiescent());
+}
+
+ASTIA_TEST(device_file_cancelled_parked_requests_return_to_baseline) {
+    parked_device device;
+
+    astia::dev::device_file file(&device);
+
+    constexpr astia::u32 iterations = 80;
+
+    for (astia::u32 i = 0; i < iterations; ++i) {
+        auto* operation =
+            new astia::io::operation(nullptr, 0, 0, astia::io::direction::input);
+
+        operation->heap_owned(true);
+
+        auto& request = operation->request();
+
+        ASTIA_CHECK(request.park_device());
+        ASTIA_CHECK(file.submit(request) == 0);
+        ASTIA_CHECK(file.pending_requests() == 1);
+
+        ASTIA_CHECK(request.cancel_device(false, astia::core::cancel_reason::request));
+        request.acknowledge();
+        file.cancel(request);
+        ASTIA_CHECK(file.pending_requests() == 0);
+
+        operation->release_owner();
+    }
+
+    // More cancelled entries than max_pending_requests were reclaimed, so a
+    // fresh park has room instead of failing with the old -EBUSY saturation.
+    auto* fresh = new astia::io::operation(nullptr, 0, 0, astia::io::direction::input);
+
+    fresh->heap_owned(true);
+
+    auto& request = fresh->request();
+
+    ASTIA_CHECK(request.park_device());
+    ASTIA_CHECK(file.submit(request) == 0);
+    ASTIA_CHECK(file.pending_requests() == 1);
+
+    ASTIA_CHECK(request.cancel_device(false, astia::core::cancel_reason::request));
+    request.acknowledge();
+    file.cancel(request);
+    ASTIA_CHECK(file.pending_requests() == 0);
+
+    fresh->release_owner();
+    file.detach();
+    ASTIA_CHECK(file.quiescent());
+}
+
 ASTIA_TEST(device_file_refuses_a_saturated_parked_queue) {
     parked_device device;
 
