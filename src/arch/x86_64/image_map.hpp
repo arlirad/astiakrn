@@ -18,9 +18,11 @@ namespace astia::arch::x86_64 {
     inline constexpr page_flags kernel_image_data_flags =
         page_flags::present | page_flags::writable | page_flags::no_execute;
 
+    inline constexpr page_flags kernel_image_table_flags = kernel_image_data_flags;
+
     bool map_kernel_image_segments(page_map& map, u64 virtual_base,
                                    const kernel_image_segment* segments, usz count);
 
-    bool protect_kernel_image_direct_map(page_map& map, u64 first_physical,
-                                         u64 end_physical);
+    bool protect_kernel_image_direct_map(page_map& map, u64 virtual_base,
+                                         const kernel_image_segment* segments, usz count);
 } // namespace astia::arch::x86_64
