@@ -1,4 +1,5 @@
 #include "arena.hpp"
+#include "cpio_writer.hpp"
 #include "heap_exhaustion.hpp"
 #include "test.hpp"
 
@@ -17,6 +18,7 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <vector>
 
 static_assert(astia::fs::path_max == 4096, "kernel path_max must match libc PATH_MAX");
 
@@ -148,6 +150,87 @@ ASTIA_TEST(initrd_accepts_paths_at_path_max) {
     ASTIA_CHECK(listed_type == astia::fs::file_type::regular);
     ASTIA_CHECK(std::strcmp(listed, name) == 0);
     ASTIA_CHECK(listed_inode == 0);
+}
+
+ASTIA_TEST(initrd_mounts_zero_length_regular_files) {
+    astia_test::cpio_writer writer;
+    const astia::u8         payload[] = {0x42};
+
+    writer.add_empty_regular("empty");
+    writer.add_regular("filled", astia::span<const astia::u8>(payload, sizeof payload));
+    writer.add_directory("emptydir");
+    writer.add_symlink("link", "filled");
+    writer.add_empty_symlink("empty-link");
+
+    std::vector<astia::u8> image = writer.finish();
+
+    astia::initrd::archive archive;
+
+    ASTIA_CHECK(astia::initrd::open(image.data(), image.size(), archive));
+
+    astia::fs::filesystems::initrd_mount mount;
+
+    ASTIA_CHECK(mount.attach(archive));
+
+    ASTIA_CHECK(mount.node_type("/empty") == astia::fs::file_type::regular);
+    ASTIA_CHECK(mount.node_mode("/empty").is_regular());
+    ASTIA_CHECK(mount.node_mode("/empty").permissions().raw() == 0644);
+
+    auto empty = mount.open("/empty", 0);
+
+    ASTIA_CHECK(empty);
+    ASTIA_CHECK(empty && empty->size() == 0);
+
+    astia::u8 byte = 0xa5;
+
+    ASTIA_CHECK(empty && empty->read(&byte, sizeof byte) == 0);
+    ASTIA_CHECK(byte == 0xa5);
+
+    auto filled = mount.open("/filled", 0);
+
+    ASTIA_CHECK(filled);
+    ASTIA_CHECK(filled && filled->size() == 1);
+    ASTIA_CHECK(filled && filled->read(&byte, sizeof byte) == 1);
+    ASTIA_CHECK(byte == 0x42);
+
+    // A zero-length link is still a special entry: the documented behaviour
+    // is to skip links rather than surface them as empty regular files.
+    ASTIA_CHECK(mount.node_type("/link") == astia::fs::directory_unknown);
+    ASTIA_CHECK(!mount.open("/link", 0));
+    ASTIA_CHECK(mount.node_type("/empty-link") == astia::fs::directory_unknown);
+    ASTIA_CHECK(!mount.open("/empty-link", 0));
+
+    ASTIA_CHECK(mount.node_type("/emptydir") == astia::fs::file_type::directory);
+
+    char name[astia::fs::path_max]{};
+
+    astia::fs::file_type type  = astia::fs::directory_unknown;
+    astia::u64           inode = 1;
+
+    ASTIA_CHECK(mount.read_directory("/emptydir", 0, name, sizeof name, &type, &inode) ==
+                0);
+
+    bool saw_empty  = false;
+    bool saw_filled = false;
+
+    for (astia::u64 index = 0;; ++index) {
+        const long listed =
+            mount.read_directory("/", index, name, sizeof name, &type, &inode);
+        if (listed <= 0)
+            break;
+
+        if (std::strcmp(name, "empty") == 0) {
+            saw_empty = true;
+
+            ASTIA_CHECK(type == astia::fs::file_type::regular);
+        }
+        else if (std::strcmp(name, "filled") == 0) {
+            saw_filled = true;
+        }
+    }
+
+    ASTIA_CHECK(saw_empty);
+    ASTIA_CHECK(saw_filled);
 }
 
 ASTIA_TEST(initrd_lookups_are_bounded_by_stored_name_lengths) {
