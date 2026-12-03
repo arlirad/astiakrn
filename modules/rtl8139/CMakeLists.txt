@@ -112,7 +112,7 @@ endif()
 
 add_custom_target(rtl8139_qemu_probe_smoke
         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/run-qemu.sh
-        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         VERBATIM)
 
 if(ASTIA_BUILD_TESTS AND ASTIA_MODULE_QEMU)
@@ -120,7 +120,7 @@ if(ASTIA_BUILD_TESTS AND ASTIA_MODULE_QEMU)
              COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/run-qemu-load.sh)
     set_tests_properties(rtl8139_qemu_module_load
                          PROPERTIES LABELS "module;rtl8139;qemu;deterministic"
-                         ENVIRONMENT "ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR}"
+                         ENVIRONMENT "ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR};ASTIA_TEST_ARTIFACTS=${CMAKE_CURRENT_BINARY_DIR}/rtl8139-artifacts"
                          FIXTURES_REQUIRED astia-qemu-artifacts
                          RESOURCE_LOCK astia-qemu)
 endif()
