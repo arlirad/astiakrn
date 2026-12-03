@@ -80,13 +80,28 @@ namespace astia::proc::scheduler {
             if (value == nullptr)
                 return false;
 
-            auto* state = queue_for(value);
-            if (state == nullptr)
-                return false;
+            for (u32 attempt = 0; attempt <= max_cpu_count; ++attempt) {
+                const u32 index = value->cpu_owner();
+                if (index >= max_cpu_count)
+                    return false;
 
-            arch::interrupt_spinlock_guard guard(state->lock);
+                auto& state = cpus[index];
 
-            return state->queue.enqueue(value, queue_policy(value));
+                arch::interrupt_spinlock_guard guard(state.lock);
+
+                // An offline migration retargets the owner while holding
+                // both locks; re-read it here so a wake either lands on the
+                // new CPU or reports that the old one is gone.
+                if (value->cpu_owner() != index)
+                    continue;
+
+                if (state.status != cpu_state::lifecycle::online)
+                    return false;
+
+                return state.queue.enqueue(value, queue_policy(value));
+            }
+
+            return false;
         }
 
         /// Queue `previous` for another turn and choose what runs next.
@@ -205,28 +220,41 @@ namespace astia::proc::scheduler {
             cpus[cpu_index].status == cpu_state::lifecycle::online)
             return false;
 
-        auto idle = mm::share<thread>(proc::kernel_process(), proc::allocate_tid());
+        auto& state = cpus[cpu_index];
 
-        if (!idle || !idle->prepare_kernel(idle_entry, nullptr) ||
-            !proc::kernel_process()->add_thread(idle))
-            return false;
+        thread* idle = state.idle_thread;
 
-        idle->idle(true);
+        if (idle == nullptr) {
+            auto value = mm::share<thread>(proc::kernel_process(), proc::allocate_tid());
+
+            if (!value || !value->prepare_kernel(idle_entry, nullptr) ||
+                !proc::kernel_process()->add_thread(value))
+                return false;
+
+            value->idle(true);
+
+            idle = value.get();
+        }
+
         // The idle thread is the scheduler's fallback rather than a queued
         // thread: it is runnable but never enqueued, so it is the one value
         // outside the "runnable implies queued or deferred" invariant.
         idle->state(thread_state::runnable);
         idle->cpu_owner(cpu_index);
 
-        cpus[cpu_index].idle_thread = idle.get();
-        cpus[cpu_index].status      = cpu_state::lifecycle::online;
+        {
+            arch::interrupt_spinlock_guard guard(state.lock);
+
+            state.idle_thread = idle;
+            state.status      = cpu_state::lifecycle::online;
+        }
 
         // APs enter directly in their idle loop rather than through a
         // context switch, so publish the CPU-local current object now.  The
         // BSP already owns its bootstrap thread and keeps it.
         if (proc::current_thread() == nullptr) {
             idle->state(thread_state::running);
-            proc::set_current_thread(idle.get());
+            proc::set_current_thread(idle);
         }
 
         return true;
@@ -243,6 +271,47 @@ namespace astia::proc::scheduler {
         idle->state(thread_state::running);
         proc::set_current_thread(idle);
         yield();
+
+        return true;
+    }
+
+    bool offline_cpu(u32 cpu_index) {
+        if (!initialized || cpu_index >= max_cpu_count)
+            return false;
+
+        const u32 self = arch::cpu::current_index();
+
+        if (cpu_index == self || self >= max_cpu_count)
+            return false;
+
+        auto& source = cpus[cpu_index];
+        auto& target = cpus[self];
+
+        const u32 first  = cpu_index < self ? cpu_index : self;
+        const u32 second = cpu_index < self ? self : cpu_index;
+
+        {
+            arch::interrupt_guard          gate;
+            arch::interrupt_spinlock_guard first_guard(cpus[first].lock);
+            arch::interrupt_spinlock_guard second_guard(cpus[second].lock);
+
+            if (source.status != cpu_state::lifecycle::online ||
+                target.status != cpu_state::lifecycle::online)
+                return false;
+
+            const thread* current = proc::current_thread_on(cpu_index);
+
+            if (current != nullptr && current != source.idle_thread)
+                return false;
+
+            (void) source.queue.move_all_to(
+                target.queue, queue_policy,
+                [self](thread* value) { value->cpu_owner(self); });
+
+            source.status = cpu_state::lifecycle::offline;
+        }
+
+        arch::cpu::request_reschedule();
 
         return true;
     }
@@ -335,6 +404,11 @@ namespace astia::proc::scheduler {
 
         arch::interrupt_spinlock_guard first_guard(cpus[first_index].lock);
         arch::interrupt_spinlock_guard second_guard(cpus[second_index].lock);
+
+        if (source.status != cpu_state::lifecycle::online ||
+            target.status != cpu_state::lifecycle::online ||
+            value->cpu_owner() != source_index)
+            return false;
 
         const u32 slot = value->run_slot();
 
