@@ -1,3 +1,4 @@
+#include <astia/hw/pci.hpp>
 #include <astia/io.hpp>
 #include <astia/mm/dma_buffer.hpp>
 #include <astia/module.hpp>
@@ -58,15 +59,15 @@ namespace astia::mm {
     void dma_buffer::swap(dma_buffer&) noexcept {}
 }
 
-namespace astia::module {
-    bool pci_enable_bus_master(hw::pci_device& device) {
+namespace astia::hw {
+    bool pci_enable_bus_master(pci_device& device) {
         device.command |= 1u << 2;
         device.bus_master_enabled = true;
 
         return true;
     }
 
-    bool pci_map_bar(hw::pci_device& device, u8 index) {
+    bool pci_map_bar(pci_device& device, u8 index) {
         if (device.bars[index].mapped_valid)
             return false;
 
@@ -75,7 +76,7 @@ namespace astia::module {
         return true;
     }
 
-    bool pci_unmap_bar(hw::pci_device& device, u8 index) {
+    bool pci_unmap_bar(pci_device& device, u8 index) {
         if (!device.bars[index].mapped_valid)
             return false;
 
@@ -84,7 +85,7 @@ namespace astia::module {
         return true;
     }
 
-    bool pci_disable_bus_master(hw::pci_device& device) {
+    bool pci_disable_bus_master(pci_device& device) {
         ++bus_master_disables;
 
         if (before_disable_check != nullptr && !before_disable_check())
@@ -100,7 +101,9 @@ namespace astia::module {
 
         return true;
     }
+} // namespace astia::hw
 
+namespace astia::module {
     void log(const char*, const char*) {}
 
     void log_u64(const char*, const char*, u64) {}

@@ -8,7 +8,7 @@ namespace astia::hw {
         owner_resolver       owner_hook = nullptr;
         owner_lifetime_hooks lifetime_hooks{};
 
-        bool retain_owner(owner_id owner, void** token) {
+        bool retain_owner_token(owner_id owner, void** token) {
             if (token == nullptr)
                 return false;
 
@@ -23,7 +23,7 @@ namespace astia::hw {
             return lifetime_hooks.retain(owner, token);
         }
 
-        void release_owner(void* token) {
+        void release_owner_token(void* token) {
             if (token != nullptr && lifetime_hooks.release != nullptr)
                 lifetime_hooks.release(token);
         }
@@ -55,6 +55,14 @@ namespace astia::hw {
         lifetime_hooks = hooks;
     }
 
+    bool retain_owner(owner_id owner, void** token) {
+        return retain_owner_token(owner, token);
+    }
+
+    void release_owner(void* token) {
+        release_owner_token(token);
+    }
+
     driver_registry::registration_reference::~registration_reference() {
         release();
     }
@@ -81,7 +89,7 @@ namespace astia::hw {
 
         void* token = nullptr;
 
-        if (!retain_owner(owner, &token)) {
+        if (!retain_owner_token(owner, &token)) {
             release();
 
             return -EBUSY;
@@ -109,7 +117,7 @@ namespace astia::hw {
         _item     = nullptr;
         _token    = nullptr;
 
-        release_owner(token);
+        release_owner_token(token);
     }
 
     u32 driver_registry::take_driver_slot() {

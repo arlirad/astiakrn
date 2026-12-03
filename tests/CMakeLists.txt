@@ -74,6 +74,22 @@ add_test(NAME astia_custom_command_depfiles_self_test
 set_tests_properties(astia_custom_command_depfiles_self_test PROPERTIES
         LABELS "build;deterministic")
 
+# A test that writes build output into the source tree leaves build-* behind
+# and hides real changes from git status.  The guard is the primary protection;
+# .gitignore covers artifacts created before this check existed.
+add_test(NAME astia_source_tree_clean
+        COMMAND ${Python3_EXECUTABLE}
+                ${ASTIA_SOURCE_TREE_ROOT}/tools/check_clean_source_tree.py
+                --root ${ASTIA_SOURCE_TREE_ROOT})
+set_tests_properties(astia_source_tree_clean PROPERTIES
+        LABELS "build;deterministic")
+add_test(NAME astia_source_tree_clean_guard_unit
+        COMMAND ${Python3_EXECUTABLE}
+                ${ASTIA_SOURCE_TREE_ROOT}/tools/check_clean_source_tree.py
+                --self-test)
+set_tests_properties(astia_source_tree_clean_guard_unit PROPERTIES
+        LABELS "build;deterministic")
+
 find_package(Threads REQUIRED)
 find_program(ASTIA_OBJDUMP NAMES llvm-objdump objdump REQUIRED)
 
@@ -1332,7 +1348,7 @@ astia_add_host_test(astia_mod_test
 
 astia_add_host_test(astia_module_msix_test
         module_msix_test.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mod/module_driver.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/pci_msix.cpp
 )
 target_compile_options(astia_module_msix_test PRIVATE
         -ffunction-sections -fdata-sections)
@@ -1374,7 +1390,6 @@ astia_add_arena_test(astia_module_device_file_test
         module_device_file_test.cpp
         ${_module_device_file_cpp}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mod/module.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mod/module_device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mod/irq_route.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mod/exports.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/driver.cpp

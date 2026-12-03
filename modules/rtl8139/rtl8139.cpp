@@ -7,6 +7,7 @@
 #include <astia/core/spinlock.hpp>
 #include <astia/core/task.hpp>
 #include <astia/core/timer.hpp>
+#include <astia/hw/pci.hpp>
 #include <astia/module.hpp>
 #include <astia/net/bus.hpp>
 #include <astia/net/registry.hpp>
@@ -31,7 +32,7 @@ namespace {
     using astia::rtl8139::tx_ring;
     using astia::rtl8139::tx_slot_state;
 
-    using astia::module::pci_mmio_region;
+    using astia::hw::pci_mmio_region;
 
     register_offset offset_for(uint16_t offset) {
         return static_cast<register_offset>(offset);
@@ -53,7 +54,7 @@ namespace {
         dma_buffer                  _rx_ring_dma;
         rx_ring                     _rx_ring;
         tx_ring                     _tx_ring;
-        astia::module::msix_route   _irq_route{};
+        astia::hw::pci_msix_route   _irq_route{};
         net_device                  _net_device{"rtl8139", this};
         astia::atomic<device_state> _state{device_state::detached};
         static constexpr unsigned   poll_interval_ms = 1;
@@ -181,10 +182,10 @@ namespace {
             if (!_intx.claim(line))
                 return false;
 
-            const uint16_t command = astia::module::pci_read16(*_pci, 0x04);
+            const uint16_t command = astia::hw::pci_read16(*_pci, 0x04);
 
-            (void) astia::module::pci_write16(
-                *_pci, 0x04, static_cast<uint16_t>(command & ~(1u << 10)));
+            (void) astia::hw::pci_write16(*_pci, 0x04,
+                                          static_cast<uint16_t>(command & ~(1u << 10)));
 
             const astia::u64 base = astia::acpi::ioapic_base();
 
@@ -244,13 +245,13 @@ namespace {
             if (_pci == nullptr || !_pci->interrupt.msix)
                 return false;
 
-            if (!astia::module::pci_msix_request(_pci, irq_entry, this, &_irq_route))
+            if (!astia::hw::pci_msix_request(_pci, irq_entry, this, &_irq_route))
                 return false;
 
-            if (!astia::module::pci_msix_program(&_irq_route) ||
-                !astia::module::pci_msix_enable(&_irq_route) ||
-                !astia::module::pci_msix_unmask(&_irq_route)) {
-                astia::module::pci_msix_release(&_irq_route);
+            if (!astia::hw::pci_msix_program(&_irq_route) ||
+                !astia::hw::pci_msix_enable(&_irq_route) ||
+                !astia::hw::pci_msix_unmask(&_irq_route)) {
+                astia::hw::pci_msix_release(&_irq_route);
 
                 _irq_route = {};
 
@@ -333,8 +334,8 @@ namespace {
             if (!_irq_active)
                 return true;
 
-            astia::module::pci_msix_disable(&_irq_route);
-            astia::module::pci_msix_release(&_irq_route);
+            astia::hw::pci_msix_disable(&_irq_route);
+            astia::hw::pci_msix_release(&_irq_route);
 
             _irq_route  = {};
             _irq_active = false;
@@ -434,7 +435,7 @@ namespace {
         }
 
         bool enable_dma(astia::hw::pci_device* device) {
-            if (device == nullptr || !astia::module::pci_enable_bus_master(device))
+            if (device == nullptr || !astia::hw::pci_enable_bus_master(device))
                 return false;
 
             _pci        = device;
@@ -447,7 +448,7 @@ namespace {
             if (!_bus_master || _pci == nullptr)
                 return true;
 
-            if (!astia::module::pci_disable_bus_master(_pci))
+            if (!astia::hw::pci_disable_bus_master(_pci))
                 return false;
 
             _bus_master = false;

@@ -1,4 +1,4 @@
-#include <astia/module.hpp>
+#include <astia/hw/pci.hpp>
 
 #include "support/test.hpp"
 
@@ -49,7 +49,7 @@ namespace {
         }
     }
 
-    void check_released(astia::module::msix_route& route) {
+    void check_released(astia::hw::pci_msix_route& route) {
         ASTIA_CHECK(!route.active());
         ASTIA_CHECK(!route.registered());
         ASTIA_CHECK(state.unregister_count == 1);
@@ -134,7 +134,7 @@ ASTIA_TEST(msix_register_failure_leaves_no_route) {
     state.register_failure = true;
 
     auto                      pci = device();
-    astia::module::msix_route route;
+    astia::hw::pci_msix_route route;
 
     ASTIA_CHECK(!route.request(pci, noop_interrupt, nullptr));
     ASTIA_CHECK(!route.active());
@@ -148,7 +148,7 @@ ASTIA_TEST(msix_registration_stage_failure_unwinds_route) {
     state.message_failure = true;
 
     auto                      pci = device();
-    astia::module::msix_route route;
+    astia::hw::pci_msix_route route;
 
     ASTIA_CHECK(!route.request(pci, noop_interrupt, nullptr));
     ASTIA_CHECK(!route.active());
@@ -163,7 +163,7 @@ ASTIA_TEST(msix_program_failure_releases_registered_route) {
     state.mask_failure = true;
 
     auto                      pci = device();
-    astia::module::msix_route route;
+    astia::hw::pci_msix_route route;
 
     ASTIA_CHECK(route.request(pci, noop_interrupt, nullptr));
     ASTIA_CHECK(!route.program());
@@ -177,7 +177,7 @@ ASTIA_TEST(msix_enable_failure_releases_registered_route) {
     state.config_write_failure = true;
 
     auto                      pci = device();
-    astia::module::msix_route route;
+    astia::hw::pci_msix_route route;
 
     ASTIA_CHECK(route.request(pci, noop_interrupt, nullptr));
     ASTIA_CHECK(route.program());
@@ -196,7 +196,7 @@ ASTIA_TEST(msix_unmask_failure_disables_global_msix_before_release) {
     state.unmask_failure = true;
 
     auto                      pci = device();
-    astia::module::msix_route route;
+    astia::hw::pci_msix_route route;
 
     ASTIA_CHECK(route.request(pci, noop_interrupt, nullptr));
     ASTIA_CHECK(route.program());
@@ -215,9 +215,9 @@ ASTIA_TEST(msix_disable_restore_preserves_disabled_function_mask_state) {
 
     auto pci = device();
 
-    ASTIA_CHECK(astia::module::pci_disable_msix(pci));
+    ASTIA_CHECK(astia::hw::pci_disable_msix(pci));
     ASTIA_CHECK(state.control == (1u << 14));
-    ASTIA_CHECK(astia::module::pci_restore_msix(pci, 0));
+    ASTIA_CHECK(astia::hw::pci_restore_msix(pci, 0));
     ASTIA_CHECK(state.control == 0);
 }
 
@@ -229,9 +229,9 @@ ASTIA_TEST(msix_rollback_after_bar_map_failure_restores_original_control) {
 
     auto pci = device();
 
-    ASTIA_CHECK(astia::module::pci_disable_msix(pci));
+    ASTIA_CHECK(astia::hw::pci_disable_msix(pci));
     ASTIA_CHECK(state.control == (1u << 14));
-    ASTIA_CHECK(!astia::module::pci_map_bar(pci, 0));
-    ASTIA_CHECK(astia::module::pci_restore_msix(pci, 0));
+    ASTIA_CHECK(!astia::hw::pci_map_bar(pci, 0));
+    ASTIA_CHECK(astia::hw::pci_restore_msix(pci, 0));
     ASTIA_CHECK(state.control == 0);
 }

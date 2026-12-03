@@ -1,6 +1,8 @@
 #include "xhci_test_support.hpp"
 
 #define ASTIA_USB_TEST_MMIO xhci_test::test_mmio
+#include <astia/hw/pci.hpp>
+
 #include "../xhci.cpp"
 
 #include <cassert>

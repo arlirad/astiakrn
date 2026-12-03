@@ -1,4 +1,5 @@
 #include <astia/acpi.hpp>
+#include <astia/hw/pci.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/memory_map.hpp>
 #include <astia/shutdown.hpp>
