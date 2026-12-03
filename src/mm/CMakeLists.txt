@@ -1,6 +1,8 @@
 add_library(mm STATIC
         frame_allocator.cpp
-        heap.cpp
+        heap/api.cpp
+        heap/large.cpp
+        heap/slab_allocator.cpp
         new.cpp
         placement_new.cpp
         phys_region.cpp

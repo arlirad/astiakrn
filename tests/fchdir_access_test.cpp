@@ -18,6 +18,9 @@
 namespace astia::fs {
     open_file::~open_file() {}
 
+    // The permission policy below reads uid()/gid()/mode(), never path().
+    void open_file::set_path(const char*) {}
+
     file_mode open_file::mode() const {
         return _parent ? _parent->mode() : _mode;
     }

@@ -3,7 +3,7 @@
 #include <astia/mm/share.hpp>
 
 #include "arena.hpp"
-#include "heap_internal.hpp"
+#include "heap/internal.hpp"
 #include "test.hpp"
 #include <sys/wait.h>
 

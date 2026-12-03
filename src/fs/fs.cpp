@@ -2597,20 +2597,6 @@ namespace astia::fs {
         return !_parent ? _mode : _parent->mode();
     }
 
-    void open_file::set_path(const char* path) {
-        if (path == nullptr)
-            return;
-
-        u32 i = 0;
-
-        for (; i + 1 < path_max && path[i] != '\0'; ++i) {
-            _path[i] = path[i];
-        }
-
-        _path[i]  = '\0';
-        _has_path = true;
-    }
-
     file_timestamps open_file::timestamps() const {
         return !_parent ? file_timestamps{} : _parent->timestamps();
     }
