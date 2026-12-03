@@ -156,7 +156,7 @@ namespace astia::fs {
         return chown(path, uid, gid);
     }
 
-    long mount::symlink(const char*, const char*) {
+    long mount::symlink(const char*, const char*, const creation_attributes&) {
         return -ENOSYS;
     }
 

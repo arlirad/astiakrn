@@ -372,7 +372,8 @@ namespace astia::fs::filesystems {
         return -ENOSPC;
     }
 
-    long tmpfs_mount::symlink(const char* target, const char* path) {
+    long tmpfs_mount::symlink(const char* target, const char* path,
+                              const creation_attributes& attributes) {
         if (target == nullptr || path == nullptr || path[0] != '/' || target[0] == '\0')
             return -EINVAL;
 
@@ -390,10 +391,17 @@ namespace astia::fs::filesystems {
             ++n;
         }
 
-        auto file = mm::shptr<tmpfs_file>(new tmpfs_file{
-            1, file_mode(file_type::symlink, default_symlink_permissions)});
+        const file_mode node_mode(file_type::symlink,
+                                  attributes.permissions.chmod_mask());
+
+        auto file = mm::shptr<tmpfs_file>(new tmpfs_file{1, node_mode});
         if (!file)
             return -ENOMEM;
+
+        // The link's own owner is installed while the node is unpublished, so
+        // publication is the only moment it becomes visible and nothing can
+        // redirect the ownership afterwards.  The target is never touched.
+        (void) file->chown(attributes.uid, attributes.gid);
 
         if (immediate_io(*file, target, n, 0, io::direction::output) != (long) n)
             return -ENOSPC;
@@ -414,9 +422,8 @@ namespace astia::fs::filesystems {
 
                     entry_table()[i].used      = true;
                     entry_table()[i].directory = false;
-                    entry_table()[i].mode =
-                        file_mode(file_type::symlink, default_symlink_permissions);
-                    entry_table()[i].target = file;
+                    entry_table()[i].mode      = node_mode;
+                    entry_table()[i].target    = file;
 
                     return 0;
                 }

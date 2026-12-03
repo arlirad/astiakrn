@@ -525,6 +525,22 @@ namespace {
         return core::hook::outcome::pass;
     }
 
+    bool symlink_swap_armed = false;
+
+    core::hook::outcome swap_symlink_target(const char* path) {
+        if (!symlink_swap_armed || path == nullptr ||
+            !same_text(path, "/shared/symlink-slot"))
+            return core::hook::outcome::pass;
+
+        symlink_swap_armed = false;
+
+        aio::test_support::set_node_mode(
+            path, fs::file_mode(fs::file_type::symlink, fs::default_symlink_permissions));
+        aio::test_support::set_node_owner(path, uid_t{4096}, gid_t{4242});
+
+        return core::hook::outcome::pass;
+    }
+
     void check_device_access_mode(astia::fs::file_type type) {
         using namespace aio::test_support;
 
@@ -860,9 +876,10 @@ ASTIA_TEST(aio_filesystem_directory_creation_uses_effective_credentials) {
     char link[]   = "/shared/euid-link";
 
     ASTIA_CHECK(submit_symlinkat(target, link) == 0);
-    ASTIA_CHECK(last_chown_path().called);
-    ASTIA_CHECK(last_chown_path().uid == uid_t{1000});
-    ASTIA_CHECK(last_chown_path().gid == gid_t{1000});
+    ASTIA_CHECK(last_symlink().called);
+    ASTIA_CHECK(last_symlink().attributes.uid == uid_t{1000});
+    ASTIA_CHECK(last_symlink().attributes.gid == gid_t{1000});
+    ASTIA_CHECK(!last_chown_path().called);
 
     restore_credentials();
 }
@@ -2111,6 +2128,67 @@ ASTIA_TEST(aio_filesystem_symlinkat_allows_writable_parent) {
     char path[]   = "/shared/link";
 
     ASTIA_CHECK(submit_symlinkat(target, path) == 0);
+
+    restore_credentials();
+}
+
+ASTIA_TEST(aio_filesystem_symlinkat_applies_creation_attributes) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_process_credentials(uid_t{1000}, gid_t{1001});
+    set_directory("/shared", 0777, uid_t{0}, gid_t{0});
+
+    char target[] = "/etc/passwd";
+    char path[]   = "/shared/owned-link";
+
+    ASTIA_CHECK(submit_symlinkat(target, path) == 0);
+
+    const symlink_record& record = last_symlink();
+
+    ASTIA_CHECK(record.called);
+    ASTIA_CHECK(record.attributes.permissions.raw() ==
+                fs::default_symlink_permissions.raw());
+    ASTIA_CHECK(record.attributes.uid == uid_t{1000});
+    ASTIA_CHECK(record.attributes.gid == gid_t{1001});
+
+    // The ownership is part of the creation itself; nothing chowns by name.
+    ASTIA_CHECK(!last_chown_path().called);
+
+    restore_credentials();
+}
+
+ASTIA_TEST(aio_filesystem_symlinkat_refuses_replacement_planted_after_check) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_process_credentials(uid_t{1000}, gid_t{1000});
+    set_directory("/shared", 0777, uid_t{0}, gid_t{0});
+    set_node_mode(fs::file_mode{});
+
+    symlink_swap_armed = true;
+
+    ASTIA_CHECK(fs::events::symlink_checked::add("issue16", core::hook::priority::normal,
+                                                 &swap_symlink_target));
+
+    char target[] = "/etc/shadow";
+    char path[]   = "/shared/symlink-slot";
+
+    // The hook replaces the name after the handler checked it.  Creation
+    // observes the replacement and refuses it; no pathname chown follows, so
+    // the planted node keeps its owner.
+    ASTIA_CHECK(submit_symlinkat(target, path) == -EEXIST);
+    ASTIA_CHECK(last_symlink().called);
+    ASTIA_CHECK(!last_chown_path().called);
+    ASTIA_CHECK(fs::node_mode(path).type() == fs::directory_lnk);
+    ASTIA_CHECK(fs::node_uid(path) == uid_t{4096});
+    ASTIA_CHECK(fs::node_gid(path) == gid_t{4242});
+
+    ASTIA_CHECK(fs::events::symlink_checked::remove("issue16"));
+
+    symlink_swap_armed = false;
 
     restore_credentials();
 }

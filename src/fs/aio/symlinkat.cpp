@@ -1,4 +1,5 @@
 #include "../../io/aio/handler.hpp"
+#include "../events.hpp"
 #include "common.hpp"
 
 namespace astia::io::aio::operations {
@@ -33,12 +34,18 @@ namespace astia::io::aio::operations {
             if (!parent_writable(current, resolved))
                 co_return -EACCES;
 
-            long link_rc = fs::make_symlink(target, resolved);
-            if (link_rc >= 0)
-                (void) fs::chown_path(resolved, uid_t{current->euid()},
-                                      gid_t{current->egid()}, false);
+            // Ownership is part of the link's creation.  A pathname chown
+            // afterwards would resolve the name a second time and could follow
+            // a replacement, handing an arbitrary object to the caller.  A
+            // symlink carries its own owner (lchown semantics) and its mode is
+            // the fixed symlink default, since umask never applies to links.
+            const fs::creation_attributes attributes{fs::default_symlink_permissions,
+                                                     uid_t{current->euid()},
+                                                     gid_t{current->egid()}};
 
-            co_return (i32) link_rc;
+            fs::events::symlink_checked::emit(resolved);
+
+            co_return static_cast<i32>(fs::make_symlink(target, resolved, attributes));
         }
     };
 

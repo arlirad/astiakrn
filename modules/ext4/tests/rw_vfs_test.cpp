@@ -29,6 +29,11 @@ namespace {
                                               astia::uid_t{}, astia::gid_t{}};
     }
 
+    astia::fs::creation_attributes symlink_attributes() {
+        return astia::fs::creation_attributes{astia::fs::default_symlink_permissions,
+                                              astia::uid_t{}, astia::gid_t{}};
+    }
+
     using astia::i32;
     using astia::i64;
     using astia::u16;
@@ -789,7 +794,8 @@ int main(int argc, char** argv) {
             !check(astia::fs::link_path("/tmp/ext4/sub2/moved",
                                         "/tmp/ext4/sub2/moved2") == 0,
                    "link sub2/moved") ||
-            !check(astia::fs::make_symlink("moved", "/tmp/ext4/sub2/link") == 0,
+            !check(astia::fs::make_symlink("moved", "/tmp/ext4/sub2/link",
+                                           symlink_attributes()) == 0,
                    "symlink sub2/link"))
             return 1;
 
@@ -2341,7 +2347,8 @@ int main(int argc, char** argv) {
                "rename data to moved") ||
         !check(astia::fs::link_path("/tmp/ext4/sub/moved", "/tmp/ext4/sub/moved2") == 0,
                "hard link moved to moved2") ||
-        !check(astia::fs::make_symlink("moved", "/tmp/ext4/sub/link") == 0,
+        !check(astia::fs::make_symlink("moved", "/tmp/ext4/sub/link",
+                                       symlink_attributes()) == 0,
                "create symlink"))
         return 1;
 

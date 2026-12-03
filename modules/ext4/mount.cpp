@@ -3394,7 +3394,8 @@ namespace astia::ext4 {
         return finish(0);
     }
 
-    long mount::symlink(const char* target, const char* path) {
+    long mount::symlink(const char* target, const char* path,
+                        const fs::creation_attributes& attributes) {
         if (target == nullptr || path == nullptr || path[0] != '/')
             return -EINVAL;
 
@@ -3433,7 +3434,13 @@ namespace astia::ext4 {
         if (!_space.alloc_inode(ext4::node_type::symlink, node))
             return finish(-ENOSPC);
 
-        node.set_mode(with_permissions(node, fs::default_symlink_permissions));
+        // alloc_inode() already wrote S_IFLNK into i_mode; only the permission
+        // bits change, and the target length lives in i_size (set below), not
+        // in i_mode.  The owner travels with the inode image, so the link is
+        // never published with a default owner that a later lchown would fix.
+        node.set_mode(with_permissions(node, attributes.permissions.chmod_mask()));
+        node.set_uid(static_cast<u32>(attributes.uid));
+        node.set_gid(static_cast<u32>(attributes.gid));
 
         if (target_length < inline_symlink_max) {
             u8* area = node.block_area();
