@@ -123,6 +123,44 @@ namespace astia::proc {
             return value;
         }
 
+        /// Move every runnable value to `target` in dispatch order, with the
+        /// deferred FIFO appended after the queued values.  `on_move` runs
+        /// once per value before it is admitted to `target`, so the caller can
+        /// retarget its owner.  A value the target cannot queue is recorded on
+        /// its deferred list, never dropped or duplicated.  Callers hold both
+        /// queues' locks.
+        template <typename PolicyFor, typename OnMove>
+        u32 move_all_to(runnable_queue& target, PolicyFor&& policy_for,
+                        OnMove&& on_move) {
+            if (&target == this)
+                return 0;
+
+            u32 moved = 0;
+
+            auto always = [](Value*) { return true; };
+
+            while (Value* value = _queue.pick(always)) {
+                detach(value);
+                on_move(value);
+
+                if (!target.insert(value, policy_for(value)))
+                    (void) target.defer_wake(value);
+
+                ++moved;
+            }
+
+            while (Value* value = _queue.take_deferred_wake()) {
+                on_move(value);
+
+                if (!target.insert(value, policy_for(value)))
+                    (void) target.defer_wake(value);
+
+                ++moved;
+            }
+
+            return moved;
+        }
+
         /// Put `value` back on the deferred list.  Returns false when it is
         /// null or already recorded.
         bool defer_wake(Value* value) {
@@ -231,9 +269,10 @@ namespace astia::proc {
 
         template <typename Eligible, typename PolicyFor>
         void drain_deferred(Eligible&& eligible, PolicyFor&& policy_for) {
-            u32 remaining = _queue.deferred_wake_count();
+            u32 budget = _queue.deferred_wake_count();
+            u32 free   = Capacity - _queue.size();
 
-            while (remaining-- > 0) {
+            while (budget-- > 0 && free > 0) {
                 Value* value = take_deferred_wake();
                 if (value == nullptr)
                     return;
@@ -249,6 +288,8 @@ namespace astia::proc {
 
                     return;
                 }
+
+                --free;
             }
         }
 

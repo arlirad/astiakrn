@@ -180,9 +180,11 @@ namespace astia::proc {
     }
 
     thread* current_thread() {
-        const u32 index = arch::cpu::current_index();
+        return current_thread_on(arch::cpu::current_index());
+    }
 
-        return index < arch::platform::max_cpu_count ? current[index] : nullptr;
+    thread* current_thread_on(u32 cpu_index) {
+        return cpu_index < arch::platform::max_cpu_count ? current[cpu_index] : nullptr;
     }
 
     bool current_cpu_usage(cpu_usage& usage) {
