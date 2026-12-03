@@ -364,6 +364,14 @@ namespace astia::mod {
     /// thread, or the kernel when no module is active.
     hw::owner_id active_driver_owner();
 
+    /// Pin the image behind a driver-registry owner and store an opaque token.
+    /// Returns false when an owner that needs an image can no longer be
+    /// pinned; the kernel owner needs no image and yields a null token.
+    bool hold_owner(hw::owner_id owner, void** token);
+
+    /// Drop a token returned by hold_owner().
+    void release_owner(void* token);
+
     /// True when the module is loaded, not running, and has no active refs.
     bool quiesced(module_id id);
 

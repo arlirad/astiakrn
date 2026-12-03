@@ -1596,6 +1596,24 @@ namespace astia::mod {
         return driver_owner(active_module_id());
     }
 
+    bool hold_owner(hw::owner_id owner, void** token) {
+        if (token == nullptr)
+            return false;
+
+        *token = nullptr;
+
+        if (owner == hw::kernel_owner)
+            return true;
+
+        *token = module::hold_owner_image(owner.token);
+
+        return *token != nullptr;
+    }
+
+    void release_owner(void* token) {
+        module::release_image(token);
+    }
+
     module_id active_module_id() {
         arch::interrupt_spinlock_guard guard(callback_lock);
 
@@ -1813,16 +1831,10 @@ namespace astia::module {
         if (!id.valid())
             return nullptr;
 
-        if (mod::acquire(id) != mod::module_error::ok)
+        void* token = nullptr;
+
+        if (!mod::hold_owner(mod::driver_owner(id), &token))
             return nullptr;
-
-        auto* token = new (std::nothrow) mod::module_id(id);
-
-        if (token == nullptr) {
-            (void) mod::release(id);
-
-            return nullptr;
-        }
 
         return token;
     }
@@ -1849,7 +1861,6 @@ namespace astia::module {
             return nullptr;
 
         auto* token = new (std::nothrow) mod::module_id(id);
-
         if (token == nullptr) {
             (void) mod::release(id);
 

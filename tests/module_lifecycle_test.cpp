@@ -54,6 +54,15 @@ extern unsigned char module_lifecycle_async_blob[];
 extern unsigned int  module_lifecycle_async_blob_len;
 
 namespace {
+    struct owner_lifetime_installer {
+        owner_lifetime_installer() {
+            astia::hw::set_owner_lifetime_hooks(
+                {&astia::mod::hold_owner, &astia::mod::release_owner});
+        }
+    };
+
+    owner_lifetime_installer owner_lifetime_installer_instance;
+
     struct loader_state {
         unsigned mapped                  = 0;
         unsigned unmapped                = 0;
@@ -128,6 +137,61 @@ namespace {
         int            stop_calls   = 0;
         int            remove_calls = 0;
         astia::error_t remove_error = astia::error_t::enone;
+    };
+
+    struct probe_gate {
+        std::atomic<std::coroutine_handle<>> parked{};
+
+        bool await_ready() const noexcept {
+            return false;
+        }
+
+        void await_suspend(std::coroutine_handle<> handle) noexcept {
+            parked.store(handle, std::memory_order_release);
+        }
+
+        void await_resume() const noexcept {}
+    };
+
+    class suspended_probe_driver final : public astia::hw::driver {
+        public:
+        explicit suspended_probe_driver(probe_gate& gate) : gate_(gate) {}
+
+        const char* name() const override {
+            return "suspended-probe";
+        }
+
+        bool match(const astia::hw::device_info&) const override {
+            return true;
+        }
+
+        astia::core::task<astia::i64> probe(const astia::hw::device_info&) override {
+            co_await gate_;
+
+            co_return 0;
+        }
+
+        astia::core::task<astia::i64> start(const astia::hw::device_info&) override {
+            co_return 0;
+        }
+
+        astia::core::task<void> stop(const astia::hw::device_info&) override {
+            ++stop_calls;
+
+            co_return astia::error_t::enone;
+        }
+
+        astia::core::task<void> remove(const astia::hw::device_info&) override {
+            ++remove_calls;
+
+            co_return astia::error_t::enone;
+        }
+
+        int stop_calls   = 0;
+        int remove_calls = 0;
+
+        private:
+        probe_gate& gate_;
     };
 
     astia::dev::irq_route lifecycle_route{1};
@@ -1828,5 +1892,127 @@ ASTIA_TEST(module_lifecycle_close_keeps_module_mapped_when_remove_is_refused) {
     ASTIA_CHECK(!astia::hw::drivers().valid(bound));
     ASTIA_CHECK(astia::hw::drivers().registrations_owned_by(owner) == 0);
     ASTIA_CHECK(!astia::hw::drivers().valid(registered));
+    ASTIA_CHECK(registry_is_empty());
+}
+
+ASTIA_TEST(module_lifecycle_probe_lease_keeps_image_mapped_until_completion) {
+    loader_state                  state{};
+    const astia::elf::loader::env env = environment(state);
+    astia::mod::module_id         id{};
+
+    ASTIA_CHECK(astia::mod::load_image(blob(module_lifecycle_no_fini_blob,
+                                            module_lifecycle_no_fini_blob_len),
+                                       env, {}, id) == astia::mod::module_error::ok);
+
+    const astia::hw::owner_id owner = astia::mod::driver_owner(id);
+
+    probe_gate               gate;
+    suspended_probe_driver   driver(gate);
+    astia::hw::driver_handle registered{};
+
+    ASTIA_CHECK(astia::hw::drivers().register_driver(
+                    driver, registered, owner, astia::hw::driver_resource_async) == 0);
+
+    astia::mm::shptr<owner_test_info> info(new owner_test_info(31));
+
+    astia::mm::shptr<astia::hw::device_info> device(
+        static_cast<astia::mm::shptr<owner_test_info>&&>(info));
+
+    astia::hw::device_handle bound{};
+    auto                     binding = astia::hw::drivers().bind_device(
+        static_cast<astia::mm::shptr<astia::hw::device_info>&&>(device), bound);
+
+    binding.resume();
+    ASTIA_CHECK(!binding.done());
+    ASTIA_CHECK(gate.parked.load(std::memory_order_acquire) != nullptr);
+
+    astia::mod::module_info observation{};
+
+    ASTIA_CHECK(astia::mod::lookup(id, observation) == astia::mod::module_error::ok);
+    ASTIA_CHECK(observation.active_refs == 1);
+    ASTIA_CHECK(astia::mod::unload(id) == astia::mod::module_error::busy);
+
+    auto closing = astia::mod::close(id);
+
+    closing.resume();
+    ASTIA_CHECK(closing.done());
+    ASTIA_CHECK(closing.value() != nullptr &&
+                *closing.value() == astia::mod::module_error::busy);
+    ASTIA_CHECK(state.unmapped == 0);
+
+    auto parked = gate.parked.load(std::memory_order_acquire);
+    if (parked)
+        parked.resume();
+
+    ASTIA_CHECK(binding.done());
+    ASTIA_CHECK(binding.value() != nullptr && *binding.value() == 0);
+    ASTIA_CHECK(bound.valid());
+
+    auto finished = astia::mod::close(id);
+
+    finished.resume();
+    ASTIA_CHECK(finished.done());
+    ASTIA_CHECK(finished.value() != nullptr &&
+                *finished.value() == astia::mod::module_error::ok);
+    ASTIA_CHECK(state.unmapped == 1);
+    ASTIA_CHECK(driver.stop_calls == 1);
+    ASTIA_CHECK(driver.remove_calls == 1);
+    ASTIA_CHECK(registry_is_empty());
+}
+
+ASTIA_TEST(module_lifecycle_destroyed_probe_releases_image_lease) {
+    loader_state                  state{};
+    const astia::elf::loader::env env = environment(state);
+    astia::mod::module_id         id{};
+
+    ASTIA_CHECK(astia::mod::load_image(blob(module_lifecycle_no_fini_blob,
+                                            module_lifecycle_no_fini_blob_len),
+                                       env, {}, id) == astia::mod::module_error::ok);
+
+    const astia::hw::owner_id owner = astia::mod::driver_owner(id);
+
+    probe_gate               gate;
+    suspended_probe_driver   driver(gate);
+    astia::hw::driver_handle registered{};
+
+    ASTIA_CHECK(astia::hw::drivers().register_driver(
+                    driver, registered, owner, astia::hw::driver_resource_async) == 0);
+
+    astia::mm::shptr<owner_test_info> info(new owner_test_info(32));
+
+    astia::mm::shptr<astia::hw::device_info> device(
+        static_cast<astia::mm::shptr<owner_test_info>&&>(info));
+
+    astia::hw::device_handle bound{};
+
+    {
+        auto binding = astia::hw::drivers().bind_device(
+            static_cast<astia::mm::shptr<astia::hw::device_info>&&>(device), bound);
+
+        binding.resume();
+        ASTIA_CHECK(!binding.done());
+        ASTIA_CHECK(gate.parked.load(std::memory_order_acquire) != nullptr);
+
+        astia::mod::module_info observation{};
+
+        ASTIA_CHECK(astia::mod::lookup(id, observation) == astia::mod::module_error::ok);
+        ASTIA_CHECK(observation.active_refs == 1);
+    }
+
+    astia::mod::module_info observation{};
+
+    ASTIA_CHECK(astia::mod::lookup(id, observation) == astia::mod::module_error::ok);
+    ASTIA_CHECK(observation.active_refs == 0);
+    ASTIA_CHECK(!bound.valid());
+    ASTIA_CHECK(astia::mod::unload(id) == astia::mod::module_error::busy);
+
+    auto closing = astia::mod::close(id);
+
+    closing.resume();
+    ASTIA_CHECK(closing.done());
+    ASTIA_CHECK(closing.value() != nullptr &&
+                *closing.value() == astia::mod::module_error::ok);
+    ASTIA_CHECK(state.unmapped == 1);
+    ASTIA_CHECK(astia::hw::drivers().registrations_owned_by(owner) == 0);
     ASTIA_CHECK(registry_is_empty());
 }
