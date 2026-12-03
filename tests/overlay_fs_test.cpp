@@ -174,7 +174,8 @@ ASTIA_TEST(overlay_creates_nodes_in_the_upper_layer) {
 ASTIA_TEST(overlay_symlink_applies_creation_attributes) {
     initialize_runtime();
 
-    filesystems::tmpfs_mount   lower;
+    filesystems::tmpfs_mount lower;
+
     filesystems::overlay_mount overlay{&lower, new filesystems::tmpfs_mount()};
 
     const creation_attributes link{file_permissions{0777}, astia::uid_t{3100},
