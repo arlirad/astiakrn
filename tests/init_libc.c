@@ -9119,7 +9119,7 @@ int main(int argc, char** argv) {
        the pre-map read validation and fails only at copy-out; a null-range
        result is the negative control for the pre-map path. */
     {
-        const char*    failure_source  = "/lib/libdlfixture.so";
+        const char*    failure_source  = "/lib/libc.so";
 
         const char     baseline_path[] = "/tmp/dl-copyout-base";
         char           failure_paths[9][40];
