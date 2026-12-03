@@ -596,6 +596,7 @@ astia_add_host_test(astia_aio_filesystem_test
 astia_add_host_test(astia_aio_device_file_cancel_test
         aio_device_file_cancel_test.cpp ${ASTIA_AIO_REGISTRY_TEST_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp)
 astia_add_host_test(astia_aio_readiness_test
         aio_readiness_test.cpp ${ASTIA_AIO_REGISTRY_TEST_SOURCES})
