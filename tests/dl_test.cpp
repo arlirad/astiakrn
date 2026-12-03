@@ -219,6 +219,7 @@ ASTIA_TEST(dlmap_result_copy_failure_unmaps_the_image) {
         [](astia::span<astia::u8>, const void*) { return false; },
         [&unmapped, &unmaps](astia::u64 value) {
             unmapped = value;
+
             ++unmaps;
 
             return true;
@@ -239,8 +240,9 @@ ASTIA_TEST(dlmap_result_copy_success_keeps_the_image) {
         [](astia::span<astia::u8> out, const void* source) {
             const auto* bytes = static_cast<const astia::u8*>(source);
 
-            for (astia::usz i = 0; i < out.length(); ++i)
+            for (astia::usz i = 0; i < out.length(); ++i) {
                 out[i] = bytes[i];
+            }
 
             return true;
         },
@@ -255,8 +257,9 @@ ASTIA_TEST(dlmap_result_copy_success_keeps_the_image) {
 
     astia::u64 copied = 0;
 
-    for (astia::usz i = 0; i < sizeof copied; ++i)
+    for (astia::usz i = 0; i < sizeof copied; ++i) {
         reinterpret_cast<astia::u8*>(&copied)[i] = destination[i];
+    }
 
     ASTIA_CHECK(copied == value);
 }
@@ -272,6 +275,7 @@ ASTIA_TEST(dlmap_repeated_copy_failures_return_to_baseline) {
         const astia::u64 base = next;
 
         next += stride;
+
         ++live;
 
         return base;
@@ -281,6 +285,7 @@ ASTIA_TEST(dlmap_repeated_copy_failures_return_to_baseline) {
         ASTIA_CHECK(base + stride == next);
 
         next = base;
+
         --live;
 
         return true;
@@ -308,6 +313,7 @@ ASTIA_TEST(dlmap_mapping_guard_unwinds_without_an_explicit_release) {
         astia::dl::syscalls::detail::mapping_guard guard(
             0x42, [&unmapped, &unmaps](astia::u64 base) {
                 unmapped = base;
+
                 ++unmaps;
 
                 return true;
@@ -320,12 +326,11 @@ ASTIA_TEST(dlmap_mapping_guard_unwinds_without_an_explicit_release) {
     ASTIA_CHECK(unmapped == 0x42);
 
     {
-        astia::dl::syscalls::detail::mapping_guard guard(
-            0x43, [&unmaps](astia::u64) {
-                ++unmaps;
+        astia::dl::syscalls::detail::mapping_guard guard(0x43, [&unmaps](astia::u64) {
+            ++unmaps;
 
-                return true;
-            });
+            return true;
+        });
 
         guard.dismiss();
     }
