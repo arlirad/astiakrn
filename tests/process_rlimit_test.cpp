@@ -44,8 +44,8 @@ ASTIA_TEST(process_getrlimit_reports_every_recognised_resource) {
     ASTIA_CHECK(value.maximum == infinity);
 
     ASTIA_CHECK(p->get_rlimit(RLIMIT_NPROC, &value) == 0);
-    ASTIA_CHECK(value.current == astia::resource_limits::policy::process_count);
-    ASTIA_CHECK(value.maximum == astia::resource_limits::policy::process_count);
+    ASTIA_CHECK(value.current == astia::resource_limits::policy::process_rlimit);
+    ASTIA_CHECK(value.maximum == astia::resource_limits::policy::process_rlimit);
 
     ASTIA_CHECK(p->get_rlimit(RLIMIT_NLIMITS, &value) == -EINVAL);
     ASTIA_CHECK(p->get_rlimit(-1, &value) == -EINVAL);

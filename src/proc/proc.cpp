@@ -6,10 +6,9 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/platform.hpp>
-#include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
-#include <astia/core/spinlock.hpp>
 #include <astia/mm/share.hpp>
+#include <astia/rcu/tree.hpp>
 
 #include "../sys/aio.hpp"
 #include "../sys/user_mem.hpp"
@@ -18,7 +17,7 @@
 #include "signal_permission.hpp"
 #include "terminal_name.hpp"
 
-void* operator new[](astia::usz size, void* where) noexcept;
+#include <new>
 
 namespace astia::proc {
     namespace {
@@ -31,47 +30,23 @@ namespace astia::proc {
         u32 next_tid = 1;
         u32 next_pid = 1;
 
-        // Non-trivial element type in freestanding code: static storage
-        // plus placement construction, so the global itself stays
-        // trivially destructible (same pattern as fs::devfs_instance).
-        alignas(mm::shptr<process>) u8
-            registry_storage[sizeof(mm::shptr<process>) * max_processes];
-        mm::shptr<process>* registry = nullptr;
-        core::spinlock      registry_lock;
+        using process_registry = rcu::tree<u32, mm::shptr<process>>;
+
+        // The tree is non-trivial, so it is placement-constructed in init().
+        // The kernel never destroys it.
+        alignas(process_registry) u8 registry_storage[sizeof(process_registry)];
+        process_registry* registry = nullptr;
 
         bool is_live(const process* value) {
             return value != nullptr && value->state() != process_state::zombie &&
                    value->state() != process_state::dead;
         }
 
-        u32 snapshot_registry(mm::shptr<process>* values) {
-            u32 count = 0;
-
-            arch::interrupt_spinlock_guard guard(registry_lock);
-
-            for (u32 i = 0; i < max_processes; ++i) {
-                if (registry[i])
-                    values[count++] = registry[i];
-            }
-
-            return count;
-        }
-
-        bool take_registered(process* value, mm::shptr<process>& taken) {
-            if (value == nullptr)
+        bool take_registered(pid_t id, mm::shptr<process>& taken) {
+            if (registry == nullptr)
                 return false;
 
-            arch::interrupt_spinlock_guard guard(registry_lock);
-
-            for (u32 i = 1; i < max_processes; ++i) {
-                if (registry[i].get() == value) {
-                    taken = static_cast<mm::shptr<process>&&>(registry[i]);
-
-                    return true;
-                }
-            }
-
-            return false;
+            return registry->remove(raw_id(id), taken);
         }
 
         pgrp_t process_group_for(pid_t id) {
@@ -84,69 +59,52 @@ namespace astia::proc {
         }
     }
 
-    bool register_process(const mm::shptr<process>& value, u64 nproc_limit) {
-        arch::interrupt_spinlock_guard guard(registry_lock);
+    bool register_process(const mm::shptr<process>& value) {
+        if (!value || registry == nullptr)
+            return false;
 
-        if (nproc_limit != ~u64{0}) {
-            u64 used = 0;
+        const u64 limit = value->child_process_limit();
 
-            for (u32 i = 1; i < max_processes; ++i) {
-                if (registry[i] && registry[i]->uid() == value->uid())
-                    ++used;
-            }
-
-            if (used >= nproc_limit)
-                return false;
-        }
-
-        for (u32 i = 1; i < max_processes; ++i) {
-            if (!registry[i]) {
-                registry[i] = value;
-
-                return true;
-            }
-        }
-
-        return false;
+        return registry->insert_if(raw_id(value->pid()), 0, value, [&] {
+            return limit == ~u64{0} || registry->size() < limit;
+        });
     }
 
     bool unregister_process(process* value) {
-        if (value == nullptr)
+        if (value == nullptr || registry == nullptr)
             return false;
 
         mm::shptr<process> removed;
 
-        {
-            arch::interrupt_spinlock_guard guard(registry_lock);
-
-            for (u32 i = 1; i < max_processes; ++i) {
-                if (registry[i].get() == value) {
-                    removed = static_cast<mm::shptr<process>&&>(registry[i]);
-
-                    break;
-                }
-            }
-        }
+        if (!registry->remove(raw_id(value->pid()), removed))
+            return false;
 
         return static_cast<bool>(removed);
     }
 
     pid_t allocate_pid() {
         return pid_from_raw(
-            astia::atomic_ref<u32>(next_pid).fetch_add(1u, astia::memory_order::relaxed));
+            astia::atomic_ref<u32>(next_pid).fetch_add(1u, memory_order::relaxed));
     }
 
     bool init() {
         if (kernel != nullptr)
             return false;
 
-        registry    = ::new (registry_storage) mm::shptr<process>[max_processes];
-        registry[0] = mm::share<process>(pid_t{}, pid_t{}, "kernel");
-        kernel      = registry[0].get();
+        registry = ::new (registry_storage) process_registry;
 
-        if (kernel == nullptr || !kernel->install_standard_streams()) {
-            kernel      = nullptr;
-            registry[0] = {};
+        auto kernel_ref = mm::share<process>(pid_t{}, pid_t{}, "kernel");
+        if (!kernel_ref)
+            return false;
+
+        kernel = kernel_ref.get();
+
+        if (!registry->insert(0, 0, kernel_ref) || !kernel->install_standard_streams()) {
+            mm::shptr<process> removed;
+
+            (void) registry->remove(0, removed);
+
+            kernel = nullptr;
 
             return false;
         }
@@ -154,8 +112,11 @@ namespace astia::proc {
         auto bootstrap = mm::share<thread>(kernel, allocate_tid());
 
         if (!bootstrap || !kernel->add_thread(bootstrap)) {
-            kernel      = nullptr;
-            registry[0] = {};
+            mm::shptr<process> removed;
+
+            (void) registry->remove(0, removed);
+
+            kernel = nullptr;
 
             return false;
         }
@@ -239,8 +200,7 @@ namespace astia::proc {
     }
 
     tid_t allocate_tid() {
-        return astia::atomic_ref<u32>(next_tid).fetch_add(1u,
-                                                          astia::memory_order::relaxed);
+        return astia::atomic_ref<u32>(next_tid).fetch_add(1u, memory_order::relaxed);
     }
 
     void set_current_thread(thread* value) {
@@ -251,19 +211,21 @@ namespace astia::proc {
     }
 
     void expire_alarms() {
+        if (registry == nullptr)
+            return;
+
         const u64 now = arch::timer_ticks();
 
-        mm::shptr<process> values[max_processes];
-
-        const u32 count = snapshot_registry(values);
-
-        for (u32 i = 0; i < count; ++i) {
-            if (is_live(values[i].get()))
-                values[i]->expire_alarm(now);
-        }
+        registry->for_each([now](u32, u32, const mm::shptr<process>& value) {
+            if (is_live(value.get()))
+                value->expire_alarm(now);
+        });
     }
 
     void expire_signal_waiters() {
+        if (registry == nullptr)
+            return;
+
         const u64 hz = arch::timer_hz();
         if (hz == 0)
             return;
@@ -272,14 +234,10 @@ namespace astia::proc {
         const u64 monotonic_ns = (now / hz) * nanoseconds_per_second +
                                  (now % hz) * nanoseconds_per_second / hz;
 
-        mm::shptr<process> values[max_processes];
-
-        const u32 count = snapshot_registry(values);
-
-        for (u32 i = 0; i < count; ++i) {
-            if (is_live(values[i].get()))
-                values[i]->expire_signal_waiters(monotonic_ns);
-        }
+        registry->for_each([monotonic_ns](u32, u32, const mm::shptr<process>& value) {
+            if (is_live(value.get()))
+                value->expire_signal_waiters(monotonic_ns);
+        });
     }
 
     core::task<mm::shptr<process>> spawnve(process* parent, mm::shptr<fs::open_file> file,
@@ -307,7 +265,7 @@ namespace astia::proc {
         if (!loaded || !loaded.value)
             co_return loaded.error == error_t::enone ? error_t::einval : loaded.error;
 
-        if (!register_process(child, parent->child_process_limit()))
+        if (!register_process(child))
             co_return error_t::eagain;
 
         if (!child->create_user_thread(entry, argv, envp)) {
@@ -321,31 +279,23 @@ namespace astia::proc {
     }
 
     mm::shptr<process> find_process(pid_t id) {
-        mm::shptr<process> values[max_processes];
+        if (registry == nullptr)
+            return {};
 
-        const u32 count = snapshot_registry(values);
+        auto found = registry->retain(raw_id(id));
 
-        for (u32 i = 0; i < count; ++i) {
-            if (values[i]->pid() == id)
-                return values[i];
-        }
-
-        return {};
+        return found ? static_cast<mm::shptr<process>&&>(found.value)
+                     : mm::shptr<process>{};
     }
 
     mm::shptr<process> retain_process(pid_t id) {
-        mm::shptr<process> values[max_processes];
+        if (registry == nullptr)
+            return {};
 
-        const u32 count = snapshot_registry(values);
+        auto found = registry->retain(raw_id(id));
 
-        for (u32 i = 0; i < count; ++i) {
-            if (values[i]->pid() == id)
-                // snapshot_registry already retained the registry entry.
-                // Avoid a second registry-lock pass and return that reference.
-                return static_cast<mm::shptr<process>&&>(values[i]);
-        }
-
-        return {};
+        return found ? static_cast<mm::shptr<process>&&>(found.value)
+                     : mm::shptr<process>{};
     }
 
     i64 process_snapshot(u64 output, u32 capacity) {
@@ -353,44 +303,47 @@ namespace astia::proc {
             return -EINVAL;
 
         astia_process_info records[ASTIA_PROCESS_SNAPSHOT_MAX]{};
-        mm::shptr<process> values[max_processes];
 
-        const u32 process_count = snapshot_registry(values);
-        u32       count         = 0;
+        u32 count = 0;
 
-        for (u32 i = 0; i < process_count && count < capacity; ++i) {
-            process* value = values[i].get();
+        if (registry != nullptr) {
+            registry->for_each([&](u32, u32, const mm::shptr<process>& entry) {
+                if (count >= capacity)
+                    return;
 
-            auto& record = records[count++];
+                process* value = entry.get();
 
-            record.pid   = static_cast<i32>(raw_id(value->pid()));
-            record.ppid  = static_cast<i32>(raw_id(value->parent_pid()));
-            record.state = static_cast<u32>(value->state());
+                auto& record = records[count++];
 
-            process::metadata_snapshot metadata{};
+                record.pid   = static_cast<i32>(raw_id(value->pid()));
+                record.ppid  = static_cast<i32>(raw_id(value->parent_pid()));
+                record.state = static_cast<u32>(value->state());
 
-            value->snapshot_metadata(metadata);
+                process::metadata_snapshot metadata{};
 
-            record.pgid     = static_cast<i32>(raw_id(metadata.process_group));
-            record.uid      = metadata.uid;
-            record.gid      = metadata.gid;
-            record.has_ctty = metadata.controlling_terminal ? 1u : 0u;
+                value->snapshot_metadata(metadata);
 
-            if (metadata.controlling_terminal &&
-                !terminal_name(*metadata.controlling_terminal, record.ctty,
-                               sizeof record.ctty)) {
-                // A terminal without a VFS path is reported as unknown
-                // rather than as an empty name.
-                record.ctty[0] = '?';
-                record.ctty[1] = '\0';
-            }
+                record.pgid     = static_cast<i32>(raw_id(metadata.process_group));
+                record.uid      = metadata.uid;
+                record.gid      = metadata.gid;
+                record.has_ctty = metadata.controlling_terminal ? 1u : 0u;
 
-            const char* name = value->name();
+                if (metadata.controlling_terminal &&
+                    !terminal_name(*metadata.controlling_terminal, record.ctty,
+                                   sizeof record.ctty)) {
+                    // A terminal without a VFS path is reported as unknown
+                    // rather than as an empty name.
+                    record.ctty[0] = '?';
+                    record.ctty[1] = '\0';
+                }
 
-            for (u32 n = 0; name != nullptr && n + 1 < sizeof(record.name) && name[n];
-                 ++n) {
-                record.name[n] = name[n];
-            }
+                const char* name = value->name();
+
+                for (u32 n = 0; name != nullptr && n + 1 < sizeof(record.name) && name[n];
+                     ++n) {
+                    record.name[n] = name[n];
+                }
+            });
         }
 
         const auto destination =
@@ -471,19 +424,20 @@ namespace astia::proc {
     }
 
     bool process_group_exists(pgrp_t group, pid_t session) {
-        mm::shptr<process> values[max_processes];
+        if (registry == nullptr)
+            return false;
 
-        const u32 count = snapshot_registry(values);
+        bool found = false;
 
-        for (u32 i = 0; i < count; ++i) {
-            process* value = values[i].get();
+        registry->for_each([&](u32, u32, const mm::shptr<process>& entry) {
+            process* value = entry.get();
 
             if (is_live(value) && value->process_group() == group &&
                 value->session() == session)
-                return true;
-        }
+                found = true;
+        });
 
-        return false;
+        return found;
     }
 
     i64 terminal_signal_foreground(pgrp_t foreground, signal_number signal) {
@@ -622,20 +576,16 @@ namespace astia::proc {
         if (pid == pid_t{} || pgid == pgrp_t{})
             return -EINVAL;
 
-        mm::shptr<process> values[max_processes];
+        mm::shptr<process> selected;
 
-        const u32 value_count = snapshot_registry(values);
+        // pid==0 is explicitly the caller, so use that stable object directly.
+        process* target = caller;
 
-        process* target = self_target ? caller : nullptr;
-
-        for (u32 i = 0; i < value_count && target == nullptr; ++i) {
-            if (values[i]->pid() == pid)
-                target = values[i].get();
+        if (!self_target) {
+            selected = retain_process(pid);
+            target   = selected.get();
         }
 
-        // A freshly forked child can execute setpgid(0, ...) before another
-        // registry scan observes its slot.  pid==0 is explicitly the caller,
-        // so use that stable object directly.
         if (!is_live(target))
             return -ESRCH;
 
@@ -658,16 +608,14 @@ namespace astia::proc {
         if (pgid != pgrp_from_raw(raw_id(target->pid()))) {
             bool group_exists = false;
 
-            for (u32 i = 0; i < value_count; ++i) {
-                process* value = values[i].get();
+            if (registry != nullptr)
+                registry->for_each([&](u32, u32, const mm::shptr<process>& entry) {
+                    process* value = entry.get();
 
-                if (is_live(value) && value->process_group() == pgid &&
-                    value->session() == caller->session()) {
-                    group_exists = true;
-
-                    break;
-                }
-            }
+                    if (is_live(value) && value->process_group() == pgid &&
+                        value->session() == caller->session())
+                        group_exists = true;
+                });
 
             if (!group_exists)
                 return -EPERM;
@@ -737,32 +685,33 @@ namespace astia::proc {
         if (!valid_signal(value) && value != signal_number{})
             return -EINVAL;
 
-        mm::shptr<process> targets[max_processes];
+        if (registry == nullptr)
+            return -ESRCH;
 
-        const u32 value_count = snapshot_registry(targets);
-        u32       count       = 0;
+        u32  count           = 0;
+        bool delivery_failed = false;
 
         signal_audience audience;
 
-        for (u32 i = 0; i < value_count; ++i) {
-            process* target = targets[i].get();
+        registry->for_each([&](u32, u32, const mm::shptr<process>& entry) {
+            process* target = entry.get();
 
             if (!is_live(target) || target->process_group() != group)
-                continue;
+                return;
 
             if (sender != nullptr &&
                 !audience.admit(sender->uid, sender->euid, target->uid(), target->euid()))
-                continue;
+                return;
 
-            targets[count++] = static_cast<mm::shptr<process>&&>(targets[i]);
-        }
+            ++count;
 
-        if (value != signal_number{}) {
-            for (u32 i = 0; i < count; ++i) {
-                if (!deliver_signal(targets[i].get(), value, info))
-                    return -EINVAL;
-            }
-        }
+            if (value != signal_number{} && !delivery_failed &&
+                !deliver_signal(target, value, info))
+                delivery_failed = true;
+        });
+
+        if (delivery_failed)
+            return -EINVAL;
 
         if (sender != nullptr)
             return audience_error(audience.status());
@@ -775,31 +724,29 @@ namespace astia::proc {
         if (!valid_signal(value) && value != signal_number{})
             return -EINVAL;
 
-        mm::shptr<process> targets[max_processes];
+        if (registry == nullptr)
+            return -ESRCH;
 
-        const u32 value_count = snapshot_registry(targets);
-        u32       count       = 0;
+        bool delivery_failed = false;
 
         signal_audience audience;
 
-        for (u32 i = 0; i < value_count; ++i) {
-            process* target = targets[i].get();
+        registry->for_each([&](u32, u32, const mm::shptr<process>& entry) {
+            process* target = entry.get();
 
             if (!signal_all_target_eligible(is_live(target), target->pid(), exclude))
-                continue;
+                return;
 
             if (!audience.admit(sender.uid, sender.euid, target->uid(), target->euid()))
-                continue;
+                return;
 
-            targets[count++] = static_cast<mm::shptr<process>&&>(targets[i]);
-        }
+            if (value != signal_number{} && !delivery_failed &&
+                !deliver_signal(target, value, info))
+                delivery_failed = true;
+        });
 
-        if (value != signal_number{}) {
-            for (u32 i = 0; i < count; ++i) {
-                if (!deliver_signal(targets[i].get(), value, info))
-                    return -EINVAL;
-            }
-        }
+        if (delivery_failed)
+            return -EINVAL;
 
         return audience_error(audience.status());
     }
@@ -868,64 +815,65 @@ namespace astia::proc {
             }
 
             bool has_children = false;
+            bool zombie_found = false;
 
             mm::shptr<process> taken;
-            mm::shptr<process> children[max_processes];
 
-            const u32 child_count = snapshot_registry(children);
+            pid_t zombie_pid{};
 
-            process* zombie_child = nullptr;
+            if (registry != nullptr)
+                registry->for_each([&](u32, u32, const mm::shptr<process>& entry) {
+                    process* child = entry.get();
 
-            for (u32 i = 0; i < child_count; ++i) {
-                process* child = children[i].get();
+                    if (child == nullptr || child->parent_pid() != parent->pid())
+                        return;
 
-                if (child == nullptr || child->parent_pid() != parent->pid())
-                    continue;
+                    if (pid > 0 && child->pid() != wait_pid_from_selector(pid))
+                        return;
 
-                if (pid > 0 && child->pid() != wait_pid_from_selector(pid))
-                    continue;
+                    if ((group_wait || pid == 0) &&
+                        child->process_group() != requested_group)
+                        return;
 
-                if ((group_wait || pid == 0) && child->process_group() != requested_group)
-                    continue;
+                    has_children = true;
 
-                has_children = true;
+                    if (result != 0 || zombie_found)
+                        return;
 
-                if (child->state() == process_state::zombie) {
-                    zombie_child = child;
+                    if (child->state() == process_state::zombie) {
+                        zombie_found = true;
+                        zombie_pid   = child->pid();
 
-                    break;
-                }
+                        return;
+                    }
 
-                if (has_wait_option(options, wait_options::untraced) &&
-                    child->stop_event_pending()) {
-                    if (status != nullptr)
-                        *status = child->stop_status();
+                    if (has_wait_option(options, wait_options::untraced) &&
+                        child->stop_event_pending()) {
+                        if (status != nullptr)
+                            *status = child->stop_status();
 
-                    child->clear_stop_event();
+                        child->clear_stop_event();
 
-                    result = static_cast<i64>(raw_id(child->pid()));
+                        result = static_cast<i64>(raw_id(child->pid()));
 
-                    break;
-                }
+                        return;
+                    }
 
-                if (has_wait_option(options, wait_options::continued) &&
-                    child->continued_event_pending()) {
-                    if (status != nullptr)
-                        *status = astia::wait_continued_marker;
+                    if (has_wait_option(options, wait_options::continued) &&
+                        child->continued_event_pending()) {
+                        if (status != nullptr)
+                            *status = wait_continued_marker;
 
-                    child->clear_continued_event();
+                        child->clear_continued_event();
 
-                    result = static_cast<i64>(raw_id(child->pid()));
+                        result = static_cast<i64>(raw_id(child->pid()));
+                    }
+                });
 
-                    break;
-                }
-            }
-
-            if (zombie_child != nullptr) {
-                // Membership is removed under the registry lock, but the
-                // reference is moved out so a final release cannot destroy a
-                // process while that lock is held.
-                if (!take_registered(zombie_child, taken)) {
+            if (zombie_found) {
+                // Membership is removed under the admin lock, but the moved
+                // reference keeps the process alive until this scope drops it.
+                if (!take_registered(zombie_pid, taken)) {
                     self->state(thread_state::running);
                     arch::cpu::interrupts();
                     continue;
