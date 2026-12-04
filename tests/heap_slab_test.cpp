@@ -168,3 +168,50 @@ ASTIA_TEST(heap_slab_oom_is_an_error) {
     ASTIA_CHECK(!value);
     ASTIA_CHECK(value.error == astia::error_t::enomem);
 }
+
+ASTIA_TEST(heap_large_free_list_serves_and_reuses_blocks) {
+    initialize();
+
+    const astia::usz before = astia::mm::heap::used();
+
+    void* values[128]{};
+
+    for (astia::usz i = 0; i < 128; ++i) {
+        auto value = alloc(1024);
+
+        ASTIA_CHECK(value);
+        ASTIA_CHECK(value.value != nullptr);
+
+        values[i] = value.value;
+    }
+
+    // Every live allocation must be distinct.
+    for (astia::usz i = 0; i < 128; ++i) {
+        for (astia::usz j = i + 1; j < 128; ++j) {
+            ASTIA_CHECK(values[i] != values[j]);
+        }
+    }
+
+    // Free in reverse order: the free list coalesces back into one run.
+    for (astia::usz i = 128; i != 0; --i) {
+        free(values[i - 1]);
+    }
+
+    ASTIA_CHECK(astia::mm::heap::used() == before);
+
+    // A freed block is reused before any fresh run is carved.
+    auto first = alloc(2048);
+
+    ASTIA_CHECK(first);
+
+    free(first.value);
+
+    auto reused = alloc(1024);
+
+    ASTIA_CHECK(reused);
+    ASTIA_CHECK(reused.value == first.value);
+
+    free(reused.value);
+
+    ASTIA_CHECK(astia::mm::heap::used() == before);
+}

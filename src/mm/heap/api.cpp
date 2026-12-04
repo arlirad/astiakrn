@@ -1,4 +1,5 @@
 #include <astia/arch/spinlock_guard.hpp>
+#include <astia/atomic.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/init.hpp>
 #include <astia/memory.hpp>
@@ -16,11 +17,15 @@ namespace astia::mm::heap {
     namespace {
         core::spinlock _lock{};
 
-        u8*    _base         = nullptr;
-        usz    _bytes        = 0;
-        map_fn _mapper       = nullptr;
-        bool   _ready        = false;
-        bool   _initializing = false;
+        u8*    _base   = nullptr;
+        usz    _bytes  = 0;
+        map_fn _mapper = nullptr;
+
+        // Published to interrupt context: acquire on the reader side pairs
+        // with the release stores below, so an IRQ never sees a partially
+        // initialised heap.
+        astia::atomic<bool> _ready{false};
+        astia::atomic<bool> _initializing{false};
 
         detail::large_allocator _large;
         detail::slab_allocator  _slabs;
@@ -46,8 +51,12 @@ namespace astia::mm::heap {
     void configure(void* base, usz bytes, map_fn map) {
         arch::interrupt_spinlock_guard guard(_lock);
 
-        if (_initializing)
+        if (_initializing.load(astia::memory_order::acquire))
             return;
+
+        // Withdraw the ready flag before touching either allocator: an
+        // interrupt handler must see ENOMEM, not a half-reset free list.
+        _ready.store(false, astia::memory_order::release);
 
         _base   = static_cast<u8*>(base);
         _bytes  = bytes;
@@ -55,8 +64,6 @@ namespace astia::mm::heap {
 
         _large.reset();
         _slabs.reset();
-
-        _ready = false;
     }
 
     bool init() {
@@ -66,13 +73,14 @@ namespace astia::mm::heap {
             _bytes < sizeof(detail::block) + detail::alignment)
             return false;
 
-        if (_initializing)
+        if (_initializing.load(astia::memory_order::acquire))
             return false;
 
         // Reserve the configuration while mapping invokes the frame allocator
         // and arch callback.  No partially built allocator is published, and
         // configure() cannot replace this snapshot until mapping finishes.
-        _initializing  = true;
+        _initializing.store(true, astia::memory_order::release);
+
         u8* const base = _base;
 
         const usz bytes = _bytes;
@@ -85,7 +93,7 @@ namespace astia::mm::heap {
 
         arch::interrupt_spinlock_guard publish(_lock);
 
-        _initializing = false;
+        _initializing.store(false, astia::memory_order::relaxed);
 
         if (!mapped)
             return false;
@@ -122,7 +130,7 @@ namespace astia::mm::heap {
         _large.initialize(large_start, reinterpret_cast<usz>(base) + bytes -
                                            reinterpret_cast<usz>(large_start));
 
-        _ready = true;
+        _ready.store(true, astia::memory_order::release);
 
         return true;
     }
@@ -130,7 +138,8 @@ namespace astia::mm::heap {
     bool ready() {
         arch::interrupt_spinlock_guard guard(_lock);
 
-        return _ready && !_initializing;
+        return _ready.load(astia::memory_order::acquire) &&
+               !_initializing.load(astia::memory_order::acquire);
     }
 
     optional<u8*> alloc(usz bytes) {
@@ -140,7 +149,8 @@ namespace astia::mm::heap {
         if (bytes > detail::max_value - (detail::alignment - 1))
             return error_t::enomem;
 
-        if (!_ready || _initializing)
+        if (!_ready.load(astia::memory_order::acquire) ||
+            _initializing.load(astia::memory_order::acquire))
             return error_t::enomem;
 
         if (bytes <= detail::max_small_bytes) {
@@ -165,7 +175,8 @@ namespace astia::mm::heap {
         if (ptr == nullptr)
             return;
 
-        if (!_ready || _initializing)
+        if (!_ready.load(astia::memory_order::acquire) ||
+            _initializing.load(astia::memory_order::acquire))
             return;
 
         if (_slabs.contains(ptr)) {
