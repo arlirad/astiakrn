@@ -1,7 +1,9 @@
 #pragma once
 
 #include <astia/api/iovec.h>
+
 #include <astia/common.hpp>
+
 
 namespace astia::resource_limits {
     namespace abi {
@@ -30,7 +32,7 @@ namespace astia::resource_limits {
         // Linux MAX_ARG_STRLEN: a single argv/envp string may use the
         // whole staging budget.  4 KiB rejected ordinary shell recipes
         // (a configure command line passed to sh -c).
-        inline constexpr usz spawn_string_bytes       = 128 * 1024;
+        inline constexpr usz spawn_string_bytes       = 128_kib;
         inline constexpr usz spawn_argument_bytes     = 131072;
         inline constexpr u32 process_file_descriptors = 64;
         inline constexpr u32 iovec_segments           = ASTIA_IOV_MAX;

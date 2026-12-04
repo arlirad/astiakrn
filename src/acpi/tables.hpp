@@ -1,13 +1,15 @@
 #pragma once
 
 #include <astia/common.hpp>
+
 #include <astia/span.hpp>
+
 
 namespace astia::acpi::detail {
     constexpr usz max_tables            = 64;
     constexpr usz max_ssdts             = max_tables;
-    constexpr usz max_table_bytes       = 128 * 1024;
-    constexpr usz max_total_table_bytes = 512 * 1024;
+    constexpr usz max_table_bytes       = 128_kib;
+    constexpr usz max_total_table_bytes = 512_kib;
 
     constexpr u32 rsdp_v1_size    = 20;
     constexpr u32 rsdp_v2_size    = 36;

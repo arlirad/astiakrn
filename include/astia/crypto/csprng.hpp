@@ -2,6 +2,8 @@
 
 #include <astia/common.hpp>
 
+
+
 namespace astia::crypto {
     /// ChaCha20-based deterministic random bit generator.
     ///
@@ -22,7 +24,7 @@ namespace astia::crypto {
         static constexpr u32 block_size = 64;
 
         /// Upper bound on one getrandom()/device request, shared with the ABI.
-        static constexpr u32 max_request = 1024 * 1024;
+        static constexpr u32 max_request = 1_mib;
 
         csprng() = default;
 

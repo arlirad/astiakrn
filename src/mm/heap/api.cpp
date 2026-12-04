@@ -1,4 +1,5 @@
 #include <astia/arch/spinlock_guard.hpp>
+
 #include <astia/core/spinlock.hpp>
 #include <astia/init.hpp>
 #include <astia/memory.hpp>
@@ -7,6 +8,7 @@
 
 #include "large.hpp"
 #include "slab_allocator.hpp"
+
 
 // One contiguous virtual window, backed by frames at init().  Small requests
 // go to size-class slabs; everything larger uses the first-fit large allocator

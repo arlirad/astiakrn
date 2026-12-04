@@ -1,4 +1,5 @@
 #include <astia/dev/blk/blkdev.hpp>
+
 #include <astia/dev/device_file.hpp>
 #include <astia/fs.hpp>
 #include <astia/fs/device_node.hpp>
@@ -15,7 +16,10 @@
 #include <cstdlib>
 #include <cstring>
 
-alignas(16) unsigned char ext4_rw_heap_storage[1024 * 1024];
+using astia::operator""_kib;
+using astia::operator""_mib;
+
+alignas(16) unsigned char ext4_rw_heap_storage[1_mib];
 
 namespace astia::proc {
     mm::shptr<fs::open_file> controlling_terminal() {
@@ -44,22 +48,22 @@ namespace {
 
     constexpr u32 sector_size                = 512;
     constexpr u32 payload_size               = 100000;
-    constexpr u32 legacy_payload_size        = 200 * 1024;
+    constexpr u32 legacy_payload_size        = 200_kib;
     constexpr u32 legacy_unlink_payload_size = 700;
-    constexpr u32 legacy_rw_payload_size     = 200 * 1024;
-    constexpr u32 ext3_payload_size          = 400 * 1024;
-    constexpr u32 ext3_truncated_size        = 100 * 1024;
-    constexpr u32 ext3_initial_write         = 300 * 1024;
+    constexpr u32 legacy_rw_payload_size     = 200_kib;
+    constexpr u32 ext3_payload_size          = 400_kib;
+    constexpr u32 ext3_truncated_size        = 100_kib;
+    constexpr u32 ext3_initial_write         = 300_kib;
     constexpr u32 inline_grown_size          = 300;
     constexpr u32 inline_tiny_size           = 10;
     constexpr u32 inline_block_size          = 200;
     constexpr u32 inline_append_size         = 50;
-    constexpr u32 bigalloc_initial_size      = 200 * 1024;
-    constexpr u32 bigalloc_appended_size     = 250 * 1024;
-    constexpr u32 bigalloc_truncated_size    = 100 * 1024;
+    constexpr u32 bigalloc_initial_size      = 200_kib;
+    constexpr u32 bigalloc_appended_size     = 250_kib;
+    constexpr u32 bigalloc_truncated_size    = 100_kib;
     constexpr u32 verity_pattern_size        = 4096;
-    constexpr u32 bigalloc_uninit_file_size  = 64 * 1024 * 1024;
-    constexpr u32 bigalloc_uninit_chunk_size = 256 * 1024;
+    constexpr u32 bigalloc_uninit_file_size  = 64_mib;
+    constexpr u32 bigalloc_uninit_chunk_size = 256_kib;
     constexpr u32 verity_inode_flag          = 0x00100000;
 
     u8 payload[payload_size];

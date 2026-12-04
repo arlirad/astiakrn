@@ -1,8 +1,10 @@
 #include <astia/arch/layout.hpp>
+
 #include <astia/dbg/panic_report.hpp>
 
 #include "../../dbg/record.hpp"
 #include "panic_state.hpp"
+
 
 namespace astia::arch {
     const char* panic_arch_name() {
@@ -57,7 +59,7 @@ namespace astia::arch {
         void print_stack(const x86_64::panic_state& state, dbg::sink_fn sink,
                          void* context) {
             constexpr u32 max_depth = 24;
-            constexpr u64 max_gap   = 1024 * 1024;
+            constexpr u64 max_gap   = 1_mib;
             const u64     base      = astia::arch::kernel_base;
 
             dbg::record line{};

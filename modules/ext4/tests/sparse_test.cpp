@@ -1,4 +1,5 @@
 #include <astia/dev/blk/blkdev.hpp>
+
 #include <astia/dev/device_file.hpp>
 #include <astia/fs.hpp>
 #include <astia/fs/device_node.hpp>
@@ -20,7 +21,9 @@
 #include <fcntl.h>
 #include <unistd.h>
 
-alignas(16) unsigned char ext4_sparse_heap_storage[1024 * 1024];
+using astia::operator""_mib;
+
+alignas(16) unsigned char ext4_sparse_heap_storage[1_mib];
 
 namespace astia::proc {
     mm::shptr<fs::open_file> controlling_terminal() {

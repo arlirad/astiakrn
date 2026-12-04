@@ -1,5 +1,8 @@
 #include "dl/dl_address_space.hpp"
+
 #include "support/test.hpp"
+
+using astia::operator""_mib;
 
 namespace {
     using astia::u32;
@@ -7,7 +10,7 @@ namespace {
     using astia::dl::detail::address_extent;
     using astia::dl::detail::address_range_allocator;
 
-    constexpr u64 alignment = 2ull * 1024 * 1024;
+    constexpr u64 alignment = 2_mib;
     constexpr u64 low       = 0x00007f0000000000ull;
     constexpr u64 high      = low + alignment * 64;
     constexpr u32 max_live  = 8;

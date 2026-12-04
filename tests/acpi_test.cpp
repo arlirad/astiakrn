@@ -1,4 +1,5 @@
 #include <astia/acpi.hpp>
+
 #include <astia/hw/pci.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/memory_map.hpp>
@@ -16,6 +17,8 @@
 #include "test.hpp"
 
 #include <cstdlib>
+
+using astia::operator""_kib;
 
 namespace astia::log::detail {
     void emit(level, const char*, astia::u32) {}
@@ -45,7 +48,7 @@ namespace {
     using astia::usz;
 
     constexpr u64 image_base     = 0x100000;
-    constexpr usz image_size     = 64 * 1024;
+    constexpr usz image_size     = 64_kib;
     constexpr u64 direct_map_cap = 1ull << 39;
     constexpr usz rsdp_offset    = 0x000;
     constexpr usz root_offset    = 0x040;

@@ -1,11 +1,14 @@
 #pragma once
 
 #include <astia/common.hpp>
+
 #include <astia/span.hpp>
 
 #include "acpi/aml.hpp"
 #include "acpi/madt.hpp"
 #include "acpi/tables.hpp"
+
+using astia::operator""_kib;
 
 namespace astia_test::acpi_corpus {
     using astia::span;
@@ -18,8 +21,8 @@ namespace astia_test::acpi_corpus {
     using astia::acpi::detail::memory_reader;
     using astia::acpi::detail::table_error;
 
-    constexpr usz image_capacity = 64 * 1024;
-    constexpr usz aml_capacity   = 48 * 1024;
+    constexpr usz image_capacity = 64_kib;
+    constexpr usz aml_capacity   = 48_kib;
 
     constexpr u64 use_image_rsdp = ~u64{0};
 

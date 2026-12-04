@@ -1,6 +1,7 @@
 #pragma once
 
 #include <astia/core/cancellation.hpp>
+
 #include <astia/core/completion.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/core/task.hpp>
@@ -9,6 +10,7 @@
 #include <astia/net/link.hpp>
 #include <astia/net/port.hpp>
 #include <astia/span.hpp>
+
 
 namespace astia::udp {
     class udp_protocol;
@@ -55,7 +57,7 @@ namespace astia::udp {
     class socket final {
         public:
         static constexpr u32 queue_limit      = 32;
-        static constexpr u32 queue_byte_limit = 64 * 1024;
+        static constexpr u32 queue_byte_limit = 64_kib;
         static constexpr u32 waiter_limit     = 8;
 
         socket() = default;

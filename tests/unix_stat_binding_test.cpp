@@ -73,7 +73,7 @@ namespace {
 
     constexpr char socket_path[] = "/tmp/statx_socket_binding";
 
-    alignas(16) u8 heap_storage[256 * 1024];
+    alignas(16) u8 heap_storage[256_kib];
 
     bool no_mapping(u64, u64) {
         return true;

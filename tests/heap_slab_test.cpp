@@ -1,14 +1,17 @@
 #include <astia/mm/frame_allocator.hpp>
+
 #include <astia/mm/heap.hpp>
 
 #include "arena.hpp"
 #include "test.hpp"
 
+using astia::operator""_mib;
+
 namespace {
     using astia::mm::heap::alloc;
     using astia::mm::heap::free;
 
-    constexpr astia::usz region_bytes = 1024 * 1024;
+    constexpr astia::usz region_bytes = 1_mib;
     alignas(64) astia::u8 region[region_bytes];
 
     bool fake_map(astia::u64, astia::u64) {

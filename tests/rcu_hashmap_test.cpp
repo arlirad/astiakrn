@@ -1,4 +1,5 @@
 #include <astia/core/rcu_grace.hpp>
+
 #include <astia/core/rcu_hashmap.hpp>
 #include <astia/mm/frame_allocator.hpp>
 #include <astia/mm/heap.hpp>
@@ -11,8 +12,10 @@
 #include <thread>
 #include <vector>
 
+using astia::operator""_kib;
+
 namespace {
-    alignas(16) astia::u8 heap_region[64 * 1024];
+    alignas(16) astia::u8 heap_region[64_kib];
     bool heap_ready = false;
 
     void ensure_heap() {

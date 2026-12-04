@@ -1,9 +1,12 @@
 #include "test.hpp"
 
+
 #include "reader.hpp"
 
 #include <cstring>
 #include <vector>
+
+using astia::operator""_kib;
 
 namespace {
     using astia::u16;
@@ -14,7 +17,7 @@ namespace {
     struct image {
         std::vector<u8> bytes;
 
-        image() : bytes(32 * 1024, 0) {
+        image() : bytes(32_kib, 0) {
             put32(1024 + 0x00, 16);
             put32(1024 + 0x04, 32);
             put32(1024 + 0x18, 0);
@@ -34,7 +37,7 @@ namespace {
 
             const char text[] = "hello from ext4\n";
 
-            std::memcpy(bytes.data() + 6 * 1024, text, sizeof text - 1);
+            std::memcpy(bytes.data() + 6_kib, text, sizeof text - 1);
         }
 
         void put16(u64 offset, u16 value) {
@@ -66,7 +69,7 @@ namespace {
         }
 
         void make_directory() {
-            const u64 base = 5 * 1024;
+            const u64 base = 5_kib;
 
             put32(base + 0, 2);
             put16(base + 4, 12);
@@ -175,7 +178,7 @@ namespace {
     }
 
     void update_extent_checksum(image& image) {
-        const u64 extent = 8 * 1024;
+        const u64 extent = 8_kib;
         const u32 seed =
             astia::ext4::reader::crc32c(~u32{0}, image.bytes.data() + 1024 + 0x68, 16);
         u8  number_bytes[4]     = {12, 0, 0, 0};
@@ -200,7 +203,7 @@ namespace {
         image.put16(4480 + 0x3C, 0);
         image.put16(4480 + 0x3E, 0);
 
-        const u64 extent = 8 * 1024;
+        const u64 extent = 8_kib;
 
         image.put16(extent + 0, 0xF30A);
         image.put16(extent + 2, 1);
@@ -211,21 +214,21 @@ namespace {
         image.put16(extent + 16, 1);
         image.put16(extent + 18, 0);
         image.put32(extent + 20, 9);
-        std::memcpy(image.bytes.data() + 9 * 1024, "extent checksum\n", 16);
+        std::memcpy(image.bytes.data() + 9_kib, "extent checksum\n", 16);
         make_checksum_metadata(image);
         update_extent_checksum(image);
     }
 
     void make_indexed_directory(image& image) {
         image.put32(1024 + 0x5C, 0x0020);
-        image.put32(3200 + 0x04, 3 * 1024);
+        image.put32(3200 + 0x04, 3_kib);
         image.put32(3200 + 0x20, 0x00081000);
         image.put16(3200 + 0x38, 3);
         image.put32(4480 + 0x3C, 8);
-        std::memcpy(image.bytes.data() + 8 * 1024, "hello from ext4\n", 16);
-        std::memset(image.bytes.data() + 5 * 1024, 0, 3 * 1024);
+        std::memcpy(image.bytes.data() + 8_kib, "hello from ext4\n", 16);
+        std::memset(image.bytes.data() + 5_kib, 0, 3_kib);
 
-        const u64 root = 5 * 1024;
+        const u64 root = 5_kib;
 
         image.put32(root, 2);
         image.put16(root + 4, 12);
@@ -249,14 +252,14 @@ namespace {
         image.put16(root + 0x22, 1);
         image.put32(root + 0x24, 1);
 
-        const u64 node = 6 * 1024;
+        const u64 node = 6_kib;
 
         image.put16(node + 4, 1024);
         image.put16(node + 8, 100);
         image.put16(node + 0xA, 1);
         image.put32(node + 0xC, 2);
 
-        const u64 leaf = 7 * 1024;
+        const u64 leaf = 7_kib;
 
         image.put32(leaf, 12);
         image.put16(leaf + 4, 1024);
@@ -305,7 +308,7 @@ namespace {
             image.put16(offset + 0x7C, static_cast<u16>(checksum));
         }
 
-        image.put16(6 * 1024 + 8, 126);
+        image.put16(6_kib + 8, 126);
 
         const u32 root_count_offset = 0x20;
         const u32 node_count_offset = 8;
@@ -326,11 +329,11 @@ namespace {
             image.put32(offset + 1020, checksum);
         };
 
-        image.put16(5 * 1024 + 0x20, 123);
-        index_checksum(5 * 1024, root_count_offset, 2);
-        index_checksum(6 * 1024, node_count_offset, 2);
+        image.put16(5_kib + 0x20, 123);
+        index_checksum(5_kib, root_count_offset, 2);
+        index_checksum(6_kib, node_count_offset, 2);
 
-        const u64 leaf = 7 * 1024;
+        const u64 leaf = 7_kib;
 
         image.put16(leaf + 4, 1012);
         image.put32(leaf + 1012, 0);
@@ -384,8 +387,8 @@ ASTIA_TEST(ext4_reads_single_indirect_block) {
     image_data.put32(4480 + 0x20, 0);
     image_data.put32(4480 + 0x28, 0);
     image_data.put32(4480 + 0x28 + 48, 7);
-    image_data.put32(4480 + 0x04, 12 * 1024 + 16);
-    image_data.put32(7 * 1024, 6);
+    image_data.put32(4480 + 0x04, 12_kib + 16);
+    image_data.put32(7_kib, 6);
 
     astia::ext4::reader reader;
     astia::ext4::inode  file;
@@ -400,7 +403,7 @@ ASTIA_TEST(ext4_reads_single_indirect_block) {
 
     char contents[32]{};
 
-    ASTIA_CHECK(reader.read_file(file, 12 * 1024, contents, sizeof contents));
+    ASTIA_CHECK(reader.read_file(file, 12_kib, contents, sizeof contents));
     ASTIA_CHECK(std::strcmp(contents, "hello from ext4\n") == 0);
 }
 
@@ -410,9 +413,9 @@ ASTIA_TEST(ext4_reads_double_indirect_boundary) {
     image_data.put32(4480 + 0x20, 0);
     image_data.put32(4480 + 0x28, 0);
     image_data.put32(4480 + 0x28 + 52, 7);
-    image_data.put32(7 * 1024, 8);
-    image_data.put32(8 * 1024, 6);
-    image_data.put32(4480 + 0x04, (12 + 256 + 1) * 1024 + 16);
+    image_data.put32(7_kib, 8);
+    image_data.put32(8_kib, 6);
+    image_data.put32(4480 + 0x04, 269_kib + 16);
 
     astia::ext4::reader reader;
     astia::ext4::inode  file;
@@ -429,12 +432,12 @@ ASTIA_TEST(ext4_reads_double_indirect_boundary) {
 ASTIA_TEST(ext4_reads_multi_block_extent_and_sparse_hole) {
     image image_data;
 
-    image_data.put32(4480 + 0x04, 2 * 1024);
+    image_data.put32(4480 + 0x04, 2_kib);
     image_data.put16(4480 + 0x38, 2);
 
     const char second[] = "second extent block\n";
 
-    std::memcpy(image_data.bytes.data() + 7 * 1024, second, sizeof second - 1);
+    std::memcpy(image_data.bytes.data() + 7_kib, second, sizeof second - 1);
 
     astia::ext4::reader reader;
     astia::ext4::inode  file;
@@ -480,7 +483,7 @@ ASTIA_TEST(ext4_validates_extent_tree_bounds_and_checksums) {
     ASTIA_CHECK(reader.read_file(file, 0, contents, sizeof contents));
     ASTIA_CHECK(std::strcmp(contents, "extent checksum\n") == 0);
 
-    image_data.bytes[8 * 1024 + 1020] ^= 1;
+    image_data.bytes[8_kib + 1020] ^= 1;
 
     ASTIA_CHECK(!reader.read_file(file, 0, contents, sizeof contents));
     ASTIA_CHECK(reader.last_error() == astia::ext4::error::checksum);
@@ -488,7 +491,7 @@ ASTIA_TEST(ext4_validates_extent_tree_bounds_and_checksums) {
     image_data = image{};
 
     make_extent_checksum_file(image_data);
-    image_data.put16(8 * 1024 + 4, 85);
+    image_data.put16(8_kib + 4, 85);
     update_extent_checksum(image_data);
     ASTIA_CHECK(reader.open(read_image, &image_data));
     ASTIA_CHECK(reader.read_inode(12, file));
@@ -498,7 +501,7 @@ ASTIA_TEST(ext4_validates_extent_tree_bounds_and_checksums) {
     image_data = image{};
 
     make_extent_checksum_file(image_data);
-    image_data.put32(8 * 1024 + 20, 0);
+    image_data.put32(8_kib + 20, 0);
     update_extent_checksum(image_data);
     ASTIA_CHECK(reader.open(read_image, &image_data));
     ASTIA_CHECK(reader.read_inode(12, file));
@@ -547,7 +550,7 @@ ASTIA_TEST(ext4_reads_indexed_directory_and_rejects_bad_index) {
     ASTIA_CHECK(reader.read_directory(root, find_known, &state));
     ASTIA_CHECK(state.found && state.inode == 12);
 
-    image_data.bytes[6 * 1024 + 8] = 0;
+    image_data.bytes[6_kib + 8] = 0;
 
     ASTIA_CHECK(!reader.read_directory(root, find_known, &state));
     ASTIA_CHECK(reader.last_error() == astia::ext4::error::corrupt);
@@ -575,7 +578,7 @@ ASTIA_TEST(ext4_validates_indexed_directory_checksums) {
     ASTIA_CHECK(reader.read_directory(root, find_known, &state));
     ASTIA_CHECK(state.found && state.inode == 12);
 
-    image_data.bytes[5 * 1024 + 1019] ^= 1;
+    image_data.bytes[5_kib + 1019] ^= 1;
 
     ASTIA_CHECK(!reader.read_directory(root, find_known, &state));
     ASTIA_CHECK(reader.last_error() == astia::ext4::error::checksum);

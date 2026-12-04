@@ -1,7 +1,9 @@
 #pragma once
 
 #include <astia/common.hpp>
+
 #include <astia/core/spinlock.hpp>
+
 
 namespace astia::mm::heap::detail {
     inline constexpr usz slab_bytes        = 64_kib;

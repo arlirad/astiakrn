@@ -10,6 +10,7 @@
 //   build-tests/tests/astia_heap_bench
 
 #include <astia/mm/frame_allocator.hpp>
+
 #include <astia/mm/heap.hpp>
 
 #include "arena.hpp"
@@ -23,10 +24,12 @@
 #include <thread>
 #include <vector>
 
+using astia::operator""_mib;
+
 namespace {
     using clock_type = std::chrono::steady_clock;
 
-    constexpr astia::usz region_bytes = 7 * 1024 * 1024;
+    constexpr astia::usz region_bytes = 7_mib;
     alignas(64) astia::u8 region[region_bytes];
 
     bool fake_map(astia::u64, astia::u64) {

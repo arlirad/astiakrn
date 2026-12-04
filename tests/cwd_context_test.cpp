@@ -1,4 +1,5 @@
 #include <astia/api/errno.h>
+
 #include <astia/arch/cpu.hpp>
 #include <astia/mm/frame_allocator.hpp>
 #include <astia/mm/heap.hpp>
@@ -9,8 +10,10 @@
 
 #include <cstring>
 
+using astia::operator""_kib;
+
 namespace {
-    alignas(16) astia::u8 cwd_context_heap_storage[64 * 1024];
+    alignas(16) astia::u8 cwd_context_heap_storage[64_kib];
 
     bool resolution_irq_open   = false;
     bool resolution_irq_masked = false;

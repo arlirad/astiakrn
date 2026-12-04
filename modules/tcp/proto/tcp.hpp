@@ -1,6 +1,7 @@
 #pragma once
 
 #include <astia/arch/spinlock_guard.hpp>
+
 #include <astia/core/completion.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/core/task.hpp>
@@ -9,6 +10,7 @@
 #include <astia/net/protocol.hpp>
 
 #include "../headers/tcp.hpp"
+
 
 namespace astia::tcp {
 #ifdef ASTIA_HOST_TEST
@@ -57,7 +59,7 @@ namespace astia::tcp {
     /// One TCB.  The fixed receive buffer keeps RX context allocation-free;
     /// a full buffer drops the segment and advertises a zero window.
     struct connection {
-        static constexpr u32 rx_capacity = 128 * 1024;
+        static constexpr u32 rx_capacity = 128_kib;
 
         /// Our window-scale shift: the 16-bit field is multiplied by 2 when
         /// the peer negotiates scaling.

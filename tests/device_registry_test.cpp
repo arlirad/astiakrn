@@ -1,4 +1,5 @@
 #include "arena.hpp"
+
 #include "test.hpp"
 
 #ifdef RENAME_NOREPLACE
@@ -17,7 +18,9 @@
 
 #include <cstring>
 
-alignas(16) unsigned char device_registry_heap_storage[256 * 1024];
+using astia::operator""_kib;
+
+alignas(16) unsigned char device_registry_heap_storage[256_kib];
 
 namespace astia::proc {
     mm::shptr<fs::open_file> controlling_terminal() {

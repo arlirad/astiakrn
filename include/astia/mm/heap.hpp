@@ -1,7 +1,9 @@
 #pragma once
 
 #include <astia/common.hpp>
+
 #include <astia/optional.hpp>
+
 
 namespace astia::mm::heap {
     /// How the arch makes a heap page reachable: a plain function pointer

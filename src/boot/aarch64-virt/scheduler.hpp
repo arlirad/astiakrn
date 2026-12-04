@@ -2,7 +2,9 @@
 
 #include <astia/common.hpp>
 
+
 #include "scheduler_policy.hpp"
+
 
 // Bounded, statically allocated cooperative scheduler for the AArch64 virt
 // boot CPU.  Two kernel contexts are enough for the first timer-to-scheduler
@@ -13,7 +15,7 @@
 namespace astia::boot::aarch64::virt::sched {
     using entry = void (*)(void*);
 
-    inline constexpr u32 stack_bytes = 16 * 1024;
+    inline constexpr u32 stack_bytes = 16_kib;
 
     struct evidence {
         u32 created        = 0;

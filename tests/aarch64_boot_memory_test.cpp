@@ -1,8 +1,12 @@
 #include <astia/mm/frame_allocator.hpp>
+
 #include <astia/mm/memory_map.hpp>
 
 #include "support/arena.hpp"
 #include "support/test.hpp"
+
+using astia::operator""_kib;
+using astia::operator""_mib;
 
 namespace {
     using astia::mm::frame_allocator;
@@ -10,7 +14,7 @@ namespace {
     using astia::mm::memory_type;
 
     constexpr astia::u64 frame_size = 4096;
-    constexpr astia::u64 mib        = 1024 * 1024;
+    constexpr astia::u64 mib        = 1_mib;
 
     astia::usz bitmap_bytes(const frame_allocator& alloc) {
         return ((alloc.total_frames() + 63) / 64) * sizeof(astia::u64);
@@ -117,7 +121,7 @@ ASTIA_TEST(aarch64_usable_set_rejects_a_split_that_does_not_fit) {
 ASTIA_TEST(aarch64_sanitized_set_never_allocates_reserved_frames) {
     constexpr astia::u64 reserved_base = astia_test::arena_base + 2 * mib;
 
-    constexpr astia::u64 reserved_size = 64 * 1024;
+    constexpr astia::u64 reserved_size = 64_kib;
 
     astia_test::map_arena();
 
@@ -166,7 +170,7 @@ ASTIA_TEST(aarch64_bitmap_keeps_clear_of_reserved_boot_data) {
     constexpr astia::u64 reserved_base =
         astia_test::arena_base + astia_test::kernel_image_size;
 
-    constexpr astia::u64 reserved_size = 32 * 1024;
+    constexpr astia::u64 reserved_size = 32_kib;
 
     astia_test::map_arena();
 

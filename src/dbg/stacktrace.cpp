@@ -1,14 +1,16 @@
 #include "stacktrace.hpp"
 
+
 #include <astia/arch/layout.hpp>
 #include <astia/log.hpp>
+
 
 namespace astia::dbg {
     void stacktrace(u64 rbp, u64 rip) {
         using logs = astia::log::context<"dbg::stack">;
 
         constexpr u32 max_trace_frames         = 24;
-        constexpr u64 max_frame_distance_bytes = 1024 * 1024;
+        constexpr u64 max_frame_distance_bytes = 1_mib;
         const u64     base                     = astia::arch::kernel_base;
 
         logs::error("#0 rip=%llx rbp=%llx", static_cast<unsigned long long>(rip),

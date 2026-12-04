@@ -1,10 +1,13 @@
 #include <astia/mm/frame_allocator.hpp>
+
 #include <astia/mm/heap.hpp>
 #include <astia/strings.hpp>
 
 #include "arena.hpp"
 #include "heap_exhaustion.hpp"
 #include "test.hpp"
+
+using astia::operator""_kib;
 
 namespace {
     using astia::error_t;
@@ -15,7 +18,7 @@ namespace {
         return true;
     }
 
-    alignas(16) astia::u8 region[64 * 1024];
+    alignas(16) astia::u8 region[64_kib];
 
     // Configure the heap once, backed by the fixed arena like the other
     // substrate-bound tests.

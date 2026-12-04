@@ -1,5 +1,6 @@
 #include "smp.hpp"
 
+
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/cpu_mask.hpp>
 #include <astia/arch/interrupts.hpp>
@@ -18,6 +19,7 @@
 #include "gdt.hpp"
 #include "lapic.hpp"
 #include "pci_mmio_policy.hpp"
+
 
 extern "C" {
 extern volatile astia::u32 astia_ap_cr3;
@@ -279,7 +281,7 @@ namespace astia::arch::x86_64::smp {
             if ((!broadcast && apic_ids[n] == bsp) || (broadcast && n != 0))
                 continue;
 
-            constexpr usz ap_stack_bytes = 16 * 1024;
+            constexpr usz ap_stack_bytes = 16_kib;
 
             auto stack = mm::heap::alloc(ap_stack_bytes);
             if (!stack) {

@@ -1,4 +1,5 @@
 #include <astia/mm/frame_allocator.hpp>
+
 #include <astia/mm/heap.hpp>
 #include <astia/mm/phys_region.hpp>
 #include <astia/proc/user_layout.hpp>
@@ -6,6 +7,8 @@
 #include "../src/proc/tls_arena.hpp"
 #include "arena.hpp"
 #include "test.hpp"
+
+using astia::operator""_kib;
 
 namespace {
     using astia::mm::phys_region;
@@ -25,7 +28,7 @@ namespace {
                     astia::mm::memory_type::usable);
             astia::mm::kernel_frames().init(map);
 
-            static astia::u8 region[64 * 1024];
+            static astia::u8 region[64_kib];
 
             astia::mm::heap::configure(region, sizeof(region), fake_map);
             astia::mm::heap::init();

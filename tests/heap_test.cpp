@@ -1,4 +1,5 @@
 #include <astia/mm/frame_allocator.hpp>
+
 #include <astia/mm/heap.hpp>
 #include <astia/mm/share.hpp>
 
@@ -9,6 +10,8 @@
 
 #include <signal.h>
 #include <unistd.h>
+
+using astia::operator""_kib;
 
 namespace {
     using astia::error_t;
@@ -39,7 +42,7 @@ namespace {
         }
     }
 
-    alignas(64) astia::u8 region[64 * 1024];
+    alignas(64) astia::u8 region[64_kib];
 
     struct alignas(64) over_aligned_probe {
         astia::u32 value = 0;

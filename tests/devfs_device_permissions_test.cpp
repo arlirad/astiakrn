@@ -1,4 +1,5 @@
 #include <astia/api/aio.h>
+
 #include <astia/api/errno.h>
 #include <astia/dev/blk/blkdev.hpp>
 #include <astia/dev/device_file.hpp>
@@ -11,8 +12,10 @@
 #include "arena.hpp"
 #include "test.hpp"
 
+using astia::operator""_kib;
+
 namespace {
-    alignas(16) astia::u8 devfs_permissions_heap_storage[256 * 1024];
+    alignas(16) astia::u8 devfs_permissions_heap_storage[256_kib];
 
     astia::u32 caller_euid = 0;
     astia::u32 caller_egid = 0;

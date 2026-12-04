@@ -1,9 +1,11 @@
 #pragma once
 
 #include <astia/common.hpp>
+
 #include <astia/span.hpp>
 
 #include "initrd.hpp"
+
 
 // Bounded outer-container decoding for initrd images.
 //
@@ -33,19 +35,19 @@ namespace astia::initrd {
     };
 
     /// Compressed boot input may not exceed this many bytes.
-    inline constexpr usz max_compressed_bytes = 32 * 1024 * 1024;
+    inline constexpr usz max_compressed_bytes = 32_mib;
 
     /// Normalized archive may not exceed this many bytes.
-    inline constexpr usz max_decompressed_bytes = 64 * 1024 * 1024;
+    inline constexpr usz max_decompressed_bytes = 64_mib;
 
     /// Maximum expansion ratio applied above `expansion_ratio_floor`.
     inline constexpr usz max_expansion_ratio = 128;
 
     /// Outputs at or below this size bypass the ratio policy.
-    inline constexpr usz expansion_ratio_floor = 1024 * 1024;
+    inline constexpr usz expansion_ratio_floor = 1_mib;
 
     /// Largest zstd window the kernel is willing to replay.
-    inline constexpr usz max_zstd_window = 16 * 1024 * 1024;
+    inline constexpr usz max_zstd_window = 16_mib;
 
     struct decode_limits {
         usz max_input   = max_compressed_bytes;

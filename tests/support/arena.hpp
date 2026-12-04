@@ -2,6 +2,9 @@
 
 #include <astia/common.hpp>
 
+using astia::operator""_mib;
+
+
 // Host-side unit tests run in user mode, but frame_allocator and page_map
 // treat physical addresses as plain pointers. To test them unchanged we back a
 // low "RAM" window with real, mmap'd memory and point the kernel's physical
@@ -13,7 +16,7 @@
 // cover it.
 namespace astia_test {
     constexpr astia::u64 arena_base = 0x08000000ull; // 128 MiB
-    constexpr astia::u64 arena_size = 8ull * 1024 * 1024;
+    constexpr astia::u64 arena_size = 8_mib;
     constexpr astia::u64 arena_end  = arena_base + arena_size;
 
     /// Size of the fake "kernel image"; the allocator reserves it and parks the

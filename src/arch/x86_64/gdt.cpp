@@ -1,11 +1,13 @@
 #include "gdt.hpp"
 
+
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/platform.hpp>
 #include <astia/arch/x86_64/cpu_local.hpp>
 #include <astia/mm/heap.hpp>
 
 #include "io.hpp"
+
 
 namespace astia::arch::x86_64 {
     extern "C" {
@@ -76,7 +78,7 @@ namespace astia::arch::x86_64 {
     } // namespace
 
     bool init_gdt_tss_cpu(u32 cpu_index) {
-        constexpr usz kernel_stack_bytes = 16 * 1024;
+        constexpr usz kernel_stack_bytes = 16_kib;
 
         if (cpu_index >= max_cpus)
             return false;
