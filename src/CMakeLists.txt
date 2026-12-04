@@ -35,6 +35,7 @@ add_subdirectory(dl)
 add_subdirectory(sys)
 add_subdirectory(util)
 add_subdirectory(hw)
+add_subdirectory(gfx)
 add_subdirectory(dev)
 add_subdirectory(log)
 add_subdirectory(initrd)
@@ -59,6 +60,7 @@ set(_astia_kernel_libs
         arch_${ARCH}
         mm
         hw
+        gfx
         dev
         log
         elf

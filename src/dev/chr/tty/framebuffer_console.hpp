@@ -1,8 +1,8 @@
 #pragma once
 
-#include <astia/arch/framebuffer.hpp>
 #include <astia/boot.hpp>
 #include <astia/dev/mmio.hpp>
+#include <astia/gfx/device.hpp>
 
 #include "../../console.hpp"
 #include "framebuffer_renderer.hpp"
@@ -16,15 +16,18 @@ namespace astia::dev {
             return _renderer.write_byte(byte);
         }
 
+        /// Renderer pan callback: byte offset from the top of the surface.
+        void pan(usz offset);
+
         bool available() const {
             return _renderer.ready();
         }
 
         private:
-        arch::framebuffer_writeback _writeback{};
-        mmio_mapping                _mapping{};
-        psf_font                    _font{};
-        framebuffer_renderer        _renderer{};
+        gfx::device*         _device = nullptr;
+        gfx::surface         _surface{};
+        psf_font             _font{};
+        framebuffer_renderer _renderer{};
     };
 
     framebuffer_console* framebuffer_console_backend();
