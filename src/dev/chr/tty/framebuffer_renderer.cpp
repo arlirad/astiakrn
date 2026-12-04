@@ -1,5 +1,7 @@
 #include "framebuffer_renderer.hpp"
 
+#include <astia/memory.hpp>
+
 namespace astia::dev {
     namespace {
         constexpr u32 palette[16] = {
@@ -190,42 +192,14 @@ namespace astia::dev {
         if (rows == 0)
             return;
 
-        const usz row_bytes = _info.pitch;
-        const usz bytes     = static_cast<usz>(rows) * row_bytes;
+        const usz bytes = static_cast<usz>(rows) * _info.pitch;
 
-        volatile u8* destination  = _pixels + static_cast<usz>(destination_y) * row_bytes;
-        const volatile u8* source = _pixels + static_cast<usz>(source_y) * row_bytes;
+        auto* destination =
+            const_cast<u8*>(_pixels + static_cast<usz>(destination_y) * _info.pitch);
+        const auto* source =
+            const_cast<const u8*>(_pixels + static_cast<usz>(source_y) * _info.pitch);
 
-        usz copied = 0;
-
-        if ((row_bytes & 7u) == 0) {
-            volatile u64*       dst = reinterpret_cast<volatile u64*>(destination);
-            const volatile u64* src = reinterpret_cast<const volatile u64*>(source);
-
-            const usz words = bytes / 8;
-
-            for (usz index = 0; index < words; ++index) {
-                dst[index] = src[index];
-            }
-
-            copied = words * 8;
-        }
-        else if ((row_bytes & 3u) == 0) {
-            volatile u32*       dst = reinterpret_cast<volatile u32*>(destination);
-            const volatile u32* src = reinterpret_cast<const volatile u32*>(source);
-
-            const usz words = bytes / 4;
-
-            for (usz index = 0; index < words; ++index) {
-                dst[index] = src[index];
-            }
-
-            copied = words * 4;
-        }
-
-        for (; copied < bytes; ++copied) {
-            destination[copied] = source[copied];
-        }
+        (void) memcpy(destination, source, bytes);
     }
 
     void framebuffer_renderer::fill_pixel_rows(u32 first_y, u32 rows) {
