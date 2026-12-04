@@ -798,7 +798,8 @@ namespace astia::proc {
         astia_rlimit           _rlimit_as{~u64{0}, ~u64{0}};
         astia_rlimit           _rlimit_stack{user_stack_default_bytes, user_stack_bytes};
         astia_rlimit           _rlimit_fsize{~u64{0}, ~u64{0}};
-        astia_rlimit           _rlimit_nproc{max_processes, max_processes};
+        astia_rlimit           _rlimit_nproc{resource_limits::policy::process_rlimit,
+                                   resource_limits::policy::process_rlimit};
         u64                    _mapped_bytes = 0;
         cwd_context            _cwd{};
         mmap_region*           _mmap_regions = nullptr; // base-sorted
