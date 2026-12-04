@@ -310,6 +310,126 @@ namespace astia::gfx {
 
             static constexpr u32 max_surfaces = 4;
 
+            /// Wake the GT and read the BLT ring state.  BLT register
+            /// accesses are forcewake-gated: touching them while the GT is
+            /// asleep can hang the bus, so the ring is not programmed until
+            /// both render and GT acknowledge the request.
+            bool probe_blt() {
+                auto gt         = hw::mmio_mapping::map(_gttmmio + 0xA000, 0x1000);
+                auto render_ack = hw::mmio_mapping::map(_gttmmio + 0xD000, 0x1000);
+                auto gt_ack     = hw::mmio_mapping::map(_gttmmio + 0x130000, 0x1000);
+
+                if (!gt || !render_ack || !gt_ack) {
+                    astia::log::warning("gfx: i915 blt registers unavailable");
+
+                    return false;
+                }
+
+                auto* render_request =
+                    static_cast<volatile u32*>(gt.value.base()) + 0x278 / 4;
+                auto* gt_request =
+                    static_cast<volatile u32*>(gt.value.base()) + 0x188 / 4;
+                auto* render_ack_value =
+                    static_cast<volatile u32*>(render_ack.value.base()) + 0xD84 / 4;
+                auto* gt_ack_value =
+                    static_cast<volatile u32*>(gt_ack.value.base()) + 0x44 / 4;
+
+                *render_request = 1;
+                *gt_request     = 1;
+
+                asm volatile("mfence" ::: "memory");
+
+                u32 render  = 0;
+                u32 blitter = 0;
+
+                for (u32 spin = 0; spin < 2000000; ++spin) {
+                    render  = *render_ack_value;
+                    blitter = *gt_ack_value;
+
+                    if ((render & 1) != 0 && (blitter & 1) != 0)
+                        break;
+
+                    asm volatile("pause" ::: "memory");
+                }
+
+                // Gen9 needs the documented fallback toggle when the normal
+                // ACK collides with a hardware wake request.
+                for (u32 pass = 1;
+                     pass <= 10 && ((render & 1) == 0 || (blitter & 1) == 0); ++pass) {
+                    for (u32 spin = 0; spin < 200000; ++spin) {
+                        render  = *render_ack_value;
+                        blitter = *gt_ack_value;
+
+                        if ((render & 0x8000) == 0 && (blitter & 0x8000) == 0)
+                            break;
+
+                        asm volatile("pause" ::: "memory");
+                    }
+
+                    *render_request |= 0x8000;
+                    *gt_request |= 0x8000;
+
+                    for (u32 spin = 0; spin < 200000; ++spin) {
+                        asm volatile("pause" ::: "memory");
+                    }
+
+                    for (u32 spin = 0; spin < 200000; ++spin) {
+                        render  = *render_ack_value;
+                        blitter = *gt_ack_value;
+
+                        if ((render & 0x8000) != 0 && (blitter & 0x8000) != 0)
+                            break;
+
+                        asm volatile("pause" ::: "memory");
+                    }
+
+                    *render_request &= ~0x8000u;
+                    *gt_request &= ~0x8000u;
+                }
+
+                render  = *render_ack_value;
+                blitter = *gt_ack_value;
+
+                astia::log::info("gfx: i915 blt forcewake render=%x gt=%x", render,
+                                 blitter);
+
+                if ((render & 1) == 0 || (blitter & 1) == 0) {
+                    *render_request = 0;
+                    *gt_request     = 0;
+
+                    asm volatile("mfence" ::: "memory");
+
+                    return false;
+                }
+
+                auto blt = hw::mmio_mapping::map(_gttmmio + 0x22000, 0x1000);
+                if (!blt) {
+                    astia::log::warning("gfx: i915 blt ring unavailable");
+
+                    *render_request = 0;
+                    *gt_request     = 0;
+
+                    return false;
+                }
+
+                auto* ring_ctl  = static_cast<volatile u32*>(blt.value.base()) + 0x3C / 4;
+                auto* ring_head = static_cast<volatile u32*>(blt.value.base()) + 0x34 / 4;
+                auto* ring_tail = static_cast<volatile u32*>(blt.value.base()) + 0x30 / 4;
+                auto* ring_start =
+                    static_cast<volatile u32*>(blt.value.base()) + 0x38 / 4;
+
+                astia::log::info("gfx: i915 blt ctl=%x head=%x tail=%x start=%x",
+                                 *ring_ctl, *ring_head, *ring_tail, *ring_start);
+
+                _gt_registers  = static_cast<hw::mmio_mapping&&>(gt.value);
+                _render_ack    = static_cast<hw::mmio_mapping&&>(render_ack.value);
+                _gt_ack        = static_cast<hw::mmio_mapping&&>(gt_ack.value);
+                _blt_registers = static_cast<hw::mmio_mapping&&>(blt.value);
+                _blt_ready     = true;
+
+                return true;
+            }
+
             bool locate_scanout() {
                 auto regs = hw::mmio_mapping::map(_gttmmio + plane_window_base,
                                                   plane_window_bytes);
@@ -429,6 +549,12 @@ namespace astia::gfx {
             volatile u32*    _surf_register   = nullptr;
             volatile u32*    _offset_register = nullptr;
             hw::mmio_mapping _scanout_mapping{};
+
+            hw::mmio_mapping _gt_registers{};
+            hw::mmio_mapping _render_ack{};
+            hw::mmio_mapping _gt_ack{};
+            hw::mmio_mapping _blt_registers{};
+            bool             _blt_ready = false;
 
             record _records[max_surfaces]{};
             u32    _next_handle = 1;
