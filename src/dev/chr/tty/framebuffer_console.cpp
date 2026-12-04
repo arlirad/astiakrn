@@ -42,10 +42,10 @@ namespace astia::dev {
 
         if (arch::map_framebuffer_writeback(info.physical_address, bytes, ring_rows,
                                             row_bytes, info.pitch, _writeback)) {
+            _renderer.set_pan(&pan_framebuffer, nullptr);
+
             if (!_renderer.attach(info, _writeback.pixels, _font, _writeback.ring_rows))
                 return false;
-
-            _renderer.set_pan(&pan_framebuffer, nullptr);
 
             return true;
         }
