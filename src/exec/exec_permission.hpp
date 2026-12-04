@@ -3,8 +3,8 @@
 #include <astia/api/errno.h>
 #include <astia/fs.hpp>
 
-#include "process.hpp"
-#include "search_permission.hpp"
+#include "proc/process.hpp"
+#include "proc/search_permission.hpp"
 
 namespace astia::proc {
     inline bool exec_permission_denied(const process& owner, const char* path) {

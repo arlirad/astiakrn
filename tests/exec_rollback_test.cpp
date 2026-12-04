@@ -5,7 +5,7 @@
 #include <astia/mm/heap.hpp>
 
 #include "../src/dl/dl_registry.hpp"
-#include "../src/proc/exec_rollback.hpp"
+#include "../src/exec/exec_rollback.hpp"
 #include "../src/proc/process.hpp"
 #include "support/arena.hpp"
 #include "support/test.hpp"

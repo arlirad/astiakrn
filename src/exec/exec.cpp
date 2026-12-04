@@ -4,12 +4,12 @@
 #include <astia/mapping.hpp>
 #include <astia/mm/frame_allocator.hpp>
 
-#include "exec_hooks.hpp"
-#include "exec_permission.hpp"
-#include "exec_rollback.hpp"
-#include "proc.hpp"
-#include "process.hpp"
-#include "tls_arena.hpp"
+#include "exec/exec_hooks.hpp"
+#include "exec/exec_permission.hpp"
+#include "exec/exec_rollback.hpp"
+#include "proc/proc.hpp"
+#include "proc/process.hpp"
+#include "proc/tls_arena.hpp"
 
 namespace astia::proc {
     namespace {
