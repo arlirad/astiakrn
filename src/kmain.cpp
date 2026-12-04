@@ -10,6 +10,7 @@
 #include <astia/version.hpp>
 
 #include "dev/chr/tty/uart16550.hpp"
+#include "dev/console.hpp"
 #include "panic.hpp"
 #include "proc/proc.hpp"
 #include "proc/scheduler.hpp"
@@ -28,6 +29,8 @@ namespace {
     astia::core::task<void> kmain(void* start_info) {
         astia::log::info("version=%s", ASTIA_VERSION_STRING);
         astia::log::info("kmain seed start_info=%p", start_info);
+
+        astia::dev::set_framebuffer_console(true);
 
         astia::init::context ctx{};
 
