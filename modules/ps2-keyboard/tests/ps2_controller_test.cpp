@@ -61,7 +61,7 @@ ASTIA_TEST(ps2_controller_initializes_in_order_and_preserves_config) {
     ASTIA_CHECK(operation_at(fake.operations, 19, false, 0x25));
 }
 
-ASTIA_TEST(ps2_controller_preserves_enabled_aux_port) {
+ASTIA_TEST(ps2_controller_disables_the_unserviced_aux_port) {
     astia::test::fake_8042 fake;
 
     fake.config = 0x45;
@@ -71,9 +71,41 @@ ASTIA_TEST(ps2_controller_preserves_enabled_aux_port) {
     ps2_controller      controller(window, 64);
 
     ASTIA_CHECK(controller.initialize() == ps2_error::none);
-    ASTIA_CHECK(controller.config() == 0x04);
-    ASTIA_CHECK((controller.config() & ps2_controller::config_aux_disable) == 0);
-    ASTIA_CHECK(fake.config == 0x04);
+    ASTIA_CHECK(controller.config() == 0x24);
+    ASTIA_CHECK((controller.config() & ps2_controller::config_aux_disable) != 0);
+    ASTIA_CHECK(fake.config == 0x24);
+}
+
+ASTIA_TEST(ps2_controller_skips_pending_aux_bytes) {
+    astia::test::fake_8042 fake;
+
+    astia::dev::pio_bus bus{};
+    io_port_window      window = window_for(fake, bus);
+    ps2_controller      controller(window, 64);
+
+    fake.queue_keyboard_with_flags(0x11, ps2_controller::status_aux_full);
+    fake.queue_keyboard(0x1C);
+
+    astia::u8 byte = 0;
+
+    ASTIA_CHECK(controller.read_scan_code(byte));
+    ASTIA_CHECK(byte == 0x1C);
+    ASTIA_CHECK(fake.output.empty());
+}
+
+ASTIA_TEST(ps2_controller_drains_the_output_before_enabling_irq) {
+    astia::test::fake_8042 fake;
+
+    astia::dev::pio_bus bus{};
+    io_port_window      window = window_for(fake, bus);
+    ps2_controller      controller(window, 64);
+
+    ASTIA_CHECK(controller.initialize() == ps2_error::none);
+
+    fake.queue_keyboard_with_flags(0x1C, ps2_controller::status_aux_full);
+
+    ASTIA_CHECK(controller.enable_interrupt() == ps2_error::none);
+    ASTIA_CHECK(fake.output.empty());
 }
 
 ASTIA_TEST(ps2_controller_reapplies_disabled_config_after_self_test) {
