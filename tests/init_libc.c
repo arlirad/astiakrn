@@ -9119,12 +9119,12 @@ int main(int argc, char** argv) {
        the pre-map read validation and fails only at copy-out; a null-range
        result is the negative control for the pre-map path. */
     {
-        const char*    failure_source  = "/lib/libc.so";
+        const char* failure_source = "/lib/libc.so";
 
-        const char     baseline_path[] = "/tmp/dl-copyout-base";
-        char           failure_paths[9][40];
-        int            failure_files[9];
-        unsigned char  pad_byte = 0xA5;
+        const char    baseline_path[] = "/tmp/dl-copyout-base";
+        char          failure_paths[9][40];
+        int           failure_files[9];
+        unsigned char pad_byte = 0xA5;
 
         if (copy_image_file(failure_source, baseline_path, 0600) != 0)
             return 240;
@@ -9145,8 +9145,7 @@ int main(int argc, char** argv) {
             return 241;
 
         for (int i = 0; i < 9; ++i) {
-            snprintf(failure_paths[i], sizeof failure_paths[i], "/tmp/dl-copyout-%d",
-                     i);
+            snprintf(failure_paths[i], sizeof failure_paths[i], "/tmp/dl-copyout-%d", i);
 
             if (copy_image_file(failure_source, failure_paths[i], 0600) != 0)
                 return 242;
@@ -9183,8 +9182,8 @@ int main(int argc, char** argv) {
         if (baseline <= 0 || astia_dlunmap((uint64_t) baseline) != 0)
             return 248;
 
-        unsigned char* unwritable = mmap(NULL, 4096, PROT_READ,
-                                         MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        unsigned char* unwritable =
+            mmap(NULL, 4096, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         if (unwritable == MAP_FAILED)
             return 249;
 
@@ -9207,8 +9206,7 @@ int main(int argc, char** argv) {
             return 253;
 
         for (int i = 1; i < 9; ++i) {
-            if (astia_dlmap(failure_files[i], 0,
-                            (astia_dl_info*) unwritable) != -EFAULT)
+            if (astia_dlmap(failure_files[i], 0, (astia_dl_info*) unwritable) != -EFAULT)
                 return 254;
         }
 
