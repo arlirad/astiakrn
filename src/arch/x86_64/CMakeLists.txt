@@ -19,6 +19,7 @@ add_library(arch_x86_64 STATIC
         isrs.S
         ${CMAKE_CURRENT_BINARY_DIR}/isrs_gen.S
         init.cpp
+        framebuffer_wb.cpp
         pci_config.cpp
         pci_mmio_owner.cpp
         smp.cpp

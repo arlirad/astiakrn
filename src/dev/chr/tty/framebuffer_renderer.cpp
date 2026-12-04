@@ -65,6 +65,15 @@ namespace astia::dev {
 
         reset_attributes();
         clear_screen();
+
+        // The text grid rarely fills the last partial font row. Clear that
+        // margin with the current background too; otherwise a fresh WB
+        // buffer shows uninitialised memory as a noise strip at the bottom.
+        const u32 text_height = _rows * font.glyph_height();
+
+        if (text_height < _info.height)
+            fill_pixel_rows(text_height, _info.height - text_height);
+
         show_cursor();
 
         return true;

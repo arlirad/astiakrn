@@ -1,5 +1,7 @@
 #include "framebuffer_console.hpp"
 
+#include <astia/arch/framebuffer.hpp>
+
 extern "C" {
 extern const unsigned char _binary_aex2_font_psf_start[];
 extern const unsigned char _binary_aex2_font_psf_end[];
@@ -19,6 +21,19 @@ namespace astia::dev {
 
         if (!_font.load(span<const u8>(_binary_aex2_font_psf_start, font_length)))
             return false;
+
+        const usz bytes = static_cast<usz>(info.pitch) * info.height;
+
+        arch::framebuffer_writeback writeback{};
+
+        if (arch::map_framebuffer_writeback(info.physical_address, bytes, writeback)) {
+            if (!_renderer.attach(info, writeback.pixels, _font))
+                return false;
+
+            _mapping = static_cast<hw::mmio_mapping&&>(writeback.mapping);
+
+            return true;
+        }
 
         auto mapping = mmio_mapping::map_framebuffer(
             info.physical_address, static_cast<usz>(info.pitch) * info.height);

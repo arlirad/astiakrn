@@ -19,6 +19,9 @@ namespace astia::hw {
         /// Map a linear framebuffer with write-combining memory when the CPU
         /// supports it; otherwise fall back to the strict device mapping.
         static optional<mmio_mapping> map_framebuffer(u64 physical, usz length);
+        /// Force a fresh write-combining alias even when the physical range is
+        /// already direct-mapped. Used for the GTT write-back framebuffer.
+        static optional<mmio_mapping> map_write_combining(u64 physical, usz length);
         static optional<mmio_mapping> map_pci(u64 physical, usz length,
                                               bool prefetchable);
 
@@ -47,7 +50,8 @@ namespace astia::hw {
 
         private:
         static optional<mmio_mapping> map_with_flags(u64 physical, usz length,
-                                                     arch::page_flags leaf_flags);
+                                                     arch::page_flags leaf_flags,
+                                                     bool             allow_borrow);
 
         enum class mapping_kind : u8 {
             none,
