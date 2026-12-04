@@ -547,12 +547,14 @@ def main():
         )
     sources = []
     missing_sources = []
-    unanalyzable_renames = []
     headers = []
     for entry_status, path in relevant:
         if path not in ranges or not ranges[path]:
+            # A pure rename (R100) has identical contents; there is no
+            # changed line range to filter, and no code to analyze.  Treat
+            # the move as covered by the analysis of the old path.
             if entry_status == "R100":
-                unanalyzable_renames.append(path)
+                print(f"clang-tidy: pure rename not analyzed: {path}")
             continue
         if pathlib.PurePosixPath(path).suffix.lower() not in COMPILE_SUFFIXES:
             headers.append(path)
@@ -567,12 +569,6 @@ def main():
             print(f"clang-tidy: custom-command source not analyzed: {path}")
         else:
             missing_sources.append(path)
-    if unanalyzable_renames:
-        print(
-            f"clang-tidy: no changed ranges for {unanalyzable_renames!r}",
-            file=sys.stderr,
-        )
-        return 1
     if missing_sources:
         print(
             f"clang-tidy: missing compile database entries: {missing_sources!r}",
