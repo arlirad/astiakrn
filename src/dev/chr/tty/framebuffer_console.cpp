@@ -20,8 +20,8 @@ namespace astia::dev {
         if (!_font.load(span<const u8>(_binary_aex2_font_psf_start, font_length)))
             return false;
 
-        auto mapping = mmio_mapping::map(info.physical_address,
-                                         static_cast<usz>(info.pitch) * info.height);
+        auto mapping = mmio_mapping::map_framebuffer(
+            info.physical_address, static_cast<usz>(info.pitch) * info.height);
         if (!mapping)
             return false;
 

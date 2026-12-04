@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/arch/page_map.hpp>
 #include <astia/common.hpp>
 #include <astia/hw/mmio_window.hpp>
 #include <astia/optional.hpp>
@@ -15,6 +16,9 @@ namespace astia::hw {
         mmio_mapping& operator=(mmio_mapping&& other) noexcept;
 
         static optional<mmio_mapping> map(u64 physical, usz length);
+        /// Map a linear framebuffer with write-combining memory when the CPU
+        /// supports it; otherwise fall back to the strict device mapping.
+        static optional<mmio_mapping> map_framebuffer(u64 physical, usz length);
         static optional<mmio_mapping> map_pci(u64 physical, usz length,
                                               bool prefetchable);
 
@@ -42,6 +46,9 @@ namespace astia::hw {
         bool release();
 
         private:
+        static optional<mmio_mapping> map_with_flags(u64 physical, usz length,
+                                                     arch::page_flags leaf_flags);
+
         enum class mapping_kind : u8 {
             none,
             borrowed,

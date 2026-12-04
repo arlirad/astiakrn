@@ -12,6 +12,10 @@ namespace astia::arch::x86_64 {
     void astia_syscall_entry();
     }
 
+    /// Set once PAT entry 4 has been programmed as write-combining on every
+    /// CPU that ran init_gdt_tss_cpu().
+    bool pat_write_combining_ready = false;
+
     namespace {
         struct [[gnu::packed]] gdtr {
             u16 limit;
@@ -139,6 +143,29 @@ namespace astia::arch::x86_64 {
         wrmsr(msr_fmask, (1ull << 8) | (1ull << 9) | (1ull << 10));
         enable_sse();
 
+        // IA32_PAT entry 4 is left at WB by the reset value. Program it as WC
+        // so the framebuffer can be mapped write-combining; PCD/PWT stay
+        // clear, which is what page_flags::write_combining encodes.
+        constexpr u32 msr_pat = 0x277;
+
+        u32 leaf = 1;
+        u32 ebx  = 0;
+        u32 ecx  = 0;
+        u32 edx  = 0;
+
+        asm volatile("cpuid" : "+a"(leaf), "=b"(ebx), "=c"(ecx), "=d"(edx));
+
+        if ((edx & (1u << 16)) != 0) {
+            constexpr u64 wc_entry   = 0x01ull << 32;
+            constexpr u64 entry_mask = 0xFFull << 32;
+
+            const u64 pat = rdmsr(msr_pat);
+
+            wrmsr(msr_pat, (pat & ~entry_mask) | wc_entry);
+
+            pat_write_combining_ready = true;
+        }
+
         return true;
     }
 
@@ -155,3 +182,9 @@ namespace astia::arch::x86_64 {
         cpu_locals[index].syscall_stack_top = stack_top;
     }
 } // namespace astia::arch::x86_64
+
+namespace astia::arch {
+    bool write_combining_supported() {
+        return x86_64::pat_write_combining_ready;
+    }
+} // namespace astia::arch
