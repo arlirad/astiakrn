@@ -37,6 +37,9 @@ namespace astia::arch {
     bool map_framebuffer_writeback(u64 aperture, usz visible_size, u32 ring_rows,
                                    usz row_bytes, usz pitch, framebuffer_writeback& out);
 
+    /// True when the boot VGA function is an Intel display device.
+    bool framebuffer_is_intel();
+
     /// True when the active primary plane's surface register was located.
     bool framebuffer_scanout_available();
 

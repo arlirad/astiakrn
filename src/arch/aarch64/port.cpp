@@ -122,6 +122,10 @@ namespace astia::arch {
         return false;
     }
 
+    bool framebuffer_is_intel() {
+        return false;
+    }
+
     bool framebuffer_scanout_available() {
         return false;
     }

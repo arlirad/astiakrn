@@ -163,6 +163,17 @@ namespace astia::arch {
         }
     } // namespace
 
+    bool framebuffer_is_intel() {
+        pci_bdf vga{};
+
+        if (!find_vga(vga))
+            return false;
+
+        u32 identity = 0;
+
+        return hw::pci_config_read32(vga, 0, identity) && (identity & 0xFFFF) == 0x8086;
+    }
+
     bool framebuffer_scanout_available() {
         return g_scanout_register != nullptr;
     }
