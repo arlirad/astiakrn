@@ -39,6 +39,7 @@ jobs:
           cmake -S . -B build -G Ninja \
             -DARCH=x86_64 -DPLATFORM=virt -DBOOT=virt \
             -DASTIA_BUILD_TESTS=ON \
+            -DASTIA_BUILD_UKI=ON \
             -DASTIA_CROSS_USERSPACE=OFF \
             -DCMAKE_BUILD_TYPE=Debug \
             -DCMAKE_C_COMPILER=clang-18 \
@@ -67,6 +68,6 @@ jobs:
             --source-prefix "" \
             --build build \
             --clang-tidy clang-tidy-18 \
-            --jobs 2 \
+            --jobs 4 \
             --timeout 420 \
             --timeout-retry 900

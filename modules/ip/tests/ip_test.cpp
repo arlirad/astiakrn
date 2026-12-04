@@ -194,7 +194,7 @@ namespace {
         void rx(astia::net::packet_view) override {}
     };
 
-    void receive(capture_link& link, const u8* datagram, usz length) {
+    void dispatch_ipv4(capture_link& link, span<const u8> backing, u32 declared) {
         const astia::ip::ipv4_address local{test_local_address};
 
         link.address = astia::net::address::from_packet(local_mac, 6);
@@ -207,10 +207,14 @@ namespace {
 
         packet.egress         = &link;
         packet.link_source    = astia::net::address::from_packet(source_mac, 6);
-        packet.payload.first  = span<const u8>(datagram, length);
-        packet.payload.length = static_cast<u32>(length);
+        packet.payload.first  = backing;
+        packet.payload.length = declared;
 
         ipv4_handler.receive(packet);
+    }
+
+    void receive(capture_link& link, const u8* datagram, usz length) {
+        dispatch_ipv4(link, span<const u8>(datagram, length), static_cast<u32>(length));
     }
 
     void test_build_echo_reply() {
@@ -293,6 +297,53 @@ namespace {
 
         assert(link.capture[20] == 0); // echo reply
         assert(internet_checksum_value(link.capture + 20, datagram_size - 20) == 0);
+    }
+
+    void test_receive_rejects_truncated_padded_frame() {
+        constexpr usz padding = 16;
+        u8            frame[datagram_size + padding]{};
+
+        capture_link link;
+
+        make_echo_request(frame);
+
+        for (usz index = datagram_size; index < sizeof frame; ++index) {
+            frame[index] = 0xa5;
+        }
+
+        // The backing span holds a full, valid echo request, but the declared
+        // packet length ends inside the ICMP body.  The parser must reject the
+        // truncated datagram rather than treat the padding as packet data.
+        dispatch_ipv4(link, span<const u8>(frame, sizeof frame),
+                      static_cast<u32>(datagram_size - 4));
+
+        assert(link.captured == 0);
+    }
+
+    void test_build_echo_reply_ignores_padding() {
+        constexpr usz padding = 16;
+        u8            frame[datagram_size + padding]{};
+        u8            message[datagram_size - 20]{};
+
+        make_echo_request(frame);
+
+        for (usz index = datagram_size; index < sizeof frame; ++index) {
+            frame[index] = 0xa5;
+        }
+
+        astia::net::packet_view request{};
+
+        request.first  = span<const u8>(frame + 20, sizeof frame - 20);
+        request.length = datagram_size - 20;
+
+        const usz length =
+            astia::ip::build_echo_reply(request, span<u8>(message, sizeof message));
+
+        assert(length == datagram_size - 20);
+
+        for (usz index = 0; index < payload_size; ++index) {
+            assert(message[8 + index] == frame[28 + index]);
+        }
     }
 
     void test_receive_ignores_foreign_destination() {
@@ -757,6 +808,8 @@ int main() {
     test_build_echo_reply();
     test_builder_rejects_invalid();
     test_receive_echo_request();
+    test_receive_rejects_truncated_padded_frame();
+    test_build_echo_reply_ignores_padding();
     test_receive_ignores_foreign_destination();
     test_receive_ignores_other_protocols();
     test_receive_rejects_bad_ip_checksum();

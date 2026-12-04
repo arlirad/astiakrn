@@ -109,7 +109,9 @@ namespace astia::net {
         void add(const packet_view& packet, usz length) {
             const span<const u8> segments[2] = {packet.first, packet.second};
 
-            usz remaining = length;
+            const usz declared = packet.remaining();
+
+            usz remaining = length < declared ? length : declared;
 
             for (const span<const u8>& segment : segments) {
                 const usz take = segment.size() < remaining ? segment.size() : remaining;

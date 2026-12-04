@@ -2,7 +2,11 @@
 
 #include <astia/memory.hpp>
 #include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/share.hpp>
+#include <astia/rcu/tree.hpp>
+#include <astia/rcu/vector.hpp>
 
+#include "dl_address_space.hpp"
 #include "dl_registry.hpp"
 #include "proc/events.hpp"
 #include "proc/exec_hooks.hpp"
@@ -18,63 +22,29 @@ namespace astia::dl {
         /// Images the registry can hold at once.
         constexpr u32 max_images = 24;
 
-        /// Bindings one process can hold.
-        constexpr u32 max_bindings = 8;
-
         /// Every image is placed on this boundary, so any PT_LOAD `p_align`
         /// up to it keeps its congruence.
         constexpr u64 alignment = 2ull * 1024 * 1024;
 
         mm::shptr<image> g_images[max_images]{};
         u32              g_image_count = 0;
-        u64              g_next_base   = proc::user_mmap_top;
 
-        struct free_span {
-            u64 base = 0;
-            u64 span = 0;
-        };
-
-        free_span g_free[max_images]{};
-        u32       g_free_count = 0;
-
-        /// Hand ranges that sit exactly at the bump top back to the allocator.
-        /// An exec loop loads the interpreter and libc, drops them on reap and
-        /// loads them again; without this the bump would walk the whole DSO
-        /// gap and every later exec would fail with no image address left.
-        void reclaim_top() {
-            bool again = true;
-
-            while (again) {
-                again = false;
-
-                for (u32 i = 0; i < g_free_count; ++i) {
-                    if (g_free[i].base + g_free[i].span != g_next_base)
-                        continue;
-
-                    g_next_base          = g_free[i].base;
-                    g_free[i]            = g_free[--g_free_count];
-                    g_free[g_free_count] = {};
-                    again                = true;
-
-                    break;
-                }
-            }
-        }
-
-        void note_free(u64 base, u64 span) {
-            if (span != 0 && g_free_count < max_images)
-                g_free[g_free_count++] = free_span{base, span};
-
-            reclaim_top();
-        }
+        /// One allocator owns the whole dynamic-image gap.  Holes left by a
+        /// non-LIFO unload are reused before the high-water mark advances, so
+        /// churn cannot permanently walk the range.  `g_lock` serialises every
+        /// reserve/release; the loader itself is serialised by `g_loading`.
+        constinit detail::address_range_allocator<max_images> g_address_space{
+            proc::user_mmap_top, proc::user_tls_base, alignment};
 
         bool           g_loading = false;
         core::spinlock g_lock;
 
-        using binding = detail::binding<mm::shptr<image>>;
-        using row     = detail::row<process, binding, max_bindings>;
+        using binding      = detail::binding<mm::shptr<image>>;
+        using binding_list = rcu::vector<mm::shptr<binding>, 8>;
+        using row_registry = rcu::tree<u64, mm::shptr<binding_list>>;
 
-        detail::row_table<process, binding, proc::max_processes, max_bindings> g_rows{};
+        alignas(row_registry) u8 g_rows_storage[sizeof(row_registry)];
+        row_registry* g_rows = nullptr;
 
         u64 page_align_up(u64 value) {
             const u64 page = mm::phys_region::frame_size;
@@ -117,12 +87,29 @@ namespace astia::dl {
             return {};
         }
 
-        row* find_row(process* owner) {
-            return g_rows.find(owner);
+        mm::shptr<binding_list> find_row(process* owner) {
+            if (g_rows == nullptr || owner == nullptr)
+                return {};
+
+            auto found = g_rows->retain(reinterpret_cast<u64>(owner));
+
+            return found ? static_cast<mm::shptr<binding_list>&&>(found.value)
+                         : mm::shptr<binding_list>{};
         }
 
-        row* make_row(process* owner) {
-            return g_rows.make(owner);
+        mm::shptr<binding_list> make_row(process* owner) {
+            auto existing = find_row(owner);
+            if (existing)
+                return existing;
+
+            auto list = mm::share<binding_list>();
+            if (!list)
+                return {};
+
+            if (!g_rows->insert(reinterpret_cast<u64>(owner), 0, list))
+                return find_row(owner);
+
+            return list;
         }
 
         /// Remove an image whose last mapping is gone.  The registry's
@@ -137,14 +124,19 @@ namespace astia::dl {
                 g_images[g_image_count - 1] = {};
 
                 --g_image_count;
-                note_free(value->base, value->reserved);
+                (void) g_address_space.release({value->base, value->reserved});
                 break;
             }
         }
 
-        void release_items(row& value) {
-            for (u32 i = 0; i < value.count; ++i) {
-                auto* img = value.items[i].img.get();
+        void release_items(const mm::shptr<binding_list>& list) {
+            if (!list)
+                return;
+
+            binding_list::reader reader(*list);
+
+            for (u32 i = 0; i < reader.size(); ++i) {
+                auto* img = reader[i]->img.get();
 
                 if (--img->map_count == 0)
                     unlink_image(img);
@@ -159,13 +151,14 @@ namespace astia::dl {
         }
 
         struct load_context {
-            mm::shptr<fs::open_file> file;
-            core::cltoken            token;
-            u64                      base   = 0;
-            u64                      frames = mm::frame_allocator::invalid_frame;
-            usz                      pages  = 0;
-            u64                      mapped = 0;
-            usz                      span   = 0;
+            mm::shptr<fs::open_file>    file;
+            core::cltoken               token;
+            detail::address_reservation reservation{};
+            u64                         base   = 0;
+            u64                         frames = mm::frame_allocator::invalid_frame;
+            usz                         pages  = 0;
+            u64                         mapped = 0;
+            usz                         span   = 0;
         };
 
         void* map_span(void* opaque, u64 hint, usz size, usz align, bool fixed) {
@@ -173,20 +166,38 @@ namespace astia::dl {
 
             if (context.frames != mm::frame_allocator::invalid_frame || size == 0 ||
                 align == 0 || (align & (align - 1)) != 0 || fixed || align > alignment ||
-                (context.base % alignment) != 0)
+                hint > ~u64{0} - static_cast<u64>(size))
+                return nullptr;
+
+            detail::address_reservation reservation{};
+
+            {
+                core::spinlock_guard guard(g_lock);
+
+                reservation = g_address_space.reserve(static_cast<u64>(size) + hint);
+            }
+
+            if (!reservation.valid())
                 return nullptr;
 
             const u64 pages = (static_cast<u64>(size) + mm::phys_region::frame_size - 1) /
                               mm::phys_region::frame_size;
             const u64 frames = mm::kernel_frames().alloc(pages, mm::frame_flags::zeroed);
 
-            if (frames == mm::frame_allocator::invalid_frame)
-                return nullptr;
+            if (frames == mm::frame_allocator::invalid_frame) {
+                core::spinlock_guard guard(g_lock);
 
-            context.frames = frames;
-            context.pages  = static_cast<usz>(pages);
-            context.mapped = context.base + hint;
-            context.span   = size;
+                (void) g_address_space.release(reservation);
+
+                return nullptr;
+            }
+
+            context.reservation = reservation;
+            context.base        = reservation.base;
+            context.frames      = frames;
+            context.pages       = static_cast<usz>(pages);
+            context.mapped      = context.base + hint;
+            context.span        = size;
 
             return reinterpret_cast<void*>(context.mapped);
         }
@@ -214,6 +225,14 @@ namespace astia::dl {
                 mm::kernel_frames().release(context.frames, context.pages);
 
                 context.frames = mm::frame_allocator::invalid_frame;
+            }
+
+            if (context.reservation.valid()) {
+                core::spinlock_guard guard(g_lock);
+
+                (void) g_address_space.release(context.reservation);
+
+                context.reservation = {};
             }
         }
 
@@ -248,14 +267,12 @@ namespace astia::dl {
 
         core::task<mm::shptr<image>> load_image(mm::shptr<fs::open_file> file, u64 mount,
                                                 u64 inode, u64 size, core::cltoken token,
-                                                u64 base, bool defer_symbols) {
+                                                bool defer_symbols) {
             auto value = mm::share<image>();
             if (!value)
                 co_return error_t::enomem;
 
             load_context context{static_cast<mm::shptr<fs::open_file>&&>(file), token};
-
-            context.base = base;
 
             elf::loader::async_env environment{&context,  map_span,  nullptr,
                                                read_span, copy_span, unmap_span};
@@ -339,9 +356,12 @@ namespace astia::dl {
 
             if (!valid || value->segment_count == 0) {
                 region->release();
+                unmap_span(&context, nullptr, 0);
 
                 co_return error_t::einval;
             }
+
+            value->reserved = context.reservation.span;
 
             co_return value;
         }
@@ -408,6 +428,9 @@ namespace astia::dl {
     } // namespace
 
     bool init() {
+        if (g_rows == nullptr)
+            g_rows = ::new (g_rows_storage) row_registry;
+
         if (!proc::register_exec_hooks(
                 {&load_for_exec, &release_bindings, &adopt_bindings}))
             return false;
@@ -454,24 +477,26 @@ namespace astia::dl {
         bool found = false;
 
         bool created = false;
-        u64  base    = 0;
 
         {
             core::spinlock_guard guard(g_lock);
 
-            if (auto* row = find_row(&target)) {
-                for (u32 i = 0; i < row->count; ++i) {
-                    auto& item = row->items[i];
+            auto row = find_row(&target);
+            if (row) {
+                binding_list::reader reader(*row);
 
-                    if (item.img->ident_mount != mount ||
-                        item.img->ident_inode != inode ||
-                        item.img->ident_size != static_cast<u64>(size))
+                for (u32 i = 0; i < reader.size(); ++i) {
+                    const auto& item = reader[i];
+
+                    if (item->img->ident_mount != mount ||
+                        item->img->ident_inode != inode ||
+                        item->img->ident_size != static_cast<u64>(size))
                         continue;
 
-                    ++item.handles;
+                    (void) item->handles.fetch_add(1, memory_order::acq_rel);
 
-                    existing = info{item.img->base, item.img->span,  item.img->entry,
-                                    item.img->phdr, item.img->phnum, item.img->phent};
+                    existing = info{item->img->base, item->img->span,  item->img->entry,
+                                    item->img->phdr, item->img->phnum, item->img->phent};
                     found    = true;
 
                     break;
@@ -491,7 +516,6 @@ namespace astia::dl {
                 }
                 else {
                     g_loading = true;
-                    base      = g_next_base;
                     created   = true;
                 }
             }
@@ -505,7 +529,7 @@ namespace astia::dl {
 
         if (created) {
             auto loaded = co_await load_image(file, mount, inode, static_cast<u64>(size),
-                                              target.io_token(), base, defer_symbols);
+                                              target.io_token(), defer_symbols);
             if (!loaded) {
                 {
                     core::spinlock_guard guard(g_lock);
@@ -518,8 +542,7 @@ namespace astia::dl {
 
             value = loaded.value;
 
-            const u64 advance =
-                (page_align_up(value->span) + alignment - 1) & ~(alignment - 1);
+            const u64 advance = value->reserved;
 
             mm::phys_region* rejected = nullptr;
 
@@ -528,15 +551,14 @@ namespace astia::dl {
 
                 g_loading = false;
 
-                if (g_image_count == max_images || advance >= proc::user_tls_base ||
-                    g_next_base > proc::user_tls_base - advance) {
+                if (g_image_count == max_images || advance == 0) {
+                    (void) g_address_space.release({value->base, advance});
+
                     rejected = value->region;
                 }
                 else {
-                    value->map_count = 1;
-                    value->reserved  = advance;
-                    value->loading   = false;
-                    g_next_base += advance;
+                    value->map_count          = 1;
+                    value->loading            = false;
                     g_images[g_image_count++] = value;
                 }
             }
@@ -559,17 +581,17 @@ namespace astia::dl {
         {
             core::spinlock_guard guard(g_lock);
 
-            row* owner = find_row(&target);
-            if (owner == nullptr)
-                owner = make_row(&target);
+            auto list = find_row(&target);
+            if (!list)
+                list = make_row(&target);
 
-            if (owner != nullptr && owner->count < max_bindings) {
-                auto& item = owner->items[owner->count++];
+            if (list) {
+                auto item = mm::share<binding>(value, value->base, 1);
+                if (item) {
+                    binding_list::writer writer(*list);
 
-                item.img     = value;
-                item.base    = value->base;
-                item.handles = 1;
-                bound        = true;
+                    bound = writer.push_back(item);
+                }
             }
         }
 
@@ -589,33 +611,52 @@ namespace astia::dl {
     }
 
     i64 unmap(process& target, u64 base) {
-        mm::shptr<image> value;
+        mm::shptr<image>        value;
+        mm::shptr<binding>      selected;
+        mm::shptr<binding_list> list;
 
         {
             core::spinlock_guard guard(g_lock);
-            auto*                row = find_row(&target);
-            if (row == nullptr)
+
+            list = find_row(&target);
+            if (!list)
                 return -EINVAL;
 
-            for (u32 i = 0; i < row->count; ++i) {
-                if (row->items[i].base != base)
+            binding_list::reader reader(*list);
+
+            for (u32 i = 0; i < reader.size(); ++i) {
+                if (reader[i]->base != base)
                     continue;
 
-                if (row->items[i].handles > 1) {
-                    --row->items[i].handles;
-
-                    return 0;
-                }
-
-                value                  = row->items[i].img;
-                row->items[i]          = row->items[--row->count];
-                row->items[row->count] = {};
+                selected = reader[i];
 
                 break;
             }
 
-            if (!value)
+            if (!selected)
                 return -EINVAL;
+
+            const u32 previous = selected->handles.fetch_sub(1, memory_order::acq_rel);
+            if (previous == 0) {
+                (void) selected->handles.fetch_add(1, memory_order::acq_rel);
+
+                return -EINVAL;
+            }
+
+            if (previous > 1)
+                return 0;
+
+            value = selected->img;
+
+            binding_list::writer writer(*list);
+
+            if (!writer.erase([&](const mm::shptr<binding>& item) {
+                    return item.get() == selected.get();
+                })) {
+                (void) selected->handles.fetch_add(1, memory_order::acq_rel);
+
+                return -EINVAL;
+            }
         }
 
         for (u32 i = 0; i < value->segment_count; ++i) {
@@ -630,44 +671,108 @@ namespace astia::dl {
 
     void release(process& target) {
         core::spinlock_guard guard(g_lock);
-        auto*                row = find_row(&target);
-        if (row == nullptr)
+
+        auto list = find_row(&target);
+        if (!list)
             return;
 
-        release_items(*row);
-        g_rows.clear(*row);
+        release_items(list);
+
+        mm::shptr<binding_list> removed;
+
+        (void) g_rows->remove(reinterpret_cast<u64>(&target), removed);
     }
 
     bool adopt(process& target, process& staging) {
         core::spinlock_guard guard(g_lock);
 
-        return g_rows.adopt(&target, &staging, release_items,
-                            detail::adopt_policy::replace_occupied);
+        if (&target == &staging)
+            return true;
+
+        auto source      = find_row(&staging);
+        auto destination = find_row(&target);
+
+        bool source_empty = true;
+
+        if (source) {
+            binding_list::reader source_reader(*source);
+
+            source_empty = source_reader.size() == 0;
+        }
+
+        if (source_empty) {
+            if (destination) {
+                release_items(destination);
+
+                mm::shptr<binding_list> removed;
+
+                (void) g_rows->remove(reinterpret_cast<u64>(&target), removed);
+            }
+
+            return true;
+        }
+
+        if (!g_rows->insert_or_assign(reinterpret_cast<u64>(&target), 0, source))
+            return false;
+
+        if (destination)
+            release_items(destination);
+
+        mm::shptr<binding_list> removed;
+
+        (void) g_rows->remove(reinterpret_cast<u64>(&staging), removed);
+
+        return true;
     }
 
     bool clone(process& child, process& parent) {
         core::spinlock_guard guard(g_lock);
-        auto*                source = find_row(&parent);
 
-        if (source == nullptr || source->count == 0)
+        auto source = find_row(&parent);
+        if (!source)
             return true;
 
-        if (source->count > max_bindings)
+        binding_list::reader reader(*source);
+
+        if (reader.size() == 0)
+            return true;
+
+        if (find_row(&child))
             return false;
 
-        auto* destination = find_row(&child);
-        if (destination != nullptr)
+        auto destination = mm::share<binding_list>();
+        if (!destination)
             return false;
 
-        destination = make_row(&child);
-        if (destination == nullptr)
+        bool ok = true;
+
+        {
+            binding_list::writer writer(*destination);
+
+            for (u32 i = 0; i < reader.size(); ++i) {
+                auto item = reader[i];
+                auto copy = mm::share<binding>(item->img, item->base, 1);
+
+                if (!copy || !writer.push_back(copy)) {
+                    ok = false;
+
+                    break;
+                }
+
+                ++item->img->map_count;
+            }
+        }
+
+        if (!ok) {
+            release_items(destination);
+
             return false;
+        }
 
-        for (u32 i = 0; i < source->count; ++i) {
-            ++source->items[i].img->map_count;
+        if (!g_rows->insert(reinterpret_cast<u64>(&child), 0, destination)) {
+            release_items(destination);
 
-            destination->items[destination->count++] = {source->items[i].img,
-                                                        source->items[i].base, 1};
+            return false;
         }
 
         return true;

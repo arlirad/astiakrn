@@ -28,15 +28,14 @@ namespace astia::dev {
         if (!_renderer.attach(info, mapping.value.base(), _font))
             return false;
 
-        constexpr char marker[] = "\x1b[1;32mASTIA_VGA_READY\x1b[0m\n";
-
-        for (usz i = 0; marker[i] != 0; ++i) {
-            _renderer.write_byte(static_cast<u8>(marker[i]));
-        }
-
         _mapping = static_cast<mmio_mapping&&>(mapping.value);
 
         return true;
+    }
+
+    bool framebuffer_console_activate() {
+        return !framebuffer_console_enabled() ||
+               (backend.available() && select_console_backend(&backend));
     }
 
     framebuffer_console* framebuffer_console_backend() {

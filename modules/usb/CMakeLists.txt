@@ -127,7 +127,7 @@ if(ASTIA_USB_CPIO AND ASTIA_USB_GRUB_FILE AND ASTIA_USB_GRUB_MKRESCUE
             COMMAND ${CMAKE_COMMAND} -E env
                     BUILD=${CMAKE_CURRENT_BINARY_DIR}
                     ISO=${ASTIA_USB_KEYBOARD_ISO}
-                    KERNEL=${CMAKE_BINARY_DIR}/kernel/src/astiakrn_runtime
+                    KERNEL=$<TARGET_FILE:astiakrn_runtime>
                     MODULE=${ASTIA_USB_OBJECT}
                     SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
                     INCLUDE_DIR=${ASTIA_KERNEL_SOURCE_DIR}/include

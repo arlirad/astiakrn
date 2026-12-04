@@ -16,6 +16,7 @@ ASTIA_TEST(resource_limits_publish_fixed_contracts) {
     ASTIA_CHECK(astia::resource_limits::abi::aio_parked_operations == 64);
     ASTIA_CHECK(astia::resource_limits::abi::syscall_table_capacity == 128);
     ASTIA_CHECK(astia::resource_limits::policy::process_count == 64);
+    ASTIA_CHECK(astia::resource_limits::policy::process_rlimit == 4096);
     ASTIA_CHECK(astia::resource_limits::policy::threads_per_process == 16);
     ASTIA_CHECK(astia::resource_limits::policy::init_steps == 128);
     ASTIA_CHECK(astia::resource_limits::coroutine::frame_slots == 32);
@@ -30,7 +31,8 @@ ASTIA_TEST(resource_limits_publish_fixed_contracts) {
 ASTIA_TEST(resource_limits_exec_arguments_match_arg_max) {
     ASTIA_CHECK(astia::resource_limits::policy::argv_entries >= 200);
     ASTIA_CHECK(astia::resource_limits::policy::env_entries >= 200);
-    ASTIA_CHECK(astia::resource_limits::policy::spawn_string_bytes == 4096);
+    // Linux MAX_ARG_STRLEN; the total is bounded by spawn_argument_bytes.
+    ASTIA_CHECK(astia::resource_limits::policy::spawn_string_bytes == 128 * 1024);
     ASTIA_CHECK(astia::resource_limits::policy::spawn_argument_bytes == 131072);
 }
 

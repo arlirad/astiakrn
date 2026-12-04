@@ -40,7 +40,7 @@ namespace astia::dev {
 
         ttv0.bind_ready_file(&ttv0_file);
 
-        return true;
+        return !framebuffer_console_enabled() || select_console_path(virtual_tty_path);
     }
 
     bool virtual_tty_forward_input(u8 byte) {

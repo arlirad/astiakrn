@@ -79,6 +79,14 @@ namespace astia::arch {
         x86_64::smp::request_reschedule();
     }
 
+    void cpu::note_online(u32 cpu_index) {
+        x86_64::smp::note_online(cpu_index);
+    }
+
+    void cpu::note_offline(u32 cpu_index) {
+        x86_64::smp::note_offline(cpu_index);
+    }
+
     void cpu::request_local_reschedule() {
         x86_64::smp::request_local_reschedule();
     }

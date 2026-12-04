@@ -1,6 +1,7 @@
 #include "smp.hpp"
 
 #include <astia/arch/cpu.hpp>
+#include <astia/arch/cpu_mask.hpp>
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/layout.hpp>
 #include <astia/arch/page_map.hpp>
@@ -38,6 +39,17 @@ namespace astia::arch::x86_64::smp {
         u32 apic_ids[max_cpus]{};
         u32 logical_apic_ids[max_cpus]{};
         alignas(cache_line_bytes) u32 reschedule_pending[max_cpus]{};
+
+        // Architecturally reachable CPUs (set as an AP finishes bring-up).
+        // TLB shootdowns and AP bring-up derive their target set from this,
+        // never from the dense bring-up counter.
+        astia::arch::cpu_mask cpus_online{};
+
+        // CPUs whose scheduler lifecycle is online, which is the predicate a
+        // reschedule IPI must target.  The bit is cleared under the same lock
+        // that a broadcast holds while it sends, so a sender cannot address a
+        // CPU after `note_offline()` returns.
+        astia::arch::ipi_targets reschedule_targets{};
 
         // Pages must not be cached by a CPU while another CPU narrows their
         // permissions, so a PTE change rushes an invalidation to every CPU
@@ -108,6 +120,11 @@ namespace astia::arch::x86_64::smp {
                 active_roots[cpu_index].store(astia::arch::kernel_page_map()->root(),
                                               astia::memory_order::release);
 
+            // Publish architectural reachability before the CPU is counted
+            // online, so a shootdown cannot miss a CPU that is already able
+            // to run kernel code.
+            cpus_online.set(static_cast<u32>(cpu_index));
+
             astia::atomic_ref<u32>(cpu_online).fetch_add(1, astia::memory_order::release);
             logs::info("AP%u online", static_cast<u32>(cpu_index));
             astia::arch::cpu::interrupts();
@@ -148,6 +165,8 @@ namespace astia::arch::x86_64::smp {
         cpu_online          = 1;
         scheduler_online    = 0;
         logical_apic_ids[0] = lapic::id();
+
+        cpus_online.set(0);
 
         // Per-CPU GS and the LAPIC exist by now, so the BSP can be recorded
         // (and reached) from this point on. Early paging ran before GS was
@@ -313,21 +332,28 @@ namespace astia::arch::x86_64::smp {
 
     bool init_scheduler() {
         // AP entry must not wait for proc: APs finish architectural bring-up
-        // and park, then the BSP publishes their scheduler state here.
-        const u32 online =
-            astia::atomic_ref<u32>(cpu_online).load(astia::memory_order::acquire);
+        // and park, then the BSP publishes their scheduler state here.  The
+        // architectural mask is the source of truth; the dense counter is a
+        // bring-up latch only.
+        bool failed = false;
 
-        for (u32 index = 1; index < online && index < max_cpus; ++index) {
+        cpus_online.for_each([&](u32 index) {
+            if (failed || index == 0)
+                return;
+
             if (!astia::proc::scheduler::init_cpu(index)) {
                 logs::error("AP%u scheduler initialization failed", index);
 
-                return false;
+                failed = true;
             }
-        }
+        });
+
+        if (failed)
+            return false;
 
         astia::atomic_ref<u32>(scheduler_online).store(1u, astia::memory_order::release);
 
-        if (astia::atomic_ref<u32>(cpu_online).load(astia::memory_order::acquire) > 1)
+        if (reschedule_targets.count() > 1)
             request_reschedule();
 
         return true;
@@ -340,14 +366,21 @@ namespace astia::arch::x86_64::smp {
     void request_reschedule() {
         request_local_reschedule();
 
-        const u32 online =
-            astia::atomic_ref<u32>(cpu_online).load(astia::memory_order::acquire);
+        const u32 self = astia::arch::cpu::current_index();
 
-        for (u32 index = 1; index < online && index < max_cpus; ++index) {
+        reschedule_targets.broadcast(self, [](u32 index) {
             astia::atomic_ref<u32>(reschedule_pending[index])
                 .store(1u, astia::memory_order::release);
-            (void) lapic::send_ipi(apic_ids[index], lapic::reschedule_vector);
-        }
+            (void) lapic::send_ipi(logical_apic_ids[index], lapic::reschedule_vector);
+        });
+    }
+
+    void note_online(u32 cpu_index) {
+        reschedule_targets.mark_online(cpu_index);
+    }
+
+    void note_offline(u32 cpu_index) {
+        reschedule_targets.mark_offline(cpu_index);
     }
 
     void request_local_reschedule() {
@@ -411,27 +444,24 @@ namespace astia::arch::x86_64::smp {
         if (self >= max_cpus)
             return;
 
-        // `cpu_online` counts the dense [0, online) index range; an AP that
-        // has not incremented it yet is not targetable and holds no user
-        // translations, so it cannot have cached a user-half page.
-        const u32 online =
-            astia::atomic_ref<u32>(cpu_online).load(astia::memory_order::acquire);
-
+        // Target every architecturally online CPU: even an idle CPU can hold
+        // kernel-half translations, so the scheduler lifecycle is not the
+        // predicate here.  The mask replaces the boot-time count bound.
         u64 targets[tlb_mask_words]{};
         u32 target_count = 0;
 
-        for (u32 cpu = 0; cpu < online && cpu < max_cpus; ++cpu) {
+        cpus_online.for_each([&](u32 cpu) {
             if (cpu == self)
-                continue;
+                return;
 
             if (!kernel_half &&
                 active_roots[cpu].load(astia::memory_order::acquire) != root)
-                continue;
+                return;
 
             targets[cpu / 64] |= u64{1} << (cpu % 64);
 
             ++target_count;
-        }
+        });
 
         if (target_count == 0)
             return;
@@ -453,7 +483,7 @@ namespace astia::arch::x86_64::smp {
         tlb_request_seq.store(seq, astia::memory_order::release);
         astia::atomic_thread_fence(astia::memory_order::seq_cst);
 
-        for (u32 cpu = 0; cpu < online && cpu < max_cpus; ++cpu) {
+        for (u32 cpu = 0; cpu < max_cpus; ++cpu) {
             if ((targets[cpu / 64] & (u64{1} << (cpu % 64))) != 0)
                 tlb_ring(cpu, seq);
         }
@@ -461,7 +491,7 @@ namespace astia::arch::x86_64::smp {
         for (u32 round = 0;; ++round) {
             u32 missing = 0;
 
-            for (u32 cpu = 0; cpu < online && cpu < max_cpus; ++cpu) {
+            for (u32 cpu = 0; cpu < max_cpus; ++cpu) {
                 if ((targets[cpu / 64] & (u64{1} << (cpu % 64))) == 0)
                     continue;
 
@@ -485,7 +515,7 @@ namespace astia::arch::x86_64::smp {
                 astia::arch::cpu::relax();
             }
 
-            for (u32 cpu = 0; cpu < online && cpu < max_cpus; ++cpu) {
+            for (u32 cpu = 0; cpu < max_cpus; ++cpu) {
                 if ((targets[cpu / 64] & (u64{1} << (cpu % 64))) != 0)
                     tlb_ring(cpu, seq);
             }

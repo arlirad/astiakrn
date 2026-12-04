@@ -128,7 +128,16 @@ def main():
     strings_offset = HEADER_SIZE + len(encoded_entries)
     total_size = strings_offset + len(names)
     if total_size > section_size:
-        fail(".kernel_symbols section is too small")
+        fail(".kernel_symbols section is too small: the image has {} exported "
+             "symbols needing {} bytes, the linker reserves {}. Grow the "
+             "reservation in cmake/linker/virt-x86_64.ld.".format(
+                 len(entries), total_size, section_size))
+    if total_size * 100 >= section_size * 85:
+        print("warning: .kernel_symbols is {}% full ({} of {} bytes, {} "
+              "symbols); grow the reservation in cmake/linker/virt-x86_64.ld "
+              "before it overflows".format(
+                  (total_size * 100) // section_size, total_size,
+                  section_size, len(entries)), file=sys.stderr)
     encoded = bytearray(section_size)
     struct.pack_into("<IHHIII", encoded, 0, MAGIC, VERSION, ENTRY_SIZE,
                      len(entries), strings_offset, total_size)

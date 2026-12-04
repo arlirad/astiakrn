@@ -212,8 +212,7 @@ namespace astia::eth {
     }
 
     void link::rx(net::packet_view packet) {
-        const usz available = packet.first.size() + packet.second.size();
-        if (available < 14)
+        if (packet.remaining() < sizeof(ethernet_header))
             return;
 
         ethernet_header header{};
