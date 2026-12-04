@@ -41,7 +41,7 @@ namespace astia::dev {
             ring_rows = 0;
 
         if (arch::map_framebuffer_writeback(info.physical_address, bytes, ring_rows,
-                                            row_bytes, _writeback)) {
+                                            row_bytes, info.pitch, _writeback)) {
             if (!_renderer.attach(info, _writeback.pixels, _font, _writeback.ring_rows))
                 return false;
 

@@ -35,7 +35,7 @@ namespace astia::arch {
     /// a linear visible-size buffer when the plane register or ring geometry
     /// is unavailable; `out.ring_rows` says which mode was chosen.
     bool map_framebuffer_writeback(u64 aperture, usz visible_size, u32 ring_rows,
-                                   usz row_bytes, framebuffer_writeback& out);
+                                   usz row_bytes, usz pitch, framebuffer_writeback& out);
 
     /// True when the active primary plane's surface register was located.
     bool framebuffer_scanout_available();
