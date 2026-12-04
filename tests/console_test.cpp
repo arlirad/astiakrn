@@ -49,3 +49,43 @@ ASTIA_TEST(console_open_uses_registered_nondefault_console) {
     ASTIA_CHECK(value);
     ASTIA_CHECK(opened_path == astia::dev::selected_console_path());
 }
+
+namespace {
+    struct counting_backend final : astia::dev::console_backend {
+        unsigned bytes = 0;
+
+        bool write_byte(astia::u8) override {
+            ++bytes;
+
+            return true;
+        }
+    };
+
+    // Static so the console keeps valid backends across test cases.
+    counting_backend serial_backend;
+    counting_backend framebuffer_backend;
+}
+
+ASTIA_TEST(console_backend_replacement_keeps_a_diagnostic_mirror) {
+    serial_backend.bytes      = 0;
+    framebuffer_backend.bytes = 0;
+
+    ASTIA_CHECK(astia::dev::register_console("/dev/ttyS0", &serial_backend));
+    ASTIA_CHECK(astia::dev::select_console_backend(&framebuffer_backend));
+    ASTIA_CHECK(astia::dev::console_putc('a'));
+
+    ASTIA_CHECK(framebuffer_backend.bytes == 1);
+    ASTIA_CHECK(serial_backend.bytes == 1);
+}
+
+ASTIA_TEST(console_mirror_putc_skips_the_selected_backend) {
+    serial_backend.bytes      = 0;
+    framebuffer_backend.bytes = 0;
+
+    ASTIA_CHECK(astia::dev::register_console("/dev/ttyS1", &serial_backend));
+    ASTIA_CHECK(astia::dev::select_console_backend(&framebuffer_backend));
+    ASTIA_CHECK(astia::dev::console_mirror_putc('b'));
+
+    ASTIA_CHECK(framebuffer_backend.bytes == 0);
+    ASTIA_CHECK(serial_backend.bytes == 1);
+}
