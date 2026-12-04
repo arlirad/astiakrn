@@ -21,6 +21,13 @@ namespace astia::gfx {
         return (static_cast<u32>(value) & static_cast<u32>(flag)) != 0;
     }
 
+    struct rect {
+        u32 x      = 0;
+        u32 y      = 0;
+        u32 width  = 0;
+        u32 height = 0;
+    };
+
     /// Description of a surface the display driver should allocate.
     ///
     /// `height` is the total surface height in pixels.  A terminal ring asks
@@ -77,6 +84,12 @@ namespace astia::gfx {
             return _handle;
         }
 
+        /// Copy a rectangle from another surface owned by the same device.
+        /// The default device implementation is a CPU row copy; a GPU driver
+        /// may override it with a blitter engine.
+        bool blit(const surface& source, const rect& source_rect,
+                  const rect& destination_rect);
+
         explicit operator bool() const {
             return _owner != nullptr;
         }
@@ -112,6 +125,11 @@ namespace astia::gfx {
         virtual bool wait_vblank(u32 /*timeout_us*/ = 0) {
             return true;
         }
+
+        /// Copy a rectangle between two surfaces.  The default is a CPU row
+        /// copy through the surface mappings; a GPU driver may override it.
+        virtual bool blit(surface& destination, const surface& source,
+                          const rect& source_rect, const rect& destination_rect);
 
         /// Return the surface to the device.  Called by ~surface().
         virtual void release_surface(u32 handle) = 0;
