@@ -185,20 +185,88 @@ namespace astia::dev {
         _background = 0;
     }
 
-    void framebuffer_renderer::scroll() {
-        if (_rows == 0)
+    void framebuffer_renderer::copy_pixel_rows(u32 destination_y, u32 source_y,
+                                               u32 rows) {
+        if (rows == 0)
             return;
 
-        for (u32 row = 1; row < _rows; ++row) {
-            for (u32 column = 0; column < _columns; ++column) {
-                _cells[(row - 1) * max_columns + column] =
-                    _cells[row * max_columns + column];
+        const usz row_bytes = _info.pitch;
+        const usz bytes     = static_cast<usz>(rows) * row_bytes;
+
+        volatile u8* destination  = _pixels + static_cast<usz>(destination_y) * row_bytes;
+        const volatile u8* source = _pixels + static_cast<usz>(source_y) * row_bytes;
+
+        usz copied = 0;
+
+        if ((row_bytes & 7u) == 0) {
+            volatile u64*       dst = reinterpret_cast<volatile u64*>(destination);
+            const volatile u64* src = reinterpret_cast<const volatile u64*>(source);
+
+            const usz words = bytes / 8;
+
+            for (usz index = 0; index < words; ++index) {
+                dst[index] = src[index];
+            }
+
+            copied = words * 8;
+        }
+        else if ((row_bytes & 3u) == 0) {
+            volatile u32*       dst = reinterpret_cast<volatile u32*>(destination);
+            const volatile u32* src = reinterpret_cast<const volatile u32*>(source);
+
+            const usz words = bytes / 4;
+
+            for (usz index = 0; index < words; ++index) {
+                dst[index] = src[index];
+            }
+
+            copied = words * 4;
+        }
+
+        for (; copied < bytes; ++copied) {
+            destination[copied] = source[copied];
+        }
+    }
+
+    void framebuffer_renderer::fill_pixel_rows(u32 first_y, u32 rows) {
+        const u32 value = colour(_background);
+        const u32 end_y = min(first_y + rows, _info.height);
+
+        for (u32 y = first_y; y < end_y; ++y) {
+            for (u32 x = 0; x < _info.width; ++x) {
+                pixel(x, y, value);
             }
         }
+    }
+
+    void framebuffer_renderer::scroll() {
+        if (_rows == 0 || _font == nullptr)
+            return;
+
+        const u32 glyph_height = _font->glyph_height();
+        const usz stride       = static_cast<usz>(max_columns) * sizeof(cell);
+
+        if (_rows > 1)
+            __builtin_memmove(&_cells[0], &_cells[max_columns],
+                              static_cast<usz>(_rows - 1) * stride);
 
         for (u32 column = 0; column < _columns; ++column) {
             _cells[(_rows - 1) * max_columns + column] =
                 cell{' ', _foreground, _background};
+        }
+
+        if (glyph_height != 0 && _info.height >= glyph_height) {
+            const u32 text_rows = min(_rows, _info.height / glyph_height);
+            if (text_rows != 0) {
+                if (text_rows > 1)
+                    copy_pixel_rows(0, glyph_height, (text_rows - 1) * glyph_height);
+
+                fill_pixel_rows((text_rows - 1) * glyph_height, glyph_height);
+
+                _cursor_row = _rows - 1;
+
+                return;
+            }
         }
 
         for (u32 row = 0; row < _rows; ++row) {
