@@ -37,6 +37,7 @@ set(ASTIA_PUBLIC_HEADERS
         astia/hw/mmio.hpp
         astia/hw/node.hpp
         astia/hw/pci.hpp
+        astia/hw/usb.hpp
         astia/io.hpp
         astia/mm/iovec.hpp
         astia/mm/dma_buffer.hpp
