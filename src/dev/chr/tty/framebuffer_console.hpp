@@ -27,4 +27,6 @@ namespace astia::dev {
 
     framebuffer_console* framebuffer_console_backend();
     bool                 framebuffer_console_init(const boot::boot_info* info);
+    /// Route diagnostic console bytes to the framebuffer once it is mapped.
+    bool framebuffer_console_activate();
 } // namespace astia::dev
