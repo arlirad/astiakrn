@@ -7,7 +7,6 @@
 #include "port.hpp"
 
 #include <astia/arch/cpu.hpp>
-#include <astia/arch/framebuffer.hpp>
 #include <astia/arch/layout.hpp>
 #include <astia/arch/mmio.hpp>
 #include <astia/arch/platform.hpp>
@@ -115,22 +114,6 @@ namespace astia::arch {
     }
 
     bool write_combining_supported() {
-        return false;
-    }
-
-    bool map_framebuffer_writeback(u64, usz, u32, usz, usz, framebuffer_writeback&) {
-        return false;
-    }
-
-    bool framebuffer_is_intel() {
-        return false;
-    }
-
-    bool framebuffer_scanout_available() {
-        return false;
-    }
-
-    bool set_framebuffer_scanout(usz) {
         return false;
     }
 
