@@ -13,12 +13,10 @@ namespace astia::arch {
 
         // Gen9 plane register layout for pipes A-C, planes 1-3.
         constexpr u32 pipe_bases[]       = {0x70000, 0x71000, 0x72000};
-        constexpr u32 pipe_conf_offset   = 0x08;
         constexpr u32 plane_first_offset = 0x180;
         constexpr u32 plane_stride_delta = 0x08;
         constexpr u32 plane_surf_delta   = 0x1C;
         constexpr u32 plane_offset_delta = 0x24;
-        constexpr u32 plane_live_delta   = 0x2C;
         constexpr u32 planes_per_pipe    = 3;
         constexpr u32 plane_window_base  = 0x70000;
         constexpr u32 plane_window_bytes = 0x3000;
@@ -82,25 +80,6 @@ namespace astia::arch {
 
             auto* window = static_cast<volatile u32*>(regs.value.base());
 
-            u32 dsl_before[3]{};
-            u32 dsl_after[3]{};
-
-            for (u32 index = 0; index < 3; ++index) {
-                dsl_before[index] = window[(pipe_bases[index] - plane_window_base) / 4];
-            }
-
-            for (u32 spin = 0; spin < 200000; ++spin) {
-                asm volatile("pause" ::: "memory");
-            }
-
-            for (u32 index = 0; index < 3; ++index) {
-                dsl_after[index] = window[(pipe_bases[index] - plane_window_base) / 4];
-            }
-
-            astia::log::info("fb: dsl a=%u/%u b=%u/%u c=%u/%u", dsl_before[0],
-                             dsl_after[0], dsl_before[1], dsl_after[1], dsl_before[2],
-                             dsl_after[2]);
-
             const u32 expected_stride = pitch >= 64 ? static_cast<u32>(pitch / 64) : 0;
 
             bool candidate_valid = false;
@@ -110,11 +89,6 @@ namespace astia::arch {
             u32  candidate_ctl   = 0;
 
             for (const u32 pipe : pipe_bases) {
-                const u32 local_pipe = pipe - plane_window_base;
-                const u32 conf       = window[(local_pipe + pipe_conf_offset) / 4];
-
-                astia::log::info("fb: pipe %x conf=%x", pipe, conf);
-
                 for (u32 plane = 0; plane < planes_per_pipe; ++plane) {
                     const u32 ctl_offset = pipe + plane_first_offset + plane * 0x100;
                     const u32 local      = ctl_offset - plane_window_base;
@@ -122,14 +96,8 @@ namespace astia::arch {
                     const u32 ctl     = window[local / 4];
                     const u32 stride  = window[(local + plane_stride_delta) / 4];
                     const u32 address = window[(local + plane_surf_delta) / 4];
-                    const u32 live    = window[(local + plane_live_delta) / 4];
 
                     const u64 physical = address & pte_address_mask;
-
-                    astia::log::info(
-                        "fb: p%x plane%u ctl=%x stride=%u surf=%llx live=%llx", pipe,
-                        plane + 1, ctl, stride, static_cast<unsigned long long>(physical),
-                        static_cast<unsigned long long>(live & pte_address_mask));
 
                     if (!candidate_valid && (ctl & plane_tiling_mask) == 0 &&
                         (ctl & 0x0F000000u) != 0 && stride == expected_stride) {
@@ -146,17 +114,10 @@ namespace astia::arch {
                     if (physical < aperture || physical >= aperture_base + aperture_limit)
                         continue;
 
-                    if (physical != aperture)
-                        astia::log::info(
-                            "fb: p%x plane%u offset=%llx", pipe, plane + 1,
-                            static_cast<unsigned long long>(physical - aperture));
-
                     g_scanout_register        = window + (local + plane_surf_delta) / 4;
                     g_scanout_offset_register = window + (local + plane_offset_delta) / 4;
                     g_scanout_base            = physical;
                     g_scanout_pitch           = static_cast<u32>(pitch);
-
-                    *g_scanout_offset_register = 0;
 
                     out.scanout_register = g_scanout_register;
                     out.scanout_mapping  = static_cast<hw::mmio_mapping&&>(regs.value);
@@ -173,51 +134,27 @@ namespace astia::arch {
             }
 
             if (candidate_valid) {
-                auto* surf = window + (candidate_local + plane_surf_delta) / 4;
-                auto* live = window + (candidate_local + plane_live_delta) / 4;
+                // The aperture is demonstrably on screen (the linear write-back
+                // path used it), and this is the only plane programmed with the
+                // framebuffer pitch. Adopt it without touching SURF: writing a
+                // double-buffered surface register here makes the display latch
+                // the old stolen-memory translations before the GTT rewrite.
+                g_scanout_register = window + (candidate_local + plane_surf_delta) / 4;
+                g_scanout_offset_register =
+                    window + (candidate_local + plane_offset_delta) / 4;
+                g_scanout_base  = aperture;
+                g_scanout_pitch = static_cast<u32>(pitch);
 
-                *surf = static_cast<u32>(aperture);
+                out.scanout_register = g_scanout_register;
+                out.scanout_mapping  = static_cast<hw::mmio_mapping&&>(regs.value);
 
-                asm volatile("mfence" ::: "memory");
+                scanout_base = aperture;
 
-                u32 seen_live = 0;
+                astia::log::info("fb: scanout p%x plane%u adopted ctl=%x stride=%u",
+                                 candidate_pipe, candidate_plane, candidate_ctl,
+                                 expected_stride);
 
-                for (u32 spin = 0; spin < 4000000; ++spin) {
-                    seen_live = *live & static_cast<u32>(pte_address_mask);
-
-                    if (seen_live == static_cast<u32>(aperture))
-                        break;
-
-                    asm volatile("pause" ::: "memory");
-                }
-
-                const u32 seen_surf = *surf & static_cast<u32>(pte_address_mask);
-
-                astia::log::info(
-                    "fb: probe p%x plane%u want=%llx read=%llx live=%llx ctl=%x",
-                    candidate_pipe, candidate_plane,
-                    static_cast<unsigned long long>(aperture),
-                    static_cast<unsigned long long>(seen_surf),
-                    static_cast<unsigned long long>(seen_live), candidate_ctl);
-
-                if (seen_live == static_cast<u32>(aperture)) {
-                    g_scanout_register = surf;
-                    g_scanout_offset_register =
-                        window + (candidate_local + plane_offset_delta) / 4;
-                    g_scanout_base  = aperture;
-                    g_scanout_pitch = static_cast<u32>(pitch);
-
-                    *g_scanout_offset_register = 0;
-
-                    out.scanout_register = g_scanout_register;
-                    out.scanout_mapping  = static_cast<hw::mmio_mapping&&>(regs.value);
-
-                    scanout_base = aperture;
-
-                    astia::log::info("fb: scanout adopted from probe");
-
-                    return true;
-                }
+                return true;
             }
 
             astia::log::warning("fb: no enabled linear plane in aperture");
@@ -234,9 +171,13 @@ namespace astia::arch {
         if (g_scanout_register == nullptr || offset >= aperture_limit)
             return false;
 
+        if (offset == 0)
+            return true;
+
         // A linear primary surface must stay 256 KiB aligned on Gen9, so a
         // byte offset inside the ring is expressed through PLANE_OFFSET
-        // (source Y in pixels) and the surface base stays put.
+        // (source Y in pixels). SURF is never rewritten: doing so latches the
+        // pre-rewrite GGTT translations into the display.
         if (g_scanout_offset_register != nullptr && g_scanout_pitch != 0) {
             if (offset % g_scanout_pitch != 0 || offset / g_scanout_pitch > 0xFFFF)
                 return false;
@@ -244,10 +185,6 @@ namespace astia::arch {
             const u32 y = static_cast<u32>(offset / g_scanout_pitch);
 
             *g_scanout_offset_register = y << 16;
-
-            asm volatile("mfence" ::: "memory");
-
-            *g_scanout_register = static_cast<u32>(g_scanout_base);
 
             asm volatile("mfence" ::: "memory");
 
@@ -395,6 +332,21 @@ namespace astia::arch {
         }
 
         asm volatile("mfence" ::: "memory");
+
+        // Make the display engine refetch the rewritten GGTT entries.
+        auto flush = hw::mmio_mapping::map(gttmmio + 0x101008, 4);
+        if (flush) {
+            auto* control = static_cast<volatile u32*>(flush.value.base());
+
+            *control = 1;
+
+            asm volatile("mfence" ::: "memory");
+
+            astia::log::info("fb: gtt flush=%x", *control);
+        }
+        else {
+            astia::log::warning("fb: gtt flush register unavailable");
+        }
 
         out.pixels    = wc.value.base();
         out.physical  = frame;
