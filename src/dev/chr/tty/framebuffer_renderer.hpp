@@ -63,6 +63,8 @@ namespace astia::dev {
         void put_character(u8 byte);
         void newline();
         void scroll();
+        void copy_pixel_rows(u32 destination_y, u32 source_y, u32 rows);
+        void fill_pixel_rows(u32 first_y, u32 rows);
         void csi_final(u8 byte);
         void reset_attributes();
         u32  csi_parameter(u32 index, u32 fallback) const;
