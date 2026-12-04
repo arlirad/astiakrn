@@ -42,7 +42,8 @@ namespace astia::dev {
     }
 
     bool framebuffer_renderer::attach(const boot::framebuffer_info& info,
-                                      volatile void* pixels, const psf_font& font) {
+                                      volatile void* pixels, const psf_font& font,
+                                      u32 ring_rows) {
         if (!valid_info(info) || pixels == nullptr || !font.valid() ||
             font.glyph_height() == 0)
             return false;
@@ -53,6 +54,9 @@ namespace astia::dev {
         if (columns == 0 || rows == 0 || columns > max_columns || rows > max_rows)
             return false;
 
+        if (ring_rows != 0 && ring_rows < rows)
+            ring_rows = 0;
+
         _pixels        = static_cast<volatile u8*>(pixels);
         _info          = info;
         _font          = &font;
@@ -60,19 +64,34 @@ namespace astia::dev {
         _rows          = rows;
         _cursor_column = 0;
         _cursor_row    = 0;
+        _ring_rows     = ring_rows;
+        _scroll_base   = 0;
+        _row_bytes     = static_cast<usz>(info.pitch) * font.glyph_height();
         _cursor_drawn  = false;
         _escape_state  = escape_state::normal;
 
         reset_attributes();
-        clear_screen();
+        reset_cells();
 
-        // The text grid rarely fills the last partial font row. Clear that
-        // margin with the current background too; otherwise a fresh WB
-        // buffer shows uninitialised memory as a noise strip at the bottom.
-        const u32 text_height = _rows * font.glyph_height();
+        if (_ring_rows != 0) {
+            for (u32 row = 0; row < _ring_rows; ++row) {
+                fill_row(row);
+            }
 
-        if (text_height < _info.height)
-            fill_pixel_rows(text_height, _info.height - text_height);
+            if (_pan != nullptr)
+                _pan(_pan_context, 0);
+        }
+        else {
+            clear_screen();
+
+            // The text grid rarely fills the last partial font row. Clear that
+            // margin with the current background too; otherwise a fresh WB
+            // buffer shows uninitialised memory as a noise strip at the bottom.
+            const u32 text_height = _rows * font.glyph_height();
+
+            if (text_height < _info.height)
+                fill_pixel_rows(text_height, _info.height - text_height);
+        }
 
         show_cursor();
 
@@ -86,11 +105,55 @@ namespace astia::dev {
         _rows          = 0;
         _cursor_column = 0;
         _cursor_row    = 0;
+        _ring_rows     = 0;
+        _scroll_base   = 0;
+        _row_bytes     = 0;
+        _pan           = nullptr;
+        _pan_context   = nullptr;
         _cursor_drawn  = false;
     }
 
+    u32 framebuffer_renderer::ring_row(u32 row) const {
+        if (_ring_rows == 0)
+            return row;
+
+        const u32 physical = _scroll_base + row;
+
+        return physical >= _ring_rows ? physical - _ring_rows : physical;
+    }
+
+    usz framebuffer_renderer::row_offset(u32 row) const {
+        return static_cast<usz>(ring_row(row)) * _font->glyph_height();
+    }
+
+    void framebuffer_renderer::fill_row(u32 physical_row) {
+        if (_pixels == nullptr || _font == nullptr || physical_row >= _ring_rows)
+            return;
+
+        const u32 glyph_height = _font->glyph_height();
+        const u32 first_y      = physical_row * glyph_height;
+        const u32 value        = colour(_background);
+
+        for (u32 y = 0; y < glyph_height; ++y) {
+            for (u32 x = 0; x < _info.width; ++x) {
+                pixel(x, first_y + y, value);
+            }
+        }
+    }
+
+    void framebuffer_renderer::reset_cells() {
+        for (u32 row = 0; row < _rows; ++row) {
+            for (u32 column = 0; column < _columns; ++column) {
+                _cells[row * max_columns + column] = cell{' ', _foreground, _background};
+            }
+        }
+    }
+
     void framebuffer_renderer::pixel(u32 x, u32 y, u32 value) const {
-        if (x >= _info.width || y >= _info.height)
+        const u32 height =
+            _ring_rows != 0 ? _ring_rows * _font->glyph_height() : _info.height;
+
+        if (x >= _info.width || y >= height)
             return;
 
         const bool packed =
@@ -134,6 +197,7 @@ namespace astia::dev {
         const u8* glyph = _font->glyph(value.character);
 
         const u32 glyph_height = _font->glyph_height();
+        const usz base_y       = row_offset(row);
 
         for (u32 y = 0; y < glyph_height; ++y) {
             const u8 bits = glyph == nullptr ? 0 : glyph[y];
@@ -141,7 +205,7 @@ namespace astia::dev {
             for (u32 x = 0; x < 8; ++x) {
                 const bool set = (bits & (0x80u >> x)) != 0;
 
-                pixel(column * 8 + x, row * glyph_height + y,
+                pixel(column * 8 + x, base_y + y,
                       colour(set ? value.foreground : value.background));
             }
         }
@@ -155,6 +219,9 @@ namespace astia::dev {
                 draw_cell(column, row);
             }
         }
+
+        if (_ring_rows != 0 && _rows < _ring_rows)
+            fill_row(ring_row(_rows));
     }
 
     void framebuffer_renderer::clear_line(u32 row, u32 first, u32 last) {
@@ -182,7 +249,7 @@ namespace astia::dev {
         if (_pixels == nullptr || _cursor_column >= _columns || _cursor_row >= _rows)
             return;
 
-        const u32 y = _cursor_row * _font->glyph_height() + _font->glyph_height() - 1;
+        const u32 y = row_offset(_cursor_row) + _font->glyph_height() - 1;
 
         for (u32 x = 0; x < 8; ++x) {
             pixel(_cursor_column * 8 + x, y, colour(_foreground));
@@ -236,6 +303,27 @@ namespace astia::dev {
         for (u32 column = 0; column < _columns; ++column) {
             _cells[(_rows - 1) * max_columns + column] =
                 cell{' ', _foreground, _background};
+        }
+
+        if (_ring_rows != 0) {
+            ++_scroll_base;
+
+            if (_scroll_base >= _ring_rows)
+                _scroll_base = 0;
+
+            fill_row(ring_row(_rows - 1));
+
+            // The display is taller than the text grid by a partial row. Clear
+            // the row just below the viewport so that margin stays blank.
+            if (_rows < _ring_rows)
+                fill_row(ring_row(_rows));
+
+            _cursor_row = _rows - 1;
+
+            if (_pan != nullptr)
+                _pan(_pan_context, static_cast<usz>(_scroll_base) * _row_bytes);
+
+            return;
         }
 
         if (glyph_height != 0 && _info.height >= glyph_height) {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/arch/framebuffer.hpp>
 #include <astia/boot.hpp>
 #include <astia/dev/mmio.hpp>
 
@@ -20,9 +21,10 @@ namespace astia::dev {
         }
 
         private:
-        mmio_mapping         _mapping{};
-        psf_font             _font{};
-        framebuffer_renderer _renderer{};
+        arch::framebuffer_writeback _writeback{};
+        mmio_mapping                _mapping{};
+        psf_font                    _font{};
+        framebuffer_renderer        _renderer{};
     };
 
     framebuffer_console* framebuffer_console_backend();

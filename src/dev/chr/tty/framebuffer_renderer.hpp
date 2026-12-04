@@ -9,8 +9,17 @@ namespace astia::dev {
     class framebuffer_renderer {
         public:
         bool attach(const boot::framebuffer_info& info, volatile void* pixels,
-                    const psf_font& font);
+                    const psf_font& font, u32 ring_rows = 0);
         void detach();
+
+        using pan_callback = void (*)(void* context, usz offset);
+
+        /// Called after a scroll with the new aperture offset when the
+        /// renderer owns a ring. Linear mode never calls it.
+        void set_pan(pan_callback callback, void* context) {
+            _pan         = callback;
+            _pan_context = context;
+        }
 
         bool write_byte(u8 byte);
 
@@ -70,6 +79,10 @@ namespace astia::dev {
         u32  csi_parameter(u32 index, u32 fallback) const;
         u32  colour(u8 index) const;
         void pixel(u32 x, u32 y, u32 colour) const;
+        u32  ring_row(u32 row) const;
+        usz  row_offset(u32 row) const;
+        void fill_row(u32 physical_row);
+        void reset_cells();
 
         volatile u8*           _pixels = nullptr;
         boot::framebuffer_info _info{};
@@ -78,6 +91,11 @@ namespace astia::dev {
         u32                    _rows          = 0;
         u32                    _cursor_column = 0;
         u32                    _cursor_row    = 0;
+        u32                    _ring_rows     = 0;
+        u32                    _scroll_base   = 0;
+        usz                    _row_bytes     = 0;
+        pan_callback           _pan           = nullptr;
+        void*                  _pan_context   = nullptr;
         u8                     _foreground    = 7;
         u8                     _background    = 0;
         bool                   _cursor_drawn  = false;
