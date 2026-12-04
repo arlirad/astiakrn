@@ -68,15 +68,17 @@ namespace astia::ps2 {
 
         /// Controller bring-up: drain, disable the keyboard interface, read
         /// and preserve the command byte with translation and IRQ disabled,
-        /// self-test, port-test, restore the preserved configuration, then
-        /// re-enable the keyboard interface.
+        /// self-test, port-test, restore the preserved configuration with the
+        /// auxiliary interface disabled, then re-enable the keyboard.
         ps2_error initialize();
 
         /// Drain any pending output-buffer bytes before IRQ delivery is
         /// enabled. Bounded like every other controller wait.
         ps2_error drain();
 
-        /// Enable IRQ1 in the command byte, keeping translation disabled.
+        /// Enable IRQ1 in the command byte, keeping translation disabled, and
+        /// flush any byte left in the output buffer before the caller unmasks
+        /// the line.
         ps2_error enable_interrupt();
 
         /// Clear IRQ1 in the command byte and disable translation.
