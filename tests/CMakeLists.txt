@@ -137,7 +137,7 @@ set(_astia_test_includes
         ${ASTIA_KERNEL_SOURCE_DIR}/src/lib
         ${ASTIA_KERNEL_SOURCE_DIR}/src/ipc
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/elf
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf
         ${ASTIA_KERNEL_SOURCE_DIR}/src/initrd
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/syscalls/thread
@@ -1241,9 +1241,9 @@ astia_add_host_test(astia_elf_test
         ${_module_sync_entry_cpp}
         ${_fixture_dyn_cpp}
         ${_fixture_exec_cpp}
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/elf/elf.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/elf/loader/exec.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/elf/loader/reloc.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/elf.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/loader/exec.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/loader/reloc.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
         support/resume_queue_host.cpp
         ${_lifecycle_reloc32_fixture_cpp}
@@ -1417,9 +1417,9 @@ astia_add_host_test(astia_module_lifecycle_test
          module_cxxabi_host_test.cpp
          ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
          support/resume_queue_host.cpp
-         ${ASTIA_KERNEL_SOURCE_DIR}/src/elf/elf.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/elf/loader/exec.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/elf/loader/reloc.cpp
+         ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/elf.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/loader/exec.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/loader/reloc.cpp
 )
 target_link_libraries(astia_module_lifecycle_test PRIVATE Threads::Threads)
 target_compile_options(astia_module_lifecycle_test PRIVATE
@@ -1444,9 +1444,9 @@ astia_add_arena_test(astia_module_device_file_test
         support/interrupts_host.cpp
         support/device_ready_host.cpp
         support/pty_vfs_host.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/elf/elf.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/elf/loader/exec.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/elf/loader/reloc.cpp)
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/elf.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/loader/exec.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/loader/reloc.cpp)
 target_link_libraries(astia_module_device_file_test PRIVATE fs Threads::Threads)
 target_compile_options(astia_module_device_file_test PRIVATE
         -ffunction-sections -fdata-sections)
@@ -1470,9 +1470,9 @@ astia_add_host_test(astia_module_syscall_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/sys/syscall.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
         support/resume_queue_host.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/elf/elf.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/elf/loader/exec.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/elf/loader/reloc.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/elf.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/loader/exec.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/loader/reloc.cpp
 )
 target_link_libraries(astia_module_syscall_test PRIVATE Threads::Threads)
 target_compile_options(astia_module_syscall_test PRIVATE
@@ -1562,8 +1562,8 @@ astia_add_arena_test(astia_exec_rollback_test
         ${_fixture_plain_cpp}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/process.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/mmap.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/exec.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/exec_hooks.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/exec.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/exec_hooks.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/tls_arena.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/fd_table.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
@@ -1571,9 +1571,9 @@ astia_add_arena_test(astia_exec_rollback_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
         ${ASTIA_HEAP_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/elf/elf.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/elf/loader/exec.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/elf/loader/reloc.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/elf.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/loader/exec.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/loader/reloc.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/address_space.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/page_map.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/layout.cpp
