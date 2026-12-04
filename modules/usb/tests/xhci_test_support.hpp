@@ -1,3 +1,4 @@
+#include <astia/hw/usb.hpp>
 #pragma once
 
 #include <astia/hw/pci.hpp>
@@ -278,6 +279,16 @@ namespace astia::hw {
 
         return registry;
     }
+
+    bus& usb_bus() {
+        static bus value{"usb", bus_kind::usb};
+
+        return value;
+    }
+
+    mm::shptr<usb_device> make_usb_device(const char*, u32) {
+        return {};
+    }
 } // namespace astia::hw
 
 namespace astia::hw {
@@ -336,7 +347,6 @@ namespace astia::hw {
     u16 pci_read16(const pci_device&, u16) {
         return 0;
     }
-
 } // namespace astia::module
 
 namespace astia::module {
