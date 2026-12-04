@@ -759,6 +759,9 @@ astia_add_host_test(astia_framebuffer_test
         framebuffer_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/chr/tty/psf_font.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/chr/tty/framebuffer_renderer.cpp)
+astia_add_host_test(astia_gfx_blit_test
+        gfx_blit_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/gfx/device.cpp)
 target_include_directories(astia_framebuffer_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/chr/tty)
 astia_add_host_test(astia_pseudo_test

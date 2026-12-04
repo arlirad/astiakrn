@@ -34,6 +34,64 @@ namespace astia::gfx {
             _owner->release_surface(_handle);
     }
 
+    namespace {
+        u32 bytes_per_pixel(boot::framebuffer_pixel_format format) {
+            return format == boot::framebuffer_pixel_format::rgb888 ||
+                           format == boot::framebuffer_pixel_format::bgr888
+                       ? 3
+                       : 4;
+        }
+    } // namespace
+
+    bool surface::blit(const surface& source, const rect& source_rect,
+                       const rect& destination_rect) {
+        if (_owner == nullptr)
+            return false;
+
+        return _owner->blit(*this, source, source_rect, destination_rect);
+    }
+
+    bool device::blit(surface& destination, const surface& source,
+                      const rect& source_rect, const rect& destination_rect) {
+        if (destination._owner != this || source._owner != this)
+            return false;
+
+        const surface_info& source_info      = source._info;
+        const surface_info& destination_info = destination._info;
+
+        if (source_info.format != destination_info.format || source_rect.width == 0 ||
+            source_rect.height == 0 || source_rect.width != destination_rect.width ||
+            source_rect.height != destination_rect.height)
+            return false;
+
+        if (static_cast<u64>(source_rect.x) + source_rect.width > source_info.width ||
+            static_cast<u64>(source_rect.y) + source_rect.height > source_info.height ||
+            static_cast<u64>(destination_rect.x) + destination_rect.width >
+                destination_info.width ||
+            static_cast<u64>(destination_rect.y) + destination_rect.height >
+                destination_info.height)
+            return false;
+
+        const u32 bpp       = bytes_per_pixel(source_info.format);
+        const usz row_bytes = static_cast<usz>(source_rect.width) * bpp;
+
+        for (u32 row = 0; row < source_rect.height; ++row) {
+            const auto* source_row =
+                static_cast<const volatile u8*>(source._info.pixels) +
+                static_cast<usz>(source_rect.y + row) * source_info.pitch +
+                static_cast<usz>(source_rect.x) * bpp;
+            auto* destination_row =
+                static_cast<volatile u8*>(destination._info.pixels) +
+                static_cast<usz>(destination_rect.y + row) * destination_info.pitch +
+                static_cast<usz>(destination_rect.x) * bpp;
+
+            (void) __builtin_memmove(const_cast<u8*>(destination_row),
+                                     const_cast<const u8*>(source_row), row_bytes);
+        }
+
+        return flush();
+    }
+
     device* primary() {
         return g_primary;
     }
