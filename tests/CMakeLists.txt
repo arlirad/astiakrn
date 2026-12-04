@@ -10,11 +10,7 @@ if(EXISTS "${ASTIA_KERNEL_SOURCE_DIR}/../kernel")
 else()
     set(ASTIA_SOURCE_TREE_ROOT "${ASTIA_KERNEL_SOURCE_DIR}")
 endif()
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/AstiaCTest.cmake")
-    include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/AstiaCTest.cmake")
-else()
-    include(${ASTIA_KERNEL_SOURCE_DIR}/../cmake/AstiaCTest.cmake)
-endif()
+include("${ASTIA_CMAKE_DIR}/AstiaCTest.cmake")
 
 # Fixture images and helper programs are built by add_custom_command rather
 # than a compiler target, so CMake cannot see their include graph.  Route
@@ -22,7 +18,7 @@ endif()
 # -MMD -MF <output>.d -MT <output> and declares DEPFILE, so a header edit
 # invalidates the fixture instead of leaving a stale test image behind.
 if(NOT COMMAND astia_add_compile_command)
-    include("${ASTIA_KERNEL_SOURCE_DIR}/cmake/AstiaCompile.cmake")
+    include("${ASTIA_CMAKE_DIR}/AstiaCompile.cmake")
 endif()
 
 if(EXISTS "${ASTIA_SOURCE_TREE_ROOT}/docs/manifest.json")
@@ -983,7 +979,7 @@ add_test(NAME astia_virtio_blk_warning_flags
 
 # --- ELF fixtures: compile real images with the host toolchain and byte-embed
 # them, so the loader sees genuine gcc output rather than hand-written ELF.
-set(_fix_dir ${CMAKE_CURRENT_BINARY_DIR}/fixtures)
+set(_fix_dir ${ASTIA_TEST_FIXTURES_DIR})
 file(MAKE_DIRECTORY ${_fix_dir})
 set(ASTIA_MODULES_SOURCE_DIR ${ASTIA_KERNEL_SOURCE_DIR}/modules)
 
@@ -3725,7 +3721,7 @@ if (ARCH STREQUAL "x86_64")
                     "-DASTIA_ARCHIVE=${archive}"
                     "-DASTIA_TOUCH_INPUT=${input}"
                     "-DASTIA_BUILD_TARGETS=${ARGN}"
-                    -P ${ASTIA_KERNEL_SOURCE_DIR}/../cmake/initrd_rebuild_guard.cmake)
+                    -P ${ASTIA_CMAKE_DIR}/initrd_rebuild_guard.cmake)
             set_tests_properties(${name} PROPERTIES
                     LABELS "build;initrd;deterministic"
                     FIXTURES_REQUIRED astia-qemu-artifacts
