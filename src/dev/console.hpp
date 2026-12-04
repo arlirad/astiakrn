@@ -16,14 +16,19 @@ namespace astia::dev {
     /// diagnostic console backend.
     bool select_console_path(const char* canonical_path);
     /// Replace the backend that receives diagnostic console bytes without
-    /// changing the path used for process standard streams.
+    /// changing the path used for process standard streams.  The previous
+    /// backend keeps receiving the same bytes as a diagnostic mirror, so a
+    /// graphical console does not silence the serial line.
     bool select_console_backend(console_backend* backend);
     /// Allow the graphical console to take over when a framebuffer exists.
     /// Test kernels keep the serial console so their QEMU harness can read it.
-    void                     set_framebuffer_console(bool enabled);
-    bool                     framebuffer_console_enabled();
-    const char*              selected_console_path();
-    bool                     console_backend_available();
-    bool                     console_putc(u8 byte);
+    void        set_framebuffer_console(bool enabled);
+    bool        framebuffer_console_enabled();
+    const char* selected_console_path();
+    bool        console_backend_available();
+    bool        console_putc(u8 byte);
+    /// Write a byte to the diagnostic mirror only.  A console device that owns
+    /// its own backend uses this so graphical output stays visible on serial.
+    bool                     console_mirror_putc(u8 byte);
     mm::shptr<fs::open_file> open_console(u32 flags);
 } // namespace astia::dev
