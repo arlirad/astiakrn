@@ -68,6 +68,6 @@ jobs:
             --source-prefix "" \
             --build build \
             --clang-tidy clang-tidy-18 \
-            --jobs 2 \
+            --jobs 4 \
             --timeout 420 \
             --timeout-retry 900
