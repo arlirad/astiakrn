@@ -69,7 +69,8 @@ def source_path_key(path):
 # extend.  The helper functions below expand to add_custom_command recipes, so
 # their sources are just as absent from the database.
 CUSTOM_COMMAND_PATTERN = re.compile(
-    r"(?:add_custom_command|astia_add_host_unit|astia_add_module_object)"
+    r"(?:add_custom_command|astia_add_host_unit|astia_add_module_object"
+    r"|astia_ps2_add_unit|astia_nvme_add_variant)"
     r"\s*\(((?:[^()]|\([^()]*\))*)\)",
     re.S,
 )
