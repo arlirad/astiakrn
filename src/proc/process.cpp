@@ -15,7 +15,7 @@
 #include "../ipc/futex.hpp"
 #include "../sys/aio.hpp"
 #include "events.hpp"
-#include "exec_hooks.hpp"
+#include "exec/exec_hooks.hpp"
 #include "proc.hpp"
 #include "rlimit_policy.hpp"
 #include "scheduler.hpp"
