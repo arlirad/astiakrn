@@ -237,6 +237,12 @@ namespace astia::io::aio::ring {
     void clear_slot(ring_slot& slot, parked_cleanup& cleanup);
     void reap_completed(ring_slot& slot, parked_cleanup& cleanup);
 
+    /// Post through a known slot.  Completion paths that already hold the
+    /// ring slot (the async runner) must use this overload: the ring pointer
+    /// they carry is a user virtual address, and cq_post() can only resolve
+    /// that through the current process, while a ready-queue poll may run in
+    /// another process's context.
+    bool cq_post(ring_slot& slot, u64 user_data, i32 result);
     bool cq_post(astia_rings* ring, u64 user_data, i32 result);
     bool cq_post_guarded(astia_rings* ring, u64 user_data, i32 result);
     bool cq_has_capacity(const ring_slot& slot, const astia_rings* ring, u32 count);

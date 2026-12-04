@@ -827,6 +827,10 @@ namespace astia::io::aio::ring {
         }
     }
 
+    bool cq_post(ring_slot& slot, u64 user_data, i32 result) {
+        return cq_post(reinterpret_cast<astia_rings*>(slot.map), user_data, result);
+    }
+
     bool cq_post(astia_rings* ring, u64 user_data, i32 result) {
         astia_cq_ring* cq   = astia_rings_cq(ring);
         astia_cqe*     cqes = astia_rings_cqes(ring);
