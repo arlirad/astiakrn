@@ -53,9 +53,10 @@ namespace astia::gfx {
         u32                            ring_rows = 0;
         usz                            row_bytes = 0;
         boot::framebuffer_pixel_format format = boot::framebuffer_pixel_format::bgrx8888;
-        u64                            physical = 0;
-        usz                            size     = 0;
-        volatile void*                 pixels   = nullptr;
+        u64                            physical    = 0;
+        u64                            gpu_address = 0;
+        usz                            size        = 0;
+        volatile void*                 pixels      = nullptr;
     };
 
     class device;

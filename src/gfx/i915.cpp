@@ -236,21 +236,22 @@ namespace astia::gfx {
                     asm volatile("mfence" ::: "memory");
                 }
 
-                slot->used           = true;
-                slot->handle         = allocate_handle();
-                slot->frame          = frame;
-                slot->pages          = frame_pages;
-                slot->mapping        = static_cast<hw::mmio_mapping&&>(wc.value);
-                slot->info           = surface_info{};
-                slot->info.width     = desc.width;
-                slot->info.height    = desc.height;
-                slot->info.pitch     = _pitch;
-                slot->info.ring_rows = ring_pages == 0 ? 0 : desc.ring_rows;
-                slot->info.row_bytes = desc.row_bytes;
-                slot->info.format    = desc.format;
-                slot->info.physical  = frame;
-                slot->info.size      = mapping_bytes;
-                slot->info.pixels    = slot->mapping.base();
+                slot->used             = true;
+                slot->handle           = allocate_handle();
+                slot->frame            = frame;
+                slot->pages            = frame_pages;
+                slot->mapping          = static_cast<hw::mmio_mapping&&>(wc.value);
+                slot->info             = surface_info{};
+                slot->info.width       = desc.width;
+                slot->info.height      = desc.height;
+                slot->info.pitch       = _pitch;
+                slot->info.ring_rows   = ring_pages == 0 ? 0 : desc.ring_rows;
+                slot->info.row_bytes   = desc.row_bytes;
+                slot->info.format      = desc.format;
+                slot->info.physical    = frame;
+                slot->info.gpu_address = _scanout_base;
+                slot->info.size        = mapping_bytes;
+                slot->info.pixels      = slot->mapping.base();
 
                 astia::log::info("gfx: i915 surface %ux%u ring=%u", desc.width,
                                  desc.height, slot->info.ring_rows);
@@ -640,15 +641,16 @@ namespace astia::gfx {
 
                 surface_info info{};
 
-                info.width     = _width;
-                info.height    = _height;
-                info.pitch     = _pitch;
-                info.ring_rows = 0;
-                info.row_bytes = 0;
-                info.format    = _format;
-                info.physical  = _physical;
-                info.size      = _size;
-                info.pixels    = _pixels;
+                info.width       = _width;
+                info.height      = _height;
+                info.pitch       = _pitch;
+                info.ring_rows   = 0;
+                info.row_bytes   = 0;
+                info.format      = _format;
+                info.physical    = _physical;
+                info.gpu_address = _physical;
+                info.size        = _size;
+                info.pixels      = _pixels;
 
                 return make_surface(1, info);
             }
