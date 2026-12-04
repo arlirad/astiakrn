@@ -118,6 +118,8 @@ namespace astia::gfx {
                 if (!locate_scanout())
                     return false;
 
+                (void) probe_blt();
+
                 astia::log::info("gfx: i915 gtt=%llx aperture=%llx surf=%llx ring-ready",
                                  static_cast<unsigned long long>(_gttmmio),
                                  static_cast<unsigned long long>(_aperture),
