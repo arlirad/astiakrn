@@ -1,5 +1,6 @@
 add_library(gfx STATIC
         device.cpp
+        i915_cmd.cpp
         i915.cpp
 )
 
