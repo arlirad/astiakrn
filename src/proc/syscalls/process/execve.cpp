@@ -4,9 +4,9 @@
 #include <astia/fs.hpp>
 #include <astia/mapping.hpp>
 
-#include "../../exec_permission.hpp"
 #include "../../proc.hpp"
 #include "argv.hpp"
+#include "exec/exec_permission.hpp"
 #include "path_staging.hpp"
 #include "syscall.hpp"
 #include "user_mem.hpp"

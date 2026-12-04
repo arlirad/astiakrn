@@ -6,9 +6,7 @@ add_library(proc STATIC
         panic_report.cpp
         proc.cpp
         process.cpp
-        exec.cpp
         tls_arena.cpp
-        exec_hooks.cpp
         fork.cpp
         heap_report.cpp
         mmap.cpp
@@ -24,6 +22,7 @@ add_library(proc STATIC
 target_include_directories(proc PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${ASTIA_KERNEL_SOURCE_DIR}/include
+        ${ASTIA_KERNEL_SOURCE_DIR}/src
         ${ASTIA_KERNEL_SOURCE_DIR}/src/sys
         ${ASTIA_KERNEL_SOURCE_DIR}/src/fs
 )

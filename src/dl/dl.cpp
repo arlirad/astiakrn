@@ -8,8 +8,8 @@
 
 #include "dl_address_space.hpp"
 #include "dl_registry.hpp"
+#include "exec/exec_hooks.hpp"
 #include "proc/events.hpp"
-#include "proc/exec_hooks.hpp"
 #include "proc/process.hpp"
 
 #include <new>
