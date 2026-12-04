@@ -78,6 +78,11 @@ namespace astia::dev {
                 fill_row(row);
             }
 
+            // Write-combining stores must reach memory before the display
+            // scans the freshly mapped ring.
+            asm volatile("sfence" ::: "memory");
+            asm volatile("wbinvd" ::: "memory");
+
             if (_pan != nullptr)
                 _pan(_pan_context, 0);
         }

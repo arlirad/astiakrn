@@ -17,6 +17,7 @@ namespace astia::arch {
         constexpr u32 plane_first_offset = 0x180;
         constexpr u32 plane_stride_delta = 0x08;
         constexpr u32 plane_surf_delta   = 0x1C;
+        constexpr u32 plane_offset_delta = 0x24;
         constexpr u32 plane_live_delta   = 0x2C;
         constexpr u32 planes_per_pipe    = 3;
         constexpr u32 plane_window_base  = 0x70000;
@@ -24,8 +25,10 @@ namespace astia::arch {
         constexpr u32 plane_enable       = 1ull << 31;
         constexpr u32 plane_tiling_mask  = 7u << 10;
 
-        volatile u32* g_scanout_register = nullptr;
-        u64           g_scanout_base     = 0;
+        volatile u32* g_scanout_register        = nullptr;
+        volatile u32* g_scanout_offset_register = nullptr;
+        u64           g_scanout_base            = 0;
+        u32           g_scanout_pitch           = 0;
 
         bool find_vga(pci_bdf& vga) {
             vga = pci_bdf{0, 2, 0};
@@ -148,8 +151,13 @@ namespace astia::arch {
                             "fb: p%x plane%u offset=%llx", pipe, plane + 1,
                             static_cast<unsigned long long>(physical - aperture));
 
-                    g_scanout_register   = window + (local + plane_surf_delta) / 4;
-                    g_scanout_base       = physical;
+                    g_scanout_register        = window + (local + plane_surf_delta) / 4;
+                    g_scanout_offset_register = window + (local + plane_offset_delta) / 4;
+                    g_scanout_base            = physical;
+                    g_scanout_pitch           = static_cast<u32>(pitch);
+
+                    *g_scanout_offset_register = 0;
+
                     out.scanout_register = g_scanout_register;
                     out.scanout_mapping  = static_cast<hw::mmio_mapping&&>(regs.value);
 
@@ -193,8 +201,14 @@ namespace astia::arch {
                     static_cast<unsigned long long>(seen_live), candidate_ctl);
 
                 if (seen_live == static_cast<u32>(aperture)) {
-                    g_scanout_register   = surf;
-                    g_scanout_base       = aperture;
+                    g_scanout_register = surf;
+                    g_scanout_offset_register =
+                        window + (candidate_local + plane_offset_delta) / 4;
+                    g_scanout_base  = aperture;
+                    g_scanout_pitch = static_cast<u32>(pitch);
+
+                    *g_scanout_offset_register = 0;
+
                     out.scanout_register = g_scanout_register;
                     out.scanout_mapping  = static_cast<hw::mmio_mapping&&>(regs.value);
 
@@ -219,6 +233,26 @@ namespace astia::arch {
     bool set_framebuffer_scanout(usz offset) {
         if (g_scanout_register == nullptr || offset >= aperture_limit)
             return false;
+
+        // A linear primary surface must stay 256 KiB aligned on Gen9, so a
+        // byte offset inside the ring is expressed through PLANE_OFFSET
+        // (source Y in pixels) and the surface base stays put.
+        if (g_scanout_offset_register != nullptr && g_scanout_pitch != 0) {
+            if (offset % g_scanout_pitch != 0 || offset / g_scanout_pitch > 0xFFFF)
+                return false;
+
+            const u32 y = static_cast<u32>(offset / g_scanout_pitch);
+
+            *g_scanout_offset_register = y << 16;
+
+            asm volatile("mfence" ::: "memory");
+
+            *g_scanout_register = static_cast<u32>(g_scanout_base);
+
+            asm volatile("mfence" ::: "memory");
+
+            return true;
+        }
 
         *g_scanout_register = static_cast<u32>(g_scanout_base + offset);
 
@@ -345,6 +379,8 @@ namespace astia::arch {
         for (; offset < mapping_bytes; ++offset) {
             bytes[offset] = 0;
         }
+
+        asm volatile("sfence" ::: "memory");
 
         auto* ptes = static_cast<volatile u64*>(gtt.value.base());
 
