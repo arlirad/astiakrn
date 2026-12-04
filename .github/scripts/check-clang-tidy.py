@@ -5,6 +5,7 @@ import concurrent.futures
 import json
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -232,6 +233,7 @@ def compile_db(build, root, source_prefix="kernel"):
         (root / source_prefix).resolve() if source_prefix else root
     )
     result = {}
+    outputs = {}
     normalized = []
     for entry in entries:
         directory = pathlib.Path(entry.get("directory", root))
@@ -253,11 +255,67 @@ def compile_db(build, root, source_prefix="kernel"):
         normalized_entry["file"] = str(file)
         normalized.append(normalized_entry)
         result[str(file)] = str(file)
+        output = entry.get("output")
+        if output:
+            object_path = pathlib.Path(output)
+            if not object_path.is_absolute():
+                object_path = directory / object_path
+            outputs[str(object_path.resolve())] = str(file)
     normalized_build = tempfile.TemporaryDirectory(prefix="clang-tidy-db-")
     (pathlib.Path(normalized_build.name) / "compile_commands.json").write_text(
         json.dumps(normalized), encoding="utf-8"
     )
-    return result, normalized_build
+    return result, normalized_build, outputs
+
+
+def header_dependents(build, outputs, headers):
+    """Translation units whose last build depended on any changed header.
+
+    The compile database has every target (tests and the cross-target test tree
+    included).  Analyzing all of it for one header edit is thousands of
+    clang-tidy runs; Ninja already knows the dependency graph, so use it.
+    Returns None when Ninja or its dependency database is unavailable and the
+    caller should fall back to the full database.
+    """
+    ninja = shutil.which("ninja")
+    if ninja is None:
+        return None
+    try:
+        result = subprocess.run(
+            [ninja, "-C", build, "-t", "deps"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="strict",
+            timeout=120,
+        )
+    except (OSError, UnicodeError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    wanted = {str(pathlib.Path(header).resolve()) for header in headers}
+    build_path = pathlib.Path(build).resolve()
+    selected = set()
+    current = None
+    for line in result.stdout.splitlines():
+        if not line:
+            continue
+        if line[0] != " ":
+            object_path = pathlib.Path(line.split(":", 1)[0])
+            if not object_path.is_absolute():
+                object_path = build_path / object_path
+            current = str(object_path.resolve())
+            continue
+        if current is None:
+            continue
+        dependency = pathlib.Path(line.strip())
+        if not dependency.is_absolute():
+            dependency = build_path / dependency
+        if str(dependency.resolve()) in wanted:
+            source = outputs.get(current)
+            if source is not None:
+                selected.add(source)
+    return selected
 
 
 def line_filter_entries(root, path, lines):
@@ -447,7 +505,8 @@ def main():
             args.root,
         ).decode("utf-8", "strict")
         ranges = changed_ranges(diff)
-        db, normalized_build = compile_db(
+        real_build = args.build
+        db, normalized_build, outputs = compile_db(
             args.build, args.root, args.source_prefix
         )
         args.build = normalized_build.name
@@ -538,8 +597,24 @@ def main():
             for path in headers
             for entry in line_filter_entries(args.root, path, ranges[path])
         ]
-        print(f"clang-tidy: checking {len(db)} translation units for changed headers")
-        failed |= run_units(args, list(db.values()), filt)
+        dependents = header_dependents(
+            real_build,
+            outputs,
+            [str((pathlib.Path(args.root) / path).resolve()) for path in headers],
+        )
+        if dependents is None:
+            units = list(db.values())
+            print(f"clang-tidy: checking {len(units)} translation units for changed headers")
+        else:
+            units = sorted(unit for unit in dependents if unit in db)
+            if not units:
+                print("clang-tidy: no translation units include the changed headers")
+                return 0
+            print(
+                f"clang-tidy: checking {len(units)} of {len(db)} "
+                "translation units for changed headers"
+            )
+        failed |= run_units(args, units, filt)
     return int(failed)
 
 
