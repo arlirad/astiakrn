@@ -40,8 +40,8 @@ namespace astia::mm::heap::detail {
         _head->size      = bytes - sizeof(block);
         _head->prev      = nullptr;
         _head->next      = nullptr;
-        _head->free_next = nullptr;
-        _head->free_prev = nullptr;
+        free_next(_head) = nullptr;
+        free_prev(_head) = nullptr;
         _head->magic     = block_magic;
         _head->free      = true;
         _free            = _head;
@@ -60,13 +60,11 @@ namespace astia::mm::heap::detail {
         auto* next =
             reinterpret_cast<block*>(reinterpret_cast<u8*>(b) + sizeof(block) + need);
 
-        next->size      = b->size - need - sizeof(block);
-        next->free      = true;
-        next->free_next = nullptr;
-        next->free_prev = nullptr;
-        next->magic     = block_magic;
-        next->prev      = b;
-        next->next      = b->next;
+        next->size  = b->size - need - sizeof(block);
+        next->free  = true;
+        next->magic = block_magic;
+        next->prev  = b;
+        next->next  = b->next;
 
         if (next->next != nullptr)
             next->next->prev = next;
@@ -76,26 +74,26 @@ namespace astia::mm::heap::detail {
     }
 
     inline void large_allocator::free_insert(block* b) {
-        b->free_next = _free;
-        b->free_prev = nullptr;
+        free_next(b) = _free;
+        free_prev(b) = nullptr;
 
         if (_free != nullptr)
-            _free->free_prev = b;
+            free_prev(_free) = b;
 
         _free = b;
     }
 
     inline void large_allocator::free_remove(block* b) {
-        if (b->free_prev != nullptr)
-            b->free_prev->free_next = b->free_next;
+        if (free_prev(b) != nullptr)
+            free_next(free_prev(b)) = free_next(b);
         else
-            _free = b->free_next;
+            _free = free_next(b);
 
-        if (b->free_next != nullptr)
-            b->free_next->free_prev = b->free_prev;
+        if (free_next(b) != nullptr)
+            free_prev(free_next(b)) = free_prev(b);
 
-        b->free_next = nullptr;
-        b->free_prev = nullptr;
+        free_next(b) = nullptr;
+        free_prev(b) = nullptr;
     }
 
     [[noreturn]] inline void
@@ -188,7 +186,7 @@ namespace astia::mm::heap::detail {
 
         // Only free blocks are candidates, so a live, unfragmented heap is
         // O(1): splitting the head leaves the remainder at the head again.
-        for (block* b = _free; b != nullptr; b = b->free_next) {
+        for (block* b = _free; b != nullptr; b = free_next(b)) {
             if (walked++ >= budget)
                 corrupt(guard, "alloc", b, status_name(block_status::list_cycle));
 
@@ -208,9 +206,7 @@ namespace astia::mm::heap::detail {
             if (b->next != nullptr && b->next->free)
                 free_insert(b->next);
 
-            b->free      = false;
-            b->free_next = nullptr;
-            b->free_prev = nullptr;
+            b->free = false;
             _used += b->size;
 
             return reinterpret_cast<u8*>(b) + sizeof(block);
