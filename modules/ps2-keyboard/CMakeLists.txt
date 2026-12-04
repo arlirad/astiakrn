@@ -112,7 +112,7 @@ if(ASTIA_PS2_CPIO AND ASTIA_PS2_GRUB_FILE AND ASTIA_PS2_GRUB_MKRESCUE
             COMMAND ${CMAKE_COMMAND} -E env
                     BUILD=${CMAKE_CURRENT_BINARY_DIR}
                     ISO=${ASTIA_PS2_ISO}
-                    KERNEL=${CMAKE_BINARY_DIR}/kernel/src/astiakrn_runtime
+                    KERNEL=$<TARGET_FILE:astiakrn_runtime>
                     MODULE=${ASTIA_PS2_OBJECT}
                     SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
                     INCLUDE_DIR=${ASTIA_KERNEL_SOURCE_DIR}/include
