@@ -459,17 +459,26 @@ namespace astia::ps2 {
         if (result != ps2_error::none)
             return result;
 
-        result = write_config(restored);
+        // The module owns the whole 8042 window and services only IRQ1, so
+        // an enabled auxiliary port has no reader.  A single unread AUX byte
+        // keeps the shared output buffer full; the controller then cannot
+        // deliver a keyboard byte and IRQ1 never fires.  On a laptop with a
+        // TrackPoint or PS/2 touchpad that freezes the keyboard after the
+        // first AUX packet.  Keep the auxiliary interface disabled instead of
+        // restoring the firmware's bit.
+        const u8 host_config = static_cast<u8>(restored | config_aux_disable);
+
+        result = write_config(host_config);
 
         if (result != ps2_error::none)
             return result;
 
-        result = verify_config(restored, (restored & config_aux_disable) != 0);
+        result = verify_config(host_config);
 
         if (result != ps2_error::none)
             return result;
 
-        const u8 enabled = static_cast<u8>(restored & ~config_keyboard_disable);
+        const u8 enabled = static_cast<u8>(host_config & ~config_keyboard_disable);
 
         result = write_config(enabled);
 
@@ -492,7 +501,16 @@ namespace astia::ps2 {
         if (!_config_valid)
             return fail(ps2_error::invalid);
 
-        return write_config(static_cast<u8>(_config | config_keyboard_irq));
+        const ps2_error result =
+            write_config(static_cast<u8>(_config | config_keyboard_irq));
+
+        if (result != ps2_error::none)
+            return result;
+
+        // A byte that arrived while the IRQs were still masked must not hold
+        // the output buffer when IRQ1 is unmasked; without an IRQ12 reader it
+        // would block the keyboard forever.
+        return flush_output() ? ps2_error::none : _last_error;
     }
 
     ps2_error ps2_controller::disable_interrupt() {

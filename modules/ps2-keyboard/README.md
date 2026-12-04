@@ -41,8 +41,15 @@ address space active.
   set 2, and is explicitly enabled for scanning with `F4`.
 - The keyboard interface is disabled (`AD`) before the command byte is
   captured, then the aux port is disabled (`A7`) and the captured value is
-  cross-checked. The original aux-enable bit is preserved, so an enabled PS/2
-  mouse is restored rather than silently disabled.
+  cross-checked.
+- The aux interface stays disabled in the configuration written back to the
+  controller, even when the firmware had enabled it. The module owns the whole
+  `0x60`/`0x64` window for its lifetime and routes only IRQ1, so nothing ever
+  reads IRQ12 data. An unread aux byte keeps the shared output buffer full, and
+  the controller cannot deliver a keyboard byte while it is full: the first
+  TrackPoint/PS/2 touchpad packet would freeze the keyboard. A future aux
+  driver has to take over both ports; preserving the firmware bit silently is
+  not enough.
 - Config replies are accepted only when the reserved bits are clear and the
   inhibited ports report disabled, so an in-flight scan byte is drained, never
   stored as the command byte.
@@ -58,6 +65,9 @@ address space active.
   the module reports ready, and IRQ1 is unmasked last.
 - The ISR drains a bounded number of output-buffer bytes and filters
   auxiliary bytes, parity/timeout failures and non-scan-code protocol bytes.
+- `enable_interrupt` flushes any byte that arrived while IRQ1 was masked after
+  writing the IRQ-enable configuration, so a stale output byte cannot hold the
+  controller once the module unmasks the line.
 - No unrestricted `pio_bus` or `device_pio` is exposed. The module asks for
   its own `0x60`/`0x64` range with `astia::dev::claim_io_window()` and passes
   the granted window to the controller; the window rejects ports outside it.
