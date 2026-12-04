@@ -16,13 +16,14 @@ namespace astia::arch {
         constexpr u32 plane_ctl_offset    = 0x180;
         constexpr u32 plane_stride_offset = 0x188;
         constexpr u32 plane_surf_offset   = 0x19C;
+        constexpr u32 plane_live_offset   = 0x1AC;
         constexpr u32 plane_window_base   = 0x70000;
         constexpr u32 plane_window_bytes  = 0x3000;
         constexpr u32 plane_enable        = 1ull << 31;
         constexpr u32 plane_tiling_mask   = 7u << 10;
 
         volatile u32* g_scanout_register = nullptr;
-        u64           g_aperture_base    = 0;
+        u64           g_scanout_base     = 0;
 
         bool find_vga(pci_bdf& vga) {
             vga = pci_bdf{0, 2, 0};
@@ -64,12 +65,15 @@ namespace astia::arch {
         /// Locate the enabled primary plane whose surface lives in our
         /// aperture. The register mapping is moved into `out` so the surface
         /// pointer stays valid for the framebuffer's lifetime.
-        bool locate_scanout(u64 gttmmio, u64 aperture, usz visible_size,
-                            framebuffer_writeback& out) {
+        bool locate_scanout(u64 gttmmio, u64 aperture, u64 aperture_base,
+                            u64& scanout_base, framebuffer_writeback& out) {
             auto regs =
                 hw::mmio_mapping::map(gttmmio + plane_window_base, plane_window_bytes);
-            if (!regs)
+            if (!regs) {
+                astia::log::warning("fb: plane registers unavailable");
+
                 return false;
+            }
 
             auto* window = static_cast<volatile u32*>(regs.value.base());
 
@@ -79,19 +83,43 @@ namespace astia::arch {
                 const u32 ctl     = window[(local + plane_ctl_offset) / 4];
                 const u32 stride  = window[(local + plane_stride_offset) / 4];
                 const u32 address = window[(local + plane_surf_offset) / 4];
-
-                if ((ctl & plane_enable) == 0 || (ctl & plane_tiling_mask) != 0)
-                    continue;
+                const u32 live    = window[(local + plane_live_offset) / 4];
 
                 const u64 physical = address & pte_address_mask;
 
-                if (physical < aperture || physical >= aperture + visible_size)
+                astia::log::info(
+                    "fb: pipe %x ctl=%x stride=%u surf=%llx live=%llx ap=%llx", base, ctl,
+                    stride, static_cast<unsigned long long>(physical),
+                    static_cast<unsigned long long>(live & pte_address_mask),
+                    static_cast<unsigned long long>(aperture));
+
+                if ((ctl & plane_enable) == 0) {
+                    astia::log::info("fb: pipe %x disabled", base);
                     continue;
+                }
+
+                if ((ctl & plane_tiling_mask) != 0) {
+                    astia::log::info("fb: pipe %x tiled=%u", base,
+                                     (ctl & plane_tiling_mask) >> 10);
+                    continue;
+                }
+
+                if (physical < aperture || physical >= aperture_base + aperture_limit) {
+                    astia::log::info("fb: pipe %x surface outside aperture", base);
+                    continue;
+                }
+
+                if (physical != aperture)
+                    astia::log::info(
+                        "fb: pipe %x surface offset=%llx", base,
+                        static_cast<unsigned long long>(physical - aperture));
 
                 g_scanout_register   = window + (local + plane_surf_offset) / 4;
-                g_aperture_base      = aperture;
+                g_scanout_base       = physical;
                 out.scanout_register = g_scanout_register;
                 out.scanout_mapping  = static_cast<hw::mmio_mapping&&>(regs.value);
+
+                scanout_base = physical;
 
                 astia::log::info("fb: plane base=%x ctl=%x stride=%u surf=%llx reg=%x",
                                  base, ctl, stride,
@@ -115,7 +143,7 @@ namespace astia::arch {
         if (g_scanout_register == nullptr || offset >= aperture_limit)
             return false;
 
-        *g_scanout_register = static_cast<u32>(g_aperture_base + offset);
+        *g_scanout_register = static_cast<u32>(g_scanout_base + offset);
 
         asm volatile("mfence" ::: "memory");
 
@@ -158,6 +186,14 @@ namespace astia::arch {
         if (aperture - aperture_base >= aperture_limit)
             return false;
 
+        astia::log::info(
+            "fb: diag gtt=%llx apbase=%llx ap=%llx vis=%llu ring=%u row=%llu",
+            static_cast<unsigned long long>(gttmmio),
+            static_cast<unsigned long long>(aperture_base),
+            static_cast<unsigned long long>(aperture),
+            static_cast<unsigned long long>(visible_size), ring_rows,
+            static_cast<unsigned long long>(row_bytes));
+
         const usz visible_pages = (visible_size + page_bytes - 1) / page_bytes;
 
         if (visible_pages == 0 || visible_pages > 0x40000)
@@ -167,13 +203,17 @@ namespace astia::arch {
         usz frame_pages   = visible_pages;
         usz mapping_bytes = visible_size;
 
-        const bool scanout = locate_scanout(gttmmio, aperture, visible_size, out);
+        u64        scanout_base = aperture;
+        const bool scanout =
+            locate_scanout(gttmmio, aperture, aperture_base, scanout_base, out);
+
+        const u64 scanout_delta = scanout_base - aperture_base;
 
         if (scanout && ring_rows > 0 && row_bytes != 0 && row_bytes % page_bytes == 0) {
             const u64 ring_bytes = static_cast<u64>(ring_rows) * row_bytes;
 
             if (ring_bytes / row_bytes == ring_rows &&
-                ring_bytes <= aperture_limit - (aperture - aperture_base) &&
+                ring_bytes <= aperture_limit - scanout_delta &&
                 ring_bytes <= static_cast<u64>(~usz{0})) {
                 const usz pages = static_cast<usz>(ring_bytes) / page_bytes;
 
@@ -191,8 +231,7 @@ namespace astia::arch {
         const usz mapped_pages =
             ring_pages == 0 ? visible_pages : ring_pages + visible_pages;
 
-        if (mapped_pages > 0x40000 ||
-            (aperture - aperture_base) / page_bytes + mapped_pages > 0x20000)
+        if (mapped_pages > 0x40000 || scanout_delta / page_bytes + mapped_pages > 0x20000)
             return false;
 
         const u64 frame = mm::kernel_frames().alloc(frame_pages);
@@ -232,7 +271,7 @@ namespace astia::arch {
 
         auto* ptes = static_cast<volatile u64*>(gtt.value.base());
 
-        const u64 first = (aperture - aperture_base) / page_bytes;
+        const u64 first = scanout_delta / page_bytes;
 
         for (usz index = 0; index < mapped_pages; ++index) {
             const usz source = ring_pages == 0 ? index : index % ring_pages;
