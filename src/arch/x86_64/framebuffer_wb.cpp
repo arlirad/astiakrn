@@ -79,6 +79,25 @@ namespace astia::arch {
 
             auto* window = static_cast<volatile u32*>(regs.value.base());
 
+            u32 dsl_before[3]{};
+            u32 dsl_after[3]{};
+
+            for (u32 index = 0; index < 3; ++index) {
+                dsl_before[index] = window[(pipe_bases[index] - plane_window_base) / 4];
+            }
+
+            for (u32 spin = 0; spin < 200000; ++spin) {
+                asm volatile("pause" ::: "memory");
+            }
+
+            for (u32 index = 0; index < 3; ++index) {
+                dsl_after[index] = window[(pipe_bases[index] - plane_window_base) / 4];
+            }
+
+            astia::log::info("fb: dsl a=%u/%u b=%u/%u c=%u/%u", dsl_before[0],
+                             dsl_after[0], dsl_before[1], dsl_after[1], dsl_before[2],
+                             dsl_after[2]);
+
             for (const u32 pipe : pipe_bases) {
                 const u32 local_pipe = pipe - plane_window_base;
                 const u32 conf       = window[(local_pipe + pipe_conf_offset) / 4];
