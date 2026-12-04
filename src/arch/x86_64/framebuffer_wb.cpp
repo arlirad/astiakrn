@@ -67,7 +67,7 @@ namespace astia::arch {
         /// Locate the enabled linear plane whose surface lives in our
         /// aperture. The register mapping is moved into `out` so the surface
         /// pointer stays valid for the framebuffer's lifetime.
-        bool locate_scanout(u64 gttmmio, u64 aperture, u64 aperture_base,
+        bool locate_scanout(u64 gttmmio, u64 aperture, u64 aperture_base, usz pitch,
                             u64& scanout_base, framebuffer_writeback& out) {
             auto regs =
                 hw::mmio_mapping::map(gttmmio + plane_window_base, plane_window_bytes);
@@ -98,6 +98,14 @@ namespace astia::arch {
                              dsl_after[0], dsl_before[1], dsl_after[1], dsl_before[2],
                              dsl_after[2]);
 
+            const u32 expected_stride = pitch >= 64 ? static_cast<u32>(pitch / 64) : 0;
+
+            bool candidate_valid = false;
+            u32  candidate_pipe  = 0;
+            u32  candidate_plane = 0;
+            u32  candidate_local = 0;
+            u32  candidate_ctl   = 0;
+
             for (const u32 pipe : pipe_bases) {
                 const u32 local_pipe = pipe - plane_window_base;
                 const u32 conf       = window[(local_pipe + pipe_conf_offset) / 4];
@@ -119,6 +127,15 @@ namespace astia::arch {
                         "fb: p%x plane%u ctl=%x stride=%u surf=%llx live=%llx", pipe,
                         plane + 1, ctl, stride, static_cast<unsigned long long>(physical),
                         static_cast<unsigned long long>(live & pte_address_mask));
+
+                    if (!candidate_valid && (ctl & plane_tiling_mask) == 0 &&
+                        (ctl & 0x0F000000u) != 0 && stride == expected_stride) {
+                        candidate_valid = true;
+                        candidate_pipe  = pipe;
+                        candidate_plane = plane + 1;
+                        candidate_local = local;
+                        candidate_ctl   = ctl;
+                    }
 
                     if ((ctl & plane_enable) == 0 || (ctl & plane_tiling_mask) != 0)
                         continue;
@@ -147,6 +164,48 @@ namespace astia::arch {
                 }
             }
 
+            if (candidate_valid) {
+                auto* surf = window + (candidate_local + plane_surf_delta) / 4;
+                auto* live = window + (candidate_local + plane_live_delta) / 4;
+
+                *surf = static_cast<u32>(aperture);
+
+                asm volatile("mfence" ::: "memory");
+
+                u32 seen_live = 0;
+
+                for (u32 spin = 0; spin < 4000000; ++spin) {
+                    seen_live = *live & static_cast<u32>(pte_address_mask);
+
+                    if (seen_live == static_cast<u32>(aperture))
+                        break;
+
+                    asm volatile("pause" ::: "memory");
+                }
+
+                const u32 seen_surf = *surf & static_cast<u32>(pte_address_mask);
+
+                astia::log::info(
+                    "fb: probe p%x plane%u want=%llx read=%llx live=%llx ctl=%x",
+                    candidate_pipe, candidate_plane,
+                    static_cast<unsigned long long>(aperture),
+                    static_cast<unsigned long long>(seen_surf),
+                    static_cast<unsigned long long>(seen_live), candidate_ctl);
+
+                if (seen_live == static_cast<u32>(aperture)) {
+                    g_scanout_register   = surf;
+                    g_scanout_base       = aperture;
+                    out.scanout_register = g_scanout_register;
+                    out.scanout_mapping  = static_cast<hw::mmio_mapping&&>(regs.value);
+
+                    scanout_base = aperture;
+
+                    astia::log::info("fb: scanout adopted from probe");
+
+                    return true;
+                }
+            }
+
             astia::log::warning("fb: no enabled linear plane in aperture");
 
             return false;
@@ -169,7 +228,7 @@ namespace astia::arch {
     }
 
     bool map_framebuffer_writeback(u64 aperture, usz visible_size, u32 ring_rows,
-                                   usz row_bytes, framebuffer_writeback& out) {
+                                   usz row_bytes, usz pitch, framebuffer_writeback& out) {
         if (aperture == 0 || visible_size == 0)
             return false;
 
@@ -223,7 +282,7 @@ namespace astia::arch {
 
         u64        scanout_base = aperture;
         const bool scanout =
-            locate_scanout(gttmmio, aperture, aperture_base, scanout_base, out);
+            locate_scanout(gttmmio, aperture, aperture_base, pitch, scanout_base, out);
 
         const u64 scanout_delta = scanout_base - aperture_base;
 

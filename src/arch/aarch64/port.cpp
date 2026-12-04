@@ -118,7 +118,7 @@ namespace astia::arch {
         return false;
     }
 
-    bool map_framebuffer_writeback(u64, usz, u32, usz, framebuffer_writeback&) {
+    bool map_framebuffer_writeback(u64, usz, u32, usz, usz, framebuffer_writeback&) {
         return false;
     }
 
