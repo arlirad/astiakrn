@@ -7,6 +7,7 @@
 #include <astia/core/timer.hpp>
 #include <astia/dev/tty_input.hpp>
 #include <astia/hw/pci.hpp>
+#include <astia/hw/usb.hpp>
 #include <astia/mm/dma_buffer.hpp>
 #include <astia/module.hpp>
 
@@ -171,6 +172,7 @@ namespace astia::usb::xhci {
             bool                  keyboard_active_           = false;
             bool                  keyboard_transfer_pending_ = false;
             bool                  keyboard_polling_          = false;
+            astia::mm::shptr<astia::hw::usb_device> usb_node_{};
 
             void abandon_dma() {
                 interrupt_memory_.abandon();
@@ -719,6 +721,14 @@ namespace astia::usb::xhci {
                 return true;
             }
 
+            void detach_usb_node() {
+                if (usb_node_) {
+                    usb_node_->detach();
+
+                    usb_node_ = {};
+                }
+            }
+
             void deactivate_keyboard() {
                 {
                     astia::arch::interrupt_spinlock_guard guard(keyboard_lock_);
@@ -732,6 +742,8 @@ namespace astia::usb::xhci {
                 }
 
                 (void) astia::core::detail::quiesce_timer(this);
+
+                detach_usb_node();
             }
 
             public:
@@ -803,6 +815,39 @@ namespace astia::usb::xhci {
                     return -110;
 
                 astia::module::log("usb", "keyboard ready");
+
+                static astia::u32 next_usb_identity = 0;
+                const astia::u32  identity          = next_usb_identity++;
+
+                char name[astia::hw::node::max_name] = "usb:";
+
+                astia::u32 remaining = identity;
+
+                char     digits[10];
+                unsigned digit_count = 0;
+
+                do {
+                    digits[digit_count++] = static_cast<char>('0' + remaining % 10);
+                    remaining /= 10;
+                } while (remaining != 0);
+
+                char* cursor = name + 4;
+
+                while (digit_count != 0) {
+                    *cursor++ = digits[--digit_count];
+                }
+
+                *cursor = '\0';
+
+                detach_usb_node();
+
+                usb_node_ = astia::hw::make_usb_device(name, identity);
+
+                if (usb_node_ && !astia::hw::usb_bus().add_child(usb_node_))
+                    usb_node_ = {};
+
+                astia::module::log("usb", usb_node_ ? "device attached to usb bus"
+                                                    : "usb bus attach unavailable");
 
                 return 0;
             }
