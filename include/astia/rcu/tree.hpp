@@ -21,6 +21,15 @@ namespace astia::rcu {
         T   value{};
     };
 
+    /// Key types accepted by the tree: a trivially copyable value that fits in
+    /// a u32 and can be converted to it.  This covers plain integers, enums,
+    /// and the kernel's domain_id wrappers such as pid_t.
+    template <typename Key>
+    concept tree_key = sizeof(Key) <= sizeof(u64) && std::is_trivially_copyable_v<Key> &&
+                       (std::is_integral_v<Key> || std::is_enum_v<Key> ||
+                        requires(Key key) { raw_id(key); } ||
+                        requires(Key key) { static_cast<u64>(key); });
+
     /// Persistent crit-bit (Patricia) tree with lock-free readers.
     ///
     /// Writers never mutate published nodes.  An update clones only the path
@@ -38,9 +47,7 @@ namespace astia::rcu {
     /// refcount even though the registry no longer references it.
     template <typename Key, typename T>
     class tree {
-        static_assert(std::is_integral_v<Key> && std::is_unsigned_v<Key> &&
-                          sizeof(Key) <= sizeof(u32),
-                      "tree keys are unsigned integers up to 32 bits");
+        static_assert(tree_key<Key>, "tree keys must be 64-bit-like values");
 
         struct node {
             astia::atomic<u32> refs{0};
@@ -102,27 +109,34 @@ namespace astia::rcu {
             return insert_locked(key, generation, value);
         }
 
+        /// Insert a new key or replace the value of an existing one.
+        bool insert_or_assign(Key key, u32 generation, const T& value) {
+            core::spinlock_guard guard(_writer);
+
+            return assign_locked(key, generation, value);
+        }
+
         /// Unlink a key and copy its value into `removed`.  Readers that still
         /// hold the previous root keep their own immutable version of the tree.
         bool remove(Key key, T& removed) {
             core::spinlock_guard guard(_writer);
 
-            const u32 wanted = key_bits(key);
+            const u64 wanted = key_bits(key);
 
             node* root = _root.load(memory_order::relaxed);
             if (root == nullptr)
                 return false;
 
-            node* path[32]{};
+            node* path[64]{};
 
-            u32 sides[32]{};
+            u32 sides[64]{};
 
             u32 depth = 0;
 
             node* current = root;
 
             while (current != nullptr && !current->leaf) {
-                if (depth >= 32)
+                if (depth >= 64)
                     return false;
 
                 path[depth]  = current;
@@ -188,7 +202,7 @@ namespace astia::rcu {
         /// Retain a value for the caller.  The walk is lock-free; the returned
         /// copy owns its own reference for whatever `T` is.
         optional<T> retain(Key key) const {
-            const u32 wanted = key_bits(key);
+            const u64 wanted = key_bits(key);
 
             read_guard guard(*this);
 
@@ -201,7 +215,7 @@ namespace astia::rcu {
         }
 
         bool contains(Key key) const {
-            const u32 wanted = key_bits(key);
+            const u64 wanted = key_bits(key);
 
             read_guard guard(*this);
 
@@ -262,8 +276,71 @@ namespace astia::rcu {
         }
 
         private:
+        bool assign_locked(Key key, u32 generation, const T& value) {
+            const u64 wanted = key_bits(key);
+
+            node* root = _root.load(memory_order::relaxed);
+            if (root == nullptr)
+                return insert_locked(key, generation, value);
+
+            node* path[64]{};
+
+            u32 sides[64]{};
+            u32 depth = 0;
+
+            node* current = root;
+
+            while (current != nullptr && !current->leaf) {
+                if (depth >= 64)
+                    return false;
+
+                path[depth]  = current;
+                sides[depth] = (wanted >> current->bit) & 1u;
+                current      = current->child[sides[depth]];
+
+                ++depth;
+            }
+
+            if (current == nullptr)
+                return false;
+
+            if (key_bits(current->key) != wanted)
+                return insert_locked(key, generation, value);
+
+            node* leaf = make_leaf(key, generation, value);
+            if (leaf == nullptr)
+                return false;
+
+            node* new_root = leaf;
+
+            for (u32 i = depth; i != 0; --i) {
+                node* old = path[i - 1];
+
+                const u32 old_side = sides[i - 1];
+
+                node* clone = allocate_node();
+                if (clone == nullptr) {
+                    release_node(new_root);
+
+                    return false;
+                }
+
+                clone->bit                  = old->bit;
+                clone->child[old_side]      = new_root;
+                clone->child[1u - old_side] = old->child[1u - old_side];
+
+                retain_node(old->child[1u - old_side]);
+
+                new_root = clone;
+            }
+
+            publish(new_root);
+
+            return true;
+        }
+
         bool insert_locked(Key key, u32 generation, const T& value) {
-            const u32 wanted = key_bits(key);
+            const u64 wanted = key_bits(key);
 
             node* root = _root.load(memory_order::relaxed);
             if (root == nullptr) {
@@ -277,15 +354,15 @@ namespace astia::rcu {
                 return true;
             }
 
-            node* path[32]{};
+            node* path[64]{};
 
-            u32 sides[32]{};
+            u32 sides[64]{};
             u32 depth = 0;
 
             node* current = root;
 
             while (current != nullptr && !current->leaf) {
-                if (depth >= 32)
+                if (depth >= 64)
                     return false;
 
                 path[depth]  = current;
@@ -356,12 +433,15 @@ namespace astia::rcu {
             return true;
         }
 
-        static u32 key_bits(Key key) {
-            return static_cast<u32>(key);
+        static u64 key_bits(Key key) {
+            if constexpr (requires { raw_id(key); })
+                return raw_id(key);
+            else
+                return static_cast<u64>(key);
         }
 
-        static u32 highest_bit(u32 value) {
-            return 31u - static_cast<u32>(__builtin_clz(value));
+        static u32 highest_bit(u64 value) {
+            return 63u - static_cast<u32>(__builtin_clzll(value));
         }
 
         static node* allocate_node() {
@@ -405,7 +485,7 @@ namespace astia::rcu {
             return result;
         }
 
-        static node* find_leaf(node* root, u32 wanted) {
+        static node* find_leaf(node* root, u64 wanted) {
             node* current = root;
 
             while (current != nullptr && !current->leaf) {

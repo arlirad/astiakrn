@@ -9117,50 +9117,36 @@ int main(int argc, char** argv) {
             close(in);
 
             int  mapped = 0;
-            int  failed = -1;
             long result = 0;
 
             for (int i = 0; i < 9; ++i) {
                 astia_dl_info info;
 
                 result = astia_dlmap(files[i], 0, &info);
-                if (result <= 0) {
-                    failed = i;
-
-                    break;
-                }
+                if (result <= 0)
+                    return 235;
 
                 bases[i] = (uint64_t) result;
 
                 ++mapped;
             }
 
-            if (failed < 0 || result != -ENOSPC || mapped == 0 || mapped > 8)
+            /* The binding list is dynamic; nine copies must all map.  The old
+               fixed eight-binding table used to reject the ninth with ENOSPC. */
+            if (mapped != 9)
                 return 235;
 
-            if (astia_dlunmap(bases[0]) != 0)
-                return 236;
-
-            astia_dl_info retry;
-
-            result = astia_dlmap(files[failed], 0, &retry);
-            if (result <= 0)
-                return 237;
-
-            for (int i = 1; i < 9; ++i) {
-                if (i != failed && bases[i] != 0 && astia_dlunmap(bases[i]) != 0)
-                    return 238;
+            for (int i = 0; i < 9; ++i) {
+                if (astia_dlunmap(bases[i]) != 0)
+                    return 236;
             }
-
-            if (astia_dlunmap((uint64_t) result) != 0)
-                return 239;
 
             for (int i = 0; i < 9; ++i) {
                 close(files[i]);
                 (void) unlink(paths[i]);
             }
 
-            mark("astia: dl binding enospc ok\n");
+            mark("astia: dl binding growth ok\n");
         }
     }
 

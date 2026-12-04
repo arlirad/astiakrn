@@ -49,6 +49,46 @@ ASTIA_TEST(rcu_tree_insert_if_predicate) {
     ASTIA_CHECK(found.value == 50);
 }
 
+ASTIA_TEST(rcu_tree_accepts_domain_id_keys_and_assign) {
+    tree<astia::pid_t, u32> values;
+
+    const auto pid = astia::pid_from_raw(42);
+
+    ASTIA_CHECK(values.insert(pid, 0, 1));
+    ASTIA_CHECK(values.insert_or_assign(pid, 0, 2));
+
+    auto found = values.retain(pid);
+
+    ASTIA_CHECK(found);
+    ASTIA_CHECK(found.value == 2);
+    ASTIA_CHECK(values.size() == 1);
+}
+
+ASTIA_TEST(rcu_tree_handles_64_bit_keys) {
+    tree<u64, u32> values;
+
+    const u64 keys[] = {1, 0x1'0000'0000ull, 0xffff'ffff'8000'0000ull};
+
+    for (u32 i = 0; i < 3; ++i) {
+        ASTIA_CHECK(values.insert(keys[i], 0, i));
+    }
+
+    for (u32 i = 0; i < 3; ++i) {
+        auto found = values.retain(keys[i]);
+
+        ASTIA_CHECK(found);
+        ASTIA_CHECK(found.value == i);
+    }
+
+    ASTIA_CHECK(values.insert_or_assign(keys[1], 0, 7));
+
+    auto found = values.retain(keys[1]);
+
+    ASTIA_CHECK(found);
+    ASTIA_CHECK(found.value == 7);
+    ASTIA_CHECK(values.size() == 3);
+}
+
 ASTIA_TEST(rcu_tree_handles_sparse_keys_in_order) {
     tree<u32, u32> values;
 
