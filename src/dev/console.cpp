@@ -6,6 +6,7 @@ namespace astia::dev {
         bool             selected            = false;
         bool             framebuffer_console = false;
         console_backend* selected_backend    = nullptr;
+        console_backend* mirror_backend      = nullptr;
     }
 
     void set_framebuffer_console(bool enabled) {
@@ -44,6 +45,7 @@ namespace astia::dev {
             return false;
 
         selected_backend = backend;
+        mirror_backend   = nullptr;
 
         return true;
     }
@@ -51,6 +53,9 @@ namespace astia::dev {
     bool select_console_backend(console_backend* backend) {
         if (backend == nullptr)
             return false;
+
+        if (selected_backend != nullptr && selected_backend != backend)
+            mirror_backend = selected_backend;
 
         selected_backend = backend;
 
@@ -66,7 +71,21 @@ namespace astia::dev {
     }
 
     bool console_putc(u8 byte) {
-        return selected_backend != nullptr && selected_backend->write_byte(byte);
+        bool written = false;
+
+        if (selected_backend != nullptr)
+            written = selected_backend->write_byte(byte);
+
+        (void) console_mirror_putc(byte);
+
+        return written;
+    }
+
+    bool console_mirror_putc(u8 byte) {
+        if (mirror_backend == nullptr || mirror_backend == selected_backend)
+            return false;
+
+        return mirror_backend->write_byte(byte);
     }
 
     mm::shptr<fs::open_file> open_console(u32 flags) {
