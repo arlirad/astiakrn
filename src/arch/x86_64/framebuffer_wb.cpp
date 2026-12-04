@@ -11,16 +11,18 @@ namespace astia::arch {
         constexpr usz page_bytes       = 4096;
         constexpr u64 aperture_limit   = 0x20000000ull;
 
-        // Gen9 primary planes: control/stride/address/surface for pipes A-C.
-        constexpr u32 plane_bases[]       = {0x70000, 0x71000, 0x72000};
-        constexpr u32 plane_ctl_offset    = 0x180;
-        constexpr u32 plane_stride_offset = 0x188;
-        constexpr u32 plane_surf_offset   = 0x19C;
-        constexpr u32 plane_live_offset   = 0x1AC;
-        constexpr u32 plane_window_base   = 0x70000;
-        constexpr u32 plane_window_bytes  = 0x3000;
-        constexpr u32 plane_enable        = 1ull << 31;
-        constexpr u32 plane_tiling_mask   = 7u << 10;
+        // Gen9 plane register layout for pipes A-C, planes 1-3.
+        constexpr u32 pipe_bases[]       = {0x70000, 0x71000, 0x72000};
+        constexpr u32 pipe_conf_offset   = 0x08;
+        constexpr u32 plane_first_offset = 0x180;
+        constexpr u32 plane_stride_delta = 0x08;
+        constexpr u32 plane_surf_delta   = 0x1C;
+        constexpr u32 plane_live_delta   = 0x2C;
+        constexpr u32 planes_per_pipe    = 3;
+        constexpr u32 plane_window_base  = 0x70000;
+        constexpr u32 plane_window_bytes = 0x3000;
+        constexpr u32 plane_enable       = 1ull << 31;
+        constexpr u32 plane_tiling_mask  = 7u << 10;
 
         volatile u32* g_scanout_register = nullptr;
         u64           g_scanout_base     = 0;
@@ -62,7 +64,7 @@ namespace astia::arch {
             return false;
         }
 
-        /// Locate the enabled primary plane whose surface lives in our
+        /// Locate the enabled linear plane whose surface lives in our
         /// aperture. The register mapping is moved into `out` so the surface
         /// pointer stays valid for the framebuffer's lifetime.
         bool locate_scanout(u64 gttmmio, u64 aperture, u64 aperture_base,
@@ -77,59 +79,56 @@ namespace astia::arch {
 
             auto* window = static_cast<volatile u32*>(regs.value.base());
 
-            for (const u32 base : plane_bases) {
-                const u32 local = base - plane_window_base;
+            for (const u32 pipe : pipe_bases) {
+                const u32 local_pipe = pipe - plane_window_base;
+                const u32 conf       = window[(local_pipe + pipe_conf_offset) / 4];
 
-                const u32 ctl     = window[(local + plane_ctl_offset) / 4];
-                const u32 stride  = window[(local + plane_stride_offset) / 4];
-                const u32 address = window[(local + plane_surf_offset) / 4];
-                const u32 live    = window[(local + plane_live_offset) / 4];
+                astia::log::info("fb: pipe %x conf=%x", pipe, conf);
 
-                const u64 physical = address & pte_address_mask;
+                for (u32 plane = 0; plane < planes_per_pipe; ++plane) {
+                    const u32 ctl_offset = pipe + plane_first_offset + plane * 0x100;
+                    const u32 local      = ctl_offset - plane_window_base;
 
-                astia::log::info(
-                    "fb: pipe %x ctl=%x stride=%u surf=%llx live=%llx ap=%llx", base, ctl,
-                    stride, static_cast<unsigned long long>(physical),
-                    static_cast<unsigned long long>(live & pte_address_mask),
-                    static_cast<unsigned long long>(aperture));
+                    const u32 ctl     = window[local / 4];
+                    const u32 stride  = window[(local + plane_stride_delta) / 4];
+                    const u32 address = window[(local + plane_surf_delta) / 4];
+                    const u32 live    = window[(local + plane_live_delta) / 4];
 
-                if ((ctl & plane_enable) == 0) {
-                    astia::log::info("fb: pipe %x disabled", base);
-                    continue;
-                }
+                    const u64 physical = address & pte_address_mask;
 
-                if ((ctl & plane_tiling_mask) != 0) {
-                    astia::log::info("fb: pipe %x tiled=%u", base,
-                                     (ctl & plane_tiling_mask) >> 10);
-                    continue;
-                }
-
-                if (physical < aperture || physical >= aperture_base + aperture_limit) {
-                    astia::log::info("fb: pipe %x surface outside aperture", base);
-                    continue;
-                }
-
-                if (physical != aperture)
                     astia::log::info(
-                        "fb: pipe %x surface offset=%llx", base,
-                        static_cast<unsigned long long>(physical - aperture));
+                        "fb: p%x plane%u ctl=%x stride=%u surf=%llx live=%llx", pipe,
+                        plane + 1, ctl, stride, static_cast<unsigned long long>(physical),
+                        static_cast<unsigned long long>(live & pte_address_mask));
 
-                g_scanout_register   = window + (local + plane_surf_offset) / 4;
-                g_scanout_base       = physical;
-                out.scanout_register = g_scanout_register;
-                out.scanout_mapping  = static_cast<hw::mmio_mapping&&>(regs.value);
+                    if ((ctl & plane_enable) == 0 || (ctl & plane_tiling_mask) != 0)
+                        continue;
 
-                scanout_base = physical;
+                    if (physical < aperture || physical >= aperture_base + aperture_limit)
+                        continue;
 
-                astia::log::info("fb: plane base=%x ctl=%x stride=%u surf=%llx reg=%x",
-                                 base, ctl, stride,
-                                 static_cast<unsigned long long>(physical),
-                                 local + plane_surf_offset);
+                    if (physical != aperture)
+                        astia::log::info(
+                            "fb: p%x plane%u offset=%llx", pipe, plane + 1,
+                            static_cast<unsigned long long>(physical - aperture));
 
-                return true;
+                    g_scanout_register   = window + (local + plane_surf_delta) / 4;
+                    g_scanout_base       = physical;
+                    out.scanout_register = g_scanout_register;
+                    out.scanout_mapping  = static_cast<hw::mmio_mapping&&>(regs.value);
+
+                    scanout_base = physical;
+
+                    astia::log::info("fb: scanout pipe=%x plane=%u surf=%llx reg=%x",
+                                     pipe, plane + 1,
+                                     static_cast<unsigned long long>(physical),
+                                     local + plane_surf_delta);
+
+                    return true;
+                }
             }
 
-            astia::log::warning("fb: no enabled linear primary plane in aperture");
+            astia::log::warning("fb: no enabled linear plane in aperture");
 
             return false;
         }
