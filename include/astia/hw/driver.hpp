@@ -176,10 +176,13 @@ namespace astia::hw {
         i64 unregister_owner(owner_id owner);
 
         /// Probe every matching registration in registration order and bind
-        /// the first one that starts.  A failed start/remove pair leaves no
-        /// binding behind.  Returns 0, -EINVAL, -EEXIST (device already
-        /// bound), -ENOSPC, -ENODEV (no match), or the driver's probe/start
-        /// error.
+        /// the first one that starts.  The device id is claimed under `_lock`
+        /// before the first suspension and stays visible as `claiming` until
+        /// the probe publishes its binding or releases the claim, so a
+        /// concurrent bind of the same device observes it as taken.  A failed
+        /// start/remove pair leaves no binding behind.  Returns 0, -EINVAL,
+        /// -EEXIST (device already claimed or bound), -ENOSPC, -ENODEV (no
+        /// match), or the driver's probe/start error.
         core::task<i64> bind_device(mm::shptr<device_info> device, device_handle& out);
 
         /// Stop and remove one binding.  The caller that claims the binding
@@ -221,10 +224,13 @@ namespace astia::hw {
         }
 
         private:
-        /// Binding lifecycle.  `detaching` is claimed by exactly one release
-        /// caller so the driver teardown body runs once; a refused remove
-        /// restores `bound` so a later call can retry.
-        enum class binding_state : u8 { free, bound, detaching };
+        /// Binding lifecycle.  `claiming` is a device id reserved by one
+        /// bind_device() before it suspends in probe/start; `detaching` is
+        /// claimed by exactly one release caller so the driver teardown body
+        /// runs once; a refused remove restores `bound` so a later call can
+        /// retry.  A device id is `bound` or `claiming` for at most one probe
+        /// at a time.
+        enum class binding_state : u8 { free, claiming, bound, detaching };
 
         enum class release_scope { all, owner };
 
@@ -276,19 +282,53 @@ namespace astia::hw {
             binding_state          state = binding_state::free;
         };
 
+        /// One device id reserved across the suspending probe/start pair.
+        /// `acquire` takes the duplicate check, capacity check and slot
+        /// reservation under one hold of `_lock`, so two binds of the same id
+        /// cannot both pass.  While held, the slot is `claiming`: it counts as
+        /// registered and against capacity, and names the registration under
+        /// test so unregistration is refused.  `commit` publishes the binding;
+        /// destruction otherwise returns the slot to `free`, including when
+        /// the bind coroutine is destroyed parked in probe() or start().
+        class binding_claim {
+            public:
+            binding_claim()                                = default;
+            binding_claim(const binding_claim&)            = delete;
+            binding_claim& operator=(const binding_claim&) = delete;
+
+            ~binding_claim();
+
+            /// Returns 0, -EEXIST when the device is already claimed/bound,
+            /// or -ENOSPC when every binding slot is taken.
+            i64 acquire(driver_registry& registry, const mm::shptr<device_info>& device);
+
+            /// Record the registration the probe is about to enter.  An
+            /// unregistration between candidates must not succeed; the
+            /// registration lease covers the image, this covers the binding.
+            void select(driver_handle value, owner_id owner);
+            void deselect();
+
+            /// Convert the reservation into a bound device and hand out its
+            /// handle.  Returns false only when the claim was already lost.
+            bool commit(driver_handle value, owner_id owner, product_handle& product,
+                        device_handle& out);
+
+            void release();
+
+            private:
+            driver_registry* _registry = nullptr;
+            binding*         _item     = nullptr;
+        };
+
         u32                 take_driver_slot();
         u32                 take_device_slot();
         registration*       registration_for(driver_handle value);
         const registration* registration_for(driver_handle value) const;
         binding*            binding_for(device_handle value);
         const binding*      binding_for(device_handle value) const;
-        bool                device_registered(const mm::shptr<device_info>& device) const;
         bool                registration_is_bound_locked(driver_handle value) const;
         bool                binding_is_bound(const binding& value) const;
         bool binding_is_owned_by(const binding& value, owner_id owner) const;
-        bool attach_binding(driver_handle driver_slot, owner_id owner,
-                            mm::shptr<device_info>& device, product_handle& product,
-                            device_handle& out);
         void finish_binding(binding& value, product_handle& product,
                             mm::shptr<device_info>& device);
         void restore_binding(binding& value);
@@ -301,7 +341,7 @@ namespace astia::hw {
         binding                _bindings[max_devices]{};
         mutable core::spinlock _lock{};
         u32                    _driver_count = 0;
-        u32                    _device_count = 0;
+        u32                    _device_count = 0; // bound + claiming
     };
 
     driver_registry& drivers();

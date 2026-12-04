@@ -2307,20 +2307,24 @@ static void* libc_cancel_sem_worker(void* opaque) {
     return result;
 }
 
-static volatile int          altstack_calls;
-static volatile int          altstack_failed;
-static stack_t               altstack_expected;
-static volatile int          child_info_seen;
-static volatile unsigned int child_status_calls;
-static siginfo_t             child_info;
-static volatile int          user_signal_info_seen;
-static siginfo_t             user_signal_info;
-static volatile uintptr_t    fault_expected_addr;
-static volatile int          fault_expected_code;
-static int                   abort_pipe_write_fd   = -1;
-static int                   sigcont_pipe_write_fd = -1;
-static const char            wx_rodata[]           = "astia-w^x-rodata";
-static unsigned char         wx_data_code[8];
+static volatile int           altstack_calls;
+static volatile int           altstack_failure;
+static volatile int           altstack_failure_errno;
+static volatile uintptr_t     altstack_observed_sp;
+static volatile unsigned long altstack_observed_size;
+static volatile int           altstack_observed_flags;
+static stack_t                altstack_expected;
+static volatile int           child_info_seen;
+static volatile unsigned int  child_status_calls;
+static siginfo_t              child_info;
+static volatile int           user_signal_info_seen;
+static siginfo_t              user_signal_info;
+static volatile uintptr_t     fault_expected_addr;
+static volatile int           fault_expected_code;
+static int                    abort_pipe_write_fd   = -1;
+static int                    sigcont_pipe_write_fd = -1;
+static const char             wx_rodata[]           = "astia-w^x-rodata";
+static unsigned char          wx_data_code[8];
 
 static void wx_fault_handler(int signal_number) {
     (void) signal_number;
@@ -2367,15 +2371,52 @@ static void altstack_handler(int signal_number) {
 
     (void) signal_number;
 
-    if (sigaltstack(NULL, &current) != 0 || current.ss_sp != altstack_expected.ss_sp ||
-        current.ss_size != altstack_expected.ss_size ||
-        (current.ss_flags & SS_ONSTACK) == 0)
-        altstack_failed = 1;
+    if (sigaltstack(NULL, &current) != 0) {
+        altstack_failure_errno = errno;
+        altstack_failure       = 1;
+    }
+    else {
+        altstack_observed_sp    = (uintptr_t) current.ss_sp;
+        altstack_observed_size  = (unsigned long) current.ss_size;
+        altstack_observed_flags = current.ss_flags;
+
+        if (current.ss_sp != altstack_expected.ss_sp)
+            altstack_failure = 2;
+        else if (current.ss_size != altstack_expected.ss_size)
+            altstack_failure = 3;
+        else if ((current.ss_flags & SS_ONSTACK) == 0)
+            altstack_failure = 4;
+    }
 
     ++altstack_calls;
 
     if (altstack_calls == 1)
         raise(SIGUSR1);
+}
+
+static void altstack_report_failure(void) {
+    if (altstack_calls == 0) {
+        mark("astia: altstack handler never ran (calls=%d)\n", altstack_calls);
+
+        return;
+    }
+
+    if (altstack_failure == 0) {
+        mark("astia: altstack handler calls=%d, expected 2\n", altstack_calls);
+
+        return;
+    }
+
+    if (altstack_failure == 1) {
+        mark("astia: altstack query failed errno=%d\n", altstack_failure_errno);
+
+        return;
+    }
+
+    mark("astia: altstack handler ran on sp=%p size=%lu flags=%d, expected sp=%p "
+         "size=%lu flags=SS_ONSTACK\n",
+         (void*) altstack_observed_sp, altstack_observed_size, altstack_observed_flags,
+         altstack_expected.ss_sp, (unsigned long) altstack_expected.ss_size);
 }
 
 static void abort_handler(int signal_number) {
@@ -3423,13 +3464,13 @@ static int exec_argument_limits_check(void) {
     }
 
     {
-        char* oversized = malloc(4097);
+        char* oversized = malloc(128 * 1024 + 1);
         if (oversized == NULL)
             return 345;
 
-        memset(oversized, 'y', 4096);
+        memset(oversized, 'y', 128 * 1024);
 
-        oversized[4096] = '\0';
+        oversized[128 * 1024] = '\0';
 
         char* child_argv[] = {(char*) probe, oversized, NULL};
 
@@ -3476,11 +3517,11 @@ static int exec_argument_limits_check(void) {
         if (fd < 0)
             return 341;
 
-        static char oversized[4097];
+        static char oversized[128 * 1024 + 1];
 
-        memset(oversized, 'r', 4096);
+        memset(oversized, 'r', 128 * 1024);
 
-        oversized[4096] = '\0';
+        oversized[128 * 1024] = '\0';
 
         for (int round = 0; round < 32; ++round) {
             const pid_t child = fork();
@@ -4544,9 +4585,19 @@ int main(int argc, char** argv) {
         action.sa_flags    = SA_ONSTACK;
         action.sa_restorer = 0;
 
-        if (sigaction(SIGUSR1, &action, NULL) != 0 || raise(SIGUSR1) != 0 ||
-            altstack_calls != 2 || altstack_failed)
+        if (sigaction(SIGUSR1, &action, NULL) != 0 || raise(SIGUSR1) != 0) {
+            mark("astia: altstack signal setup failed\n");
+
             return 59;
+        }
+
+        if (altstack_calls != 2 || altstack_failure != 0) {
+            altstack_report_failure();
+
+            return 59;
+        }
+
+        mark("astia: altstack ok calls=%d\n", altstack_calls);
 
         if (sigaltstack(NULL, &old) != 0 || old.ss_flags != 0)
             return 60;
@@ -9066,51 +9117,160 @@ int main(int argc, char** argv) {
             close(in);
 
             int  mapped = 0;
-            int  failed = -1;
             long result = 0;
 
             for (int i = 0; i < 9; ++i) {
                 astia_dl_info info;
 
                 result = astia_dlmap(files[i], 0, &info);
-                if (result <= 0) {
-                    failed = i;
-
-                    break;
-                }
+                if (result <= 0)
+                    return 235;
 
                 bases[i] = (uint64_t) result;
 
                 ++mapped;
             }
 
-            if (failed < 0 || result != -ENOSPC || mapped == 0 || mapped > 8)
+            /* The binding list is dynamic; nine copies must all map.  The old
+               fixed eight-binding table used to reject the ninth with ENOSPC. */
+            if (mapped != 9)
                 return 235;
 
-            if (astia_dlunmap(bases[0]) != 0)
-                return 236;
-
-            astia_dl_info retry;
-
-            result = astia_dlmap(files[failed], 0, &retry);
-            if (result <= 0)
-                return 237;
-
-            for (int i = 1; i < 9; ++i) {
-                if (i != failed && bases[i] != 0 && astia_dlunmap(bases[i]) != 0)
-                    return 238;
+            for (int i = 0; i < 9; ++i) {
+                if (astia_dlunmap(bases[i]) != 0)
+                    return 236;
             }
-
-            if (astia_dlunmap((uint64_t) result) != 0)
-                return 239;
 
             for (int i = 0; i < 9; ++i) {
                 close(files[i]);
                 (void) unlink(paths[i]);
             }
 
-            mark("astia: dl binding enospc ok\n");
+            mark("astia: dl binding growth ok\n");
         }
+    }
+
+    /* 59: a dlmap whose result cannot be copied out must release the image
+       and its binding, so a failed call consumes neither the dynamic-image
+       range nor one of the eight bindings.  A read-only result page passes
+       the pre-map read validation and fails only at copy-out; a null-range
+       result is the negative control for the pre-map path. */
+    {
+        const char* failure_source = "/lib/libc.so";
+
+        const char    baseline_path[] = "/tmp/dl-copyout-base";
+        char          failure_paths[9][40];
+        int           failure_files[9];
+        unsigned char pad_byte = 0xA5;
+
+        if (copy_image_file(failure_source, baseline_path, 0600) != 0)
+            return 240;
+
+        int baseline_out = open(baseline_path, O_WRONLY | O_APPEND);
+        if (baseline_out < 0)
+            return 241;
+
+        for (int byte = 0; byte < 4096; ++byte) {
+            if (write(baseline_out, &pad_byte, 1) != 1) {
+                close(baseline_out);
+
+                return 241;
+            }
+        }
+
+        if (close(baseline_out) != 0)
+            return 241;
+
+        for (int i = 0; i < 9; ++i) {
+            snprintf(failure_paths[i], sizeof failure_paths[i], "/tmp/dl-copyout-%d", i);
+
+            if (copy_image_file(failure_source, failure_paths[i], 0600) != 0)
+                return 242;
+
+            int out = open(failure_paths[i], O_WRONLY | O_APPEND);
+            if (out < 0)
+                return 243;
+
+            for (int byte = 0; byte <= i; ++byte) {
+                if (write(out, &pad_byte, 1) != 1) {
+                    close(out);
+
+                    return 244;
+                }
+            }
+
+            if (close(out) != 0)
+                return 245;
+
+            failure_files[i] = open(failure_paths[i], O_RDONLY);
+
+            if (failure_files[i] < 0)
+                return 246;
+        }
+
+        const int baseline_fd = open(baseline_path, O_RDONLY);
+        if (baseline_fd < 0)
+            return 247;
+
+        astia_dl_info baseline_info;
+
+        const long baseline = astia_dlmap(baseline_fd, 0, &baseline_info);
+
+        if (baseline <= 0 || astia_dlunmap((uint64_t) baseline) != 0)
+            return 248;
+
+        unsigned char* unwritable =
+            mmap(NULL, 4096, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (unwritable == MAP_FAILED)
+            return 249;
+
+        if (astia_dlmap(failure_files[0], 0, (void*) (uintptr_t) 0x1000) != -EFAULT)
+            return 250;
+
+        astia_dl_info probe;
+
+        long mapped = astia_dlmap(baseline_fd, 0, &probe);
+
+        if (mapped != baseline || astia_dlunmap((uint64_t) mapped) != 0)
+            return 251;
+
+        if (astia_dlmap(failure_files[0], 0, (astia_dl_info*) unwritable) != -EFAULT)
+            return 252;
+
+        mapped = astia_dlmap(baseline_fd, 0, &probe);
+
+        if (mapped != baseline || astia_dlunmap((uint64_t) mapped) != 0)
+            return 253;
+
+        for (int i = 1; i < 9; ++i) {
+            if (astia_dlmap(failure_files[i], 0, (astia_dl_info*) unwritable) != -EFAULT)
+                return 254;
+        }
+
+        mapped = astia_dlmap(baseline_fd, 0, &probe);
+
+        if (mapped != baseline || astia_dlunmap((uint64_t) mapped) != 0)
+            return 255;
+
+        const long valid = astia_dlmap(failure_files[0], 0, &probe);
+
+        if (valid <= 0 || probe.base != (uint64_t) valid || probe.span == 0 ||
+            probe.size != sizeof probe || probe.version != ASTIA_DL_INFO_VERSION ||
+            astia_dlunmap((uint64_t) valid) != 0)
+            return 256;
+
+        if (munmap(unwritable, 4096) != 0)
+            return 257;
+
+        close(baseline_fd);
+
+        for (int i = 0; i < 9; ++i) {
+            close(failure_files[i]);
+            (void) unlink(failure_paths[i]);
+        }
+
+        (void) unlink(baseline_path);
+        mark("astia: dlmap copy-out unwind ok\n");
     }
 
     /* 54: the initrd namespace is immutable: create and mutation calls

@@ -10,11 +10,7 @@ if(EXISTS "${ASTIA_KERNEL_SOURCE_DIR}/../kernel")
 else()
     set(ASTIA_SOURCE_TREE_ROOT "${ASTIA_KERNEL_SOURCE_DIR}")
 endif()
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/AstiaCTest.cmake")
-    include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/AstiaCTest.cmake")
-else()
-    include(${ASTIA_KERNEL_SOURCE_DIR}/../cmake/AstiaCTest.cmake)
-endif()
+include("${ASTIA_CMAKE_DIR}/AstiaCTest.cmake")
 
 # Fixture images and helper programs are built by add_custom_command rather
 # than a compiler target, so CMake cannot see their include graph.  Route
@@ -22,7 +18,7 @@ endif()
 # -MMD -MF <output>.d -MT <output> and declares DEPFILE, so a header edit
 # invalidates the fixture instead of leaving a stale test image behind.
 if(NOT COMMAND astia_add_compile_command)
-    include("${ASTIA_KERNEL_SOURCE_DIR}/cmake/AstiaCompile.cmake")
+    include("${ASTIA_CMAKE_DIR}/AstiaCompile.cmake")
 endif()
 
 if(EXISTS "${ASTIA_SOURCE_TREE_ROOT}/docs/manifest.json")
@@ -284,6 +280,15 @@ astia_add_host_test(astia_multiboot2_test multiboot2_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/virt/multiboot2.cpp)
 astia_add_host_test(astia_boot_init_test boot_init_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/init.cpp)
+astia_add_host_test(astia_uki_pe_test uki_pe_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/efi/uki/pe.cpp)
+astia_add_test_label(astia_uki_pe_test "efi;uki;host;deterministic")
+astia_add_host_test(astia_uki_memory_map_test uki_memory_map_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/efi/uki/memory_map.cpp)
+astia_add_test_label(astia_uki_memory_map_test "efi;uki;host;deterministic")
+astia_add_host_test(astia_uki_kernel_image_test uki_kernel_image_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/efi/uki/kernel_image.cpp)
+astia_add_test_label(astia_uki_kernel_image_test "efi;uki;host;deterministic")
 astia_add_host_test(astia_aarch64_fdt_test aarch64_fdt_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/aarch64-virt/fdt.cpp)
 astia_add_host_test(astia_aarch64_page_map_test
@@ -330,6 +335,10 @@ astia_add_host_test(astia_run_queue_test run_queue_test.cpp)
 astia_add_test_label(astia_run_queue_test "host;deterministic")
 astia_add_host_test(astia_wake_test wake_test.cpp)
 astia_add_test_label(astia_wake_test "host;deterministic;proc")
+astia_add_host_test(astia_cpu_offline_test cpu_offline_test.cpp)
+astia_add_test_label(astia_cpu_offline_test "host;deterministic;proc")
+astia_add_host_test(astia_ipi_targets_test ipi_targets_test.cpp)
+astia_add_test_label(astia_ipi_targets_test "arch;host;deterministic;smp")
 add_test(NAME astia_init_launch_shape
         COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/init_launch_shape.py
@@ -350,6 +359,8 @@ astia_add_host_test(astia_atomic_test atomic_test.cpp)
 astia_add_test_label(astia_atomic_test "deterministic;core")
 astia_add_host_test(astia_hook_test hook_test.cpp)
 astia_add_host_test(astia_dl_test dl_test.cpp)
+astia_add_host_test(astia_dl_address_space_test dl_address_space_test.cpp)
+astia_add_test_label(astia_dl_address_space_test "dl;host;deterministic")
 # The loader host tests compile the sibling dl/ sources.
 if(EXISTS "${ASTIA_KERNEL_SOURCE_DIR}/../dl/symcount.c")
 astia_add_host_test(astia_dl_symcount_test dl_symcount_test.cpp
@@ -479,6 +490,12 @@ astia_add_host_test(astia_core_name_test
         core_name_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/name.cpp)
 astia_add_test_label(astia_core_name_test "deterministic;core")
+astia_add_host_test(astia_resume_queue_init_test
+        resume_queue_init_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/init.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp)
+target_compile_definitions(astia_resume_queue_init_test PRIVATE ASTIA_HOST_TEST=1)
+astia_add_test_label(astia_resume_queue_init_test "core;host;deterministic")
 astia_add_host_test(astia_utsname_test utsname_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/identity.cpp)
 add_test(NAME astia_kernel_stack_usage_budget
@@ -690,6 +707,9 @@ astia_add_host_test(astia_process_path_staging_test process_path_staging_test.cp
 astia_add_test_label(astia_process_path_staging_test "deterministic;proc")
 astia_add_host_test(astia_fchdir_access_test fchdir_access_test.cpp)
 astia_add_test_label(astia_fchdir_access_test "deterministic;proc;fs")
+astia_add_host_test(astia_rcu_tree_test rcu_tree_test.cpp)
+target_link_libraries(astia_rcu_tree_test PRIVATE Threads::Threads)
+astia_add_test_label(astia_rcu_tree_test "deterministic;core")
 # cwd_context reaches the arena through path_service's heap-backed scratch, so
 # it uses the same fixed-window registration as the other arena tests.
 astia_add_arena_test(astia_cwd_context_test
@@ -842,6 +862,11 @@ astia_add_host_test(astia_net_test
 target_compile_definitions(astia_net_test PRIVATE ASTIA_HOST_TEST=1)
 set_tests_properties(astia_net_test PROPERTIES TIMEOUT 30)
 
+astia_add_host_test(astia_packet_view_test
+        net_packet_view_test.cpp)
+set_tests_properties(astia_packet_view_test PROPERTIES TIMEOUT 30)
+astia_add_test_label(astia_packet_view_test "net;host;deterministic")
+
 astia_add_host_test(astia_route_test
         route_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/net/route.cpp
@@ -966,7 +991,7 @@ add_test(NAME astia_virtio_blk_warning_flags
 
 # --- ELF fixtures: compile real images with the host toolchain and byte-embed
 # them, so the loader sees genuine gcc output rather than hand-written ELF.
-set(_fix_dir ${CMAKE_CURRENT_BINARY_DIR}/fixtures)
+set(_fix_dir ${ASTIA_TEST_FIXTURES_DIR})
 file(MAKE_DIRECTORY ${_fix_dir})
 set(ASTIA_MODULES_SOURCE_DIR ${ASTIA_KERNEL_SOURCE_DIR}/modules)
 
@@ -1464,6 +1489,11 @@ add_test(NAME astia_kernel_symbol_visibility
                 ${CMAKE_CXX_COMPILER}
                 ${ASTIA_KERNEL_SOURCE_DIR}/scripts/generate_module_symbols.py)
 
+add_test(NAME astia_clang_tidy_ignore_layout
+        COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/clang_tidy_ignore_layout_test.py
+                ${ASTIA_KERNEL_SOURCE_DIR}/.github/scripts/check-clang-tidy.py)
+
 astia_add_host_test(astia_ext4_test
         ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/tests/test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/reader.cpp
@@ -1577,6 +1607,13 @@ astia_add_arena_test(astia_aarch64_boot_memory_test
 astia_add_test_label(astia_aarch64_boot_memory_test "aarch64;host;deterministic")
 astia_add_arena_test(astia_page_map_test
         page_map_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/page_map.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/layout.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+)
+astia_add_arena_test(astia_image_map_test
+        image_map_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/image_map.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/page_map.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/layout.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
@@ -3225,7 +3262,7 @@ if (ARCH STREQUAL "x86_64")
                 "astia: relative ro ok"
                 "astia: exec repeat ok"
                 "astia: dyn tls clone ok"
-                "astia: dl binding enospc ok"
+                "astia: dl binding growth ok"
                 "astia: ifunc ok"
                 "astia: sigpipe ok"
                 "astia: setpgid exec ok"
@@ -3266,7 +3303,7 @@ if (ARCH STREQUAL "x86_64")
                 "astia: exec repeat ok"
                 "astia: exec argv limits ok"
                 "astia: dyn tls clone ok"
-                "astia: dl binding enospc ok"
+                "astia: dl binding growth ok"
         )
 
         astia_add_qemu_boot_test(astia_initrd_boot_zstd
@@ -3285,7 +3322,7 @@ if (ARCH STREQUAL "x86_64")
                 "astia: exec repeat ok"
                 "astia: exec argv limits ok"
                 "astia: dyn tls clone ok"
-                "astia: dl binding enospc ok"
+                "astia: dl binding growth ok"
         )
 
         astia_add_qemu_boot_test(astia_production_init_exit
@@ -3696,7 +3733,7 @@ if (ARCH STREQUAL "x86_64")
                     "-DASTIA_ARCHIVE=${archive}"
                     "-DASTIA_TOUCH_INPUT=${input}"
                     "-DASTIA_BUILD_TARGETS=${ARGN}"
-                    -P ${ASTIA_KERNEL_SOURCE_DIR}/../cmake/initrd_rebuild_guard.cmake)
+                    -P ${ASTIA_CMAKE_DIR}/initrd_rebuild_guard.cmake)
             set_tests_properties(${name} PROPERTIES
                     LABELS "build;initrd;deterministic"
                     FIXTURES_REQUIRED astia-qemu-artifacts

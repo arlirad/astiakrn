@@ -100,6 +100,31 @@ def main():
 
         reject(corrupt_string_terminator)
 
+        def resize_table(corrupted, section_headers, section_table, size):
+            index = next(i for i, section in enumerate(section_headers)
+                         if names[section[0]:].split(b"\0", 1)[0] == b".kernel_symbols")
+            struct.pack_into("<Q", corrupted, section_table + index * shentsize + 32, size)
+
+        oversized = root / "oversized.elf"
+        corrupted = bytearray(data)
+        resize_table(corrupted, sections, shoff, total_size - 1)
+        oversized.write_bytes(corrupted)
+        result = subprocess.run([sys.executable, generator, str(oversized)],
+                                capture_output=True, text=True)
+        assert result.returncode != 0
+        assert "section is too small" in result.stderr
+        assert str(total_size) in result.stderr, result.stderr
+        assert "virt-x86_64.ld" in result.stderr, result.stderr
+
+        exact = root / "exact.elf"
+        corrupted = bytearray(data)
+        resize_table(corrupted, sections, shoff, total_size)
+        exact.write_bytes(corrupted)
+        result = subprocess.run([sys.executable, generator, str(exact)],
+                                capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+        assert "warning: .kernel_symbols is" in result.stderr, result.stderr
+
 
 if __name__ == "__main__":
     main()

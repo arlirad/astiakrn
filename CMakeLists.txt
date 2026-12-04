@@ -26,6 +26,26 @@ endif()
 set(ASTIA_KERNEL_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}" CACHE INTERNAL
         "Astia kernel source directory")
 
+# CMake modules live in cmake/ inside the kernel checkout; the monorepo keeps
+# them one level up, beside kernel/.  Resolve the directory once from a file
+# both layouts contain and fail loudly if neither candidate has it.
+set(ASTIA_CMAKE_DIR "${ASTIA_KERNEL_SOURCE_DIR}/cmake")
+if(NOT EXISTS "${ASTIA_CMAKE_DIR}/initrd_rebuild_guard.cmake")
+    set(ASTIA_CMAKE_DIR "${ASTIA_KERNEL_SOURCE_DIR}/../cmake")
+endif()
+if(NOT EXISTS "${ASTIA_CMAKE_DIR}/initrd_rebuild_guard.cmake")
+    message(FATAL_ERROR
+            "Astia: initrd_rebuild_guard.cmake not found; looked for "
+            "${ASTIA_KERNEL_SOURCE_DIR}/cmake/initrd_rebuild_guard.cmake and "
+            "${ASTIA_KERNEL_SOURCE_DIR}/../cmake/initrd_rebuild_guard.cmake")
+endif()
+
+# Generated test fixtures live in the tests subdirectory's build tree in both
+# layouts: <build>/tests/fixtures standalone, <build>/kernel/tests/fixtures
+# when the monorepo includes the kernel as a subproject.
+set(ASTIA_TEST_FIXTURES_DIR "${CMAKE_CURRENT_BINARY_DIR}/tests/fixtures" CACHE INTERNAL
+        "Astia generated test fixtures directory")
+
 # Global settings
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -38,7 +58,7 @@ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-exceptions -fno-rtti -mgeneral-regs
 # Host-side unit tests (built with the system toolchain, run via CTest).
 option(ASTIA_BUILD_TESTS "Build and register host-side unit tests" OFF)
 
-include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/AstiaCTest.cmake)
+include(${ASTIA_CMAKE_DIR}/AstiaCTest.cmake)
 
 # CTest only records add_test() calls made after enable_testing() in this
 # directory tree, so enable it before the first subtree that registers tests.

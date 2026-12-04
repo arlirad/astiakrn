@@ -53,6 +53,9 @@ namespace astia::proc {
     process* kernel_process();
     process* current_process();
     thread*  current_thread();
+    /// Current thread of `cpu_index`, whether or not it is this CPU.  Used by
+    /// the scheduler to refuse to offline a CPU that is still executing.
+    thread* current_thread_on(u32 cpu_index);
     /// Snapshot the calling process's CPU accounting.  Returns false when
     /// there is no current process (kernel bootstrap, host tests).
     bool  current_cpu_usage(cpu_usage& usage);
@@ -62,7 +65,7 @@ namespace astia::proc {
     /// starts at 1).  spawnve and fork both draw from here.
     pid_t allocate_pid();
     /// Insert a process into the registry.  Fails when it is full.
-    bool register_process(const mm::shptr<process>& value, u64 nproc_limit = ~u64{0});
+    bool register_process(const mm::shptr<process>& value);
     /// Remove a process that failed before its first thread could be
     /// published.  The caller must retain another reference to `value`.
     bool unregister_process(process* value);

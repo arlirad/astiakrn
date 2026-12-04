@@ -1,3 +1,4 @@
+#include <astia/arch/spinlock_guard.hpp>
 #include <astia/fs.hpp>
 #include <astia/io/request_queue.hpp>
 #include <astia/mapping.hpp>
@@ -11,7 +12,7 @@ namespace astia::io {
         if (!request.stable())
             return false;
 
-        core::spinlock_guard guard(_lock);
+        arch::interrupt_spinlock_guard guard(_lock);
 
         if (_count >= max_pending)
             return false;
@@ -31,8 +32,8 @@ namespace astia::io {
     }
 
     void request_queue::cancel(request& request) {
-        core::spinlock_guard guard(_lock);
-        io::request*         previous = nullptr;
+        arch::interrupt_spinlock_guard guard(_lock);
+        io::request*                   previous = nullptr;
 
         for (io::request* entry = _head; entry != nullptr; entry = entry->_queue_next) {
             if (entry != &request) {
@@ -102,13 +103,13 @@ namespace astia::io {
     }
 
     bool request_queue::empty() {
-        core::spinlock_guard guard(_lock);
+        arch::interrupt_spinlock_guard guard(_lock);
 
         return _count == 0;
     }
 
     bool request_queue::full() {
-        core::spinlock_guard guard(_lock);
+        arch::interrupt_spinlock_guard guard(_lock);
 
         return _count >= max_pending;
     }
@@ -118,7 +119,7 @@ namespace astia::io {
             io::request* entry = nullptr;
 
             {
-                core::spinlock_guard guard(_lock);
+                arch::interrupt_spinlock_guard guard(_lock);
 
                 entry = _head;
                 if (entry == nullptr)
@@ -136,7 +137,7 @@ namespace astia::io {
             if (drive(*entry))
                 continue;
 
-            core::spinlock_guard guard(_lock);
+            arch::interrupt_spinlock_guard guard(_lock);
 
             // Keep FIFO order: a request that is not ready stays at the
             // head, not the tail.  Otherwise every idle poll would rotate

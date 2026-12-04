@@ -2,6 +2,7 @@
 #include <astia/api/syscalls.h>
 
 #include "../dl.hpp"
+#include "dlmap_unwind.hpp"
 #include "proc/proc.hpp"
 #include "user_mem.hpp"
 
@@ -42,7 +43,14 @@ namespace astia::dl::syscalls {
             info.phnum   = mapped.value.phnum;
             info.phent   = mapped.value.phent;
 
-            if (!sys::copy_out(range.value.bytes(), &info))
+            const bool published = detail::copy_info_or_unmap(
+                range.value.bytes(), &info, mapped.value.base,
+                [](span<u8> destination, const void* source) {
+                    return sys::copy_out(destination, source);
+                },
+                [process](u64 base) { return astia::dl::unmap(*process, base) == 0; });
+
+            if (!published)
                 co_return -EFAULT;
 
             co_return static_cast<i64>(mapped.value.base);

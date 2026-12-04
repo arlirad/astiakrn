@@ -140,7 +140,6 @@ namespace astia::io::aio::operations {
                 }
 
                 handle = fs::open_path(resolved);
-
                 if (!handle) {
                     char child[256]{};
 
@@ -185,8 +184,13 @@ namespace astia::io::aio::operations {
             if (!handle->parent() && path_only == nullptr)
                 co_return -ENOSYS;
 
-            const long size = handle->parent() ? handle->size() : 0;
-            if (size < 0)
+            long size = handle->parent() ? handle->size() : 0;
+
+            // An unseekable file (tty, pipe, socket) has no byte size; that is
+            // metadata, not an error, so fstat still succeeds with st_size 0.
+            if (size == -ESPIPE)
+                size = 0;
+            else if (size < 0)
                 co_return static_cast<i32>(size);
 
             // The range was validated above; this is the write it licensed.

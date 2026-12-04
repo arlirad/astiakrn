@@ -1,5 +1,6 @@
 #include "dl/dl.hpp"
 #include "dl/dl_registry.hpp"
+#include "dl/syscalls/dlmap_unwind.hpp"
 #include "support/test.hpp"
 
 namespace {
@@ -205,4 +206,134 @@ ASTIA_TEST(dl_adopt_replace_policy_clears_the_target_for_an_empty_staging_row) {
     ASTIA_CHECK(released == 1);
     ASTIA_CHECK(rows.find(&target) == nullptr);
     ASTIA_CHECK(rows.find(&staging) != nullptr);
+}
+
+ASTIA_TEST(dlmap_result_copy_failure_unmaps_the_image) {
+    constexpr astia::u64 base = 0x700000000000ull;
+
+    astia::u64 unmapped = 0;
+    astia::u32 unmaps   = 0;
+
+    const bool published = astia::dl::syscalls::detail::copy_info_or_unmap(
+        astia::span<astia::u8>{}, &base, base,
+        [](astia::span<astia::u8>, const void*) { return false; },
+        [&unmapped, &unmaps](astia::u64 value) {
+            unmapped = value;
+
+            ++unmaps;
+
+            return true;
+        });
+
+    ASTIA_CHECK(!published);
+    ASTIA_CHECK(unmaps == 1);
+    ASTIA_CHECK(unmapped == base);
+}
+
+ASTIA_TEST(dlmap_result_copy_success_keeps_the_image) {
+    constexpr astia::u64 value = 0x1122334455667788ull;
+    astia::u8            destination[sizeof(value)]{};
+    astia::u32           unmaps = 0;
+
+    const bool published = astia::dl::syscalls::detail::copy_info_or_unmap(
+        astia::span<astia::u8>(destination, sizeof destination), &value, 0x5000,
+        [](astia::span<astia::u8> out, const void* source) {
+            const auto* bytes = static_cast<const astia::u8*>(source);
+
+            for (astia::usz i = 0; i < out.length(); ++i) {
+                out[i] = bytes[i];
+            }
+
+            return true;
+        },
+        [&unmaps](astia::u64) {
+            ++unmaps;
+
+            return true;
+        });
+
+    ASTIA_CHECK(published);
+    ASTIA_CHECK(unmaps == 0);
+
+    astia::u64 copied = 0;
+
+    for (astia::usz i = 0; i < sizeof copied; ++i) {
+        reinterpret_cast<astia::u8*>(&copied)[i] = destination[i];
+    }
+
+    ASTIA_CHECK(copied == value);
+}
+
+ASTIA_TEST(dlmap_repeated_copy_failures_return_to_baseline) {
+    constexpr astia::u64 baseline = 0x700000000000ull;
+    constexpr astia::u64 stride   = 0x200000;
+
+    astia::u64 next = baseline;
+    astia::u32 live = 0;
+
+    const auto map_image = [&next, &live] {
+        const astia::u64 base = next;
+
+        next += stride;
+
+        ++live;
+
+        return base;
+    };
+
+    const auto unmap_image = [&next, &live](astia::u64 base) {
+        ASTIA_CHECK(base + stride == next);
+
+        next = base;
+
+        --live;
+
+        return true;
+    };
+
+    for (astia::u32 attempt = 0; attempt < 32; ++attempt) {
+        const astia::u64 base = map_image();
+
+        const bool published = astia::dl::syscalls::detail::copy_info_or_unmap(
+            astia::span<astia::u8>{}, &base, base,
+            [](astia::span<astia::u8>, const void*) { return false; }, unmap_image);
+
+        ASTIA_CHECK(!published);
+        ASTIA_CHECK(live == 0);
+    }
+
+    ASTIA_CHECK(next == baseline);
+}
+
+ASTIA_TEST(dlmap_mapping_guard_unwinds_without_an_explicit_release) {
+    astia::u64 unmapped = 0;
+    astia::u32 unmaps   = 0;
+
+    {
+        astia::dl::syscalls::detail::mapping_guard guard(
+            0x42, [&unmapped, &unmaps](astia::u64 base) {
+                unmapped = base;
+
+                ++unmaps;
+
+                return true;
+            });
+
+        ASTIA_CHECK(unmaps == 0);
+    }
+
+    ASTIA_CHECK(unmaps == 1);
+    ASTIA_CHECK(unmapped == 0x42);
+
+    {
+        astia::dl::syscalls::detail::mapping_guard guard(0x43, [&unmaps](astia::u64) {
+            ++unmaps;
+
+            return true;
+        });
+
+        guard.dismiss();
+    }
+
+    ASTIA_CHECK(unmaps == 1);
 }

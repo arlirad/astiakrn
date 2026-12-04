@@ -95,9 +95,11 @@ SECTIONS
     }
 
     /* Handler descriptors are link-time data with function-pointer
-     * relocations. Keep them in a named, mapped read-only section so lld
-     * cannot place the orphan input section at an unmapped low address. */
-    . = ALIGN(8);
+     * relocations. Keep them in a named, mapped section so lld
+     * cannot place the orphan input section at an unmapped low address.
+     * Page-align the boundary: the paging step maps permissions per page and
+     * treats this span as writable, separate from the read-only rodata. */
+    . = ALIGN(4096);
     .aio_handlers : AT(ADDR(.aio_handlers) - kernel_image_base) {
         __start_astia_aio_handlers = .;
         KEEP(*(astia_aio_handlers))
@@ -116,13 +118,21 @@ SECTIONS
 
     /* Filled after the final link from this image's own ELF symtab. The
      * reserved bytes keep the linked addresses stable while the build tool
-     * writes the exact names and addresses into the loadable image. */
+     * writes the exact names and addresses into the loadable image.
+     *
+     * The reservation is deliberately generous: the table's size grows with
+     * every exported symbol, and GCC emits roughly 500 more default-visibility
+     * weak template instantiations than Clang for the same sources. At 512 KiB
+     * a GCC build of the tree sat ~0.1% below the limit, so any change adding
+     * a handful of symbols failed to link with a bare "section is too small".
+     * The generator warns at 85% and fails with the exact numbers, so growth
+     * is visible long before it becomes urgent. */
     . = ALIGN(8);
     .kernel_symbols : AT(ADDR(.kernel_symbols) - kernel_image_base) {
         __kernel_symbol_table_start = .;
         FILL(0)
         BYTE(0)
-        . += 524287;
+        . += 1048575;
         __kernel_symbol_table_end = .;
     }
 
@@ -156,4 +166,23 @@ SECTIONS
      * reserves [start, end) in physical memory and parks its bitmap right
      * after end. The arch maps that range at image_base + phys. */
     __kernel_end = . - kernel_image_base;
+
+    /* Physical permission-class boundaries inside [__kernel_start, __kernel_end).
+     * Derived here rather than from the ELF program headers: the loader
+     * consumes those, and lld merges .rodata with .data into one RW PT_LOAD. */
+    PROVIDE_HIDDEN(__image_boot_headers_start = __kernel_start);
+    PROVIDE_HIDDEN(__image_boot_headers_end = ADDR(.boot.text));
+    PROVIDE_HIDDEN(__image_boot_text_start = ADDR(.boot.text));
+    PROVIDE_HIDDEN(__image_boot_text_end = ADDR(.boot.rodata));
+    PROVIDE_HIDDEN(__image_boot_rodata_start = ADDR(.boot.rodata));
+    PROVIDE_HIDDEN(__image_boot_rodata_end = ADDR(.boot.bss));
+    PROVIDE_HIDDEN(__image_boot_bss_start = ADDR(.boot.bss));
+    PROVIDE_HIDDEN(__image_boot_bss_end = ADDR(.text) - kernel_image_base);
+    PROVIDE_HIDDEN(__image_text_start = ADDR(.text) - kernel_image_base);
+    PROVIDE_HIDDEN(__image_text_end = ADDR(.rodata) - kernel_image_base);
+    PROVIDE_HIDDEN(__image_rodata_start = ADDR(.rodata) - kernel_image_base);
+    PROVIDE_HIDDEN(__image_rodata_end = ADDR(.aio_handlers) - kernel_image_base);
+    PROVIDE_HIDDEN(__image_tables_start = ADDR(.aio_handlers) - kernel_image_base);
+    PROVIDE_HIDDEN(__image_tables_end = ADDR(.data) - kernel_image_base);
+    PROVIDE_HIDDEN(__image_data_start = ADDR(.data) - kernel_image_base);
 }
