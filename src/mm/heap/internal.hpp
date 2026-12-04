@@ -9,10 +9,15 @@ namespace astia::mm::heap::detail {
     /// One block: header directly precedes the payload. sizeof() is a
     /// multiple of 16, so a 16-aligned region start keeps every payload
     /// 16-byte aligned.
+    inline constexpr u32 block_magic = 0x4c415247; // "LARG"
+
     struct block {
         usz    size; // payload bytes
         block* prev;
         block* next;
+        block* free_next; // free-list links; valid only while `free`
+        block* free_prev;
+        u32    magic; // identifies a live header for O(1) free
         bool   free;
     };
 

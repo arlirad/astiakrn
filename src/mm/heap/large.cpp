@@ -18,6 +18,7 @@ namespace astia::mm::heap::detail {
         arch::interrupt_spinlock_guard guard(_lock);
 
         _head  = nullptr;
+        _free  = nullptr;
         _base  = nullptr;
         _bytes = 0;
         _used  = 0;
@@ -30,15 +31,20 @@ namespace astia::mm::heap::detail {
         _bytes = bytes;
         _used  = 0;
         _head  = nullptr;
+        _free  = nullptr;
 
         if (base == nullptr || bytes < sizeof(block) + alignment)
             return;
 
-        _head       = reinterpret_cast<block*>(base);
-        _head->size = bytes - sizeof(block);
-        _head->prev = nullptr;
-        _head->next = nullptr;
-        _head->free = true;
+        _head            = reinterpret_cast<block*>(base);
+        _head->size      = bytes - sizeof(block);
+        _head->prev      = nullptr;
+        _head->next      = nullptr;
+        _head->free_next = nullptr;
+        _head->free_prev = nullptr;
+        _head->magic     = block_magic;
+        _head->free      = true;
+        _free            = _head;
     }
 
     /// Carve `need` bytes off `b` when the leftover could stand on its own
@@ -54,16 +60,42 @@ namespace astia::mm::heap::detail {
         auto* next =
             reinterpret_cast<block*>(reinterpret_cast<u8*>(b) + sizeof(block) + need);
 
-        next->size = b->size - need - sizeof(block);
-        next->free = true;
-        next->prev = b;
-        next->next = b->next;
+        next->size      = b->size - need - sizeof(block);
+        next->free      = true;
+        next->free_next = nullptr;
+        next->free_prev = nullptr;
+        next->magic     = block_magic;
+        next->prev      = b;
+        next->next      = b->next;
 
         if (next->next != nullptr)
             next->next->prev = next;
 
         b->next = next;
         b->size = need;
+    }
+
+    inline void large_allocator::free_insert(block* b) {
+        b->free_next = _free;
+        b->free_prev = nullptr;
+
+        if (_free != nullptr)
+            _free->free_prev = b;
+
+        _free = b;
+    }
+
+    inline void large_allocator::free_remove(block* b) {
+        if (b->free_prev != nullptr)
+            b->free_prev->free_next = b->free_next;
+        else
+            _free = b->free_next;
+
+        if (b->free_next != nullptr)
+            b->free_next->free_prev = b->free_prev;
+
+        b->free_next = nullptr;
+        b->free_prev = nullptr;
     }
 
     [[noreturn]] inline void
@@ -95,6 +127,8 @@ namespace astia::mm::heap::detail {
             validate_block(guard, w, "coalesce", b->prev, true);
 
         if (b->next != nullptr && b->next->free) {
+            free_remove(b->next);
+
             b->size += sizeof(block) + b->next->size;
             b->next = b->next->next;
 
@@ -105,6 +139,8 @@ namespace astia::mm::heap::detail {
         }
 
         if (b->prev != nullptr && b->prev->free) {
+            free_remove(b->prev);
+
             b->prev->size += sizeof(block) + b->size;
             b->prev->next = b->next;
 
@@ -138,24 +174,46 @@ namespace astia::mm::heap::detail {
 
         const usz budget = w.max_blocks();
 
-        for (block* b = _head; b != nullptr; b = b->next) {
+        if (_free == nullptr) {
+            // Nothing can satisfy the request.  Walk the physical list once
+            // with the budget so a corrupt cycle still traps instead of
+            // silently turning into ENOMEM.
+            for (block* b = _head; b != nullptr; b = b->next) {
+                if (walked++ >= budget)
+                    corrupt(guard, "alloc", b, status_name(block_status::list_cycle));
+            }
+
+            return error_t::enomem;
+        }
+
+        // Only free blocks are candidates, so a live, unfragmented heap is
+        // O(1): splitting the head leaves the remainder at the head again.
+        for (block* b = _free; b != nullptr; b = b->free_next) {
             if (walked++ >= budget)
                 corrupt(guard, "alloc", b, status_name(block_status::list_cycle));
 
             validate_block(guard, w, "alloc", b, false);
 
-            if (b->free && b->size >= need) {
-                validate_block(guard, w, "alloc", b, true);
+            if (b->size < need)
+                continue;
 
-                split(b, need);
+            free_remove(b);
 
-                validate_block(guard, w, "alloc", b, true);
+            validate_block(guard, w, "alloc", b, true);
 
-                b->free = false;
-                _used += b->size;
+            split(b, need);
 
-                return reinterpret_cast<u8*>(b) + sizeof(block);
-            }
+            validate_block(guard, w, "alloc", b, true);
+
+            if (b->next != nullptr && b->next->free)
+                free_insert(b->next);
+
+            b->free      = false;
+            b->free_next = nullptr;
+            b->free_prev = nullptr;
+            _used += b->size;
+
+            return reinterpret_cast<u8*>(b) + sizeof(block);
         }
 
         return error_t::enomem;
@@ -170,40 +228,36 @@ namespace astia::mm::heap::detail {
         if (!_head)
             return;
 
-        // Do not subtract from an arbitrary pointer before proving that it
-        // belongs to this heap.  Apart from accepting interior pointers, that
-        // would make a foreign pointer invoke undefined pointer arithmetic.
-        const usz address = reinterpret_cast<usz>(ptr);
-
-        usz walked = 0;
-
         const window w{_base, _bytes};
 
         if (!w.valid())
             corrupt(guard, "free", _head, status_name(block_status::bad_window));
 
-        const usz budget = w.max_blocks();
+        // The header sits immediately before the payload, so free is O(1).
+        // Stay inside the window before touching it: a foreign pointer must
+        // not turn the subtraction into an invalid read.
+        const usz address = reinterpret_cast<usz>(ptr);
+        const usz begin   = w.begin();
+        const usz end     = w.end();
 
-        for (block* b = _head; b != nullptr; b = b->next) {
-            if (walked++ >= budget)
-                corrupt(guard, "free", b, status_name(block_status::list_cycle));
-
-            validate_block(guard, w, "free", b, false);
-
-            const usz payload = reinterpret_cast<usz>(b) + sizeof(block);
-            if (payload != address)
-                continue;
-
-            if (b->free)
-                return; // double free: ignore
-
-            _used -= b->size;
-            b->free = true;
-
-            coalesce(guard, w, b);
-
+        if (address < begin + sizeof(block) || address >= end ||
+            (address % alignment) != 0)
             return;
-        }
+
+        auto* b = reinterpret_cast<block*>(address - sizeof(block));
+
+        if (b->magic != block_magic || b->free)
+            return;
+
+        validate_block(guard, w, "free", b, false);
+
+        _used -= b->size;
+        b->free = true;
+
+        block* survivor = b->prev != nullptr && b->prev->free ? b->prev : b;
+
+        coalesce(guard, w, b);
+        free_insert(survivor);
     }
 
     usz large_allocator::used() const {
