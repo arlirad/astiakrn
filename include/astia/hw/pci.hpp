@@ -117,9 +117,12 @@ namespace astia::hw {
         pci_interrupt_blocker interrupt_blocker = pci_interrupt_blocker::no_capability;
     };
 
-    class pci_device_info final : public hw::device_info {
+    class pci_device_info final : public hw::device {
         public:
-        explicit pci_device_info(const pci_device& value) : value_(value) {}
+        explicit pci_device_info(const pci_device& value);
+
+        pci_device_info(const pci_device_info&)            = delete;
+        pci_device_info& operator=(const pci_device_info&) = delete;
 
         hw::bus_kind bus() const override {
             return hw::bus_kind::pci;
@@ -155,29 +158,34 @@ namespace astia::hw {
         public:
         static constexpr u32 max_devices = resource_limits::policy::pci_devices;
 
-        void              clear();
-        pci_device*       add(const pci_device& value);
+        void clear();
+
+        /// Add one function.  The registry owns the node; the caller may keep
+        /// a shared reference and attach it to a bus.
+        mm::shptr<pci_device_info> add_shared(const pci_device& value);
+
+        /// Convenience raw pointer for tests that only inspect the registry.
+        pci_device_info* add(const pci_device& value);
+
         pci_device*       find(pci_bdf address);
         const pci_device* find(pci_bdf address) const;
 
-        u32 count() const {
-            return count_;
-        }
+        u32 count() const;
 
-        pci_device* at(u32 index) {
-            return index < count_ ? &devices_[index] : nullptr;
-        }
+        pci_device_info*       at_info(u32 index);
+        const pci_device_info* at_info(u32 index) const;
 
-        const pci_device* at(u32 index) const {
-            return index < count_ ? &devices_[index] : nullptr;
-        }
+        pci_device*       at(u32 index);
+        const pci_device* at(u32 index) const;
 
         private:
-        pci_device devices_[max_devices]{};
-        u32        count_ = 0;
+        mm::shptr<pci_device_info> devices_[max_devices]{};
     };
 
     pci_registry& pci_devices();
+
+    /// The PCI bus node ("pci"), a child of the core bus.
+    bus& pci_bus();
 
     using pci_filter_fn = bool (*)(const pci_device&);
 

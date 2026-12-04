@@ -3,6 +3,7 @@
 #include <astia/common.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/core/task.hpp>
+#include <astia/hw/device.hpp>
 #include <astia/mm/shptr.hpp>
 #include <astia/resource_limits.hpp>
 
@@ -11,25 +12,12 @@ namespace astia::dev {
 }
 
 namespace astia::hw {
-    enum class bus_kind : u8 { unknown, pci };
-
     class product {
         public:
         virtual ~product() = default;
     };
 
     using product_handle = mm::shptr<product>;
-
-    class device_info {
-        public:
-        virtual ~device_info()                                  = default;
-        virtual bus_kind bus() const                            = 0;
-        virtual bool     equals(const device_info& other) const = 0;
-
-        virtual const void* type_tag() const {
-            return nullptr;
-        }
-    };
 
     /// Resource classes a driver may claim through the registry.  The classes
     /// are recorded per registration; the concrete handles land in the staged

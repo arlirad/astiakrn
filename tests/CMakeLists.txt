@@ -805,6 +805,7 @@ astia_add_host_test(astia_pci_mmio_region_test pci_mmio_region_test.cpp)
 
 astia_add_host_test(astia_pci_core_test
         pci_core_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/bus.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/pci.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/pci_ecam.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/driver.cpp
@@ -815,6 +816,7 @@ target_include_directories(astia_pci_core_test PRIVATE ${ASTIA_KERNEL_SOURCE_DIR
 
 astia_add_host_test(astia_pci_test
         pci_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/bus.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/pci.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/pci_ecam.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/driver.cpp
@@ -842,6 +844,10 @@ astia_add_host_test(astia_driver_manager_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
         support/resume_queue_host.cpp)
 target_include_directories(astia_driver_manager_test PRIVATE ${ASTIA_KERNEL_SOURCE_DIR}/src/dev)
+
+astia_add_host_test(astia_hw_node_test
+        hw_node_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/bus.cpp)
 
 astia_add_host_test(astia_net_test
         net_test.cpp
