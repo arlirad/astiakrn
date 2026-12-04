@@ -39,7 +39,14 @@ namespace astia::dev {
     }
 
     bool virtual_tty::tty_putc(u8 byte) {
-        return _backend != nullptr ? _backend->write_byte(byte) : console_putc(byte);
+        if (_backend == nullptr)
+            return console_putc(byte);
+
+        const bool written = _backend->write_byte(byte);
+
+        (void) console_mirror_putc(byte);
+
+        return written;
     }
 
     void virtual_tty::tty_ready() {
