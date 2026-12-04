@@ -460,6 +460,15 @@ namespace astia::io::aio::ring {
         }
     }
 
+    bool cq_post(ring_slot& slot, u64 user_data, i32 result) {
+        if (!slot.layout.post_cqe(slot.map, user_data, result))
+            return false;
+
+        cq_retrigger(slot);
+
+        return true;
+    }
+
     bool cq_post(astia_rings* ring, u64 user_data, i32 result) {
         ring_slot* storage = nullptr;
 
@@ -478,12 +487,7 @@ namespace astia::io::aio::ring {
         if (storage == nullptr)
             return false;
 
-        if (!storage->layout.post_cqe(storage->map, user_data, result))
-            return false;
-
-        cq_retrigger(*storage);
-
-        return true;
+        return cq_post(*storage, user_data, result);
     }
 
     bool cq_post_guarded(astia_rings* ring, u64 user_data, i32 result) {
