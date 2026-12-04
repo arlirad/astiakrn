@@ -286,6 +286,9 @@ astia_add_test_label(astia_uki_pe_test "efi;uki;host;deterministic")
 astia_add_host_test(astia_uki_memory_map_test uki_memory_map_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/efi/uki/memory_map.cpp)
 astia_add_test_label(astia_uki_memory_map_test "efi;uki;host;deterministic")
+astia_add_host_test(astia_uki_kernel_image_test uki_kernel_image_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/efi/uki/kernel_image.cpp)
+astia_add_test_label(astia_uki_kernel_image_test "efi;uki;host;deterministic")
 astia_add_host_test(astia_aarch64_fdt_test aarch64_fdt_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/aarch64-virt/fdt.cpp)
 astia_add_host_test(astia_aarch64_page_map_test
