@@ -37,6 +37,7 @@ set(ASTIA_UKI_OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/astia-uki.efi")
 # compile_commands.json, so the changed-lines clang-tidy job can analyse them.
 add_library(astia_uki_stub OBJECT
         loader.cpp
+        kernel_image.cpp
         main.cpp
         memory_map.cpp
         pe.cpp
