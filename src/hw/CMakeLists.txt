@@ -4,6 +4,7 @@ add_library(hw STATIC
         mmio.cpp
         pci.cpp
         pci_ecam.cpp
+        usb.cpp
         pci_msix.cpp
 )
 
