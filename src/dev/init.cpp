@@ -33,7 +33,10 @@ namespace astia::dev {
 
         astia::log::info("framebuffer: %s", ready ? "ready" : "failed");
 
-        return ready;
+        if (!ready)
+            return false;
+
+        return framebuffer_console_activate();
     }
 
     static bool step_pseudo(init::context&) {

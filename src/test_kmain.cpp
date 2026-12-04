@@ -11,6 +11,7 @@
 
 #include "debug_exit.hpp"
 #include "dev/chr/tty/uart16550.hpp"
+#include "dev/console.hpp"
 #include "mod/module.hpp"
 #include "panic.hpp"
 #include "proc.hpp"
@@ -23,6 +24,10 @@
 
 #ifndef ASTIA_RUN_LIFECYCLE
 #define ASTIA_RUN_LIFECYCLE 1
+#endif
+
+#ifndef ASTIA_FRAMEBUFFER_CONSOLE
+#define ASTIA_FRAMEBUFFER_CONSOLE 0
 #endif
 
 namespace {
@@ -255,6 +260,8 @@ namespace {
     astia::core::task<void> kmain(void* start_info) {
         astia::log::info("version=%s", ASTIA_VERSION_STRING);
         astia::log::info("kmain seed start_info=%p", start_info);
+
+        astia::dev::set_framebuffer_console(ASTIA_FRAMEBUFFER_CONSOLE != 0);
 
         astia::init::context ctx{};
 

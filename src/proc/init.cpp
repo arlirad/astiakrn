@@ -19,4 +19,5 @@ namespace astia::proc {
     }
 } // namespace astia::proc
 
-ASTIA_INIT_STEP(subsystems, proc, astia::proc::step_proc, "uart16550_irq", "core")
+ASTIA_INIT_STEP(subsystems, proc, astia::proc::step_proc, "uart16550_irq", "core",
+                "virtual_tty")
