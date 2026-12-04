@@ -3,15 +3,20 @@
 namespace astia::dev {
     namespace {
         char             selected_path[fs::path_max]{};
-        bool             selected         = false;
-        console_backend* selected_backend = nullptr;
+        bool             selected            = false;
+        bool             framebuffer_console = false;
+        console_backend* selected_backend    = nullptr;
     }
 
-    bool register_console(const char* canonical_path) {
-        return register_console(canonical_path, nullptr);
+    void set_framebuffer_console(bool enabled) {
+        framebuffer_console = enabled;
     }
 
-    bool register_console(const char* canonical_path, console_backend* backend) {
+    bool framebuffer_console_enabled() {
+        return framebuffer_console;
+    }
+
+    bool select_console_path(const char* canonical_path) {
         if (canonical_path == nullptr || canonical_path[0] == '\0')
             return false;
 
@@ -26,7 +31,28 @@ namespace astia::dev {
 
         selected_path[index] = '\0';
         selected             = true;
-        selected_backend     = backend;
+
+        return true;
+    }
+
+    bool register_console(const char* canonical_path) {
+        return register_console(canonical_path, nullptr);
+    }
+
+    bool register_console(const char* canonical_path, console_backend* backend) {
+        if (!select_console_path(canonical_path))
+            return false;
+
+        selected_backend = backend;
+
+        return true;
+    }
+
+    bool select_console_backend(console_backend* backend) {
+        if (backend == nullptr)
+            return false;
+
+        selected_backend = backend;
 
         return true;
     }
@@ -40,7 +66,7 @@ namespace astia::dev {
     }
 
     bool console_putc(u8 byte) {
-        return console_backend_available() && selected_backend->write_byte(byte);
+        return selected_backend != nullptr && selected_backend->write_byte(byte);
     }
 
     mm::shptr<fs::open_file> open_console(u32 flags) {

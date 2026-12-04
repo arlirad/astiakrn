@@ -115,7 +115,8 @@ add_executable(astiakrn_test
         ${ASTIA_SELFTEST_ARCH_SOURCE}
 )
 astia_configure_kernel(astiakrn_test)
-target_compile_definitions(astiakrn_test PRIVATE ASTIA_RUN_SELFTEST=1)
+target_compile_definitions(astiakrn_test PRIVATE ASTIA_RUN_SELFTEST=1
+        ASTIA_FRAMEBUFFER_CONSOLE=0)
 astia_generate_module_symbols(astiakrn_test)
 
 add_executable(astiakrn_runtime
@@ -123,7 +124,8 @@ add_executable(astiakrn_runtime
 )
 astia_configure_kernel(astiakrn_runtime)
 astia_generate_module_symbols(astiakrn_runtime)
-target_compile_definitions(astiakrn_runtime PRIVATE ASTIA_RUN_SELFTEST=0)
+target_compile_definitions(astiakrn_runtime PRIVATE ASTIA_RUN_SELFTEST=0
+        ASTIA_FRAMEBUFFER_CONSOLE=1)
 option(ASTIA_RUNTIME_SKIP_LIFECYCLE "Skip userspace lifecycle for module-only runtime fixtures" OFF)
 if (ASTIA_RUNTIME_SKIP_LIFECYCLE)
     target_compile_definitions(astiakrn_runtime PRIVATE ASTIA_RUN_LIFECYCLE=0)
@@ -135,7 +137,7 @@ add_executable(astiakrn_module_runtime
 astia_configure_kernel(astiakrn_module_runtime)
 astia_generate_module_symbols(astiakrn_module_runtime)
 target_compile_definitions(astiakrn_module_runtime PRIVATE
-        ASTIA_RUN_SELFTEST=0 ASTIA_RUN_LIFECYCLE=0)
+        ASTIA_RUN_SELFTEST=0 ASTIA_RUN_LIFECYCLE=0 ASTIA_FRAMEBUFFER_CONSOLE=1)
 
 add_executable(astiakrn_acpi ${ASTIA_KERNEL_SOURCE_DIR}/tests/acpi_kmain.cpp)
 astia_configure_kernel(astiakrn_acpi)

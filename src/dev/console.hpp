@@ -10,10 +10,20 @@ namespace astia::dev {
         virtual bool write_byte(u8 byte) = 0;
     };
 
-    bool        register_console(const char* canonical_path);
-    bool        register_console(const char* canonical_path, console_backend* backend);
-    const char* selected_console_path();
-    bool        console_backend_available();
-    bool        console_putc(u8 byte);
+    bool register_console(const char* canonical_path);
+    bool register_console(const char* canonical_path, console_backend* backend);
+    /// Change the path used for process standard streams without touching the
+    /// diagnostic console backend.
+    bool select_console_path(const char* canonical_path);
+    /// Replace the backend that receives diagnostic console bytes without
+    /// changing the path used for process standard streams.
+    bool select_console_backend(console_backend* backend);
+    /// Allow the graphical console to take over when a framebuffer exists.
+    /// Test kernels keep the serial console so their QEMU harness can read it.
+    void                     set_framebuffer_console(bool enabled);
+    bool                     framebuffer_console_enabled();
+    const char*              selected_console_path();
+    bool                     console_backend_available();
+    bool                     console_putc(u8 byte);
     mm::shptr<fs::open_file> open_console(u32 flags);
 } // namespace astia::dev
