@@ -115,7 +115,16 @@ namespace astia::io::aio::runner {
                     unlink(*slot_ptr, state.get());
 
                     if (result.kind() == aio_result::state::complete) {
-                        if (ring::cq_post(ring, sqe.user_data, result.value()))
+                        // The continuation can run from another process's
+                        // ready-queue poll; the slot is the stable handle to
+                        // this ring, the user virtual address is not.  Host
+                        // tests drive a slot without its embedded ring, so
+                        // fall back to the ring pointer they pass.
+                        const bool posted =
+                            slot_ptr->layout.valid()
+                                ? ring::cq_post(*slot_ptr, sqe.user_data, result.value())
+                                : ring::cq_post(ring, sqe.user_data, result.value());
+                        if (posted)
                             ring::release_detached_cqe(*slot_ptr, completion_index);
                         else
                             ring::publish_detached_cqe(*slot_ptr, completion_index,
