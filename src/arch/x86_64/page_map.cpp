@@ -51,6 +51,7 @@ namespace astia::arch {
         constexpr u64 entry_write_through = 1ull << 3;
         constexpr u64 entry_cache_disable = 1ull << 4;
         constexpr u64 entry_huge          = 1ull << 7;
+        constexpr u64 entry_pat           = 1ull << 7;
         constexpr u64 entry_global        = 1ull << 8;
         constexpr u64 entry_no_execute    = 1ull << 63;
 
@@ -193,6 +194,9 @@ namespace astia::arch {
 
             if (has_flag(flags, page_flags::cache_disable))
                 bits |= entry_cache_disable;
+
+            if (has_flag(flags, page_flags::write_combining))
+                bits |= entry_pat;
 
             if (has_flag(flags, page_flags::global))
                 bits |= entry_global;

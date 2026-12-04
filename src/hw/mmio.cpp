@@ -74,6 +74,19 @@ namespace astia::hw {
     }
 
     optional<mmio_mapping> mmio_mapping::map(u64 physical, usz length) {
+        return map_with_flags(physical, length, arch::mmio_device_page_flags());
+    }
+
+    optional<mmio_mapping> mmio_mapping::map_framebuffer(u64 physical, usz length) {
+        const arch::page_flags flags = arch::write_combining_supported()
+                                           ? arch::framebuffer_page_flags()
+                                           : arch::mmio_device_page_flags();
+
+        return map_with_flags(physical, length, flags);
+    }
+
+    optional<mmio_mapping> mmio_mapping::map_with_flags(u64 physical, usz length,
+                                                        arch::page_flags leaf_flags) {
         if (length == 0 || physical == mm::frame_allocator::invalid_frame ||
             physical > ~u64{0} - static_cast<u64>(length))
             return error_t::einval;
@@ -118,7 +131,6 @@ namespace astia::hw {
         }
 
         const auto window_range = window_locked().allocate(mapped_bytes);
-
         if (!window_range)
             return window_range.error;
 
@@ -146,8 +158,7 @@ namespace astia::hw {
         }
 
         for (u64 page = 0; page < mapped_bytes; page += mm::page_size) {
-            if (!page_map->map_4k(virtual_base + page, base + page,
-                                  arch::mmio_device_page_flags())) {
+            if (!page_map->map_4k(virtual_base + page, base + page, leaf_flags)) {
                 for (u64 done = 0; done < page; done += mm::page_size) {
                     (void) page_map->unmap(virtual_base + done);
                 }
