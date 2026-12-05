@@ -12,10 +12,7 @@ namespace astia::sys {
     } // namespace
 
     void set_realtime_epoch(i64 seconds) {
-        const u64 hz    = arch::timer_hz();
-        const u64 ticks = arch::timer_ticks();
-
-        const i64 elapsed = hz != 0 ? static_cast<i64>(ticks / hz) : 0;
+        const i64 elapsed = static_cast<i64>(arch::timer_ns() / nanoseconds_per_second);
 
         realtime_base.store(seconds - elapsed, memory_order::release);
     }
@@ -23,19 +20,18 @@ namespace astia::sys {
     /// Shared timer-source boundary retained after the clock syscall handlers
     /// moved to their canonical files under sys/syscalls.
     bool realtime_now(u64& sec, u64& nsec) {
-        const u64 hz = arch::timer_hz();
-        if (hz == 0)
+        if (arch::timer_hz() == 0)
             return false;
 
-        const u64 ticks = arch::timer_ticks();
-        const i64 now =
-            realtime_base.load(memory_order::acquire) + static_cast<i64>(ticks / hz);
+        const u64 ns  = arch::timer_ns();
+        const i64 now = realtime_base.load(memory_order::acquire) +
+                        static_cast<i64>(ns / nanoseconds_per_second);
 
         if (now < 0)
             return false;
 
         sec  = static_cast<u64>(now);
-        nsec = (ticks % hz) * nanoseconds_per_second / hz;
+        nsec = ns % nanoseconds_per_second;
 
         return true;
     }

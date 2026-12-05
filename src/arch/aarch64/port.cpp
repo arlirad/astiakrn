@@ -226,6 +226,20 @@ namespace astia::arch {
         return astia::arch::aarch64::timer::tick_hz;
     }
 
+    u64 timer_ns() {
+        const u32 hz = timer_hz();
+        if (hz == 0)
+            return 0;
+
+        return (timer_ticks() * 1'000'000'000ull) / hz;
+    }
+
+    u32 timer_resolution_ns() {
+        const u32 hz = timer_hz();
+
+        return hz == 0 ? 0 : (1'000'000'000u + hz - 1) / hz;
+    }
+
     timer_source current_timer_source() {
         return timer_source::generic;
     }

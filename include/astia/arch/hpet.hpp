@@ -20,6 +20,9 @@ namespace astia::arch::hpet {
     /// Nanoseconds elapsed since `start_counter`.
     u64 elapsed_ns(u64 start_counter);
 
+    /// Nanoseconds since the HPET counter was initialized.
+    u64 uptime_ns();
+
     u32  comparators();
     bool counter_64();
 } // namespace astia::arch::hpet
