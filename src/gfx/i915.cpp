@@ -15,17 +15,16 @@ namespace astia::gfx {
         constexpr u64 aperture_limit   = 0x20000000ull;
 
         // Gen9 plane register layout for pipes A-C, planes 1-3.
-        constexpr u32 pipe_bases[]        = {0x70000, 0x71000, 0x72000};
-        constexpr u32 plane_first_offset  = 0x180;
-        constexpr u32 plane_stride_delta  = 0x08;
-        constexpr u32 plane_surf_delta    = 0x1C;
-        constexpr u32 plane_offset_delta  = 0x24;
-        constexpr u32 planes_per_pipe     = 3;
-        constexpr u32 plane_window_base   = 0x70000;
-        constexpr u32 plane_window_bytes  = 0x3000;
-        constexpr u32 plane_enable        = 1u << 31;
-        constexpr u32 plane_tiling_mask   = 7u << 10;
-        constexpr u32 FORCEWAKE_MT_ENABLE = 1u << 5;
+        constexpr u32 pipe_bases[]       = {0x70000, 0x71000, 0x72000};
+        constexpr u32 plane_first_offset = 0x180;
+        constexpr u32 plane_stride_delta = 0x08;
+        constexpr u32 plane_surf_delta   = 0x1C;
+        constexpr u32 plane_offset_delta = 0x24;
+        constexpr u32 planes_per_pipe    = 3;
+        constexpr u32 plane_window_base  = 0x70000;
+        constexpr u32 plane_window_bytes = 0x3000;
+        constexpr u32 plane_enable       = 1u << 31;
+        constexpr u32 plane_tiling_mask  = 7u << 10;
 
         bool find_vga(hw::pci_bdf& vga) {
             vga = hw::pci_bdf{0, 2, 0};
@@ -389,47 +388,6 @@ namespace astia::gfx {
 
                     *render_request &= ~0x8000u;
                     *gt_request &= ~0x8000u;
-                }
-
-                // One safe write-only retry: PW_2 request, media forcewake
-                // and the MT enable bit, then only ACK reads.  Do not touch
-                // the power-gated GT state registers here; they block the bus
-                // while the GT is off.
-                if ((render & 1) == 0 || (blitter & 1) == 0) {
-                    auto  well = hw::mmio_mapping::map(_gttmmio + 0x45000, 0x1000);
-                    auto* media_request =
-                        static_cast<volatile u32*>(gt.value.base()) + 0xA270 / 4;
-                    auto* media_ack_value =
-                        static_cast<volatile u32*>(render_ack.value.base()) + 0xD88 / 4;
-
-                    if (well)
-                        static_cast<volatile u32*>(well.value.base())[0x404 / 4] |= 0x2;
-
-                    *gt_request    = FORCEWAKE_MT_ENABLE | 1;
-                    *media_request = 1;
-
-                    asm volatile("mfence" ::: "memory");
-
-                    u32 media = 0;
-
-                    for (u32 spin = 0; spin < 1000000; ++spin) {
-                        blitter = *gt_ack_value;
-                        media   = *media_ack_value;
-
-                        if ((blitter & 1) != 0 || (media & 1) != 0)
-                            break;
-
-                        asm volatile("pause" ::: "memory");
-                    }
-
-                    const u32 well_value =
-                        well ? static_cast<volatile u32*>(well.value.base())[0x404 / 4]
-                             : 0;
-
-                    astia::log::info("gfx: i915 gt media=%x mt=%x well=%x", media,
-                                     blitter, well_value);
-
-                    *media_request = 0;
                 }
 
                 render  = *render_ack_value;
