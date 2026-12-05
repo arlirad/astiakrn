@@ -39,6 +39,8 @@ namespace astia {
             return EDOM;
         case error_t::eexist:
             return EEXIST;
+        case error_t::enoexec:
+            return ENOEXEC;
         case error_t::efault:
             return EFAULT;
         case error_t::eio:
