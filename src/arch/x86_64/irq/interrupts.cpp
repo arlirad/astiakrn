@@ -1,4 +1,5 @@
 #include <astia/arch/cpu.hpp>
+#include <astia/arch/hpet.hpp>
 #include <astia/arch/interrupt_frame.hpp>
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/spinlock_guard.hpp>
@@ -415,6 +416,32 @@ namespace astia::arch {
 
     u32 timer_hz() {
         return tick_hz;
+    }
+
+    u64 timer_ns() {
+        if (hpet::available() && hpet::counter_64())
+            return hpet::uptime_ns();
+
+        const u32 hz = timer_hz();
+        if (hz == 0)
+            return 0;
+
+        return (timer_ticks() * 1'000'000'000ull) / hz;
+    }
+
+    u32 timer_resolution_ns() {
+        if (hpet::available() && hpet::counter_64()) {
+            const u64 hz = hpet::frequency_hz();
+            if (hz != 0) {
+                const u64 ns = (1'000'000'000ull + hz - 1) / hz;
+
+                return ns > 0xFFFFFFFFull ? 0xFFFFFFFFu : static_cast<u32>(ns);
+            }
+        }
+
+        const u32 hz = timer_hz();
+
+        return hz == 0 ? 0 : (1'000'000'000u + hz - 1) / hz;
     }
 
     namespace {

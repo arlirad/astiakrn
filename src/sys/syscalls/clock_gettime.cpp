@@ -17,13 +17,12 @@ namespace astia::sys::syscalls {
             if (!ts_out)
                 return -EFAULT;
 
-            const u64 hz = arch::timer_hz();
-            if (hz == 0)
+            if (arch::timer_hz() == 0)
                 return -EIO;
 
-            const u64 ticks = arch::timer_ticks();
-            i64       sec   = static_cast<i64>(ticks / hz);
-            i64       nsec = static_cast<i64>((ticks % hz) * nanoseconds_per_second / hz);
+            const u64 ns   = arch::timer_ns();
+            i64       sec  = static_cast<i64>(ns / nanoseconds_per_second);
+            i64       nsec = static_cast<i64>(ns % nanoseconds_per_second);
 
             switch (clock_id) {
             case CLOCK_MONOTONIC:
