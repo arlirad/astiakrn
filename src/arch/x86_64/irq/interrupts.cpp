@@ -3,6 +3,7 @@
 #include <astia/arch/interrupt_frame.hpp>
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/spinlock_guard.hpp>
+#include <astia/arch/x86_64/tsc.hpp>
 #include <astia/atomic.hpp>
 #include <astia/common.hpp>
 #include <astia/dbg/panic_report.hpp>
@@ -390,8 +391,14 @@ namespace astia::arch {
         if (x86_64::lapic::start(tick_hz)) {
             current_source      = timer_source::lapic;
             vector_router_ready = true;
+
+            if (!x86_64::tsc::available())
+                (void) x86_64::tsc::calibrate_pit();
         }
         else {
+            if (!x86_64::tsc::available())
+                (void) x86_64::tsc::calibrate_pit();
+
             // No usable LAPIC: the PIT is the tick source, IRQ0 its only
             // unmasked line.
             x86_64::pit::start(tick_hz);
@@ -419,6 +426,9 @@ namespace astia::arch {
     }
 
     u64 timer_ns() {
+        if (x86_64::tsc::available())
+            return x86_64::tsc::uptime_ns();
+
         if (hpet::available() && hpet::counter_64())
             return hpet::uptime_ns();
 
@@ -430,6 +440,15 @@ namespace astia::arch {
     }
 
     u32 timer_resolution_ns() {
+        if (x86_64::tsc::available()) {
+            const u64 hz = x86_64::tsc::frequency_hz();
+            if (hz != 0) {
+                const u64 ns = (1'000'000'000ull + hz - 1) / hz;
+
+                return ns > 0xFFFFFFFFull ? 0xFFFFFFFFu : static_cast<u32>(ns);
+            }
+        }
+
         if (hpet::available() && hpet::counter_64()) {
             const u64 hz = hpet::frequency_hz();
             if (hz != 0) {
