@@ -18,6 +18,10 @@ namespace astia::arch {
         /// backend decides the exact MAIR/descriptor encoding and forces
         /// Device mappings non-executable; x86_64 treats this as a no-op.
         device = 1ull << 7,
+        /// Selects write-combining normal memory where the backend supports
+        /// it. x86_64 encodes this as the PAT bit with PCD/PWT clear, which
+        /// requires IA32_PAT entry 4 to be programmed as WC.
+        write_combining = 1ull << 8,
     };
 
     constexpr page_flags operator|(page_flags a, page_flags b) {

@@ -1,0 +1,234 @@
+#pragma once
+
+#include <astia/boot/framebuffer.hpp>
+#include <astia/common.hpp>
+#include <astia/optional.hpp>
+
+namespace astia::gfx {
+    enum class surface_usage : u32 {
+        none            = 0,
+        scanout         = 1u << 0,
+        cpu_write       = 1u << 1,
+        write_combining = 1u << 2,
+        contiguous      = 1u << 3,
+    };
+
+    constexpr surface_usage operator|(surface_usage a, surface_usage b) {
+        return static_cast<surface_usage>(static_cast<u32>(a) | static_cast<u32>(b));
+    }
+
+    constexpr bool has_usage(surface_usage value, surface_usage flag) {
+        return (static_cast<u32>(value) & static_cast<u32>(flag)) != 0;
+    }
+
+    struct rect {
+        u32 x      = 0;
+        u32 y      = 0;
+        u32 width  = 0;
+        u32 height = 0;
+    };
+
+    /// Memory and format of a surface.  Ring geometry belongs to the scanout,
+    /// not to the surface itself.
+    struct surface_desc {
+        u32                            width  = 0;
+        u32                            height = 0;
+        u32                            pitch  = 0;
+        boot::framebuffer_pixel_format format = boot::framebuffer_pixel_format::bgrx8888;
+        surface_usage usage = surface_usage::cpu_write | surface_usage::write_combining;
+    };
+
+    struct surface_info {
+        u32                            width  = 0;
+        u32                            height = 0;
+        u32                            pitch  = 0;
+        boot::framebuffer_pixel_format format = boot::framebuffer_pixel_format::bgrx8888;
+        u64                            physical    = 0;
+        u64                            gpu_address = 0;
+        usz                            size        = 0;
+        volatile void*                 pixels      = nullptr;
+    };
+
+    /// 2D drawing target handed to renderers.  It is a view, not an owner.
+    struct canvas {
+        volatile void*                 pixels = nullptr;
+        u32                            width  = 0;
+        u32                            height = 0;
+        u32                            pitch  = 0;
+        boot::framebuffer_pixel_format format = boot::framebuffer_pixel_format::bgrx8888;
+
+        bool valid() const {
+            return pixels != nullptr && width != 0 && height != 0 && pitch != 0;
+        }
+    };
+
+    /// Description of a display scanout.  `ring_rows`/`row_height` describe
+    /// the terminal ring; zero means a plain linear scanout.
+    struct scanout_desc {
+        u32                            width          = 0;
+        u32                            visible_height = 0;
+        u32                            pitch          = 0;
+        u32                            ring_rows      = 0;
+        u32                            row_height     = 0;
+        boot::framebuffer_pixel_format format = boot::framebuffer_pixel_format::bgrx8888;
+    };
+
+    class device;
+
+    /// Owning handle for a driver-allocated surface.  Move-only: the
+    /// destructor returns the surface to its device.
+    class surface {
+        public:
+        surface() = default;
+        surface(surface&& other) noexcept;
+        surface& operator=(surface&& other) noexcept;
+        ~surface();
+
+        surface(const surface&)            = delete;
+        surface& operator=(const surface&) = delete;
+
+        const surface_info& info() const {
+            return _info;
+        }
+
+        volatile void* pixels() const {
+            return _info.pixels;
+        }
+
+        u32 handle() const {
+            return _handle;
+        }
+
+        /// Copy a rectangle from another surface owned by the same device.
+        /// The default device implementation is a CPU row copy; a GPU driver
+        /// may override it with a blitter engine.
+        bool blit(const surface& source, const rect& source_rect,
+                  const rect& destination_rect);
+
+        explicit operator bool() const {
+            return _owner != nullptr;
+        }
+
+        private:
+        friend class device;
+
+        device*      _owner  = nullptr;
+        u32          _handle = 0;
+        surface_info _info{};
+    };
+
+    /// A scanout owns its target surface and knows how to pan/present it.
+    class scanout {
+        public:
+        scanout() = default;
+        scanout(scanout&& other) noexcept;
+        scanout& operator=(scanout&& other) noexcept;
+        ~scanout() = default;
+
+        scanout(const scanout&)            = delete;
+        scanout& operator=(const scanout&) = delete;
+
+        const canvas& view() const {
+            return _canvas;
+        }
+
+        u32 ring_rows() const {
+            return _ring_rows;
+        }
+
+        u32 row_bytes() const {
+            return _row_bytes;
+        }
+
+        /// Move the source Y origin by `offset` bytes from the top of the
+        /// target surface.  Linear scanouts reject this.
+        bool pan_bytes(usz offset);
+
+        /// Flush the CPU writes for the given damage rectangle.
+        bool present(const rect& damage);
+
+        bool wait_vblank(u32 timeout_us = 0);
+        bool flush();
+
+        explicit operator bool() const {
+            return _device != nullptr;
+        }
+
+        private:
+        friend class device;
+
+        device* _device = nullptr;
+        surface _target{};
+        canvas  _canvas{};
+        u32     _ring_rows = 0;
+        u32     _row_bytes = 0;
+    };
+
+    /// A display/GPU device.  The console only needs alloc/create_scanout;
+    /// future blitter and memory-management entry points grow here.
+    class device {
+        public:
+        virtual ~device() = default;
+
+        virtual const char* name() const = 0;
+
+        /// Allocate a CPU-writable surface.  Scanout targets are created with
+        /// create_scanout() because they may need a special GTT mapping.
+        virtual optional<surface> alloc_surface(const surface_desc& desc) = 0;
+
+        /// Allocate and map a display scanout.  The returned object owns the
+        /// target surface and provides pan/present/flush.
+        virtual optional<scanout> create_scanout(const scanout_desc& desc) = 0;
+
+        /// Low-level backend for scanout::pan_bytes.
+        virtual bool pan(u32 handle, u32 source_y) = 0;
+
+        /// Push write-combining stores before the display reads them.
+        virtual bool flush() = 0;
+
+        virtual bool wait_vblank(u32 /*timeout_us*/ = 0) {
+            return true;
+        }
+
+        /// Return the surface to the device.  Called by ~surface().
+        virtual void release_surface(u32 handle) = 0;
+
+        /// Copy a rectangle between two surfaces.  The default is a CPU row
+        /// copy through the surface mappings; a GPU driver may override it.
+        virtual bool blit(surface& destination, const surface& source,
+                          const rect& source_rect, const rect& destination_rect);
+
+        protected:
+        surface make_surface(u32 handle, const surface_info& info) {
+            surface result;
+
+            result._owner  = this;
+            result._handle = handle;
+            result._info   = info;
+
+            return result;
+        }
+
+        scanout make_scanout(surface&& target, const canvas& view, u32 ring_rows,
+                             u32 row_bytes) {
+            scanout result;
+
+            result._device    = this;
+            result._target    = static_cast<surface&&>(target);
+            result._canvas    = view;
+            result._ring_rows = ring_rows;
+            result._row_bytes = row_bytes;
+
+            return result;
+        }
+    };
+
+    /// The display device the console should use.  Set by bringup().
+    device* primary();
+
+    /// Fallback device used when the primary cannot create a scanout.
+    device* fallback();
+
+    /// Probe the boot framebuffer's device and publish primary()/fallback().
+    bool bringup(const boot::framebuffer_info& info);
+} // namespace astia::gfx

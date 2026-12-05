@@ -18,6 +18,16 @@ namespace astia::arch {
                page_flags::write_through;
     }
 
+    /// True when the CPU supports PAT entry 4 as write-combining memory.
+    bool write_combining_supported();
+
+    /// Write-combining mapping for a linear framebuffer. The renderer only
+    /// writes pixels, and WC keeps those writes off the uncached slow path.
+    constexpr page_flags framebuffer_page_flags() {
+        return page_flags::present | page_flags::writable | page_flags::no_execute |
+               page_flags::write_combining;
+    }
+
     enum class mmio_borrow_status {
         absent,
         borrowable,
