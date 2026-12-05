@@ -9,6 +9,8 @@ namespace {
     using astia::boot::framebuffer_pixel_format;
     using astia::gfx::device;
     using astia::gfx::rect;
+    using astia::gfx::scanout;
+    using astia::gfx::scanout_desc;
     using astia::gfx::surface;
     using astia::gfx::surface_desc;
     using astia::gfx::surface_info;
@@ -27,14 +29,13 @@ namespace {
 
             surface_info info{};
 
-            info.width     = 2;
-            info.height    = 2;
-            info.pitch     = 8;
-            info.row_bytes = 8;
-            info.format    = framebuffer_pixel_format::bgrx8888;
-            info.physical  = index + 1;
-            info.size      = sizeof(_buffers[index]);
-            info.pixels    = _buffers[index];
+            info.width    = 2;
+            info.height   = 2;
+            info.pitch    = 8;
+            info.format   = framebuffer_pixel_format::bgrx8888;
+            info.physical = index + 1;
+            info.size     = sizeof(_buffers[index]);
+            info.pixels   = _buffers[index];
 
             return make_surface(index + 1, info);
         }
@@ -43,8 +44,8 @@ namespace {
             return false;
         }
 
-        bool scanout(u32, u32, u32) override {
-            return false;
+        optional<scanout> create_scanout(const scanout_desc&) override {
+            return astia::error_t::enosys;
         }
 
         bool flush() override {

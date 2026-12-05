@@ -34,6 +34,51 @@ namespace astia::gfx {
             _owner->release_surface(_handle);
     }
 
+    scanout::scanout(scanout&& other) noexcept
+        : _device(other._device), _target(static_cast<surface&&>(other._target)),
+          _canvas(other._canvas), _ring_rows(other._ring_rows),
+          _row_bytes(other._row_bytes) {
+        other._device    = nullptr;
+        other._ring_rows = 0;
+        other._row_bytes = 0;
+    }
+
+    scanout& scanout::operator=(scanout&& other) noexcept {
+        if (this != &other) {
+            _device    = other._device;
+            _target    = static_cast<surface&&>(other._target);
+            _canvas    = other._canvas;
+            _ring_rows = other._ring_rows;
+            _row_bytes = other._row_bytes;
+
+            other._device    = nullptr;
+            other._ring_rows = 0;
+            other._row_bytes = 0;
+        }
+
+        return *this;
+    }
+
+    bool scanout::pan_bytes(usz offset) {
+        if (_device == nullptr || _ring_rows == 0 || _canvas.pitch == 0 ||
+            offset % _canvas.pitch != 0)
+            return false;
+
+        return _device->pan(_target.handle(), static_cast<u32>(offset / _canvas.pitch));
+    }
+
+    bool scanout::present(const rect&) {
+        return flush();
+    }
+
+    bool scanout::wait_vblank(u32 timeout_us) {
+        return _device != nullptr && _device->wait_vblank(timeout_us);
+    }
+
+    bool scanout::flush() {
+        return _device != nullptr && _device->flush();
+    }
+
     namespace {
         u32 bytes_per_pixel(boot::framebuffer_pixel_format format) {
             return format == boot::framebuffer_pixel_format::rgb888 ||

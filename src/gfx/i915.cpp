@@ -107,9 +107,6 @@ namespace astia::gfx {
                 _aperture      = info.physical_address;
                 _visible_size  = static_cast<usz>(info.pitch) * info.height;
                 _pitch         = info.pitch;
-                _width         = info.width;
-                _height        = info.height;
-                _format        = info.pixel_format;
                 _scanout_base  = _aperture;
 
                 if (_visible_size == 0)
@@ -133,42 +130,14 @@ namespace astia::gfx {
             }
 
             optional<surface> alloc_surface(const surface_desc& desc) override {
-                if (desc.width == 0 || desc.height == 0 || _pitch == 0)
+                if (desc.width == 0 || desc.height == 0)
                     return error_t::einval;
 
-                const usz visible_pages = (_visible_size + page_bytes - 1) / page_bytes;
+                const u32 pitch = desc.pitch != 0 ? desc.pitch : desc.width * 4;
+                const usz bytes = static_cast<usz>(pitch) * desc.height;
+                const usz pages = (bytes + page_bytes - 1) / page_bytes;
 
-                if (visible_pages == 0 || visible_pages > 0x40000)
-                    return error_t::erange;
-
-                usz ring_pages    = 0;
-                usz frame_pages   = visible_pages;
-                usz mapping_bytes = _visible_size;
-
-                if (desc.ring_rows > 0 && desc.row_bytes != 0 &&
-                    desc.row_bytes % page_bytes == 0) {
-                    const u64 ring_bytes =
-                        static_cast<u64>(desc.ring_rows) * desc.row_bytes;
-                    const u64 delta = _scanout_base - _aperture_base;
-
-                    if (ring_bytes / desc.row_bytes == desc.ring_rows &&
-                        ring_bytes <= aperture_limit - delta &&
-                        ring_bytes <= static_cast<u64>(~usz{0})) {
-                        const usz pages = static_cast<usz>(ring_bytes) / page_bytes;
-
-                        if (pages != 0 && pages <= 0x40000) {
-                            ring_pages    = pages;
-                            frame_pages   = pages;
-                            mapping_bytes = static_cast<usz>(ring_bytes);
-                        }
-                    }
-                }
-
-                const usz mapped_pages =
-                    ring_pages == 0 ? visible_pages : ring_pages + visible_pages;
-                const u64 first = (_scanout_base - _aperture_base) / page_bytes;
-
-                if (mapped_pages > 0x40000 || first + mapped_pages > 0x20000)
+                if (pages == 0 || pages > 0x40000)
                     return error_t::erange;
 
                 record* slot = free_record();
@@ -176,23 +145,87 @@ namespace astia::gfx {
                 if (slot == nullptr)
                     return error_t::enospc;
 
-                const u64 frame = mm::kernel_frames().alloc(frame_pages);
+                const u64 frame = mm::kernel_frames().alloc(pages);
+
+                if (frame == mm::frame_allocator::invalid_frame)
+                    return error_t::enomem;
+
+                auto wc = hw::mmio_mapping::map_write_combining(frame, bytes);
+                if (!wc) {
+                    mm::kernel_frames().release(frame, pages);
+
+                    return error_t::enomem;
+                }
+
+                slot->used             = true;
+                slot->handle           = allocate_handle();
+                slot->frame            = frame;
+                slot->pages            = pages;
+                slot->mapping          = static_cast<hw::mmio_mapping&&>(wc.value);
+                slot->info             = surface_info{};
+                slot->info.width       = desc.width;
+                slot->info.height      = desc.height;
+                slot->info.pitch       = pitch;
+                slot->info.format      = desc.format;
+                slot->info.physical    = frame;
+                slot->info.gpu_address = 0;
+                slot->info.size        = bytes;
+                slot->info.pixels      = slot->mapping.base();
+
+                return make_surface(slot->handle, slot->info);
+            }
+
+            optional<scanout> create_scanout(const scanout_desc& desc) override {
+                if (desc.width == 0 || desc.visible_height == 0 || desc.pitch == 0 ||
+                    desc.ring_rows == 0 || desc.row_height == 0)
+                    return error_t::einval;
+
+                const u64 row_bytes_64 = static_cast<u64>(desc.pitch) * desc.row_height;
+
+                if (row_bytes_64 == 0 || row_bytes_64 > ~u32{0} ||
+                    row_bytes_64 % page_bytes != 0)
+                    return error_t::einval;
+
+                const u32 row_bytes  = static_cast<u32>(row_bytes_64);
+                const u64 ring_bytes = static_cast<u64>(desc.ring_rows) * row_bytes;
+
+                if (ring_bytes / row_bytes != desc.ring_rows)
+                    return error_t::erange;
+
+                const usz ring_pages = static_cast<usz>(ring_bytes) / page_bytes;
+                const usz visible_size =
+                    static_cast<usz>(desc.pitch) * desc.visible_height;
+                const usz visible_pages = (visible_size + page_bytes - 1) / page_bytes;
+                const usz mapped_pages  = ring_pages + visible_pages;
+                const u64 delta         = _scanout_base - _aperture_base;
+                const u64 first         = delta / page_bytes;
+
+                if (ring_pages == 0 || ring_pages > 0x40000 || mapped_pages > 0x40000 ||
+                    first + mapped_pages > 0x20000 || ring_bytes > aperture_limit - delta)
+                    return error_t::erange;
+
+                record* slot = free_record();
+
+                if (slot == nullptr)
+                    return error_t::enospc;
+
+                const u64 frame = mm::kernel_frames().alloc(ring_pages);
 
                 if (frame == mm::frame_allocator::invalid_frame)
                     return error_t::enomem;
 
                 asm volatile("wbinvd" ::: "memory");
 
-                auto wc = hw::mmio_mapping::map_write_combining(frame, mapping_bytes);
+                auto wc = hw::mmio_mapping::map_write_combining(frame, ring_bytes);
                 if (!wc) {
-                    mm::kernel_frames().release(frame, frame_pages);
+                    mm::kernel_frames().release(frame, ring_pages);
 
                     return error_t::enomem;
                 }
 
                 auto gtt = hw::mmio_mapping::map(_gttmmio + 0x800000, mapped_pages * 8);
                 if (!gtt) {
-                    mm::kernel_frames().release(frame, frame_pages);
+                    mm::kernel_frames().release(frame, ring_pages);
 
                     return error_t::enomem;
                 }
@@ -201,10 +234,10 @@ namespace astia::gfx {
 
                 usz offset = 0;
 
-                for (; offset + sizeof(u64) <= mapping_bytes; offset += sizeof(u64))
+                for (; offset + sizeof(u64) <= ring_bytes; offset += sizeof(u64))
                     *reinterpret_cast<volatile u64*>(bytes + offset) = 0;
 
-                for (; offset < mapping_bytes; ++offset)
+                for (; offset < ring_bytes; ++offset)
                     bytes[offset] = 0;
 
                 asm volatile("sfence" ::: "memory");
@@ -212,7 +245,7 @@ namespace astia::gfx {
                 auto* ptes = static_cast<volatile u64*>(gtt.value.base());
 
                 for (usz index = 0; index < mapped_pages; ++index) {
-                    const usz source = ring_pages == 0 ? index : index % ring_pages;
+                    const usz source = index % ring_pages;
 
                     ptes[first + index] =
                         ((frame + static_cast<u64>(source) * page_bytes) &
@@ -222,9 +255,6 @@ namespace astia::gfx {
 
                 asm volatile("mfence" ::: "memory");
 
-                // Best-effort GGTT invalidation.  The display already follows
-                // the rewritten PTEs here, but this keeps CPU and display
-                // translations in sync where the register is writable.
                 auto flush = hw::mmio_mapping::map(_gttmmio + 0x101008, 4);
 
                 if (flush) {
@@ -235,34 +265,48 @@ namespace astia::gfx {
                     asm volatile("mfence" ::: "memory");
                 }
 
+                const u64 height = static_cast<u64>(desc.ring_rows) * desc.row_height;
+
+                if (height == 0 || height > ~u32{0}) {
+                    mm::kernel_frames().release(frame, ring_pages);
+
+                    return error_t::erange;
+                }
+
                 slot->used             = true;
                 slot->handle           = allocate_handle();
                 slot->frame            = frame;
-                slot->pages            = frame_pages;
+                slot->pages            = ring_pages;
                 slot->mapping          = static_cast<hw::mmio_mapping&&>(wc.value);
                 slot->info             = surface_info{};
                 slot->info.width       = desc.width;
-                slot->info.height      = desc.height;
-                slot->info.pitch       = _pitch;
-                slot->info.ring_rows   = ring_pages == 0 ? 0 : desc.ring_rows;
-                slot->info.row_bytes   = desc.row_bytes;
+                slot->info.height      = static_cast<u32>(height);
+                slot->info.pitch       = desc.pitch;
                 slot->info.format      = desc.format;
                 slot->info.physical    = frame;
                 slot->info.gpu_address = _scanout_base;
-                slot->info.size        = mapping_bytes;
+                slot->info.size        = static_cast<usz>(ring_bytes);
                 slot->info.pixels      = slot->mapping.base();
 
-                astia::log::info("gfx: i915 surface %ux%u ring=%u", desc.width,
-                                 desc.height, slot->info.ring_rows);
+                auto   target = make_surface(slot->handle, slot->info);
+                canvas view{};
+                view.pixels = target.pixels();
+                view.width  = desc.width;
+                view.height = static_cast<u32>(height);
+                view.pitch  = desc.pitch;
+                view.format = desc.format;
 
-                return make_surface(slot->handle, slot->info);
+                astia::log::info("gfx: i915 scanout %ux%u ring=%u", desc.width,
+                                 static_cast<u32>(height), desc.ring_rows);
+
+                return make_scanout(static_cast<surface&&>(target), view, desc.ring_rows,
+                                    row_bytes);
             }
 
             bool pan(u32 handle, u32 source_y) override {
                 record* slot = find_record(handle);
 
-                if (slot == nullptr || slot->info.ring_rows == 0 ||
-                    _offset_register == nullptr || source_y > 0xFFFF)
+                if (slot == nullptr || _offset_register == nullptr || source_y > 0xFFFF)
                     return false;
 
                 *_offset_register = source_y << 16;
@@ -270,12 +314,6 @@ namespace astia::gfx {
                 asm volatile("mfence" ::: "memory");
 
                 return true;
-            }
-
-            bool scanout(u32, u32, u32) override {
-                // SURF is deliberately never rewritten: a flip there latches
-                // the pre-rewrite GGTT translations on this platform.
-                return false;
             }
 
             bool flush() override {
@@ -538,16 +576,12 @@ namespace astia::gfx {
                 return result;
             }
 
-            u64                            _gttmmio       = 0;
-            u64                            _aperture_base = 0;
-            u64                            _aperture      = 0;
-            u64                            _scanout_base  = 0;
-            usz                            _visible_size  = 0;
-            u32                            _pitch         = 0;
-            u32                            _width         = 0;
-            u32                            _height        = 0;
-            boot::framebuffer_pixel_format _format =
-                boot::framebuffer_pixel_format::bgrx8888;
+            u64 _gttmmio       = 0;
+            u64 _aperture_base = 0;
+            u64 _aperture      = 0;
+            u64 _scanout_base  = 0;
+            usz _visible_size  = 0;
+            u32 _pitch         = 0;
 
             volatile u32*    _surf_register   = nullptr;
             volatile u32*    _offset_register = nullptr;
@@ -594,30 +628,26 @@ namespace astia::gfx {
             }
 
             optional<surface> alloc_surface(const surface_desc&) override {
-                if (!_mapping.valid())
-                    return error_t::enosys;
+                return aperture_surface();
+            }
 
-                surface_info info{};
+            optional<scanout> create_scanout(const scanout_desc&) override {
+                optional<surface> target = aperture_surface();
 
-                info.width       = _width;
-                info.height      = _height;
-                info.pitch       = _pitch;
-                info.ring_rows   = 0;
-                info.row_bytes   = 0;
-                info.format      = _format;
-                info.physical    = _physical;
-                info.gpu_address = _physical;
-                info.size        = _size;
-                info.pixels      = _pixels;
+                if (!target)
+                    return target.error;
 
-                return make_surface(1, info);
+                canvas view{};
+                view.pixels = _pixels;
+                view.width  = _width;
+                view.height = _height;
+                view.pitch  = _pitch;
+                view.format = _format;
+
+                return make_scanout(static_cast<surface&&>(target.value), view, 0, 0);
             }
 
             bool pan(u32, u32) override {
-                return false;
-            }
-
-            bool scanout(u32, u32, u32) override {
                 return false;
             }
 
@@ -632,6 +662,24 @@ namespace astia::gfx {
             }
 
             private:
+            optional<surface> aperture_surface() {
+                if (!_mapping.valid())
+                    return error_t::enosys;
+
+                surface_info info{};
+
+                info.width       = _width;
+                info.height      = _height;
+                info.pitch       = _pitch;
+                info.format      = _format;
+                info.physical    = _physical;
+                info.gpu_address = _physical;
+                info.size        = _size;
+                info.pixels      = _pixels;
+
+                return make_surface(1, info);
+            }
+
             hw::mmio_mapping               _mapping{};
             volatile void*                 _pixels   = nullptr;
             u64                            _physical = 0;

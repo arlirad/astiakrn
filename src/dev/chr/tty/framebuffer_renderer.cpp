@@ -22,43 +22,49 @@ namespace astia::dev {
         }
     }
 
-    bool framebuffer_renderer::valid_info(const boot::framebuffer_info& info) const {
+    bool framebuffer_renderer::valid_canvas(const gfx::canvas& canvas,
+                                            u32                visible_height) const {
         const u32 bytes_per_pixel =
-            info.pixel_format == boot::framebuffer_pixel_format::rgb888 ||
-                    info.pixel_format == boot::framebuffer_pixel_format::bgr888
+            canvas.format == boot::framebuffer_pixel_format::rgb888 ||
+                    canvas.format == boot::framebuffer_pixel_format::bgr888
                 ? 3
                 : 4;
 
-        if (!info.valid() || info.width < 8 || info.width > ~u32{0} / bytes_per_pixel ||
-            info.pitch < info.width * bytes_per_pixel || info.width / 8 == 0)
+        if (!canvas.valid() || canvas.width < 8 ||
+            canvas.width > ~u32{0} / bytes_per_pixel ||
+            canvas.pitch < canvas.width * bytes_per_pixel || canvas.width / 8 == 0)
             return false;
 
-        if (info.width / 8 > max_columns)
+        if (canvas.width / 8 > max_columns)
             return false;
 
-        const u64 bytes = static_cast<u64>(info.pitch) * info.height;
+        if (visible_height == 0 || visible_height > canvas.height)
+            return false;
+
+        const u64 bytes = static_cast<u64>(canvas.pitch) * canvas.height;
 
         return bytes != 0 && bytes <= ~usz{0};
     }
 
-    bool framebuffer_renderer::attach(const boot::framebuffer_info& info,
-                                      volatile void* pixels, const psf_font& font,
-                                      u32 ring_rows) {
-        if (!valid_info(info) || pixels == nullptr || !font.valid() ||
+    bool framebuffer_renderer::attach(const gfx::canvas& canvas, const psf_font& font,
+                                      u32 visible_height, u32 ring_rows) {
+        if (!valid_canvas(canvas, visible_height) || !font.valid() ||
             font.glyph_height() == 0)
             return false;
 
-        const u32 columns = info.width / 8;
-        const u32 rows    = info.height / font.glyph_height();
+        const u32 columns = canvas.width / 8;
+        const u32 rows    = visible_height / font.glyph_height();
 
         if (columns == 0 || rows == 0 || columns > max_columns || rows > max_rows)
             return false;
 
-        if (ring_rows != 0 && ring_rows < rows)
+        if (ring_rows != 0 &&
+            (ring_rows < rows ||
+             static_cast<u64>(ring_rows) * font.glyph_height() > canvas.height))
             ring_rows = 0;
 
-        _pixels        = static_cast<volatile u8*>(pixels);
-        _info          = info;
+        _pixels        = static_cast<volatile u8*>(canvas.pixels);
+        _canvas        = canvas;
         _font          = &font;
         _columns       = columns;
         _rows          = rows;
@@ -66,7 +72,7 @@ namespace astia::dev {
         _cursor_row    = 0;
         _ring_rows     = ring_rows;
         _scroll_base   = 0;
-        _row_bytes     = static_cast<usz>(info.pitch) * font.glyph_height();
+        _row_bytes     = static_cast<usz>(canvas.pitch) * font.glyph_height();
         _cursor_drawn  = false;
         _escape_state  = escape_state::normal;
 
@@ -94,8 +100,8 @@ namespace astia::dev {
             // buffer shows uninitialised memory as a noise strip at the bottom.
             const u32 text_height = _rows * font.glyph_height();
 
-            if (text_height < _info.height)
-                fill_pixel_rows(text_height, _info.height - text_height);
+            if (text_height < _canvas.height)
+                fill_pixel_rows(text_height, _canvas.height - text_height);
         }
 
         show_cursor();
@@ -140,7 +146,7 @@ namespace astia::dev {
         const u32 value        = colour(_background);
 
         for (u32 y = 0; y < glyph_height; ++y) {
-            for (u32 x = 0; x < _info.width; ++x) {
+            for (u32 x = 0; x < _canvas.width; ++x) {
                 pixel(x, first_y + y, value);
             }
         }
@@ -155,26 +161,22 @@ namespace astia::dev {
     }
 
     void framebuffer_renderer::pixel(u32 x, u32 y, u32 value) const {
-        const u32 height =
-            _ring_rows != 0 ? _ring_rows * _font->glyph_height() : _info.height;
-
-        if (x >= _info.width || y >= height)
+        if (x >= _canvas.width || y >= _canvas.height)
             return;
 
-        const bool packed =
-            _info.pixel_format == boot::framebuffer_pixel_format::rgb888 ||
-            _info.pixel_format == boot::framebuffer_pixel_format::bgr888;
+        const bool packed = _canvas.format == boot::framebuffer_pixel_format::rgb888 ||
+                            _canvas.format == boot::framebuffer_pixel_format::bgr888;
         const u32 bytes_per_pixel = packed ? 3 : 4;
 
-        volatile u8* destination = _pixels + static_cast<usz>(y) * _info.pitch +
+        volatile u8* destination = _pixels + static_cast<usz>(y) * _canvas.pitch +
                                    static_cast<usz>(x) * bytes_per_pixel;
 
         const u8 r = static_cast<u8>(value >> 16);
         const u8 g = static_cast<u8>(value >> 8);
         const u8 b = static_cast<u8>(value);
 
-        if (_info.pixel_format == boot::framebuffer_pixel_format::rgb888 ||
-            _info.pixel_format == boot::framebuffer_pixel_format::rgbx8888) {
+        if (_canvas.format == boot::framebuffer_pixel_format::rgb888 ||
+            _canvas.format == boot::framebuffer_pixel_format::rgbx8888) {
             destination[0] = r;
             destination[1] = g;
             destination[2] = b;
@@ -273,22 +275,22 @@ namespace astia::dev {
         if (rows == 0)
             return;
 
-        const usz bytes = static_cast<usz>(rows) * _info.pitch;
+        const usz bytes = static_cast<usz>(rows) * _canvas.pitch;
 
         auto* destination =
-            const_cast<u8*>(_pixels + static_cast<usz>(destination_y) * _info.pitch);
+            const_cast<u8*>(_pixels + static_cast<usz>(destination_y) * _canvas.pitch);
         const auto* source =
-            const_cast<const u8*>(_pixels + static_cast<usz>(source_y) * _info.pitch);
+            const_cast<const u8*>(_pixels + static_cast<usz>(source_y) * _canvas.pitch);
 
         (void) memcpy(destination, source, bytes);
     }
 
     void framebuffer_renderer::fill_pixel_rows(u32 first_y, u32 rows) {
         const u32 value = colour(_background);
-        const u32 end_y = min(first_y + rows, _info.height);
+        const u32 end_y = min(first_y + rows, _canvas.height);
 
         for (u32 y = first_y; y < end_y; ++y) {
-            for (u32 x = 0; x < _info.width; ++x) {
+            for (u32 x = 0; x < _canvas.width; ++x) {
                 pixel(x, y, value);
             }
         }
@@ -331,8 +333,8 @@ namespace astia::dev {
             return;
         }
 
-        if (glyph_height != 0 && _info.height >= glyph_height) {
-            const u32 text_rows = min(_rows, _info.height / glyph_height);
+        if (glyph_height != 0 && _canvas.height >= glyph_height) {
+            const u32 text_rows = min(_rows, _canvas.height / glyph_height);
             if (text_rows != 0) {
                 if (text_rows > 1)
                     copy_pixel_rows(0, glyph_height, (text_rows - 1) * glyph_height);

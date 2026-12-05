@@ -1,15 +1,15 @@
 #pragma once
 
-#include <astia/boot/framebuffer.hpp>
 #include <astia/common.hpp>
+#include <astia/gfx/device.hpp>
 
 #include "psf_font.hpp"
 
 namespace astia::dev {
     class framebuffer_renderer {
         public:
-        bool attach(const boot::framebuffer_info& info, volatile void* pixels,
-                    const psf_font& font, u32 ring_rows = 0);
+        bool attach(const gfx::canvas& canvas, const psf_font& font, u32 visible_height,
+                    u32 ring_rows = 0);
         void detach();
 
         using pan_callback = void (*)(void* context, usz offset);
@@ -63,7 +63,7 @@ namespace astia::dev {
 
         enum class escape_state : u8 { normal, escape, csi };
 
-        bool valid_info(const boot::framebuffer_info& info) const;
+        bool valid_canvas(const gfx::canvas& canvas, u32 visible_height) const;
         void clear_screen();
         void clear_line(u32 row, u32 first, u32 last);
         void draw_cell(u32 column, u32 row);
@@ -84,27 +84,27 @@ namespace astia::dev {
         void fill_row(u32 physical_row);
         void reset_cells();
 
-        volatile u8*           _pixels = nullptr;
-        boot::framebuffer_info _info{};
-        const psf_font*        _font          = nullptr;
-        u32                    _columns       = 0;
-        u32                    _rows          = 0;
-        u32                    _cursor_column = 0;
-        u32                    _cursor_row    = 0;
-        u32                    _ring_rows     = 0;
-        u32                    _scroll_base   = 0;
-        usz                    _row_bytes     = 0;
-        pan_callback           _pan           = nullptr;
-        void*                  _pan_context   = nullptr;
-        u8                     _foreground    = 7;
-        u8                     _background    = 0;
-        bool                   _cursor_drawn  = false;
-        escape_state           _escape_state  = escape_state::normal;
-        bool                   _csi_private   = false;
-        u32                    _csi_values[8]{};
-        u32                    _csi_count      = 0;
-        u32                    _csi_value      = 0;
-        bool                   _csi_have_value = false;
-        cell                   _cells[max_columns * max_rows]{};
+        volatile u8*    _pixels = nullptr;
+        gfx::canvas     _canvas{};
+        const psf_font* _font          = nullptr;
+        u32             _columns       = 0;
+        u32             _rows          = 0;
+        u32             _cursor_column = 0;
+        u32             _cursor_row    = 0;
+        u32             _ring_rows     = 0;
+        u32             _scroll_base   = 0;
+        usz             _row_bytes     = 0;
+        pan_callback    _pan           = nullptr;
+        void*           _pan_context   = nullptr;
+        u8              _foreground    = 7;
+        u8              _background    = 0;
+        bool            _cursor_drawn  = false;
+        escape_state    _escape_state  = escape_state::normal;
+        bool            _csi_private   = false;
+        u32             _csi_values[8]{};
+        u32             _csi_count      = 0;
+        u32             _csi_value      = 0;
+        bool            _csi_have_value = false;
+        cell            _cells[max_columns * max_rows]{};
     };
 } // namespace astia::dev

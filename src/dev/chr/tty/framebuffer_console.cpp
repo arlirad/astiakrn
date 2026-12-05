@@ -31,40 +31,38 @@ namespace astia::dev {
 
         const u32 glyph     = _font.glyph_height();
         const u32 text_rows = glyph == 0 ? 0 : info.height / glyph;
-        const usz row_bytes = static_cast<usz>(info.pitch) * glyph;
 
         u32 ring_rows = text_rows > 64 ? 128 : text_rows * 2;
 
         if (ring_rows <= text_rows)
             ring_rows = 0;
 
-        gfx::surface_desc desc{};
+        gfx::scanout_desc desc{};
 
-        desc.width     = info.width;
-        desc.height    = ring_rows != 0 ? ring_rows * glyph : info.height;
-        desc.pitch     = info.pitch;
-        desc.ring_rows = ring_rows;
-        desc.row_bytes = row_bytes;
-        desc.format    = info.pixel_format;
+        desc.width          = info.width;
+        desc.visible_height = info.height;
+        desc.pitch          = info.pitch;
+        desc.ring_rows      = ring_rows;
+        desc.row_height     = glyph;
+        desc.format         = info.pixel_format;
 
         gfx::device*           device = gfx::primary();
-        optional<gfx::surface> surface{error_t::enosys};
+        optional<gfx::scanout> scanout{error_t::enosys};
 
         if (device != nullptr)
-            surface = device->alloc_surface(desc);
+            scanout = device->create_scanout(desc);
 
-        if (!surface && gfx::fallback() != nullptr && gfx::fallback() != device) {
+        if (!scanout && gfx::fallback() != nullptr && gfx::fallback() != device) {
             device  = gfx::fallback();
-            surface = device->alloc_surface(desc);
+            scanout = device->create_scanout(desc);
         }
 
-        if (!surface)
+        if (!scanout)
             return false;
 
-        _device  = device;
-        _surface = static_cast<gfx::surface&&>(surface.value);
+        _scanout = static_cast<gfx::scanout&&>(scanout.value);
 
-        if (!_renderer.attach(info, _surface.pixels(), _font, _surface.info().ring_rows))
+        if (!_renderer.attach(_scanout.view(), _font, info.height, _scanout.ring_rows()))
             return false;
 
         _renderer.set_pan(&pan_framebuffer, this);
@@ -73,15 +71,7 @@ namespace astia::dev {
     }
 
     void framebuffer_console::pan(usz offset) {
-        if (_device == nullptr)
-            return;
-
-        const u32 pitch = _surface.info().pitch;
-
-        if (pitch == 0 || offset % pitch != 0)
-            return;
-
-        (void) _device->pan(_surface.handle(), static_cast<u32>(offset / pitch));
+        (void) _scanout.pan_bytes(offset);
     }
 
     bool framebuffer_console_activate() {
