@@ -113,6 +113,10 @@ namespace astia::arch {
         return {kernel_base, kernel_base + 0x400000000000ull};
     }
 
+    bool write_combining_supported() {
+        return false;
+    }
+
     bool pci_mmio_map(u64, u64, bool, u64&) {
         return false;
     }

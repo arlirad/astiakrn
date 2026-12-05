@@ -759,6 +759,14 @@ astia_add_host_test(astia_framebuffer_test
         framebuffer_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/chr/tty/psf_font.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/chr/tty/framebuffer_renderer.cpp)
+astia_add_host_test(astia_gfx_blit_test
+        gfx_blit_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/gfx/device.cpp)
+astia_add_host_test(astia_gfx_i915_cmd_test
+        gfx_i915_cmd_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/gfx/i915_cmd.cpp)
+target_include_directories(astia_gfx_i915_cmd_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/gfx)
 target_include_directories(astia_framebuffer_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/chr/tty)
 astia_add_host_test(astia_pseudo_test
@@ -822,7 +830,8 @@ astia_add_host_test(astia_pci_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/driver.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/mmio.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp)
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
+        support/mmio_host.cpp)
 target_compile_definitions(astia_pci_test PRIVATE ASTIA_HOST_TEST=1)
 target_include_directories(astia_pci_test PRIVATE ${ASTIA_KERNEL_SOURCE_DIR}/src/dev)
 

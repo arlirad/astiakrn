@@ -2,6 +2,7 @@
 
 #include <astia/boot.hpp>
 #include <astia/dev/mmio.hpp>
+#include <astia/gfx/device.hpp>
 
 #include "../../console.hpp"
 #include "framebuffer_renderer.hpp"
@@ -15,12 +16,15 @@ namespace astia::dev {
             return _renderer.write_byte(byte);
         }
 
+        /// Renderer pan callback: byte offset from the top of the surface.
+        void pan(usz offset);
+
         bool available() const {
             return _renderer.ready();
         }
 
         private:
-        mmio_mapping         _mapping{};
+        gfx::scanout         _scanout{};
         psf_font             _font{};
         framebuffer_renderer _renderer{};
     };
