@@ -11,6 +11,20 @@ namespace astia::acpi {
     /// IOAPIC physical base discovered through ACPI MADT (0 when unknown).
     u64 ioapic_base();
 
+    /// Validated ACPI HPET table.  `base` is the HPET MMIO window; the
+    /// capabilities (period, comparators, counter width) are read by the
+    /// architecture driver once the window is mapped.
+    struct hpet_info {
+        u64  base                 = 0;
+        u16  minimum_tick         = 0;
+        u32  event_timer_block_id = 0;
+        u8   revision             = 0;
+        u8   page_protection      = 0;
+        bool valid                = false;
+    };
+
+    const hpet_info& hpet();
+
     /// Translate a legacy ISA/PCI interrupt line to its GSI using MADT
     /// interrupt source overrides.
     u8 gsi_for_irq(u8 irq);
