@@ -1,4 +1,4 @@
-#include "../../dbg/record.hpp"
+#include "../../../dbg/record.hpp"
 #include "panic_state.hpp"
 
 namespace astia::arch::x86_64 {

@@ -2,7 +2,7 @@
 #include <astia/arch/page_map.hpp>
 #include <astia/log.hpp>
 
-#include "../src/arch/x86_64/pci_mmio_owner.hpp"
+#include "../src/arch/x86_64/pci/pci_mmio_owner.hpp"
 #include "test.hpp"
 
 #include <array>

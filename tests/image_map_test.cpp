@@ -4,7 +4,7 @@
 
 #include "arena.hpp"
 #include "test.hpp"
-#include "x86_64/image_map.hpp"
+#include "x86_64/boot/image_map.hpp"
 
 namespace {
     using astia::arch::page_flags;

@@ -6,7 +6,7 @@
 #include <astia/common.hpp>
 #include <astia/log.hpp>
 
-#include "../arch/x86_64/smp.hpp"
+#include "../arch/x86_64/cpu/smp.hpp"
 #include "proc.hpp"
 #include "scheduler.hpp"
 #include "selftest_arch.hpp"
