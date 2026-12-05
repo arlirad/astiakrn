@@ -10,7 +10,9 @@
 namespace astia::mm::heap::detail {
     /// First-fit large-block allocator.  Small objects live in slabs; this
     /// path serves requests above the largest class and the rare fallback when
-    /// the slab arena is exhausted.
+    /// the slab arena is exhausted.  Allocation walks only free blocks, and a
+    /// magic header before each payload makes free O(1); the physical
+    /// prev/next links still drive coalescing.
     class large_allocator {
         public:
         void reset();
@@ -24,6 +26,8 @@ namespace astia::mm::heap::detail {
 
         private:
         [[gnu::always_inline]] inline void split(block* b, usz need);
+        [[gnu::always_inline]] inline void free_insert(block* b);
+        [[gnu::always_inline]] inline void free_remove(block* b);
 
         [[noreturn]] inline void corrupt(arch::interrupt_spinlock_guard& guard,
                                          const char* where, const block* b,
@@ -38,6 +42,7 @@ namespace astia::mm::heap::detail {
 
         mutable core::spinlock _lock;
         block*                 _head  = nullptr;
+        block*                 _free  = nullptr;
         u8*                    _base  = nullptr;
         usz                    _bytes = 0;
         usz                    _used  = 0;

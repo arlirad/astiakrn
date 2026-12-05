@@ -1,8 +1,15 @@
 #pragma once
 
+#include <astia/atomic.hpp>
+
 #include "slab.hpp"
 
 namespace astia::mm::heap::detail {
+    /// Slab object allocation is lock-free on the hot path (atomic bitmap
+    /// claims).  The class lock only serialises refill lists and publication.
+    /// A new slab is carved with an atomic arena bump and zeroed before the
+    /// class lock is reacquired, so the new-slab section is not a locked
+    /// critical section.
     class slab_allocator {
         public:
         void reset();
@@ -32,8 +39,8 @@ namespace astia::mm::heap::detail {
         bool  try_alloc(slab* s, u8*& out);
 
         class_state _classes[small_class_count];
-        u8*         _base   = nullptr;
-        u8*         _end    = nullptr;
-        u8*         _cursor = nullptr;
+        u8*         _base = nullptr;
+        u8*         _end  = nullptr;
+        atomic<usz> _cursor{0};
     };
 } // namespace astia::mm::heap::detail
