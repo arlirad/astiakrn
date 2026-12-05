@@ -1819,13 +1819,16 @@ namespace astia::proc {
 
         exec::register_builtin_executors();
 
-        mm::shptr<fs::open_file> image      = file;
-        usz                      image_size = length;
-        const char*              image_path = path;
-        char* const*             exec_argv  = argv;
-        u32                      depth      = 0;
+        mm::shptr<fs::open_file> image = file;
 
-        for (;;) {
+        usz image_size = length;
+
+        const char*  image_path = path;
+        char* const* exec_argv  = argv;
+
+        u32 depth = 0;
+
+        while (true) {
             exec::request request{*this,      image_path, image,
                                   image_size, exec_argv,  _cancellation_root.token(),
                                   depth};
