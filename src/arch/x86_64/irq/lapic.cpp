@@ -3,6 +3,7 @@
 #include <astia/arch/hpet.hpp>
 #include <astia/arch/layout.hpp>
 #include <astia/arch/page_map.hpp>
+#include <astia/arch/x86_64/tsc.hpp>
 
 #include "io.hpp"
 #include "pit.hpp"
@@ -62,6 +63,7 @@ namespace astia::arch::x86_64 {
 
             if (hpet::available()) {
                 const u64 hpet_start = hpet::read_counter();
+                const u64 tsc_start  = tsc::read();
 
                 reg_write(reg_timer_divide, timer_divide_by_16);
                 reg_write(reg_lvt_timer, lvt_one_shot_masked | lapic::timer_vector);
@@ -73,7 +75,10 @@ namespace astia::arch::x86_64 {
                 }
 
                 const u64 elapsed   = hpet::elapsed_ns(hpet_start);
+                const u64 tsc_end   = tsc::read();
                 const u32 lapic_end = reg_read(reg_timer_current);
+
+                tsc::calibrate(elapsed, tsc_start, tsc_end);
 
                 if (elapsed == 0 || lapic_end >= lapic_start)
                     return 0;
@@ -83,6 +88,8 @@ namespace astia::arch::x86_64 {
             }
 
             pit::start_one_shot(pit_span);
+
+            const u64 tsc_start = tsc::read();
 
             reg_write(reg_timer_divide, timer_divide_by_16);
             reg_write(reg_lvt_timer, lvt_one_shot_masked | lapic::timer_vector);
@@ -94,7 +101,13 @@ namespace astia::arch::x86_64 {
                 // poll the PIT one-shot to zero; no interrupts involved
             }
 
+            const u64 tsc_end   = tsc::read();
             const u32 lapic_end = reg_read(reg_timer_current);
+
+            tsc::calibrate((static_cast<u64>(pit_span) * 1'000'000'000ull) /
+                               pit::input_hz,
+                           tsc_start, tsc_end);
+
             if (lapic_end >= lapic_start) {
                 return 0; // the LAPIC counter did not advance
             }
