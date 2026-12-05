@@ -49,6 +49,7 @@ namespace astia::proc {
         class executor {
             public:
             explicit constexpr executor(const char* name) : _name(name) {}
+
             virtual ~executor() = default;
 
             executor(const executor&)            = delete;

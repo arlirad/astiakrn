@@ -43,7 +43,8 @@ namespace astia::proc::exec {
             if (!value.file || value.size < 4)
                 co_return plan{};
 
-            u8   magic[4]{};
+            u8 magic[4]{};
+
             auto read = co_await value.file->read_exact(span<u8>(magic, sizeof magic), 0,
                                                         value.token);
 
@@ -54,6 +55,7 @@ namespace astia::proc::exec {
                 co_return plan{};
 
             plan result{};
+
             result.file     = value.file;
             result.size     = value.size;
             result.path     = value.path;
@@ -81,13 +83,17 @@ namespace astia::proc::exec {
                 co_return plan{};
 
             usz at = 2;
-            while (at < length && (header[at] == ' ' || header[at] == '\t'))
+
+            while (at < length && (header[at] == ' ' || header[at] == '\t')) {
                 ++at;
+            }
 
             usz interpreter_end = at;
+
             while (interpreter_end < length && !separator(header[interpreter_end]) &&
-                   !line_end(header[interpreter_end]))
+                   !line_end(header[interpreter_end])) {
                 ++interpreter_end;
+            }
 
             if (interpreter_end == at)
                 co_return plan{};
@@ -98,8 +104,9 @@ namespace astia::proc::exec {
             if (interpreter_length >= sizeof interpreter)
                 co_return plan{};
 
-            for (usz i = 0; i < interpreter_length; ++i)
+            for (usz i = 0; i < interpreter_length; ++i) {
                 interpreter[i] = header[at + i];
+            }
 
             // A line longer than the header window continues past what we
             // read; Linux rejects such an image instead of guessing where the
@@ -120,18 +127,24 @@ namespace astia::proc::exec {
             }
 
             usz argument_at = interpreter_end;
-            while (argument_at < length && separator(header[argument_at]))
+
+            while (argument_at < length && separator(header[argument_at])) {
                 ++argument_at;
+            }
 
             usz argument_end = argument_at;
-            while (argument_end < length && !line_end(header[argument_end]))
+
+            while (argument_end < length && !line_end(header[argument_end])) {
                 ++argument_end;
+            }
 
             const char* optional_argument =
                 argument_end > argument_at ? &header[argument_at] : nullptr;
+
             const usz optional_length = argument_end - argument_at;
 
             char resolved[fs::path_max]{};
+
             if (value.caller.resolve_path(interpreter, resolved, sizeof resolved, true) <
                 0)
                 co_return plan{};
@@ -141,6 +154,7 @@ namespace astia::proc::exec {
                 co_return plan{};
 
             u32 original_arguments = 0;
+
             while (value.argv != nullptr && value.argv[original_arguments] != nullptr) {
                 if (original_arguments == resource_limits::policy::argv_entries)
                     co_return plan{};
@@ -159,11 +173,14 @@ namespace astia::proc::exec {
             }
 
             usz path_length = 0;
-            while (resolved[path_length] != '\0')
-                ++path_length;
 
-            for (usz i = 0; i <= path_length; ++i)
+            while (resolved[path_length] != '\0') {
+                ++path_length;
+            }
+
+            for (usz i = 0; i <= path_length; ++i) {
                 owned_path[i] = resolved[i];
+            }
 
             u32 next = 0;
 
@@ -174,20 +191,23 @@ namespace astia::proc::exec {
             if (optional_argument != nullptr) {
                 char* argument = owned_path + path_length + 1;
 
-                for (usz i = 0; i < optional_length; ++i)
+                for (usz i = 0; i < optional_length; ++i) {
                     argument[i] = optional_argument[i];
+                }
 
                 argument[optional_length] = '\0';
 
                 owned_argv[next++] = argument;
             }
 
-            for (u32 i = 1; i < original_arguments; ++i)
+            for (u32 i = 1; i < original_arguments; ++i) {
                 owned_argv[next++] = value.argv[i];
+            }
 
             owned_argv[next] = nullptr;
 
             plan result{};
+
             result.file       = static_cast<mm::shptr<fs::open_file>&&>(interpreter_file);
             result.size       = static_cast<usz>(result.file->size());
             result.path       = owned_path;
@@ -246,15 +266,17 @@ namespace astia::proc::exec {
 
     core::task<plan> prepare(const request& value) {
         const executor* strategies[max_executors]{};
-        u32             count = 0;
+
+        u32 count = 0;
 
         {
             core::spinlock_guard guard(registry_lock);
 
             count = builtin_count;
 
-            for (u32 i = 0; i < count; ++i)
+            for (u32 i = 0; i < count; ++i) {
                 strategies[i] = builtins[i];
+            }
         }
 
         for (u32 i = 0; i < count; ++i) {
