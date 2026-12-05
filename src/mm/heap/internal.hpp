@@ -9,14 +9,35 @@ namespace astia::mm::heap::detail {
     /// One block: header directly precedes the payload. sizeof() is a
     /// multiple of 16, so a 16-aligned region start keeps every payload
     /// 16-byte aligned.
+    inline constexpr u32 block_magic = 0x4c415247; // "LARG"
+
     struct block {
         usz    size; // payload bytes
         block* prev;
         block* next;
+        u32    magic; // identifies a live header for O(1) free
         bool   free;
     };
 
     static_assert(sizeof(block) % 16 == 0, "block header must keep 16-byte alignment");
+
+    // Free-list links live at the end of a free block's payload, not in the
+    // header: they are only meaningful while the block is free, and keeping
+    // them out of the header avoids charging every live allocation for them.
+    // Anchor them at the tail so splitting a block leaves the allocated front
+    // untouched.
+    [[gnu::always_inline]] inline block** free_links(block* b) {
+        return reinterpret_cast<block**>(reinterpret_cast<u8*>(b) + sizeof(block) +
+                                         b->size - sizeof(block*) * 2);
+    }
+
+    [[gnu::always_inline]] inline block*& free_next(block* b) {
+        return free_links(b)[0];
+    }
+
+    [[gnu::always_inline]] inline block*& free_prev(block* b) {
+        return free_links(b)[1];
+    }
 
     inline constexpr usz alignment = 16;
     inline constexpr usz max_value = ~usz{0};

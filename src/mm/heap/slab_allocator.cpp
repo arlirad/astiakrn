@@ -7,9 +7,10 @@
 
 namespace astia::mm::heap::detail {
     void slab_allocator::reset() {
-        _base   = nullptr;
-        _end    = nullptr;
-        _cursor = nullptr;
+        _base = nullptr;
+        _end  = nullptr;
+
+        _cursor.store(0, astia::memory_order::relaxed);
 
         for (auto& cls : _classes) {
             cls.current = nullptr;
@@ -19,9 +20,10 @@ namespace astia::mm::heap::detail {
     }
 
     void slab_allocator::initialize(u8* base, usz bytes) {
-        _base   = base;
-        _end    = base == nullptr ? nullptr : base + bytes;
-        _cursor = base;
+        _base = base;
+        _end  = base == nullptr ? nullptr : base + bytes;
+
+        _cursor.store(reinterpret_cast<usz>(base), astia::memory_order::relaxed);
 
         const usz object_offset = align_up(sizeof(slab), slab_object_align);
 
@@ -74,19 +76,21 @@ namespace astia::mm::heap::detail {
     }
 
     slab* slab_allocator::carve(u32 class_index) {
-        if (_cursor == nullptr || _cursor + slab_bytes > _end)
+        if (_base == nullptr || _end == nullptr)
             return nullptr;
 
-        auto* s = reinterpret_cast<slab*>(_cursor);
+        // Bump the arena without the class lock.  The caller publishes the
+        // slab once it decides to keep it, so zeroing 64 KiB does not stretch
+        // the critical section that protects the class lists.
+        const usz start = _cursor.fetch_add(slab_bytes, astia::memory_order::acq_rel);
+        const usz end   = reinterpret_cast<usz>(_end);
 
-        _cursor += slab_bytes;
+        if (start > end || end - start < slab_bytes)
+            return nullptr;
+
+        auto* s = reinterpret_cast<slab*>(start);
 
         initialize_slab(s, class_index);
-
-        auto& cls = _classes[class_index];
-
-        s->next_all = cls.all;
-        cls.all     = s;
 
         return s;
     }
@@ -184,25 +188,57 @@ namespace astia::mm::heap::detail {
             if (try_alloc(s, out))
                 return true;
 
-            arch::interrupt_spinlock_guard guard(cls.lock);
+            {
+                arch::interrupt_spinlock_guard guard(cls.lock);
 
-            if (astia::atomic_ref<slab*>(cls.current)
-                    .load(astia::memory_order::acquire) != s)
-                continue;
+                if (astia::atomic_ref<slab*>(cls.current)
+                        .load(astia::memory_order::acquire) != s)
+                    continue;
 
-            if (s != nullptr && astia::atomic_ref<u32>(s->free_count)
-                                        .load(astia::memory_order::acquire) != 0)
-                push_partial(cls, s);
+                if (s != nullptr && astia::atomic_ref<u32>(s->free_count)
+                                            .load(astia::memory_order::acquire) != 0)
+                    push_partial(cls, s);
 
-            slab* next = pop_partial(cls);
-            if (next == nullptr)
-                next = carve(class_index);
+                slab* next = pop_partial(cls);
+                if (next != nullptr) {
+                    astia::atomic_ref<slab*>(cls.current)
+                        .store(next, astia::memory_order::release);
 
-            if (next == nullptr)
-                return false;
+                    continue;
+                }
+            }
 
-            astia::atomic_ref<slab*>(cls.current)
-                .store(next, astia::memory_order::release);
+            // Carve outside the class lock: the arena bump is atomic and the
+            // zeroing is local to the new slab, so it must not stretch the
+            // critical section that protects the class lists.
+            slab* fresh = carve(class_index);
+
+            {
+                arch::interrupt_spinlock_guard guard(cls.lock);
+
+                if (astia::atomic_ref<slab*>(cls.current)
+                        .load(astia::memory_order::acquire) != s) {
+                    if (fresh != nullptr)
+                        push_partial(cls, fresh);
+
+                    continue;
+                }
+
+                slab* next = fresh;
+                if (next == nullptr) {
+                    next = pop_partial(cls);
+                }
+                else {
+                    next->next_all = cls.all;
+                    cls.all        = next;
+                }
+
+                if (next == nullptr)
+                    return false;
+
+                astia::atomic_ref<slab*>(cls.current)
+                    .store(next, astia::memory_order::release);
+            }
         }
     }
 
