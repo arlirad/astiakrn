@@ -17,8 +17,10 @@ namespace astia::boot::virt {
             switch (kind) {
             case efi_region_kind::usable:
                 return mm::memory_type::usable;
-            case efi_region_kind::acpi:
+            case efi_region_kind::acpi_reclaim:
                 return mm::memory_type::acpi_reclaimable;
+            case efi_region_kind::acpi_nvs:
+                return mm::memory_type::acpi_nvs;
             case efi_region_kind::reserved:
             case efi_region_kind::mmio:
                 break;

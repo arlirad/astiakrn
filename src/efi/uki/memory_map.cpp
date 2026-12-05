@@ -11,8 +11,9 @@ namespace astia::uki {
             case efi::memory_type::boot_services_data:
                 return boot::efi_region_kind::usable;
             case efi::memory_type::acpi_reclaim:
+                return boot::efi_region_kind::acpi_reclaim;
             case efi::memory_type::acpi_nvs:
-                return boot::efi_region_kind::acpi;
+                return boot::efi_region_kind::acpi_nvs;
             case efi::memory_type::mmio:
             case efi::memory_type::mmio_port_space:
                 return boot::efi_region_kind::mmio;

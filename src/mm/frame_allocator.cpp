@@ -218,7 +218,6 @@ namespace astia::mm {
 
         u64 bitmap_base = locate_free_span(map, occupied, bitmap_bytes,
                                            reinterpret_cast<u64>(__kernel_end));
-
         if (bitmap_base == invalid_frame)
             bitmap_base = locate_free_span(map, occupied, bitmap_bytes, 0);
 
@@ -429,6 +428,17 @@ namespace astia::mm {
         for (usz index = first; index < first + count && index < _frame_count; ++index) {
             set_used(index, false);
         }
+    }
+
+    void frame_allocator::release_range(u64 base, u64 size) {
+        arch::interrupt_spinlock_guard guard(_lock);
+
+        if (!_ready)
+            return;
+
+        // mark_range rounds the start up and the end down for the free
+        // direction, so only frames fully covered by the span are released.
+        mark_range(base, size, false);
     }
 
     frame_allocator& kernel_frames() {
