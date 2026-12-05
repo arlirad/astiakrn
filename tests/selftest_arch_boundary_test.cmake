@@ -21,7 +21,7 @@ if (arch_api_include EQUAL -1)
 endif ()
 
 file(READ "${ASTIA_KERNEL_SOURCE_DIR}/src/test/selftest_x86_64.cpp" x86_source)
-string(FIND "${x86_source}" "../arch/x86_64/smp.hpp" x86_include)
+string(FIND "${x86_source}" "../arch/x86_64/cpu/smp.hpp" x86_include)
 if (x86_include EQUAL -1)
     message(FATAL_ERROR "x86 selftest does not own its architecture-specific include")
 endif ()

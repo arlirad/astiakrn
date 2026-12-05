@@ -11,10 +11,10 @@
 #include <astia/log.hpp>
 #include <astia/mm/heap.hpp>
 
-#include "../../acpi/madt.hpp"
-#include "../../acpi/physical.hpp"
-#include "../../core/panic.hpp"
-#include "../../proc/scheduler.hpp"
+#include "../../../acpi/madt.hpp"
+#include "../../../acpi/physical.hpp"
+#include "../../../core/panic.hpp"
+#include "../../../proc/scheduler.hpp"
 #include "gdt.hpp"
 #include "lapic.hpp"
 #include "pci_mmio_policy.hpp"

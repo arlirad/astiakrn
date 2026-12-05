@@ -149,6 +149,13 @@ set(_astia_test_includes
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/virt
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/boot
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/cpu
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/irq
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/pci
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/platform
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/debug
 )
 
 set(ASTIA_HEAP_SOURCES
@@ -497,7 +504,7 @@ astia_add_host_test(astia_resume_queue_init_test
 target_compile_definitions(astia_resume_queue_init_test PRIVATE ASTIA_HOST_TEST=1)
 astia_add_test_label(astia_resume_queue_init_test "core;host;deterministic")
 astia_add_host_test(astia_utsname_test utsname_test.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/identity.cpp)
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/platform/identity.cpp)
 add_test(NAME astia_kernel_stack_usage_budget
         COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/stack_usage_budget.py
@@ -512,8 +519,8 @@ set_tests_properties(astia_kernel_stack_usage_budget_fixtures PROPERTIES
 astia_add_host_test(astia_pci_mmio_policy_test pci_mmio_policy_test.cpp)
 astia_add_host_test(astia_pci_mmio_owner_test
         pci_mmio_owner_test.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/pci_mmio_owner.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/layout.cpp)
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/pci/pci_mmio_owner.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp)
 astia_add_host_test(astia_platform_test platform_test.cpp)
 astia_add_host_test(astia_resource_limits_test resource_limits_test.cpp)
 astia_add_host_test(astia_regs_test regs_test.cpp)
@@ -592,9 +599,9 @@ astia_add_arena_test(astia_sigaltstack_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
         ${ASTIA_HEAP_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/address_space.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/page_map.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/layout.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/address_space.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/page_map.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp
 )
 target_compile_options(astia_sigaltstack_test PRIVATE
         -ffunction-sections -fdata-sections)
@@ -664,9 +671,9 @@ astia_add_arena_test(astia_unix_stat_binding_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/address_space.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/page_map.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/layout.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/address_space.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/page_map.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp
         support/device_ready_host.cpp
         support/resume_queue_host.cpp
         support/interrupts_host.cpp)
@@ -838,10 +845,11 @@ target_include_directories(astia_pci_test PRIVATE ${ASTIA_KERNEL_SOURCE_DIR}/src
 astia_add_host_test(astia_panic_report_test
         panic_report_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dbg/panic_report.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/panic_format.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/debug/panic_format.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64/panic_format.cpp)
 target_include_directories(astia_panic_report_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/debug
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64
         ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/x86_64
         ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/aarch64)
@@ -1583,9 +1591,9 @@ astia_add_arena_test(astia_exec_rollback_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/elf.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/loader/exec.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/loader/reloc.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/address_space.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/page_map.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/layout.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/address_space.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/page_map.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp
 )
 target_compile_options(astia_exec_rollback_test PRIVATE
         -ffunction-sections -fdata-sections)
@@ -1616,22 +1624,22 @@ astia_add_arena_test(astia_aarch64_boot_memory_test
 astia_add_test_label(astia_aarch64_boot_memory_test "aarch64;host;deterministic")
 astia_add_arena_test(astia_page_map_test
         page_map_test.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/page_map.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/layout.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/page_map.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
 )
 astia_add_arena_test(astia_image_map_test
         image_map_test.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/image_map.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/page_map.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/layout.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/boot/image_map.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/page_map.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
 )
 astia_add_arena_test(astia_address_space_test
         address_space_test.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/address_space.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/page_map.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/layout.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/address_space.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/page_map.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
 )
 
@@ -1649,9 +1657,9 @@ astia_add_arena_test(astia_process_mmap_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
         ${ASTIA_HEAP_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/address_space.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/page_map.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/layout.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/address_space.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/page_map.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp
 )
 target_compile_options(astia_process_mmap_test PRIVATE
         -ffunction-sections -fdata-sections)
@@ -1679,9 +1687,9 @@ astia_add_arena_test(astia_process_credentials_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
         ${ASTIA_HEAP_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/address_space.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/page_map.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/layout.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/address_space.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/page_map.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp
 )
 target_compile_options(astia_process_credentials_test PRIVATE
         -ffunction-sections -fdata-sections)
@@ -1698,9 +1706,9 @@ astia_add_arena_test(astia_process_rlimit_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
         ${ASTIA_HEAP_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/address_space.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/page_map.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/layout.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/address_space.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/page_map.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp
 )
 target_compile_options(astia_process_rlimit_test PRIVATE
         -ffunction-sections -fdata-sections)
