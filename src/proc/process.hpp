@@ -687,7 +687,8 @@ namespace astia::proc {
         }
 
         core::task<exec_result> exec_user_file_async(mm::shptr<fs::open_file> file,
-                                                     usz length, char* const argv[],
+                                                     usz length, const char* path,
+                                                     char* const argv[],
                                                      char* const envp[]);
         core::task<bool>        load_user_file_async(const process&           caller,
                                                      mm::shptr<fs::open_file> file, usz length,

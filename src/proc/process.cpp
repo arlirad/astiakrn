@@ -15,6 +15,7 @@
 #include "../ipc/futex.hpp"
 #include "../sys/aio.hpp"
 #include "events.hpp"
+#include "exec/exec_executor.hpp"
 #include "exec/exec_hooks.hpp"
 #include "proc.hpp"
 #include "rlimit_policy.hpp"
@@ -1787,7 +1788,8 @@ namespace astia::proc {
     }
 
     core::task<exec_result> process::exec_user_file_async(mm::shptr<fs::open_file> file,
-                                                          usz length, char* const argv[],
+                                                          usz length, const char* path,
+                                                          char* const argv[],
                                                           char* const envp[]) {
         if (!file)
             co_return error_t::ebadf;
@@ -1803,14 +1805,69 @@ namespace astia::proc {
 
         u64 entry = 0, stack = 0;
 
-        auto loaded = co_await staging.load_user_file_async(*this, file, length, &entry);
+        struct pipeline_storage {
+            char** argv[exec::max_shebang_depth]{};
+            char*  path[exec::max_shebang_depth]{};
+
+            ~pipeline_storage() {
+                for (u32 i = 0; i < exec::max_shebang_depth; ++i) {
+                    delete[] argv[i];
+                    delete[] path[i];
+                }
+            }
+        } owned;
+
+        exec::register_builtin_executors();
+
+        mm::shptr<fs::open_file> image = file;
+
+        usz image_size = length;
+
+        const char*  image_path = path;
+        char* const* exec_argv  = argv;
+
+        u32 depth = 0;
+
+        while (true) {
+            exec::request request{*this,      image_path, image,
+                                  image_size, exec_argv,  _cancellation_root.token(),
+                                  depth};
+            auto          plan = co_await exec::prepare(request);
+
+            if (!plan || !plan.value.file)
+                co_return error_t::enoexec;
+
+            if (plan.value.terminal) {
+                image      = plan.value.file;
+                image_size = plan.value.size;
+                exec_argv  = plan.value.argv;
+
+                break;
+            }
+
+            if (depth >= exec::max_shebang_depth)
+                co_return error_t::enoexec;
+
+            owned.argv[depth] = plan.value.owned_argv;
+            owned.path[depth] = plan.value.owned_path;
+
+            image      = plan.value.file;
+            image_size = plan.value.size;
+            image_path = plan.value.path;
+            exec_argv  = plan.value.argv;
+
+            ++depth;
+        }
+
+        auto loaded =
+            co_await staging.load_user_file_async(*this, image, image_size, &entry);
         if (!loaded)
             co_return loaded.error;
 
         if (!loaded.value)
             co_return loaded.error;
 
-        if (!staging.build_user_stack(argv, envp, &stack))
+        if (!staging.build_user_stack(exec_argv, envp, &stack))
             co_return error_t::e2big;
 
         // Every fallible prepare step is complete.  The handoff replaces the

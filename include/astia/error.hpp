@@ -20,6 +20,7 @@ namespace astia {
         eio,        ///< I/O error.
         einval,     ///< Invalid argument.
         enoent,     ///< No such entry.
+        enoexec,    ///< Exec format not recognized.
         enomem,     ///< Out of memory.
         emfile,     ///< Process file descriptor limit reached.
         enospc,     ///< No space left.
@@ -66,6 +67,8 @@ namespace astia {
             return -EINVAL;
         case error_t::enoent:
             return -ENOENT;
+        case error_t::enoexec:
+            return -ENOEXEC;
         case error_t::enomem:
             return -ENOMEM;
         case error_t::emfile:
@@ -132,6 +135,8 @@ namespace astia {
             return "invalid argument";
         case error_t::enoent:
             return "not found";
+        case error_t::enoexec:
+            return "exec format not recognized";
         case error_t::enomem:
             return "out of memory";
         case error_t::emfile:

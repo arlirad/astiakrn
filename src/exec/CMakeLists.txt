@@ -6,4 +6,5 @@ add_subdirectory(elf)
 # loading uses it too.
 target_sources(proc PRIVATE
         exec.cpp
+        exec_executor.cpp
         exec_hooks.cpp)
