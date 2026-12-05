@@ -24,8 +24,7 @@ namespace astia::dev {
         }
 
         private:
-        gfx::device*         _device = nullptr;
-        gfx::surface         _surface{};
+        gfx::scanout         _scanout{};
         psf_font             _font{};
         framebuffer_renderer _renderer{};
     };

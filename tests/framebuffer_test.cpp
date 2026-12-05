@@ -21,6 +21,17 @@ namespace {
         return {1, 16, 16, 64, astia::boot::framebuffer_pixel_format::rgbx8888};
     }
 
+    astia::gfx::canvas canvas(const astia::boot::framebuffer_info& info,
+                              astia::u8*                           pixels) {
+        return {pixels, info.width, info.height, info.pitch, info.pixel_format};
+    }
+
+    bool attach(astia::dev::framebuffer_renderer&    renderer,
+                const astia::boot::framebuffer_info& info, astia::u8* pixels,
+                const astia::dev::psf_font& font) {
+        return renderer.attach(canvas(info, pixels), font, info.height);
+    }
+
     astia::u8* pixel(astia::u8* buffer, astia::u32 x, astia::u32 y) {
         return buffer + y * 64 + x * 4;
     }
@@ -48,7 +59,7 @@ ASTIA_TEST(framebuffer_renderer_draws_glyph_pixels_and_palette_colours) {
     astia::u8                        pixels[16 * 64]{};
 
     ASTIA_CHECK(font.load({fixture.bytes, sizeof(fixture.bytes)}));
-    ASTIA_CHECK(renderer.attach(info(), pixels, font));
+    ASTIA_CHECK(attach(renderer, info(), pixels, font));
     ASTIA_CHECK(renderer.write_byte('A'));
     ASTIA_CHECK(pixel(pixels, 0, 0)[0] == 170);
     ASTIA_CHECK(pixel(pixels, 0, 0)[1] == 170);
@@ -73,7 +84,7 @@ ASTIA_TEST(framebuffer_renderer_tracks_cursor_and_scrolls_cells) {
     astia::u8                        pixels[16 * 64]{};
 
     ASTIA_CHECK(font.load({fixture.bytes, sizeof(fixture.bytes)}));
-    ASTIA_CHECK(renderer.attach(info(), pixels, font));
+    ASTIA_CHECK(attach(renderer, info(), pixels, font));
 
     for (const astia::u8 byte : {'A', '\n', 'A', '\n', 'A'}) {
         ASTIA_CHECK(renderer.write_byte(byte));
@@ -91,7 +102,7 @@ ASTIA_TEST(framebuffer_renderer_scroll_moves_pixels_and_clears_last_row) {
     astia::u8                        pixels[16 * 64]{};
 
     ASTIA_CHECK(font.load({fixture.bytes, sizeof(fixture.bytes)}));
-    ASTIA_CHECK(renderer.attach(info(), pixels, font));
+    ASTIA_CHECK(attach(renderer, info(), pixels, font));
 
     for (const astia::u8 byte : {'A', '\n', 'A', '\n'}) {
         ASTIA_CHECK(renderer.write_byte(byte));
@@ -112,7 +123,7 @@ ASTIA_TEST(framebuffer_renderer_scroll_moves_packed_pixels) {
         1, 16, 16, 48, astia::boot::framebuffer_pixel_format::bgr888};
 
     ASTIA_CHECK(font.load({fixture.bytes, sizeof(fixture.bytes)}));
-    ASTIA_CHECK(renderer.attach(info24, pixels, font));
+    ASTIA_CHECK(attach(renderer, info24, pixels, font));
 
     for (const astia::u8 byte : {'A', '\n', 'A', '\n'}) {
         ASTIA_CHECK(renderer.write_byte(byte));
@@ -129,13 +140,13 @@ ASTIA_TEST(framebuffer_renderer_rejects_missing_or_unsafe_surface) {
     astia::u8                        pixels[16 * 64]{};
 
     ASTIA_CHECK(font.load({fixture.bytes, sizeof(fixture.bytes)}));
-    ASTIA_CHECK(!renderer.attach(info(), nullptr, font));
+    ASTIA_CHECK(!attach(renderer, info(), nullptr, font));
 
     auto bad = info();
 
     bad.pitch = 8;
 
-    ASTIA_CHECK(!renderer.attach(bad, pixels, font));
+    ASTIA_CHECK(!attach(renderer, bad, pixels, font));
     ASTIA_CHECK(!renderer.write_byte('A'));
 }
 
@@ -148,7 +159,7 @@ ASTIA_TEST(framebuffer_renderer_scroll_handles_unaligned_pitch) {
         1, 16, 16, 51, astia::boot::framebuffer_pixel_format::bgr888};
 
     ASTIA_CHECK(font.load({fixture.bytes, sizeof(fixture.bytes)}));
-    ASTIA_CHECK(renderer.attach(info_odd, pixels, font));
+    ASTIA_CHECK(attach(renderer, info_odd, pixels, font));
 
     for (const astia::u8 byte : {'A', '\n', 'A'}) {
         ASTIA_CHECK(renderer.write_byte(byte));
@@ -174,7 +185,7 @@ ASTIA_TEST(framebuffer_renderer_draws_24_bit_bgr_pixels) {
         1, 16, 16, 48, astia::boot::framebuffer_pixel_format::bgr888};
 
     ASTIA_CHECK(font.load({fixture.bytes, sizeof(fixture.bytes)}));
-    ASTIA_CHECK(renderer.attach(info24, pixels, font));
+    ASTIA_CHECK(attach(renderer, info24, pixels, font));
     ASTIA_CHECK(renderer.write_byte('A'));
     ASTIA_CHECK(packed_pixel(pixels, 0, 0)[0] == 170);
     ASTIA_CHECK(packed_pixel(pixels, 0, 0)[1] == 170);
