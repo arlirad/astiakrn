@@ -1,4 +1,5 @@
 #include "../hid_keyboard.hpp"
+#include "../rndis.hpp"
 #include "../usb_protocol.hpp"
 #include "../xhci.hpp"
 
@@ -509,4 +510,61 @@ int main() {
     assert(interrupt_engine.state(interrupt_handle) == transfer_state::pending);
     assert(interrupt_engine.complete(interrupt_handle, completion_code::success, 0));
     assert(interrupt_engine.release(interrupt_handle));
+
+    configuration_model rndis_configuration{};
+    rndis_configuration.interface_count               = 2;
+    rndis_configuration.interface_descriptors         = 3;
+    rndis_configuration.interfaces[0].interface_class = rndis::class_wireless_controller;
+    rndis_configuration.interfaces[0].interface_subclass = rndis::subclass_rndis;
+    rndis_configuration.interfaces[0].interface_protocol = rndis::protocol_rndis;
+    rndis_configuration.interfaces[1].interface_class    = rndis::class_data;
+    rndis_configuration.interfaces[1].number             = 0;
+    rndis_configuration.interfaces[2].interface_class    = rndis::class_data;
+    rndis_configuration.interfaces[2].number             = 1;
+    rndis_configuration.interfaces[2].endpoint_count     = 2;
+    rndis_configuration.interfaces[2].endpoints[0].in    = true;
+    rndis_configuration.interfaces[2].endpoints[0].type  = transfer_type::bulk;
+    rndis_configuration.interfaces[2].endpoints[1].in    = false;
+    rndis_configuration.interfaces[2].endpoints[1].type  = transfer_type::bulk;
+
+    rndis::interface_pair rndis_pair{};
+    assert(rndis::find_interface_pair(rndis_configuration, rndis_pair));
+    assert(rndis_pair.control == &rndis_configuration.interfaces[0]);
+    assert(rndis_pair.data == &rndis_configuration.interfaces[2]);
+    assert(rndis::valid_pair(rndis_pair));
+
+    uint8_t rndis_message[512]{};
+    uint8_t rndis_response[512]{};
+
+    rndis::make_initialize(rndis_message, 7);
+    assert(rndis::le32(rndis_message) == rndis::message_initialize);
+    assert(rndis::le32(rndis_message + 4) == 24);
+    assert(rndis::le32(rndis_message + 8) == 7);
+
+    rndis::store_le32(rndis_response + 0, rndis::message_initialize_done);
+    rndis::store_le32(rndis_response + 4, 52);
+    rndis::store_le32(rndis_response + 8, 7);
+    rndis::store_le32(rndis_response + 12, rndis::status_success);
+    rndis::store_le32(rndis_response + 16, 1);
+    rndis::store_le32(rndis_response + 20, 0);
+    rndis::store_le32(rndis_response + 24, 1);
+    rndis::store_le32(rndis_response + 28, rndis::medium_802_3);
+    rndis::store_le32(rndis_response + 32, 1);
+    rndis::store_le32(rndis_response + 36, 0x4000);
+
+    assert(rndis::initialize_complete(rndis_response, 52, 7));
+
+    const uint8_t frame[]       = {0, 1, 2, 3, 4, 5, 6, 7};
+    uint32_t      packet_length = 0;
+
+    assert(rndis::make_packet(rndis_message, sizeof rndis_message, frame, sizeof frame,
+                              packet_length));
+    assert(packet_length == 52);
+
+    uint32_t data_offset = 0;
+    uint32_t data_length = 0;
+
+    assert(rndis::packet_view(rndis_message, packet_length, data_offset, data_length));
+    assert(data_offset == 44 && data_length == sizeof frame);
+    assert(rndis_message[data_offset] == frame[0]);
 }

@@ -2,6 +2,7 @@
 
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/arch/timer.hpp>
+#include <astia/core/name.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/core/task.hpp>
 #include <astia/core/timer.hpp>
@@ -10,9 +11,12 @@
 #include <astia/hw/usb.hpp>
 #include <astia/mm/dma_buffer.hpp>
 #include <astia/module.hpp>
+#include <astia/net/bus.hpp>
+#include <astia/net/registry.hpp>
 
 #include "hid_keyboard.hpp"
 #include "mmio_width.hpp"
+#include "rndis.hpp"
 
 #include <new>
 
@@ -47,6 +51,8 @@ namespace astia::usb::xhci {
         constexpr unsigned slot_speed_shift            = 20;
         constexpr unsigned slot_port_shift             = 16;
         constexpr unsigned endpoint_type_control       = 4u << 3;
+        constexpr unsigned endpoint_type_bulk_out      = 2u << 3;
+        constexpr unsigned endpoint_type_bulk_in       = 6u << 3;
         constexpr unsigned endpoint_type_interrupt_in  = 7u << 3;
         constexpr unsigned endpoint_error_count        = 3u << 1;
         constexpr unsigned address_bsr                 = 1u << 9;
@@ -137,8 +143,11 @@ namespace astia::usb::xhci {
             dma                                                device_context_{};
             dma                                                transfer_memory_{};
             dma                                                interrupt_memory_{};
+            dma                                                network_memory_{};
             control_transfer_engine<1, transfer_ring_capacity> control_{};
             interrupt_transfer_engine<1>                       interrupt_{};
+            interrupt_transfer_engine<1>                       rndis_bulk_in_{};
+            interrupt_transfer_engine<1>                       rndis_bulk_out_{};
 
             enumeration_engine enumerator_{*this};
 
@@ -174,8 +183,34 @@ namespace astia::usb::xhci {
             bool                  keyboard_polling_          = false;
             astia::mm::shptr<astia::hw::usb_device> usb_node_{};
 
+            astia::core::spinlock     rndis_lock_{};
+            astia::module::net_device rndis_device_{"rndis", this};
+            const interface_model*    rndis_control_interface_      = nullptr;
+            const interface_model*    rndis_data_interface_         = nullptr;
+            uint8_t                   rndis_bulk_in_id_             = 0;
+            uint8_t                   rndis_bulk_out_id_            = 0;
+            uint16_t                  rndis_bulk_in_packet_         = 0;
+            uint16_t                  rndis_bulk_out_packet_        = 0;
+            uint64_t                  rndis_bulk_in_ring_physical_  = 0;
+            uint64_t                  rndis_bulk_out_ring_physical_ = 0;
+            uint64_t                  rndis_tx_buffer_physical_     = 0;
+            uint64_t                  rndis_rx_buffer_physical_     = 0;
+            uint8_t*                  rndis_tx_buffer_              = nullptr;
+            uint8_t*                  rndis_rx_buffer_              = nullptr;
+            transfer_handle           rndis_bulk_in_transfer_{};
+            transfer_handle           rndis_bulk_out_transfer_{};
+            astia::net::tx_request    rndis_active_tx_{};
+            bool                      rndis_bulk_in_pending_  = false;
+            bool                      rndis_bulk_out_pending_ = false;
+            bool                      rndis_rx_owned_         = false;
+            bool                      rndis_ready_            = false;
+            bool                      rndis_registered_       = false;
+            bool                      rndis_polling_          = false;
+            uint32_t                  rndis_request_id_       = 1;
+
             void abandon_dma() {
                 interrupt_memory_.abandon();
+                network_memory_.abandon();
                 transfer_memory_.abandon();
                 device_context_.abandon();
                 input_memory_.abandon();
@@ -253,6 +288,8 @@ namespace astia::usb::xhci {
                        transfer_memory_.physical() + astia::mm::page_size * 2 <=
                            physical_limit &&
                        interrupt_memory_.physical() + astia::mm::page_size * 2 <=
+                           physical_limit &&
+                       network_memory_.physical() + astia::mm::page_size * 4 <=
                            physical_limit;
             }
 
@@ -265,6 +302,7 @@ namespace astia::usb::xhci {
                     !device_context_.allocate(1, true, physical_limit) ||
                     !transfer_memory_.allocate(2, true, physical_limit) ||
                     !interrupt_memory_.allocate(2, true, physical_limit) ||
+                    !network_memory_.allocate(4, true, physical_limit) ||
                     !allocation_below(physical_limit))
                     return false;
 
@@ -276,6 +314,7 @@ namespace astia::usb::xhci {
                 clear_bytes(device_context_.data(), astia::mm::page_size);
                 clear_bytes(transfer_memory_.data(), astia::mm::page_size * 2);
                 clear_bytes(interrupt_memory_.data(), astia::mm::page_size * 2);
+                clear_bytes(network_memory_.data(), astia::mm::page_size * 4);
 
                 command_physical_ = command_memory_.physical();
                 event_physical_   = event_memory_.physical();
@@ -283,6 +322,18 @@ namespace astia::usb::xhci {
                 keyboard_ring_physical_ = interrupt_memory_.physical();
                 keyboard_buffer_physical_ =
                     interrupt_memory_.physical() + astia::mm::page_size;
+
+                rndis_bulk_out_ring_physical_ = network_memory_.physical();
+                rndis_bulk_in_ring_physical_ =
+                    network_memory_.physical() + astia::mm::page_size;
+                rndis_tx_buffer_physical_ =
+                    network_memory_.physical() + astia::mm::page_size * 2;
+                rndis_rx_buffer_physical_ =
+                    network_memory_.physical() + astia::mm::page_size * 3;
+                rndis_tx_buffer_ = static_cast<uint8_t*>(network_memory_.data()) +
+                                   astia::mm::page_size * 2;
+                rndis_rx_buffer_ = static_cast<uint8_t*>(network_memory_.data()) +
+                                   astia::mm::page_size * 3;
 
                 auto* interrupt_ring = static_cast<trb*>(interrupt_memory_.data());
 
@@ -589,13 +640,99 @@ namespace astia::usb::xhci {
                 return true;
             }
 
+            bool configure_rndis_endpoints(uint8_t slot, uint8_t port, usb_speed speed,
+                                           uint16_t              control_packet,
+                                           const endpoint_model& bulk_in,
+                                           const endpoint_model& bulk_out) {
+                if (slot == 0 || bulk_in.number == 0 || bulk_out.number == 0 ||
+                    bulk_in.number > 15 || bulk_out.number > 15 || !bulk_in.in ||
+                    bulk_out.in || bulk_in.type != transfer_type::bulk ||
+                    bulk_out.type != transfer_type::bulk ||
+                    bulk_in.max_packet_size == 0 || bulk_out.max_packet_size == 0)
+                    return false;
+
+                const uint8_t bulk_in_id =
+                    static_cast<uint8_t>((bulk_in.number << 1) | 1u);
+                const uint8_t bulk_out_id = static_cast<uint8_t>(bulk_out.number << 1);
+                const uint8_t slot_speed  = slot_context_speed(speed);
+
+                if (slot_speed == 0 || bulk_in_id == bulk_out_id)
+                    return false;
+
+                const unsigned context_size   = capabilities_.context_size_64 ? 64 : 32;
+                const unsigned control_offset = context_size + context_size;
+
+                clear_bytes(input_memory_.data(), astia::mm::page_size);
+                store32(input_memory_.data(), 4,
+                        (1u << 0) | input_context_endpoint(bulk_in_id) |
+                            input_context_endpoint(bulk_out_id));
+                store32(input_memory_.data(), context_size + 0,
+                        (static_cast<uint32_t>(slot_speed) << slot_speed_shift) |
+                            (static_cast<uint32_t>(bulk_in_id > bulk_out_id ? bulk_in_id
+                                                                            : bulk_out_id)
+                             << context_entries_shift));
+                store32(input_memory_.data(), context_size + 4,
+                        static_cast<uint32_t>(port) << slot_port_shift);
+
+                store32(input_memory_.data(), control_offset + 4,
+                        endpoint_error_count | endpoint_type_control |
+                            (static_cast<uint32_t>(control_packet) << 16));
+                store64(input_memory_.data(), control_offset + 8,
+                        transfer_memory_.physical() | 1u);
+                store32(input_memory_.data(), control_offset + 16, 8);
+
+                const unsigned in_offset  = context_size + bulk_in_id * context_size;
+                const unsigned out_offset = context_size + bulk_out_id * context_size;
+
+                store32(input_memory_.data(), in_offset,
+                        static_cast<uint32_t>(bulk_in.interval) << 16);
+                store32(input_memory_.data(), in_offset + 4,
+                        endpoint_error_count | endpoint_type_bulk_in |
+                            (static_cast<uint32_t>(bulk_in.max_packet_size) << 16));
+                store64(input_memory_.data(), in_offset + 8,
+                        rndis_bulk_in_ring_physical_ | 1u);
+                store32(input_memory_.data(), in_offset + 16, bulk_in.max_packet_size);
+
+                store32(input_memory_.data(), out_offset,
+                        static_cast<uint32_t>(bulk_out.interval) << 16);
+                store32(input_memory_.data(), out_offset + 4,
+                        endpoint_error_count | endpoint_type_bulk_out |
+                            (static_cast<uint32_t>(bulk_out.max_packet_size) << 16));
+                store64(input_memory_.data(), out_offset + 8,
+                        rndis_bulk_out_ring_physical_ | 1u);
+                store32(input_memory_.data(), out_offset + 16, bulk_out.max_packet_size);
+
+                rndis_bulk_in_id_      = bulk_in_id;
+                rndis_bulk_out_id_     = bulk_out_id;
+                rndis_bulk_in_packet_  = bulk_in.max_packet_size;
+                rndis_bulk_out_packet_ = bulk_out.max_packet_size;
+                rndis_bulk_in_         = {};
+                rndis_bulk_out_        = {};
+
+                auto* out_ring = static_cast<trb*>(network_memory_.data());
+                auto* in_ring  = reinterpret_cast<trb*>(
+                    static_cast<uint8_t*>(network_memory_.data()) + astia::mm::page_size);
+
+                in_ring[0]  = {};
+                in_ring[1]  = make_link_trb(rndis_bulk_in_ring_physical_, true);
+                out_ring[0] = {};
+                out_ring[1] = make_link_trb(rndis_bulk_out_ring_physical_, true);
+
+                uint64_t       command_address = 0;
+                const uint32_t command = trb_type_bits(trb_type::configure_endpoint);
+
+                return enqueue_command(slot, input_memory_.physical(), command,
+                                       command_address) &&
+                       wait_command(command_address);
+            }
+
             bool submit_keyboard_transfer_locked() {
                 if (keyboard_transfer_pending_ || !keyboard_active_ ||
                     keyboard_packet_size_ == 0 || interrupt_memory_.data() == nullptr)
                     return false;
 
-                auto* buffer = static_cast<uint8_t*>(interrupt_memory_.data()) +
-                               astia::mm::page_size;
+                auto*           buffer = static_cast<uint8_t*>(interrupt_memory_.data()) +
+                                         astia::mm::page_size;
                 transfer_handle handle{};
 
                 if (!interrupt_.submit(buffer, keyboard_buffer_physical_,
@@ -686,6 +823,425 @@ namespace astia::usb::xhci {
                 }
 
                 (void) self->start_keyboard_polling();
+            }
+
+            static void rndis_recycle_rx(void* context, int) {
+                auto* self = static_cast<controller*>(context);
+
+                self->rndis_rx_owned_ = false;
+                (void) self->submit_rndis_rx();
+            }
+
+            bool rndis_control_out(const uint8_t* message, uint16_t length) {
+                if (rndis_control_interface_ == nullptr || message == nullptr ||
+                    length == 0)
+                    return false;
+
+                const setup_packet setup{0x21, rndis::request_send_encapsulated, 0,
+                                         rndis_control_interface_->number, length};
+
+                return control_transfer(slot_, setup, 64, const_cast<uint8_t*>(message),
+                                        length) == length;
+            }
+
+            int rndis_control_in(uint8_t* response, uint16_t capacity) {
+                if (rndis_control_interface_ == nullptr || response == nullptr ||
+                    capacity == 0)
+                    return -22;
+
+                const setup_packet setup{0xa1, rndis::request_get_encapsulated, 0,
+                                         rndis_control_interface_->number, capacity};
+
+                return control_transfer(slot_, setup, 64, response, capacity);
+            }
+
+            bool rndis_command(const uint8_t* message, uint16_t length, uint32_t expected,
+                               uint8_t* response, uint16_t response_capacity,
+                               uint32_t& response_length) {
+                if (!rndis_control_out(message, length))
+                    return false;
+
+                int received = -1;
+
+                for (unsigned attempt = 0; attempt < 8 && received <= 0; ++attempt)
+                    received = rndis_control_in(response, response_capacity);
+
+                if (received <= 0)
+                    return false;
+
+                response_length = static_cast<uint32_t>(received);
+
+                return received >= 4 && rndis::le32(response) == expected;
+            }
+
+            uint32_t next_rndis_request_id() {
+                const uint32_t result = rndis_request_id_++;
+
+                if (rndis_request_id_ == 0)
+                    rndis_request_id_ = 1;
+
+                return result;
+            }
+
+            bool initialize_rndis_protocol() {
+                uint8_t        command[64]{};
+                uint8_t        response[256]{};
+                uint32_t       response_length = 0;
+                const uint32_t initialize_id   = next_rndis_request_id();
+
+                rndis::make_initialize(command, initialize_id);
+
+                if (!rndis_command(command, 24, rndis::message_initialize_done, response,
+                                   sizeof response, response_length) ||
+                    !rndis::initialize_complete(response, response_length, initialize_id))
+                    return false;
+
+                uint8_t  address[6]{};
+                uint32_t address_length = 0;
+
+                for (unsigned attempt = 0; attempt < 2; ++attempt) {
+                    const uint32_t oid      = attempt == 0
+                                                  ? rndis::oid_802_3_current_address
+                                                  : rndis::oid_802_3_permanent_address;
+                    const uint32_t query_id = next_rndis_request_id();
+
+                    rndis::make_query(command, query_id, oid);
+                    response_length = 0;
+
+                    if (!rndis_command(command, 28, rndis::message_query_done, response,
+                                       sizeof response, response_length) ||
+                        !rndis::query_complete(response, response_length, query_id,
+                                               address, sizeof address, address_length) ||
+                        address_length != sizeof address)
+                        continue;
+
+                    break;
+                }
+
+                if (address_length != sizeof address)
+                    return false;
+
+                const uint32_t filter_id = next_rndis_request_id();
+
+                rndis::make_set_filter(command, filter_id,
+                                       rndis::packet_filter_directed |
+                                           rndis::packet_filter_multicast |
+                                           rndis::packet_filter_all_multicast |
+                                           rndis::packet_filter_broadcast);
+                response_length = 0;
+
+                if (!rndis_command(command, 32, rndis::message_set_done, response,
+                                   sizeof response, response_length) ||
+                    !rndis::set_complete(response, response_length, filter_id))
+                    return false;
+
+                rndis_device_.initialize("rndis", this);
+                rndis_device_.set_kind(astia::net::link_kind::ethernet);
+                rndis_device_.set_mac(address);
+                rndis_device_.set_mtu(1500);
+                rndis_device_.add_link_flags(astia::net::link_up);
+                rndis_device_.set_generation(1);
+
+                rndis_ready_ = true;
+                return true;
+            }
+
+            bool submit_rndis_rx() {
+                if (!rndis_ready_ || rndis_bulk_in_pending_ || rndis_rx_owned_ ||
+                    rndis_rx_buffer_ == nullptr)
+                    return false;
+
+                transfer_handle handle{};
+
+                if (!rndis_bulk_in_.submit(rndis_rx_buffer_, rndis_rx_buffer_physical_,
+                                           astia::mm::page_size, 0, handle))
+                    return false;
+
+                const trb* descriptor = rndis_bulk_in_.descriptor(handle);
+                auto*      ring       = reinterpret_cast<trb*>(
+                    static_cast<uint8_t*>(network_memory_.data()) + astia::mm::page_size);
+
+                if (descriptor == nullptr)
+                    return false;
+
+                ring[0] = *descriptor;
+                ring[1] = make_link_trb(rndis_bulk_in_ring_physical_,
+                                        (descriptor->control.get() & trb_cycle) != 0);
+
+                rndis_bulk_in_transfer_ = handle;
+                rndis_bulk_in_pending_  = true;
+
+                memory_barrier();
+                doorbells_.write<uint32_t>(slot_ * 4, rndis_bulk_in_id_);
+
+                return true;
+            }
+
+            bool submit_rndis_tx(const astia::net::tx_request& request) {
+                if (rndis_bulk_out_pending_ || rndis_tx_buffer_ == nullptr ||
+                    request.data == nullptr || request.length == 0)
+                    return false;
+
+                uint32_t message_length = 0;
+
+                if (!rndis::make_packet(rndis_tx_buffer_, astia::mm::page_size,
+                                        request.data, request.length, message_length))
+                    return false;
+
+                transfer_handle handle{};
+
+                if (!rndis_bulk_out_.submit(rndis_tx_buffer_, rndis_tx_buffer_physical_,
+                                            message_length, 0, handle))
+                    return false;
+
+                const trb* descriptor = rndis_bulk_out_.descriptor(handle);
+                auto*      ring       = static_cast<trb*>(network_memory_.data());
+
+                if (descriptor == nullptr)
+                    return false;
+
+                ring[0] = *descriptor;
+                ring[1] = make_link_trb(rndis_bulk_out_ring_physical_,
+                                        (descriptor->control.get() & trb_cycle) != 0);
+
+                rndis_active_tx_         = request;
+                rndis_bulk_out_transfer_ = handle;
+                rndis_bulk_out_pending_  = true;
+
+                memory_barrier();
+                doorbells_.write<uint32_t>(slot_ * 4, rndis_bulk_out_id_);
+
+                return true;
+            }
+
+            void service_rndis_locked() {
+                for (unsigned spin = 0; spin < event_capacity; ++spin) {
+                    trb event{};
+
+                    if (!next_event(event))
+                        break;
+
+                    if (static_cast<trb_type>((event.control.get() >> 10) & 0x3fu) !=
+                        trb_type::transfer_event)
+                        continue;
+
+                    if (completion_slot(event) != slot_)
+                        continue;
+
+                    const uint8_t endpoint =
+                        static_cast<uint8_t>((event.control.get() >> 16) & 0x1fu);
+
+                    if (endpoint == rndis_bulk_in_id_ && rndis_bulk_in_pending_) {
+                        if (!rndis_bulk_in_.complete(rndis_bulk_in_transfer_,
+                                                     completion(event),
+                                                     residual(event))) {
+                            rndis_bulk_in_pending_ = false;
+                            continue;
+                        }
+
+                        const int64_t result =
+                            rndis_bulk_in_.result(rndis_bulk_in_transfer_);
+                        const uint32_t actual =
+                            rndis_bulk_in_.actual(rndis_bulk_in_transfer_);
+
+                        (void) rndis_bulk_in_.release(rndis_bulk_in_transfer_);
+                        rndis_bulk_in_transfer_ = {};
+                        rndis_bulk_in_pending_  = false;
+
+                        if (result >= 0) {
+                            uint32_t data_offset = 0;
+                            uint32_t data_length = 0;
+
+                            if (rndis::packet_view(rndis_rx_buffer_, actual, data_offset,
+                                                   data_length)) {
+                                rndis_rx_owned_ = true;
+                                astia::net::packet_view packet{};
+                                packet.first = astia::span<const astia::u8>(
+                                    rndis_rx_buffer_ + data_offset, data_length);
+                                packet.length      = data_length;
+                                packet.wire_length = data_length;
+                                packet.owner       = this;
+                                packet.recycle     = &controller::rndis_recycle_rx;
+                                rndis_device_.dispatch_rx(packet);
+                            }
+                        }
+
+                        if (!rndis_rx_owned_)
+                            (void) submit_rndis_rx();
+                    }
+                    else if (endpoint == rndis_bulk_out_id_ && rndis_bulk_out_pending_) {
+                        (void) rndis_bulk_out_.complete(
+                            rndis_bulk_out_transfer_, completion(event), residual(event));
+                        (void) rndis_bulk_out_.release(rndis_bulk_out_transfer_);
+                        rndis_bulk_out_transfer_ = {};
+                        rndis_bulk_out_pending_  = false;
+
+                        if (rndis_active_tx_.reclaim != nullptr)
+                            (void) rndis_device_.tx().complete(rndis_active_tx_, 0);
+
+                        rndis_active_tx_ = {};
+                        (void) rndis_device_.tx().poll();
+                    }
+                }
+
+                if (!rndis_bulk_out_pending_) {
+                    astia::net::tx_request request{};
+
+                    if (rndis_device_.tx().dequeue(request))
+                        (void) submit_rndis_tx(request);
+                }
+            }
+
+            static void rndis_poll_entry(void* context) {
+                auto* self = static_cast<controller*>(context);
+
+                {
+                    astia::arch::interrupt_spinlock_guard guard(self->rndis_lock_);
+
+                    self->rndis_polling_ = false;
+
+                    if (!self->started_ || self->quarantined_ || !self->rndis_ready_)
+                        return;
+
+                    self->service_rndis_locked();
+                }
+
+                (void) self->start_rndis_polling();
+            }
+
+            bool start_rndis_polling() {
+                const astia::u32 hz = astia::arch::timer_hz();
+
+                if (hz == 0 || !rndis_ready_)
+                    return false;
+
+                astia::u64 ticks = (static_cast<astia::u64>(hz) + 999u) / 1000u;
+                if (ticks == 0)
+                    ticks = 1;
+
+                {
+                    astia::arch::interrupt_spinlock_guard guard(rndis_lock_);
+
+                    if (rndis_polling_)
+                        return true;
+
+                    rndis_polling_ = true;
+                }
+
+                if (!astia::core::detail::arm_timer_callback(this, rndis_poll_entry,
+                                                             ticks)) {
+                    astia::arch::interrupt_spinlock_guard guard(rndis_lock_);
+
+                    rndis_polling_ = false;
+                    return false;
+                }
+
+                return true;
+            }
+
+            static void rndis_kick_tx(void* context) {
+                auto* self = static_cast<controller*>(context);
+
+                astia::arch::interrupt_spinlock_guard guard(self->rndis_lock_);
+
+                if (self->rndis_ready_)
+                    self->service_rndis_locked();
+            }
+
+            static void rndis_quiesce_tx(void* context) {
+                auto* self = static_cast<controller*>(context);
+
+                astia::arch::interrupt_spinlock_guard guard(self->rndis_lock_);
+
+                self->rndis_bulk_out_pending_ = false;
+                self->rndis_active_tx_        = {};
+                self->rndis_device_.tx().reset();
+            }
+
+            bool start_rndis(uint8_t port, const device_model& device) {
+                if (device.configuration_count == 0)
+                    return false;
+
+                rndis::interface_pair pair{};
+
+                if (!rndis::find_interface_pair(device.configurations[0], pair) ||
+                    !rndis::valid_pair(pair))
+                    return false;
+
+                const endpoint_model* bulk_in  = rndis::bulk_in_endpoint(*pair.data);
+                const endpoint_model* bulk_out = rndis::bulk_out_endpoint(*pair.data);
+
+                if (pair.data->alternate != 0) {
+                    const setup_packet set_interface{0x01, 0x0b, pair.data->alternate,
+                                                     pair.data->number, 0};
+
+                    if (control_transfer(slot_, set_interface,
+                                         device.descriptor.max_packet_size0, nullptr,
+                                         0) < 0)
+                        return false;
+                }
+
+                if (!configure_rndis_endpoints(slot_, port, device.speed,
+                                               device.descriptor.max_packet_size0,
+                                               *bulk_in, *bulk_out))
+                    return false;
+
+                rndis_control_interface_ = pair.control;
+                rndis_data_interface_    = pair.data;
+
+                if (!initialize_rndis_protocol())
+                    return false;
+
+                rndis_device_.tx().set_quiesce(&controller::rndis_quiesce_tx, this);
+                rndis_device_.tx().set_kick(&controller::rndis_kick_tx, this);
+
+                return true;
+            }
+
+            bool register_rndis() {
+                const auto generated = astia::core::name::get_network<
+                    astia::core::name::network::ethernet>();
+
+                if (!generated)
+                    return false;
+
+                rndis_device_.set_name(generated.c_str());
+
+                if (!astia::net::devices().register_device(rndis_device_))
+                    return false;
+
+                rndis_registered_ = true;
+                return true;
+            }
+
+            bool activate_rndis() {
+                if (!rndis_ready_ || !rndis_registered_)
+                    return false;
+
+                if (!submit_rndis_rx())
+                    return false;
+
+                return start_rndis_polling();
+            }
+
+            void deactivate_rndis() {
+                (void) astia::core::detail::quiesce_timer(this);
+
+                {
+                    astia::arch::interrupt_spinlock_guard guard(rndis_lock_);
+
+                    rndis_ready_             = false;
+                    rndis_polling_           = false;
+                    rndis_rx_owned_          = false;
+                    rndis_bulk_in_pending_   = false;
+                    rndis_bulk_out_pending_  = false;
+                    rndis_bulk_in_transfer_  = {};
+                    rndis_bulk_out_transfer_ = {};
+                    rndis_active_tx_         = {};
+                    rndis_device_.tx().reset();
+                    rndis_bulk_in_  = {};
+                    rndis_bulk_out_ = {};
+                }
             }
 
             bool start_keyboard_polling() {
@@ -852,6 +1408,18 @@ namespace astia::usb::xhci {
                 return 0;
             }
 
+            bool start_rndis_device(uint8_t port, const device_model& device) {
+                return start_rndis(port, device);
+            }
+
+            bool register_rndis_device() {
+                return register_rndis();
+            }
+
+            bool activate_rndis_device() {
+                return activate_rndis();
+            }
+
             private:
             bool reset_port(uint8_t port, usb_speed& speed) override {
                 if (port == 0 || port > capabilities_.max_ports)
@@ -970,6 +1538,11 @@ namespace astia::usb::xhci {
                                                        astia::mm::page_size,
                                      length, max_packet_size, handle))
                     return -22;
+
+                if (length != 0 && (setup.request_type & 0x80u) == 0) {
+                    for (unsigned index = 0; index < length; ++index)
+                        source[index] = buffer[index];
+                }
 
                 doorbells_.write<uint32_t>(slot * 4, endpoint_control);
 
@@ -1170,6 +1743,7 @@ namespace astia::usb::xhci {
                 if (quarantined_)
                     return false;
 
+                deactivate_rndis();
                 deactivate_keyboard();
 
                 if (common_.mapped()) {
@@ -1204,6 +1778,7 @@ namespace astia::usb::xhci {
                 pci_ = nullptr;
 
                 interrupt_memory_.release();
+                network_memory_.release();
                 transfer_memory_.release();
                 device_context_.release();
                 input_memory_.release();
@@ -1226,6 +1801,22 @@ namespace astia::usb::xhci {
 
             uint8_t max_ports() const {
                 return capabilities_.max_ports;
+            }
+
+            astia::module::net_device& rndis_device() {
+                return rndis_device_;
+            }
+
+            bool rndis_registered() const {
+                return rndis_registered_;
+            }
+
+            void unregister_rndis() {
+                if (!rndis_registered_)
+                    return;
+
+                (void) astia::net::devices().unregister_device(rndis_device_);
+                rndis_registered_ = false;
             }
         };
 
@@ -1308,8 +1899,33 @@ namespace astia::usb::xhci {
                     if (controller_instance.enumerate_port(port, *model) == 0) {
                         astia::module::log_u64("usb", "xhci port enumerated", port);
 
-                        if (controller_instance.start_keyboard(port, *model) != 0)
+                        if (controller_instance.start_keyboard(port, *model) != 0) {
                             astia::module::log("usb", "keyboard unavailable");
+
+                            if (controller_instance.start_rndis_device(port, *model)) {
+                                if (!controller_instance.register_rndis_device()) {
+                                    astia::module::log("usb",
+                                                       "rndis network setup failed");
+                                    delete model;
+                                    controller_instance.stop();
+                                    co_return -ENODEV;
+                                }
+
+                                (void) co_await astia::net::bus::bind(
+                                    controller_instance.rndis_device());
+
+                                if (!controller_instance.activate_rndis_device()) {
+                                    astia::module::log("usb", "rndis data setup failed");
+                                    delete model;
+                                    controller_instance.stop();
+                                    controller_instance.unregister_rndis();
+                                    co_return -ENODEV;
+                                }
+                            }
+                            else {
+                                astia::module::log("usb", "rndis unavailable");
+                            }
+                        }
 
                         delete model;
 
@@ -1339,6 +1955,9 @@ namespace astia::usb::xhci {
 
             astia::core::task<void> remove(const astia::hw::device_info&) override {
                 controller_instance.stop();
+                (void) co_await astia::net::bus::unbind(
+                    controller_instance.rndis_device());
+                controller_instance.unregister_rndis();
                 co_return astia::error_t::enone;
             }
         };

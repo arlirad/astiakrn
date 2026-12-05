@@ -1,4 +1,4 @@
-# USB xHCI HID keyboard module
+# USB xHCI HID keyboard and RNDIS networking module
 
 This directory contains a bounded C++ USB host stack and an ET_REL xHCI PCI
 driver. `usb_protocol.hpp` owns the typed host-side USB model: little-endian
@@ -10,8 +10,9 @@ interfaces, requests boot protocol, decodes eight-byte boot reports, rejects
 malformed and rollover reports without inventing key events, and maps usage
 transitions to tty bytes and ANSI controls.
 
-`xhci.hpp` exposes setup-packet, TRB, control-ring, interrupt-ring,
-asynchronous cancellation, deferred interrupt, and enumeration session APIs.
+`xhci.hpp` exposes setup-packet, TRB, control-ring, interrupt-ring, bulk
+endpoint rings, asynchronous cancellation, deferred interrupt, and enumeration
+session APIs.
 The xHCI module enables bus mastering, allocates page-aligned DMA rings and
 contexts, resets a port, enables a slot, performs Address Device and control
 transfers, configures a HID interrupt endpoint, requests boot protocol, and
@@ -37,3 +38,28 @@ QMP, and requires `USB_KEYS:abc` from the reader. It attaches a QEMU
 `qemu-xhci` controller and `usb-kbd` device, so it exercises the complete
 enumeration → HID boot protocol → interrupt polling → tty path. The
 `usb_qemu_keyboard_vga_smoke` target remains a lightweight topology check.
+
+## Android USB tethering
+
+The module also supports Android's Remote NDIS (RNDIS) USB networking
+interface. This is the mode used by Pixel phones when **USB tethering** is
+enabled. RNDIS control messages initialize the phone, and bulk data endpoints
+carry ordinary Ethernet II frames into the shared `eth` and `ip` modules.
+
+Enable **Settings → Network & internet → Hotspot & tethering → USB tethering**
+on the Pixel before booting Astia with the phone connected. Load `usb.km`,
+`eth.km`, `ip.km`, `udp.km`, and `tcp.km` from the initrd. `netctl link` should
+then show an interface such as `eth0`.
+
+Astia does not include a DHCP client yet. The default Android tethering network
+is commonly `192.168.42.0/24` with the phone at `192.168.42.129`; if the phone
+uses those defaults, configure a temporary address and route with:
+
+```sh
+netctl link set eth0 up
+netctl addr set eth0 192.168.42.2/24
+netctl addr gateway set eth0 192.168.42.129
+```
+
+The interface name and tethering subnet can differ, so check `netctl link` and
+the phone's tethering information first.

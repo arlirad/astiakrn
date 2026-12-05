@@ -7,6 +7,43 @@
 
 #include <cassert>
 
+namespace astia::core::name {
+    bool allocate(category, u8, char* buffer, usz capacity) {
+        if (buffer == nullptr || capacity < 6)
+            return false;
+
+        buffer[0] = 'r';
+        buffer[1] = 'n';
+        buffer[2] = 'd';
+        buffer[3] = 'i';
+        buffer[4] = 's';
+        buffer[5] = '0';
+
+        if (capacity > 6)
+            buffer[6] = '\0';
+
+        return true;
+    }
+} // namespace astia::core::name
+
+namespace astia::net {
+    registry& devices() {
+        static registry value;
+
+        return value;
+    }
+
+    void netdev::dispatch_rx(packet_view) {}
+
+    core::task<bool> bus::bind(netdev&) {
+        co_return false;
+    }
+
+    core::task<void> bus::unbind(netdev&) {
+        co_return error_t::enone;
+    }
+} // namespace astia::net
+
 using namespace astia::usb::xhci;
 
 namespace {
@@ -28,7 +65,7 @@ namespace {
     }
 
     void assert_low_allocations() {
-        assert(xhci_test::allocation_count == 8);
+        assert(xhci_test::allocation_count == 9);
 
         for (unsigned i = 0; i < xhci_test::allocation_count; ++i) {
             const astia::u64 physical = xhci_test::allocation_physical[i];
@@ -40,7 +77,7 @@ namespace {
     }
 
     void assert_high_allocations() {
-        assert(xhci_test::allocation_count == 8);
+        assert(xhci_test::allocation_count == 9);
 
         for (unsigned i = 0; i < xhci_test::allocation_count; ++i) {
             const astia::u64 physical = xhci_test::allocation_physical[i];
