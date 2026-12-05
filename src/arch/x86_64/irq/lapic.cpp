@@ -1,5 +1,6 @@
 #include "lapic.hpp"
 
+#include <astia/arch/hpet.hpp>
 #include <astia/arch/layout.hpp>
 #include <astia/arch/page_map.hpp>
 
@@ -58,6 +59,28 @@ namespace astia::arch::x86_64 {
         /// counter did not move (broken bring-up).
         u64 calibrate() {
             constexpr u32 pit_span = pit::input_hz / 20; // ~50 ms
+
+            if (hpet::available()) {
+                const u64 hpet_start = hpet::read_counter();
+
+                reg_write(reg_timer_divide, timer_divide_by_16);
+                reg_write(reg_lvt_timer, lvt_one_shot_masked | lapic::timer_vector);
+                reg_write(reg_timer_initial, 0xFFFFFFFF);
+
+                const u32 lapic_start = reg_read(reg_timer_current);
+
+                while (hpet::elapsed_ns(hpet_start) < 50'000'000ull) {
+                }
+
+                const u64 elapsed   = hpet::elapsed_ns(hpet_start);
+                const u32 lapic_end = reg_read(reg_timer_current);
+
+                if (elapsed == 0 || lapic_end >= lapic_start)
+                    return 0;
+
+                return (static_cast<u64>(lapic_start - lapic_end) * 1'000'000'000ull) /
+                       elapsed;
+            }
 
             pit::start_one_shot(pit_span);
 
