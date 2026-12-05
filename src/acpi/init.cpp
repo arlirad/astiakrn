@@ -10,6 +10,7 @@
 #include <astia/init.hpp>
 #include <astia/log.hpp>
 #include <astia/memory.hpp>
+#include <astia/mm/frame_allocator.hpp>
 #include <astia/mm/heap.hpp>
 #include <astia/plat/firmware.hpp>
 #include <astia/shutdown.hpp>
@@ -543,6 +544,32 @@ namespace astia::acpi {
 
             return true;
         }
+
+        /// Every table has been copied to the heap and the last physical-table
+        /// consumer (the MADT read by the SMP step) has finished, so firmware
+        /// ACPI reclaimable pages can go back to the frame allocator.  NVS is
+        /// deliberately left alone: firmware may still use it at runtime.
+        bool step_acpi_reclaim(init::context& ctx) {
+            if (ctx.info == nullptr)
+                return true;
+
+            const usz before = astia::mm::kernel_frames().available_frames();
+
+            for (const auto& region : ctx.info->memory) {
+                if (region.type != astia::mm::memory_type::acpi_reclaimable)
+                    continue;
+
+                astia::mm::kernel_frames().release_range(region.base, region.size);
+            }
+
+            const usz released = astia::mm::kernel_frames().available_frames() - before;
+            if (released != 0)
+                logs::info("reclaimed %llu KiB reclaimable memory",
+                           static_cast<unsigned long long>(
+                               released * astia::mm::frame_allocator::frame_size / 1024));
+
+            return true;
+        }
     } // namespace
 
     u64 rsdp() {
@@ -631,3 +658,4 @@ extern "C" bool astia_acpi_test_override(const char*, astia::acpi::detail::memor
                                          astia::u64&) __attribute__((weak));
 
 ASTIA_INIT_STEP(memory, acpi, astia::acpi::step_acpi, "boot_info", "paging", "heap")
+ASTIA_INIT_STEP(devices, acpi_reclaim, astia::acpi::step_acpi_reclaim, "acpi", "smp")
