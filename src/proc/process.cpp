@@ -1787,7 +1787,7 @@ namespace astia::proc {
         return true;
     }
 
-        core::task<exec_result> process::exec_user_file_async(mm::shptr<fs::open_file> file,
+    core::task<exec_result> process::exec_user_file_async(mm::shptr<fs::open_file> file,
                                                           usz length, const char* path,
                                                           char* const argv[],
                                                           char* const envp[]) {
@@ -1826,8 +1826,9 @@ namespace astia::proc {
         u32                      depth      = 0;
 
         for (;;) {
-            exec::request request{*this, image_path, image, image_size, exec_argv,
-                                  _cancellation_root.token(), depth};
+            exec::request request{*this,      image_path, image,
+                                  image_size, exec_argv,  _cancellation_root.token(),
+                                  depth};
             auto          plan = co_await exec::prepare(request);
 
             if (!plan || !plan.value.file)
@@ -1855,7 +1856,8 @@ namespace astia::proc {
             ++depth;
         }
 
-        auto loaded = co_await staging.load_user_file_async(*this, image, image_size, &entry);
+        auto loaded =
+            co_await staging.load_user_file_async(*this, image, image_size, &entry);
         if (!loaded)
             co_return loaded.error;
 

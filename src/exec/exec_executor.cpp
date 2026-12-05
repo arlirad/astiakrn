@@ -200,10 +200,10 @@ namespace astia::proc::exec {
             co_return result;
         }
 
-        alignas(elf_executor) unsigned char    elf_storage[sizeof(elf_executor)];
+        alignas(elf_executor) unsigned char elf_storage[sizeof(elf_executor)];
         alignas(script_executor) unsigned char script_storage[sizeof(script_executor)];
-        elf_executor*                          elf_strategy    = nullptr;
-        script_executor*                       script_strategy = nullptr;
+        elf_executor*    elf_strategy    = nullptr;
+        script_executor* script_strategy = nullptr;
     } // namespace
 
     bool register_executor(const executor* value) {
