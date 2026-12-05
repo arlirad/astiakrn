@@ -24,7 +24,8 @@ namespace astia::boot {
     enum class efi_region_kind : unsigned int {
         usable = 0,
         reserved,
-        acpi,
+        acpi_reclaim,
+        acpi_nvs,
         mmio,
     };
 

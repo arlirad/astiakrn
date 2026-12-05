@@ -117,6 +117,11 @@ namespace astia::mm {
         /// Release `count` frames starting at physical address `frame`.
         void release(u64 frame, usz count = 1);
 
+        /// Release every whole frame contained in [base, base + size) to the
+        /// free pool.  A partial frame at either end stays allocated: the
+        /// caller only owns the part of it covered by the range.
+        void release_range(u64 base, u64 size);
+
         bool initialized() const {
             return _ready;
         }
