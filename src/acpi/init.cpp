@@ -1,4 +1,5 @@
 #include <astia/acpi.hpp>
+#include <astia/arch/hpet.hpp>
 #include <astia/arch/io.hpp>
 #include <astia/arch/layout.hpp>
 #include <astia/arch/mmio.hpp>
@@ -14,6 +15,7 @@
 #include <astia/shutdown.hpp>
 
 #include "aml.hpp"
+#include "hpet.hpp"
 #include "io.hpp"
 #include "mcfg.hpp"
 #include "physical.hpp"
@@ -34,6 +36,7 @@ namespace astia::acpi {
         detail::interpreter interpreter{};
         detail::s5_plan     s5{};
         detail::reset_plan  reset{};
+        hpet_info           hpet_value{};
         u64                 validated_rsdp = 0;
         bool                s5_ready       = false;
         bool                reset_ready    = false;
@@ -475,6 +478,21 @@ namespace astia::acpi {
                            entry.length, static_cast<u32>(entry.revision));
             }
 
+            detail::table hpet_table{};
+
+            if (tables.find(detail::signature("HPET"), 0, hpet_table) &&
+                detail::parse_hpet(hpet_table, hpet_value)) {
+                logs::info("HPET base=%llx min_tick=%u revision=%u",
+                           static_cast<unsigned long long>(hpet_value.base),
+                           static_cast<u32>(hpet_value.minimum_tick),
+                           static_cast<u32>(hpet_value.revision));
+
+                (void) astia::arch::hpet::initialize(hpet_value.base);
+            }
+            else {
+                logs::info("HPET absent");
+            }
+
             configure_ecam();
 
             detail::power_error reset_error = detail::power_error::none;
@@ -533,6 +551,10 @@ namespace astia::acpi {
 
     u64 ioapic_base() {
         return ioapic_address_value;
+    }
+
+    const hpet_info& hpet() {
+        return hpet_value;
     }
 
     u8 gsi_for_irq(u8 irq) {

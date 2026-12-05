@@ -21,6 +21,7 @@ target_link_libraries(acpi_madt PUBLIC libcore)
 
 add_library(acpi STATIC
         tables.cpp
+        hpet.cpp
         mcfg.cpp
         aml/core.cpp
         aml/decode.cpp
