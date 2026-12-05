@@ -107,7 +107,8 @@ ASTIA_TEST(uki_memory_map_valid_map_builds_regions) {
         build_map({{astia::efi::memory_type::boot_services_code, 0x100000, 16},
                    {astia::efi::memory_type::conventional, 0x110000, 16},
                    {astia::efi::memory_type::reserved, 0x200000, 1},
-                   {astia::efi::memory_type::acpi_reclaim, 0x300000, 2}},
+                   {astia::efi::memory_type::acpi_reclaim, 0x300000, 2},
+                   {astia::efi::memory_type::acpi_nvs, 0x320000, 1}},
                   descriptor_size);
 
     astia::uki::memory_map  map;
@@ -118,9 +119,9 @@ ASTIA_TEST(uki_memory_map_valid_map_builds_regions) {
     ASTIA_CHECK(map.base == map_bytes.data());
     ASTIA_CHECK(map.size == map_bytes.size());
     ASTIA_CHECK(map.stride == descriptor_size);
-    ASTIA_CHECK(map.entry_count == 4);
+    ASTIA_CHECK(map.entry_count == 5);
     ASTIA_CHECK(astia::uki::build_regions(map, regions));
-    ASTIA_CHECK(regions.count == 3);
+    ASTIA_CHECK(regions.count == 4);
     ASTIA_CHECK(regions.entries[0].base == 0x100000);
     ASTIA_CHECK(regions.entries[0].size == 32 * astia::uki::page_bytes);
     ASTIA_CHECK(regions.entries[0].kind == astia::boot::efi_region_kind::usable);
@@ -128,7 +129,9 @@ ASTIA_TEST(uki_memory_map_valid_map_builds_regions) {
     ASTIA_CHECK(regions.entries[1].size == astia::uki::page_bytes);
     ASTIA_CHECK(regions.entries[1].kind == astia::boot::efi_region_kind::reserved);
     ASTIA_CHECK(regions.entries[2].base == 0x300000);
-    ASTIA_CHECK(regions.entries[2].kind == astia::boot::efi_region_kind::acpi);
+    ASTIA_CHECK(regions.entries[2].kind == astia::boot::efi_region_kind::acpi_reclaim);
+    ASTIA_CHECK(regions.entries[3].base == 0x320000);
+    ASTIA_CHECK(regions.entries[3].kind == astia::boot::efi_region_kind::acpi_nvs);
 }
 
 ASTIA_TEST(uki_memory_map_accepts_stride_larger_than_descriptor) {

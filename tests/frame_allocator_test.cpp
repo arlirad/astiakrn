@@ -180,6 +180,29 @@ ASTIA_TEST(frame_allocator_tracks_free_count) {
     ASTIA_CHECK(alloc.alloc(3) == frame);
 }
 
+ASTIA_TEST(frame_allocator_release_range_rounds_inward) {
+    frame_allocator alloc;
+
+    init_with_arena(alloc);
+
+    const astia::usz before = alloc.available_frames();
+    const astia::u64 first  = alloc.alloc(4);
+
+    ASTIA_CHECK(first != frame_allocator::invalid_frame);
+    ASTIA_CHECK(alloc.available_frames() == before - 4);
+
+    // The span covers the middle two frames plus a byte at each end, so only
+    // those two whole frames become free again.
+    alloc.release_range(first + 1, 4 * frame_size - 2);
+
+    ASTIA_CHECK(alloc.available_frames() == before - 2);
+    ASTIA_CHECK(alloc.alloc(1) == first + frame_size);
+    ASTIA_CHECK(alloc.alloc(1) == first + 2 * frame_size);
+    // The partial frames at both ends stayed allocated.
+    ASTIA_CHECK(alloc.alloc(1) == first + 4 * frame_size);
+    ASTIA_CHECK(alloc.available_frames() == before - 5);
+}
+
 ASTIA_TEST(frame_allocator_zeroes_on_request) {
     frame_allocator alloc;
 
