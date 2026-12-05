@@ -22,6 +22,7 @@ namespace astia::arch::hpet {
         u64           period_fs        = 0;
         u32           comparator_count = 0;
         bool          wide_counter     = false;
+        u64           start_counter    = 0;
     } // namespace
 
     bool initialize(u64 physical_base) {
@@ -66,7 +67,8 @@ namespace astia::arch::hpet {
 
         asm volatile("mfence" ::: "memory");
 
-        regs = block;
+        regs          = block;
+        start_counter = read_counter();
 
         astia::log::info("hpet: base=%llx hz=%llu period=%llu comps=%u wide=%u",
                          static_cast<unsigned long long>(physical_base),
@@ -92,6 +94,10 @@ namespace astia::arch::hpet {
 
     u64 frequency_hz() {
         return hz;
+    }
+
+    u64 uptime_ns() {
+        return elapsed_ns(start_counter);
     }
 
     u64 elapsed_ns(u64 start_counter) {

@@ -20,6 +20,13 @@ namespace astia::arch {
     /// caller converting ticks to seconds must refuse rather than divide.
     u32 timer_hz();
 
+    /// Monotonic nanoseconds since the timer started.  Uses the HPET main
+    /// counter when a 64-bit block is available, otherwise the tick counter.
+    u64 timer_ns();
+
+    /// Resolution of timer_ns() in nanoseconds (0 when there is no source).
+    u32 timer_resolution_ns();
+
     /// Which timer source drives timer_ticks(): the per-CPU LAPIC timer
     /// (SMP-scalable — one LAPIC per core) when bring-up calibrated it,
     /// the boot PIT otherwise, or the AArch64 EL1 physical timer's periodic

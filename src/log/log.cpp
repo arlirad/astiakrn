@@ -63,9 +63,7 @@ namespace astia::log::detail {
         /// tick rate actually resolves: `  123.456789`.  Before there is a
         /// timer the clock reads zero rather than refusing to log.
         void time_field(record_builder& record) {
-            const u64 hz     = arch::timer_hz();
-            const u64 ticks  = arch::timer_ticks();
-            const u64 micros = hz == 0 ? 0 : ticks * microseconds_per_second / hz;
+            const u64 micros = arch::timer_ns() / 1'000ull;
 
             field(record, micros / microseconds_per_second, 5, ' ');
             record.append('.');
