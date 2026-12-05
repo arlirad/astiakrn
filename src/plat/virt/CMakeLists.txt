@@ -6,7 +6,7 @@ add_library(plat_virt STATIC
 target_include_directories(plat_virt PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${ASTIA_KERNEL_SOURCE_DIR}/include
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/platform
 )
 
 target_link_libraries(plat_virt PUBLIC libcore)

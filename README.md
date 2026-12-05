@@ -58,7 +58,7 @@ callback.
 ## Interrupts (x86_64)
 
 Provided by `astia::arch` (`include/astia/arch/interrupts.hpp`,
-implementation in `src/arch/x86_64/interrupts.cpp`); the `interrupts`
+implementation in `src/arch/x86_64/irq/interrupts.cpp`); the `interrupts`
 init step arms delivery but leaves interrupts masked — opening the gate (`cpu::interrupts()`) is the caller's decision.
 
 - **IDT** — all 256 vectors point at entry stubs generated at build time (`gen_isrs.sh` → `isrs_gen.S`), which normalise
