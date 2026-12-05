@@ -65,7 +65,7 @@ namespace astia::proc::syscalls {
 
             auto result = co_await owner_ref->exec_user_file_async(
                 static_cast<mm::shptr<fs::open_file>&&>(file), static_cast<usz>(size),
-                staging.argv(), staging.envp());
+                resolved, staging.argv(), staging.envp());
             if (!result)
                 co_return -errno_value(result.error);
 
