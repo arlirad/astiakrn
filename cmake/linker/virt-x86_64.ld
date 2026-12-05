@@ -4,7 +4,7 @@ ENTRY(_start_efi)
 
 /* Virtual base of the kernel image; every section below carries an explicit
  * AT() so its physical (LMA) address is the same offset from 0. Must match
- * astia::arch::image_base (src/arch/x86_64/layout.cpp) and the boot page
+ * astia::arch::image_base (src/arch/x86_64/mm/layout.cpp) and the boot page
  * tables (src/boot/virt/boot.S). */
 kernel_image_base = 0xFFFFFFFF80000000;
 

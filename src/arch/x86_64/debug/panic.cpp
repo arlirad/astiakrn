@@ -1,7 +1,7 @@
 #include <astia/arch/layout.hpp>
 #include <astia/dbg/panic_report.hpp>
 
-#include "../../dbg/record.hpp"
+#include "../../../dbg/record.hpp"
 #include "panic_state.hpp"
 
 namespace astia::arch {

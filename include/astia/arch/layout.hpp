@@ -24,7 +24,7 @@ namespace astia::arch {
     /// space become reachable by arithmetic on virtual addresses alone —
     /// table access needs no 1:1 (identity) mapping. 0 when the arch has
     /// no such window (x86_64: PML4 slot 510 << 39 = 0xFFFFFF0000000000;
-    /// see src/arch/x86_64/page_map.cpp).
+    /// see src/arch/x86_64/mm/page_map.cpp).
     extern const u64 recursive_base;
 
     /// Exclusive physical-offset limit of the direct-map segment starting at

@@ -1,32 +1,38 @@
 add_library(arch_x86_64 STATIC
-        address_space.cpp
-        page_map.cpp
-        layout.cpp
-        identity.cpp
-        image_map.cpp
-        cpu.cpp
-        interrupts.cpp
-        pic.cpp
-        pit.cpp
-        lapic.cpp
-        context.S
-        user.S
-        syscall.S
-        context.cpp
-        gdt.cpp
-        gdt.S
-        ap_trampoline.S
-        isrs.S
+        boot/init.cpp
+        boot/image_map.cpp
+        boot/ap_trampoline.S
+
+        cpu/cpu.cpp
+        cpu/context.cpp
+        cpu/context.S
+        cpu/gdt.cpp
+        cpu/gdt.S
+        cpu/smp.cpp
+        cpu/syscall.S
+        cpu/user.S
+
+        irq/interrupts.cpp
+        irq/isrs.S
+        irq/pic.cpp
+        irq/pit.cpp
+        irq/lapic.cpp
         ${CMAKE_CURRENT_BINARY_DIR}/isrs_gen.S
-        init.cpp
-        pci_config.cpp
-        pci_mmio_owner.cpp
-        smp.cpp
-        platform.cpp
-        entropy.cpp
-        rtc.cpp
-        panic.cpp
-        panic_format.cpp
+
+        mm/address_space.cpp
+        mm/page_map.cpp
+        mm/layout.cpp
+
+        pci/pci_config.cpp
+        pci/pci_mmio_owner.cpp
+
+        platform/platform.cpp
+        platform/entropy.cpp
+        platform/rtc.cpp
+        platform/identity.cpp
+
+        debug/panic.cpp
+        debug/panic_format.cpp
 )
 
 # The 256 per-vector entry stubs (and their address table) are mechanical;
@@ -34,15 +40,22 @@ add_library(arch_x86_64 STATIC
 # place instead of 256 hand-written blocks.
 add_custom_command(
         OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/isrs_gen.S
-        COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/gen_isrs.sh ${CMAKE_CURRENT_BINARY_DIR}/isrs_gen.S
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/gen_isrs.sh
+        COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/irq/gen_isrs.sh ${CMAKE_CURRENT_BINARY_DIR}/isrs_gen.S
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/irq/gen_isrs.sh
         COMMENT "Generating ISR stubs isrs_gen.S"
         VERBATIM
 )
 
 target_include_directories(arch_x86_64 PUBLIC
-        ${CMAKE_CURRENT_SOURCE_DIR}/..
         ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/boot
+        ${CMAKE_CURRENT_SOURCE_DIR}/cpu
+        ${CMAKE_CURRENT_SOURCE_DIR}/irq
+        ${CMAKE_CURRENT_SOURCE_DIR}/mm
+        ${CMAKE_CURRENT_SOURCE_DIR}/pci
+        ${CMAKE_CURRENT_SOURCE_DIR}/platform
+        ${CMAKE_CURRENT_SOURCE_DIR}/debug
+        ${CMAKE_CURRENT_SOURCE_DIR}/..
         ${ASTIA_KERNEL_SOURCE_DIR}/src/log
 )
 
