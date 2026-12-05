@@ -4,6 +4,7 @@ add_library(arch_x86_64 STATIC
         boot/ap_trampoline.S
 
         cpu/cpu.cpp
+        cpu/tsc.cpp
         cpu/context.cpp
         cpu/context.S
         cpu/gdt.cpp

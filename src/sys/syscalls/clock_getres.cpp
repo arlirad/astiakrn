@@ -24,8 +24,8 @@ namespace astia::sys::syscalls {
                 return -EINVAL;
             }
 
-            const u32 hz = arch::timer_hz();
-            if (hz == 0)
+            const u32 nsec = arch::timer_resolution_ns();
+            if (nsec == 0)
                 return -EIO;
 
             if (out.null())
@@ -34,8 +34,6 @@ namespace astia::sys::syscalls {
             const auto ts_out = out.validate();
             if (!ts_out)
                 return -EFAULT;
-
-            const u64 nsec = (nanoseconds_per_second + hz - 1) / hz;
 
             astia_timespec resolution;
 

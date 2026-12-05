@@ -92,6 +92,20 @@ namespace astia::arch {
         return timer_frequency;
     }
 
+    u64 timer_ticks();
+
+    u64 timer_ns() {
+        const u32 hz = timer_hz();
+
+        return hz == 0 ? 0 : (timer_ticks() * 1'000'000'000ull) / hz;
+    }
+
+    u32 timer_resolution_ns() {
+        const u32 hz = timer_hz();
+
+        return hz == 0 ? 0 : (1'000'000'000u + hz - 1) / hz;
+    }
+
     u64 timer_ticks() {
         return timer_count;
     }

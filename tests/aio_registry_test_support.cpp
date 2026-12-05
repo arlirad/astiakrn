@@ -892,6 +892,20 @@ namespace astia::arch {
     u32 timer_hz() {
         return static_cast<u32>(::astia::io::aio::test_support::detail::timer_hz_value);
     }
+
+    u64 timer_ticks();
+
+    u64 timer_ns() {
+        const u32 hz = timer_hz();
+
+        return hz == 0 ? 0 : (timer_ticks() * 1'000'000'000ull) / hz;
+    }
+
+    u32 timer_resolution_ns() {
+        const u32 hz = timer_hz();
+
+        return hz == 0 ? 0 : (1'000'000'000u + hz - 1) / hz;
+    }
 } // namespace astia::arch
 
 namespace astia::core {
