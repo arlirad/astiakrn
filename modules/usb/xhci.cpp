@@ -1886,10 +1886,44 @@ namespace astia::usb::xhci {
                 astia::module::log("usb", "xhci bar mapped");
 
                 probe_result checked{};
+                uint8_t      raw_cap_length = 0;
+                uint16_t     raw_version    = 0;
+                uint32_t     raw_params1    = 0;
+                uint32_t     raw_params2    = 0;
+                uint32_t     raw_hccparams  = 0;
+                uint32_t     raw_doorbell   = 0;
+                uint32_t     raw_runtime    = 0;
+
+                (void) read8(reinterpret_cast<volatile const uint8_t*>(mapped), size, 0,
+                             raw_cap_length);
+                (void) read16(reinterpret_cast<volatile const uint8_t*>(mapped), size, 2,
+                              raw_version);
+                (void) read32(reinterpret_cast<volatile const uint8_t*>(mapped), size, 4,
+                              raw_params1);
+                (void) read32(reinterpret_cast<volatile const uint8_t*>(mapped), size, 8,
+                              raw_params2);
+                (void) read32(reinterpret_cast<volatile const uint8_t*>(mapped), size,
+                              0x10, raw_hccparams);
+                (void) read32(reinterpret_cast<volatile const uint8_t*>(mapped), size,
+                              0x14, raw_doorbell);
+                (void) read32(reinterpret_cast<volatile const uint8_t*>(mapped), size,
+                              0x18, raw_runtime);
+                astia::module::log_u64("usb", "xhci cap length/version",
+                                       static_cast<uint64_t>(raw_cap_length) |
+                                           (static_cast<uint64_t>(raw_version) << 8));
+                astia::module::log_u64("usb", "xhci cap params1", raw_params1);
+                astia::module::log_u64("usb", "xhci cap params2", raw_params2);
+                astia::module::log_u64("usb", "xhci cap hccparams", raw_hccparams);
+                astia::module::log_u64("usb", "xhci cap doorbell", raw_doorbell);
+                astia::module::log_u64("usb", "xhci cap runtime", raw_runtime);
 
                 if (!probe(reinterpret_cast<volatile const uint8_t*>(mapped), size,
                            checked) ||
                     checked.capabilities.max_scratchpad_buffers != 0 || !checked.valid) {
+                    astia::module::log_u64("usb", "xhci probe valid",
+                                           checked.valid ? 1 : 0);
+                    astia::module::log_u64("usb", "xhci scratchpad buffers",
+                                           checked.capabilities.max_scratchpad_buffers);
                     astia::module::log("usb", "xhci probe failed");
 
                     return rollback_pci(), -95;
