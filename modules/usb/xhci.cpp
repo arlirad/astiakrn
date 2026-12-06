@@ -1452,16 +1452,12 @@ namespace astia::usb::xhci {
 
             bool initialize_ncm_protocol() {
                 uint8_t parameters[28]{};
-                uint8_t address[6]{};
 
                 if (ncm_control_transfer(0xa1, ncm::request_get_ntb_parameters, 0,
                                          parameters, sizeof parameters) !=
                         static_cast<int>(sizeof parameters) ||
                     !ncm::parse_parameters(parameters, sizeof parameters, ncm_in_max_,
-                                           ncm_out_max_) ||
-                    ncm_control_transfer(0xa1, ncm::request_get_net_address, 0, address,
-                                         sizeof address) !=
-                        static_cast<int>(sizeof address))
+                                           ncm_out_max_))
                     return false;
 
                 ncm_in_max_  = ncm_in_max_ > astia::mm::page_size ? astia::mm::page_size
@@ -1472,25 +1468,46 @@ namespace astia::usb::xhci {
                 if (ncm_in_max_ < 2048 || ncm_out_max_ < 2048)
                     return false;
 
-                if (ncm_control_transfer(0x21, ncm::request_set_ntb_format, 0, nullptr,
-                                         0) < 0)
-                    return false;
+                // GET_NET_ADDRESS and the configuration requests are optional
+                // in NCM.  Pixel gadgets stall GET_NET_ADDRESS; use a locally
+                // administered address and leave the device defaults alone
+                // instead of failing the whole function.
+                uint8_t address[6] = {0x02, 0, 0, 0, 0, 1};
+
+                if (ncm_control_transfer(0xa1, ncm::request_get_net_address, 0, address,
+                                         sizeof address) !=
+                    static_cast<int>(sizeof address)) {
+                    const uint8_t fallback[6] = {0x02, 0, 0, 0, 0, 1};
+
+                    for (unsigned index = 0; index < sizeof address; ++index)
+                        address[index] = fallback[index];
+
+                    astia::module::log("usb", "ncm address unavailable");
+                }
+
+                const int format =
+                    ncm_control_transfer(0x21, ncm::request_set_ntb_format, 0, nullptr, 0);
 
                 uint8_t input_size[4]{};
                 ncm::make_ntb_input_size(input_size, ncm_in_max_);
 
-                if (ncm_control_transfer(0x21, ncm::request_set_ntb_input_size, 0,
-                                         input_size, sizeof input_size) !=
-                    static_cast<int>(sizeof input_size))
-                    return false;
+                const int input = ncm_control_transfer(
+                    0x21, ncm::request_set_ntb_input_size, 0, input_size,
+                    sizeof input_size);
 
-                if (ncm_control_transfer(0x21, ncm::request_set_packet_filter,
-                                         ncm::packet_filter_directed |
-                                             ncm::packet_filter_multicast |
-                                             ncm::packet_filter_all_multicast |
-                                             ncm::packet_filter_broadcast,
-                                         nullptr, 0) < 0)
-                    return false;
+                const int filter = ncm_control_transfer(
+                    0x21, ncm::request_set_packet_filter,
+                    ncm::packet_filter_directed | ncm::packet_filter_multicast |
+                        ncm::packet_filter_all_multicast |
+                        ncm::packet_filter_broadcast,
+                    nullptr, 0);
+
+                if (format < 0 || input < 0 || filter < 0)
+                    astia::module::log_u64(
+                        "usb", "ncm optional request stalled",
+                        (static_cast<uint64_t>(format < 0 ? 1 : 0) << 2) |
+                            (static_cast<uint64_t>(input < 0 ? 1 : 0) << 1) |
+                            (filter < 0 ? 1 : 0));
 
                 rndis_device_.initialize("ncm", this);
                 rndis_device_.set_kind(astia::net::link_kind::ethernet);
