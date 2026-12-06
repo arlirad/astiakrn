@@ -35,8 +35,10 @@ namespace astia::usb::ncm {
     }
 
     inline bool is_data_interface(const interface_model& value) {
+        // NCM data interfaces carry the NTB protocol (0x01); some devices
+        // still advertise the generic 0x00 protocol.
         return value.interface_class == class_data && value.interface_subclass == 0 &&
-               value.interface_protocol == 0;
+               (value.interface_protocol == 0 || value.interface_protocol == 1);
     }
 
     inline const endpoint_model* bulk_in_endpoint(const interface_model& value) {

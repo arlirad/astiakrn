@@ -367,6 +367,21 @@ namespace astia::usb::xhci {
                                            descriptor);
                 }
 
+                {
+                    const auto& configuration = active_device_.configurations[0];
+                    const unsigned dump = configuration.total_length < 128
+                                              ? configuration.total_length
+                                              : 128;
+
+                    for (unsigned offset = 0; offset + 8 <= dump; offset += 8) {
+                        uint64_t value = 0;
+                        __builtin_memcpy(&value,
+                                         enumerator_.configuration_bytes() + offset,
+                                         sizeof value);
+                        astia::module::log_u64("usb", "configuration bytes", value);
+                    }
+                }
+
                 if (start_keyboard(port, active_device_) == 0) {
                     {
                         astia::arch::interrupt_spinlock_guard guard(hotplug_lock_);
@@ -486,7 +501,7 @@ namespace astia::usb::xhci {
                     if (port_tried(port))
                         continue;
 
-                    if (port_attempts_[port] >= 4) {
+                    if (port_attempts_[port] >= 1) {
                         mark_port_tried(port);
                         astia::module::log_u64("usb", "hotplug port unsupported", port);
                         continue;
@@ -496,6 +511,13 @@ namespace astia::usb::xhci {
 
                     if (attach_port(port))
                         return;
+
+                    // A device that enumerated but exposed no supported
+                    // interface must not be re-reset in a loop: that makes
+                    // the phone tear its tethering interface down again.
+                    // Wait for a disconnect/reconnect to retry.
+                    mark_port_tried(port);
+                    astia::module::log_u64("usb", "hotplug port unsupported", port);
                 }
             }
 

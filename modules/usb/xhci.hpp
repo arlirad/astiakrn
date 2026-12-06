@@ -946,6 +946,10 @@ namespace astia::usb::xhci {
             return session_.phase();
         }
 
+        const uint8_t* configuration_bytes() const {
+            return descriptor_;
+        }
+
         bool run(uint8_t port, uint8_t address, device_model& result) {
             usb_speed speed  = usb_speed::full;
             bool      early  = false;
