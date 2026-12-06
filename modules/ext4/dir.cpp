@@ -2,6 +2,8 @@
 
 #include <astia/api/errno.h>
 
+#include "task_result.hpp"
+
 #if !defined(ASTIA_HOST_TEST)
 #include <astia/log.hpp>
 #endif
@@ -663,6 +665,190 @@ namespace astia::ext4 {
 #endif
 
             return true;
+        }
+
+        core::task<bool> read_index_block_async(volume& v, const inode_record& dir,
+                                                u32 logical, u8* block,
+                                                core::cltoken token) {
+            u64 physical = 0;
+
+            if (!task_ok(co_await extent::map_async(v, dir, logical, physical, token)) ||
+                physical == 0)
+                co_return false;
+
+            auto read = co_await v.read_block_async(physical, block, token);
+
+            co_return task_ok(read);
+        }
+
+        core::task<bool> read_dx_root_async(volume& v, const inode_record& dir,
+                                            dx_geometry& g, u8* block,
+                                            dx_root_header& header, core::cltoken token) {
+            if (g.block_size < 0x40 ||
+                !task_ok(co_await read_index_block_async(v, dir, 0, block, token)))
+                co_return false;
+
+            if (load32(block) != dir.number || load16(block + 4) != 12 || block[6] != 1 ||
+                block[8] != '.' || load32(block + 0x0C) == 0 ||
+                load16(block + 0x10) != g.block_size - 12 || block[0x12] != 2 ||
+                block[0x14] != '.' || block[0x15] != '.')
+                co_return false;
+
+            if (load32(block + dx_root_info_offset) != 0 ||
+                block[dx_root_info_offset + 5] != dx_header_size ||
+                block[dx_root_info_offset + 7] != 0)
+                co_return false;
+
+            g.root_hash_version = block[dx_root_info_offset + 4];
+            g.hash_version = effective_hash_version(g.root_hash_version, g.hash_flags);
+
+            if (g.root_hash_version > 6)
+                co_return false;
+
+            header.depth = block[dx_root_info_offset + 6];
+
+            if (header.depth > max_index_depth(v))
+                co_return false;
+
+            header.limit = load16(block + dx_root_count_offset);
+            header.count = load16(block + dx_root_count_offset + 2);
+
+            if (header.count < 1 || header.count > header.limit ||
+                header.limit != g.root_limit)
+                co_return false;
+
+            if (!verify_dx_tail(v, dir, block, dx_root_count_offset, header.limit,
+                                header.count) ||
+                !dx_order_valid(block, dx_root_count_offset, header.count) ||
+                !dx_children_valid(v, dir, block, dx_root_count_offset, header.count))
+                co_return false;
+
+            co_return true;
+        }
+
+        core::task<long> dx_probe_async(volume& v, const inode_record& dir,
+                                        dx_geometry& g, const char* name, u8 length,
+                                        dx_frame* frames, u8& depth, u32& leaf, u32& hash,
+                                        core::cltoken token) {
+            if (dir.size() == 0 || dir.size() % g.block_size != 0)
+                co_return -EINVAL;
+
+            u8 block[4096];
+
+            dx_root_header header{};
+
+            if (!task_ok(co_await read_dx_root_async(v, dir, g, block, header, token)))
+                co_return -EIO;
+
+            if (!directory_hash_supported(g.hash_version))
+                co_return -EOPNOTSUPP;
+
+            hash = directory_hash(v, name, length, g.root_hash_version, g.hash_flags);
+
+            fill_frame(block, dx_root_count_offset, header.count, header.limit, hash, 0,
+                       frames[0]);
+
+            u32 child = frames[0].child;
+
+            for (u8 level = 1; level <= header.depth; ++level) {
+                for (u8 previous = 0; previous < level; ++previous) {
+                    if (frames[previous].logical == child)
+                        co_return -EIO;
+                }
+
+                if (!task_ok(
+                        co_await read_index_block_async(v, dir, child, block, token)))
+                    co_return -EIO;
+
+                u32 count = 0;
+                u32 limit = 0;
+
+                if (!read_dx_node(v, dir, g, block, count, limit))
+                    co_return -EIO;
+
+                fill_frame(block, dx_node_count_offset, count, limit, hash, child,
+                           frames[level]);
+
+                child = frames[level].child;
+            }
+
+            depth = header.depth;
+            leaf  = child;
+
+            if (leaf == 0 || leaf >= dir.size() / g.block_size)
+                co_return -EIO;
+
+            co_return 0;
+        }
+
+        core::task<bool> scan_leaf_async(volume& v, const inode_record& dir,
+                                         const dx_geometry& g, u32 logical,
+                                         lookup_state& state, core::cltoken token) {
+            u64 physical = 0;
+
+            if (!task_ok(co_await extent::map_async(v, dir, logical, physical, token)) ||
+                physical == 0)
+                co_return false;
+
+            u8 block[4096];
+
+            if (!task_ok(co_await v.read_block_async(physical, block, token)) ||
+                !verify_block(v, dir, block))
+                co_return false;
+
+            walker      scan(block, g.usable);
+            dirent_view entry{};
+
+            while (scan.next(entry)) {
+                if (entry.inode == 0)
+                    continue;
+
+                if (!name_matches(entry.name, entry.name_len, state.name, state.length))
+                    continue;
+
+                state.inode = entry.inode;
+                state.type  = entry.type;
+                state.found = true;
+
+                co_return true;
+            }
+
+            co_return scan.valid();
+        }
+
+        core::task<bool> find_indexed_async(volume& v, const inode_record& dir,
+                                            const char* name, u8 length, u32& inode,
+                                            u8& type, core::cltoken token) {
+            dx_geometry g = make_dx_geometry(v);
+            dx_frame    frames[dx_max_frames]{};
+
+            u8  depth = 0;
+            u32 leaf  = 0;
+            u32 hash  = 0;
+
+            if (task_code(co_await dx_probe_async(v, dir, g, name, length, frames, depth,
+                                                  leaf, hash, token)) < 0)
+                co_return false;
+
+            lookup_state state{name, length, 0, 0, false};
+
+            if (!task_ok(co_await scan_leaf_async(v, dir, g, leaf, state, token)))
+                co_return false;
+
+            const dx_frame& frame = frames[depth];
+
+            if (!state.found && hash == frame.upper && frame.next != 0 &&
+                frame.next != leaf &&
+                !task_ok(co_await scan_leaf_async(v, dir, g, frame.next, state, token)))
+                co_return false;
+
+            if (!state.found)
+                co_return false;
+
+            inode = state.inode;
+            type  = state.type;
+
+            co_return true;
         }
 
         long try_insert_dx_leaf(volume& v, const inode_record& dir, const dx_geometry& g,
@@ -1495,6 +1681,166 @@ namespace astia::ext4 {
         type  = state.type;
 
         return true;
+    }
+
+    core::task<bool> directory::find_async(volume& v, const inode_record& dir,
+                                           const char* name, u32& inode, u8& type,
+                                           core::cltoken token) {
+        u8 length = 0;
+
+        inode = 0;
+        type  = 0;
+
+        if (!measure_name(name, length))
+            co_return false;
+
+        // Inline directory data lives in the inode itself; there is nothing
+        // to await, so the synchronous scan is already the async form.
+        if (dir.is_inline())
+            co_return find(v, dir, name, inode, type);
+
+        if (is_indexed(dir) && task_ok(co_await find_indexed_async(v, dir, name, length,
+                                                                   inode, type, token)))
+            co_return true;
+
+        const bool filetype   = v.has_filetype_feature();
+        const u32  block_size = v.block_size();
+        const u32  usable     = usable_bytes(v);
+        const u64  count =
+            dir.size() / block_size + (dir.size() % block_size != 0 ? 1 : 0);
+
+        if (count > v.blocks_count())
+            co_return false;
+
+        lookup_state state{name, length, 0, 0, false};
+
+        u8 block[4096];
+
+        for (u64 logical = 0; logical < count; ++logical) {
+            u64 physical = 0;
+
+            if (!task_ok(co_await extent::map_async(v, dir, static_cast<u32>(logical),
+                                                    physical, token)))
+                co_return false;
+
+            if (physical == 0)
+                continue;
+
+            if (!task_ok(co_await v.read_block_async(physical, block, token)))
+                co_return false;
+
+            if (is_indexed(dir) && logical == 0)
+                continue;
+
+            if (is_indexed(dir) && is_index_block(block, block_size))
+                continue;
+
+            if (!verify_block(v, dir, block))
+                co_return false;
+
+            const region_scan scan =
+                scan_region(block, usable, filetype, lookup_visit, &state);
+
+            if (scan == region_scan::stopped)
+                break;
+
+            if (scan == region_scan::invalid)
+                co_return false;
+        }
+
+        if (!state.found)
+            co_return false;
+
+        inode = state.inode;
+        type  = state.type;
+
+        co_return true;
+    }
+
+    core::task<bool> directory::parent_inode_async(volume& v, const inode_record& dir,
+                                                   u32& inode, core::cltoken token) {
+        inode = 0;
+
+        if (!dir.is_directory())
+            co_return false;
+
+        if (dir.is_inline()) {
+            inode = dir.inline_parent();
+
+            co_return inode != 0;
+        }
+
+        u64 physical = 0;
+
+        if (!task_ok(co_await extent::map_async(v, dir, 0, physical, token)) ||
+            physical == 0)
+            co_return false;
+
+        u8 block[4096]{};
+
+        if (!task_ok(co_await v.read_block_async(physical, block, token)))
+            co_return false;
+
+        bool valid = false;
+
+        if ((dir.flags() & inode_index) != 0) {
+            const u32 block_size = v.block_size();
+
+            valid = block_size >= 0x40 && load32(block) == dir.number &&
+                    load16(block + 4) == 12 && block[6] == 1 && block[8] == '.' &&
+                    load32(block + 0x0C) != 0 &&
+                    load16(block + 0x10) == block_size - 12 && block[0x12] == 2 &&
+                    block[0x14] == '.';
+
+            if (valid && v.metadata_csum()) {
+                const u32 limit        = load16(block + 0x20);
+                const u32 count        = load16(block + 0x22);
+                const u32 count_offset = 0x20;
+
+                valid = count >= 1 && count <= limit &&
+                        limit <= (block_size - count_offset - 8) / 8 &&
+                        count_offset + limit * 8 + 8 == block_size;
+
+                if (valid) {
+                    const u32 tail_offset = count_offset + limit * 8;
+                    u8        tail[8]{};
+
+                    for (u32 i = 0; i < 8; ++i) {
+                        tail[i] = block[tail_offset + i];
+                    }
+
+                    const u32 expected = load32(tail + 4);
+
+                    for (u32 i = 4; i < 8; ++i) {
+                        tail[i] = 0;
+                    }
+
+                    u8 number[4];
+                    u8 generation[4];
+
+                    store32(number, dir.number);
+                    store32(generation, dir.generation());
+
+                    u32 value = crc32c(v.checksum_seed(), number, sizeof number);
+
+                    value = crc32c(value, generation, sizeof generation);
+                    value = crc32c(value, block, count_offset + count * 8);
+                    value = crc32c(value, tail, sizeof tail);
+
+                    valid = value == expected;
+                }
+            }
+        }
+        else {
+            valid = verify_block(v, dir, block);
+        }
+
+        if (!valid)
+            co_return false;
+
+        inode = load32(block + 0x0C);
+
+        co_return inode != 0;
     }
 
     bool directory::parent_inode(volume& v, const inode_record& dir, u32& inode) {

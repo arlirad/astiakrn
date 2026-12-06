@@ -572,6 +572,18 @@ namespace astia::ext4 {
         bool read_inode(u32 number, inode_record& result, bool verify = true);
         bool write_inode(inode_record& value);
 
+        /// Coroutine forms of the metadata reads.  A storage-backed VFS
+        /// operation awaits these instead of driving the service pump from
+        /// the synchronous wrappers.
+        core::task<bool> read_block_async(u64 block, void* output,
+                                          core::cltoken token = {});
+        core::task<bool> read_home_block_async(u64 block, void* output,
+                                               core::cltoken token = {});
+        core::task<bool> read_group_async(u32 group, group_descriptor& result,
+                                          core::cltoken token = {});
+        core::task<bool> read_inode_async(u32 number, inode_record& result,
+                                          bool verify = true, core::cltoken token = {});
+
         bool read_superblock();
         bool write_superblock();
         bool write_superblock_home();

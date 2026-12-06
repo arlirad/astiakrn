@@ -1,6 +1,7 @@
 #include "extent.hpp"
 
 #include "indirect.hpp"
+#include "task_result.hpp"
 
 namespace astia::ext4 {
     namespace {
@@ -274,6 +275,96 @@ namespace astia::ext4 {
 
             return locate_node(v, g, node, buffer, false, static_cast<u16>(depth - 1),
                                child_key, logical, physical, found);
+        }
+
+        core::task<bool> locate_node_async(volume& v, const geometry& g,
+                                           const inode_record& node, const u8* block,
+                                           bool root, u16 depth, u32 minimum, u32 logical,
+                                           u64& physical, bool& found,
+                                           core::cltoken token) {
+            u16 entries = 0;
+            u16 maximum = 0;
+
+            if (!read_header(g, block, root, depth, entries, maximum))
+                co_return false;
+
+            if (depth == 0) {
+                if (!validate_leaf(v, block, entries, minimum))
+                    co_return false;
+
+                for (u16 i = 0; i < entries; ++i) {
+                    const u8* entry = node_entry(block, i);
+
+                    const u32 first   = load32(entry);
+                    const u16 encoded = load16(entry + 4);
+                    const u32 length  = extent_length(encoded);
+
+                    if (logical >= first && logical - first < length) {
+                        physical = encoded > extent_max_length
+                                       ? 0
+                                       : extent_start(entry) + (logical - first);
+
+                        if (physical != 0 && physical >= v.blocks_count())
+                            co_return false;
+
+                        found = true;
+
+                        co_return true;
+                    }
+                }
+
+                physical = 0;
+                found    = false;
+
+                co_return true;
+            }
+
+            const u8* selected = nullptr;
+
+            u32 previous = 0;
+
+            for (u16 i = 0; i < entries; ++i) {
+                const u8* entry = node_entry(block, i);
+
+                const u32 first = load32(entry);
+                const u64 child = index_child(entry);
+
+                if (i == 0) {
+                    if (first != minimum)
+                        co_return false;
+                }
+                else if (first <= previous) {
+                    co_return false;
+                }
+
+                if (load16(entry + 10) != 0 || child == 0 || child >= v.blocks_count())
+                    co_return false;
+
+                previous = first;
+
+                if (first <= logical)
+                    selected = entry;
+            }
+
+            if (selected == nullptr)
+                co_return false;
+
+            const u64 child     = index_child(selected);
+            const u32 child_key = load32(selected);
+
+            u8 buffer[4096];
+
+            if (!task_ok(co_await v.read_block_async(child, buffer, token)))
+                co_return false;
+
+            if (!verify_node_checksum(g, buffer, node.number, node.generation()))
+                co_return false;
+
+            auto result = co_await locate_node_async(
+                v, g, node, buffer, false, static_cast<u16>(depth - 1), child_key,
+                logical, physical, found, token);
+
+            co_return task_ok(result);
         }
 
         bool read_leaf(volume& v, inode_record& node, const geometry& g, u32 logical,
@@ -1102,6 +1193,32 @@ namespace astia::ext4 {
         const u8* last = node_entry(root, static_cast<u16>(entries - 1));
 
         return extent_start(last) + extent_length(load16(last + 4));
+    }
+
+    core::task<bool> extent::map_async(volume& v, const inode_record& node, u32 logical,
+                                       u64& physical, core::cltoken token) {
+        if ((node.flags() & inode_inline_data) != 0)
+            co_return false;
+
+        if ((node.flags() & inode_extents) == 0) {
+            auto result = co_await indirect::map_async(v, node, logical, physical, token);
+
+            co_return task_ok(result);
+        }
+
+        const geometry g    = make_geometry(v);
+        const u8*      root = node.block_area();
+
+        const u16 depth = load16(root + 6);
+
+        bool found = false;
+
+        physical = 0;
+
+        auto result = co_await locate_node_async(v, g, node, root, true, depth, 0,
+                                                 logical, physical, found, token);
+
+        co_return task_ok(result);
     }
 
     bool extent::map_or_alloc(volume& v, space& alloc, inode_record& node, u32 logical,
