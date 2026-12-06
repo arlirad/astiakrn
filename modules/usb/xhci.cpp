@@ -1874,10 +1874,22 @@ namespace astia::usb::xhci {
             static void rndis_kick_tx(void* context) {
                 auto* self = static_cast<controller*>(context);
 
-                astia::arch::interrupt_spinlock_guard guard(self->rndis_lock_);
+                // submit() calls the kick synchronously.  That includes sends
+                // performed by the network stack while service_rndis_locked()
+                // is delivering a received packet (ARP/ICMP replies), which
+                // already owns rndis_lock_.  Taking the same non-recursive
+                // spinlock here would freeze the CPU with interrupts disabled.
+                // If the service is already running it will dequeue the
+                // request itself; otherwise service it now.
+                astia::arch::interrupt_guard gate;
+
+                if (!self->rndis_lock_.try_lock())
+                    return;
 
                 if (self->rndis_ready_)
                     self->service_rndis_locked();
+
+                self->rndis_lock_.unlock();
             }
 
             static void rndis_quiesce_tx(void* context) {
@@ -1885,9 +1897,12 @@ namespace astia::usb::xhci {
 
                 astia::arch::interrupt_spinlock_guard guard(self->rndis_lock_);
 
-                self->rndis_bulk_out_pending_ = false;
-                self->rndis_active_tx_        = {};
-                self->rndis_device_.tx().reset();
+                self->rndis_bulk_out_pending_  = false;
+                self->rndis_bulk_out_transfer_ = {};
+                self->rndis_active_tx_         = {};
+                // Do not reset the tx path from its own quiesce callback:
+                // reset() invokes this hook, so doing so would recurse and
+                // re-enter rndis_lock_ forever.
             }
 
             bool start_rndis(uint8_t port, const device_model& device) {
@@ -2008,10 +2023,13 @@ namespace astia::usb::xhci {
                     rndis_bulk_in_transfer_  = {};
                     rndis_bulk_out_transfer_ = {};
                     rndis_active_tx_         = {};
-                    rndis_device_.tx().reset();
-                    rndis_bulk_in_  = {};
-                    rndis_bulk_out_ = {};
+                    rndis_bulk_in_           = {};
+                    rndis_bulk_out_          = {};
                 }
+
+                // reset() calls rndis_quiesce_tx(), which takes rndis_lock_:
+                // it must run after the guard above has been released.
+                rndis_device_.tx().reset();
             }
 
             bool start_keyboard_polling() {
