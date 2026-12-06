@@ -163,6 +163,6 @@ namespace astia::io::aio::operations {
         if (current == nullptr)
             return -ESRCH;
 
-        return static_cast<long>(current->resolve_path(path, path, capacity, false));
+        return static_cast<long>(current->resolve_path_sync(path, path, capacity, false));
     }
 } // namespace astia::io::aio::operations

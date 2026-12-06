@@ -145,11 +145,11 @@ namespace astia::proc::exec {
 
             char resolved[fs::path_max]{};
 
-            if (value.caller.resolve_path(interpreter, resolved, sizeof resolved, true) <
-                0)
+            if (value.caller.resolve_path_sync(interpreter, resolved, sizeof resolved,
+                                               true) < 0)
                 co_return plan{};
 
-            auto interpreter_file = fs::open_path(resolved);
+            auto interpreter_file = fs::open_path_sync(resolved);
             if (!interpreter_file)
                 co_return plan{};
 

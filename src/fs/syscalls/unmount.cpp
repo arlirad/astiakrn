@@ -24,7 +24,7 @@ namespace astia::fs::syscalls {
 
             char      resolved[path_max]{};
             const i64 resolve_rc =
-                current->resolve_path(path, resolved, sizeof resolved, false);
+                current->resolve_path_sync(path, resolved, sizeof resolved, false);
             if (resolve_rc < 0)
                 co_return resolve_rc;
 

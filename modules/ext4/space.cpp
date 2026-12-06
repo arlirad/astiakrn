@@ -17,21 +17,21 @@ namespace astia::ext4 {
                 bitmap[index / 8] = static_cast<u8>(bitmap[index / 8] & ~mask);
         }
 
-        u16 mode_for(node_type type) {
+        u16 mode_for(node_type_sync type) {
             switch (type) {
-            case node_type::fifo:
+            case node_type_sync::fifo:
                 return 0x1000;
-            case node_type::character:
+            case node_type_sync::character:
                 return 0x2000;
-            case node_type::directory:
+            case node_type_sync::directory:
                 return 0x4000;
-            case node_type::block:
+            case node_type_sync::block:
                 return 0x6000;
-            case node_type::regular:
+            case node_type_sync::regular:
                 return 0x8000;
-            case node_type::symlink:
+            case node_type_sync::symlink:
                 return 0xA000;
-            case node_type::socket:
+            case node_type_sync::socket:
                 return 0xC000;
             default:
                 return 0;
@@ -497,7 +497,8 @@ namespace astia::ext4 {
             return static_cast<u16>(value);
         }
 
-        bool initialise_inode(volume& v, node_type type, u32 number, inode_record& out) {
+        bool initialise_inode(volume& v, node_type_sync type, u32 number,
+                              inode_record& out) {
             out            = inode_record{};
             out.number     = number;
             out.inode_size = v.inode_size();
@@ -514,7 +515,7 @@ namespace astia::ext4 {
             (void) out.set_mtime_time(stamps.mtime_sec, stamps.mtime_nsec);
             (void) out.set_crtime_time(stamps.ctime_sec, stamps.ctime_nsec);
 
-            if ((type == node_type::regular || type == node_type::directory) &&
+            if ((type == node_type_sync::regular || type == node_type_sync::directory) &&
                 v.has_extents_feature()) {
                 out.set_flags(inode_extents);
                 out.init_extent_root();
@@ -675,7 +676,7 @@ namespace astia::ext4 {
         return true;
     }
 
-    bool space::alloc_inode(node_type type, inode_record& out) {
+    bool space::alloc_inode(node_type_sync type, inode_record& out) {
         const u16 mode = mode_for(type);
 
         if (!_v.writable() || mode == 0)
@@ -722,7 +723,7 @@ namespace astia::ext4 {
 
                 descriptor.set_free_inodes_count(free_inodes == 0 ? 0 : free_inodes - 1);
 
-                if (type == node_type::directory)
+                if (type == node_type_sync::directory)
                     descriptor.set_used_dirs_count(descriptor.used_dirs_count() + 1);
 
                 refresh_itable_unused(_v, descriptor, bitmap);
@@ -743,7 +744,8 @@ namespace astia::ext4 {
                 bit_assign(bitmap, index, false);
                 descriptor.set_free_inodes_count(descriptor.free_inodes_count() + 1);
 
-                if (type == node_type::directory && descriptor.used_dirs_count() != 0)
+                if (type == node_type_sync::directory &&
+                    descriptor.used_dirs_count() != 0)
                     descriptor.set_used_dirs_count(descriptor.used_dirs_count() - 1);
 
                 refresh_itable_unused(_v, descriptor, bitmap);

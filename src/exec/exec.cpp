@@ -975,7 +975,7 @@ namespace astia::proc {
 
             char      resolved[fs::path_max]{};
             const i64 resolve_rc =
-                caller.resolve_path(path, resolved, sizeof resolved, true);
+                caller.resolve_path_sync(path, resolved, sizeof resolved, true);
             if (resolve_rc < 0)
                 co_return error_from_errno(-resolve_rc);
 

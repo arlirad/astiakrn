@@ -28,7 +28,7 @@ namespace astia::ext4 {
         /// once.
         bool release_block(u64 block, bool& released);
 
-        bool alloc_inode(node_type type, inode_record& out);
+        bool alloc_inode(node_type_sync type, inode_record& out);
         bool free_inode(inode_record& node);
 
         bool flush();

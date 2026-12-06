@@ -94,15 +94,16 @@ ASTIA_TEST(fs_pivot_root_moves_the_old_root_below_put_old) {
     ASTIA_CHECK(astia::fs::pivot_root_type("/tmp/pivot-new", "/tmp/pivot-new/old-root") ==
                 0);
 
-    ASTIA_CHECK(astia::fs::node_type("/") == astia::fs::directory_dir);
-    ASTIA_CHECK(astia::fs::node_type("/new-only") == astia::fs::directory_dir);
-    ASTIA_CHECK(astia::fs::node_type("/inner") == astia::fs::directory_dir);
-    ASTIA_CHECK(astia::fs::node_type("/old-root") == astia::fs::directory_dir);
-    ASTIA_CHECK(astia::fs::node_type("/old-root/tmp/pivot-old-mount") ==
+    ASTIA_CHECK(astia::fs::node_type_sync("/") == astia::fs::directory_dir);
+    ASTIA_CHECK(astia::fs::node_type_sync("/new-only") == astia::fs::directory_dir);
+    ASTIA_CHECK(astia::fs::node_type_sync("/inner") == astia::fs::directory_dir);
+    ASTIA_CHECK(astia::fs::node_type_sync("/old-root") == astia::fs::directory_dir);
+    ASTIA_CHECK(astia::fs::node_type_sync("/old-root/tmp/pivot-old-mount") ==
                 astia::fs::directory_dir);
-    ASTIA_CHECK(astia::fs::node_type("/old-root/tmp/pivot-new") ==
+    ASTIA_CHECK(astia::fs::node_type_sync("/old-root/tmp/pivot-new") ==
                 astia::fs::directory_dir);
-    ASTIA_CHECK(astia::fs::node_type("/tmp/pivot-new") == astia::fs::directory_unknown);
+    ASTIA_CHECK(astia::fs::node_type_sync("/tmp/pivot-new") ==
+                astia::fs::directory_unknown);
 
     ASTIA_CHECK(astia::fs::unmount_type("/inner") == 0);
     ASTIA_CHECK(astia::fs::unmount_type("/old-root/tmp/pivot-old-mount") == 0);

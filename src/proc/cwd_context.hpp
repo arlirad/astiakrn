@@ -22,7 +22,7 @@ namespace astia::proc {
 
     /// Process-local working-directory and filesystem-root state, pathname
     /// composition, and the root clamp.  Filesystem traversal still belongs
-    /// to fs::resolve_path_from().
+    /// to fs::resolve_path_from_sync().
     class cwd_context {
         public:
         cwd_context();
@@ -58,26 +58,27 @@ namespace astia::proc {
             return compose_path_at(directory, path, span<char>(buffer, length));
         }
 
-        i64 resolve_path(const char* path, span<char> buffer, bool follow_final) const;
+        i64 resolve_path_sync(const char* path, span<char> buffer,
+                              bool follow_final) const;
 
-        i64 resolve_path(const char* path, char* buffer, usz length,
-                         bool follow_final) const {
-            return resolve_path(path, span<char>(buffer, length), follow_final);
+        i64 resolve_path_sync(const char* path, char* buffer, usz length,
+                              bool follow_final) const {
+            return resolve_path_sync(path, span<char>(buffer, length), follow_final);
         }
 
-        i64 resolve_path_at(const char* directory, const char* path, span<char> buffer,
-                            bool follow_final) const;
+        i64 resolve_path_at_sync(const char* directory, const char* path,
+                                 span<char> buffer, bool follow_final) const;
 
-        i64 resolve_path_at(const char* directory, const char* path, char* buffer,
-                            usz length, bool follow_final) const {
-            return resolve_path_at(directory, path, span<char>(buffer, length),
-                                   follow_final);
+        i64 resolve_path_at_sync(const char* directory, const char* path, char* buffer,
+                                 usz length, bool follow_final) const {
+            return resolve_path_at_sync(directory, path, span<char>(buffer, length),
+                                        follow_final);
         }
 
-        core::task<i64> resolve_path_async(const char* path, span<char> buffer,
-                                           bool follow_final) const;
-        core::task<i64> resolve_path_at_async(const char* directory, const char* path,
-                                              span<char> buffer, bool follow_final) const;
+        core::task<i64> resolve_path(const char* path, span<char> buffer,
+                                     bool follow_final) const;
+        core::task<i64> resolve_path_at(const char* directory, const char* path,
+                                        span<char> buffer, bool follow_final) const;
 
         bool within_root(const char* path) const;
 
@@ -85,7 +86,7 @@ namespace astia::proc {
 
         private:
         // Pathname-only composition cannot drop _lock to recover a moved
-        // directory, so it keeps rejecting a stale anchor.  resolve_path()
+        // directory, so it keeps rejecting a stale anchor.  resolve_path_sync()
         // refreshes the cached name from the directory identity instead.
         i64 compose_path_locked(const char* path, span<char> buffer) const;
         i64 compose_from_locked(const char* base, const char* path,

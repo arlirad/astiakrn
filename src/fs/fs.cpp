@@ -740,7 +740,8 @@ namespace astia::fs {
 
         // Both directories must exist before anything moves: put_old becomes
         // the old root's new home inside the new root.
-        if (node_type(new_root) != directory_dir || node_type(put_old) != directory_dir)
+        if (node_type_sync(new_root) != directory_dir ||
+            node_type_sync(put_old) != directory_dir)
             return -ENOENT;
 
         const char* suffix = put_old + root_length;
@@ -851,7 +852,7 @@ namespace astia::fs {
             // The early window skips the existence check, not path
             // normalisation: "/tmp/." must still collide with "/tmp".
             const long resolve_rc =
-                resolve_path(target, checked_target, sizeof checked_target, false);
+                resolve_path_sync(target, checked_target, sizeof checked_target, false);
 
             if (resolve_rc < 0 && !copy_path(checked_target, target))
                 return -ENAMETOOLONG;
@@ -861,7 +862,8 @@ namespace astia::fs {
             checked_target[1] = '\0';
         }
         else {
-            long rc = resolve_path(target, checked_target, sizeof checked_target, false);
+            long rc =
+                resolve_path_sync(target, checked_target, sizeof checked_target, false);
             if (rc < 0) {
                 if (!copy_path(checked_target, target))
                     return rc;
@@ -880,7 +882,7 @@ namespace astia::fs {
                 if (!known_mountpoint)
                     return rc;
             }
-            else if (node_type(checked_target) != directory_dir) {
+            else if (node_type_sync(checked_target) != directory_dir) {
                 bool known_mountpoint = false;
 
                 {
@@ -893,8 +895,8 @@ namespace astia::fs {
                 }
 
                 if (!known_mountpoint)
-                    return node_type(checked_target) == directory_unknown ? -ENOENT
-                                                                          : -ENOTDIR;
+                    return node_type_sync(checked_target) == directory_unknown ? -ENOENT
+                                                                               : -ENOTDIR;
             }
         }
 
@@ -991,7 +993,7 @@ namespace astia::fs {
             return -EBUSY;
 
         long resolve_result =
-            resolve_path(target, checked_target, sizeof checked_target, false);
+            resolve_path_sync(target, checked_target, sizeof checked_target, false);
         if (resolve_result < 0)
             return resolve_result;
 
@@ -1113,7 +1115,7 @@ namespace astia::fs {
                                            long*                      error) {
             char resolved[path_max]{};
 
-            if (resolve_path(path, resolved, sizeof resolved, true) < 0)
+            if (resolve_path_sync(path, resolved, sizeof resolved, true) < 0)
                 return {};
 
             const long directory_error = directory_open_error(node_mode(resolved), flags);
@@ -1146,7 +1148,7 @@ namespace astia::fs {
             auto result = attributes != nullptr
                               ? operation.instance()->open_creating(relative, flags,
                                                                     *attributes, error)
-                              : operation.instance()->open(relative, flags, error);
+                              : operation.instance()->open_sync(relative, flags, error);
             if (result) {
                 result->set_path(resolved);
                 result->attach_mount(operation.instance());
@@ -1156,7 +1158,7 @@ namespace astia::fs {
         }
     } // namespace
 
-    mm::shptr<open_file> open_path(const char* path, u32 flags, long* error) {
+    mm::shptr<open_file> open_path_sync(const char* path, u32 flags, long* error) {
         return open_resolved(path, flags, nullptr, error);
     }
 
@@ -1167,7 +1169,7 @@ namespace astia::fs {
     }
 
     mm::shptr<open_file> open(const char* path, u32 flags, long* error) {
-        return open_path(path, flags, error);
+        return open_path_sync(path, flags, error);
     }
 
     mm::shptr<open_file> open_verified(const char* path, u32 flags,
@@ -1289,7 +1291,7 @@ namespace astia::fs {
             return {};
         }
 
-        const file_type initial_type = node_type(path);
+        const file_type initial_type = node_type_sync(path);
         if (initial_type != directory_dir) {
             if (error != nullptr)
                 *error = initial_type == directory_unknown ? -ENOENT : -ENOTDIR;
@@ -1336,7 +1338,7 @@ namespace astia::fs {
                 return {};
             }
 
-            const file_type current_type = node_type(path);
+            const file_type current_type = node_type_sync(path);
             if (current_type != directory_dir) {
                 if (error != nullptr)
                     *error = current_type == directory_unknown ? -ENOENT : -ENOTDIR;
@@ -1372,9 +1374,9 @@ namespace astia::fs {
 
     mm::shptr<open_file> open_directory(const char* path) {
         char resolved[path_max]{};
-        long rc = resolve_path(path, resolved, sizeof resolved, true);
+        long rc = resolve_path_sync(path, resolved, sizeof resolved, true);
 
-        if (rc < 0 || node_type(resolved) != directory_dir)
+        if (rc < 0 || node_type_sync(resolved) != directory_dir)
             return {};
 
         mount_operation operation(resolved);
@@ -1382,7 +1384,7 @@ namespace astia::fs {
         if (!operation)
             return {};
 
-        auto result = operation.instance()->open(
+        auto result = operation.instance()->open_sync(
             relative_path(*operation.entry(), resolved), ASTIA_AIO_O_DIRECTORY);
         if (!result)
             result = mm::share<open_file>(resolved, node_mode(resolved));
@@ -1402,7 +1404,7 @@ namespace astia::fs {
             return -EINVAL;
 
         char resolved[path_max]{};
-        long rc = resolve_path(path, resolved, sizeof resolved, true);
+        long rc = resolve_path_sync(path, resolved, sizeof resolved, true);
         if (rc < 0)
             return rc;
 
@@ -1478,7 +1480,7 @@ namespace astia::fs {
             return -EINVAL;
 
         char resolved[path_max]{};
-        long rc = resolve_path(path, resolved, sizeof resolved, false);
+        long rc = resolve_path_sync(path, resolved, sizeof resolved, false);
         if (rc < 0)
             return rc;
 
@@ -1499,7 +1501,7 @@ namespace astia::fs {
             return -EINVAL;
 
         char resolved[path_max]{};
-        long rc = resolve_path(path, resolved, sizeof resolved, false);
+        long rc = resolve_path_sync(path, resolved, sizeof resolved, false);
         if (rc < 0)
             return rc;
 
@@ -1522,7 +1524,7 @@ namespace astia::fs {
                 return -EINVAL;
 
             char resolved[path_max]{};
-            long rc = resolve_path(path, resolved, sizeof resolved, false);
+            long rc = resolve_path_sync(path, resolved, sizeof resolved, false);
             if (rc < 0)
                 return rc;
 
@@ -1653,11 +1655,11 @@ namespace astia::fs {
             return -EINVAL;
 
         char old_resolved[path_max]{}, new_resolved[path_max]{};
-        long rc = resolve_path(old_path, old_resolved, sizeof old_resolved, false);
+        long rc = resolve_path_sync(old_path, old_resolved, sizeof old_resolved, false);
         if (rc < 0)
             return rc;
 
-        rc = resolve_path(new_path, new_resolved, sizeof new_resolved, false);
+        rc = resolve_path_sync(new_path, new_resolved, sizeof new_resolved, false);
         if (rc < 0)
             return rc;
 
@@ -1675,11 +1677,12 @@ namespace astia::fs {
             return -EINVAL;
 
         char old_resolved[path_max]{}, new_resolved[path_max]{};
-        long rc = resolve_path(old_path, old_resolved, sizeof old_resolved, follow_old);
+        long rc =
+            resolve_path_sync(old_path, old_resolved, sizeof old_resolved, follow_old);
         if (rc < 0)
             return rc;
 
-        rc = resolve_path(new_path, new_resolved, sizeof new_resolved, false);
+        rc = resolve_path_sync(new_path, new_resolved, sizeof new_resolved, false);
         if (rc < 0)
             return rc;
 
@@ -1707,7 +1710,7 @@ namespace astia::fs {
             relative_path(*new_operation.entry(), new_resolved));
     }
 
-    file_type node_type(const char* path) {
+    file_type node_type_sync(const char* path) {
         if (path == nullptr || path[0] != '/')
             return directory_unknown;
 
@@ -1720,7 +1723,7 @@ namespace astia::fs {
 
         // A mount point is itself a directory in the namespace.  Some
         // filesystems (notably devfs) only expose entries below their root
-        // and therefore cannot describe the mount root through node_type().
+        // and therefore cannot describe the mount root through node_type_sync().
         if (string_equal(entry->target, path))
             return directory_dir;
 
@@ -1728,28 +1731,28 @@ namespace astia::fs {
         if (unix_type != directory_unknown)
             return unix_type;
 
-        return operation.instance()->node_type(relative_path(*entry, path));
+        return operation.instance()->node_type_sync(relative_path(*entry, path));
     }
 
-    long resolve_path(const char* path, char* buffer, u32 capacity, bool follow_final) {
+    long resolve_path_sync(const char* path, char* buffer, u32 capacity,
+                           bool follow_final) {
         return path_service::resolve(path, buffer, capacity, follow_final);
     }
 
-    long resolve_path_from(const char* root, const char* path, char* buffer, u32 capacity,
-                           bool follow_final) {
+    long resolve_path_from_sync(const char* root, const char* path, char* buffer,
+                                u32 capacity, bool follow_final) {
         return path_service::resolve_from(root, path, buffer, capacity, follow_final);
     }
 
-    core::task<long> resolve_path_from_async(const char* root, const char* path,
-                                             char* buffer, u32 capacity,
-                                             bool follow_final) {
+    core::task<long> resolve_path_from(const char* root, const char* path, char* buffer,
+                                       u32 capacity, bool follow_final) {
         auto result = co_await path_service::resolve_from_async(root, path, buffer,
                                                                 capacity, follow_final);
 
         co_return result ? result.value : static_cast<long>(error_errno(result.error));
     }
 
-    core::task<file_type> node_type_async(const char* path) {
+    core::task<file_type> node_type(const char* path) {
         if (path == nullptr || path[0] != '/')
             co_return directory_unknown;
 
@@ -1767,13 +1770,12 @@ namespace astia::fs {
         if (unix_type != directory_unknown)
             co_return unix_type;
 
-        auto type =
-            co_await operation.instance()->node_type_async(relative_path(*entry, path));
+        auto type = co_await operation.instance()->node_type(relative_path(*entry, path));
 
         co_return type ? type.value : directory_unknown;
     }
 
-    core::task<long> read_symlink_async(const char* path, char* buffer, u32 capacity) {
+    core::task<long> read_symlink(const char* path, char* buffer, u32 capacity) {
         if (path == nullptr || path[0] != '/' || buffer == nullptr || capacity == 0)
             co_return -EINVAL;
 
@@ -1782,13 +1784,13 @@ namespace astia::fs {
         if (!operation)
             co_return -ENOENT;
 
-        auto result = co_await operation.instance()->readlink_async(
+        auto result = co_await operation.instance()->read_symlink(
             relative_path(*operation.entry(), path), buffer, capacity);
 
         co_return result ? result.value : static_cast<long>(error_errno(result.error));
     }
 
-    core::task<long> node_info_async(const char* path, node_info& info) {
+    core::task<long> node_info(const char* path, node_metadata& info) {
         if (path == nullptr || path[0] != '/')
             co_return -EINVAL;
 
@@ -1804,7 +1806,7 @@ namespace astia::fs {
             // Mount roots and unix endpoints are registry metadata: no
             // storage backend is involved, so the synchronous accessors are
             // the authoritative source.
-            info.type       = node_type(path);
+            info.type       = node_type_sync(path);
             info.mode       = node_mode(path);
             info.inode      = node_inode(path);
             info.device     = node_device(path);
@@ -1816,14 +1818,13 @@ namespace astia::fs {
             co_return info.type == directory_unknown ? -ENOENT : 0;
         }
 
-        auto result = co_await operation.instance()->node_info_async(
-            relative_path(*entry, path), info);
+        auto result =
+            co_await operation.instance()->node_info(relative_path(*entry, path), info);
 
         co_return result ? result.value : static_cast<long>(error_errno(result.error));
     }
 
-    core::task<mm::shptr<open_file>> open_path_async(const char* path, u32 flags,
-                                                     long* error) {
+    core::task<mm::shptr<open_file>> open_path(const char* path, u32 flags, long* error) {
         if (path == nullptr || path[0] != '/') {
             if (error != nullptr)
                 *error = -EINVAL;
@@ -1840,7 +1841,7 @@ namespace astia::fs {
             co_return mm::shptr<open_file>{};
         }
 
-        auto result = co_await operation.instance()->open_async(
+        auto result = co_await operation.instance()->open(
             relative_path(*operation.entry(), path), flags, error);
 
         if (!result || !result.value) {
@@ -1864,7 +1865,7 @@ namespace astia::fs {
             return -EINVAL;
 
         char resolved[path_max]{};
-        long rc = resolve_path(path, resolved, sizeof resolved, false);
+        long rc = resolve_path_sync(path, resolved, sizeof resolved, false);
         if (rc < 0)
             return rc;
 
@@ -1880,7 +1881,7 @@ namespace astia::fs {
             target, relative_path(*operation.entry(), resolved), attributes);
     }
 
-    long read_symlink(const char* path, char* buffer, u32 capacity) {
+    long read_symlink_sync(const char* path, char* buffer, u32 capacity) {
         if (path == nullptr || path[0] != '/' || buffer == nullptr || capacity == 0)
             return -EINVAL;
 
@@ -1889,8 +1890,8 @@ namespace astia::fs {
         if (!operation)
             return -ENOENT;
 
-        return operation.instance()->readlink(relative_path(*operation.entry(), path),
-                                              buffer, capacity);
+        return operation.instance()->readlink_sync(
+            relative_path(*operation.entry(), path), buffer, capacity);
     }
 
     file_mode node_mode(const char* path) {
@@ -1914,7 +1915,7 @@ namespace astia::fs {
         if (mode.exists())
             return mode;
 
-        // Mirror node_type(): a mount point is a directory in the namespace
+        // Mirror node_type_sync(): a mount point is a directory in the namespace
         // even when the mounted filesystem cannot describe its own root.
         return string_equal(entry->target, path)
                    ? file_mode(file_type::directory, mount_point_directory_permissions)
@@ -2219,7 +2220,7 @@ namespace astia::fs {
             return -EINVAL;
 
         char resolved[path_max]{};
-        long rc = resolve_path(path, resolved, sizeof resolved, follow_final);
+        long rc = resolve_path_sync(path, resolved, sizeof resolved, follow_final);
         if (rc < 0)
             return rc;
 
@@ -2239,9 +2240,9 @@ namespace astia::fs {
             return -EROFS;
 
         auto handle =
-            operation.instance()->open(relative_path(*operation.entry(), path), 0);
+            operation.instance()->open_sync(relative_path(*operation.entry(), path), 0);
         if (!handle) {
-            if (!follow_final && node_type(path) == directory_lnk)
+            if (!follow_final && node_type_sync(path) == directory_lnk)
                 return 0;
 
             return -ENOENT;

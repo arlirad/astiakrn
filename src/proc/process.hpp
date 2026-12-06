@@ -193,7 +193,7 @@ namespace astia::proc {
             return copy_root(span<char>(buffer, length));
         }
 
-        // Process helpers compose cwd/dirfd-relative paths; fs::resolve_path()
+        // Process helpers compose cwd/dirfd-relative paths; fs::resolve_path_sync()
         // performs canonical VFS resolution as the second layer.
         i64 compose_path(const char* path, span<char> buffer) const;
 
@@ -211,24 +211,26 @@ namespace astia::proc {
         /// Resolve a path through this process's filesystem root and cwd.
         /// Absolute paths start at the root; relative paths resolve from cwd
         /// and fail with -ENOENT while cwd is outside the root.
-        i64 resolve_path(const char* path, span<char> buffer, bool follow_final) const;
+        i64 resolve_path_sync(const char* path, span<char> buffer,
+                              bool follow_final) const;
 
-        i64 resolve_path(const char* path, char* buffer, usz length,
-                         bool follow_final) const {
-            return resolve_path(path, span<char>(buffer, length), follow_final);
+        i64 resolve_path_sync(const char* path, char* buffer, usz length,
+                              bool follow_final) const {
+            return resolve_path_sync(path, span<char>(buffer, length), follow_final);
         }
 
         /// Resolve a path relative to dirfd, rejecting a directory descriptor
         /// whose canonical path is outside this process's root.
-        i64 resolve_path_at(fd_t dirfd, const char* path, span<char> buffer,
-                            bool follow_final) const;
+        i64 resolve_path_at_sync(fd_t dirfd, const char* path, span<char> buffer,
+                                 bool follow_final) const;
 
-        core::task<i64> resolve_path_at_async(fd_t dirfd, const char* path,
-                                              span<char> buffer, bool follow_final) const;
+        core::task<i64> resolve_path_at(fd_t dirfd, const char* path, span<char> buffer,
+                                        bool follow_final) const;
 
-        i64 resolve_path_at(fd_t dirfd, const char* path, char* buffer, usz length,
-                            bool follow_final) const {
-            return resolve_path_at(dirfd, path, span<char>(buffer, length), follow_final);
+        i64 resolve_path_at_sync(fd_t dirfd, const char* path, char* buffer, usz length,
+                                 bool follow_final) const {
+            return resolve_path_at_sync(dirfd, path, span<char>(buffer, length),
+                                        follow_final);
         }
 
         bool path_within_root(const char* path) const {

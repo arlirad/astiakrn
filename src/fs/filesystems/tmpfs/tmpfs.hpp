@@ -228,8 +228,8 @@ namespace astia::fs::filesystems {
         explicit tmpfs_mount(u32 capacity);
         ~tmpfs_mount() override;
 
-        mm::shptr<open_file> open(const char* path, u32 flags,
-                                  long* error = nullptr) override;
+        mm::shptr<open_file> open_sync(const char* path, u32 flags,
+                                       long* error = nullptr) override;
         mm::shptr<open_file> open_verified(const char* path, u32 flags, u64 inode,
                                            long* error = nullptr) override;
         mm::shptr<open_file> open_creating(const char* path, u32 flags,
@@ -254,7 +254,7 @@ namespace astia::fs::filesystems {
         long rename_verified(const char* old_path, const char* new_path,
                              u64 inode) override;
         long link(const char* old_path, const char* new_path) override;
-        file_type       node_type(const char* path) const override;
+        file_type       node_type_sync(const char* path) const override;
         file_mode       node_mode(const char* path) const override;
         u64             node_inode(const char* path) const override;
         long            node_path(u64 inode, char* buffer, u32 capacity) const override;
@@ -268,7 +268,7 @@ namespace astia::fs::filesystems {
         long chown_verified(const char* path, u64 inode, uid_t uid, gid_t gid) override;
         long symlink(const char* target, const char* path,
                      const creation_attributes& attributes) override;
-        long readlink(const char* path, char* buffer, u32 capacity) const override;
+        long readlink_sync(const char* path, char* buffer, u32 capacity) const override;
 
         private:
         file_type node_type_unlocked(const char* path) const;

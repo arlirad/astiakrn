@@ -52,12 +52,12 @@ namespace astia::io::aio::operations {
                 co_return -ESRCH;
 
             char old_resolved[fs::path_max], new_resolved[fs::path_max];
-            long old_rc = resolve_at(current, view.olddirfd(), old_path, old_resolved,
-                                     sizeof old_resolved, follow_old);
+            long old_rc = resolve_at_sync(current, view.olddirfd(), old_path,
+                                          old_resolved, sizeof old_resolved, follow_old);
             i32  new_dirfd =
                 view.newdirfd() == 0 ? AT_FDCWD : static_cast<i32>(view.newdirfd());
-            long new_rc = resolve_at(current, new_dirfd, new_path, new_resolved,
-                                     sizeof new_resolved, false);
+            long new_rc = resolve_at_sync(current, new_dirfd, new_path, new_resolved,
+                                          sizeof new_resolved, false);
 
             if (old_rc < 0)
                 co_return (i32) old_rc;

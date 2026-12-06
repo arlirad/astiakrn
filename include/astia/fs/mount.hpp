@@ -35,8 +35,8 @@ namespace astia::fs {
         /// Open `path`.  A filesystem that cannot satisfy a create reports
         /// why through `error` (for example -ENOSPC for a full node table)
         /// instead of leaving the caller to guess from an empty handle.
-        virtual mm::shptr<open_file> open(const char* path, u32 flags,
-                                          long* error = nullptr);
+        virtual mm::shptr<open_file> open_sync(const char* path, u32 flags,
+                                               long* error = nullptr);
         /// Open `path`, binding only the node whose inode is `inode` (zero
         /// when the mount cannot identify one).  Backends that resolve and
         /// open under one namespace lock override this so a name that changed
@@ -93,7 +93,7 @@ namespace astia::fs {
         virtual long      rename_verified(const char* old_path, const char* new_path,
                                           u64 inode);
         virtual long      link(const char* old_path, const char* new_path);
-        virtual file_type node_type(const char* path) const;
+        virtual file_type node_type_sync(const char* path) const;
         virtual file_mode node_mode(const char* path) const;
         virtual u64       node_inode(const char* path) const;
         /// Path of the node identified by `inode` inside this mount, or
@@ -124,18 +124,18 @@ namespace astia::fs {
         /// the link itself (lchown semantics), never the target.
         virtual long symlink(const char* target, const char* path,
                              const creation_attributes& attributes);
-        virtual long readlink(const char* path, char* buffer, u32 capacity) const;
+        virtual long readlink_sync(const char* path, char* buffer, u32 capacity) const;
 
         /// Coroutine forms appended after every pre-existing virtual: kernel
         /// modules built against older headers keep their vtable slots.  The
         /// base implementations perform the synchronous call inline; a
         /// storage-backed filesystem overrides them and parks the operation.
-        virtual core::task<mm::shptr<open_file>> open_async(const char* path, u32 flags,
-                                                            long* error = nullptr);
-        virtual core::task<file_type>            node_type_async(const char* path) const;
-        virtual core::task<long> node_info_async(const char* path, node_info& info) const;
-        virtual core::task<long> readlink_async(const char* path, char* buffer,
-                                                u32 capacity) const;
+        virtual core::task<mm::shptr<open_file>> open(const char* path, u32 flags,
+                                                      long* error = nullptr);
+        virtual core::task<file_type>            node_type(const char* path) const;
+        virtual core::task<long> node_info(const char* path, node_metadata& info) const;
+        virtual core::task<long> read_symlink(const char* path, char* buffer,
+                                              u32 capacity) const;
 
         void retain_open() {
             astia::atomic_ref<u32>(_open_count)

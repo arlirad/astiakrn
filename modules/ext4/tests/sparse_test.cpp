@@ -408,7 +408,7 @@ namespace {
                         group0_free, wanted);
 
             for (; probe_count < wanted; ++probe_count) {
-                if (!check(space.alloc_inode(astia::ext4::node_type::regular,
+                if (!check(space.alloc_inode(astia::ext4::node_type_sync::regular,
                                              probes[probe_count]),
                            "allocate probe inode"))
                     return 1;

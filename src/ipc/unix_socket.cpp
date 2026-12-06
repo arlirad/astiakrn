@@ -832,7 +832,7 @@ namespace astia::fs {
                     return -ESRCH;
 
                 return static_cast<long>(
-                    current->resolve_path(out, out, path_max, false));
+                    current->resolve_path_sync(out, out, path_max, false));
             }
 
             long bind_address(const astia_sockaddr& a, const char* hint) {

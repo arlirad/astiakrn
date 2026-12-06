@@ -207,7 +207,7 @@ int main(int argc, char** argv) {
 
     inode_record newdir;
 
-    if (!check(alloc.alloc_inode(astia::ext4::node_type::directory, newdir),
+    if (!check(alloc.alloc_inode(astia::ext4::node_type_sync::directory, newdir),
                "allocate directory inode"))
         return 1;
 
@@ -229,7 +229,7 @@ int main(int argc, char** argv) {
 
     inode_record file;
 
-    if (!check(alloc.alloc_inode(astia::ext4::node_type::regular, file),
+    if (!check(alloc.alloc_inode(astia::ext4::node_type_sync::regular, file),
                "allocate regular inode"))
         return 1;
 
@@ -266,7 +266,7 @@ int main(int argc, char** argv) {
     for (u32 i = 0; i < 6; ++i) {
         build_long_name(long_names[i], static_cast<u8>(i));
 
-        if (!check(alloc.alloc_inode(astia::ext4::node_type::regular, long_files[i]),
+        if (!check(alloc.alloc_inode(astia::ext4::node_type_sync::regular, long_files[i]),
                    "allocate long-name inode"))
             return 1;
 
