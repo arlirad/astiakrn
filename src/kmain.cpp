@@ -67,7 +67,7 @@ namespace {
         astia::log::info("pci: enumerated %u function(s)", enumerated.value);
 
         const char* path = selected.path;
-        auto        file = astia::fs::open_path(path);
+        auto        file = astia::fs::open_path_sync(path);
         if (!file)
             launch_failed(path);
 

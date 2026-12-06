@@ -92,8 +92,8 @@ namespace astia::io::aio::operations {
 
             char resolved[fs::path_max];
 
-            const long resolve_rc = resolve_at(current, view.dirfd(), path, resolved,
-                                               sizeof resolved, follow_final);
+            const long resolve_rc = resolve_at_sync(current, view.dirfd(), path, resolved,
+                                                    sizeof resolved, follow_final);
             if (resolve_rc < 0)
                 co_return (i32) resolve_rc;
 

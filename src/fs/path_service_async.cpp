@@ -162,7 +162,7 @@ namespace astia::fs::path_service {
             }
 
             if (rlen > 1) {
-                auto            parent_type = co_await fs::node_type_async(result);
+                auto            parent_type = co_await fs::node_type(result);
                 const file_type parent =
                     parent_type ? parent_type.value : directory_unknown;
 
@@ -189,7 +189,7 @@ namespace astia::fs::path_service {
             bool is_link = false;
 
             if (!last || follow_final) {
-                auto link_type = co_await fs::node_type_async(result);
+                auto link_type = co_await fs::node_type(result);
 
                 is_link = link_type && link_type.value == directory_lnk;
             }
@@ -198,8 +198,7 @@ namespace astia::fs::path_service {
                 if (++links > 16)
                     co_return -ELOOP;
 
-                auto link =
-                    co_await fs::read_symlink_async(result, target, sizeof target);
+                auto link = co_await fs::read_symlink(result, target, sizeof target);
                 if (!link)
                     co_return static_cast<long>(error_errno(link.error));
 
@@ -259,7 +258,7 @@ namespace astia::fs::path_service {
         }
 
         if (trailing_slash) {
-            auto            final      = co_await fs::node_type_async(result);
+            auto            final      = co_await fs::node_type(result);
             const file_type final_type = final ? final.value : directory_unknown;
 
             if (final_type == directory_unknown)

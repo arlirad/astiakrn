@@ -62,7 +62,8 @@ namespace astia::fs::filesystems {
             delete[] _entries;
     }
 
-    mm::shptr<open_file> tmpfs_mount::open(const char* path, u32 flags, long* error) {
+    mm::shptr<open_file> tmpfs_mount::open_sync(const char* path, u32 flags,
+                                                long* error) {
         return open_node(path, flags, 0, nullptr, error);
     }
 
@@ -433,7 +434,7 @@ namespace astia::fs::filesystems {
         return -ENOSPC;
     }
 
-    long tmpfs_mount::readlink(const char* path, char* buffer, u32 capacity) const {
+    long tmpfs_mount::readlink_sync(const char* path, char* buffer, u32 capacity) const {
         if (!buffer || capacity == 0)
             return -EINVAL;
 

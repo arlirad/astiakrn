@@ -5,7 +5,7 @@
 namespace astia::fs {
     mount::~mount() = default;
 
-    mm::shptr<open_file> mount::open(const char* path, u32 flags, long* error) {
+    mm::shptr<open_file> mount::open_sync(const char* path, u32 flags, long* error) {
         (void) path;
         (void) flags;
         (void) error;
@@ -13,14 +13,14 @@ namespace astia::fs {
         return {};
     }
 
-    core::task<mm::shptr<open_file>> mount::open_async(const char* path, u32 flags,
-                                                       long* error) {
-        co_return open(path, flags, error);
+    core::task<mm::shptr<open_file>> mount::open(const char* path, u32 flags,
+                                                 long* error) {
+        co_return open_sync(path, flags, error);
     }
 
     mm::shptr<open_file> mount::open_verified(const char* path, u32 flags, u64 inode,
                                               long* error) {
-        auto result = open(path, flags, error);
+        auto result = open_sync(path, flags, error);
         if (!result)
             return {};
 
@@ -44,7 +44,7 @@ namespace astia::fs {
                                               long*                      error) {
         (void) attributes;
 
-        return open(path, flags, error);
+        return open_sync(path, flags, error);
     }
 
     mm::shptr<open_file>
@@ -112,16 +112,16 @@ namespace astia::fs {
         return -ENOSYS;
     }
 
-    file_type mount::node_type(const char*) const {
+    file_type mount::node_type_sync(const char*) const {
         return directory_unknown;
     }
 
-    core::task<file_type> mount::node_type_async(const char* path) const {
-        co_return node_type(path);
+    core::task<file_type> mount::node_type(const char* path) const {
+        co_return node_type_sync(path);
     }
 
-    core::task<long> mount::node_info_async(const char* path, node_info& info) const {
-        const file_type type = node_type(path);
+    core::task<long> mount::node_info(const char* path, node_metadata& info) const {
+        const file_type type = node_type_sync(path);
         if (type == directory_unknown)
             co_return -ENOENT;
 
@@ -137,9 +137,9 @@ namespace astia::fs {
         co_return 0;
     }
 
-    core::task<long> mount::readlink_async(const char* path, char* buffer,
-                                           u32 capacity) const {
-        co_return readlink(path, buffer, capacity);
+    core::task<long> mount::read_symlink(const char* path, char* buffer,
+                                         u32 capacity) const {
+        co_return readlink_sync(path, buffer, capacity);
     }
 
     file_mode mount::node_mode(const char*) const {
@@ -192,7 +192,7 @@ namespace astia::fs {
         return -ENOSYS;
     }
 
-    long mount::readlink(const char*, char*, u32) const {
+    long mount::readlink_sync(const char*, char*, u32) const {
         return -ENOSYS;
     }
 } // namespace astia::fs

@@ -72,7 +72,7 @@ namespace {
 
     bool read_all(mount& source, const char* path, char* buffer, astia::u32 capacity,
                   long* length) {
-        auto file = source.open(path, ASTIA_AIO_O_RDONLY);
+        auto file = source.open_sync(path, ASTIA_AIO_O_RDONLY);
         if (!file)
             return false;
 
@@ -138,10 +138,10 @@ ASTIA_TEST(overlay_reads_the_lower_layer) {
     fixture f;
 
     ASTIA_CHECK(!f.overlay.read_only());
-    ASTIA_CHECK(f.overlay.node_type("/bin/sh") == file_type::regular);
+    ASTIA_CHECK(f.overlay.node_type_sync("/bin/sh") == file_type::regular);
     ASTIA_CHECK(f.overlay.node_mode("/bin/sh").permissions().raw() == 0755);
-    ASTIA_CHECK(f.overlay.node_type("/bin") == file_type::directory);
-    ASTIA_CHECK(f.overlay.node_type("/etc/astia") == file_type::directory);
+    ASTIA_CHECK(f.overlay.node_type_sync("/bin") == file_type::directory);
+    ASTIA_CHECK(f.overlay.node_type_sync("/etc/astia") == file_type::directory);
     ASTIA_CHECK(f.overlay.node_inode("/bin/sh") == 0);
 
     char buffer[64]{};
@@ -159,7 +159,7 @@ ASTIA_TEST(overlay_creates_nodes_in_the_upper_layer) {
     fixture f;
 
     ASTIA_CHECK(f.overlay.mkdir("/work", attributes(0755)) == 0);
-    ASTIA_CHECK(f.overlay.node_type("/work") == file_type::directory);
+    ASTIA_CHECK(f.overlay.node_type_sync("/work") == file_type::directory);
     ASTIA_CHECK(write_all(f.overlay, "/work/notes.txt", "written-through-overlay") == 0);
 
     char buffer[64]{};
@@ -182,13 +182,13 @@ ASTIA_TEST(overlay_symlink_applies_creation_attributes) {
                                    astia::gid_t{3101}};
 
     ASTIA_CHECK(overlay.symlink("/target", "/link", link) == 0);
-    ASTIA_CHECK(overlay.node_type("/link") == file_type::symlink);
+    ASTIA_CHECK(overlay.node_type_sync("/link") == file_type::symlink);
     ASTIA_CHECK(overlay.node_uid("/link") == astia::uid_t{3100});
     ASTIA_CHECK(overlay.node_gid("/link") == astia::gid_t{3101});
 
     char buffer[16]{};
 
-    ASTIA_CHECK(overlay.readlink("/link", buffer, sizeof buffer) == 7);
+    ASTIA_CHECK(overlay.readlink_sync("/link", buffer, sizeof buffer) == 7);
     ASTIA_CHECK(std::strcmp(buffer, "/target") == 0);
 }
 
@@ -207,7 +207,7 @@ ASTIA_TEST(overlay_symlink_copy_up_keeps_lower_attributes) {
     // The copy-up is triggered by a metadata change and must publish the
     // upper link with the lower link's owner, not a default one.
     ASTIA_CHECK(overlay.chmod("/link", file_permissions{0750}) == 0);
-    ASTIA_CHECK(overlay.node_type("/link") == file_type::symlink);
+    ASTIA_CHECK(overlay.node_type_sync("/link") == file_type::symlink);
     ASTIA_CHECK(overlay.node_uid("/link") == astia::uid_t{3150});
     ASTIA_CHECK(overlay.node_gid("/link") == astia::gid_t{3151});
     ASTIA_CHECK(overlay.node_mode("/link").permissions().raw() == 0750);
@@ -218,7 +218,7 @@ ASTIA_TEST(overlay_copies_up_before_writing) {
 
     fixture f;
 
-    auto file = f.overlay.open("/bin/sh", ASTIA_AIO_O_WRONLY | ASTIA_AIO_O_TRUNC);
+    auto file = f.overlay.open_sync("/bin/sh", ASTIA_AIO_O_WRONLY | ASTIA_AIO_O_TRUNC);
 
     ASTIA_CHECK(file);
     ASTIA_CHECK(file->write("patched", 7, 0) == 7);
@@ -242,10 +242,10 @@ ASTIA_TEST(overlay_hides_deleted_lower_nodes) {
     fixture f;
 
     ASTIA_CHECK(f.overlay.unlink("/etc/motd", false) == 0);
-    ASTIA_CHECK(f.overlay.node_type("/etc/motd") == directory_unknown);
-    ASTIA_CHECK(!f.overlay.open("/etc/motd", ASTIA_AIO_O_RDONLY));
+    ASTIA_CHECK(f.overlay.node_type_sync("/etc/motd") == directory_unknown);
+    ASTIA_CHECK(!f.overlay.open_sync("/etc/motd", ASTIA_AIO_O_RDONLY));
     ASTIA_CHECK(!directory_contains(f.overlay, "/etc", "motd"));
-    ASTIA_CHECK(f.lower.node_type("/etc/motd") == file_type::regular);
+    ASTIA_CHECK(f.lower.node_type_sync("/etc/motd") == file_type::regular);
 
     ASTIA_CHECK(write_all(f.overlay, "/etc/motd", "recreated") == 0);
 
@@ -281,8 +281,8 @@ ASTIA_TEST(overlay_renames_files_and_keeps_lower_hidden) {
 
     ASTIA_CHECK(write_all(f.overlay, "/etc/new-name", "renamed") == 0);
     ASTIA_CHECK(f.overlay.rename("/etc/new-name", "/etc/final-name") == 0);
-    ASTIA_CHECK(f.overlay.node_type("/etc/new-name") == directory_unknown);
-    ASTIA_CHECK(f.overlay.node_type("/etc/final-name") == file_type::regular);
+    ASTIA_CHECK(f.overlay.node_type_sync("/etc/new-name") == directory_unknown);
+    ASTIA_CHECK(f.overlay.node_type_sync("/etc/final-name") == file_type::regular);
 
     char buffer[32]{};
 
@@ -291,7 +291,7 @@ ASTIA_TEST(overlay_renames_files_and_keeps_lower_hidden) {
 
     // Renaming a lower-only file copies it up and whiteouts the old name.
     ASTIA_CHECK(f.overlay.rename("/etc/astia/conf", "/etc/astia/conf.moved") == 0);
-    ASTIA_CHECK(f.overlay.node_type("/etc/astia/conf") == directory_unknown);
+    ASTIA_CHECK(f.overlay.node_type_sync("/etc/astia/conf") == directory_unknown);
     ASTIA_CHECK(
         read_all(f.overlay, "/etc/astia/conf.moved", buffer, sizeof buffer, nullptr));
     ASTIA_CHECK(std::strcmp(buffer, "key=value\n") == 0);
@@ -301,7 +301,7 @@ ASTIA_TEST(overlay_renames_files_and_keeps_lower_hidden) {
 
     // Renaming a name onto itself is a no-op, not a whiteout.
     ASTIA_CHECK(f.overlay.rename("/etc/final-name", "/etc/final-name") == 0);
-    ASTIA_CHECK(f.overlay.node_type("/etc/final-name") == file_type::regular);
+    ASTIA_CHECK(f.overlay.node_type_sync("/etc/final-name") == file_type::regular);
 }
 
 ASTIA_TEST(overlay_rename_over_a_lower_name_keeps_the_new_file) {
@@ -311,12 +311,12 @@ ASTIA_TEST(overlay_rename_over_a_lower_name_keeps_the_new_file) {
 
     // The destination exists in the lower layer only.  The renamed copy in
     // the upper layer must be visible: a whiteout on the destination would
-    // hide it, because node_type() consults the whiteouts before the upper
+    // hide it, because node_type_sync() consults the whiteouts before the upper
     // layer.
     ASTIA_CHECK(write_all(f.overlay, "/etc/replacement", "replacement") == 0);
     ASTIA_CHECK(f.overlay.rename("/etc/replacement", "/etc/astia/conf") == 0);
-    ASTIA_CHECK(f.overlay.node_type("/etc/replacement") == directory_unknown);
-    ASTIA_CHECK(f.overlay.node_type("/etc/astia/conf") == file_type::regular);
+    ASTIA_CHECK(f.overlay.node_type_sync("/etc/replacement") == directory_unknown);
+    ASTIA_CHECK(f.overlay.node_type_sync("/etc/astia/conf") == file_type::regular);
 
     char buffer[64]{};
 
@@ -358,7 +358,7 @@ ASTIA_TEST(overlay_type_requires_a_lower_layer) {
 
     ASTIA_CHECK(instance != nullptr);
     ASTIA_CHECK(!instance->read_only());
-    ASTIA_CHECK(instance->node_type("/file") == file_type::regular);
+    ASTIA_CHECK(instance->node_type_sync("/file") == file_type::regular);
 
     type.destroy_mount(instance);
 }

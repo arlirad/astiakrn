@@ -1296,8 +1296,8 @@ namespace astia::proc {
         return static_cast<i64>(length + suffix);
     }
 
-    i64 process::resolve_path(const char* path, span<char> buffer,
-                              bool follow_final) const {
+    i64 process::resolve_path_sync(const char* path, span<char> buffer,
+                                   bool follow_final) const {
         ::astia::io::aio::test_support::detail::resolve_follow_final_value = follow_final;
 
         if (buffer.null() || buffer.empty())
@@ -1312,8 +1312,8 @@ namespace astia::proc {
             buffer.data(), buffer.size());
     }
 
-    i64 process::resolve_path_at(fd_t dirfd, const char* path, span<char> buffer,
-                                 bool follow_final) const {
+    i64 process::resolve_path_at_sync(fd_t dirfd, const char* path, span<char> buffer,
+                                      bool follow_final) const {
         if (path == nullptr || buffer.null() || buffer.empty())
             return -EINVAL;
 
@@ -1331,10 +1331,9 @@ namespace astia::proc {
         return compose_path_at(dirfd, path, buffer);
     }
 
-    core::task<i64> process::resolve_path_at_async(fd_t dirfd, const char* path,
-                                                   span<char> buffer,
-                                                   bool       follow_final) const {
-        co_return resolve_path_at(dirfd, path, buffer, follow_final);
+    core::task<i64> process::resolve_path_at(fd_t dirfd, const char* path,
+                                             span<char> buffer, bool follow_final) const {
+        co_return resolve_path_at_sync(dirfd, path, buffer, follow_final);
     }
 
     i64 process::copy_root(span<char> buffer) const {
@@ -1510,7 +1509,7 @@ namespace astia::fs {
         return ::astia::io::aio::test_support::open_file_value;
     }
 
-    mm::shptr<open_file> open_path(const char* path, u32 flags, long* error) {
+    mm::shptr<open_file> open_path_sync(const char* path, u32 flags, long* error) {
         ++::astia::io::aio::test_support::detail::open_path_call_count;
 
         return open(path, flags, error);
@@ -1546,7 +1545,7 @@ namespace astia::fs {
     mm::shptr<open_file> open_directory_verified(const char*          path,
                                                  const node_identity& expected,
                                                  long*                error) {
-        if (node_type(path) != file_type::directory) {
+        if (node_type_sync(path) != file_type::directory) {
             if (error != nullptr)
                 *error = -ENOTDIR;
 
@@ -1594,7 +1593,7 @@ namespace astia::fs {
         ::astia::io::aio::test_support::detail::copy_text(record.path, sizeof record.path,
                                                           path != nullptr ? path : "");
 
-        return open_path(path, flags, error);
+        return open_path_sync(path, flags, error);
     }
 
     mm::shptr<open_file> open_creating_verified(const char* path, u32 flags,
@@ -1617,7 +1616,7 @@ namespace astia::fs {
         return ::astia::io::aio::test_support::detail::read_only_value;
     }
 
-    long resolve_path(const char* path, char* buffer, u32 capacity, bool) {
+    long resolve_path_sync(const char* path, char* buffer, u32 capacity, bool) {
         if (path == nullptr || buffer == nullptr)
             return -EINVAL;
 
@@ -1637,7 +1636,7 @@ namespace astia::fs {
         return 0;
     }
 
-    file_type node_type(const char* path) {
+    file_type node_type_sync(const char* path) {
         return path == nullptr ? file_type::unknown
                                : ::astia::io::aio::test_support::detail::node_mode.type();
     }
@@ -1669,16 +1668,16 @@ namespace astia::fs {
         return {};
     }
 
-    core::task<file_type> node_type_async(const char* path) {
-        co_return node_type(path);
+    core::task<file_type> node_type(const char* path) {
+        co_return node_type_sync(path);
     }
 
-    core::task<long> read_symlink_async(const char* path, char* buffer, u32 capacity) {
-        co_return read_symlink(path, buffer, capacity);
+    core::task<long> read_symlink(const char* path, char* buffer, u32 capacity) {
+        co_return read_symlink_sync(path, buffer, capacity);
     }
 
-    core::task<long> node_info_async(const char* path, node_info& info) {
-        info.type       = node_type(path);
+    core::task<long> node_info(const char* path, node_metadata& info) {
+        info.type       = node_type_sync(path);
         info.mode       = node_mode(path);
         info.inode      = node_inode(path);
         info.device     = node_device(path);
@@ -1690,9 +1689,8 @@ namespace astia::fs {
         co_return info.type == directory_unknown ? -ENOENT : 0;
     }
 
-    core::task<mm::shptr<open_file>> open_path_async(const char* path, u32 flags,
-                                                     long* error) {
-        co_return open_path(path, flags, error);
+    core::task<mm::shptr<open_file>> open_path(const char* path, u32 flags, long* error) {
+        co_return open_path_sync(path, flags, error);
     }
 
     u32 node_device(const char* path) {
@@ -1929,7 +1927,7 @@ namespace astia::fs {
         return existing != nullptr && existing->mode_set ? -EEXIST : 0;
     }
 
-    long read_symlink(const char*, char* buffer, u32 capacity) {
+    long read_symlink_sync(const char*, char* buffer, u32 capacity) {
         if (buffer == nullptr || capacity == 0)
             return -EINVAL;
 

@@ -22,11 +22,10 @@ namespace astia::io::aio::dispatch {
 
     mm::shptr<fs::open_file> file_for(proc::process* current, i32 fd);
     mm::shptr<fs::open_file> file_for(i32 fd);
-    long resolve_at(proc::process* current, i32 raw_dirfd, const char* path, char* out,
-                    usz capacity, bool follow_final = true);
-    core::task<long> resolve_at_async(proc::process* current, i32 raw_dirfd,
-                                      const char* path, char* out, usz capacity,
-                                      bool follow_final = true);
+    long resolve_at_sync(proc::process* current, i32 raw_dirfd, const char* path,
+                         char* out, usz capacity, bool follow_final = true);
+    core::task<long> resolve_at(proc::process* current, i32 raw_dirfd, const char* path,
+                                char* out, usz capacity, bool follow_final = true);
     long             resolve_path_for(proc::process* current, const char* path, char* out,
                                       usz capacity, bool follow_final);
     bool             parent_writable(proc::process* current, const char* path);

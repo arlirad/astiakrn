@@ -74,7 +74,8 @@ namespace astia::fs::filesystems {
         }
     } // namespace
 
-    mm::shptr<open_file> devfs_mount::open(const char* path, u32 flags, long* error) {
+    mm::shptr<open_file> devfs_mount::open_sync(const char* path, u32 flags,
+                                                long* error) {
         return open_node(path, flags, 0, false, error);
     }
 
@@ -175,7 +176,7 @@ namespace astia::fs::filesystems {
         return result;
     }
 
-    file_type devfs_mount::node_type(const char* path) const {
+    file_type devfs_mount::node_type_sync(const char* path) const {
         const char* name = node_name(path);
         if (name == nullptr)
             return directory_unknown;

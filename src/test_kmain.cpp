@@ -87,7 +87,7 @@ namespace {
 
         failed_stage = image_stage::spawn;
 
-        auto file = astia::fs::open_path(path);
+        auto file = astia::fs::open_path_sync(path);
         if (!file) {
             astia::log::error("lifecycle: spawn failed path=%s stage=spawn", path);
 

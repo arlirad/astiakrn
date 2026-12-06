@@ -363,8 +363,8 @@ ASTIA_TEST(ext4_reads_extent_file_and_directory) {
 
     ASTIA_CHECK(reader.read_inode(2, root));
     ASTIA_CHECK(reader.read_inode(12, file));
-    ASTIA_CHECK(root.type() == astia::ext4::node_type::directory);
-    ASTIA_CHECK(file.type() == astia::ext4::node_type::regular);
+    ASTIA_CHECK(root.type() == astia::ext4::node_type_sync::directory);
+    ASTIA_CHECK(file.type() == astia::ext4::node_type_sync::regular);
 
     char contents[32]{};
 

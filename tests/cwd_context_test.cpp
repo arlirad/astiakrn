@@ -159,8 +159,8 @@ namespace astia::fs {
         }
     } // namespace
 
-    long resolve_path_from(const char* root, const char* path, char* buffer, u32 capacity,
-                           bool) {
+    long resolve_path_from_sync(const char* root, const char* path, char* buffer,
+                                u32 capacity, bool) {
         note_resolution_irq_state();
 
         if (root == nullptr || path == nullptr || buffer == nullptr || capacity == 0)
@@ -172,7 +172,7 @@ namespace astia::fs {
         return join_root(root, path, buffer, capacity);
     }
 
-    file_type node_type(const char* path) {
+    file_type node_type_sync(const char* path) {
         note_resolution_irq_state();
 
         if (std::strcmp(path, "/") == 0 || std::strcmp(path, "/good") == 0 ||
@@ -467,8 +467,8 @@ ASTIA_TEST(cwd_context_clamps_paths_to_the_process_root) {
     ASTIA_CHECK(run(context.change_directory("../..")) == 0);
     ASTIA_CHECK(context.copy_cwd(output, sizeof output) == 2);
 
-    ASTIA_CHECK(context.resolve_path("/etc/passwd", resolved, sizeof resolved, true) ==
-                0);
+    ASTIA_CHECK(
+        context.resolve_path_sync("/etc/passwd", resolved, sizeof resolved, true) == 0);
     ASTIA_CHECK(std::strcmp(resolved, "/jail/etc/passwd") == 0);
 
     ASTIA_CHECK(context.change_root("/") == -EACCES);
@@ -510,7 +510,7 @@ ASTIA_TEST(cwd_context_follows_a_renamed_directory) {
     astia::fs::directory_matches_stale = true;
     astia::fs::directory_moved_path    = "/after";
 
-    ASTIA_CHECK(context.resolve_path("child", resolved, sizeof resolved, true) == 0);
+    ASTIA_CHECK(context.resolve_path_sync("child", resolved, sizeof resolved, true) == 0);
     ASTIA_CHECK(std::strcmp(resolved, "/after/child") == 0);
     ASTIA_CHECK(context.copy_cwd(output, sizeof output) == 7);
     ASTIA_CHECK(std::strcmp(output, "/after") == 0);
@@ -533,7 +533,7 @@ ASTIA_TEST(cwd_context_climbs_out_of_an_unlinked_directory) {
 
     astia::fs::directory_matches_stale = true;
 
-    ASTIA_CHECK(context.resolve_path("..", resolved, sizeof resolved, true) == 0);
+    ASTIA_CHECK(context.resolve_path_sync("..", resolved, sizeof resolved, true) == 0);
     ASTIA_CHECK(std::strcmp(resolved, "/") == 0);
 
     astia::fs::directory_matches_stale = false;

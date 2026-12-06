@@ -56,7 +56,7 @@ ASTIA_TEST(tmpfs_sparse_write_fills_the_hole_with_zeros) {
 
     astia::fs::filesystems::tmpfs_mount mount;
 
-    auto file = mount.open("/sparse", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
+    auto file = mount.open_sync("/sparse", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
 
     ASTIA_CHECK(static_cast<bool>(file));
 
@@ -79,7 +79,7 @@ ASTIA_TEST(tmpfs_truncate_shrink_then_extend_reads_as_zeros) {
 
     astia::fs::filesystems::tmpfs_mount mount;
 
-    auto file = mount.open("/truncated", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
+    auto file = mount.open_sync("/truncated", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
 
     ASTIA_CHECK(static_cast<bool>(file));
 
@@ -116,7 +116,7 @@ ASTIA_TEST(tmpfs_truncate_then_sparse_write_hides_previous_pages) {
 
     astia::fs::filesystems::tmpfs_mount mount;
 
-    auto file = mount.open("/reused", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
+    auto file = mount.open_sync("/reused", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
 
     ASTIA_CHECK(static_cast<bool>(file));
 
@@ -145,7 +145,8 @@ ASTIA_TEST(tmpfs_truncate_then_sparse_write_hides_previous_pages) {
 
     file = {};
 
-    auto replacement = mount.open("/replacement", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
+    auto replacement =
+        mount.open_sync("/replacement", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
 
     ASTIA_CHECK(static_cast<bool>(replacement));
 

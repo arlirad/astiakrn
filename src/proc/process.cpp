@@ -87,13 +87,13 @@ namespace astia::proc {
         return _cwd.compose_path_at(base, path, buffer);
     }
 
-    i64 process::resolve_path(const char* path, span<char> buffer,
-                              bool follow_final) const {
-        return _cwd.resolve_path(path, buffer, follow_final);
+    i64 process::resolve_path_sync(const char* path, span<char> buffer,
+                                   bool follow_final) const {
+        return _cwd.resolve_path_sync(path, buffer, follow_final);
     }
 
-    i64 process::resolve_path_at(fd_t dirfd, const char* path, span<char> buffer,
-                                 bool follow_final) const {
+    i64 process::resolve_path_at_sync(fd_t dirfd, const char* path, span<char> buffer,
+                                      bool follow_final) const {
         if (path == nullptr || buffer.null() || buffer.empty())
             return -EINVAL;
 
@@ -101,7 +101,7 @@ namespace astia::proc {
             return -ENOENT;
 
         if (path[0] == '/' || dirfd.value == AT_FDCWD)
-            return _cwd.resolve_path(path, buffer, follow_final);
+            return _cwd.resolve_path_sync(path, buffer, follow_final);
 
         auto directory = descriptor(dirfd);
         if (!directory)
@@ -116,12 +116,11 @@ namespace astia::proc {
         if (!_cwd.within_root(base))
             return -ENOENT;
 
-        return _cwd.resolve_path_at(base, path, buffer, follow_final);
+        return _cwd.resolve_path_at_sync(base, path, buffer, follow_final);
     }
 
-    core::task<i64> process::resolve_path_at_async(fd_t dirfd, const char* path,
-                                                   span<char> buffer,
-                                                   bool       follow_final) const {
+    core::task<i64> process::resolve_path_at(fd_t dirfd, const char* path,
+                                             span<char> buffer, bool follow_final) const {
         if (path == nullptr || buffer.null() || buffer.empty())
             co_return -EINVAL;
 
@@ -129,7 +128,7 @@ namespace astia::proc {
             co_return -ENOENT;
 
         if (path[0] == '/' || dirfd.value == AT_FDCWD) {
-            auto result = co_await _cwd.resolve_path_async(path, buffer, follow_final);
+            auto result = co_await _cwd.resolve_path(path, buffer, follow_final);
 
             co_return result ? result.value : static_cast<i64>(error_errno(result.error));
         }
@@ -147,8 +146,7 @@ namespace astia::proc {
         if (!_cwd.within_root(base))
             co_return -ENOENT;
 
-        auto result =
-            co_await _cwd.resolve_path_at_async(base, path, buffer, follow_final);
+        auto result = co_await _cwd.resolve_path_at(base, path, buffer, follow_final);
 
         co_return result ? result.value : static_cast<i64>(error_errno(result.error));
     }
@@ -162,11 +160,11 @@ namespace astia::proc {
 
         char      canonical[fs::path_max]{};
         const i64 resolve_rc =
-            _cwd.resolve_path(path, span<char>(canonical, sizeof canonical), true);
+            _cwd.resolve_path_sync(path, span<char>(canonical, sizeof canonical), true);
         if (resolve_rc < 0)
             return resolve_rc;
 
-        const fs::file_type type = fs::node_type(canonical);
+        const fs::file_type type = fs::node_type_sync(canonical);
 
         if (type == fs::directory_unknown)
             return -ENOENT;
