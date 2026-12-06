@@ -1,6 +1,7 @@
 #pragma once
 
 #include <astia/common.hpp>
+#include <astia/core/task.hpp>
 #include <astia/mm/shptr.hpp>
 
 #include "device_node.hpp"
@@ -210,7 +211,34 @@ namespace astia::fs {
                       bool follow_final = true);
     long resolve_path_from(const char* root, const char* path, char* buffer, u32 capacity,
                            bool follow_final = true);
-    inline constexpr u32 max_unix_paths = 32;
+
+    /// Metadata an asynchronous lookup resolved.  The default mount
+    /// implementation fills it from the synchronous node accessors; a
+    /// storage-backed filesystem overrides it and loads the inode through
+    /// its block layer instead.
+    struct node_info {
+        file_type       type = directory_unknown;
+        file_mode       mode{};
+        u64             inode  = 0;
+        u32             device = 0;
+        u64             nlink  = 1;
+        uid_t           uid{};
+        gid_t           gid{};
+        file_timestamps timestamps{};
+    };
+
+    /// Coroutine counterparts used by AIO handlers.  The base mount
+    /// implementations perform the synchronous operation inline; a backend
+    /// that must wait for storage overrides them and parks the operation.
+    core::task<long>      resolve_path_from_async(const char* root, const char* path,
+                                                  char* buffer, u32 capacity,
+                                                  bool follow_final = true);
+    core::task<file_type> node_type_async(const char* path);
+    core::task<long> read_symlink_async(const char* path, char* buffer, u32 capacity);
+    core::task<long> node_info_async(const char* path, node_info& info);
+    core::task<mm::shptr<open_file>> open_path_async(const char* path, u32 flags = 0,
+                                                     long* error = nullptr);
+    inline constexpr u32             max_unix_paths = 32;
 
     /// Endpoints whose registry keys a rename moved.  A backend rename can
     /// still fail after the registry swap, so the caller hands the record
