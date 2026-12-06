@@ -120,8 +120,8 @@ ASTIA_TEST(fs_mount_rename_moves_descendant_mount_to_the_new_path) {
 
     write_text("/tmp/mount-rename-parent/a/leaf", "mounted");
 
-    ASTIA_CHECK(astia::fs::rename_path("/tmp/mount-rename-parent",
-                                       "/tmp/mount-rename-target") == 0);
+    ASTIA_CHECK(astia::fs::rename_path_sync("/tmp/mount-rename-parent",
+                                            "/tmp/mount-rename-target") == 0);
 
     char readback[16]{};
 
@@ -155,8 +155,8 @@ ASTIA_TEST(fs_mount_rename_without_mounts_changes_nothing) {
                                                directory_attributes()) == 0);
     write_text("/tmp/plain-rename-source/child/leaf", "plain");
 
-    ASTIA_CHECK(astia::fs::rename_path("/tmp/plain-rename-source",
-                                       "/tmp/plain-rename-target") == 0);
+    ASTIA_CHECK(astia::fs::rename_path_sync("/tmp/plain-rename-source",
+                                            "/tmp/plain-rename-target") == 0);
 
     char readback[16]{};
 
@@ -178,8 +178,8 @@ ASTIA_TEST(fs_mount_rename_refuses_to_rename_a_mount_point) {
     prepare_directory("/tmp/mount-point-source");
     ASTIA_CHECK(astia::fs::mount_type("tmpfs", "/tmp/mount-point-source") == 0);
 
-    ASTIA_CHECK(astia::fs::rename_path("/tmp/mount-point-source",
-                                       "/tmp/mount-point-target") == -EBUSY);
+    ASTIA_CHECK(astia::fs::rename_path_sync("/tmp/mount-point-source",
+                                            "/tmp/mount-point-target") == -EBUSY);
     ASTIA_CHECK(astia::fs::node_type_sync("/tmp/mount-point-target") ==
                 astia::fs::directory_unknown);
     ASTIA_CHECK(astia::fs::unmount_type("/tmp/mount-point-source") == 0);
@@ -197,8 +197,8 @@ ASTIA_TEST(fs_mount_rename_refuses_to_replace_a_mount_point) {
     prepare_directory("/tmp/mount-replace-target");
     ASTIA_CHECK(astia::fs::mount_type("tmpfs", "/tmp/mount-replace-target") == 0);
 
-    ASTIA_CHECK(astia::fs::rename_path("/tmp/mount-replace-source",
-                                       "/tmp/mount-replace-target") == -EBUSY);
+    ASTIA_CHECK(astia::fs::rename_path_sync("/tmp/mount-replace-source",
+                                            "/tmp/mount-replace-target") == -EBUSY);
     ASTIA_CHECK(astia::fs::node_type_sync("/tmp/mount-replace-source") ==
                 astia::fs::directory_dir);
     ASTIA_CHECK(astia::fs::unmount_type("/tmp/mount-replace-target") == 0);
@@ -223,8 +223,8 @@ ASTIA_TEST(fs_mount_rename_rolls_back_targets_after_backend_failure) {
                                                directory_attributes()) == 0);
     write_text("/tmp/mount-rollback-target/occupied/keep", "keep");
 
-    ASTIA_CHECK(astia::fs::rename_path("/tmp/mount-rollback-source",
-                                       "/tmp/mount-rollback-target") == -ENOTEMPTY);
+    ASTIA_CHECK(astia::fs::rename_path_sync("/tmp/mount-rollback-source",
+                                            "/tmp/mount-rollback-target") == -ENOTEMPTY);
 
     char readback[16]{};
 
@@ -253,8 +253,8 @@ ASTIA_TEST(fs_mount_rename_moves_nested_mount_points_coherently) {
 
     write_text("/tmp/mount-nested/a/b/leaf", "nested");
 
-    ASTIA_CHECK(astia::fs::rename_path("/tmp/mount-nested", "/tmp/mount-nested-target") ==
-                0);
+    ASTIA_CHECK(astia::fs::rename_path_sync("/tmp/mount-nested",
+                                            "/tmp/mount-nested-target") == 0);
 
     char readback[16]{};
 
@@ -282,8 +282,8 @@ ASTIA_TEST(fs_mount_rename_refuses_to_stack_two_mounts_on_one_path) {
     prepare_directory("/tmp/mount-collide-target/a");
     ASTIA_CHECK(astia::fs::mount_type("tmpfs", "/tmp/mount-collide-target/a") == 0);
 
-    ASTIA_CHECK(astia::fs::rename_path("/tmp/mount-collide-source",
-                                       "/tmp/mount-collide-target") == -EEXIST);
+    ASTIA_CHECK(astia::fs::rename_path_sync("/tmp/mount-collide-source",
+                                            "/tmp/mount-collide-target") == -EEXIST);
 
     ASTIA_CHECK(astia::fs::unmount_type("/tmp/mount-collide-source/a") == 0);
     ASTIA_CHECK(astia::fs::unmount_type("/tmp/mount-collide-target/a") == 0);

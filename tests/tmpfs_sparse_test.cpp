@@ -86,7 +86,7 @@ ASTIA_TEST(tmpfs_truncate_shrink_then_extend_reads_as_zeros) {
     const char secret[6] = {'s', 'e', 'c', 'r', 'e', 't'};
 
     ASTIA_CHECK(file->write(secret, 6, 0) == 6);
-    ASTIA_CHECK(file->truncate(0) == 0);
+    ASTIA_CHECK(file->truncate_sync(0) == 0);
 
     const char marker = 'X';
 
@@ -100,7 +100,7 @@ ASTIA_TEST(tmpfs_truncate_shrink_then_extend_reads_as_zeros) {
                 buffer[4] == 0);
     ASTIA_CHECK(buffer[5] == marker);
 
-    ASTIA_CHECK(file->truncate(10) == 0);
+    ASTIA_CHECK(file->truncate_sync(10) == 0);
     ASTIA_CHECK(file->size() == 10);
 
     char extended[10]{};
@@ -126,7 +126,7 @@ ASTIA_TEST(tmpfs_truncate_then_sparse_write_hides_previous_pages) {
 
     ASTIA_CHECK(file->write(stale.data(), static_cast<astia::u32>(stale.size()), 0) ==
                 static_cast<long>(stale.size()));
-    ASTIA_CHECK(file->truncate(0) == 0);
+    ASTIA_CHECK(file->truncate_sync(0) == 0);
 
     const astia::u64 hole   = 2 * page + 100;
     const astia::u8  marker = 0x3c;

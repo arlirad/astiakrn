@@ -440,7 +440,7 @@ ASTIA_TEST(tmpfs_readdir_reports_stable_inode_identity) {
 
     ASTIA_CHECK(file);
 
-    ASTIA_CHECK(mount.link("/identity/file", "/identity/link") == 0);
+    ASTIA_CHECK(mount.link_sync("/identity/file", "/identity/link") == 0);
     ASTIA_CHECK(mount.mkdir_sync("/identity/nested", directory_attributes()) == 0);
 
     char name[256]{};
@@ -511,7 +511,7 @@ ASTIA_TEST(fs_link_path_links_a_symlink_without_following) {
 
     ASTIA_CHECK(astia::fs::make_symlink_sync("/tmp/link-missing", "/tmp/link-src",
                                              symlink_attributes()) == 0);
-    ASTIA_CHECK(astia::fs::link_path("/tmp/link-src", "/tmp/link-alias") == 0);
+    ASTIA_CHECK(astia::fs::link_path_sync("/tmp/link-src", "/tmp/link-alias") == 0);
 
     ASTIA_CHECK(astia::fs::node_type_sync("/tmp/link-alias") == astia::fs::directory_lnk);
     ASTIA_CHECK(astia::fs::node_inode("/tmp/link-alias") ==
@@ -584,7 +584,8 @@ ASTIA_TEST(fs_link_path_follows_a_symlink_only_when_requested) {
     ASTIA_CHECK(target);
     ASTIA_CHECK(astia::fs::make_symlink_sync("/tmp/follow-target", "/tmp/follow-link",
                                              symlink_attributes()) == 0);
-    ASTIA_CHECK(astia::fs::link_path("/tmp/follow-link", "/tmp/follow-alias", true) == 0);
+    ASTIA_CHECK(
+        astia::fs::link_path_sync("/tmp/follow-link", "/tmp/follow-alias", true) == 0);
 
     ASTIA_CHECK(astia::fs::node_type_sync("/tmp/follow-alias") ==
                 astia::fs::directory_reg);
@@ -610,7 +611,8 @@ ASTIA_TEST(fs_link_path_rejects_an_existing_new_path_without_following_it) {
     ASTIA_CHECK(source);
     ASTIA_CHECK(astia::fs::make_symlink_sync("/tmp/exists-missing", "/tmp/exists-new",
                                              symlink_attributes()) == 0);
-    ASTIA_CHECK(astia::fs::link_path("/tmp/exists-src", "/tmp/exists-new") == -EEXIST);
+    ASTIA_CHECK(astia::fs::link_path_sync("/tmp/exists-src", "/tmp/exists-new") ==
+                -EEXIST);
     ASTIA_CHECK(astia::fs::node_type_sync("/tmp/exists-new") == astia::fs::directory_lnk);
 
     (void) astia::fs::remove_path_sync("/tmp/exists-new", false);
@@ -625,7 +627,8 @@ ASTIA_TEST(fs_link_path_rejects_a_directory_old_path) {
 
     ASTIA_CHECK(astia::fs::make_directory_sync("/tmp/link-dir", directory_attributes()) ==
                 0);
-    ASTIA_CHECK(astia::fs::link_path("/tmp/link-dir", "/tmp/link-dir-alias") == -EPERM);
+    ASTIA_CHECK(astia::fs::link_path_sync("/tmp/link-dir", "/tmp/link-dir-alias") ==
+                -EPERM);
     ASTIA_CHECK(astia::fs::node_type_sync("/tmp/link-dir-alias") ==
                 astia::fs::directory_unknown);
 
@@ -731,7 +734,7 @@ ASTIA_TEST(tmpfs_node_path_follows_a_directory_rename) {
     const astia::u64 inode = mount.node_inode("/a");
 
     ASTIA_CHECK(inode != 0);
-    ASTIA_CHECK(mount.rename("/a", "/b") == 0);
+    ASTIA_CHECK(mount.rename_sync("/a", "/b") == 0);
 
     char path[astia::fs::path_max]{};
 
@@ -761,15 +764,16 @@ ASTIA_TEST(tmpfs_rename_verified_moves_only_the_checked_node) {
     const astia::u64 inode = mount.node_inode("/src/original");
 
     ASTIA_CHECK(inode != 0);
-    ASTIA_CHECK(mount.rename("/src/original", "/src/checked") == 0);
+    ASTIA_CHECK(mount.rename_sync("/src/original", "/src/checked") == 0);
     ASTIA_CHECK(static_cast<bool>(
         mount.open_sync("/src/original", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY)));
 
     ASTIA_CHECK(mount.node_inode("/src/original") != inode);
-    ASTIA_CHECK(mount.rename_verified("/src/original", "/dst/moved", inode) == -EAGAIN);
+    ASTIA_CHECK(mount.rename_verified_sync("/src/original", "/dst/moved", inode) ==
+                -EAGAIN);
     ASTIA_CHECK(mount.node_type_sync("/dst/moved") == astia::fs::directory_unknown);
     ASTIA_CHECK(mount.node_type_sync("/src/original") == astia::fs::directory_reg);
-    ASTIA_CHECK(mount.rename_verified("/src/checked", "/dst/moved", inode) == 0);
+    ASTIA_CHECK(mount.rename_verified_sync("/src/checked", "/dst/moved", inode) == 0);
     ASTIA_CHECK(mount.node_type_sync("/src/checked") == astia::fs::directory_unknown);
     ASTIA_CHECK(mount.node_type_sync("/dst/moved") == astia::fs::directory_reg);
 }
@@ -779,10 +783,10 @@ ASTIA_TEST(tmpfs_rename_missing_source_onto_itself_is_enoent) {
 
     astia::fs::filesystems::tmpfs_mount mount;
 
-    ASTIA_CHECK(mount.rename("/missing", "/missing") == -ENOENT);
-    ASTIA_CHECK(mount.rename("/no-parent/missing", "/no-parent/missing") == -ENOENT);
-    ASTIA_CHECK(mount.rename_verified("/missing", "/missing", 0) == -ENOENT);
-    ASTIA_CHECK(mount.rename_verified("/missing", "/missing", 42) == -ENOENT);
+    ASTIA_CHECK(mount.rename_sync("/missing", "/missing") == -ENOENT);
+    ASTIA_CHECK(mount.rename_sync("/no-parent/missing", "/no-parent/missing") == -ENOENT);
+    ASTIA_CHECK(mount.rename_verified_sync("/missing", "/missing", 0) == -ENOENT);
+    ASTIA_CHECK(mount.rename_verified_sync("/missing", "/missing", 42) == -ENOENT);
 }
 
 ASTIA_TEST(tmpfs_rename_existing_file_onto_itself_keeps_the_node) {
@@ -801,7 +805,7 @@ ASTIA_TEST(tmpfs_rename_existing_file_onto_itself_keeps_the_node) {
     const astia::u64 inode = mount.node_inode("/same");
 
     ASTIA_CHECK(inode != 0);
-    ASTIA_CHECK(mount.rename("/same", "/same") == 0);
+    ASTIA_CHECK(mount.rename_sync("/same", "/same") == 0);
     ASTIA_CHECK(mount.node_inode("/same") == inode);
     ASTIA_CHECK(mount.node_type_sync("/same") == astia::fs::directory_reg);
 
@@ -810,8 +814,8 @@ ASTIA_TEST(tmpfs_rename_existing_file_onto_itself_keeps_the_node) {
     ASTIA_CHECK(file->read(readback, 7, 0) == 7);
     ASTIA_CHECK(std::strcmp(readback, "payload") == 0);
 
-    ASTIA_CHECK(mount.rename_verified("/same", "/same", inode) == 0);
-    ASTIA_CHECK(mount.rename_verified("/same", "/same", inode + 1) == -EAGAIN);
+    ASTIA_CHECK(mount.rename_verified_sync("/same", "/same", inode) == 0);
+    ASTIA_CHECK(mount.rename_verified_sync("/same", "/same", inode + 1) == -EAGAIN);
     ASTIA_CHECK(mount.node_inode("/same") == inode);
 }
 
@@ -825,16 +829,16 @@ ASTIA_TEST(tmpfs_rename_symlink_onto_itself_is_a_noop) {
     const astia::u64 inode = mount.node_inode("/link");
 
     ASTIA_CHECK(inode != 0);
-    ASTIA_CHECK(mount.rename("/link", "/link") == 0);
+    ASTIA_CHECK(mount.rename_sync("/link", "/link") == 0);
     ASTIA_CHECK(mount.node_type_sync("/link") == astia::fs::directory_lnk);
     ASTIA_CHECK(mount.node_inode("/link") == inode);
-    ASTIA_CHECK(mount.rename_verified("/link", "/link", inode) == 0);
+    ASTIA_CHECK(mount.rename_verified_sync("/link", "/link", inode) == 0);
 
     char target[64]{};
 
     ASTIA_CHECK(mount.readlink_sync("/link", target, sizeof target) == 7);
     ASTIA_CHECK(std::strcmp(target, "/target") == 0);
-    ASTIA_CHECK(mount.rename("/missing-link", "/missing-link") == -ENOENT);
+    ASTIA_CHECK(mount.rename_sync("/missing-link", "/missing-link") == -ENOENT);
 }
 
 ASTIA_TEST(tmpfs_rename_directory_onto_itself_is_a_noop) {
@@ -848,11 +852,11 @@ ASTIA_TEST(tmpfs_rename_directory_onto_itself_is_a_noop) {
     const astia::u64 inode = mount.node_inode("/dir");
 
     ASTIA_CHECK(inode != 0);
-    ASTIA_CHECK(mount.rename("/dir", "/dir") == 0);
+    ASTIA_CHECK(mount.rename_sync("/dir", "/dir") == 0);
     ASTIA_CHECK(mount.node_inode("/dir") == inode);
     ASTIA_CHECK(mount.node_type_sync("/dir") == astia::fs::directory_dir);
     ASTIA_CHECK(mount.node_type_sync("/dir/child") == astia::fs::directory_dir);
-    ASTIA_CHECK(mount.rename_verified("/dir", "/dir", inode) == 0);
+    ASTIA_CHECK(mount.rename_verified_sync("/dir", "/dir", inode) == 0);
 }
 
 ASTIA_TEST(tmpfs_rename_overlong_descendant_keeps_the_destination) {
@@ -875,8 +879,8 @@ ASTIA_TEST(tmpfs_rename_overlong_descendant_keeps_the_destination) {
     ASTIA_CHECK(source_inode != 0);
     ASTIA_CHECK(destination_inode != 0);
 
-    ASTIA_CHECK(mount.rename("/src", destination) == -ENAMETOOLONG);
-    ASTIA_CHECK(mount.rename_verified("/src", destination, source_inode) ==
+    ASTIA_CHECK(mount.rename_sync("/src", destination) == -ENAMETOOLONG);
+    ASTIA_CHECK(mount.rename_verified_sync("/src", destination, source_inode) ==
                 -ENAMETOOLONG);
 
     ASTIA_CHECK(mount.node_type_sync("/src") == astia::fs::directory_dir);
@@ -908,7 +912,7 @@ ASTIA_TEST(tmpfs_rename_overlong_destination_keeps_the_replaced_file) {
 
     long_path(overlong, astia::fs::path_max, 'x');
 
-    ASTIA_CHECK(mount.rename("/source", overlong) == -ENAMETOOLONG);
+    ASTIA_CHECK(mount.rename_sync("/source", overlong) == -ENAMETOOLONG);
     ASTIA_CHECK(mount.node_type_sync("/source") == astia::fs::directory_reg);
     ASTIA_CHECK(mount.node_inode("/destination") == destination_inode);
 
@@ -933,7 +937,7 @@ ASTIA_TEST(tmpfs_rename_replaces_an_empty_destination_directory) {
     ASTIA_CHECK(from_inode != 0);
     ASTIA_CHECK(onto_inode != 0);
     ASTIA_CHECK(from_inode != onto_inode);
-    ASTIA_CHECK(mount.rename("/from", "/onto") == 0);
+    ASTIA_CHECK(mount.rename_sync("/from", "/onto") == 0);
 
     ASTIA_CHECK(mount.node_inode("/onto") == from_inode);
     ASTIA_CHECK(mount.node_type_sync("/onto/child") == astia::fs::directory_dir);
@@ -958,7 +962,7 @@ ASTIA_TEST(tmpfs_rename_refuses_a_non_empty_destination_without_touching_it) {
 
     const astia::u64 kept_inode = mount.node_inode("/full-destination/keep");
 
-    ASTIA_CHECK(mount.rename("/full-source", "/full-destination") == -ENOTEMPTY);
+    ASTIA_CHECK(mount.rename_sync("/full-source", "/full-destination") == -ENOTEMPTY);
     ASTIA_CHECK(mount.node_type_sync("/full-source") == astia::fs::directory_dir);
     ASTIA_CHECK(mount.node_type_sync("/full-source/child") == astia::fs::directory_dir);
     ASTIA_CHECK(mount.node_inode("/full-destination/keep") == kept_inode);
@@ -984,7 +988,7 @@ ASTIA_TEST(tmpfs_rename_commits_after_validation_without_allocating) {
 
     astia_test::fail_next_allocation();
 
-    ASTIA_CHECK(mount.rename("/alloc-source", "/alloc-destination") == 0);
+    ASTIA_CHECK(mount.rename_sync("/alloc-source", "/alloc-destination") == 0);
     ASTIA_CHECK(mount.node_inode("/alloc-destination") == source_inode);
     ASTIA_CHECK(mount.node_type_sync("/alloc-destination/child") ==
                 astia::fs::directory_dir);
@@ -1001,14 +1005,14 @@ ASTIA_TEST(fs_rename_missing_path_onto_itself_is_enoent) {
 
     (void) astia::fs::remove_path_sync("/tmp/self-missing", false);
 
-    ASTIA_CHECK(astia::fs::rename_path("/tmp/self-missing", "/tmp/self-missing") ==
+    ASTIA_CHECK(astia::fs::rename_path_sync("/tmp/self-missing", "/tmp/self-missing") ==
                 -ENOENT);
 
     const astia::fs::node_identity expected =
         astia::fs::node_identity_of_sync("/tmp/self-missing");
 
-    ASTIA_CHECK(astia::fs::rename_path_verified("/tmp/self-missing", "/tmp/self-missing",
-                                                expected) == -ENOENT);
+    ASTIA_CHECK(astia::fs::rename_path_verified_sync(
+                    "/tmp/self-missing", "/tmp/self-missing", expected) == -ENOENT);
 }
 
 ASTIA_TEST(fs_rename_existing_path_onto_itself_keeps_the_node) {
@@ -1026,9 +1030,10 @@ ASTIA_TEST(fs_rename_existing_path_onto_itself_keeps_the_node) {
         astia::fs::node_identity_of_sync("/tmp/self-existing");
 
     ASTIA_CHECK(expected.inode != 0);
-    ASTIA_CHECK(astia::fs::rename_path("/tmp/self-existing", "/tmp/self-existing") == 0);
-    ASTIA_CHECK(astia::fs::rename_path_verified("/tmp/self-existing",
-                                                "/tmp/self-existing", expected) == 0);
+    ASTIA_CHECK(astia::fs::rename_path_sync("/tmp/self-existing", "/tmp/self-existing") ==
+                0);
+    ASTIA_CHECK(astia::fs::rename_path_verified_sync(
+                    "/tmp/self-existing", "/tmp/self-existing", expected) == 0);
     ASTIA_CHECK(astia::fs::node_inode("/tmp/self-existing") == expected.inode);
     ASTIA_CHECK(astia::fs::node_type_sync("/tmp/self-existing") ==
                 astia::fs::directory_reg);
@@ -1055,8 +1060,8 @@ ASTIA_TEST(fs_rename_rejects_a_destination_on_another_mount) {
     ASTIA_CHECK(static_cast<bool>(astia::fs::open_creating_sync(
         "/tmp/exdev-source", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY, {})));
 
-    ASTIA_CHECK(astia::fs::rename_path("/tmp/exdev-source", "/tmp/exdev-mount/dest") ==
-                -EXDEV);
+    ASTIA_CHECK(astia::fs::rename_path_sync("/tmp/exdev-source",
+                                            "/tmp/exdev-mount/dest") == -EXDEV);
 
     ASTIA_CHECK(astia::fs::unmount_type("/tmp/exdev-mount") == 0);
     ASTIA_CHECK(astia::fs::remove_path_sync("/tmp/exdev-source", false) == 0);
@@ -1085,7 +1090,8 @@ ASTIA_TEST(fs_directory_path_follows_a_renamed_open_directory) {
     ASTIA_CHECK(astia::fs::directory_path(*directory, path, sizeof path) == 0);
     ASTIA_CHECK(std::strcmp(path, "/tmp/dirfd-before") == 0);
 
-    ASTIA_CHECK(astia::fs::rename_path("/tmp/dirfd-before", "/tmp/dirfd-after") == 0);
+    ASTIA_CHECK(astia::fs::rename_path_sync("/tmp/dirfd-before", "/tmp/dirfd-after") ==
+                0);
 
     ASTIA_CHECK(astia::fs::directory_path(*directory, path, sizeof path) == 0);
     ASTIA_CHECK(std::strcmp(path, "/tmp/dirfd-after") == 0);
@@ -1258,7 +1264,7 @@ ASTIA_TEST(tmpfs_readdir_node_follows_a_renamed_directory) {
     const astia::u64 inode = mount.node_inode("/moved");
 
     ASTIA_CHECK(inode != 0);
-    ASTIA_CHECK(mount.rename("/moved", "/target") == 0);
+    ASTIA_CHECK(mount.rename_sync("/moved", "/target") == 0);
 
     ASTIA_CHECK(mount.mkdir_sync("/moved", directory_attributes()) == 0);
     ASTIA_CHECK(static_cast<bool>(
@@ -1361,8 +1367,8 @@ ASTIA_TEST(fs_readdir_fd_keeps_entries_after_the_name_is_reused) {
     auto directory = astia::fs::open_directory("/tmp/readdir-moved");
 
     ASTIA_CHECK(directory);
-    ASTIA_CHECK(astia::fs::rename_path("/tmp/readdir-moved", "/tmp/readdir-moved-next") ==
-                0);
+    ASTIA_CHECK(astia::fs::rename_path_sync("/tmp/readdir-moved",
+                                            "/tmp/readdir-moved-next") == 0);
 
     ASTIA_CHECK(astia::fs::make_directory_sync("/tmp/readdir-moved",
                                                directory_attributes()) == 0);
@@ -1435,7 +1441,7 @@ ASTIA_TEST(tmpfs_truncate_rejects_directory_node) {
 
     ASTIA_CHECK(directory);
     ASTIA_CHECK(error == 0);
-    ASTIA_CHECK(directory->truncate(0) == -EISDIR);
+    ASTIA_CHECK(directory->truncate_sync(0) == -EISDIR);
 }
 
 ASTIA_TEST(tmpfs_truncate_regular_file_grows_and_shrinks) {
@@ -1449,9 +1455,9 @@ ASTIA_TEST(tmpfs_truncate_regular_file_grows_and_shrinks) {
 
     ASTIA_CHECK(file);
     ASTIA_CHECK(error == 0);
-    ASTIA_CHECK(file->truncate(16) == 0);
+    ASTIA_CHECK(file->truncate_sync(16) == 0);
     ASTIA_CHECK(file->size() == 16);
-    ASTIA_CHECK(file->truncate(3) == 0);
+    ASTIA_CHECK(file->truncate_sync(3) == 0);
     ASTIA_CHECK(file->size() == 3);
 }
 
@@ -1468,7 +1474,7 @@ ASTIA_TEST(tmpfs_truncate_rejects_fifo_node) {
 
     ASTIA_CHECK(fifo);
     ASTIA_CHECK(error == 0);
-    ASTIA_CHECK(fifo->truncate(0) == -EINVAL);
+    ASTIA_CHECK(fifo->truncate_sync(0) == -EINVAL);
 }
 
 ASTIA_TEST(tmpfs_open_write_directory_is_eisdir) {
@@ -1491,7 +1497,7 @@ ASTIA_TEST(tmpfs_open_write_directory_is_eisdir) {
     auto directory = astia::fs::open("/tmp/trunc-open", ASTIA_AIO_O_RDONLY, &error);
 
     ASTIA_CHECK(directory);
-    ASTIA_CHECK(directory->truncate(0) == -EISDIR);
+    ASTIA_CHECK(directory->truncate_sync(0) == -EISDIR);
 
     directory = {};
 

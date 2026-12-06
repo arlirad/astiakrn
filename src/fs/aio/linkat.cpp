@@ -52,12 +52,23 @@ namespace astia::io::aio::operations {
                 co_return -ESRCH;
 
             char old_resolved[fs::path_max], new_resolved[fs::path_max];
-            long old_rc = resolve_at_sync(current, view.olddirfd(), old_path,
-                                          old_resolved, sizeof old_resolved, follow_old);
-            i32  new_dirfd =
+
+            auto old_result =
+                co_await resolve_at(current, view.olddirfd(), old_path, old_resolved,
+                                    sizeof old_resolved, follow_old);
+
+            i32 new_dirfd =
                 view.newdirfd() == 0 ? AT_FDCWD : static_cast<i32>(view.newdirfd());
-            long new_rc = resolve_at_sync(current, new_dirfd, new_path, new_resolved,
-                                          sizeof new_resolved, false);
+
+            auto new_result = co_await resolve_at(
+                current, new_dirfd, new_path, new_resolved, sizeof new_resolved, false);
+
+            const long old_rc = old_result
+                                    ? old_result.value
+                                    : static_cast<long>(error_errno(old_result.error));
+            const long new_rc = new_result
+                                    ? new_result.value
+                                    : static_cast<long>(error_errno(new_result.error));
 
             if (old_rc < 0)
                 co_return (i32) old_rc;
@@ -65,12 +76,15 @@ namespace astia::io::aio::operations {
             if (new_rc < 0)
                 co_return (i32) new_rc;
 
-            if (!parent_searchable_sync(current, old_resolved) ||
-                !parent_writable_sync(current, new_resolved))
+            auto searchable = co_await parent_searchable(current, old_resolved);
+            auto writable   = co_await parent_writable(current, new_resolved);
+
+            if (!searchable || !searchable.value || !writable || !writable.value)
                 co_return -EACCES;
 
-            co_return static_cast<i32>(
-                fs::link_path(old_resolved, new_resolved, follow_old));
+            auto result = co_await fs::link_path(old_resolved, new_resolved, follow_old);
+
+            co_return static_cast<i32>(result ? result.value : error_errno(result.error));
         }
     };
 

@@ -1633,9 +1633,10 @@ namespace astia::fs {
             long renamed = 0;
 
             if (expected == nullptr)
-                renamed = old_operation.instance()->rename(old_relative, new_relative);
+                renamed =
+                    old_operation.instance()->rename_sync(old_relative, new_relative);
             else
-                renamed = old_operation.instance()->rename_verified(
+                renamed = old_operation.instance()->rename_verified_sync(
                     old_relative, new_relative, expected->inode);
 
             if (renamed < 0) {
@@ -1650,7 +1651,92 @@ namespace astia::fs {
         }
     } // namespace
 
-    long rename_path(const char* old_path, const char* new_path) {
+    namespace {
+        core::task<long> rename_resolved_async(const char* old_path, const char* new_path,
+                                               const node_identity* expected) {
+            if (old_path == nullptr || new_path == nullptr || old_path[0] != '/' ||
+                new_path[0] != '/')
+                co_return -EINVAL;
+
+            mount_operation old_operation(old_path);
+            mount_operation new_operation(new_path);
+
+            if (!old_operation || !new_operation)
+                co_return -ENOENT;
+
+            if (string_equal(old_operation.entry()->target, old_path) ||
+                string_equal(new_operation.entry()->target, new_path))
+                co_return -EBUSY;
+
+            if (old_operation.instance()->read_only() ||
+                new_operation.instance()->read_only())
+                co_return -EROFS;
+
+            if (old_operation.instance() != new_operation.instance())
+                co_return -EXDEV;
+
+            if (expected != nullptr && expected->device != 0 &&
+                old_operation.instance()->device() != expected->device)
+                co_return -EAGAIN;
+
+            u32 nested_start = 0;
+
+            if (descendant_of(old_path, new_path, nested_start))
+                co_return -EINVAL;
+
+            mount_rename_record mount_record;
+
+            long mount_rc = 0;
+
+            {
+                core::spinlock_guard registry_guard(mount_registry_lock);
+
+                mount_rc = rename_mount_targets_locked(old_path, new_path, &mount_record);
+            }
+
+            if (mount_rc < 0)
+                co_return mount_rc;
+
+            unix_rename_record record;
+
+            long unix_rc =
+                rename_unix_path(old_path, new_path, old_operation.instance(), &record);
+            if (unix_rc < 0) {
+                restore_mount_targets(new_path, old_path, mount_record);
+
+                co_return unix_rc;
+            }
+
+            if (unix_rc == 1)
+                co_return 0;
+
+            const char* old_relative = relative_path(*old_operation.entry(), old_path);
+            const char* new_relative = relative_path(*new_operation.entry(), new_path);
+
+            optional<long> renamed;
+
+            if (expected == nullptr)
+                renamed =
+                    co_await old_operation.instance()->rename(old_relative, new_relative);
+            else
+                renamed = co_await old_operation.instance()->rename_verified(
+                    old_relative, new_relative, expected->inode);
+
+            const long renamed_rc =
+                renamed ? renamed.value : static_cast<long>(error_errno(renamed.error));
+            if (renamed_rc < 0) {
+                if (unix_rc == 2)
+                    restore_unix_path(new_path, old_path, old_operation.instance(),
+                                      record);
+
+                restore_mount_targets(new_path, old_path, mount_record);
+            }
+
+            co_return renamed_rc;
+        }
+    } // namespace
+
+    long rename_path_sync(const char* old_path, const char* new_path) {
         if (old_path == nullptr || new_path == nullptr || old_path[0] != '/' ||
             new_path[0] != '/')
             return -EINVAL;
@@ -1667,12 +1753,12 @@ namespace astia::fs {
         return rename_resolved(old_resolved, new_resolved, nullptr);
     }
 
-    long rename_path_verified(const char* old_path, const char* new_path,
-                              const node_identity& expected) {
+    long rename_path_verified_sync(const char* old_path, const char* new_path,
+                                   const node_identity& expected) {
         return rename_resolved(old_path, new_path, &expected);
     }
 
-    long link_path(const char* old_path, const char* new_path, bool follow_old) {
+    long link_path_sync(const char* old_path, const char* new_path, bool follow_old) {
         if (old_path == nullptr || new_path == nullptr || old_path[0] != '/' ||
             new_path[0] != '/')
             return -EINVAL;
@@ -1706,7 +1792,7 @@ namespace astia::fs {
         if (unix_node_type(new_resolved, new_operation.instance()) != directory_unknown)
             return -EEXIST;
 
-        return old_operation.instance()->link(
+        return old_operation.instance()->link_sync(
             relative_path(*old_operation.entry(), old_resolved),
             relative_path(*new_operation.entry(), new_resolved));
     }
@@ -2171,6 +2257,251 @@ namespace astia::fs {
         }
 
         co_return result;
+    }
+
+    core::task<long> rename_path(const char* old_path, const char* new_path) {
+        if (old_path == nullptr || new_path == nullptr || old_path[0] != '/' ||
+            new_path[0] != '/')
+            co_return -EINVAL;
+
+        char old_resolved[path_max]{}, new_resolved[path_max]{};
+
+        auto old_result =
+            co_await resolve_path(old_path, old_resolved, sizeof old_resolved, false);
+
+        long rc = old_result ? old_result.value
+                             : static_cast<long>(error_errno(old_result.error));
+        if (rc < 0)
+            co_return rc;
+
+        auto new_result =
+            co_await resolve_path(new_path, new_resolved, sizeof new_resolved, false);
+
+        rc = new_result ? new_result.value
+                        : static_cast<long>(error_errno(new_result.error));
+        if (rc < 0)
+            co_return rc;
+
+        auto resolved =
+            co_await rename_resolved_async(old_resolved, new_resolved, nullptr);
+
+        co_return resolved ? resolved.value
+                           : static_cast<long>(error_errno(resolved.error));
+    }
+
+    core::task<long> rename_path_verified(const char* old_path, const char* new_path,
+                                          const node_identity& expected) {
+        if (old_path == nullptr || new_path == nullptr || old_path[0] != '/' ||
+            new_path[0] != '/')
+            co_return -EINVAL;
+
+        char old_resolved[path_max]{}, new_resolved[path_max]{};
+
+        auto old_result =
+            co_await resolve_path(old_path, old_resolved, sizeof old_resolved, false);
+
+        long rc = old_result ? old_result.value
+                             : static_cast<long>(error_errno(old_result.error));
+        if (rc < 0)
+            co_return rc;
+
+        auto new_result =
+            co_await resolve_path(new_path, new_resolved, sizeof new_resolved, false);
+
+        rc = new_result ? new_result.value
+                        : static_cast<long>(error_errno(new_result.error));
+        if (rc < 0)
+            co_return rc;
+
+        auto resolved =
+            co_await rename_resolved_async(old_resolved, new_resolved, &expected);
+
+        co_return resolved ? resolved.value
+                           : static_cast<long>(error_errno(resolved.error));
+    }
+
+    core::task<long> link_path(const char* old_path, const char* new_path,
+                               bool follow_old) {
+        if (old_path == nullptr || new_path == nullptr || old_path[0] != '/' ||
+            new_path[0] != '/')
+            co_return -EINVAL;
+
+        char old_resolved[path_max]{}, new_resolved[path_max]{};
+
+        auto old_result = co_await resolve_path(old_path, old_resolved,
+                                                sizeof old_resolved, follow_old);
+
+        long rc = old_result ? old_result.value
+                             : static_cast<long>(error_errno(old_result.error));
+        if (rc < 0)
+            co_return rc;
+
+        auto new_result =
+            co_await resolve_path(new_path, new_resolved, sizeof new_resolved, false);
+
+        rc = new_result ? new_result.value
+                        : static_cast<long>(error_errno(new_result.error));
+        if (rc < 0)
+            co_return rc;
+
+        mount_operation old_operation(old_resolved);
+        mount_operation new_operation(new_resolved);
+
+        if (!old_operation || !new_operation)
+            co_return -ENOENT;
+
+        if (old_operation.instance()->read_only() ||
+            new_operation.instance()->read_only())
+            co_return -EROFS;
+
+        if (old_operation.instance() != new_operation.instance())
+            co_return -EXDEV;
+
+        if (unix_node_type(old_resolved, old_operation.instance()) != directory_unknown)
+            co_return -EPERM;
+
+        if (unix_node_type(new_resolved, new_operation.instance()) != directory_unknown)
+            co_return -EEXIST;
+
+        auto result = co_await old_operation.instance()->link(
+            relative_path(*old_operation.entry(), old_resolved),
+            relative_path(*new_operation.entry(), new_resolved));
+
+        co_return result ? result.value : static_cast<long>(error_errno(result.error));
+    }
+
+    core::task<long> chmod_path(const char* path, file_permissions permissions) {
+        if (path == nullptr || path[0] != '/')
+            co_return -EINVAL;
+
+        mount_operation operation(path);
+
+        if (!operation)
+            co_return -ENOENT;
+
+        if (operation.instance()->read_only())
+            co_return -EROFS;
+
+        long unix_rc = unix_chmod_path(path, operation.instance(), permissions);
+
+        if (unix_rc != -ENOENT)
+            co_return unix_rc;
+
+        auto result = co_await operation.instance()->chmod(
+            relative_path(*operation.entry(), path), permissions);
+
+        co_return result ? result.value : static_cast<long>(error_errno(result.error));
+    }
+
+    core::task<long> chmod_verified(const char* path, const node_identity& expected,
+                                    file_permissions permissions) {
+        if (path == nullptr || path[0] != '/')
+            co_return -EINVAL;
+
+        mount_operation operation(path);
+
+        if (!operation)
+            co_return -ENOENT;
+
+        if (expected.device != 0 && operation.instance()->device() != expected.device)
+            co_return -EAGAIN;
+
+        if (operation.instance()->read_only())
+            co_return -EROFS;
+
+        long unix_rc = unix_chmod_path(path, operation.instance(), permissions);
+
+        if (unix_rc != -ENOENT)
+            co_return unix_rc;
+
+        auto result = co_await operation.instance()->chmod_verified(
+            relative_path(*operation.entry(), path), expected.inode, permissions);
+
+        co_return result ? result.value : static_cast<long>(error_errno(result.error));
+    }
+
+    core::task<long> chown_path(const char* path, uid_t uid, gid_t gid,
+                                bool follow_final) {
+        if (path == nullptr || path[0] != '/')
+            co_return -EINVAL;
+
+        char resolved[path_max]{};
+
+        auto resolved_result =
+            co_await resolve_path(path, resolved, sizeof resolved, follow_final);
+
+        long rc = resolved_result ? resolved_result.value
+                                  : static_cast<long>(error_errno(resolved_result.error));
+        if (rc < 0)
+            co_return rc;
+
+        auto                identity_result = co_await node_identity_of(resolved);
+        const node_identity identity =
+            identity_result ? identity_result.value : node_identity{};
+
+        auto result = co_await chown_verified(resolved, identity, uid, gid);
+
+        co_return result ? result.value : static_cast<long>(error_errno(result.error));
+    }
+
+    core::task<long> chown_verified(const char* path, const node_identity& expected,
+                                    uid_t uid, gid_t gid) {
+        if (path == nullptr || path[0] != '/')
+            co_return -EINVAL;
+
+        mount_operation operation(path);
+
+        if (!operation)
+            co_return -ENOENT;
+
+        if (expected.device != 0 && operation.instance()->device() != expected.device)
+            co_return -EAGAIN;
+
+        if (operation.instance()->read_only())
+            co_return -EROFS;
+
+        long unix_rc = unix_chown_path(path, operation.instance(), uid, gid);
+
+        if (unix_rc != -ENOENT)
+            co_return unix_rc;
+
+        auto result = co_await operation.instance()->chown_verified(
+            relative_path(*operation.entry(), path), expected.inode, uid, gid);
+
+        co_return result ? result.value : static_cast<long>(error_errno(result.error));
+    }
+
+    core::task<long> touch_path(const char* path, const file_timestamps& times,
+                                bool follow_final) {
+        if (path == nullptr || path[0] != '/')
+            co_return -EINVAL;
+
+        mount_operation operation(path);
+
+        if (!operation)
+            co_return -ENOENT;
+
+        if (operation.instance()->read_only())
+            co_return -EROFS;
+
+        auto opened = co_await operation.instance()->open(
+            relative_path(*operation.entry(), path), 0);
+
+        mm::shptr<open_file> handle =
+            opened && opened.value ? opened.value : mm::shptr<open_file>{};
+
+        if (!handle) {
+            if (!follow_final) {
+                auto type_result = co_await node_type(path);
+
+                if (type_result && type_result.value == directory_lnk)
+                    co_return 0;
+            }
+
+            co_return -ENOENT;
+        }
+
+        co_return handle->parent()->touch(times);
     }
 
     core::task<long> read_directory(const char* path, u64 index, char* name, u32 capacity,
@@ -2713,7 +3044,7 @@ namespace astia::fs {
             relative_path(*operation.entry(), path));
     }
 
-    long chmod_path(const char* path, file_permissions permissions) {
+    long chmod_path_sync(const char* path, file_permissions permissions) {
         if (path == nullptr || path[0] != '/')
             return -EINVAL;
 
@@ -2730,12 +3061,12 @@ namespace astia::fs {
         if (unix_rc != -ENOENT)
             return unix_rc;
 
-        return operation.instance()->chmod(relative_path(*operation.entry(), path),
-                                           permissions);
+        return operation.instance()->chmod_sync(relative_path(*operation.entry(), path),
+                                                permissions);
     }
 
-    long chmod_verified(const char* path, const node_identity& expected,
-                        file_permissions permissions) {
+    long chmod_verified_sync(const char* path, const node_identity& expected,
+                             file_permissions permissions) {
         if (path == nullptr || path[0] != '/')
             return -EINVAL;
 
@@ -2755,12 +3086,12 @@ namespace astia::fs {
         if (unix_rc != -ENOENT)
             return unix_rc;
 
-        return operation.instance()->chmod_verified(
+        return operation.instance()->chmod_verified_sync(
             relative_path(*operation.entry(), path), expected.inode, permissions);
     }
 
-    long chown_verified(const char* path, const node_identity& expected, uid_t uid,
-                        gid_t gid) {
+    long chown_verified_sync(const char* path, const node_identity& expected, uid_t uid,
+                             gid_t gid) {
         if (path == nullptr || path[0] != '/')
             return -EINVAL;
 
@@ -2780,11 +3111,11 @@ namespace astia::fs {
         if (unix_rc != -ENOENT)
             return unix_rc;
 
-        return operation.instance()->chown_verified(
+        return operation.instance()->chown_verified_sync(
             relative_path(*operation.entry(), path), expected.inode, uid, gid);
     }
 
-    long chown_path(const char* path, uid_t uid, gid_t gid, bool follow_final) {
+    long chown_path_sync(const char* path, uid_t uid, gid_t gid, bool follow_final) {
         if (path == nullptr || path[0] != '/')
             return -EINVAL;
 
@@ -2793,10 +3124,11 @@ namespace astia::fs {
         if (rc < 0)
             return rc;
 
-        return chown_verified(resolved, node_identity_of_sync(resolved), uid, gid);
+        return chown_verified_sync(resolved, node_identity_of_sync(resolved), uid, gid);
     }
 
-    long touch_path(const char* path, const file_timestamps& times, bool follow_final) {
+    long touch_path_sync(const char* path, const file_timestamps& times,
+                         bool follow_final) {
         if (path == nullptr || path[0] != '/')
             return -EINVAL;
 
@@ -3242,7 +3574,7 @@ namespace astia::fs {
         return _parent->size();
     }
 
-    long open_file::truncate(u64 length) {
+    long open_file::truncate_sync(u64 length) {
         const long error = truncate_error();
         if (error != 0)
             return error;
@@ -3254,6 +3586,20 @@ namespace astia::fs {
         auto result = detail::await_now(contract->truncate(length, {}));
 
         return result ? static_cast<long>(result.value) : error_errno(result.error);
+    }
+
+    core::task<long> open_file::truncate(u64 length) {
+        const long error = truncate_error();
+        if (error != 0)
+            co_return error;
+
+        auto contract = _parent->as_truncatable();
+        if (!contract)
+            co_return -EINVAL;
+
+        auto result = co_await contract->truncate(length, {});
+
+        co_return result ? static_cast<long>(result.value) : error_errno(result.error);
     }
 
     long open_file::chmod(file_permissions permissions) {

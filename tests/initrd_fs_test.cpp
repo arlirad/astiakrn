@@ -289,14 +289,14 @@ ASTIA_TEST(initrd_mount_is_read_only) {
                                            astia::fs::default_directory_permissions,
                                            astia::uid_t{}, astia::gid_t{}}) == -EROFS);
     ASTIA_CHECK(mount.unlink_sync("/x", false) == -EROFS);
-    ASTIA_CHECK(mount.rename("/a", "/b") == -EROFS);
-    ASTIA_CHECK(mount.link("/a", "/b") == -EROFS);
+    ASTIA_CHECK(mount.rename_sync("/a", "/b") == -EROFS);
+    ASTIA_CHECK(mount.link_sync("/a", "/b") == -EROFS);
     ASTIA_CHECK(mount.symlink_sync("/a", "/b",
                                    astia::fs::creation_attributes{
                                        astia::fs::default_symlink_permissions,
                                        astia::uid_t{}, astia::gid_t{}}) == -EROFS);
-    ASTIA_CHECK(mount.chmod("/a", astia::fs::default_file_permissions) == -EROFS);
-    ASTIA_CHECK(mount.chmod_verified("/a", 1, astia::fs::default_file_permissions) ==
+    ASTIA_CHECK(mount.chmod_sync("/a", astia::fs::default_file_permissions) == -EROFS);
+    ASTIA_CHECK(mount.chmod_verified_sync("/a", 1, astia::fs::default_file_permissions) ==
                 -EROFS);
-    ASTIA_CHECK(mount.chown("/a", astia::uid_t{0}, astia::gid_t{0}) == -EROFS);
+    ASTIA_CHECK(mount.chown_sync("/a", astia::uid_t{0}, astia::gid_t{0}) == -EROFS);
 }

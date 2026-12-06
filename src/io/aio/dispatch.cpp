@@ -382,6 +382,24 @@ namespace astia::io::aio::dispatch {
             co_return searchable&& searchable.value;
         }
 
+        core::task<bool> owner_or_writable(proc::process* current, const char* path) {
+            if (current == nullptr || path == nullptr)
+                co_return false;
+
+            fs::node_metadata info{};
+
+            auto result = co_await fs::node_info(path, info);
+
+            if (!result || result.value < 0)
+                co_return true;
+
+            if (current->euid() == static_cast<u32>(info.uid))
+                co_return true;
+
+            co_return credential_allows(current, info.mode, info.uid, info.gid,
+                                        fs::permission_bits::write);
+        }
+
         constexpr usz max_operation_bytes = ASTIA_AIO_MAX_OPERATION_BYTES;
 
         u64 poll_now_ns() {
@@ -1287,6 +1305,12 @@ namespace astia::io::aio::dispatch {
 
     core::task<bool> directory_listable(proc::process* current, const char* path) {
         auto result = co_await detail::directory_listable(current, path);
+
+        co_return result&& result.value;
+    }
+
+    core::task<bool> owner_or_writable(proc::process* current, const char* path) {
+        auto result = co_await detail::owner_or_writable(current, path);
 
         co_return result&& result.value;
     }

@@ -339,11 +339,11 @@ namespace astia::fs::filesystems {
         return -EROFS;
     }
 
-    long initrd_mount::rename(const char*, const char*) {
+    long initrd_mount::rename_sync(const char*, const char*) {
         return -EROFS;
     }
 
-    long initrd_mount::link(const char*, const char*) {
+    long initrd_mount::link_sync(const char*, const char*) {
         return -EROFS;
     }
 
@@ -352,15 +352,15 @@ namespace astia::fs::filesystems {
         return -EROFS;
     }
 
-    long initrd_mount::chmod(const char*, file_permissions) {
+    long initrd_mount::chmod_sync(const char*, file_permissions) {
         return -EROFS;
     }
 
-    long initrd_mount::chmod_verified(const char*, u64, file_permissions) {
+    long initrd_mount::chmod_verified_sync(const char*, u64, file_permissions) {
         return -EROFS;
     }
 
-    long initrd_mount::chown(const char*, uid_t, gid_t) {
+    long initrd_mount::chown_sync(const char*, uid_t, gid_t) {
         return -EROFS;
     }
 
