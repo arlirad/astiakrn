@@ -145,7 +145,14 @@ namespace astia::acpi {
         }
 
         bool map_ecam(u64 physical, u64 size, u64& virtual_address) {
-            return astia::arch::pci_mmio_map(physical, size, false, virtual_address);
+            arch::pci_mmio_mapping mapping{};
+
+            if (!astia::arch::pci_mmio_map(physical, size, false, mapping))
+                return false;
+
+            virtual_address = mapping.virtual_address;
+
+            return true;
         }
 
         void unmap_ecam(u64 virtual_address, u64 size) {

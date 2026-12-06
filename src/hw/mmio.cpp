@@ -197,7 +197,6 @@ namespace astia::hw {
             return error_t::einval;
 
         const u64 offset = physical & mm::page_mask;
-        const u64 base   = physical - offset;
         const u64 span   = offset + static_cast<u64>(length);
 
         if (span < offset || span > ~u64{0} - mm::page_mask)
@@ -208,27 +207,27 @@ namespace astia::hw {
         if (mapped_bytes > static_cast<u64>(~usz{0}))
             return error_t::erange;
 
-        const u64 expected = arch::kernel_base + physical;
-
-        if (expected < arch::kernel_base)
-            return error_t::erange;
-
         u64 virtual_address = 0;
 
+        arch::pci_mmio_mapping mapping{};
+
         if (!arch::pci_mmio_map(physical, static_cast<u64>(length), prefetchable,
-                                virtual_address))
+                                mapping))
             return error_t::ebusy;
 
-        if (virtual_address != expected) {
-            arch::pci_mmio_unmap(expected, static_cast<u64>(length));
-
+        // The mapper may place the BAR anywhere (a high BAR does not live at
+        // kernel_base + phys), but the addresses it reports must agree.
+        if (mapping.virtual_address == 0 || mapping.mapped_base == 0 ||
+            (mapping.virtual_address & mm::page_mask) != offset ||
+            mapping.mapped_base > mapping.virtual_address)
             return error_t::erange;
-        }
+
+        virtual_address = mapping.virtual_address;
 
         mmio_mapping result;
 
         result.physical_     = physical;
-        result.mapped_base_  = base;
+        result.mapped_base_  = mapping.mapped_base;
         result.virtual_base_ = virtual_address - offset;
         result.offset_       = static_cast<usz>(offset);
         result.mapped_bytes_ = static_cast<usz>(mapped_bytes);
