@@ -2,6 +2,7 @@
 #include <astia/mapping.hpp>
 
 #include "ext4.hpp"
+#include "task_result.hpp"
 
 namespace astia::ext4 {
     file::~file() {
@@ -205,16 +206,27 @@ namespace astia::ext4 {
         return mount::vfs_mode(_node);
     }
 
-    core::task<i64> file::truncate(u64 length, core::cltoken token) {
-        (void) token;
+    long file::truncate_sync(u64 length) {
+        if (_owner == nullptr)
+            return -EIO;
 
+        if (!_owner->refresh_inode(_node))
+            return -EIO;
+
+        return _owner->truncate_file(_node, length);
+    }
+
+    core::task<i64> file::truncate(u64 length, core::cltoken token) {
         if (_owner == nullptr)
             co_return -EIO;
 
-        if (!_owner->refresh_inode(_node))
+        if (!task_ok(co_await _owner->refresh_inode_async(_node, token)))
             co_return -EIO;
 
-        co_return _owner->truncate_file(_node, length);
+        const long result =
+            task_code(co_await _owner->truncate_file_async(_node, length, token));
+
+        co_return static_cast<i64>(result);
     }
 
     core::task<i64> file::sync(core::cltoken token) {

@@ -1,3 +1,4 @@
+#include <astia/core/sem.hpp>
 #pragma once
 
 #include <astia/core/spinlock.hpp>
@@ -69,6 +70,7 @@ namespace astia::ext4 {
         }
 
         core::task<i64>     truncate(u64 length, core::cltoken token) override;
+        long                truncate_sync(u64 length) override;
         core::task<i64>     sync(core::cltoken token) override;
         long                chmod(fs::file_permissions permissions) override;
         long                chown(uid_t uid, gid_t gid) override;
@@ -136,6 +138,37 @@ namespace astia::ext4 {
         long chown_sync(const char* path, uid_t uid, gid_t gid) override;
         long symlink_sync(const char* target, const char* path,
                           const fs::creation_attributes& attributes) override;
+        core::task<long> mkdir(const char*                    path,
+                               const fs::creation_attributes& attributes) override;
+        core::task<long> symlink(const char* target, const char* path,
+                                 const fs::creation_attributes& attributes) override;
+        core::task<long> link(const char* old_path, const char* new_path) override;
+        core::task<long> chmod(const char*          path,
+                               fs::file_permissions permissions) override;
+        core::task<long> chown(const char* path, uid_t uid, gid_t gid) override;
+        core::task<long> unlink(const char* path, bool directory) override;
+        core::task<long> unlink_verified(const char* path, bool directory,
+                                         u64 inode) override;
+        core::task<long> rename(const char* old_path, const char* new_path) override;
+        core::task<long> rename_verified(const char* old_path, const char* new_path,
+                                         u64 inode) override;
+        core::task<long> chmod_verified(const char* path, u64 inode,
+                                        fs::file_permissions permissions) override;
+        core::task<long> chown_verified(const char* path, u64 inode, uid_t uid,
+                                        gid_t gid) override;
+        core::task<mm::shptr<fs::open_file>> open(const char* path, u32 flags,
+                                                  long* error = nullptr) override;
+        core::task<mm::shptr<fs::open_file>>
+        open_verified(const char* path, u32 flags, u64 inode,
+                      long* error = nullptr) override;
+        core::task<mm::shptr<fs::open_file>>
+        open_creating(const char* path, u32 flags,
+                      const fs::creation_attributes& attributes,
+                      long*                          error = nullptr) override;
+        core::task<mm::shptr<fs::open_file>>
+        open_creating_verified(const char* path, u32 flags, u64 inode,
+                               const fs::creation_attributes& attributes,
+                               long*                          error = nullptr) override;
 
         long read_file(const inode_record& node, void* buffer, u32 length, u64 offset);
         long write_file(inode_record& node, const void* buffer, u32 length, u64 offset);
@@ -150,14 +183,16 @@ namespace astia::ext4 {
         /// the pump only advances volume work and metadata I/O stays
         /// serialised under `_lock`.  File-data requests are awaited with
         /// `_lock` released.
-        core::task<i64> read_file_async(const inode_record& node, void* buffer,
-                                        u32 length, u64 offset, core::cltoken token);
-        core::task<i64> write_file_async(inode_record& node, const void* buffer,
+        core::task<i64>  read_file_async(const inode_record& node, void* buffer,
                                          u32 length, u64 offset, core::cltoken token);
-        long            truncate_file(inode_record& node, u64 size);
-        long            chmod_node(inode_record& node, fs::file_permissions permissions);
-        long            chown_node(inode_record& node, uid_t uid, gid_t gid);
-        long            touch_node(inode_record& node, const fs::file_timestamps& times);
+        core::task<i64>  write_file_async(inode_record& node, const void* buffer,
+                                          u32 length, u64 offset, core::cltoken token);
+        core::task<long> truncate_file_async(inode_record& node, u64 size,
+                                             core::cltoken token);
+        long             truncate_file(inode_record& node, u64 size);
+        long             chmod_node(inode_record& node, fs::file_permissions permissions);
+        long             chown_node(inode_record& node, uid_t uid, gid_t gid);
+        long             touch_node(inode_record& node, const fs::file_timestamps& times);
 
         private:
         friend class file;
@@ -183,6 +218,37 @@ namespace astia::ext4 {
         core::task<long> read_directory_at_async(const inode_record& node, u64 index,
                                                  char* name, u32 capacity,
                                                  fs::file_type* type, u64* inode);
+        core::task<long> finish_async(long result);
+        core::task<long> resolve_parent_async(const char* path, inode_record& parent,
+                                              char name[256]) const;
+        core::task<long> deinline_async(inode_record& node);
+        core::task<long> do_chmod_node_async(inode_record&        node,
+                                             fs::file_permissions permissions);
+        core::task<long> do_chown_node_async(inode_record& node, uid_t uid, gid_t gid);
+        core::task<long> do_truncate_file_async(inode_record& node, u64 size,
+                                                core::cltoken token);
+        core::task<bool> reload_inode_async(inode_record& node,
+                                            core::cltoken token) const;
+        core::task<bool> refresh_inode_async(inode_record& node,
+                                             core::cltoken token) const;
+        core::task<mm::shptr<fs::open_file>>
+        open_impl(const char* path, u32 flags, u64 expected, bool verified,
+                  const fs::creation_attributes* attributes, long* error);
+        core::task<long> unlink_impl(const char* path, bool directory, u64 expected,
+                                     bool verified, core::cltoken token);
+        core::task<long> rename_impl(const char* old_path, const char* new_path,
+                                     u64 expected, bool verified, core::cltoken token);
+        core::task<bool> descends_from_async(const inode_record& ancestor,
+                                             const inode_record& node,
+                                             core::cltoken       token) const;
+        core::task<bool> orphan_add_async(inode_record& node, core::cltoken token);
+        core::task<bool> orphan_remove_async(inode_record& node, core::cltoken token);
+        core::task<long> release_node_async(inode_record& parent, inode_record& node,
+                                            core::cltoken token);
+        core::task<long> remove_entry_async(inode_record& parent, const char* name,
+                                            inode_record& node, core::cltoken token);
+        core::task<long> rewrite_parent_entry_async(inode_record& directory_node,
+                                                    u32 parent, core::cltoken token);
 
         long do_read_file(const inode_record& node, void* buffer, u32 length,
                           u64 offset) const;
@@ -234,6 +300,7 @@ namespace astia::ext4 {
         space                    _space{_volume};
         journal                  _journal;
         open_reference           _open_refs[open_reference_capacity]{};
+        core::mutex              _mutation_lock;
 
         mutable core::spinlock _lock;
         bool                   _writable = false;
