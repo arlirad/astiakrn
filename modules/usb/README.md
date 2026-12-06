@@ -52,15 +52,14 @@ on the Pixel before booting Astia with the phone connected. Load `usb.km`,
 `eth.km`, `ip.km`, `udp.km`, and `tcp.km` from the initrd. `netctl link` should
 then show an interface such as `eth0`.
 
-Astia does not include a DHCP client yet. The default Android tethering network
-is commonly `192.168.42.0/24` with the phone at `192.168.42.129`; if the phone
-uses those defaults, configure a temporary address and route with:
+The development initrd includes `dhcpcd`; configure it for the new interface
+after `netctl link` shows it. Modern Pixel builds commonly use a
+`10.114.35.0/24` tethering network, while older Android builds commonly use
+`192.168.42.0/24`, so DHCP is preferable:
 
 ```sh
-netctl link set eth0 up
-netctl addr set eth0 192.168.42.2/24
-netctl addr gateway set eth0 192.168.42.129
+dhcpcd -1 eth0
 ```
 
-The interface name and tethering subnet can differ, so check `netctl link` and
-the phone's tethering information first.
+If DHCP is unavailable, check the phone's tethering subnet and gateway before
+using `netctl` to set them manually.
