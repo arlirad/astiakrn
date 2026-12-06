@@ -142,7 +142,8 @@ namespace astia::usb::ncm {
     }
 
     inline bool make_ntb16(uint8_t* data, uint32_t capacity, const uint8_t* frame,
-                           uint32_t frame_length, uint32_t& total_length) {
+                           uint32_t frame_length, uint32_t& total_length,
+                           uint16_t sequence = 0) {
         constexpr uint32_t nth_length   = 12;
         constexpr uint32_t ndp_length   = 16;
         constexpr uint32_t frame_offset = nth_length + ndp_length;
@@ -157,6 +158,7 @@ namespace astia::usb::ncm {
         store_le32(data + 0, nth16_signature);
         store_le16(data + 4, nth_length);
         store_le16(data + 6, 0);
+        store_le16(data + 6, sequence);
         store_le16(data + 8, static_cast<uint16_t>(frame_offset + frame_length));
         store_le16(data + 10, nth_length);
 
