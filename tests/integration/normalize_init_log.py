@@ -4,6 +4,7 @@
 import re
 import sys
 
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
 PREFIX = re.compile(r"\[[ 0-9]+\.[0-9]{6} +(?:DEBUG|INFO|WARN|ERROR|PANIC)\] ")
 MARKERS = (
     "init launched pid=",
@@ -27,6 +28,9 @@ def _lines(body: str) -> list[str]:
 
 
 def normalize(text: str) -> str:
+    # The kernel colours only the severity tag; replaying records ignores
+    # display attributes, so strip them before matching the prefix.
+    text = ANSI.sub("", text)
     matches = list(PREFIX.finditer(text))
     if not matches:
         return text
