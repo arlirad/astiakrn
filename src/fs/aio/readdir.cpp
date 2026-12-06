@@ -74,6 +74,7 @@ namespace astia::io::aio::operations {
                     co_return (i32) resolve_rc;
 
                 auto listable = co_await directory_listable(current, resolved);
+
                 if (!listable || !listable.value)
                     co_return -EACCES;
 

@@ -63,6 +63,7 @@ namespace astia::io::aio::operations {
                 co_return -EEXIST;
 
             auto writable = co_await parent_writable(current, resolved);
+
             if (!writable || !writable.value)
                 co_return -EACCES;
 

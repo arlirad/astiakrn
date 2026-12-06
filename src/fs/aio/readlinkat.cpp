@@ -58,10 +58,11 @@ namespace astia::io::aio::operations {
             // maximum link length, so an oversized user capacity is
             // harmless and cannot become a kernel stack allocation.
             char      target[fs::path_max]{};
-            const u32 capacity    = view.capacity() < sizeof target
-                                        ? view.capacity()
-                                        : static_cast<u32>(sizeof target);
-            auto      link_result = co_await fs::read_symlink(resolved, target, capacity);
+            const u32 capacity = view.capacity() < sizeof target
+                                     ? view.capacity()
+                                     : static_cast<u32>(sizeof target);
+
+            auto link_result = co_await fs::read_symlink(resolved, target, capacity);
 
             const long n = link_result
                                ? link_result.value

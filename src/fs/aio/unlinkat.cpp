@@ -54,10 +54,12 @@ namespace astia::io::aio::operations {
                 checked_result ? checked_result.value : fs::node_identity{};
 
             auto writable = co_await parent_writable(current, resolved);
+
             if (!writable || !writable.value)
                 co_return -EACCES;
 
             auto sticky = co_await sticky_directory_allows(current, resolved);
+
             if (!sticky || !sticky.value)
                 co_return -EPERM;
 
