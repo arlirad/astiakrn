@@ -11,6 +11,7 @@
 #include <astia/mm/heap.hpp>
 #include <astia/mm/share.hpp>
 
+#include "../fs/locks.hpp"
 #include "../fs/path_service.hpp"
 #include "../ipc/futex.hpp"
 #include "../sys/aio.hpp"
@@ -808,6 +809,7 @@ namespace astia::proc {
         arch::interrupt_guard gate;
 
         futex_remove_process(this);
+        fs::locks::release_process(raw_id(_pid));
         discard_image();
         events::teardown::emit(*this);
         // Member destructors run after this body, which would otherwise

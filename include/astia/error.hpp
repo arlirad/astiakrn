@@ -22,6 +22,7 @@ namespace astia {
         enoent,     ///< No such entry.
         enoexec,    ///< Exec format not recognized.
         enomem,     ///< Out of memory.
+        enolck,     ///< No locks available.
         emfile,     ///< Process file descriptor limit reached.
         enospc,     ///< No space left.
         enosys,     ///< Function not implemented.
@@ -71,6 +72,8 @@ namespace astia {
             return -ENOEXEC;
         case error_t::enomem:
             return -ENOMEM;
+        case error_t::enolck:
+            return -ENOLCK;
         case error_t::emfile:
             return -EMFILE;
         case error_t::enospc:
@@ -139,6 +142,8 @@ namespace astia {
             return "exec format not recognized";
         case error_t::enomem:
             return "out of memory";
+        case error_t::enolck:
+            return "no locks available";
         case error_t::emfile:
             return "too many open files";
         case error_t::enospc:

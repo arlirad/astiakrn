@@ -54,6 +54,7 @@ enum {
     ERANGE          = 34,
     EDEADLK         = 35,
     ENAMETOOLONG    = 36,
+    ENOLCK          = 37,
     ENOSYS          = 38,
     ENOTSOCK        = 88,
     EPROTOTYPE      = 91,

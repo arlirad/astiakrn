@@ -379,8 +379,30 @@ enum {
     ASTIA_F_SETFD         = 2,
     ASTIA_F_GETFL         = 3,
     ASTIA_F_SETFL         = 4,
+    ASTIA_F_GETLK         = 5,
+    ASTIA_F_SETLK         = 6,
+    ASTIA_F_SETLKW        = 7,
     ASTIA_F_DUPFD_CLOEXEC = 1030,
 };
+
+/* OP_FCNTL F_GETLK/F_SETLK/F_SETLKW: the descriptor is in SQE::fd, the
+ * command in SQE::op_flags and this structure's user address in SQE::address
+ * with its size in SQE::length. */
+enum {
+    ASTIA_F_RDLCK = 0,
+    ASTIA_F_WRLCK = 1,
+    ASTIA_F_UNLCK = 2,
+};
+
+typedef struct astia_flock {
+    int16_t l_type;
+    int16_t l_whence;
+    int32_t _reserved;
+    int64_t l_start;
+    int64_t l_len;
+    int32_t l_pid;
+    int32_t _reserved2;
+} astia_flock;
 
 enum {
     ASTIA_FD_CLOEXEC = 1,
