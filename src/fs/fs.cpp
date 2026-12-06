@@ -593,7 +593,7 @@ namespace astia::fs {
                                                         : nodes;
     }
 
-    bool init() {
+    bool init(bool mount_tmp) {
         for (u32 i = 0; i < max_types; ++i) {
             types[i] = type_entry{};
         }
@@ -615,7 +615,7 @@ namespace astia::fs {
         const bool ok = register_type(&filesystems::initrd_type()) == 0 &&
                         register_type(&filesystems::overlay_type()) == 0 &&
                         register_type(&tmpfs_type_instance) == 0 &&
-                        mount_type("tmpfs", "/tmp") == 0;
+                        (!mount_tmp || mount_type("tmpfs", "/tmp") == 0);
 
         bootstrapping = false;
 

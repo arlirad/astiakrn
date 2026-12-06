@@ -12,6 +12,34 @@ namespace astia::fs {
     namespace {
         /// This module's log source.
         using logs = astia::log::context<"fs">;
+
+        /// /tmp is a tmpfs mounted on top of the root, not part of it.  The
+        /// root archive owns the mount point; the kernel never creates it.
+        bool mount_boot_tmpfs() {
+            constexpr char path[] = "/tmp";
+
+            const file_type type = node_type(path);
+
+            if (type == directory_unknown) {
+                logs::error("initrd: /tmp mount point is missing");
+
+                return false;
+            }
+
+            if (type != directory_dir) {
+                logs::error("initrd: /tmp is not a directory");
+
+                return false;
+            }
+
+            if (mount_type("tmpfs", path) != 0) {
+                logs::error("initrd: /tmp mount failed");
+
+                return false;
+            }
+
+            return true;
+        }
     } // namespace
 
     static bool step_initrd(init::context& context) {
@@ -22,8 +50,11 @@ namespace astia::fs {
         // (boot::boot_info::initrd). A boot without one has nothing to mount.
         const boot::module_info& ramdisk = context.info->initrd;
 
-        if (ramdisk.paddr == 0 || ramdisk.size == 0)
+        if (ramdisk.paddr == 0 || ramdisk.size == 0) {
+            seal_boot_mounts();
+
             return true;
+        }
 
         // The ramdisk is physical memory where the bootloader left
         // it.  Hand the loader the direct-map view so any decompressed
@@ -85,7 +116,9 @@ namespace astia::fs {
 
             logs::info("initrd: writable root (overlay on tmpfs)");
 
-            return true;
+            seal_boot_mounts();
+
+            return mount_boot_tmpfs();
         }
 
         if (mount_type("initrd", "/") != 0) {
@@ -94,8 +127,10 @@ namespace astia::fs {
             return false;
         }
 
-        return true;
+        seal_boot_mounts();
+
+        return mount_boot_tmpfs();
     }
 } // namespace astia::fs
 
-ASTIA_INIT_STEP(subsystems, initrd, astia::fs::step_initrd, "fs", "boot_info")
+ASTIA_INIT_STEP(devices, initrd, astia::fs::step_initrd, "fs", "boot_info")

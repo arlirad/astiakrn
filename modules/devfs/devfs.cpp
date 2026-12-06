@@ -3,6 +3,7 @@
 #include <astia/api/errno.h>
 #include <astia/dev/pty.hpp>
 #include <astia/fs/device_node.hpp>
+#include <astia/fs/namespace.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/proc/terminal.hpp>
 #include <astia/strings.hpp>
