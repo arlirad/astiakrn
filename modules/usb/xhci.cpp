@@ -142,6 +142,7 @@ namespace astia::usb::xhci {
             dma                                                erst_memory_{};
             dma                                                input_memory_{};
             dma                                                device_context_{};
+            dma                                                scratchpad_memory_{};
             dma                                                transfer_memory_{};
             dma                                                interrupt_memory_{};
             dma                                                network_memory_{};
@@ -217,6 +218,7 @@ namespace astia::usb::xhci {
             void abandon_dma() {
                 interrupt_memory_.abandon();
                 network_memory_.abandon();
+                scratchpad_memory_.abandon();
                 transfer_memory_.abandon();
                 device_context_.abandon();
                 input_memory_.abandon();
@@ -291,6 +293,12 @@ namespace astia::usb::xhci {
                            physical_limit &&
                        device_context_.physical() + astia::mm::page_size <=
                            physical_limit &&
+                       (capabilities_.max_scratchpad_buffers == 0 ||
+                        (scratchpad_memory_.physical() +
+                         astia::mm::page_size *
+                             (static_cast<uint64_t>(
+                                  capabilities_.max_scratchpad_buffers) +
+                              1)) <= physical_limit) &&
                        transfer_memory_.physical() + astia::mm::page_size * 2 <=
                            physical_limit &&
                        interrupt_memory_.physical() + astia::mm::page_size * 2 <=
@@ -306,6 +314,10 @@ namespace astia::usb::xhci {
                     !erst_memory_.allocate(1, true, physical_limit) ||
                     !input_memory_.allocate(1, true, physical_limit) ||
                     !device_context_.allocate(1, true, physical_limit) ||
+                    (capabilities_.max_scratchpad_buffers != 0 &&
+                     !scratchpad_memory_.allocate(
+                         static_cast<unsigned>(capabilities_.max_scratchpad_buffers) + 1,
+                         true, physical_limit)) ||
                     !transfer_memory_.allocate(2, true, physical_limit) ||
                     !interrupt_memory_.allocate(2, true, physical_limit) ||
                     !network_memory_.allocate(4, true, physical_limit) ||
@@ -318,6 +330,25 @@ namespace astia::usb::xhci {
                 clear_bytes(erst_memory_.data(), astia::mm::page_size);
                 clear_bytes(input_memory_.data(), astia::mm::page_size);
                 clear_bytes(device_context_.data(), astia::mm::page_size);
+                if (scratchpad_memory_) {
+                    clear_bytes(
+                        scratchpad_memory_.data(),
+                        astia::mm::page_size *
+                            (static_cast<unsigned>(capabilities_.max_scratchpad_buffers) +
+                             1));
+
+                    auto* scratchpad_array =
+                        static_cast<uint8_t*>(scratchpad_memory_.data());
+
+                    for (unsigned index = 0; index < capabilities_.max_scratchpad_buffers;
+                         ++index) {
+                        store64(scratchpad_array, index * sizeof(uint64_t),
+                                scratchpad_memory_.physical() +
+                                    astia::mm::page_size * (index + 1));
+                    }
+
+                    store64(dcbaa_.data(), 0, scratchpad_memory_.physical());
+                }
                 clear_bytes(transfer_memory_.data(), astia::mm::page_size * 2);
                 clear_bytes(interrupt_memory_.data(), astia::mm::page_size * 2);
                 clear_bytes(network_memory_.data(), astia::mm::page_size * 4);
@@ -1919,7 +1950,7 @@ namespace astia::usb::xhci {
 
                 if (!probe(reinterpret_cast<volatile const uint8_t*>(mapped), size,
                            checked) ||
-                    checked.capabilities.max_scratchpad_buffers != 0 || !checked.valid) {
+                    !checked.valid) {
                     astia::module::log_u64("usb", "xhci probe valid",
                                            checked.valid ? 1 : 0);
                     astia::module::log_u64("usb", "xhci scratchpad buffers",
@@ -2016,6 +2047,7 @@ namespace astia::usb::xhci {
 
                 interrupt_memory_.release();
                 network_memory_.release();
+                scratchpad_memory_.release();
                 transfer_memory_.release();
                 device_context_.release();
                 input_memory_.release();
