@@ -1736,10 +1736,51 @@ namespace astia::usb::xhci {
 
                 uint32_t block_length = 0;
 
+                {
+                    const uint8_t* frame = request.data;
+
+                    astia::module::log_u64("usb", "ncm tx frame", request.length);
+
+                    if (request.length >= 14) {
+                        astia::module::log_u64(
+                            "usb", "ncm tx ethtype",
+                            (static_cast<uint64_t>(frame[12]) << 8) | frame[13]);
+
+                        if (request.length >= 34 && frame[12] == 0x08 &&
+                            frame[13] == 0x00) {
+                            const uint8_t* ip = frame + 14;
+                            const uint64_t source =
+                                (static_cast<uint64_t>(ip[12]) << 24) |
+                                (static_cast<uint64_t>(ip[13]) << 16) |
+                                (static_cast<uint64_t>(ip[14]) << 8) | ip[15];
+                            const uint64_t destination =
+                                (static_cast<uint64_t>(ip[16]) << 24) |
+                                (static_cast<uint64_t>(ip[17]) << 16) |
+                                (static_cast<uint64_t>(ip[18]) << 8) | ip[19];
+
+                            astia::module::log_u64("usb", "ncm tx ip proto", ip[9]);
+                            astia::module::log_u64("usb", "ncm tx ip src", source);
+                            astia::module::log_u64("usb", "ncm tx ip dst", destination);
+                        }
+                    }
+                }
+
                 if (!ncm::make_ntb16(rndis_tx_buffer_, ncm_out_max_, request.data,
                                      request.length, block_length,
                                      ncm_tx_sequence_++))
                     return false;
+
+                {
+                    const uint8_t* ntb = rndis_tx_buffer_;
+
+                    astia::module::log_u64("usb", "ncm tx ntbsig", le32(ntb));
+                    astia::module::log_u64("usb", "ncm tx ntbblock",
+                                           le16(ntb + 8));
+                    astia::module::log_u64("usb", "ncm tx ntbndp", le16(ntb + 10));
+                    astia::module::log_u64("usb", "ncm tx ndpsig", le32(ntb + 12));
+                    astia::module::log_u64("usb", "ncm tx dpeidx", le16(ntb + 20));
+                    astia::module::log_u64("usb", "ncm tx dpelen", le16(ntb + 22));
+                }
 
                 transfer_handle handle{};
 
@@ -1839,6 +1880,45 @@ namespace astia::usb::xhci {
                                 packet_valid ? "ncm rx frame" : "ncm rx frame invalid",
                                 (static_cast<uint64_t>(data_offset) << 16) |
                                     data_length);
+
+                            if (packet_valid && data_length >= 14) {
+                                const uint8_t* frame = rndis_rx_buffer_ + data_offset;
+
+                                astia::module::log_u64(
+                                    "usb", "ncm rx ethtype",
+                                    (static_cast<uint64_t>(frame[12]) << 8) |
+                                        frame[13]);
+
+                                if (data_length >= 34 && frame[12] == 0x08 &&
+                                    frame[13] == 0x00) {
+                                    const uint8_t* ip = frame + 14;
+                                    const uint64_t source =
+                                        (static_cast<uint64_t>(ip[12]) << 24) |
+                                        (static_cast<uint64_t>(ip[13]) << 16) |
+                                        (static_cast<uint64_t>(ip[14]) << 8) | ip[15];
+                                    const uint64_t destination =
+                                        (static_cast<uint64_t>(ip[16]) << 24) |
+                                        (static_cast<uint64_t>(ip[17]) << 16) |
+                                        (static_cast<uint64_t>(ip[18]) << 8) | ip[19];
+
+                                    astia::module::log_u64("usb", "ncm rx ip proto",
+                                                           ip[9]);
+                                    astia::module::log_u64("usb", "ncm rx ip src",
+                                                           source);
+                                    astia::module::log_u64("usb", "ncm rx ip dst",
+                                                           destination);
+
+                                    if (ip[9] == 17 && data_length >= 42) {
+                                        const uint8_t* udp = ip + 20;
+                                        astia::module::log_u64(
+                                            "usb", "ncm rx udp",
+                                            (static_cast<uint64_t>(udp[0]) << 24) |
+                                                (static_cast<uint64_t>(udp[1]) << 16) |
+                                                (static_cast<uint64_t>(udp[2]) << 8) |
+                                                udp[3]);
+                                    }
+                                }
+                            }
 
                             if (packet_valid) {
                                 rndis_rx_owned_ = true;
