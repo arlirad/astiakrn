@@ -270,8 +270,10 @@ astia::core::task<void> module_main() {
         co_return astia::error_t::eio;
     }
 
-    if (astia::fs::mount_type("devfs", "/dev") < 0) {
-        astia::module::log("devfs", "mount_type /dev failed");
+    const long mount_rc = astia::fs::mount_type("devfs", "/dev");
+
+    if (mount_rc < 0) {
+        astia::module::log_u64("devfs", "mount_type /dev rc", static_cast<u64>(-mount_rc));
 
         co_return astia::error_t::eio;
     }
