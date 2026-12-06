@@ -459,6 +459,38 @@ ASTIA_TEST(ext4_vfs_async_metadata_contracts) {
     ASTIA_CHECK(too_small.done() && !too_small.failed() && too_small.value() != nullptr &&
                 *too_small.value() == -ENAMETOOLONG);
 
+    char entry[32]{};
+
+    astia::fs::file_type entry_type{};
+
+    u64 entry_inode = 0;
+
+    auto directory = astia::fs::read_directory("/tmp/ext4", 2, entry, sizeof entry,
+                                               &entry_type, &entry_inode);
+
+    drive(directory);
+
+    ASTIA_CHECK(directory.done() && !directory.failed() && directory.value() != nullptr &&
+                *directory.value() == 1);
+    ASTIA_CHECK(std::strcmp(entry, "known.txt") == 0 &&
+                entry_type == astia::fs::directory_reg && entry_inode == 12);
+
+    auto directory_handle = astia::fs::open_directory("/tmp/ext4");
+
+    ASTIA_CHECK(directory_handle);
+
+    auto node_directory = astia::fs::read_directory(
+        directory_handle, 2, entry, sizeof entry, &entry_type, &entry_inode);
+
+    drive(node_directory);
+
+    ASTIA_CHECK(node_directory.done() && !node_directory.failed() &&
+                node_directory.value() != nullptr && *node_directory.value() == 1);
+    ASTIA_CHECK(std::strcmp(entry, "known.txt") == 0 &&
+                entry_type == astia::fs::directory_reg && entry_inode == 12);
+
+    directory_handle = {};
+
     ASTIA_CHECK(astia::fs::unmount_type("/tmp/ext4") == 0);
 }
 
@@ -577,6 +609,35 @@ ASTIA_TEST(ext4_vfs_reads_indexed_directory) {
     ASTIA_CHECK(async_type.done() && !async_type.failed() &&
                 async_type.value() != nullptr &&
                 *async_type.value() == astia::fs::directory_reg);
+
+    char entry[32]{};
+
+    astia::fs::file_type entry_type{};
+
+    u64 entry_inode = 0;
+
+    auto dots = astia::fs::read_directory("/tmp/ext4", 1, entry, sizeof entry,
+                                          &entry_type, &entry_inode);
+
+    for (u32 i = 0; i < 100000 && !dots.done(); ++i) {
+        dots.resume();
+    }
+
+    ASTIA_CHECK(dots.done() && !dots.failed() && dots.value() != nullptr &&
+                *dots.value() == 1);
+    ASTIA_CHECK(std::strcmp(entry, "..") == 0 && entry_inode == 2);
+
+    auto indexed_entry = astia::fs::read_directory("/tmp/ext4", 2, entry, sizeof entry,
+                                                   &entry_type, &entry_inode);
+
+    for (u32 i = 0; i < 100000 && !indexed_entry.done(); ++i) {
+        indexed_entry.resume();
+    }
+
+    ASTIA_CHECK(indexed_entry.done() && !indexed_entry.failed() &&
+                indexed_entry.value() != nullptr && *indexed_entry.value() == 1);
+    ASTIA_CHECK(std::strcmp(entry, "known.txt") == 0 &&
+                entry_type == astia::fs::directory_reg && entry_inode == 12);
 
     known = {};
 

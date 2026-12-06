@@ -2690,6 +2690,89 @@ namespace astia::ext4 {
         return context.result;
     }
 
+    core::task<long> mount::read_directory_at_async(const inode_record& node, u64 index,
+                                                    char* name, u32 capacity,
+                                                    fs::file_type* type, u64* inode) {
+        if (!node.is_directory())
+            co_return -ENOTDIR;
+
+        u64 wanted = index;
+
+        if ((node.flags() & inode_index) != 0) {
+            if (index < 2) {
+                const char* dot = index == 0 ? "." : "..";
+
+                const u32 dot_size = index == 0 ? 1u : 2u;
+
+                if (dot_size + 1 > capacity)
+                    co_return -ENAMETOOLONG;
+
+                u32 dot_inode = node.number;
+
+                if (index == 1 && !task_ok(co_await directory::parent_inode_async(
+                                      _volume, node, dot_inode, {})))
+                    co_return -EIO;
+
+                for (u32 i = 0; i < dot_size; ++i) {
+                    name[i] = dot[i];
+                }
+
+                name[dot_size] = '\0';
+                *type          = fs::directory_dir;
+
+                if (inode != nullptr)
+                    *inode = dot_inode;
+
+                co_return 1;
+            }
+
+            wanted = index - 2;
+        }
+
+        u32 entry_inode = 0;
+        u8  entry_type  = 0;
+
+        const long result = task_code(co_await directory::read_at_async(
+            _volume, node, wanted, name, capacity, entry_inode, entry_type, {}));
+
+        if (result == 1) {
+            *type = convert_dirent(entry_type);
+
+            if (inode != nullptr)
+                *inode = entry_inode;
+        }
+
+        co_return result;
+    }
+
+    core::task<long> mount::read_directory(const char* path, u64 index, char* name,
+                                           u32 capacity, fs::file_type* type,
+                                           u64* inode) {
+        inode_record node;
+
+        if (!task_ok(co_await lookup_async(path, node, {})))
+            co_return -ENOENT;
+
+        auto result =
+            co_await read_directory_at_async(node, index, name, capacity, type, inode);
+
+        co_return task_code(result);
+    }
+
+    core::task<long> mount::read_directory_node(u64 inode_number, u64 index, char* name,
+                                                u32 capacity, fs::file_type* type,
+                                                u64* out_inode) {
+        inode_record node;
+
+        if (!task_ok(co_await _volume.read_inode_async(inode_number, node, true, {})))
+            co_return -ENOENT;
+
+        auto result = co_await read_directory_at_async(node, index, name, capacity, type,
+                                                       out_inode);
+
+        co_return task_code(result);
+    }
+
     core::task<fs::file_type> mount::node_type(const char* path) const {
         inode_record node;
 
