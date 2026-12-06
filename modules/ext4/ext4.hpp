@@ -92,27 +92,19 @@ namespace astia::ext4 {
         explicit mount(const char* source);
         ~mount() override;
 
-        bool                     initialize();
-        mm::shptr<fs::open_file> open_sync(const char* path, u32 flags,
-                                           long* error = nullptr) override;
-        long read_directory_sync(const char* path, u64 index, char* name, u32 capacity,
-                                 fs::file_type* type, u64* inode) override;
-        long read_directory_node_sync(u64 inode, u64 index, char* name, u32 capacity,
-                                      fs::file_type* type, u64* out_inode) override;
+        bool             initialize();
         core::task<long> read_directory(const char* path, u64 index, char* name,
                                         u32 capacity, fs::file_type* type,
                                         u64* inode) override;
         core::task<long> read_directory_node(u64 inode, u64 index, char* name,
                                              u32 capacity, fs::file_type* type,
                                              u64* out_inode) override;
-        fs::file_type    node_type_sync(const char* path) const override;
         fs::file_mode    node_mode(const char* path) const override;
         u64              node_inode(const char* path) const override;
         long             node_path(u64 inode, char* buffer, u32 capacity) const override;
         uid_t            node_uid(const char* path) const override;
         gid_t            node_gid(const char* path) const override;
-        fs::file_timestamps node_timestamps(const char* path) const override;
-        long readlink_sync(const char* path, char* buffer, u32 capacity) const override;
+        fs::file_timestamps       node_timestamps(const char* path) const override;
         core::task<fs::file_type> node_type(const char* path) const override;
         core::task<long>          node_info(const char*        path,
                                             fs::node_metadata& info) const override;
@@ -123,21 +115,14 @@ namespace astia::ext4 {
             return !_writable;
         }
 
+        void service_io() override;
+
         bool sync();
 
 #if defined(ASTIA_EXT4_TEST_HOOKS)
         static bool test_set_quota_reconcile_failure(bool enabled);
 #endif
 
-        long mkdir_sync(const char*                    path,
-                        const fs::creation_attributes& attributes) override;
-        long unlink_sync(const char* path, bool directory) override;
-        long rename_sync(const char* old_path, const char* new_path) override;
-        long link_sync(const char* old_path, const char* new_path) override;
-        long chmod_sync(const char* path, fs::file_permissions permissions) override;
-        long chown_sync(const char* path, uid_t uid, gid_t gid) override;
-        long symlink_sync(const char* target, const char* path,
-                          const fs::creation_attributes& attributes) override;
         core::task<long> mkdir(const char*                    path,
                                const fs::creation_attributes& attributes) override;
         core::task<long> symlink(const char* target, const char* path,
@@ -211,10 +196,6 @@ namespace astia::ext4 {
         bool             lookup(const char* path, inode_record& node) const;
         core::task<bool> lookup_async(const char* path, inode_record& node,
                                       core::cltoken token) const;
-        long resolve_parent(const char* path, inode_record& parent, char name[256]) const;
-        bool parent_lookup(const char* path, inode_record& parent, char* name) const;
-        long read_directory_at(const inode_record& node, u64 index, char* name,
-                               u32 capacity, fs::file_type* type, u64* inode);
         core::task<long> read_directory_at_async(const inode_record& node, u64 index,
                                                  char* name, u32 capacity,
                                                  fs::file_type* type, u64* inode);
@@ -277,11 +258,6 @@ namespace astia::ext4 {
         bool release_inode(u32 inode);
         void release_inode_reference(u32 inode);
         u16  open_count_for(u32 inode) const;
-
-        long remove_entry(inode_record& parent, const char* name, inode_record& node);
-        long release_node(inode_record& parent, inode_record& node);
-        long rewrite_parent_entry(inode_record& directory, u32 parent);
-        bool descends_from(const inode_record& ancestor, const inode_record& node) const;
 
         bool cleanup_orphan_inode(inode_record& node);
         bool cleanup_orphan_file();
