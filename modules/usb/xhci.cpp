@@ -40,6 +40,7 @@ namespace astia::usb::xhci {
         constexpr unsigned command_ring_capacity       = 16;
         constexpr unsigned transfer_ring_capacity      = 64;
         constexpr unsigned event_capacity              = 32;
+        constexpr unsigned software_event_capacity     = 64;
         constexpr unsigned endpoint_control            = 1;
         constexpr unsigned operational_run_stop        = 1u;
         constexpr unsigned operational_host_reset      = 1u << 1;
@@ -48,6 +49,10 @@ namespace astia::usb::xhci {
         constexpr unsigned port_connected              = 1u;
         constexpr unsigned port_enabled                = 1u << 1;
         constexpr unsigned port_reset                  = 1u << 4;
+        constexpr unsigned port_change_bits            = 0x00fe0000u;
+        constexpr unsigned port_power                  = 1u << 9;
+        constexpr unsigned interrupter_pending         = 1u;
+        constexpr unsigned interrupter_enable          = 1u << 1;
         constexpr unsigned port_speed_shift            = 10;
         constexpr unsigned context_entries_shift       = 27;
         constexpr unsigned slot_speed_shift            = 20;
@@ -159,6 +164,10 @@ namespace astia::usb::xhci {
             bool                       command_cycle_    = true;
             unsigned                   event_dequeue_    = 0;
             bool                       event_cycle_      = true;
+            astia::core::spinlock      event_lock_{};
+            trb                        event_queue_[software_event_capacity]{};
+            unsigned                   event_queue_head_ = 0;
+            unsigned                   event_queue_tail_ = 0;
             uint64_t                   command_physical_ = 0;
             uint64_t                   event_physical_   = 0;
             uint8_t                    next_address_     = 1;
@@ -166,6 +175,9 @@ namespace astia::usb::xhci {
             bool                       started_          = false;
             bool                       quarantined_      = false;
             astia::hw::pci_mmio_region bar_{};
+            astia::hw::pci_msix_route  irq_route_{};
+            astia::atomic<bool>        irq_active_{false};
+            astia::atomic<unsigned>    irq_depth_{0};
             bool                       bus_master_changed_ = false;
             bool                       msix_modified_      = false;
             uint16_t                   original_command_   = 0;
@@ -225,6 +237,7 @@ namespace astia::usb::xhci {
             astia::core::spinlock hotplug_lock_{};
             astia::atomic<bool>   hotplug_running_{false};
             astia::atomic<bool>   hotplug_exited_{false};
+            astia::atomic<bool>   port_change_pending_{false};
             bool                  hotplug_started_ = false;
             device_model          active_device_{};
             uint8_t               active_port_        = 0;
@@ -388,6 +401,19 @@ namespace astia::usb::xhci {
                 return false;
             }
 
+            // CONNECT/DISCONNECT and the other port change bits are RW1C.  A
+            // latched change suppresses the next event for that port, so the
+            // scan must write them back after it has read the state.  PP is
+            // RW, so it has to be carried over to keep the port powered.
+            void acknowledge_port_change(unsigned offset, uint32_t status) {
+                const uint32_t changes = status & port_change_bits;
+
+                if (changes == 0)
+                    return;
+
+                common_.write<uint32_t>(offset, changes | (status & port_power));
+            }
+
             void service_hotplug() {
                 if (!started_ || quarantined_)
                     return;
@@ -404,6 +430,8 @@ namespace astia::usb::xhci {
                     const unsigned offset = operational(0x400 + (active - 1) * 0x10);
                     const uint32_t status = common_.read<uint32_t>(offset);
 
+                    acknowledge_port_change(offset, status);
+
                     if ((status & port_connected) == 0) {
                         astia::module::log_u64("usb", "hotplug disconnect", active);
                         detach_active();
@@ -415,6 +443,8 @@ namespace astia::usb::xhci {
                 for (uint8_t port = 1; port <= capabilities_.max_ports; ++port) {
                     const unsigned offset = operational(0x400 + (port - 1) * 0x10);
                     const uint32_t status = common_.read<uint32_t>(offset);
+
+                    acknowledge_port_change(offset, status);
 
                     if ((status & port_connected) == 0) {
                         clear_port_tried(port);
@@ -447,11 +477,18 @@ namespace astia::usb::xhci {
                     ticks = 1;
 
                 while (self->hotplug_running_.load(astia::memory_order::acquire)) {
+                    // Consume the notification before the scan so a change
+                    // that lands during it stays pending for the next pass.
+                    self->port_change_pending_.store(false,
+                                                     astia::memory_order::release);
+
                     self->service_hotplug();
 
                     const astia::u64 deadline = astia::arch::timer_ticks() + ticks;
 
                     while (self->hotplug_running_.load(astia::memory_order::acquire) &&
+                           !self->port_change_pending_.load(
+                               astia::memory_order::acquire) &&
                            astia::arch::timer_ticks() < deadline) {
                         astia::module::yield();
                     }
@@ -681,7 +718,12 @@ namespace astia::usb::xhci {
                 return true;
             }
 
-            bool next_event(trb& result) {
+            static trb_type event_kind(const trb& event) {
+                return static_cast<trb_type>((event.control.get() >> 10) & 0x3fu);
+            }
+
+            // Runs with event_lock_ held.
+            bool dequeue_hardware_event(trb& result) {
                 auto* events = static_cast<volatile trb*>(event_memory_.data());
 
                 memory_barrier();
@@ -702,10 +744,166 @@ namespace astia::usb::xhci {
                     event_cycle_   = !event_cycle_;
                 }
 
-                runtime_.write<uint64_t>(0x18,
-                                         event_physical_ + event_dequeue_ * sizeof(trb));
+                // EHB acknowledges the events consumed so far and re-arms
+                // interrupt delivery for this interrupter.
+                runtime_.write<uint64_t>(
+                    0x18,
+                    (event_physical_ + event_dequeue_ * sizeof(trb)) | (uint64_t{1} << 3));
 
                 return true;
+            }
+
+            // Runs with event_lock_ held.  Port status change events are
+            // consumed here: the port worker re-reads PORTSC, so only the
+            // hint that a port changed has to survive.
+            bool take_hardware_event(trb& result) {
+                for (unsigned spin = 0; spin < event_capacity; ++spin) {
+                    trb event{};
+
+                    if (!dequeue_hardware_event(event))
+                        return false;
+
+                    if (event_kind(event) == trb_type::port_status_change_event) {
+                        port_change_pending_.store(true, astia::memory_order::release);
+
+                        continue;
+                    }
+
+                    result = event;
+
+                    return true;
+                }
+
+                return false;
+            }
+
+            // Runs with event_lock_ held.
+            bool pop_queued_event(trb& result) {
+                if (event_queue_head_ == event_queue_tail_)
+                    return false;
+
+                result = event_queue_[event_queue_head_];
+                event_queue_head_ =
+                    (event_queue_head_ + 1) % software_event_capacity;
+
+                return true;
+            }
+
+            bool next_event(trb& result) {
+                astia::arch::interrupt_spinlock_guard guard(event_lock_);
+
+                return pop_queued_event(result) || take_hardware_event(result);
+            }
+
+            // Runs with event_lock_ held.  Moves hardware events into the
+            // software queue so a completion raised between two polls is not
+            // lost and the event ring keeps draining while consumers sleep.
+            void drain_events() {
+                for (unsigned spin = 0; spin < event_capacity; ++spin) {
+                    if ((event_queue_tail_ + 1) % software_event_capacity ==
+                        event_queue_head_)
+                        return;
+
+                    trb event{};
+
+                    if (!take_hardware_event(event))
+                        return;
+
+                    event_queue_[event_queue_tail_] = event;
+                    event_queue_tail_ =
+                        (event_queue_tail_ + 1) % software_event_capacity;
+                }
+            }
+
+            static void irq_entry(void* context) {
+                static_cast<controller*>(context)->interrupt();
+            }
+
+            void interrupt() {
+                if (!irq_active_.load(astia::memory_order::acquire))
+                    return;
+
+                irq_depth_.fetch_add(1, astia::memory_order::acq_rel);
+
+                astia::arch::interrupt_spinlock_guard guard(event_lock_);
+
+                // Acknowledge the interrupter first, so an event that lands
+                // during the drain raises a fresh interrupt instead of being
+                // folded into this one.
+                const uint32_t iman = runtime_.read<uint32_t>(0x00);
+
+                runtime_.write<uint32_t>(
+                    0x00, iman | interrupter_pending | interrupter_enable);
+
+                drain_events();
+
+                irq_depth_.fetch_sub(1, astia::memory_order::release);
+            }
+
+            bool request_irq() {
+                if (pci_ == nullptr || !pci_->interrupt.msix)
+                    return false;
+
+                if (!astia::hw::pci_msix_request(pci_, irq_entry, this, &irq_route_))
+                    return false;
+
+                if (!astia::hw::pci_msix_program(&irq_route_) ||
+                    !astia::hw::pci_msix_enable(&irq_route_)) {
+                    (void) astia::hw::pci_msix_release(&irq_route_);
+
+                    return false;
+                }
+
+                // The route owns the MSI-X control state from here on;
+                // rollback must not restore firmware's unprogrammed vectors.
+                msix_modified_ = false;
+
+                // Publish ownership before the vector is unmasked: the
+                // handler must never dismiss an interrupt it does not own.
+                irq_active_.store(true, astia::memory_order::release);
+
+                if (!astia::hw::pci_msix_unmask(&irq_route_)) {
+                    irq_active_.store(false, astia::memory_order::release);
+                    (void) astia::hw::pci_msix_disable(&irq_route_);
+                    (void) astia::hw::pci_msix_release(&irq_route_);
+
+                    return false;
+                }
+
+                return true;
+            }
+
+            void release_irq() {
+                if (!irq_active_.load(astia::memory_order::acquire))
+                    return;
+
+                irq_active_.store(false, astia::memory_order::release);
+
+                (void) astia::hw::pci_msix_disable(&irq_route_);
+                (void) astia::hw::pci_msix_release(&irq_route_);
+
+                // Wait out a handler that already passed the irq_active_
+                // check before the BAR or its DMA is torn down.
+                while (irq_depth_.load(astia::memory_order::acquire) != 0)
+                    astia::arch::cpu::relax();
+            }
+
+            void enable_interrupter() {
+                if (!runtime_.mapped())
+                    return;
+
+                // Leave IP alone: a pending event must deliver an interrupt
+                // now instead of being silently acknowledged here.
+                const uint32_t iman = runtime_.read<uint32_t>(0x00);
+
+                runtime_.write<uint32_t>(0x00,
+                                         (iman & ~interrupter_pending) |
+                                             interrupter_enable);
+            }
+
+            void disable_interrupter() {
+                if (runtime_.mapped())
+                    runtime_.write<uint32_t>(0x00, 0);
             }
 
             bool wait_command(uint64_t command_address, uint8_t* slot_result = nullptr) {
@@ -2259,6 +2457,15 @@ namespace astia::usb::xhci {
 
                 started_ = true;
 
+                if (request_irq()) {
+                    enable_interrupter();
+
+                    astia::module::log("usb", "xhci irq enabled");
+                }
+                else {
+                    astia::module::log("usb", "xhci irq unavailable, polling");
+                }
+
                 astia::module::log("usb", "xhci started");
 
                 return 0;
@@ -2275,6 +2482,9 @@ namespace astia::usb::xhci {
                 deactivate_keyboard();
 
                 clear_ports_tried();
+
+                disable_interrupter();
+                release_irq();
 
                 if (common_.mapped()) {
                     const uint32_t command = common_.read<uint32_t>(operational(0));
@@ -2360,9 +2570,44 @@ namespace astia::usb::xhci {
                 hotplug_started_ = true;
 
                 astia::module::log("usb", "hotplug thread started");
+                astia::module::log_u64("usb", "hotplug wakeup source",
+                                       irq_active_.load(astia::memory_order::acquire)
+                                           ? 1
+                                           : 0);
 
                 return true;
             }
+
+#ifdef ASTIA_USB_TEST_MMIO
+            // Host-test hooks: drive the event ring without a controller.
+            void test_inject_event(unsigned index, const trb& event) {
+                static_cast<trb*>(event_memory_.data())[index] = event;
+            }
+
+            void test_start_irq() {
+                irq_active_.store(true, astia::memory_order::release);
+            }
+
+            void test_deliver_irq() {
+                interrupt();
+            }
+
+            bool test_port_change_pending() const {
+                return port_change_pending_.load(astia::memory_order::acquire);
+            }
+
+            unsigned test_event_dequeue() const {
+                return event_dequeue_;
+            }
+
+            bool test_take_event(trb& event) {
+                return next_event(event);
+            }
+
+            uint64_t test_erdp() const {
+                return runtime_.read<uint64_t>(0x18);
+            }
+#endif
 
             uint8_t max_ports() const {
                 return capabilities_.max_ports;

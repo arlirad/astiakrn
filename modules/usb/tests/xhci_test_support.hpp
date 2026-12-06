@@ -347,6 +347,59 @@ namespace astia::hw {
     u16 pci_read16(const pci_device&, u16) {
         return 0;
     }
+
+    pci_msix_route::~pci_msix_route() = default;
+
+    pci_msix_route& pci_msix_route::operator=(pci_msix_route&&) noexcept = default;
+
+    bool pci_msix_route::request(pci_device&, arch::interrupt_vector_handler, void*) {
+        return false;
+    }
+
+    bool pci_msix_route::program() {
+        return false;
+    }
+
+    bool pci_msix_route::enable() {
+        return false;
+    }
+
+    bool pci_msix_route::unmask() {
+        return false;
+    }
+
+    bool pci_msix_route::disable() {
+        return false;
+    }
+
+    bool pci_msix_route::release() {
+        return false;
+    }
+
+    bool pci_msix_request(pci_device*, arch::interrupt_vector_handler, void*,
+                          pci_msix_route*) {
+        return false;
+    }
+
+    bool pci_msix_program(pci_msix_route*) {
+        return false;
+    }
+
+    bool pci_msix_enable(pci_msix_route*) {
+        return false;
+    }
+
+    bool pci_msix_unmask(pci_msix_route*) {
+        return false;
+    }
+
+    bool pci_msix_disable(pci_msix_route*) {
+        return false;
+    }
+
+    bool pci_msix_release(pci_msix_route*) {
+        return true;
+    }
 } // namespace astia::module
 
 namespace astia::module {

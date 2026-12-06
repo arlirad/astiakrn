@@ -17,9 +17,12 @@ The xHCI module enables bus mastering, allocates page-aligned DMA rings and
 contexts, resets a port, enables a slot, performs Address Device and control
 transfers, configures a HID interrupt endpoint, requests boot protocol, and
 routes decoded input through the kernel's selected `/dev/ttv0` backend. The
-interrupt endpoint is serviced by a 1 ms polling timer: the driver keeps MSI-X
-masked so the event ring stays under explicit software control. The serial
-fallback remains independent.
+interrupt endpoint is serviced by a 1 ms polling timer. Port attach and detach
+are interrupt driven: the driver programs the controller's MSI-X vector, enables
+interrupter 0, drains completed events into a software queue in the handler, and
+wakes the hotplug worker on Port Status Change events. Transfer completions stay
+with their existing polling consumers, and a 250 ms port scan remains as a
+fallback when MSI-X is unavailable. The serial fallback remains independent.
 
 The parser rejects truncated and zero-length descriptors, invalid standard
 lengths, malformed HID descriptors, endpoint zero descriptors, reserved
@@ -48,11 +51,12 @@ ordinary Ethernet II frames over bulk endpoints into the shared `eth` and `ip`
 modules.
 
 Enable **Settings → Network & internet → Hotspot & tethering → USB tethering**
-on the Pixel. The xHCI controller polls its ports, so the phone may be plugged in
-before or after boot; attaching it enumerates the device and registers `eth0`,
-and unplugging tears the interface down again. Load `usb.km`, `eth.km`, `ip.km`,
-`udp.km`, and `tcp.km` from the initrd. `netctl link` should then show an
-interface such as `eth0`.
+on the Pixel. The controller reports port status changes through its event ring,
+so the phone may be plugged in before or after boot; attaching it enumerates the
+device and registers `eth0`, and unplugging tears the interface down again. If
+the MSI-X route cannot be set up, the same worker falls back to a 250 ms port
+scan. Load `usb.km`, `eth.km`, `ip.km`, `udp.km`, and `tcp.km` from the initrd.
+`netctl link` should then show an interface such as `eth0`.
 
 The development initrd includes `dhcpcd`; configure it for the new interface
 after `netctl link` shows it. Modern Pixel builds commonly use a
