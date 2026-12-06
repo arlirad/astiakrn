@@ -51,9 +51,9 @@ if test "${ASTIA_USB_ROLLBACK_TEST:-0}" = 1; then
     cmake --build "$artifact_build" --target astiakrn_module_runtime "${ASTIA_USB_MODULE_TARGET:-usb_failure_module}"
 fi
 mkdir -p "$staging"
-mkdir -p "$staging/mod"
+mkdir -p "$staging/mod" "$staging/tmp" "$staging/dev"
 cp "${ASTIA_USB_MODULE:-$artifact_build/modules/usb/usb.km}" "$staging/mod/usb.km"
-(cd "$staging" && find mod -print | cpio -o -H newc > "$initrd")
+(cd "$staging" && find mod tmp dev -print | cpio -o -H newc > "$initrd")
 
 rm -f "$log" "$trace"
 set +e
