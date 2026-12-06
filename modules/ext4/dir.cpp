@@ -1683,6 +1683,113 @@ namespace astia::ext4 {
         return true;
     }
 
+    namespace {
+        struct nth_entry_state {
+            u64   index;
+            u64   seen;
+            char* name;
+            u32   capacity;
+            u32   inode;
+            u8    type;
+            long  result;
+        };
+
+        bool nth_entry_visit(void* context, const dirent_view& entry) {
+            auto& state = *static_cast<nth_entry_state*>(context);
+
+            if (state.seen++ != state.index)
+                return true;
+
+            if (static_cast<u32>(entry.name_len) + 1 > state.capacity) {
+                state.result = -ENAMETOOLONG;
+
+                return false;
+            }
+
+            for (u32 i = 0; i < entry.name_len; ++i) {
+                state.name[i] = static_cast<char>(entry.name[i]);
+            }
+
+            state.name[entry.name_len] = '\0';
+            state.inode                = entry.inode;
+            state.type                 = entry.type;
+            state.result               = 1;
+
+            return false;
+        }
+    } // namespace
+
+    core::task<long> directory::read_at_async(volume& v, const inode_record& dir,
+                                              u64 index, char* name, u32 capacity,
+                                              u32& inode, u8& type, core::cltoken token) {
+        if (!dir.is_directory() || name == nullptr || capacity == 0)
+            co_return -EINVAL;
+
+        nth_entry_state state{index, 0, name, capacity, 0, 0, 0};
+
+        if (dir.is_inline()) {
+            if (!iterate(v, dir, nth_entry_visit, &state))
+                co_return state.result != 0 ? state.result : -EIO;
+
+            inode = state.inode;
+            type  = state.type;
+
+            co_return state.result;
+        }
+
+        const bool filetype   = v.has_filetype_feature();
+        const u32  block_size = v.block_size();
+        const u32  usable     = usable_bytes(v);
+        const u64  count =
+            dir.size() / block_size + (dir.size() % block_size != 0 ? 1 : 0);
+
+        if (count > v.blocks_count())
+            co_return -EIO;
+
+        u8 block[4096];
+
+        for (u64 logical = 0; logical < count; ++logical) {
+            u64 physical = 0;
+
+            if (!task_ok(co_await extent::map_async(v, dir, static_cast<u32>(logical),
+                                                    physical, token)))
+                co_return -EIO;
+
+            if (physical == 0)
+                continue;
+
+            if (!task_ok(co_await v.read_block_async(physical, block, token)))
+                co_return -EIO;
+
+            if (is_indexed(dir) && logical == 0)
+                continue;
+
+            if (is_indexed(dir) && is_index_block(block, block_size))
+                continue;
+
+            if (!verify_block(v, dir, block))
+                co_return -EIO;
+
+            const region_scan scan =
+                scan_region(block, usable, filetype, nth_entry_visit, &state);
+
+            if (state.result != 0) {
+                inode = state.inode;
+                type  = state.type;
+
+                co_return state.result;
+            }
+
+            if (scan == region_scan::invalid)
+                co_return -EIO;
+        }
+
+        inode = state.inode;
+        type  = state.type;
+
+        co_return 0;
+    }
+
     core::task<bool> directory::find_async(volume& v, const inode_record& dir,
                                            const char* name, u32& inode, u8& type,
                                            core::cltoken token) {
