@@ -2,6 +2,8 @@
 
 #include <astia/fs/types.hpp>
 
+#include "task_result.hpp"
+
 namespace astia::ext4 {
     namespace {
         bool bit_test(const u8* bitmap, u32 index) {
@@ -159,6 +161,38 @@ namespace astia::ext4 {
             }
 
             return true;
+        }
+
+        core::task<bool> commit_bitmap_async(volume& v, u32 group,
+                                             group_descriptor& descriptor,
+                                             u64 bitmap_block, u8* bitmap, u32 index,
+                                             bool value, bool block_bitmap,
+                                             core::cltoken token) {
+            if (block_bitmap)
+                refresh_block_bitmap_checksum(v, descriptor, bitmap);
+            else
+                refresh_inode_bitmap_checksum(v, descriptor, bitmap);
+
+            if (!task_ok(co_await v.write_block_async(bitmap_block, bitmap, token))) {
+                bit_assign(bitmap, index, !value);
+
+                co_return false;
+            }
+
+            if (!task_ok(co_await v.write_group_async(group, descriptor, token))) {
+                bit_assign(bitmap, index, !value);
+
+                if (block_bitmap)
+                    refresh_block_bitmap_checksum(v, descriptor, bitmap);
+                else
+                    refresh_inode_bitmap_checksum(v, descriptor, bitmap);
+
+                (void) co_await v.write_block_async(bitmap_block, bitmap, token);
+
+                co_return false;
+            }
+
+            co_return true;
         }
 
         bool locate_block(const volume& v, u64 block, u32& group, u32& index) {
@@ -848,6 +882,339 @@ namespace astia::ext4 {
         }
 
         return false;
+    }
+
+    core::task<bool> space::alloc_block_async(u64& block, core::cltoken token) {
+        for (u32 group = 0; group < _v.group_count(); ++group) {
+            if (co_await alloc_block_in_group_async(group, block, token))
+                co_return true;
+        }
+
+        co_return false;
+    }
+
+    core::task<bool> space::alloc_block_in_group_async(u32 group, u64& block,
+                                                       core::cltoken token) {
+        if (!_v.writable() || group >= _v.group_count())
+            co_return false;
+
+        group_descriptor descriptor;
+
+        if (!task_ok(co_await _v.read_group_async(group, descriptor, token)))
+            co_return false;
+
+        if ((descriptor.flags() & group_flag_block_uninit) != 0) {
+            // The uninit group is initialised once per group with the
+            // synchronous helper; it is a one-time metadata write and keeps
+            // the async path free of a duplicated bitmap builder.
+            if (!initialise_block_bitmap(_v, group, descriptor))
+                co_return false;
+        }
+
+        const u64 bitmap_block = descriptor.block_bitmap();
+
+        if (bitmap_block == 0 || bitmap_block >= _v.blocks_count())
+            co_return false;
+
+        u8 bitmap[4096];
+
+        if (!task_ok(co_await _v.read_block_async(bitmap_block, bitmap, token)))
+            co_return false;
+
+        if (!verify_block_bitmap_checksum(_v, descriptor, bitmap))
+            co_return false;
+
+        const u32 per_group       = _v.blocks_per_group();
+        const u32 unit            = _v.allocation_unit();
+        const u32 units_per_group = per_group / unit;
+        const u64 base =
+            static_cast<u64>(_v.first_data_block()) + static_cast<u64>(group) * per_group;
+
+        for (u32 index = 0; index < units_per_group; ++index) {
+            const u64 candidate = base + static_cast<u64>(index) * unit;
+
+            if (candidate >= _v.blocks_count())
+                break;
+
+            if (candidate == 0 || bit_test(bitmap, index))
+                continue;
+
+            if (candidate + unit > _v.blocks_count())
+                break;
+
+            bit_assign(bitmap, index, true);
+
+            const u32 free = descriptor.free_blocks_count();
+
+            descriptor.set_free_blocks_count(free == 0 ? 0 : free - 1);
+
+            if (!task_ok(co_await commit_bitmap_async(_v, group, descriptor, bitmap_block,
+                                                      bitmap, index, true, true, token)))
+                co_return false;
+
+            const u64 super_free = _v.sb().free_blocks_count();
+
+            _v.sb().set_free_blocks_count(super_free < unit ? 0 : super_free - unit);
+            _v.mark_superblock_dirty();
+
+            block = candidate;
+
+            co_return true;
+        }
+
+        co_return false;
+    }
+
+    core::task<bool> space::free_block_async(u64 block, core::cltoken token) {
+        bool released = false;
+
+        co_return co_await release_block_async(block, released, token) && released;
+    }
+
+    core::task<bool> space::release_block_async(u64 block, bool& released,
+                                                core::cltoken token) {
+        released = false;
+
+        u32 group = 0;
+        u32 index = 0;
+
+        if (!_v.writable() || !locate_block(_v, block, group, index))
+            co_return false;
+
+        const u32 unit = _v.allocation_unit();
+
+        if (index % unit != 0)
+            co_return false;
+
+        group_descriptor descriptor;
+
+        if (!task_ok(co_await _v.read_group_async(group, descriptor, token)))
+            co_return false;
+
+        const u64 base = static_cast<u64>(_v.first_data_block()) +
+                         static_cast<u64>(group) * _v.blocks_per_group();
+        const u64 remaining = _v.blocks_count() - base;
+        const u64 span      = remaining < _v.blocks_per_group()
+                                  ? remaining
+                                  : static_cast<u64>(_v.blocks_per_group());
+
+        for (u32 offset = 0; offset < unit; ++offset) {
+            if (group_metadata_block(_v, group, descriptor, block + offset, base, span))
+                co_return false;
+        }
+
+        if ((descriptor.flags() & group_flag_block_uninit) != 0)
+            co_return false;
+
+        const u64 bitmap_block = descriptor.block_bitmap();
+
+        if (bitmap_block == 0 || bitmap_block >= _v.blocks_count())
+            co_return false;
+
+        u8 bitmap[4096];
+
+        if (!task_ok(co_await _v.read_block_async(bitmap_block, bitmap, token)))
+            co_return false;
+
+        if (!verify_block_bitmap_checksum(_v, descriptor, bitmap))
+            co_return false;
+
+        const u32 bit = index / unit;
+
+        if (!bit_test(bitmap, bit))
+            co_return true;
+
+        bit_assign(bitmap, bit, false);
+        descriptor.set_free_blocks_count(descriptor.free_blocks_count() + 1);
+
+        if (!task_ok(co_await commit_bitmap_async(_v, group, descriptor, bitmap_block,
+                                                  bitmap, bit, false, true, token)))
+            co_return false;
+
+        _v.sb().set_free_blocks_count(_v.sb().free_blocks_count() + unit);
+        _v.mark_superblock_dirty();
+
+        released = true;
+
+        co_return true;
+    }
+
+    core::task<bool> space::alloc_inode_async(node_type_sync type, inode_record& out,
+                                              core::cltoken token) {
+        const u16 mode = mode_for(type);
+
+        if (!_v.writable() || mode == 0)
+            co_return false;
+
+        const u32 per_group = _v.inodes_per_group();
+        const u32 first_ino = _v.sb().first_ino();
+        const u32 total     = _v.inodes_count();
+
+        for (u32 group = 0; group < _v.group_count(); ++group) {
+            group_descriptor descriptor;
+
+            if (!task_ok(co_await _v.read_group_async(group, descriptor, token)))
+                co_return false;
+
+            if ((descriptor.flags() & group_flag_inode_uninit) != 0) {
+                if (!initialise_inode_group(_v, group, descriptor))
+                    continue;
+            }
+
+            const u64 bitmap_block = descriptor.inode_bitmap();
+
+            if (bitmap_block == 0 || bitmap_block >= _v.blocks_count())
+                co_return false;
+
+            u8 bitmap[4096];
+
+            if (!task_ok(co_await _v.read_block_async(bitmap_block, bitmap, token)))
+                co_return false;
+
+            if (!verify_inode_bitmap_checksum(_v, descriptor, bitmap))
+                co_return false;
+
+            for (u32 index = 0; index < per_group; ++index) {
+                const u64 number = static_cast<u64>(group) * per_group + index + 1;
+                if (number > total)
+                    break;
+
+                if (number < first_ino || bit_test(bitmap, index))
+                    continue;
+
+                bit_assign(bitmap, index, true);
+
+                const u32 free_inodes = descriptor.free_inodes_count();
+
+                descriptor.set_free_inodes_count(free_inodes == 0 ? 0 : free_inodes - 1);
+
+                if (type == node_type_sync::directory)
+                    descriptor.set_used_dirs_count(descriptor.used_dirs_count() + 1);
+
+                refresh_itable_unused(_v, descriptor, bitmap);
+
+                if (!task_ok(co_await commit_bitmap_async(_v, group, descriptor,
+                                                          bitmap_block, bitmap, index,
+                                                          true, false, token)))
+                    co_return false;
+
+                const u32 super_free = _v.sb().free_inodes_count();
+                if (super_free != 0)
+                    _v.sb().set_free_inodes_count(super_free - 1);
+
+                _v.mark_superblock_dirty();
+
+                if (initialise_inode(_v, type, static_cast<u32>(number), out))
+                    co_return true;
+
+                bit_assign(bitmap, index, false);
+                descriptor.set_free_inodes_count(descriptor.free_inodes_count() + 1);
+
+                if (type == node_type_sync::directory &&
+                    descriptor.used_dirs_count() != 0)
+                    descriptor.set_used_dirs_count(descriptor.used_dirs_count() - 1);
+
+                refresh_itable_unused(_v, descriptor, bitmap);
+
+                if (task_ok(co_await commit_bitmap_async(_v, group, descriptor,
+                                                         bitmap_block, bitmap, index,
+                                                         false, false, token))) {
+                    if (_v.sb().free_inodes_count() < _v.inodes_count())
+                        _v.sb().set_free_inodes_count(_v.sb().free_inodes_count() + 1);
+
+                    _v.mark_superblock_dirty();
+                }
+
+                co_return false;
+            }
+        }
+
+        co_return false;
+    }
+
+    core::task<bool> space::free_inode_async(inode_record& node, core::cltoken token) {
+        if (!_v.writable())
+            co_return false;
+
+        const u32 number    = node.number;
+        const u32 per_group = _v.inodes_per_group();
+
+        if (number < _v.sb().first_ino() || number > _v.inodes_count())
+            co_return false;
+
+        const u32 group = (number - 1) / per_group;
+        const u32 index = (number - 1) % per_group;
+
+        if (group >= _v.group_count())
+            co_return false;
+
+        group_descriptor descriptor;
+
+        if (!task_ok(co_await _v.read_group_async(group, descriptor, token)))
+            co_return false;
+
+        if ((descriptor.flags() & group_flag_inode_uninit) != 0)
+            co_return false;
+
+        const u64 bitmap_block = descriptor.inode_bitmap();
+
+        if (bitmap_block == 0 || bitmap_block >= _v.blocks_count())
+            co_return false;
+
+        u8 bitmap[4096];
+
+        if (!task_ok(co_await _v.read_block_async(bitmap_block, bitmap, token)))
+            co_return false;
+
+        if (!verify_inode_bitmap_checksum(_v, descriptor, bitmap))
+            co_return false;
+
+        if (!bit_test(bitmap, index))
+            co_return false;
+
+        const bool directory = node.is_directory();
+        const u32  now       = static_cast<u32>(fs::current_timestamps().ctime_sec);
+
+        node.set_links_count(0);
+        node.set_dtime(now);
+
+        bit_assign(bitmap, index, false);
+        descriptor.set_free_inodes_count(descriptor.free_inodes_count() + 1);
+
+        if (directory && descriptor.used_dirs_count() != 0)
+            descriptor.set_used_dirs_count(descriptor.used_dirs_count() - 1);
+
+        refresh_itable_unused(_v, descriptor, bitmap);
+
+        if (!task_ok(co_await commit_bitmap_async(_v, group, descriptor, bitmap_block,
+                                                  bitmap, index, false, false, token)))
+            co_return false;
+
+        if (_v.sb().free_inodes_count() < _v.inodes_count())
+            _v.sb().set_free_inodes_count(_v.sb().free_inodes_count() + 1);
+
+        _v.mark_superblock_dirty();
+
+        if (task_ok(co_await _v.write_inode_async(node, token)))
+            co_return true;
+
+        bit_assign(bitmap, index, true);
+        descriptor.set_free_inodes_count(descriptor.free_inodes_count() - 1);
+
+        if (directory)
+            descriptor.set_used_dirs_count(descriptor.used_dirs_count() + 1);
+
+        refresh_itable_unused(_v, descriptor, bitmap);
+
+        if (task_ok(co_await commit_bitmap_async(_v, group, descriptor, bitmap_block,
+                                                 bitmap, index, true, false, token))) {
+            if (_v.sb().free_inodes_count() != 0)
+                _v.sb().set_free_inodes_count(_v.sb().free_inodes_count() - 1);
+
+            _v.mark_superblock_dirty();
+        }
+
+        co_return false;
     }
 
     bool space::flush() {
