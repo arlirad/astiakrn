@@ -2193,6 +2193,61 @@ namespace astia::ext4 {
         _mmp.set_clock(clock);
     }
 
+    core::task<bool> volume::write_superblock_async(core::cltoken token) {
+        if (!_writable)
+            co_return false;
+
+        _sb.compute_checksum();
+
+        auto result = co_await write_bytes_async(superblock_block, _sb.raw,
+                                                 sizeof _sb.raw, token);
+
+        if (!task_ok(result))
+            co_return false;
+
+        _dirty = false;
+
+        co_return true;
+    }
+
+    core::task<bool> volume::commit_async(core::cltoken token) {
+        if (_failed)
+            co_return false;
+
+        if (_hooks.active != nullptr && _hooks.active(_hooks.context)) {
+            if (_dirty && !task_ok(co_await write_superblock_async(token)))
+                co_return false;
+
+            if (_journal == nullptr ||
+                !task_ok(co_await _journal->commit_async(*this, token))) {
+                _failed = true;
+
+                co_return false;
+            }
+
+            (void) _mmp.refresh(*this);
+
+            co_return true;
+        }
+
+        if (_dirty && !task_ok(co_await write_superblock_home_async(token)))
+            co_return false;
+
+        co_return true;
+    }
+
+    core::task<bool> volume::abort_transaction_async(core::cltoken token) {
+        if (_hooks.active == nullptr || !_hooks.active(_hooks.context))
+            co_return true;
+
+        if (_journal == nullptr)
+            co_return true;
+
+        auto result = co_await _journal->abort_async(*this, token);
+
+        co_return task_ok(result);
+    }
+
     bool volume::abort_transaction() {
         if (_hooks.active == nullptr || !_hooks.active(_hooks.context))
             return true;

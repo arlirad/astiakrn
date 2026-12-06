@@ -1,3 +1,4 @@
+#include <astia/core/sem.hpp>
 #pragma once
 
 #include <astia/core/spinlock.hpp>
@@ -136,6 +137,14 @@ namespace astia::ext4 {
         long chown_sync(const char* path, uid_t uid, gid_t gid) override;
         long symlink_sync(const char* target, const char* path,
                           const fs::creation_attributes& attributes) override;
+        core::task<long> mkdir(const char* path,
+                               const fs::creation_attributes& attributes) override;
+        core::task<long> symlink(const char* target, const char* path,
+                                 const fs::creation_attributes& attributes) override;
+        core::task<long> link(const char* old_path, const char* new_path) override;
+        core::task<long> chmod(const char* path,
+                               fs::file_permissions permissions) override;
+        core::task<long> chown(const char* path, uid_t uid, gid_t gid) override;
 
         long read_file(const inode_record& node, void* buffer, u32 length, u64 offset);
         long write_file(inode_record& node, const void* buffer, u32 length, u64 offset);
@@ -183,6 +192,13 @@ namespace astia::ext4 {
         core::task<long> read_directory_at_async(const inode_record& node, u64 index,
                                                  char* name, u32 capacity,
                                                  fs::file_type* type, u64* inode);
+        core::task<long> finish_async(long result);
+        core::task<long> resolve_parent_async(const char* path, inode_record& parent,
+                                              char name[256]) const;
+        core::task<long> deinline_async(inode_record& node);
+        core::task<long> do_chmod_node_async(inode_record& node,
+                                             fs::file_permissions permissions);
+        core::task<long> do_chown_node_async(inode_record& node, uid_t uid, gid_t gid);
 
         long do_read_file(const inode_record& node, void* buffer, u32 length,
                           u64 offset) const;
@@ -234,6 +250,7 @@ namespace astia::ext4 {
         space                    _space{_volume};
         journal                  _journal;
         open_reference           _open_refs[open_reference_capacity]{};
+        core::mutex              _mutation_lock;
 
         mutable core::spinlock _lock;
         bool                   _writable = false;
