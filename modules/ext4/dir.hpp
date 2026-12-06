@@ -22,6 +22,11 @@ namespace astia::ext4 {
         static bool find(volume& v, const inode_record& dir, const char* name, u32& inode,
                          u8& type);
         static bool parent_inode(volume& v, const inode_record& dir, u32& inode);
+        static core::task<bool> find_async(volume& v, const inode_record& dir,
+                                           const char* name, u32& inode, u8& type,
+                                           core::cltoken token = {});
+        static core::task<bool> parent_inode_async(volume& v, const inode_record& dir,
+                                                   u32& inode, core::cltoken token = {});
         static long add(volume& v, space& alloc, inode_record& dir, const char* name,
                         u32 inode, u8 type);
         static long remove(volume& v, space& alloc, inode_record& dir, const char* name,

@@ -5,6 +5,7 @@
 
 #include "ext4.hpp"
 #include "quota.hpp"
+#include "task_result.hpp"
 
 namespace astia::ext4 {
     using logs = astia::log::context<"ext4">;
@@ -1491,6 +1492,93 @@ namespace astia::ext4 {
         return true;
     }
 
+    core::task<bool> mount::lookup_async(const char* path, inode_record& node,
+                                         core::cltoken token) const {
+        if (path == nullptr || path[0] != '/')
+            co_return false;
+
+        // Read-only walk: it holds no mount lock across a device wait and
+        // mutates neither the inode table nor the mount's open references.
+        inode_record current;
+
+        if (!task_ok(co_await _volume.read_inode_async(2, current, true, token)) ||
+            !current.is_directory())
+            co_return false;
+
+        u32 at = 0;
+
+        while (path[at] != '\0') {
+            while (path[at] == '/') {
+                ++at;
+            }
+
+            if (path[at] == '\0')
+                break;
+
+            char component[max_name_length + 1]{};
+            u32  length = 0;
+
+            while (path[at] != '\0' && path[at] != '/') {
+                if (length + 1 >= sizeof component)
+                    co_return false;
+
+                component[length++] = path[at++];
+            }
+
+            component[length] = '\0';
+
+            if (string_equal(component, "."))
+                continue;
+
+            if (!current.is_directory())
+                co_return false;
+
+            if (string_equal(component, "..")) {
+                u32 parent_number = 0;
+
+                if ((current.flags() & inode_index) != 0 || current.is_inline()) {
+                    if (!task_ok(co_await directory::parent_inode_async(
+                            _volume, current, parent_number, token)))
+                        co_return false;
+                }
+                else {
+                    u8 type = 0;
+
+                    if (!task_ok(co_await directory::find_async(
+                            _volume, current, "..", parent_number, type, token)))
+                        co_return false;
+                }
+
+                inode_record parent;
+
+                if (!task_ok(co_await _volume.read_inode_async(parent_number, parent,
+                                                               true, token)))
+                    co_return false;
+
+                current = parent;
+
+                continue;
+            }
+
+            u32 child_number = 0;
+            u8  type         = 0;
+
+            inode_record child;
+
+            if (!task_ok(co_await directory::find_async(_volume, current, component,
+                                                        child_number, type, token)) ||
+                !task_ok(
+                    co_await _volume.read_inode_async(child_number, child, true, token)))
+                co_return false;
+
+            current = child;
+        }
+
+        node = current;
+
+        co_return true;
+    }
+
     long mount::resolve_parent(const char* path, inode_record& parent,
                                char name[256]) const {
         char parent_path[fs::path_max]{};
@@ -2600,6 +2688,103 @@ namespace astia::ext4 {
             return -EIO;
 
         return context.result;
+    }
+
+    core::task<fs::file_type> mount::node_type(const char* path) const {
+        inode_record node;
+
+        if (!task_ok(co_await lookup_async(path, node, {})))
+            co_return fs::directory_unknown;
+
+        co_return vfs_type(node.type());
+    }
+
+    core::task<long> mount::node_info(const char* path, fs::node_metadata& info) const {
+        inode_record node;
+
+        if (!task_ok(co_await lookup_async(path, node, {})))
+            co_return -ENOENT;
+
+        info.type       = vfs_type(node.type());
+        info.mode       = vfs_mode(node);
+        info.inode      = node.number;
+        info.device     = device();
+        info.nlink      = node.links_count();
+        info.uid        = uid_t(node.uid());
+        info.gid        = gid_t(node.gid());
+        info.timestamps = timestamps_of(node);
+
+        co_return 0;
+    }
+
+    core::task<long> mount::read_symlink(const char* path, char* buffer,
+                                         u32 capacity) const {
+        if (path == nullptr || buffer == nullptr || capacity == 0)
+            co_return -EINVAL;
+
+        inode_record node;
+
+        if (!task_ok(co_await lookup_async(path, node, {})))
+            co_return -ENOENT;
+
+        if (node.type() != ext4::node_type_sync::symlink)
+            co_return -EINVAL;
+
+        const u64 size = node.size();
+        if (size >= capacity)
+            co_return -ENAMETOOLONG;
+
+        if (size <= inline_symlink_max && (node.flags() & inode_extents) == 0) {
+            const u8* area = node.block_area();
+
+            for (u64 i = 0; i < size; ++i) {
+                buffer[i] = static_cast<char>(area[i]);
+            }
+        }
+        else {
+            const u32 block_size = _volume.block_size();
+
+            if (block_size == 0 || block_size > 4096)
+                co_return -EIO;
+
+            u64 position  = 0;
+            u32 remaining = static_cast<u32>(size);
+
+            while (remaining != 0) {
+                const u32 logical  = static_cast<u32>(position / block_size);
+                const u32 within   = static_cast<u32>(position % block_size);
+                const u32 need     = block_size - within;
+                const u32 amount   = remaining < need ? remaining : need;
+                u64       physical = 0;
+
+                if (!task_ok(
+                        co_await extent::map_async(_volume, node, logical, physical, {})))
+                    co_return -EIO;
+
+                if (physical == 0) {
+                    for (u32 i = 0; i < amount; ++i) {
+                        buffer[position + i] = '\0';
+                    }
+                }
+                else {
+                    u8 block[4096];
+
+                    if (!task_ok(co_await _volume.read_block_async(physical, block, {})))
+                        co_return -EIO;
+
+                    for (u32 i = 0; i < amount; ++i) {
+                        buffer[position + i] = static_cast<char>(block[within + i]);
+                    }
+                }
+
+                position += amount;
+                remaining -= amount;
+            }
+        }
+
+        buffer[size] = '\0';
+
+        co_return static_cast<long>(size);
     }
 
     long mount::readlink_sync(const char* path, char* buffer, u32 capacity) const {

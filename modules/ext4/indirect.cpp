@@ -1,5 +1,7 @@
 #include "indirect.hpp"
 
+#include "task_result.hpp"
+
 namespace astia::ext4 {
     namespace {
         constexpr u32 direct_blocks = 12;
@@ -63,6 +65,64 @@ namespace astia::ext4 {
 
             return map_node(v, child, level - 1, static_cast<u32>(logical % span),
                             physical);
+        }
+
+        core::task<bool> map_node_async(volume& v, u64 block, u32 level, u32 logical,
+                                        u64& physical, core::cltoken token) {
+            if (block == 0) {
+                physical = 0;
+
+                co_return true;
+            }
+
+            if (!representable(block))
+                co_return false;
+
+            const u64 blocks = v.blocks_count();
+
+            if (level == 0 || block >= blocks)
+                co_return false;
+
+            const u32 pointers = v.block_size() / 4;
+            if (pointers == 0)
+                co_return false;
+
+            u8 data[sector_size_max]{};
+
+            if (!task_ok(co_await v.read_block_async(block, data, token)))
+                co_return false;
+
+            u64 span = 1;
+
+            for (u32 i = 1; i < level; ++i) {
+                if (span > ~u64{0} / pointers)
+                    co_return false;
+
+                span *= pointers;
+            }
+
+            const u64 index = logical / span;
+            if (index >= pointers)
+                co_return false;
+
+            const u64 child = load32(data + index * 4);
+
+            if (level == 1) {
+                if (child >= blocks)
+                    co_return false;
+
+                physical = child;
+
+                co_return true;
+            }
+
+            if (!representable(child))
+                co_return false;
+
+            auto result = co_await map_node_async(
+                v, child, level - 1, static_cast<u32>(logical % span), physical, token);
+
+            co_return task_ok(result);
         }
 
         bool free_tree(volume& v, space& alloc, u64 block, u32 level, u64& freed,
@@ -219,6 +279,64 @@ namespace astia::ext4 {
             return true;
         }
     } // namespace
+
+    core::task<bool> indirect::map_async(volume& v, const inode_record& node, u32 logical,
+                                         u64& physical, core::cltoken token) {
+        const u8* area = node.block_area();
+
+        const u64 blocks = v.blocks_count();
+
+        if (logical < direct_blocks) {
+            const u64 direct = load32(area + logical * 4);
+            if (direct >= blocks)
+                co_return false;
+
+            physical = direct;
+
+            co_return true;
+        }
+
+        const u32 pointers = v.block_size() / 4;
+        if (pointers == 0)
+            co_return false;
+
+        u64       remaining   = logical - direct_blocks;
+        const u64 single_span = pointers;
+
+        if (remaining < single_span) {
+            auto result =
+                co_await map_node_async(v, load32(area + direct_blocks * 4), 1,
+                                        static_cast<u32>(remaining), physical, token);
+
+            co_return task_ok(result);
+        }
+
+        remaining -= single_span;
+
+        const u64 double_span = single_span * pointers;
+
+        if (remaining < double_span) {
+            auto result =
+                co_await map_node_async(v, load32(area + (direct_blocks + 1) * 4), 2,
+                                        static_cast<u32>(remaining), physical, token);
+
+            co_return task_ok(result);
+        }
+
+        remaining -= double_span;
+
+        const u64 triple_span = double_span * pointers;
+
+        if (remaining < triple_span) {
+            auto result =
+                co_await map_node_async(v, load32(area + (direct_blocks + 2) * 4), 3,
+                                        static_cast<u32>(remaining), physical, token);
+
+            co_return task_ok(result);
+        }
+
+        co_return false;
+    }
 
     bool indirect::map(volume& v, const inode_record& node, u32 logical, u64& physical) {
         const u8* area = node.block_area();
