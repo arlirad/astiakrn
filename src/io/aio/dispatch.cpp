@@ -372,6 +372,7 @@ namespace astia::io::aio::dispatch {
 
             auto readable =
                 co_await node_allows(current, path, fs::permission_bits::read);
+
             if (!readable || !readable.value)
                 co_return false;
 

@@ -1882,6 +1882,7 @@ namespace astia::fs {
 
         auto resolved_result =
             co_await resolve_path(path, resolved, sizeof resolved, true);
+
         long rc = resolved_result ? resolved_result.value
                                   : static_cast<long>(error_errno(resolved_result.error));
         if (rc < 0) {
@@ -1928,7 +1929,6 @@ namespace astia::fs {
 
         auto opened = co_await operation.instance()->open_creating(
             relative_path(*operation.entry(), resolved), flags, attributes, error);
-
         if (!opened) {
             if (error != nullptr && *error == 0)
                 *error = static_cast<long>(error_errno(opened.error));
@@ -1937,7 +1937,6 @@ namespace astia::fs {
         }
 
         auto result = opened.value;
-
         if (result) {
             result->set_path(resolved);
             result->attach_mount(operation.instance());
@@ -1989,7 +1988,6 @@ namespace astia::fs {
 
         auto opened = co_await operation.instance()->open_verified(
             relative_path(*operation.entry(), path), flags, expected.inode, error);
-
         if (!opened) {
             if (error != nullptr && *error == 0)
                 *error = static_cast<long>(error_errno(opened.error));
@@ -1998,7 +1996,6 @@ namespace astia::fs {
         }
 
         auto result = opened.value;
-
         if (result) {
             result->set_path(path);
             result->attach_mount(operation.instance());
@@ -2054,7 +2051,6 @@ namespace astia::fs {
         auto opened = co_await operation.instance()->open_creating_verified(
             relative_path(*operation.entry(), path), flags, expected.inode, attributes,
             error);
-
         if (!opened) {
             if (error != nullptr && *error == 0) {
                 *error = static_cast<long>(error_errno(opened.error));
@@ -2067,7 +2063,6 @@ namespace astia::fs {
         }
 
         auto result = opened.value;
-
         if (result) {
             result->set_path(path);
             result->attach_mount(operation.instance());
@@ -2167,7 +2162,6 @@ namespace astia::fs {
         }
 
         auto result = opened.value;
-
         if (result) {
             if (error != nullptr)
                 *error = 0;
@@ -2188,6 +2182,7 @@ namespace astia::fs {
 
         auto resolved_result =
             co_await resolve_path(path, resolved, sizeof resolved, true);
+
         long rc = resolved_result ? resolved_result.value
                                   : static_cast<long>(error_errno(resolved_result.error));
         if (rc < 0)
@@ -2293,6 +2288,7 @@ namespace astia::fs {
 
         auto resolved_result =
             co_await resolve_path(path, resolved, sizeof resolved, false);
+
         long rc = resolved_result ? resolved_result.value
                                   : static_cast<long>(error_errno(resolved_result.error));
         if (rc < 0)
@@ -2320,6 +2316,7 @@ namespace astia::fs {
 
         auto resolved_result =
             co_await resolve_path(path, resolved, sizeof resolved, false);
+
         long rc = resolved_result ? resolved_result.value
                                   : static_cast<long>(error_errno(resolved_result.error));
         if (rc < 0)
@@ -2348,6 +2345,7 @@ namespace astia::fs {
 
         auto resolved_result =
             co_await resolve_path(path, resolved, sizeof resolved, false);
+
         long rc = resolved_result ? resolved_result.value
                                   : static_cast<long>(error_errno(resolved_result.error));
         if (rc < 0)
@@ -2377,6 +2375,7 @@ namespace astia::fs {
 
             auto resolved_result =
                 co_await resolve_path(path, resolved, sizeof resolved, false);
+
             long rc = resolved_result
                           ? resolved_result.value
                           : static_cast<long>(error_errno(resolved_result.error));

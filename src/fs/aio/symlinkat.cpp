@@ -50,6 +50,7 @@ namespace astia::io::aio::operations {
                 co_return (i32) resolve_rc;
 
             auto writable = co_await parent_writable(current, resolved);
+
             if (!writable || !writable.value)
                 co_return -EACCES;
 
