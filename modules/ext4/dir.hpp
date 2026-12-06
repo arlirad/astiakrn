@@ -31,6 +31,19 @@ namespace astia::ext4 {
                                               core::cltoken token = {});
         static core::task<bool> parent_inode_async(volume& v, const inode_record& dir,
                                                    u32& inode, core::cltoken token = {});
+        static core::task<long> add_async(volume& v, space& alloc, inode_record& dir,
+                                          const char* name, u32 inode, u8 type,
+                                          core::cltoken token = {});
+        static core::task<long> remove_async(volume& v, space& alloc, inode_record& dir,
+                                             const char* name, u32& inode_out,
+                                             core::cltoken token = {});
+        static core::task<long> initialize_async(volume& v, space& alloc,
+                                                 inode_record& dir, u32 self, u32 parent,
+                                                 core::cltoken token = {});
+        static core::task<bool> is_empty_async(volume& v, const inode_record& dir,
+                                               core::cltoken token = {});
+        static core::task<bool> set_parent_async(volume& v, inode_record& dir, u32 parent,
+                                                 core::cltoken token = {});
         static long add(volume& v, space& alloc, inode_record& dir, const char* name,
                         u32 inode, u8 type);
         static long remove(volume& v, space& alloc, inode_record& dir, const char* name,
