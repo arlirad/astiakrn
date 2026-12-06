@@ -1,12 +1,16 @@
 #pragma once
 
 #include <astia/common.hpp>
-#include <astia/core/task.hpp>
 #include <astia/mm/shptr.hpp>
 
 #include "device_node.hpp"
 #include "open_file.hpp"
 #include "types.hpp"
+
+namespace astia::core {
+    template <typename T>
+    class task;
+}
 
 namespace astia::fs {
     /// Reset the fixed VFS tables.  Called by the `fs` init step before

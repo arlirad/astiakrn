@@ -1776,6 +1776,7 @@ astia_add_arena_test(astia_string_test
 astia_add_arena_test(astia_path_service_test
         path_service_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/path_service.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
         ${ASTIA_HEAP_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/placement_new.cpp

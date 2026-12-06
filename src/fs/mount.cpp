@@ -1,4 +1,5 @@
 #include <astia/api/errno.h>
+#include <astia/core/task.hpp>
 #include <astia/fs/mount.hpp>
 
 namespace astia::fs {

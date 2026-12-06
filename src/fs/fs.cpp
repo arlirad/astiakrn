@@ -2,6 +2,7 @@
 #include <astia/api/termios.h>
 #include <astia/atomic.hpp>
 #include <astia/core/spinlock.hpp>
+#include <astia/core/task.hpp>
 #include <astia/fs.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/rcu/vector.hpp>
@@ -1836,14 +1837,20 @@ namespace astia::fs {
 
         auto result = co_await operation.instance()->open_async(
             relative_path(*operation.entry(), path), flags, error);
-        if (!result) {
-            if (error != nullptr)
+
+        if (!result || !result.value) {
+            if (error != nullptr && !result)
                 *error = static_cast<long>(error_errno(result.error));
 
             co_return mm::shptr<open_file>{};
         }
 
-        co_return result.value;
+        auto handle = result.value;
+
+        handle->set_path(path);
+        handle->attach_mount(operation.instance());
+
+        co_return handle;
     }
 
     long make_symlink(const char* target, const char* path,
