@@ -1,4 +1,4 @@
-# USB xHCI HID keyboard and RNDIS networking module
+# USB xHCI HID keyboard and Android networking module
 
 This directory contains a bounded C++ USB host stack and an ET_REL xHCI PCI
 driver. `usb_protocol.hpp` owns the typed host-side USB model: little-endian
@@ -41,10 +41,11 @@ enumeration → HID boot protocol → interrupt polling → tty path. The
 
 ## Android USB tethering
 
-The module also supports Android's Remote NDIS (RNDIS) USB networking
-interface. This is the mode used by Pixel phones when **USB tethering** is
-enabled. RNDIS control messages initialize the phone, and bulk data endpoints
-carry ordinary Ethernet II frames into the shared `eth` and `ip` modules.
+The module supports Android's Remote NDIS (RNDIS) and CDC Network Control
+Model (NCM) USB networking interfaces. Older Android devices commonly use
+RNDIS; recent Pixel phones use NCM. Both paths initialize the phone and carry
+ordinary Ethernet II frames over bulk endpoints into the shared `eth` and `ip`
+modules.
 
 Enable **Settings → Network & internet → Hotspot & tethering → USB tethering**
 on the Pixel before booting Astia with the phone connected. Load `usb.km`,

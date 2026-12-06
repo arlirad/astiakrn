@@ -24,6 +24,7 @@ astia_add_module_object(
                 -I${CMAKE_CURRENT_SOURCE_DIR}
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/usb_protocol.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/rndis.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/ncm.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/xhci.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/mmio_width.hpp
                 ${ASTIA_USB_ABI_HEADERS}
@@ -48,6 +49,7 @@ astia_add_module_object(
                 -I${CMAKE_CURRENT_SOURCE_DIR}
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/usb_protocol.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/rndis.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/ncm.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/xhci.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/mmio_width.hpp
                 ${ASTIA_USB_ABI_HEADERS}
@@ -64,6 +66,7 @@ astia_add_host_unit(
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/usb_protocol_test.cpp
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/usb_protocol.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/rndis.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/ncm.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/xhci.hpp)
 
 add_custom_target(usb_unit_target ALL DEPENDS ${ASTIA_USB_UNIT})
@@ -95,6 +98,7 @@ astia_add_host_unit(
                 ${CMAKE_CURRENT_SOURCE_DIR}/xhci.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/usb_protocol.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/rndis.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/ncm.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/xhci.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/mmio_width.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/core/task.hpp

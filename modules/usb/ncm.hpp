@@ -1,0 +1,199 @@
+#pragma once
+
+#include "usb_protocol.hpp"
+
+#include <stdint.h>
+
+namespace astia::usb::ncm {
+    constexpr uint8_t class_communication = 0x02;
+    constexpr uint8_t subclass_ncm        = 0x0d;
+    constexpr uint8_t class_data          = 0x0a;
+
+    constexpr uint8_t request_set_packet_filter  = 0x43;
+    constexpr uint8_t request_get_ntb_parameters = 0x80;
+    constexpr uint8_t request_get_net_address    = 0x81;
+    constexpr uint8_t request_set_ntb_format     = 0x84;
+    constexpr uint8_t request_set_ntb_input_size = 0x86;
+
+    constexpr uint16_t packet_filter_directed      = 1u << 0;
+    constexpr uint16_t packet_filter_multicast     = 1u << 1;
+    constexpr uint16_t packet_filter_all_multicast = 1u << 2;
+    constexpr uint16_t packet_filter_broadcast     = 1u << 3;
+
+    constexpr uint32_t nth16_signature     = 0x484d434e;
+    constexpr uint32_t ndp16_signature     = 0x304d434e;
+    constexpr uint32_t ndp16_signature_alt = 0x314d434e;
+
+    struct interface_pair {
+        const interface_model* control = nullptr;
+        const interface_model* data    = nullptr;
+    };
+
+    inline bool is_control_interface(const interface_model& value) {
+        return value.interface_class == class_communication &&
+               value.interface_subclass == subclass_ncm;
+    }
+
+    inline bool is_data_interface(const interface_model& value) {
+        return value.interface_class == class_data && value.interface_subclass == 0 &&
+               value.interface_protocol == 0;
+    }
+
+    inline const endpoint_model* bulk_in_endpoint(const interface_model& value) {
+        for (unsigned index = 0; index < value.endpoint_count; ++index) {
+            const endpoint_model& endpoint = value.endpoints[index];
+
+            if (endpoint.in && endpoint.type == transfer_type::bulk)
+                return &endpoint;
+        }
+
+        return nullptr;
+    }
+
+    inline const endpoint_model* bulk_out_endpoint(const interface_model& value) {
+        for (unsigned index = 0; index < value.endpoint_count; ++index) {
+            const endpoint_model& endpoint = value.endpoints[index];
+
+            if (!endpoint.in && endpoint.type == transfer_type::bulk)
+                return &endpoint;
+        }
+
+        return nullptr;
+    }
+
+    inline bool find_interface_pair(const configuration_model& configuration,
+                                    interface_pair&            pair) {
+        pair = {};
+
+        const unsigned count = configuration.interface_descriptors != 0
+                                   ? configuration.interface_descriptors
+                                   : configuration.interface_count;
+
+        for (unsigned index = 0; index < count; ++index) {
+            const interface_model& value = configuration.interfaces[index];
+
+            if (pair.control == nullptr && is_control_interface(value)) {
+                pair.control = &value;
+                continue;
+            }
+
+            if (!is_data_interface(value))
+                continue;
+
+            const bool has_in  = bulk_in_endpoint(value) != nullptr;
+            const bool has_out = bulk_out_endpoint(value) != nullptr;
+
+            if (pair.data == nullptr || (has_in && has_out))
+                pair.data = &value;
+        }
+
+        return pair.control != nullptr && pair.data != nullptr &&
+               bulk_in_endpoint(*pair.data) != nullptr &&
+               bulk_out_endpoint(*pair.data) != nullptr;
+    }
+
+    inline uint16_t le16(const uint8_t* data) {
+        return static_cast<uint16_t>(data[0]) |
+               static_cast<uint16_t>(static_cast<uint16_t>(data[1]) << 8);
+    }
+
+    inline uint32_t le32(const uint8_t* data) {
+        return static_cast<uint32_t>(data[0]) | (static_cast<uint32_t>(data[1]) << 8) |
+               (static_cast<uint32_t>(data[2]) << 16) |
+               (static_cast<uint32_t>(data[3]) << 24);
+    }
+
+    inline void store_le16(uint8_t* data, uint16_t value) {
+        data[0] = static_cast<uint8_t>(value);
+        data[1] = static_cast<uint8_t>(value >> 8);
+    }
+
+    inline void store_le32(uint8_t* data, uint32_t value) {
+        data[0] = static_cast<uint8_t>(value);
+        data[1] = static_cast<uint8_t>(value >> 8);
+        data[2] = static_cast<uint8_t>(value >> 16);
+        data[3] = static_cast<uint8_t>(value >> 24);
+    }
+
+    inline bool parse_parameters(const uint8_t* data, uint32_t length, uint32_t& in_max,
+                                 uint32_t& out_max) {
+        if (data == nullptr || length < 28 || le16(data) < 28 ||
+            (le16(data + 2) & 1u) == 0)
+            return false;
+
+        in_max  = le32(data + 4);
+        out_max = le32(data + 16);
+
+        return in_max >= 2048 && out_max >= 2048;
+    }
+
+    inline void make_ntb_input_size(uint8_t* data, uint32_t size) {
+        store_le32(data, size);
+    }
+
+    inline bool make_ntb16(uint8_t* data, uint32_t capacity, const uint8_t* frame,
+                           uint32_t frame_length, uint32_t& total_length) {
+        constexpr uint32_t nth_length   = 12;
+        constexpr uint32_t ndp_length   = 16;
+        constexpr uint32_t frame_offset = nth_length + ndp_length;
+
+        if (data == nullptr || frame == nullptr || capacity < frame_offset ||
+            frame_length < 14 || frame_length > capacity - frame_offset)
+            return false;
+
+        for (uint32_t index = 0; index < frame_offset; ++index)
+            data[index] = 0;
+
+        store_le32(data + 0, nth16_signature);
+        store_le16(data + 4, nth_length);
+        store_le16(data + 6, 0);
+        store_le16(data + 8, static_cast<uint16_t>(frame_offset + frame_length));
+        store_le16(data + 10, nth_length);
+
+        store_le32(data + nth_length, ndp16_signature);
+        store_le16(data + nth_length + 4, ndp_length);
+        store_le16(data + nth_length + 6, 0);
+        store_le16(data + nth_length + 8, static_cast<uint16_t>(frame_offset));
+        store_le16(data + nth_length + 10, static_cast<uint16_t>(frame_length));
+
+        for (uint32_t index = 0; index < frame_length; ++index)
+            data[frame_offset + index] = frame[index];
+
+        total_length = frame_offset + frame_length;
+        return true;
+    }
+
+    inline bool packet_view(const uint8_t* data, uint32_t length, uint32_t& offset,
+                            uint32_t& frame_length) {
+        if (data == nullptr || length < 28 || le32(data) != nth16_signature ||
+            le16(data + 4) != 12)
+            return false;
+
+        const uint32_t block_length = le16(data + 8);
+        const uint32_t ndp_offset   = le16(data + 10);
+
+        if (block_length < 28 || block_length > length || ndp_offset < 12 ||
+            ndp_offset > block_length - 16 || (ndp_offset & 3u) != 0)
+            return false;
+
+        if (le32(data + ndp_offset) != ndp16_signature &&
+            le32(data + ndp_offset) != ndp16_signature_alt)
+            return false;
+
+        const uint32_t ndp_length = le16(data + ndp_offset + 4);
+        if (ndp_length < 16 || (ndp_length & 3u) != 0 ||
+            ndp_length > block_length - ndp_offset)
+            return false;
+
+        const uint32_t frame_offset = le16(data + ndp_offset + 8);
+        const uint32_t size         = le16(data + ndp_offset + 10);
+
+        if (frame_offset < 12 || size < 14 || frame_offset > block_length ||
+            size > block_length - frame_offset)
+            return false;
+
+        offset       = frame_offset;
+        frame_length = size;
+        return true;
+    }
+} // namespace astia::usb::ncm
