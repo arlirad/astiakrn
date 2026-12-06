@@ -508,6 +508,81 @@ namespace astia::ext4 {
             return true;
         }
 
+        core::task<bool> read_leaf_async(volume& v, inode_record& node, const geometry& g,
+                                         u32 logical, u8* scratch, u8*& leaf, bool& root,
+                                         u64& block_number, core::cltoken token) {
+            u8* block = node.block_area();
+
+            u16  depth   = load16(block + 6);
+            u16  entries = 0;
+            u16  maximum = 0;
+            bool is_root = true;
+            u32  minimum = 0;
+
+            if (!read_header(g, block, true, depth, entries, maximum))
+                co_return false;
+
+            while (depth > 0) {
+                const u8* selected = nullptr;
+
+                u32 previous = 0;
+
+                for (u16 i = 0; i < entries; ++i) {
+                    const u8* entry = node_entry(block, i);
+
+                    const u32 first = load32(entry);
+                    const u64 child = index_child(entry);
+
+                    if (i == 0) {
+                        if (first != minimum)
+                            co_return false;
+                    }
+                    else if (first <= previous) {
+                        co_return false;
+                    }
+
+                    if (load16(entry + 10) != 0 || child == 0 ||
+                        child >= v.blocks_count())
+                        co_return false;
+
+                    previous = first;
+
+                    if (first <= logical)
+                        selected = entry;
+                }
+
+                if (selected == nullptr)
+                    co_return false;
+
+                const u64 child     = index_child(selected);
+                const u32 child_key = load32(selected);
+
+                if (!task_ok(co_await v.read_block_async(child, scratch, token)))
+                    co_return false;
+
+                if (!verify_node_checksum(g, scratch, node.number, node.generation()))
+                    co_return false;
+
+                block        = scratch;
+                block_number = child;
+                is_root      = false;
+                minimum      = child_key;
+
+                --depth;
+
+                if (!read_header(g, block, false, depth, entries, maximum))
+                    co_return false;
+            }
+
+            if (!validate_leaf(v, block, entries, minimum))
+                co_return false;
+
+            leaf = block;
+            root = is_root;
+
+            co_return true;
+        }
+
         class editor {
             public:
             editor(volume& v, inode_record& node, space& alloc)
@@ -943,6 +1018,443 @@ namespace astia::ext4 {
             u32           _count = 0;
         };
 
+        class editor_async {
+            public:
+            editor_async(volume& v, inode_record& node, space& alloc)
+                : _v(v), _node(node), _alloc(alloc), _g(make_geometry(v)),
+                  _inode(node.number), _generation(node.generation()) {}
+
+            u32 new_count() const {
+                return _count;
+            }
+
+            core::task<bool> insert(u32 logical, u64 physical) {
+                u8* root = _node.block_area();
+
+                u8 backup[60];
+
+                copy_bytes(backup, root, sizeof backup);
+
+                _count = 0;
+
+                if (task_ok(co_await insert_impl(logical, physical)))
+                    co_return true;
+
+                for (u32 i = _count; i != 0; --i) {
+                    (void) co_await _alloc.free_block_async(_new_blocks[i - 1], {});
+                }
+
+                _count = 0;
+
+                copy_bytes(root, backup, sizeof backup);
+
+                co_return false;
+            }
+
+            core::task<bool> try_merge(u32 logical, u64 physical, bool& merged) {
+                merged = false;
+
+                u8 scratch[4096];
+
+                u8* leaf = nullptr;
+
+                bool leaf_root  = false;
+                u64  leaf_block = 0;
+
+                if (!task_ok(co_await read_leaf_async(_v, _node, _g, logical, scratch,
+                                                      leaf, leaf_root, leaf_block, {})))
+                    co_return false;
+
+                const u16 entries = load16(leaf + 2);
+                const u16 maximum = load16(leaf + 4);
+
+                if (entries > maximum)
+                    co_return false;
+
+                if (entries == 0)
+                    co_return true;
+
+                u16 position = 0;
+
+                while (position < entries) {
+                    if (load32(node_entry(leaf, position)) > logical)
+                        break;
+
+                    ++position;
+                }
+
+                if (position == 0)
+                    co_return true;
+
+                u8* previous = node_entry(leaf, static_cast<u16>(position - 1));
+
+                const u16 encoded = load16(previous + 4);
+                const u32 length  = extent_length(encoded);
+
+                if (encoded > extent_max_length || length >= extent_max_length)
+                    co_return true;
+
+                if (static_cast<u64>(load32(previous)) + length != logical)
+                    co_return true;
+
+                if (extent_start(previous) + length != physical)
+                    co_return true;
+
+                store16(previous + 4, static_cast<u16>(length + 1));
+
+                if (!leaf_root && !task_ok(co_await write_node(leaf_block, leaf)))
+                    co_return false;
+
+                merged = true;
+
+                co_return true;
+            }
+
+            private:
+            core::task<bool> insert_impl(u32 logical, u64 physical) {
+                u8* root = _node.block_area();
+
+                u16 entries = 0;
+                u16 maximum = 0;
+                u16 depth   = load16(root + 6);
+
+                if (!read_header(_g, root, true, depth, entries, maximum))
+                    co_return false;
+
+                bool full = false;
+
+                if (!task_ok(co_await leaf_full(logical, full)))
+                    co_return false;
+
+                if (!full) {
+                    u8 scratch[4096];
+
+                    u8* leaf = nullptr;
+
+                    bool leaf_root  = false;
+                    u64  leaf_block = 0;
+
+                    if (!task_ok(co_await read_leaf_async(_v, _node, _g, logical, scratch,
+                                                          leaf, leaf_root, leaf_block,
+                                                          {})))
+                        co_return false;
+
+                    if (!insert_extent_entry(leaf, logical, physical))
+                        co_return false;
+
+                    if (!leaf_root && !task_ok(co_await write_node(leaf_block, leaf)))
+                        co_return false;
+
+                    co_return true;
+                }
+
+                if (entries >= extent_root_entries && !task_ok(co_await grow_root()))
+                    co_return false;
+
+                split_result result;
+
+                if (!task_ok(co_await insert_at(root, true, 0, load16(root + 6), 0,
+                                                logical, physical, result)))
+                    co_return false;
+
+                co_return !result.split;
+            }
+
+            core::task<bool> leaf_full(u32 logical, bool& full) {
+                u8 scratch[4096];
+
+                u8* leaf = nullptr;
+
+                bool leaf_root  = false;
+                u64  leaf_block = 0;
+
+                if (!task_ok(co_await read_leaf_async(_v, _node, _g, logical, scratch,
+                                                      leaf, leaf_root, leaf_block, {})))
+                    co_return false;
+
+                full = load16(leaf + 2) >= load16(leaf + 4);
+
+                co_return true;
+            }
+
+            core::task<bool> grow_root() {
+                u8* root = _node.block_area();
+
+                const u16 depth = load16(root + 6);
+
+                if (depth >= extent_max_depth)
+                    co_return false;
+
+                u64 block = 0;
+
+                if (!task_ok(co_await push_alloc(block)))
+                    co_return false;
+
+                u8 copy[4096];
+
+                for (u32 i = 0; i < _g.block_size; ++i) {
+                    copy[i] = 0;
+                }
+
+                copy_bytes(copy, root, 60);
+                store16(copy + 4, _g.node_max);
+                store32(copy + 8, 0);
+
+                if (!task_ok(co_await write_node(block, copy)))
+                    co_return false;
+
+                for (u32 i = 12; i < 60; ++i) {
+                    root[i] = 0;
+                }
+
+                store16(root + 2, 1);
+                store16(root + 4, extent_root_entries);
+                store16(root + 6, static_cast<u16>(depth + 1));
+                store32(root + 8, 0);
+                store_index(root + 12, 0, block);
+
+                co_return true;
+            }
+
+            core::task<bool> insert_at(u8* block, bool root, u64 block_number, u16 depth,
+                                       u32 minimum, u32 logical, u64 physical,
+                                       split_result& out) {
+                u16 entries = 0;
+                u16 maximum = 0;
+
+                if (!read_header(_g, block, root, depth, entries, maximum))
+                    co_return false;
+
+                if (depth == 0) {
+                    if (entries < maximum) {
+                        if (!insert_extent_entry(block, logical, physical))
+                            co_return false;
+
+                        if (!root && !task_ok(co_await write_node(block_number, block)))
+                            co_return false;
+
+                        out.split = false;
+                        out.first = load32(node_entry(block, 0));
+
+                        co_return true;
+                    }
+
+                    u64 new_block = 0;
+
+                    if (!task_ok(co_await push_alloc(new_block)))
+                        co_return false;
+
+                    u8 right[4096];
+
+                    for (u32 i = 0; i < _g.block_size; ++i) {
+                        right[i] = 0;
+                    }
+
+                    copy_bytes(right, block, 12);
+
+                    const u16 half        = static_cast<u16>(entries / 2);
+                    const u16 right_count = static_cast<u16>(entries - half);
+
+                    store16(right + 2, right_count);
+                    store16(right + 4, maximum);
+                    store16(right + 6, 0);
+                    store32(right + 8, 0);
+
+                    for (u16 i = 0; i < right_count; ++i) {
+                        copy_bytes(node_entry(right, i),
+                                   node_entry(block, static_cast<u16>(half + i)), 12);
+                    }
+
+                    store16(block + 2, half);
+
+                    if (logical < load32(node_entry(right, 0))) {
+                        if (!insert_extent_entry(block, logical, physical))
+                            co_return false;
+                    }
+                    else if (!insert_extent_entry(right, logical, physical)) {
+                        co_return false;
+                    }
+
+                    if (!task_ok(co_await write_node(new_block, right)))
+                        co_return false;
+
+                    if (!root && !task_ok(co_await write_node(block_number, block)))
+                        co_return false;
+
+                    out.split = true;
+                    out.block = new_block;
+                    out.key   = load32(node_entry(right, 0));
+                    out.first = load32(node_entry(block, 0));
+
+                    co_return true;
+                }
+
+                const u8* selected = nullptr;
+
+                u32 previous       = 0;
+                u16 selected_index = 0;
+
+                for (u16 i = 0; i < entries; ++i) {
+                    const u8* entry = node_entry(block, i);
+
+                    const u32 first = load32(entry);
+                    const u64 child = index_child(entry);
+
+                    if (i == 0) {
+                        if (first != minimum)
+                            co_return false;
+                    }
+                    else if (first <= previous) {
+                        co_return false;
+                    }
+
+                    if (load16(entry + 10) != 0 || child == 0 ||
+                        child >= _v.blocks_count())
+                        co_return false;
+
+                    previous = first;
+
+                    if (first <= logical) {
+                        selected       = entry;
+                        selected_index = i;
+                    }
+                }
+
+                if (selected == nullptr)
+                    co_return false;
+
+                const u64 child_block = index_child(selected);
+                const u32 child_key   = load32(selected);
+
+                u8 child_buffer[4096];
+
+                if (!task_ok(co_await _v.read_block_async(child_block, child_buffer, {})))
+                    co_return false;
+
+                if (!verify_node_checksum(_g, child_buffer, _node.number,
+                                          _node.generation()))
+                    co_return false;
+
+                split_result sub;
+
+                if (!task_ok(co_await insert_at(child_buffer, false, child_block,
+                                                static_cast<u16>(depth - 1), child_key,
+                                                logical, physical, sub)))
+                    co_return false;
+
+                if (!sub.split) {
+                    if (sub.first < child_key)
+                        store32(node_entry(block, selected_index), sub.first);
+
+                    if (!root && !task_ok(co_await write_node(block_number, block)))
+                        co_return false;
+
+                    out.split = false;
+                    out.first = load32(node_entry(block, 0));
+
+                    co_return true;
+                }
+
+                if (entries < maximum) {
+                    if (sub.first < child_key)
+                        store32(node_entry(block, selected_index), sub.first);
+
+                    if (!insert_index_entry(block, sub.key, sub.block))
+                        co_return false;
+
+                    if (!root && !task_ok(co_await write_node(block_number, block)))
+                        co_return false;
+
+                    out.split = false;
+                    out.first = load32(node_entry(block, 0));
+
+                    co_return true;
+                }
+
+                u64 new_block = 0;
+
+                if (!task_ok(co_await push_alloc(new_block)))
+                    co_return false;
+
+                u8 right[4096];
+
+                for (u32 i = 0; i < _g.block_size; ++i) {
+                    right[i] = 0;
+                }
+
+                copy_bytes(right, block, 12);
+
+                const u16 half        = static_cast<u16>(entries / 2);
+                const u16 right_count = static_cast<u16>(entries - half);
+
+                store16(right + 2, right_count);
+                store16(right + 4, maximum);
+                store16(right + 6, depth);
+                store32(right + 8, 0);
+
+                for (u16 i = 0; i < right_count; ++i) {
+                    copy_bytes(node_entry(right, i),
+                               node_entry(block, static_cast<u16>(half + i)), 12);
+                }
+
+                store16(block + 2, half);
+
+                if (sub.first < child_key && selected_index < half)
+                    store32(node_entry(block, selected_index), sub.first);
+
+                if (sub.key < load32(node_entry(right, 0))) {
+                    if (!insert_index_entry(block, sub.key, sub.block))
+                        co_return false;
+                }
+                else if (!insert_index_entry(right, sub.key, sub.block)) {
+                    co_return false;
+                }
+
+                if (!task_ok(co_await write_node(new_block, right)))
+                    co_return false;
+
+                if (!root && !task_ok(co_await write_node(block_number, block)))
+                    co_return false;
+
+                out.split = true;
+                out.block = new_block;
+                out.key   = load32(node_entry(right, 0));
+                out.first = load32(node_entry(block, 0));
+
+                co_return true;
+            }
+
+            core::task<bool> push_alloc(u64& block) {
+                if (_count >= sizeof _new_blocks / sizeof _new_blocks[0])
+                    co_return false;
+
+                u64 value = 0;
+
+                if (!task_ok(co_await _alloc.alloc_block_async(value, {})))
+                    co_return false;
+
+                _new_blocks[_count++] = value;
+                block                 = value;
+
+                co_return true;
+            }
+
+            core::task<bool> write_node(u64 block_number, u8* block) {
+                store_node_checksum(_g, block, _inode, _generation);
+
+                co_return task_ok(co_await _v.write_block_async(block_number, block, {}));
+            }
+
+            volume&       _v;
+            inode_record& _node;
+            space&        _alloc;
+            geometry      _g;
+            u32           _inode;
+            u32           _generation;
+            u64           _new_blocks[8]{};
+            u32           _count = 0;
+        };
+
         // Release the allocation units covered by `[start + from, start + length)`
         // and count them in `freed`.  A bigalloc unit is freed once even when
         // two extents share its blocks; the trailing partial unit that still
@@ -1322,6 +1834,110 @@ namespace astia::ext4 {
         physical = block;
 
         return true;
+    }
+
+    core::task<bool> extent::map_or_alloc_async(volume& v, space& alloc,
+                                                inode_record& node, u32 logical,
+                                                u64& physical, core::cltoken token) {
+        if (!v.writable())
+            co_return false;
+
+        if ((node.flags() & inode_inline_data) != 0)
+            co_return false;
+
+        if ((node.flags() & inode_extents) == 0) {
+            if (v.has_bigalloc())
+                co_return false;
+
+            // Legacy indirect inodes are rare; the allocator path is
+            // synchronous and keeps its service pump for them.
+            co_return indirect::map_or_alloc(v, alloc, node, logical, physical);
+        }
+
+        const geometry g    = make_geometry(v);
+        const u8*      root = node.block_area();
+
+        const u16 depth = load16(root + 6);
+
+        bool found    = false;
+        u64  existing = 0;
+
+        if (!task_ok(co_await locate_node_async(v, g, node, root, true, depth, 0, logical,
+                                                existing, found, token)))
+            co_return false;
+
+        if (found) {
+            if (existing == 0)
+                co_return false;
+
+            physical = existing;
+
+            co_return true;
+        }
+
+        const u64 unit    = unit_sectors(v);
+        u64       charge  = unit;
+        u64       block   = 0;
+        u64       release = 0;
+
+        if (v.has_bigalloc()) {
+            charge = 0;
+
+            if (logical != 0) {
+                u64  previous       = 0;
+                bool previous_found = false;
+
+                if (!task_ok(co_await locate_node_async(v, g, node, root, true, depth, 0,
+                                                        logical - 1, previous,
+                                                        previous_found, token)))
+                    co_return false;
+
+                if (previous_found && previous != 0 && previous + 1 < v.blocks_count() &&
+                    same_unit(v, previous, previous + 1))
+                    block = previous + 1;
+            }
+
+            if (block == 0) {
+                u64 cluster = 0;
+
+                if (!task_ok(co_await alloc.alloc_block_async(cluster, token)))
+                    co_return false;
+
+                block   = cluster + (logical % v.allocation_unit());
+                charge  = unit;
+                release = cluster;
+            }
+        }
+        else {
+            if (!task_ok(co_await alloc.alloc_block_async(block, token)))
+                co_return false;
+
+            release = block;
+        }
+
+        editor_async edit(v, node, alloc);
+
+        bool merged = false;
+
+        if (!task_ok(co_await edit.try_merge(logical, block, merged))) {
+            if (release != 0)
+                (void) co_await alloc.free_block_async(release, token);
+
+            co_return false;
+        }
+
+        if (!merged && !task_ok(co_await edit.insert(logical, block))) {
+            if (release != 0)
+                (void) co_await alloc.free_block_async(release, token);
+
+            co_return false;
+        }
+
+        node.set_blocks(node.blocks() + charge + unit * edit.new_count());
+
+        physical = block;
+
+        co_return true;
     }
 
     bool extent::truncate(volume& v, space& alloc, inode_record& node, u64 new_size) {
