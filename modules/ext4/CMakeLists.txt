@@ -111,6 +111,11 @@ astia_add_host_unit(
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/test.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/reader.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/disk.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/extent.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/indirect.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/space.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/hash.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/journal.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/main.cpp
                 ${ASTIA_EXT4_TASK_RUNTIME}
         DEPENDS ${ASTIA_KERNEL_SOURCE_DIR}/tests/support/test.hpp
@@ -133,7 +138,10 @@ astia_add_host_unit(
                 ${CMAKE_CURRENT_SOURCE_DIR}/disk.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/reader.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/space.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/extent.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/indirect.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/hash.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/journal.cpp
                 ${ASTIA_EXT4_TASK_RUNTIME}
         DEPENDS ${ASTIA_EXT4_LOCAL_HEADERS}
                 ${ASTIA_EXT4_ABI_HEADERS})
@@ -156,6 +164,7 @@ astia_add_host_unit(
                 ${CMAKE_CURRENT_SOURCE_DIR}/space.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/extent.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/indirect.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/journal.cpp
                 ${ASTIA_EXT4_TASK_RUNTIME}
         DEPENDS ${ASTIA_EXT4_LOCAL_HEADERS}
                 ${ASTIA_EXT4_ABI_HEADERS})
@@ -180,6 +189,7 @@ astia_add_host_unit(
                 ${CMAKE_CURRENT_SOURCE_DIR}/indirect.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/dir.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/hash.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/journal.cpp
                 ${ASTIA_EXT4_TASK_RUNTIME}
         DEPENDS ${ASTIA_EXT4_LOCAL_HEADERS}
                 ${ASTIA_EXT4_ABI_HEADERS})

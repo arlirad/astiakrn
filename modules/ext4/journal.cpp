@@ -1,5 +1,7 @@
 #include "journal.hpp"
 
+#include "task_result.hpp"
+
 namespace astia::ext4 {
     namespace {
         constexpr u32 super_sequence      = 0x18;
@@ -994,4 +996,313 @@ namespace astia::ext4 {
         return revoked(block, sequence);
     }
 #endif
+
+    core::task<bool> journal::read_journal_block_async(volume& v, u32 position, void* out,
+                                                       core::cltoken token) const {
+        if (!_supported || position >= _maxlen)
+            co_return false;
+
+        u64 physical = 0;
+
+        if (!task_ok(co_await extent::map_async(v, _inode, position, physical, token)) ||
+            physical == 0)
+            co_return false;
+
+        co_return task_ok(co_await v.read_home_block_async(physical, out, token));
+    }
+
+    core::task<bool> journal::write_journal_block_async(volume& v, u32 position,
+                                                        const void*   input,
+                                                        core::cltoken token) {
+        if (position >= _maxlen)
+            co_return false;
+
+        u64 physical = 0;
+
+        if (!task_ok(co_await extent::map_async(v, _inode, position, physical, token)) ||
+            physical == 0)
+            co_return false;
+
+        co_return task_ok(co_await v.write_home_block_async(physical, input, token));
+    }
+
+    core::task<bool> journal::write_superblock_async(volume& v, core::cltoken token) {
+        store_be32(_sb + super_sequence, _sequence);
+        store_be32(_sb + super_start, _start);
+        store_be32(_sb + super_head, _head);
+
+        if (_csum) {
+            store_be32(_sb + super_checksum, 0);
+
+            const u32 checksum = crc32c(~u32{0}, _sb, superblock_size);
+
+            store_be32(_sb + super_checksum, checksum);
+        }
+
+        co_return task_ok(co_await write_journal_block_async(v, 0, _sb, token));
+    }
+
+    core::task<bool> journal::write_descriptor_async(volume& v, core::cltoken token) {
+        const u32 size = tag_size();
+        const u32 end  = _block_size - (_csum ? 4 : 0);
+
+        zero_bytes(_block, _block_size);
+
+        if (12 + _tag_count * size > end)
+            co_return false;
+
+        store_be32(_block, journal_magic);
+        store_be32(_block + 4, journal_descriptor);
+        store_be32(_block + 8, _expected);
+
+        u32 offset = 12;
+
+        for (u32 i = 0; i < _tag_count; ++i) {
+            const u16 extra = i + 1 == _tag_count ? journal_flag_last_tag : 0;
+
+            serialize_tag(_block + offset, _tags[i], extra);
+
+            offset += size;
+        }
+
+        if (_csum) {
+            const u32 field = _block_size - 4;
+
+            store_be32(_block + field, 0);
+            store_be32(_block + field, crc32c(_seed, _block, _block_size));
+        }
+
+        co_return task_ok(
+            co_await write_journal_block_async(v, _descriptor, _block, token));
+    }
+
+    core::task<bool> journal::write_commit_async(volume& v, core::cltoken token) {
+        zero_bytes(_block, _block_size);
+
+        store_be32(_block, journal_magic);
+        store_be32(_block + 4, journal_commit);
+        store_be32(_block + 8, _expected);
+
+        if (_csum)
+            store_be32(_block + 16, crc32c(_seed, _block, _block_size));
+
+        co_return task_ok(co_await write_journal_block_async(v, _head, _block, token));
+    }
+
+    core::task<bool> journal::checkpoint_async(volume& v, core::cltoken token) {
+        for (u32 i = 0; i < _tag_count; ++i) {
+            if (!task_ok(co_await read_journal_block_async(v, _tags[i].position, _block,
+                                                           token)))
+                co_return false;
+
+            if ((_tags[i].flags & journal_flag_escape) != 0)
+                store_be32(_block, journal_magic);
+
+            if (!task_ok(
+                    co_await v.write_home_block_async(_tags[i].block, _block, token)))
+                co_return false;
+        }
+
+        co_return true;
+    }
+
+    core::task<bool> journal::clear_recover_async(volume& v, bool reload,
+                                                  core::cltoken token) {
+        if (reload && !v.read_superblock())
+            co_return false;
+
+        v.sb().set_feature_incompat(v.sb().feature_incompat() & ~incompat_recover);
+        v.sb().set_state(1);
+
+        co_return task_ok(co_await v.write_superblock_home_async(token));
+    }
+
+    core::task<bool> journal::begin_async(volume& v, core::cltoken token) {
+        if (!_supported || !v.writable() || _active || _start != 0)
+            co_return false;
+
+        _expected       = _sequence;
+        _descriptor     = _first;
+        _head           = next(_first);
+        _set_recover    = false;
+        _snapshot       = v.sb();
+        _snapshot_valid = true;
+
+        reset_transaction();
+
+        if ((v.sb().feature_incompat() & incompat_recover) == 0) {
+            v.sb().set_feature_incompat(v.sb().feature_incompat() | incompat_recover);
+
+            if (!task_ok(co_await v.write_superblock_home_async(token))) {
+                _snapshot_valid = false;
+
+                co_return false;
+            }
+
+            _set_recover = true;
+        }
+
+        _active = true;
+
+        co_return true;
+    }
+
+    core::task<bool> journal::stage_async(volume& v, u64 fs_block, const void* data,
+                                          core::cltoken token) {
+        if (crashed() || !_supported || data == nullptr || fs_block >= v.blocks_count())
+            co_return false;
+
+        if (!_wide && (fs_block >> 32) != 0)
+            co_return false;
+
+        if (!_active && !task_ok(co_await begin_async(v, token)))
+            co_return false;
+
+        if (_tag_count >= max_tags || _head == _descriptor ||
+            next(_head) == _descriptor) {
+            if (_deferred)
+                co_return false;
+
+            if (!task_ok(co_await commit_async(v, token)) ||
+                !task_ok(co_await begin_async(v, token)))
+                co_return false;
+
+            if (_head == _descriptor || next(_head) == _descriptor)
+                co_return false;
+        }
+
+        copy_bytes(_block, static_cast<const u8*>(data), _block_size);
+
+        u16 flags = journal_flag_same_uuid;
+
+        if (load_be32(_block) == journal_magic) {
+            store_be32(_block, 0);
+
+            flags |= journal_flag_escape;
+        }
+
+        for (u32 i = 0; i < _tag_count; ++i) {
+            if (_tags[i].block != fs_block)
+                continue;
+
+            _tags[i].flags    = flags;
+            _tags[i].checksum = _csum ? tag_checksum(_expected, _block) : 0;
+
+            co_return task_ok(
+                co_await write_journal_block_async(v, _tags[i].position, _block, token));
+        }
+
+        tag& item = _tags[_tag_count];
+
+        item.block    = fs_block;
+        item.position = _head;
+        item.flags    = flags;
+        item.checksum = _csum ? tag_checksum(_expected, _block) : 0;
+
+        if (!task_ok(co_await write_journal_block_async(v, _head, _block, token)))
+            co_return false;
+
+        ++_tag_count;
+
+        _head = next(_head);
+
+        co_return true;
+    }
+
+    core::task<bool> journal::commit_async(volume& v, core::cltoken token) {
+        if (crashed() || !_active)
+            co_return false;
+
+#if defined(ASTIA_EXT4_TEST_HOOKS)
+        if (fail_commit)
+            co_return false;
+#endif
+
+        if (_tag_count == 0) {
+            const bool had_recover = _set_recover;
+
+            _active         = false;
+            _snapshot_valid = false;
+            _set_recover    = false;
+
+            co_return had_recover ? task_ok(co_await clear_recover_async(v, false, token))
+                                  : true;
+        }
+
+        if (!task_ok(co_await write_descriptor_async(v, token)))
+            co_return false;
+
+        const u32 commit_position = _head;
+
+        if (!task_ok(co_await write_commit_async(v, token)))
+            co_return false;
+
+        _start    = _descriptor;
+        _sequence = _expected;
+        _head     = next(commit_position);
+
+        if (!task_ok(co_await write_superblock_async(v, token)))
+            co_return false;
+
+        _active         = false;
+        _snapshot_valid = false;
+
+        if (crash_after_commit) {
+            crash_observed = true;
+
+            co_return true;
+        }
+
+        if (!task_ok(co_await checkpoint_async(v, token)))
+            co_return false;
+
+        if (crash_after_checkpoint) {
+            crash_observed = true;
+
+            co_return true;
+        }
+
+        _start    = 0;
+        _sequence = sequence_after(_expected);
+        _head     = next(commit_position);
+
+        if (!task_ok(co_await write_superblock_async(v, token)))
+            co_return false;
+
+        _set_recover = false;
+
+        co_return task_ok(co_await clear_recover_async(v, false, token));
+    }
+
+    core::task<bool> journal::abort_async(volume& v, core::cltoken token) {
+        if (crashed())
+            co_return false;
+
+        reset_transaction();
+
+        _descriptor = 0;
+
+        if (!_active || !_snapshot_valid) {
+            _active         = false;
+            _snapshot_valid = false;
+            _set_recover    = false;
+
+            co_return true;
+        }
+
+        v.restore_superblock(_snapshot);
+
+        _active         = false;
+        _snapshot_valid = false;
+
+        if (!_set_recover) {
+            _set_recover = false;
+
+            co_return true;
+        }
+
+        _set_recover = false;
+
+        co_return task_ok(co_await v.write_superblock_home_async(token));
+    }
 } // namespace astia::ext4

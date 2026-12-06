@@ -28,8 +28,17 @@ namespace astia::ext4 {
         /// once.
         bool release_block(u64 block, bool& released);
 
-        bool alloc_inode(node_type_sync type, inode_record& out);
-        bool free_inode(inode_record& node);
+        bool             alloc_inode(node_type_sync type, inode_record& out);
+        bool             free_inode(inode_record& node);
+        core::task<bool> alloc_block_async(u64& block, core::cltoken token = {});
+        core::task<bool> alloc_block_in_group_async(u32 group, u64& block,
+                                                    core::cltoken token = {});
+        core::task<bool> release_block_async(u64 block, bool& released,
+                                             core::cltoken token = {});
+        core::task<bool> free_block_async(u64 block, core::cltoken token = {});
+        core::task<bool> alloc_inode_async(node_type_sync type, inode_record& out,
+                                           core::cltoken token = {});
+        core::task<bool> free_inode_async(inode_record& node, core::cltoken token = {});
 
         bool flush();
 

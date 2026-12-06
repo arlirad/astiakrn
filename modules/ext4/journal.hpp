@@ -39,11 +39,16 @@ namespace astia::ext4 {
         u32  sequence() const;
         u32  head() const;
 
-        bool begin(volume& v);
-        bool stage(volume& v, u64 fs_block, const void* data);
-        bool commit(volume& v);
-        bool abort(volume& v);
-        bool active() const;
+        bool             begin(volume& v);
+        bool             stage(volume& v, u64 fs_block, const void* data);
+        bool             commit(volume& v);
+        bool             abort(volume& v);
+        core::task<bool> begin_async(volume& v, core::cltoken token);
+        core::task<bool> stage_async(volume& v, u64 fs_block, const void* data,
+                                     core::cltoken token);
+        core::task<bool> commit_async(volume& v, core::cltoken token);
+        core::task<bool> abort_async(volume& v, core::cltoken token);
+        bool             active() const;
 
         /// While deferred, staging a block that does not fit in the current
         /// transaction fails instead of auto-committing.  Namespace operations
@@ -109,7 +114,17 @@ namespace astia::ext4 {
         bool       write_commit(volume& v);
         bool       checkpoint(volume& v);
         bool       clear_recover(volume& v, bool reload);
-        void       reset_transaction();
+        core::task<bool> read_journal_block_async(volume& v, u32 position, void* out,
+                                                  core::cltoken token) const;
+        core::task<bool> write_journal_block_async(volume& v, u32 position,
+                                                   const void*   input,
+                                                   core::cltoken token);
+        core::task<bool> write_superblock_async(volume& v, core::cltoken token);
+        core::task<bool> write_descriptor_async(volume& v, core::cltoken token);
+        core::task<bool> write_commit_async(volume& v, core::cltoken token);
+        core::task<bool> checkpoint_async(volume& v, core::cltoken token);
+        core::task<bool> clear_recover_async(volume& v, bool reload, core::cltoken token);
+        void             reset_transaction();
 
         inode_record _inode{};
         u32          _block_size   = 0;
