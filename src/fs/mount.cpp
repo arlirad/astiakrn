@@ -1,4 +1,5 @@
 #include <astia/api/errno.h>
+#include <astia/core/task.hpp>
 #include <astia/fs/mount.hpp>
 
 namespace astia::fs {
@@ -10,6 +11,11 @@ namespace astia::fs {
         (void) error;
 
         return {};
+    }
+
+    core::task<mm::shptr<open_file>> mount::open_async(const char* path, u32 flags,
+                                                       long* error) {
+        co_return open(path, flags, error);
     }
 
     mm::shptr<open_file> mount::open_verified(const char* path, u32 flags, u64 inode,
@@ -108,6 +114,32 @@ namespace astia::fs {
 
     file_type mount::node_type(const char*) const {
         return directory_unknown;
+    }
+
+    core::task<file_type> mount::node_type_async(const char* path) const {
+        co_return node_type(path);
+    }
+
+    core::task<long> mount::node_info_async(const char* path, node_info& info) const {
+        const file_type type = node_type(path);
+        if (type == directory_unknown)
+            co_return -ENOENT;
+
+        info.type       = type;
+        info.mode       = node_mode(path);
+        info.inode      = node_inode(path);
+        info.device     = device();
+        info.nlink      = 1;
+        info.uid        = node_uid(path);
+        info.gid        = node_gid(path);
+        info.timestamps = node_timestamps(path);
+
+        co_return 0;
+    }
+
+    core::task<long> mount::readlink_async(const char* path, char* buffer,
+                                           u32 capacity) const {
+        co_return readlink(path, buffer, capacity);
     }
 
     file_mode mount::node_mode(const char*) const {

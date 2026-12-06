@@ -1331,6 +1331,12 @@ namespace astia::proc {
         return compose_path_at(dirfd, path, buffer);
     }
 
+    core::task<i64> process::resolve_path_at_async(fd_t dirfd, const char* path,
+                                                   span<char> buffer,
+                                                   bool       follow_final) const {
+        co_return resolve_path_at(dirfd, path, buffer, follow_final);
+    }
+
     i64 process::copy_root(span<char> buffer) const {
         if (buffer.null() || buffer.empty())
             return -EINVAL;
@@ -1661,6 +1667,32 @@ namespace astia::fs {
 
     file_timestamps node_timestamps(const char*) {
         return {};
+    }
+
+    core::task<file_type> node_type_async(const char* path) {
+        co_return node_type(path);
+    }
+
+    core::task<long> read_symlink_async(const char* path, char* buffer, u32 capacity) {
+        co_return read_symlink(path, buffer, capacity);
+    }
+
+    core::task<long> node_info_async(const char* path, node_info& info) {
+        info.type       = node_type(path);
+        info.mode       = node_mode(path);
+        info.inode      = node_inode(path);
+        info.device     = node_device(path);
+        info.nlink      = 1;
+        info.uid        = node_uid(path);
+        info.gid        = node_gid(path);
+        info.timestamps = node_timestamps(path);
+
+        co_return info.type == directory_unknown ? -ENOENT : 0;
+    }
+
+    core::task<mm::shptr<open_file>> open_path_async(const char* path, u32 flags,
+                                                     long* error) {
+        co_return open_path(path, flags, error);
     }
 
     u32 node_device(const char* path) {

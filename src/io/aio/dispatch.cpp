@@ -1085,6 +1085,40 @@ namespace astia::io::aio::dispatch {
         return detail::resolve_at(current, raw_dirfd, path, out, capacity, follow_final);
     }
 
+    core::task<long> resolve_at_async(proc::process* current, i32 raw_dirfd,
+                                      const char* path, char* out, usz capacity,
+                                      bool follow_final) {
+        if (current == nullptr)
+            co_return -ESRCH;
+
+        long rc;
+
+        optional<i64> resolved;
+
+        if (raw_dirfd == AT_FDCWD || raw_dirfd == -1) {
+            resolved = co_await current->resolve_path_at_async(
+                fd_t{AT_FDCWD}, path, span<char>(out, capacity), follow_final);
+        }
+        else {
+            auto dirfd = mapper<fd_t>::from(raw_dirfd);
+
+            if (!dirfd.has_value)
+                co_return -EBADF;
+
+            resolved = co_await current->resolve_path_at_async(
+                dirfd.value, path, span<char>(out, capacity), follow_final);
+        }
+
+        if (!resolved)
+            co_return static_cast<long>(error_errno(resolved.error));
+
+        rc = resolved.value;
+        if (rc < 0)
+            co_return rc;
+
+        co_return detail::search_check(current, out, false);
+    }
+
     long resolve_path_for(proc::process* current, const char* path, char* out,
                           usz capacity, bool follow_final) {
         return detail::resolve_path_for(current, path, out, capacity, follow_final);

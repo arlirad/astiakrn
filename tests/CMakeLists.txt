@@ -118,6 +118,7 @@ add_library(astia_test_support STATIC
         support/interrupts_host.cpp
         support/platform_host.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/io/request_queue.cpp
+        support/task_runtime_host.cpp
 )
 set_source_files_properties(support/main.cpp
         PROPERTIES COMPILE_OPTIONS "-fno-threadsafe-statics")
@@ -1776,6 +1777,7 @@ astia_add_arena_test(astia_string_test
 astia_add_arena_test(astia_path_service_test
         path_service_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/path_service.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
         ${ASTIA_HEAP_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/placement_new.cpp

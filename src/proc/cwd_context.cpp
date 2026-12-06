@@ -265,6 +265,136 @@ namespace astia::proc {
                                      buffer.data(), buffer.size(), follow_final);
     }
 
+    core::task<i64> cwd_context::resolve_path_async(const char* path, span<char> buffer,
+                                                    bool follow_final) const {
+        if (path == nullptr || buffer.null() || buffer.empty() || path[0] == '\0')
+            co_return -EINVAL;
+
+        auto memory = mm::heap::alloc(sizeof(resolve_workspace));
+        if (!memory)
+            co_return -ENOMEM;
+
+        auto* workspace = ::new (static_cast<void*>(memory.value)) resolve_workspace{};
+        resolve_workspace_owner owner(workspace);
+
+        directory_anchor anchor;
+
+        {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            if (!copy_path(workspace->root, _root) || !copy_path(workspace->cwd, _cwd))
+                co_return -ENAMETOOLONG;
+
+            anchor = _anchor;
+        }
+
+        if (path[0] == '/') {
+            auto result = co_await fs::resolve_path_from_async(
+                workspace->root, path, buffer.data(), buffer.size(), follow_final);
+
+            co_return result ? result.value : static_cast<i64>(error_errno(result.error));
+        }
+
+        if (!fs::path_service::within_root(workspace->root, workspace->cwd))
+            co_return -ENOENT;
+
+        if (anchor.bound() &&
+            !fs::directory_matches(workspace->cwd, anchor.mount.get(), anchor.inode)) {
+            const long path_rc =
+                fs::directory_path(anchor.mount.get(), anchor.inode, workspace->full,
+                                   sizeof workspace->full);
+            if (path_rc == 0) {
+                if (!fs::path_service::within_root(workspace->root, workspace->full))
+                    co_return -ENOENT;
+
+                {
+                    arch::interrupt_spinlock_guard guard(_lock);
+
+                    if (_anchor.mount.get() == anchor.mount.get() &&
+                        _anchor.inode == anchor.inode)
+                        (void) store_path_locked(workspace->full);
+                }
+
+                (void) copy_path(workspace->cwd, workspace->full);
+            }
+            else {
+                auto type = co_await fs::node_type_async(workspace->cwd);
+
+                if (type && type.value != fs::directory_unknown) {
+                    // The recorded name now denotes some other node, so
+                    // following it would leave the process in an unrelated
+                    // directory.
+                    co_return -ENOENT;
+                }
+            }
+        }
+
+        const i64 composed = fs::path_service::compose(
+            workspace->cwd, path, span<char>(workspace->full, sizeof workspace->full));
+        if (composed < 0)
+            co_return composed;
+
+        if (!fs::path_service::within_root(workspace->root, workspace->full))
+            co_return -ENOENT;
+
+        auto result = co_await fs::resolve_path_from_async(
+            workspace->root, root_relative(workspace->root, workspace->full),
+            buffer.data(), buffer.size(), follow_final);
+
+        co_return result ? result.value : static_cast<i64>(error_errno(result.error));
+    }
+
+    core::task<i64> cwd_context::resolve_path_at_async(const char* directory,
+                                                       const char* path,
+                                                       span<char>  buffer,
+                                                       bool        follow_final) const {
+        if (path == nullptr || buffer.null() || buffer.empty())
+            co_return -EINVAL;
+
+        if (path[0] == '\0')
+            co_return -ENOENT;
+
+        if (path[0] == '/') {
+            auto result = co_await resolve_path_async(path, buffer, follow_final);
+
+            co_return result ? result.value : static_cast<i64>(error_errno(result.error));
+        }
+
+        if (directory == nullptr)
+            co_return -ENOTDIR;
+
+        auto memory = mm::heap::alloc(sizeof(resolve_workspace));
+        if (!memory)
+            co_return -ENOMEM;
+
+        auto* workspace = ::new (static_cast<void*>(memory.value)) resolve_workspace{};
+        resolve_workspace_owner owner(workspace);
+
+        {
+            arch::interrupt_spinlock_guard guard(_lock);
+
+            if (!copy_path(workspace->root, _root))
+                co_return -ENAMETOOLONG;
+        }
+
+        if (!fs::path_service::within_root(workspace->root, directory))
+            co_return -ENOENT;
+
+        const i64 composed = fs::path_service::compose(
+            directory, path, span<char>(workspace->full, sizeof workspace->full));
+        if (composed < 0)
+            co_return composed;
+
+        if (!fs::path_service::within_root(workspace->root, workspace->full))
+            co_return -ENOENT;
+
+        auto result = co_await fs::resolve_path_from_async(
+            workspace->root, root_relative(workspace->root, workspace->full),
+            buffer.data(), buffer.size(), follow_final);
+
+        co_return result ? result.value : static_cast<i64>(error_errno(result.error));
+    }
+
     i64 cwd_context::resolve_path_at(const char* directory, const char* path,
                                      span<char> buffer, bool follow_final) const {
         if (path == nullptr || buffer.null() || buffer.empty())

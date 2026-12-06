@@ -13,6 +13,7 @@ add_library(fs STATIC
         mount.cpp
         device_registry.cpp
         path_service.cpp
+        path_service_async.cpp
         filesystems/initrd/initrd.cpp
         filesystems/overlay/overlay.cpp
         initrd_init.cpp
