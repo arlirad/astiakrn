@@ -273,7 +273,7 @@ astia::core::task<void> module_main() {
     const long mount_rc = astia::fs::mount_type("devfs", "/dev");
 
     if (mount_rc < 0) {
-        astia::module::log_u64("devfs", "mount_type /dev rc", static_cast<u64>(-mount_rc));
+        astia::module::log_u64("devfs", "mount_type /dev rc", static_cast<astia::u64>(-mount_rc));
 
         co_return astia::error_t::eio;
     }
