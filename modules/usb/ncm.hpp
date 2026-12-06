@@ -11,6 +11,7 @@ namespace astia::usb::ncm {
 
     constexpr uint8_t request_set_packet_filter  = 0x43;
     constexpr uint8_t request_get_ntb_parameters = 0x80;
+    constexpr uint8_t request_set_crc_mode       = 0x8a;
     constexpr uint8_t request_get_net_address    = 0x81;
     constexpr uint8_t request_set_ntb_format     = 0x84;
     constexpr uint8_t request_set_ntb_input_size = 0x86;
@@ -19,6 +20,9 @@ namespace astia::usb::ncm {
     constexpr uint16_t packet_filter_multicast     = 1u << 1;
     constexpr uint16_t packet_filter_all_multicast = 1u << 2;
     constexpr uint16_t packet_filter_broadcast     = 1u << 3;
+
+    constexpr uint16_t ntb16_supported = 1u << 0;
+    constexpr uint16_t ntb32_supported = 1u << 1;
 
     constexpr uint32_t nth16_signature     = 0x484d434e;
     constexpr uint32_t ndp16_signature     = 0x304d434e;
@@ -127,6 +131,10 @@ namespace astia::usb::ncm {
         out_max = le32(data + 16);
 
         return in_max >= 2048 && out_max >= 2048;
+    }
+
+    inline uint16_t ntb_formats(const uint8_t* data) {
+        return data == nullptr ? 0 : le16(data + 2);
     }
 
     inline void make_ntb_input_size(uint8_t* data, uint32_t size) {
