@@ -1900,6 +1900,16 @@ namespace astia::usb::xhci {
                                     (static_cast<uint64_t>(frame[12]) << 8) |
                                         frame[13]);
 
+                                if (data_length >= 54 && frame[12] == 0x86 &&
+                                    frame[13] == 0xdd) {
+                                    astia::module::log_u64(
+                                        "usb", "ncm rx ipv6 next", frame[20]);
+                                    if (frame[20] == 58)
+                                        astia::module::log_u64(
+                                            "usb", "ncm rx icmp6 type",
+                                            frame[14 + 40]);
+                                }
+
                                 if (data_length >= 34 && frame[12] == 0x08 &&
                                     frame[13] == 0x00) {
                                     const uint8_t* ip = frame + 14;
