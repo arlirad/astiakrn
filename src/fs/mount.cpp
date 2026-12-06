@@ -13,6 +13,7 @@ namespace astia::fs {
         return {};
     }
 
+    ASTIA_NO_VPTR
     core::task<mm::shptr<open_file>> mount::open(const char* path, u32 flags,
                                                  long* error) {
         co_return open_sync(path, flags, error);
@@ -118,10 +119,12 @@ namespace astia::fs {
         return directory_unknown;
     }
 
+    ASTIA_NO_VPTR
     core::task<file_type> mount::node_type(const char* path) const {
         co_return node_type_sync(path);
     }
 
+    ASTIA_NO_VPTR
     core::task<long> mount::node_info(const char* path, node_metadata& info) const {
         const file_type type = node_type_sync(path);
         if (type == directory_unknown)
@@ -139,88 +142,106 @@ namespace astia::fs {
         co_return 0;
     }
 
+    ASTIA_NO_VPTR
     core::task<long> mount::read_symlink(const char* path, char* buffer,
                                          u32 capacity) const {
         co_return readlink_sync(path, buffer, capacity);
     }
 
+    ASTIA_NO_VPTR
     core::task<long> mount::read_directory(const char* path, u64 index, char* name,
                                            u32 capacity, file_type* type, u64* inode) {
         co_return read_directory_sync(path, index, name, capacity, type, inode);
     }
 
+    ASTIA_NO_VPTR
     core::task<long> mount::read_directory_node(u64 inode, u64 index, char* name,
                                                 u32 capacity, file_type* type,
                                                 u64* out_inode) {
         co_return read_directory_node_sync(inode, index, name, capacity, type, out_inode);
     }
 
+    ASTIA_NO_VPTR
     core::task<long> mount::mkdir(const char*                path,
                                   const creation_attributes& attributes) {
         co_return mkdir_sync(path, attributes);
     }
 
+    ASTIA_NO_VPTR
     core::task<long> mount::mkfifo(const char*                path,
                                    const creation_attributes& attributes) {
         co_return mkfifo_sync(path, attributes);
     }
 
+    ASTIA_NO_VPTR
     core::task<long> mount::unlink(const char* path, bool directory) {
         co_return unlink_sync(path, directory);
     }
 
+    ASTIA_NO_VPTR
     core::task<long> mount::unlink_verified(const char* path, bool directory, u64 inode) {
         co_return unlink_verified_sync(path, directory, inode);
     }
 
+    ASTIA_NO_VPTR
     core::task<long> mount::symlink(const char* target, const char* path,
                                     const creation_attributes& attributes) {
         co_return symlink_sync(target, path, attributes);
     }
 
+    ASTIA_NO_VPTR
     core::task<mm::shptr<open_file>> mount::open_verified(const char* path, u32 flags,
                                                           u64 inode, long* error) {
         co_return open_verified_sync(path, flags, inode, error);
     }
 
+    ASTIA_NO_VPTR
     core::task<mm::shptr<open_file>>
     mount::open_creating(const char* path, u32 flags,
                          const creation_attributes& attributes, long* error) {
         co_return open_creating_sync(path, flags, attributes, error);
     }
 
+    ASTIA_NO_VPTR
     core::task<mm::shptr<open_file>>
     mount::open_creating_verified(const char* path, u32 flags, u64 inode,
                                   const creation_attributes& attributes, long* error) {
         co_return open_creating_verified_sync(path, flags, inode, attributes, error);
     }
 
+    ASTIA_NO_VPTR
     core::task<long> mount::rename(const char* old_path, const char* new_path) {
         co_return rename_sync(old_path, new_path);
     }
 
+    ASTIA_NO_VPTR
     core::task<long> mount::rename_verified(const char* old_path, const char* new_path,
                                             u64 inode) {
         co_return rename_verified_sync(old_path, new_path, inode);
     }
 
+    ASTIA_NO_VPTR
     core::task<long> mount::link(const char* old_path, const char* new_path) {
         co_return link_sync(old_path, new_path);
     }
 
+    ASTIA_NO_VPTR
     core::task<long> mount::chmod(const char* path, file_permissions permissions) {
         co_return chmod_sync(path, permissions);
     }
 
+    ASTIA_NO_VPTR
     core::task<long> mount::chmod_verified(const char* path, u64 inode,
                                            file_permissions permissions) {
         co_return chmod_verified_sync(path, inode, permissions);
     }
 
+    ASTIA_NO_VPTR
     core::task<long> mount::chown(const char* path, uid_t uid, gid_t gid) {
         co_return chown_sync(path, uid, gid);
     }
 
+    ASTIA_NO_VPTR
     core::task<long> mount::chown_verified(const char* path, u64 inode, uid_t uid,
                                            gid_t gid) {
         co_return chown_verified_sync(path, inode, uid, gid);

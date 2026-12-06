@@ -4,6 +4,12 @@
 #include <astia/core/task.hpp>
 #include <astia/fs.hpp>
 
+#if defined(__clang__)
+#define ASTIA_NO_VPTR __attribute__((no_sanitize("vptr")))
+#else
+#define ASTIA_NO_VPTR
+#endif
+
 namespace astia::fs {
     namespace detail {
         /// Mount identity for st_dev.  Registry slots are recycled by
@@ -132,44 +138,65 @@ namespace astia::fs {
         /// modules built against older headers keep their vtable slots.  The
         /// base implementations perform the synchronous call inline; a
         /// storage-backed filesystem overrides them and parks the operation.
+        ASTIA_NO_VPTR
         virtual core::task<mm::shptr<open_file>> open(const char* path, u32 flags,
                                                       long* error = nullptr);
-        virtual core::task<file_type>            node_type(const char* path) const;
+        ASTIA_NO_VPTR
+        virtual core::task<file_type> node_type(const char* path) const;
+        ASTIA_NO_VPTR
         virtual core::task<long> node_info(const char* path, node_metadata& info) const;
+        ASTIA_NO_VPTR
         virtual core::task<long> read_symlink(const char* path, char* buffer,
                                               u32 capacity) const;
+        ASTIA_NO_VPTR
         virtual core::task<long> read_directory(const char* path, u64 index, char* name,
                                                 u32 capacity, file_type* type,
                                                 u64* inode);
+        ASTIA_NO_VPTR
         virtual core::task<long> read_directory_node(u64 inode, u64 index, char* name,
                                                      u32 capacity, file_type* type,
                                                      u64* out_inode);
+        ASTIA_NO_VPTR
         virtual core::task<long> mkdir(const char*                path,
                                        const creation_attributes& attributes);
+        ASTIA_NO_VPTR
         virtual core::task<long> mkfifo(const char*                path,
                                         const creation_attributes& attributes);
+        ASTIA_NO_VPTR
         virtual core::task<long> unlink(const char* path, bool directory);
+        ASTIA_NO_VPTR
         virtual core::task<long> unlink_verified(const char* path, bool directory,
                                                  u64 inode);
+        ASTIA_NO_VPTR
         virtual core::task<long> symlink(const char* target, const char* path,
                                          const creation_attributes& attributes);
+        ASTIA_NO_VPTR
         virtual core::task<mm::shptr<open_file>>
         open_verified(const char* path, u32 flags, u64 inode, long* error = nullptr);
+        ASTIA_NO_VPTR
         virtual core::task<mm::shptr<open_file>>
         open_creating(const char* path, u32 flags, const creation_attributes& attributes,
                       long* error = nullptr);
+        ASTIA_NO_VPTR
         virtual core::task<mm::shptr<open_file>>
         open_creating_verified(const char* path, u32 flags, u64 inode,
                                const creation_attributes& attributes,
                                long*                      error = nullptr);
+        ASTIA_NO_VPTR
         virtual core::task<long> rename(const char* old_path, const char* new_path);
+        ASTIA_NO_VPTR
         virtual core::task<long> rename_verified(const char* old_path,
                                                  const char* new_path, u64 inode);
+        ASTIA_NO_VPTR
         virtual core::task<long> link(const char* old_path, const char* new_path);
+        ASTIA_NO_VPTR
         virtual core::task<long> chmod(const char* path, file_permissions permissions);
+        ASTIA_NO_VPTR
         virtual core::task<long> chmod_verified(const char* path, u64 inode,
                                                 file_permissions permissions);
+        ASTIA_NO_VPTR
         virtual core::task<long> chown(const char* path, uid_t uid, gid_t gid);
+        ASTIA_NO_VPTR
         virtual core::task<long> chown_verified(const char* path, u64 inode, uid_t uid,
                                                 gid_t gid);
 
