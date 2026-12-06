@@ -124,7 +124,8 @@ namespace astia::usb::ncm {
     inline bool parse_parameters(const uint8_t* data, uint32_t length, uint32_t& in_max,
                                  uint32_t& out_max, uint16_t* out_divisor = nullptr,
                                  uint16_t* out_remainder = nullptr,
-                                 uint16_t* out_alignment = nullptr) {
+                                 uint16_t* out_alignment = nullptr,
+                                 uint16_t* out_datagrams = nullptr) {
         if (data == nullptr || length < 28 || le16(data) < 28 ||
             (le16(data + 2) & 1u) == 0)
             return false;
@@ -138,6 +139,8 @@ namespace astia::usb::ncm {
             *out_remainder = le16(data + 22);
         if (out_alignment != nullptr)
             *out_alignment = le16(data + 24);
+        if (out_datagrams != nullptr)
+            *out_datagrams = le16(data + 26);
 
         return in_max >= 2048 && out_max >= 2048;
     }
@@ -168,7 +171,8 @@ namespace astia::usb::ncm {
                            uint32_t frame_length, uint32_t& total_length,
                            uint16_t sequence = 0, uint16_t output_divisor = 4,
                            uint16_t output_remainder = 0,
-                           uint16_t output_alignment = 4) {
+                           uint16_t output_alignment = 4,
+                           uint16_t output_datagrams = 40) {
         constexpr uint32_t nth_length = 12;
         constexpr uint32_t ndp_length = 16;
 
@@ -186,8 +190,17 @@ namespace astia::usb::ncm {
                    (14 % modulus)) %
                       modulus
                 : (modulus - (14 % modulus)) % modulus;
+        // Linux cdc_ncm reserves the full NDP area derived from
+        // wNtbOutMaxDatagrams and places the first datagram after it.  Some
+        // gadget parsers expect that layout even though the DPE index is
+        // authoritative.
+        uint32_t datagrams = output_datagrams == 0 ? 40 : output_datagrams;
+        if (datagrams > 64)
+            datagrams = 64;
+
+        const uint32_t ndp_area = 8 + (datagrams + 1) * 4;
         const uint32_t frame_offset =
-            align_up(ndp_offset + ndp_length, modulus) + remainder;
+            align_up(ndp_offset + ndp_area, modulus) + remainder;
 
         if (data == nullptr || frame == nullptr || capacity < frame_offset ||
             frame_length < 14 || frame_length > capacity - frame_offset)
