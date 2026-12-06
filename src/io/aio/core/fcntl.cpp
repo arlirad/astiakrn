@@ -1,6 +1,62 @@
+#include <astia/fs/mount.hpp>
+
 #include "common.hpp"
+#include "fs/locks.hpp"
 
 namespace astia::io::aio::operations {
+    namespace {
+        /// Apply an F_GETLK/F_SETLK/F_SETLKW request.  The byte range is
+        /// relative to the start of the file; SEEK_CUR/SEEK_END would need
+        /// the stream position, which the userspace layer resolves itself.
+        long record_lock(const fs::open_file& handle, proc::process& current,
+                         astia_sqe sqe) {
+            if (sqe.length != sizeof(astia_flock))
+                return -EINVAL;
+
+            const auto user = memory::user_ptr<astia_flock>(sqe.address).validate();
+            if (!user)
+                return -EFAULT;
+
+            astia_flock request{};
+
+            if (!memory::copy_in(&request, user.value.bytes()))
+                return -EFAULT;
+
+            if (request.l_whence != 0 || request.l_start < 0 || request.l_len < 0)
+                return -EINVAL;
+
+            const u32 device =
+                handle.mount_owner() != nullptr ? handle.mount_owner()->device() : 0;
+            const u64 inode  = fs::node_inode(handle);
+            const u32 pid    = raw_id(current.pid());
+            const u64 start  = static_cast<u64>(request.l_start);
+            const u64 length = static_cast<u64>(request.l_len);
+
+            if (sqe.op_flags == ASTIA_F_GETLK) {
+                fs::locks::conflict found{};
+
+                const long rc = fs::locks::get(device, inode, pid, request.l_type, start,
+                                               length, found);
+
+                if (rc < 0)
+                    return rc;
+
+                request.l_type   = static_cast<int16_t>(found.type);
+                request.l_start  = static_cast<int64_t>(found.start);
+                request.l_len    = static_cast<int64_t>(found.length);
+                request.l_pid    = static_cast<int32_t>(found.pid);
+                request.l_whence = 0;
+
+                if (!memory::copy_out(user.value.bytes(), &request))
+                    return -EFAULT;
+
+                return 0;
+            }
+
+            return fs::locks::set(device, inode, pid, request.l_type, start, length);
+        }
+    } // namespace
+
     struct fcntl : handler<fcntl, opcode::fcntl> {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
@@ -72,6 +128,13 @@ namespace astia::io::aio::operations {
                          : 0u));
 
                 co_return 0;
+            }
+            case ASTIA_F_GETLK:
+            case ASTIA_F_SETLK:
+            case ASTIA_F_SETLKW: {
+                auto handle = current->descriptor(mapped.value);
+
+                co_return static_cast<i32>(record_lock(*handle, *current, sqe));
             }
             default:
                 co_return -EINVAL;

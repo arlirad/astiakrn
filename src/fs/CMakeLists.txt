@@ -9,6 +9,7 @@ add_library(fs STATIC
         fs.cpp
         open_file.cpp
         file.cpp
+        locks.cpp
         mount.cpp
         device_registry.cpp
         path_service.cpp

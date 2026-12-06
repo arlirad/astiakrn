@@ -51,6 +51,8 @@ namespace astia {
             return ENOENT;
         case error_t::enomem:
             return ENOMEM;
+        case error_t::enolck:
+            return ENOLCK;
         case error_t::emfile:
             return EMFILE;
         case error_t::enfile:
