@@ -44,6 +44,7 @@ namespace astia::usb::xhci {
         constexpr unsigned endpoint_control            = 1;
         constexpr unsigned operational_run_stop        = 1u;
         constexpr unsigned operational_host_reset      = 1u << 1;
+        constexpr unsigned operational_interrupt_enable = 1u << 2;
         constexpr unsigned status_halted               = 1u;
         constexpr unsigned status_controller_not_ready = 1u << 11;
         constexpr unsigned port_connected              = 1u;
@@ -238,12 +239,19 @@ namespace astia::usb::xhci {
             astia::atomic<bool>   hotplug_running_{false};
             astia::atomic<bool>   hotplug_exited_{false};
             astia::atomic<bool>   port_change_pending_{false};
+            astia::atomic<bool>   irq_seen_{false};
             bool                  hotplug_started_ = false;
             device_model          active_device_{};
             uint8_t               active_port_        = 0;
             active_kind           active_device_kind_ = active_kind::none;
             uint64_t              ports_tried_[4]{};
             uint8_t               port_attempts_[256]{};
+
+            // `device_model` is ~100 KiB; a value-initialised temporary would
+            // be materialised on the stack of a 64 KiB kernel thread.
+            static void reset_device(device_model& device) {
+                __builtin_memset(&device, 0, sizeof(device));
+            }
 
             bool port_tried(uint8_t port) const {
                 return ((ports_tried_[port / 64] >> (port % 64)) & 1) != 0;
@@ -314,12 +322,14 @@ namespace astia::usb::xhci {
                     active_device_kind_ = active_kind::none;
                 }
 
-                active_device_ = {};
+                reset_device(active_device_);
 
                 astia::module::log_u64("usb", "hotplug detached", port);
             }
 
-            bool attach_port(uint8_t port) {
+            // Kept out of line: the hotplug worker runs on a 64 KiB
+            // kernel stack and only the scan path needs to be small.
+            [[gnu::noinline]] bool attach_port(uint8_t port) {
                 astia::module::log_u64("usb", "hotplug attach", port);
 
                 if (!enumerate(port, active_device_)) {
@@ -396,7 +406,7 @@ namespace astia::usb::xhci {
                     slot_ = 0;
                 }
 
-                active_device_ = {};
+                reset_device(active_device_);
 
                 return false;
             }
@@ -417,6 +427,13 @@ namespace astia::usb::xhci {
             void service_hotplug() {
                 if (!started_ || quarantined_)
                     return;
+
+                if (irq_seen_.exchange(false, astia::memory_order::acq_rel))
+                    astia::module::log("usb", "xhci irq delivered");
+
+                // Keep the ring moving even when nobody else polls it; this
+                // is what re-arms the interrupter after an event burst.
+                service_events();
 
                 uint8_t active = 0;
 
@@ -815,6 +832,32 @@ namespace astia::usb::xhci {
                 }
             }
 
+            // Thread-context counterpart of the handler: consume whatever is
+            // already in the ring and acknowledge the interrupter.  Without
+            // this an event burst can leave EHB set with IP pending, which
+            // suppresses every later MSI until something consumes the ring.
+            void service_events() {
+                astia::arch::interrupt_spinlock_guard guard(event_lock_);
+
+                drain_events();
+
+                if (!irq_active_.load(astia::memory_order::acquire) ||
+                    !runtime_.mapped())
+                    return;
+
+                // Always re-arm: the controller sets EHB on every event
+                // write, including suppressed ones, and only an ERDP write
+                // clears it.  Draining nothing would leave it latched.
+                runtime_.write<uint64_t>(
+                    0x18, (event_physical_ + event_dequeue_ * sizeof(trb)) |
+                              (uint64_t{1} << 3));
+
+                const uint32_t iman = runtime_.read<uint32_t>(0x00);
+
+                runtime_.write<uint32_t>(
+                    0x00, iman | interrupter_pending | interrupter_enable);
+            }
+
             static void irq_entry(void* context) {
                 static_cast<controller*>(context)->interrupt();
             }
@@ -824,6 +867,7 @@ namespace astia::usb::xhci {
                     return;
 
                 irq_depth_.fetch_add(1, astia::memory_order::acq_rel);
+                irq_seen_.store(true, astia::memory_order::release);
 
                 astia::arch::interrupt_spinlock_guard guard(event_lock_);
 
@@ -870,6 +914,11 @@ namespace astia::usb::xhci {
                     return false;
                 }
 
+                astia::module::log_u64(
+                    "usb", "xhci msix control",
+                    astia::hw::pci_read16(
+                        *pci_, static_cast<uint16_t>(pci_->interrupt.capability + 2)));
+
                 return true;
             }
 
@@ -899,11 +948,26 @@ namespace astia::usb::xhci {
                 runtime_.write<uint32_t>(0x00,
                                          (iman & ~interrupter_pending) |
                                              interrupter_enable);
+
+                // IMAN.IE only enables this interrupter; USBCMD.INTE is the
+                // global gate and stays clear until an IRQ route exists.
+                const uint32_t command = common_.read<uint32_t>(operational(0));
+
+                common_.write<uint32_t>(operational(0),
+                                        command | operational_interrupt_enable);
             }
 
             void disable_interrupter() {
-                if (runtime_.mapped())
-                    runtime_.write<uint32_t>(0x00, 0);
+                if (!runtime_.mapped())
+                    return;
+
+                const uint32_t command = common_.read<uint32_t>(operational(0));
+
+                if ((command & operational_interrupt_enable) != 0)
+                    common_.write<uint32_t>(
+                        operational(0), command & ~operational_interrupt_enable);
+
+                runtime_.write<uint32_t>(0x00, 0);
             }
 
             bool wait_command(uint64_t command_address, uint8_t* slot_result = nullptr) {
