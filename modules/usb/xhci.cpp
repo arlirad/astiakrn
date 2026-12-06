@@ -117,6 +117,20 @@ namespace astia::usb::xhci {
             return event.status.get() & 0x00ffffffu;
         }
 
+        uint32_t internet_checksum(const uint8_t* data, uint32_t length,
+                                   uint32_t sum = 0) {
+            for (uint32_t index = 0; index + 1 < length; index += 2)
+                sum += (static_cast<uint32_t>(data[index]) << 8) | data[index + 1];
+
+            if ((length & 1u) != 0)
+                sum += static_cast<uint32_t>(data[length - 1]) << 8;
+
+            while ((sum >> 16) != 0)
+                sum = (sum & 0xffffu) + (sum >> 16);
+
+            return sum;
+        }
+
         bool keyboard_tty_put(void*, uint8_t value) {
             return astia::dev::tty_input_write(value);
         }
@@ -213,6 +227,7 @@ namespace astia::usb::xhci {
             uint16_t                  ncm_out_divisor_              = 4;
             uint16_t                  ncm_out_remainder_            = 0;
             uint16_t                  ncm_out_alignment_            = 4;
+            uint8_t                   ncm_host_mac_[6]              = {0x02, 0, 0, 0, 0, 1};
             uint8_t                   rndis_bulk_out_id_            = 0;
             uint16_t                  rndis_bulk_in_packet_         = 0;
             uint16_t                  rndis_bulk_out_packet_        = 0;
@@ -1542,11 +1557,9 @@ namespace astia::usb::xhci {
                         (static_cast<uint64_t>(input < 0 ? 1 : 0) << 1) |
                             (filter < 0 ? 1 : 0));
 
-                const uint8_t address[6] = {0x02, 0, 0, 0, 0, 1};
-
                 rndis_device_.initialize("ncm", this);
                 rndis_device_.set_kind(astia::net::link_kind::ethernet);
-                rndis_device_.set_mac(address);
+                rndis_device_.set_mac(ncm_host_mac_);
                 rndis_device_.set_mtu(1500);
                 rndis_device_.add_link_flags(astia::net::link_up);
                 rndis_device_.set_generation(1);
@@ -1771,6 +1784,41 @@ namespace astia::usb::xhci {
                             astia::module::log_u64("usb", "ncm tx ip proto", ip[9]);
                             astia::module::log_u64("usb", "ncm tx ip src", source);
                             astia::module::log_u64("usb", "ncm tx ip dst", destination);
+                            astia::module::log_u64(
+                                "usb", "ncm tx ip csum",
+                                internet_checksum(ip, 20));
+
+                            if (ip[9] == 17) {
+                                const uint8_t* udp = ip + 20;
+                                const uint32_t udp_length =
+                                    (static_cast<uint32_t>(udp[4]) << 8) | udp[5];
+
+                                uint32_t sum = internet_checksum(ip + 12, 8);
+
+                                sum += 17;
+                                sum += udp_length;
+                                sum = internet_checksum(udp, udp_length, sum);
+
+                                astia::module::log_u64(
+                                    "usb", "ncm tx udp ports",
+                                    (static_cast<uint64_t>(udp[0]) << 24) |
+                                        (static_cast<uint64_t>(udp[1]) << 16) |
+                                        (static_cast<uint64_t>(udp[2]) << 8) |
+                                        udp[3]);
+                                astia::module::log_u64("usb", "ncm tx udp csum",
+                                                       sum);
+
+                                if (ip[2] == 0x01 && ip[3] >= 0x00 &&
+                                    request.length >= 14 + 20 + 8 + 240 + 3) {
+                                    const uint8_t* dhcp = frame + 14 + 20 + 8;
+
+                                    if (dhcp[0] == 1 && dhcp[1] == 1 &&
+                                        dhcp[2] == 6)
+                                        astia::module::log_u64(
+                                            "usb", "ncm tx dhcp type",
+                                            dhcp[240 + 2]);
+                                }
+                            }
                         }
                     }
                 }
@@ -2111,6 +2159,71 @@ namespace astia::usb::xhci {
                 return true;
             }
 
+            bool read_ncm_host_mac(const device_model& device) {
+                const uint8_t* configuration = enumerator_.configuration_bytes();
+                const uint32_t total = device.configurations[0].total_length;
+
+                if (configuration == nullptr || total < 11)
+                    return false;
+
+                uint8_t string_index = 0;
+
+                for (uint32_t offset = 0; offset + 3 <= total;) {
+                    const uint8_t length = configuration[offset];
+
+                    if (length < 2)
+                        break;
+
+                    // CDC Ethernet Networking functional descriptor.
+                    if (length >= 4 && configuration[offset + 1] == 0x24 &&
+                        configuration[offset + 2] == 0x0f) {
+                        string_index = configuration[offset + 3];
+                        break;
+                    }
+
+                    offset += length;
+                }
+
+                if (string_index == 0)
+                    return false;
+
+                uint8_t string[256]{};
+                const setup_packet request{
+                    0x80, 6, static_cast<uint16_t>(0x0300u | string_index), 0x0409,
+                    static_cast<uint16_t>(sizeof string)};
+
+                const int received = control_transfer(
+                    slot_, request, device.descriptor.max_packet_size0, string,
+                    static_cast<uint16_t>(sizeof string));
+
+                if (received < 4 || string[1] != 3)
+                    return false;
+
+                uint8_t digits[12]{};
+                unsigned count = 0;
+
+                for (int index = 2; index + 1 < received && count < 12; index += 2) {
+                    const uint8_t character = string[index];
+
+                    if (character >= '0' && character <= '9')
+                        digits[count++] = static_cast<uint8_t>(character - '0');
+                    else if (character >= 'A' && character <= 'F')
+                        digits[count++] = static_cast<uint8_t>(character - 'A' + 10);
+                    else if (character >= 'a' && character <= 'f')
+                        digits[count++] = static_cast<uint8_t>(character - 'a' + 10);
+                }
+
+                if (count != 12)
+                    return false;
+
+                for (unsigned index = 0; index < 6; ++index) {
+                    ncm_host_mac_[index] = static_cast<uint8_t>(
+                        (digits[index * 2] << 4) | digits[index * 2 + 1]);
+                }
+
+                return true;
+            }
+
             bool start_ncm(uint8_t port, const device_model& device) {
                 if (device.configuration_count == 0)
                     return false;
@@ -2125,6 +2238,20 @@ namespace astia::usb::xhci {
 
                 ncm_control_interface_ = pair.control->number;
                 ncm_data_interface_    = pair.data->number;
+
+                if (read_ncm_host_mac(device))
+                    astia::module::log("usb", "ncm host mac from descriptor");
+                else
+                    astia::module::log("usb", "ncm host mac unavailable");
+
+                astia::module::log_u64(
+                    "usb", "ncm host mac",
+                    (static_cast<uint64_t>(ncm_host_mac_[0]) << 40) |
+                        (static_cast<uint64_t>(ncm_host_mac_[1]) << 32) |
+                        (static_cast<uint64_t>(ncm_host_mac_[2]) << 24) |
+                        (static_cast<uint64_t>(ncm_host_mac_[3]) << 16) |
+                        (static_cast<uint64_t>(ncm_host_mac_[4]) << 8) |
+                        ncm_host_mac_[5]);
 
                 astia::module::log_u64(
                     "usb", "ncm interfaces",
