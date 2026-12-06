@@ -70,6 +70,25 @@ namespace astia::log::detail {
             field(record, micros % microseconds_per_second, 6, '0');
         }
 
+        /// ANSI SGR that colours only the severity tag, not the rest of the
+        /// line.  Terminals without colour support drop the escape.
+        const char* level_colour(level severity) {
+            switch (severity) {
+            case level::debug:
+                return "\x1b[90m";
+            case level::info:
+                return "\x1b[32m";
+            case level::warning:
+                return "\x1b[33m";
+            case level::error:
+                return "\x1b[31m";
+            case level::panic:
+                return "\x1b[97;41m";
+            }
+
+            return "";
+        }
+
         /// The severity, right-aligned in five columns: ` INFO`, `ERROR`.
         void level_field(record_builder& record, level severity) {
             const char* word = level_name(severity);
@@ -84,8 +103,20 @@ namespace astia::log::detail {
                 record.append(' ');
             }
 
+            const char* colour = level_colour(severity);
+
+            for (u32 i = 0; colour[i] != '\0'; ++i) {
+                record.append(colour[i]);
+            }
+
             for (u32 i = 0; i < length; ++i) {
                 record.append(word[i]);
+            }
+
+            constexpr char reset[] = "\x1b[0m";
+
+            for (u32 i = 0; reset[i] != '\0'; ++i) {
+                record.append(reset[i]);
             }
         }
 
