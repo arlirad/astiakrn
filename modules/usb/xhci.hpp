@@ -943,16 +943,54 @@ namespace astia::usb::xhci {
             : transport_(transport) {}
 
         bool run(uint8_t port, uint8_t address, device_model& result) {
+            usb_speed speed  = usb_speed::full;
+            bool      early  = false;
+
+            if (attempt(port, address, 0, result, speed, early))
+                return true;
+
+            // A full-speed device may report an EP0 packet size of 16, 32 or
+            // 64 even though the reset default is 8.  A marginal link that
+            // trains at full speed otherwise stalls the first GET_DESCRIPTOR;
+            // retry with the remaining sizes like the USB core does.
+            if (!early || speed != usb_speed::full)
+                return false;
+
+            constexpr uint16_t retry_packets[] = {16, 32, 64};
+
+            for (uint16_t packet : retry_packets) {
+                if (packet == initial_control_packet_size(speed))
+                    continue;
+
+                early = false;
+
+                if (attempt(port, address, packet, result, speed, early))
+                    return true;
+
+                if (!early || speed != usb_speed::full)
+                    break;
+            }
+
+            return false;
+        }
+
+        private:
+        bool attempt(uint8_t port, uint8_t address, uint16_t ep0_override,
+                     device_model& result, usb_speed& speed, bool& early) {
+            early = false;
             session_.clear();
 
             for (uint8_t& byte : descriptor_) {
                 byte = 0;
             }
 
-            usb_speed speed = usb_speed::full;
+            speed = usb_speed::full;
 
             if (!transport_.reset_port(port, speed))
                 return false;
+
+            const uint16_t ep0 = ep0_override != 0 ? ep0_override
+                                                   : initial_control_packet_size(speed);
 
             uint8_t slot = 0;
 
@@ -961,8 +999,7 @@ namespace astia::usb::xhci {
 
             slot_transaction transaction(transport_, slot);
 
-            if (!transport_.address_device(slot, true, port, speed,
-                                           initial_control_packet_size(speed)))
+            if (!transport_.address_device(slot, true, port, speed, ep0))
                 return false;
 
             if (!session_.begin(slot, port, address, speed))
@@ -987,19 +1024,27 @@ namespace astia::usb::xhci {
 
                 const uint16_t max_packet_size =
                     session_.device().descriptor.max_packet_size0 == 0
-                        ? 8
+                        ? ep0
                         : session_.device().descriptor.max_packet_size0;
 
                 const int transferred = transport_.control_transfer(
                     slot, setup, max_packet_size, descriptor_,
                     static_cast<uint16_t>(sizeof descriptor_));
 
-                if (transferred < 0 || static_cast<unsigned>(transferred) > length)
+                if (transferred < 0 || static_cast<unsigned>(transferred) > length) {
+                    // Only a stall on the very first descriptor is worth
+                    // retrying with another endpoint-zero size.
+                    early = session_.phase() == enumeration_phase::device_descriptor_short;
+
                     return false;
+                }
 
                 if (!session_.complete(length == 0 ? nullptr : descriptor_,
-                                       static_cast<uint16_t>(transferred)))
+                                       static_cast<uint16_t>(transferred))) {
+                    early = session_.phase() == enumeration_phase::device_descriptor_short;
+
                     return false;
+                }
 
                 if (session_.phase() == enumeration_phase::complete)
                     break;
