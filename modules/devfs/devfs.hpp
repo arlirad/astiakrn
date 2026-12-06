@@ -11,8 +11,8 @@ namespace astia::fs::filesystems {
         public:
         mm::shptr<open_file> open_sync(const char* path, u32 flags,
                                        long* error = nullptr) override;
-        mm::shptr<open_file> open_verified(const char* path, u32 flags, u64 inode,
-                                           long* error = nullptr) override;
+        mm::shptr<open_file> open_verified_sync(const char* path, u32 flags, u64 inode,
+                                                long* error = nullptr) override;
         file_type            node_type_sync(const char* path) const override;
         file_mode            node_mode(const char* path) const override;
         u64                  node_inode(const char* path) const override;

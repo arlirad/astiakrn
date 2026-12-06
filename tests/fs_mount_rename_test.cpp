@@ -68,18 +68,18 @@ namespace {
 
     void prepare_directory(const char* path) {
         (void) astia::fs::unmount_type(path);
-        (void) astia::fs::remove_path(path, true);
-        ASTIA_CHECK(astia::fs::make_directory(path, directory_attributes()) == 0);
+        (void) astia::fs::remove_path_sync(path, true);
+        ASTIA_CHECK(astia::fs::make_directory_sync(path, directory_attributes()) == 0);
     }
 
     void prepare_parent(const char* path) {
-        (void) astia::fs::remove_path(path, true);
-        ASTIA_CHECK(astia::fs::make_directory(path, directory_attributes()) == 0);
+        (void) astia::fs::remove_path_sync(path, true);
+        ASTIA_CHECK(astia::fs::make_directory_sync(path, directory_attributes()) == 0);
     }
 
     void write_text(const char* path, const char* text) {
-        auto file =
-            astia::fs::open_creating(path, ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY, {});
+        auto file = astia::fs::open_creating_sync(
+            path, ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY, {});
 
         ASTIA_CHECK(file);
 
@@ -104,7 +104,7 @@ namespace {
 
     void remove_tree(const char* path) {
         (void) astia::fs::unmount_type(path);
-        (void) astia::fs::remove_path(path, true);
+        (void) astia::fs::remove_path_sync(path, true);
     }
 } // namespace
 
@@ -151,8 +151,8 @@ ASTIA_TEST(fs_mount_rename_without_mounts_changes_nothing) {
     remove_tree("/tmp/plain-rename-target");
 
     prepare_parent("/tmp/plain-rename-source");
-    ASTIA_CHECK(astia::fs::make_directory("/tmp/plain-rename-source/child",
-                                          directory_attributes()) == 0);
+    ASTIA_CHECK(astia::fs::make_directory_sync("/tmp/plain-rename-source/child",
+                                               directory_attributes()) == 0);
     write_text("/tmp/plain-rename-source/child/leaf", "plain");
 
     ASTIA_CHECK(astia::fs::rename_path("/tmp/plain-rename-source",
@@ -219,8 +219,8 @@ ASTIA_TEST(fs_mount_rename_rolls_back_targets_after_backend_failure) {
     write_text("/tmp/mount-rollback-source/a/leaf", "rollback");
 
     prepare_parent("/tmp/mount-rollback-target");
-    ASTIA_CHECK(astia::fs::make_directory("/tmp/mount-rollback-target/occupied",
-                                          directory_attributes()) == 0);
+    ASTIA_CHECK(astia::fs::make_directory_sync("/tmp/mount-rollback-target/occupied",
+                                               directory_attributes()) == 0);
     write_text("/tmp/mount-rollback-target/occupied/keep", "keep");
 
     ASTIA_CHECK(astia::fs::rename_path("/tmp/mount-rollback-source",
@@ -247,8 +247,8 @@ ASTIA_TEST(fs_mount_rename_moves_nested_mount_points_coherently) {
     prepare_parent("/tmp/mount-nested");
     prepare_directory("/tmp/mount-nested/a");
     ASTIA_CHECK(astia::fs::mount_type("tmpfs", "/tmp/mount-nested/a") == 0);
-    ASTIA_CHECK(
-        astia::fs::make_directory("/tmp/mount-nested/a/b", directory_attributes()) == 0);
+    ASTIA_CHECK(astia::fs::make_directory_sync("/tmp/mount-nested/a/b",
+                                               directory_attributes()) == 0);
     ASTIA_CHECK(astia::fs::mount_type("tmpfs", "/tmp/mount-nested/a/b") == 0);
 
     write_text("/tmp/mount-nested/a/b/leaf", "nested");

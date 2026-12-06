@@ -136,7 +136,7 @@ namespace astia::io::aio::operations {
                 if (current->euid() != 0 && current->euid() != static_cast<u32>(owner))
                     co_return -EPERM;
             }
-            else if (!owner_or_writable(current, resolved)) {
+            else if (!owner_or_writable_sync(current, resolved)) {
                 co_return -EACCES;
             }
 

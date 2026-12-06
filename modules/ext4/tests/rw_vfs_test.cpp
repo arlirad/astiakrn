@@ -469,7 +469,8 @@ namespace {
                    "register fake device"))
             return false;
 
-        if (!check(astia::fs::make_directory("/tmp/ext4", directory_attributes()) == 0,
+        if (!check(astia::fs::make_directory_sync("/tmp/ext4", directory_attributes()) ==
+                       0,
                    "create mount point"))
             return false;
 
@@ -529,10 +530,10 @@ namespace {
         plain = {};
 
         if (!writable &&
-            (!check(astia::fs::remove_path("/tmp/ext4/big.bin", false) == -EROFS,
+            (!check(astia::fs::remove_path_sync("/tmp/ext4/big.bin", false) == -EROFS,
                     "legacy unlink is read-only") ||
-             !check(astia::fs::make_directory("/tmp/ext4/newdir",
-                                              directory_attributes()) == -EROFS,
+             !check(astia::fs::make_directory_sync("/tmp/ext4/newdir",
+                                                   directory_attributes()) == -EROFS,
                     "legacy mkdir is read-only")))
             return false;
 
@@ -768,8 +769,8 @@ int main(int argc, char** argv) {
 
         prefix = {};
 
-        if (!check(astia::fs::make_directory("/tmp/ext4/sub2", directory_attributes()) ==
-                       0,
+        if (!check(astia::fs::make_directory_sync("/tmp/ext4/sub2",
+                                                  directory_attributes()) == 0,
                    "mkdir sub2"))
             return 1;
 
@@ -794,8 +795,8 @@ int main(int argc, char** argv) {
             !check(astia::fs::link_path("/tmp/ext4/sub2/moved",
                                         "/tmp/ext4/sub2/moved2") == 0,
                    "link sub2/moved") ||
-            !check(astia::fs::make_symlink("moved", "/tmp/ext4/sub2/link",
-                                           symlink_attributes()) == 0,
+            !check(astia::fs::make_symlink_sync("moved", "/tmp/ext4/sub2/link",
+                                                symlink_attributes()) == 0,
                    "symlink sub2/link"))
             return 1;
 
@@ -807,13 +808,14 @@ int main(int argc, char** argv) {
             !check(std::strcmp(target, "moved") == 0, "read sub2/link target"))
             return 1;
 
-        if (!check(astia::fs::remove_path("/tmp/ext4/sub2/moved2", false) == 0,
+        if (!check(astia::fs::remove_path_sync("/tmp/ext4/sub2/moved2", false) == 0,
                    "unlink sub2/moved2") ||
-            !check(astia::fs::remove_path("/tmp/ext4/sub2/moved", false) == 0,
+            !check(astia::fs::remove_path_sync("/tmp/ext4/sub2/moved", false) == 0,
                    "unlink sub2/moved") ||
-            !check(astia::fs::remove_path("/tmp/ext4/sub2/link", false) == 0,
+            !check(astia::fs::remove_path_sync("/tmp/ext4/sub2/link", false) == 0,
                    "unlink sub2/link") ||
-            !check(astia::fs::remove_path("/tmp/ext4/sub2", true) == 0, "rmdir sub2"))
+            !check(astia::fs::remove_path_sync("/tmp/ext4/sub2", true) == 0,
+                   "rmdir sub2"))
             return 1;
 
         if (!check(astia::fs::unmount_type("/tmp/ext4") == 0, "unmount ext3 image") ||
@@ -855,7 +857,7 @@ int main(int argc, char** argv) {
 
         reread = {};
 
-        if (!check(astia::fs::remove_path("/tmp/ext4/phase.bin", false) == 0,
+        if (!check(astia::fs::remove_path_sync("/tmp/ext4/phase.bin", false) == 0,
                    "unlink phase.bin") ||
             !check(astia::fs::node_type_sync("/tmp/ext4/phase.bin") ==
                        astia::fs::directory_unknown,
@@ -913,8 +915,8 @@ int main(int argc, char** argv) {
 
             astia::fs::file_type entry_type{};
 
-            const long rc = astia::fs::read_directory("/tmp/ext4/inl", index, name,
-                                                      sizeof name, &entry_type, nullptr);
+            const long rc = astia::fs::read_directory_sync(
+                "/tmp/ext4/inl", index, name, sizeof name, &entry_type, nullptr);
 
             if (rc == 0)
                 break;
@@ -1056,8 +1058,8 @@ int main(int argc, char** argv) {
 
             astia::fs::file_type entry_type{};
 
-            const long rc = astia::fs::read_directory("/tmp/ext4/inl", index, name,
-                                                      sizeof name, &entry_type, nullptr);
+            const long rc = astia::fs::read_directory_sync(
+                "/tmp/ext4/inl", index, name, sizeof name, &entry_type, nullptr);
 
             if (rc == 0)
                 break;
@@ -1130,7 +1132,7 @@ int main(int argc, char** argv) {
 
         block_read = {};
 
-        if (!check(astia::fs::remove_path("/tmp/ext4/dir/nested.txt", false) == 0,
+        if (!check(astia::fs::remove_path_sync("/tmp/ext4/dir/nested.txt", false) == 0,
                    "unlink de-inlined /dir/nested.txt") ||
             !check(astia::fs::node_type_sync("/tmp/ext4/dir/nested.txt") ==
                        astia::fs::directory_unknown,
@@ -1242,8 +1244,8 @@ int main(int argc, char** argv) {
 
         prefix = {};
 
-        if (!check(astia::fs::make_directory("/tmp/ext4/clusterdir",
-                                             directory_attributes()) == 0,
+        if (!check(astia::fs::make_directory_sync("/tmp/ext4/clusterdir",
+                                                  directory_attributes()) == 0,
                    "mkdir clusterdir"))
             return 1;
 
@@ -1278,7 +1280,8 @@ int main(int argc, char** argv) {
 
         child_read = {};
 
-        if (!check(astia::fs::remove_path("/tmp/ext4/clusterdir/child.txt", false) == 0,
+        if (!check(astia::fs::remove_path_sync("/tmp/ext4/clusterdir/child.txt", false) ==
+                       0,
                    "unlink clusterdir/child.txt") ||
             !check(astia::fs::node_type_sync("/tmp/ext4/clusterdir/child.txt") ==
                        astia::fs::directory_unknown,
@@ -1568,7 +1571,7 @@ int main(int argc, char** argv) {
 
         legacy = {};
 
-        if (!check(astia::fs::remove_path("/tmp/ext4/legacy.bin", false) == 0,
+        if (!check(astia::fs::remove_path_sync("/tmp/ext4/legacy.bin", false) == 0,
                    "unlink legacy.bin") ||
             !check(astia::fs::node_type_sync("/tmp/ext4/legacy.bin") ==
                        astia::fs::directory_unknown,
@@ -1634,7 +1637,7 @@ int main(int argc, char** argv) {
 
         victim = {};
 
-        if (!check(astia::fs::remove_path("/tmp/ext4/quota-unlink.bin", false) == 0,
+        if (!check(astia::fs::remove_path_sync("/tmp/ext4/quota-unlink.bin", false) == 0,
                    "unlink quota-unlink.bin") ||
             !check(astia::fs::unmount_type("/tmp/ext4") == 0,
                    "unmount quota-write image") ||
@@ -1647,8 +1650,8 @@ int main(int argc, char** argv) {
     }
 
     if (std::strcmp(mode, "crash") == 0 || std::strcmp(mode, "crash-checkpoint") == 0) {
-        if (!check(astia::fs::make_directory("/tmp/ext4/crash", directory_attributes()) ==
-                       0,
+        if (!check(astia::fs::make_directory_sync("/tmp/ext4/crash",
+                                                  directory_attributes()) == 0,
                    "mkdir crash"))
             return 1;
 
@@ -1734,7 +1737,7 @@ int main(int argc, char** argv) {
 
         astia::ext4::journal::test_set_crash_after_commit(true);
 
-        if (!check(astia::fs::remove_path("/tmp/ext4/crashdir/victim", false) == 0,
+        if (!check(astia::fs::remove_path_sync("/tmp/ext4/crashdir/victim", false) == 0,
                    "deferred unlink of crashdir/victim"))
             return 1;
 
@@ -1760,8 +1763,8 @@ int main(int argc, char** argv) {
             astia::fs::file_type entry_type{};
 
             const long rc =
-                astia::fs::read_directory("/tmp/ext4/crashdir", index, entry_name,
-                                          sizeof entry_name, &entry_type, nullptr);
+                astia::fs::read_directory_sync("/tmp/ext4/crashdir", index, entry_name,
+                                               sizeof entry_name, &entry_type, nullptr);
 
             if (rc == 0)
                 break;
@@ -1787,8 +1790,8 @@ int main(int argc, char** argv) {
     }
 
     if (std::strcmp(mode, "indexed") == 0) {
-        if (!check(astia::fs::make_directory("/tmp/ext4/other", directory_attributes()) ==
-                       0,
+        if (!check(astia::fs::make_directory_sync("/tmp/ext4/other",
+                                                  directory_attributes()) == 0,
                    "mkdir /other") ||
             !check(astia::fs::rename_path("/tmp/ext4/big", "/tmp/ext4/other/big") == 0,
                    "rename indexed /big into /other"))
@@ -1802,8 +1805,8 @@ int main(int argc, char** argv) {
             astia::fs::file_type entry_type{};
 
             const long rc =
-                astia::fs::read_directory("/tmp/ext4/other/big", index, entry_name,
-                                          sizeof entry_name, &entry_type, nullptr);
+                astia::fs::read_directory_sync("/tmp/ext4/other/big", index, entry_name,
+                                               sizeof entry_name, &entry_type, nullptr);
 
             if (rc == 0)
                 break;
@@ -2006,7 +2009,7 @@ int main(int argc, char** argv) {
             "/tmp/ext4/other/big/new-199.txt", "/tmp/ext4/other/big/added.txt"};
 
         for (const char* victim : victims) {
-            if (!check(astia::fs::remove_path(victim, false) == 0,
+            if (!check(astia::fs::remove_path_sync(victim, false) == 0,
                        "unlink indexed entry"))
                 return 1;
 
@@ -2082,8 +2085,8 @@ int main(int argc, char** argv) {
 
         const char* inside_text = "inside the moved directory\n";
 
-        if (!check(astia::fs::make_directory("/tmp/ext4/movein",
-                                             directory_attributes()) == 0,
+        if (!check(astia::fs::make_directory_sync("/tmp/ext4/movein",
+                                                  directory_attributes()) == 0,
                    "mkdir /movein") ||
             !write_text_file("/tmp/ext4/movein/inside.txt", inside_text))
             return 1;
@@ -2104,8 +2107,8 @@ int main(int argc, char** argv) {
                             "moved directory payload"))
             return 1;
 
-        if (!check(astia::fs::make_directory("/tmp/ext4/other/leafdir",
-                                             directory_attributes()) == 0,
+        if (!check(astia::fs::make_directory_sync("/tmp/ext4/other/leafdir",
+                                                  directory_attributes()) == 0,
                    "mkdir /other/leafdir") ||
             !write_text_file("/tmp/ext4/other/leafdir/nested.txt", "leaf payload\n"))
             return 1;
@@ -2160,7 +2163,7 @@ int main(int argc, char** argv) {
         const u64 ghost_inode = astia::fs::node_inode("/tmp/ext4/ghost.txt");
 
         if (!check(ghost_inode != 0, "capture ghost inode") ||
-            !check(astia::fs::remove_path("/tmp/ext4/ghost.txt", false) == 0,
+            !check(astia::fs::remove_path_sync("/tmp/ext4/ghost.txt", false) == 0,
                    "unlink ghost"))
             return 1;
 
@@ -2228,14 +2231,14 @@ int main(int argc, char** argv) {
     }
 
     if (std::strcmp(mode, "same-parent-setup") == 0) {
-        if (!check(astia::fs::make_directory("/tmp/ext4/same", directory_attributes()) ==
-                       0,
+        if (!check(astia::fs::make_directory_sync("/tmp/ext4/same",
+                                                  directory_attributes()) == 0,
                    "mkdir /same") ||
-            !check(astia::fs::make_directory("/tmp/ext4/same/a",
-                                             directory_attributes()) == 0,
+            !check(astia::fs::make_directory_sync("/tmp/ext4/same/a",
+                                                  directory_attributes()) == 0,
                    "mkdir /same/a") ||
-            !check(astia::fs::make_directory("/tmp/ext4/same/b",
-                                             directory_attributes()) == 0,
+            !check(astia::fs::make_directory_sync("/tmp/ext4/same/b",
+                                                  directory_attributes()) == 0,
                    "mkdir /same/b"))
             return 1;
 
@@ -2321,7 +2324,8 @@ int main(int argc, char** argv) {
     grow  = {};
     stale = {};
 
-    if (!check(astia::fs::make_directory("/tmp/ext4/sub", directory_attributes()) == 0,
+    if (!check(astia::fs::make_directory_sync("/tmp/ext4/sub", directory_attributes()) ==
+                   0,
                "mkdir sub"))
         return 1;
 
@@ -2347,8 +2351,8 @@ int main(int argc, char** argv) {
                "rename data to moved") ||
         !check(astia::fs::link_path("/tmp/ext4/sub/moved", "/tmp/ext4/sub/moved2") == 0,
                "hard link moved to moved2") ||
-        !check(astia::fs::make_symlink("moved", "/tmp/ext4/sub/link",
-                                       symlink_attributes()) == 0,
+        !check(astia::fs::make_symlink_sync("moved", "/tmp/ext4/sub/link",
+                                            symlink_attributes()) == 0,
                "create symlink"))
         return 1;
 
@@ -2391,13 +2395,15 @@ int main(int argc, char** argv) {
 
     truncating = {};
 
-    if (!check(astia::fs::remove_path("/tmp/ext4/sub/moved2", false) == 0,
+    if (!check(astia::fs::remove_path_sync("/tmp/ext4/sub/moved2", false) == 0,
                "unlink moved2") ||
-        !check(astia::fs::remove_path("/tmp/ext4/sub/moved", false) == 0,
+        !check(astia::fs::remove_path_sync("/tmp/ext4/sub/moved", false) == 0,
                "unlink moved") ||
-        !check(astia::fs::remove_path("/tmp/ext4/sub/link", false) == 0, "unlink link") ||
-        !check(astia::fs::remove_path("/tmp/ext4/sub", true) == 0, "rmdir sub") ||
-        !check(astia::fs::remove_path("/tmp/ext4/hello", false) == 0, "unlink hello"))
+        !check(astia::fs::remove_path_sync("/tmp/ext4/sub/link", false) == 0,
+               "unlink link") ||
+        !check(astia::fs::remove_path_sync("/tmp/ext4/sub", true) == 0, "rmdir sub") ||
+        !check(astia::fs::remove_path_sync("/tmp/ext4/hello", false) == 0,
+               "unlink hello"))
         return 1;
 
     char root_names[20][61]{};
@@ -2440,7 +2446,7 @@ int main(int argc, char** argv) {
 
         astia::fs::file_type entry_type{};
 
-        const long rc = astia::fs::read_directory(
+        const long rc = astia::fs::read_directory_sync(
             "/tmp/ext4", index, entry_name, sizeof entry_name, &entry_type, nullptr);
 
         if (rc == 0)
@@ -2470,7 +2476,7 @@ int main(int argc, char** argv) {
 
         std::snprintf(path, sizeof path, "/tmp/ext4/%s", root_names[i]);
 
-        if (!check(astia::fs::remove_path(path, false) == 0, "unlink root entry"))
+        if (!check(astia::fs::remove_path_sync(path, false) == 0, "unlink root entry"))
             return 1;
     }
 
@@ -2489,7 +2495,7 @@ int main(int argc, char** argv) {
                "write victim data"))
         return 1;
 
-    if (!check(astia::fs::remove_path("/tmp/ext4/victim", false) == 0,
+    if (!check(astia::fs::remove_path_sync("/tmp/ext4/victim", false) == 0,
                "unlink open victim") ||
         !check(astia::fs::node_type_sync("/tmp/ext4/victim") ==
                    astia::fs::directory_unknown,
@@ -2522,7 +2528,8 @@ int main(int argc, char** argv) {
         root_links_before = root_handle->parent()->nlink();
     }
 
-    if (!check(astia::fs::make_directory("/tmp/ext4/ren1", directory_attributes()) == 0,
+    if (!check(astia::fs::make_directory_sync("/tmp/ext4/ren1", directory_attributes()) ==
+                   0,
                "mkdir ren1"))
         return 1;
 
@@ -2563,10 +2570,11 @@ int main(int argc, char** argv) {
                "same-parent rename keeps root link count") ||
         !check(astia::fs::node_type_sync("/tmp/ext4/ren3") == astia::fs::directory_dir,
                "ren3 is a directory") ||
-        !check(astia::fs::remove_path("/tmp/ext4/ren3", true) == 0, "rmdir ren3"))
+        !check(astia::fs::remove_path_sync("/tmp/ext4/ren3", true) == 0, "rmdir ren3"))
         return 1;
 
-    if (!check(astia::fs::make_directory("/tmp/ext4/result", directory_attributes()) == 0,
+    if (!check(astia::fs::make_directory_sync("/tmp/ext4/result",
+                                              directory_attributes()) == 0,
                "mkdir result"))
         return 1;
 
@@ -2605,7 +2613,8 @@ int main(int argc, char** argv) {
 
     verify = {};
 
-    if (!check(astia::fs::make_directory("/tmp/ext4/times", directory_attributes()) == 0,
+    if (!check(astia::fs::make_directory_sync("/tmp/ext4/times",
+                                              directory_attributes()) == 0,
                "mkdir times"))
         return 1;
 

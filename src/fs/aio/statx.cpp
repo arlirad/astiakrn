@@ -107,8 +107,8 @@ namespace astia::io::aio::operations {
 
                     fs::file_type child_type = fs::directory_unknown;
 
-                    if (fs::read_directory(resolved, 0, child, sizeof child, &child_type,
-                                           nullptr) <= 0)
+                    if (fs::read_directory_sync(resolved, 0, child, sizeof child,
+                                                &child_type, nullptr) <= 0)
                         co_return !info_rc ? static_cast<i32>(error_errno(info_rc.error))
                                            : static_cast<i32>(info_rc.value);
 
@@ -175,8 +175,8 @@ namespace astia::io::aio::operations {
 
                     fs::file_type child_type = fs::directory_unknown;
 
-                    if (fs::read_directory(resolved, 0, child, sizeof child, &child_type,
-                                           nullptr) <= 0)
+                    if (fs::read_directory_sync(resolved, 0, child, sizeof child,
+                                                &child_type, nullptr) <= 0)
                         co_return static_cast<i32>(open_error != 0 ? open_error
                                                                    : -ENOENT);
 

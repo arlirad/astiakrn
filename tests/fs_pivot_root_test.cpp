@@ -73,22 +73,23 @@ namespace {
 ASTIA_TEST(fs_pivot_root_moves_the_old_root_below_put_old) {
     initialize_filesystem();
 
-    ASTIA_CHECK(astia::fs::make_directory("/tmp/pivot-new", directory_attributes()) == 0);
+    ASTIA_CHECK(
+        astia::fs::make_directory_sync("/tmp/pivot-new", directory_attributes()) == 0);
     ASTIA_CHECK(astia::fs::mount_type("tmpfs", "/tmp/pivot-new") == 0);
 
-    ASTIA_CHECK(astia::fs::make_directory("/tmp/pivot-new/old-root",
-                                          directory_attributes()) == 0);
-    ASTIA_CHECK(astia::fs::make_directory("/tmp/pivot-new/new-only",
-                                          directory_attributes()) == 0);
+    ASTIA_CHECK(astia::fs::make_directory_sync("/tmp/pivot-new/old-root",
+                                               directory_attributes()) == 0);
+    ASTIA_CHECK(astia::fs::make_directory_sync("/tmp/pivot-new/new-only",
+                                               directory_attributes()) == 0);
 
     // A mount on the old root follows the root below put_old.
-    ASTIA_CHECK(
-        astia::fs::make_directory("/tmp/pivot-old-mount", directory_attributes()) == 0);
+    ASTIA_CHECK(astia::fs::make_directory_sync("/tmp/pivot-old-mount",
+                                               directory_attributes()) == 0);
     ASTIA_CHECK(astia::fs::mount_type("tmpfs", "/tmp/pivot-old-mount") == 0);
 
     // A mount already inside the new root is rebased onto it.
-    ASTIA_CHECK(
-        astia::fs::make_directory("/tmp/pivot-new/inner", directory_attributes()) == 0);
+    ASTIA_CHECK(astia::fs::make_directory_sync("/tmp/pivot-new/inner",
+                                               directory_attributes()) == 0);
     ASTIA_CHECK(astia::fs::mount_type("tmpfs", "/tmp/pivot-new/inner") == 0);
 
     ASTIA_CHECK(astia::fs::pivot_root_type("/tmp/pivot-new", "/tmp/pivot-new/old-root") ==

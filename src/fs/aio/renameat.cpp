@@ -62,14 +62,14 @@ namespace astia::io::aio::operations {
             // The identity is captured once, from the resolution the checks
             // below use.  The rename must move this same node; a source name
             // that changed after the checks fails with -EAGAIN.
-            const fs::node_identity checked = fs::node_identity_of(old_resolved);
+            const fs::node_identity checked = fs::node_identity_of_sync(old_resolved);
 
-            if (!parent_writable(current, old_resolved) ||
-                !parent_writable(current, new_resolved))
+            if (!parent_writable_sync(current, old_resolved) ||
+                !parent_writable_sync(current, new_resolved))
                 co_return -EACCES;
 
-            if (!sticky_directory_allows(current, old_resolved) ||
-                !sticky_directory_allows(current, new_resolved))
+            if (!sticky_directory_allows_sync(current, old_resolved) ||
+                !sticky_directory_allows_sync(current, new_resolved))
                 co_return -EPERM;
 
             fs::events::rename_checked::emit(old_resolved);

@@ -69,7 +69,7 @@ namespace astia::io::aio::operations {
 
             // Capture the identity before the ownership read so the same node
             // the check authorizes is the one the backend changes.
-            const fs::node_identity checked      = fs::node_identity_of(resolved);
+            const fs::node_identity checked      = fs::node_identity_of_sync(resolved);
             const uid_t             existing_uid = fs::node_uid(resolved);
 
             if (current->euid() != 0 && current->euid() != static_cast<u32>(existing_uid))

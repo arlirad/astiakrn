@@ -2525,8 +2525,8 @@ namespace astia::ext4 {
         return opened;
     }
 
-    long mount::read_directory(const char* path, u64 index, char* name, u32 capacity,
-                               fs::file_type* type, u64* inode) {
+    long mount::read_directory_sync(const char* path, u64 index, char* name, u32 capacity,
+                                    fs::file_type* type, u64* inode) {
         if (path == nullptr || name == nullptr || type == nullptr || capacity == 0)
             return -EINVAL;
 
@@ -2540,8 +2540,8 @@ namespace astia::ext4 {
         return read_directory_at(node, index, name, capacity, type, inode);
     }
 
-    long mount::read_directory_node(u64 inode, u64 index, char* name, u32 capacity,
-                                    fs::file_type* type, u64* out_inode) {
+    long mount::read_directory_node_sync(u64 inode, u64 index, char* name, u32 capacity,
+                                         fs::file_type* type, u64* out_inode) {
         if (name == nullptr || type == nullptr || capacity == 0)
             return -EINVAL;
 
@@ -2926,7 +2926,7 @@ namespace astia::ext4 {
         return timestamps_of(node);
     }
 
-    long mount::mkdir(const char* path, const fs::creation_attributes& attributes) {
+    long mount::mkdir_sync(const char* path, const fs::creation_attributes& attributes) {
         if (path == nullptr || path[0] != '/')
             return -EINVAL;
 
@@ -3052,7 +3052,7 @@ namespace astia::ext4 {
         return release_node(parent, node);
     }
 
-    long mount::unlink(const char* path, bool directory) {
+    long mount::unlink_sync(const char* path, bool directory) {
         if (path == nullptr || path[0] != '/')
             return -EINVAL;
 
@@ -3394,8 +3394,8 @@ namespace astia::ext4 {
         return finish(0);
     }
 
-    long mount::symlink(const char* target, const char* path,
-                        const fs::creation_attributes& attributes) {
+    long mount::symlink_sync(const char* target, const char* path,
+                             const fs::creation_attributes& attributes) {
         if (target == nullptr || path == nullptr || path[0] != '/')
             return -EINVAL;
 

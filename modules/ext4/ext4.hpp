@@ -93,10 +93,10 @@ namespace astia::ext4 {
         bool                     initialize();
         mm::shptr<fs::open_file> open_sync(const char* path, u32 flags,
                                            long* error = nullptr) override;
-        long read_directory(const char* path, u64 index, char* name, u32 capacity,
-                            fs::file_type* type, u64* inode) override;
-        long read_directory_node(u64 inode, u64 index, char* name, u32 capacity,
-                                 fs::file_type* type, u64* out_inode) override;
+        long read_directory_sync(const char* path, u64 index, char* name, u32 capacity,
+                                 fs::file_type* type, u64* inode) override;
+        long read_directory_node_sync(u64 inode, u64 index, char* name, u32 capacity,
+                                      fs::file_type* type, u64* out_inode) override;
         fs::file_type node_type_sync(const char* path) const override;
         fs::file_mode node_mode(const char* path) const override;
         u64           node_inode(const char* path) const override;
@@ -116,14 +116,15 @@ namespace astia::ext4 {
         static bool test_set_quota_reconcile_failure(bool enabled);
 #endif
 
-        long mkdir(const char* path, const fs::creation_attributes& attributes) override;
-        long unlink(const char* path, bool directory) override;
+        long mkdir_sync(const char*                    path,
+                        const fs::creation_attributes& attributes) override;
+        long unlink_sync(const char* path, bool directory) override;
         long rename(const char* old_path, const char* new_path) override;
         long link(const char* old_path, const char* new_path) override;
         long chmod(const char* path, fs::file_permissions permissions) override;
         long chown(const char* path, uid_t uid, gid_t gid) override;
-        long symlink(const char* target, const char* path,
-                     const fs::creation_attributes& attributes) override;
+        long symlink_sync(const char* target, const char* path,
+                          const fs::creation_attributes& attributes) override;
 
         long read_file(const inode_record& node, void* buffer, u32 length, u64 offset);
         long write_file(inode_record& node, const void* buffer, u32 length, u64 offset);

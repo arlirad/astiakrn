@@ -30,7 +30,7 @@ namespace {
             put32(2048 + 0x08, 3);
             make_inode(3200, 040755, 2, 5);
             make_inode(4480, 0100644, 12, 6);
-            make_directory();
+            make_directory_sync();
 
             const char text[] = "hello from ext4\n";
 
@@ -65,7 +65,7 @@ namespace {
             put32(offset + 0x3C, data_block);
         }
 
-        void make_directory() {
+        void make_directory_sync() {
             const u64 base = 5 * 1024;
 
             put32(base + 0, 2);
@@ -373,7 +373,7 @@ ASTIA_TEST(ext4_reads_extent_file_and_directory) {
 
     directory_state state;
 
-    ASTIA_CHECK(reader.read_directory(root, find_known, &state));
+    ASTIA_CHECK(reader.read_directory_sync(root, find_known, &state));
     ASTIA_CHECK(state.found);
     ASTIA_CHECK(state.inode == 12);
 }
@@ -544,12 +544,12 @@ ASTIA_TEST(ext4_reads_indexed_directory_and_rejects_bad_index) {
 
     directory_state state;
 
-    ASTIA_CHECK(reader.read_directory(root, find_known, &state));
+    ASTIA_CHECK(reader.read_directory_sync(root, find_known, &state));
     ASTIA_CHECK(state.found && state.inode == 12);
 
     image_data.bytes[6 * 1024 + 8] = 0;
 
-    ASTIA_CHECK(!reader.read_directory(root, find_known, &state));
+    ASTIA_CHECK(!reader.read_directory_sync(root, find_known, &state));
     ASTIA_CHECK(reader.last_error() == astia::ext4::error::corrupt);
 
     image_data = image{};
@@ -572,11 +572,11 @@ ASTIA_TEST(ext4_validates_indexed_directory_checksums) {
 
     directory_state state;
 
-    ASTIA_CHECK(reader.read_directory(root, find_known, &state));
+    ASTIA_CHECK(reader.read_directory_sync(root, find_known, &state));
     ASTIA_CHECK(state.found && state.inode == 12);
 
     image_data.bytes[5 * 1024 + 1019] ^= 1;
 
-    ASTIA_CHECK(!reader.read_directory(root, find_known, &state));
+    ASTIA_CHECK(!reader.read_directory_sync(root, find_known, &state));
     ASTIA_CHECK(reader.last_error() == astia::ext4::error::checksum);
 }
