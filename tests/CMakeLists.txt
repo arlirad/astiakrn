@@ -3008,6 +3008,8 @@ if (ARCH STREQUAL "x86_64")
                 OUTPUT ${_fix_dir}/boot_initrd.cpio
                 COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}/boot_stage
                 COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}/boot_stage/mod
+                COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}/boot_stage/tmp
+                COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}/boot_stage/dev
                 COMMAND ${CMAKE_COMMAND} -E copy
                 ${_fix_dir}/hello_initrd.km ${_fix_dir}/boot_stage/mod/
                 COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}/boot_stage/sbin
@@ -3117,6 +3119,7 @@ if (ARCH STREQUAL "x86_64")
                 lib/libfixture_tpoff32.so bin/interp_gnu bin/interp_tpoff32
                 bin/interp_relative_ro
                 jail/init_libc jail/lib/libc.so jail/lib/ld.astia.so jail/etc/passwd
+                tmp dev
                 DEPENDS ${_boot_fixture_artifacts}
                 ${_init_libc_dep}
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_truncated_elf.sh

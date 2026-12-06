@@ -293,7 +293,7 @@ namespace astia::mod {
 } // namespace astia::mod
 
 static const char* const astia_init_needs_mod[] = {"boot_info", "frames", "interrupts",
-                                                   "fs", nullptr};
+                                                   "fs",        "initrd", nullptr};
 
 ASTIA_INIT_STEP_BASE(devices, mod, astia::mod::step_mod, astia_init_needs_mod, nullptr,
                      false)
