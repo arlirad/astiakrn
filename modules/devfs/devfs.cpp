@@ -264,14 +264,25 @@ namespace {
 astia::core::task<void> module_main() {
     devfs_type_instance.attach(&devfs_mount_instance);
 
-    if (astia::fs::register_type(&devfs_type_instance) < 0)
-        co_return astia::error_t::eio;
+    if (astia::fs::register_type(&devfs_type_instance) < 0) {
+        astia::module::log("devfs", "register_type failed");
 
-    if (astia::fs::mount_type("devfs", "/dev") < 0)
         co_return astia::error_t::eio;
+    }
 
-    if (astia::fs::activate_device_namespace() < 0)
+    const long mount_rc = astia::fs::mount_type("devfs", "/dev");
+
+    if (mount_rc < 0) {
+        astia::module::log_u64("devfs", "mount_type /dev rc", static_cast<astia::u64>(-mount_rc));
+
         co_return astia::error_t::eio;
+    }
+
+    if (astia::fs::activate_device_namespace() < 0) {
+        astia::module::log("devfs", "activate_device_namespace failed");
+
+        co_return astia::error_t::eio;
+    }
 
     astia::module::log("devfs", "mounted /dev");
 
