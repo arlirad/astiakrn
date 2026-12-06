@@ -910,6 +910,7 @@ namespace astia::usb::xhci {
                 rndis_device_.set_generation(1);
                 ncm_mode_    = true;
                 rndis_ready_ = true;
+                astia::module::log("usb", "ncm ready");
 
                 return true;
             }
@@ -1013,6 +1014,7 @@ namespace astia::usb::xhci {
                 rndis_device_.set_generation(1);
 
                 rndis_ready_ = true;
+                astia::module::log("usb", "rndis ready");
                 return true;
             }
 
