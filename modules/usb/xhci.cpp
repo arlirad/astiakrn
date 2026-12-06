@@ -2167,34 +2167,64 @@ namespace astia::usb::xhci {
 
                     co_return -ENODEV;
                 }
-                for (uint8_t port = 1; port <= controller_instance.max_ports(); ++port)
-                    if (controller_instance.enumerate_port(port, *model) == 0) {
-                        astia::module::log_u64("usb", "xhci port enumerated", port);
-                        for (unsigned index = 0;
-                             index < model->configurations[0].interface_descriptors;
-                             ++index) {
-                            const interface_model& interface =
-                                model->configurations[0].interfaces[index];
-                            const uint64_t descriptor =
-                                static_cast<uint64_t>(interface.interface_class) |
-                                (static_cast<uint64_t>(interface.interface_subclass)
-                                 << 8) |
-                                (static_cast<uint64_t>(interface.interface_protocol)
-                                 << 16) |
-                                (static_cast<uint64_t>(interface.alternate) << 24) |
-                                (static_cast<uint64_t>(interface.endpoint_count) << 32);
-                            astia::module::log_u64(
-                                "usb", "interface class/subclass/protocol", descriptor);
+                for (uint8_t port = 1; port <= controller_instance.max_ports(); ++port) {
+                    astia::module::log_u64("usb", "port probe begin", port);
+                    const int port_result =
+                        controller_instance.enumerate_port(port, *model);
+
+                    astia::module::log_u64(
+                        "usb", "port probe result",
+                        static_cast<astia::u64>(static_cast<astia::i64>(port_result)));
+
+                    if (port_result != 0)
+                        continue;
+
+                    astia::module::log_u64("usb", "xhci port enumerated", port);
+                    for (unsigned index = 0;
+                         index < model->configurations[0].interface_descriptors;
+                         ++index) {
+                        const interface_model& interface =
+                            model->configurations[0].interfaces[index];
+                        const uint64_t descriptor =
+                            static_cast<uint64_t>(interface.interface_class) |
+                            (static_cast<uint64_t>(interface.interface_subclass) << 8) |
+                            (static_cast<uint64_t>(interface.interface_protocol) << 16) |
+                            (static_cast<uint64_t>(interface.alternate) << 24) |
+                            (static_cast<uint64_t>(interface.endpoint_count) << 32);
+                        astia::module::log_u64("usb", "interface class/subclass/protocol",
+                                               descriptor);
+                    }
+
+                    if (controller_instance.start_keyboard(port, *model) != 0) {
+                        astia::module::log("usb", "keyboard unavailable");
+                        astia::module::log("usb", "trying RNDIS");
+
+                        if (controller_instance.start_rndis_device(port, *model)) {
+                            if (!controller_instance.register_rndis_device()) {
+                                astia::module::log("usb", "rndis network setup failed");
+                                delete model;
+                                controller_instance.stop();
+                                co_return -ENODEV;
+                            }
+
+                            (void) co_await astia::net::bus::bind(
+                                controller_instance.rndis_device());
+
+                            if (!controller_instance.activate_rndis_device()) {
+                                astia::module::log("usb", "rndis data setup failed");
+                                delete model;
+                                controller_instance.stop();
+                                controller_instance.unregister_rndis();
+                                co_return -ENODEV;
+                            }
                         }
+                        else {
+                            astia::module::log("usb", "rndis unavailable");
+                            astia::module::log("usb", "trying NCM");
 
-                        if (controller_instance.start_keyboard(port, *model) != 0) {
-                            astia::module::log("usb", "keyboard unavailable");
-                            astia::module::log("usb", "trying RNDIS");
-
-                            if (controller_instance.start_rndis_device(port, *model)) {
+                            if (controller_instance.start_ncm_device(port, *model)) {
                                 if (!controller_instance.register_rndis_device()) {
-                                    astia::module::log("usb",
-                                                       "rndis network setup failed");
+                                    astia::module::log("usb", "ncm network setup failed");
                                     delete model;
                                     controller_instance.stop();
                                     co_return -ENODEV;
@@ -2204,7 +2234,7 @@ namespace astia::usb::xhci {
                                     controller_instance.rndis_device());
 
                                 if (!controller_instance.activate_rndis_device()) {
-                                    astia::module::log("usb", "rndis data setup failed");
+                                    astia::module::log("usb", "ncm data setup failed");
                                     delete model;
                                     controller_instance.stop();
                                     controller_instance.unregister_rndis();
@@ -2212,40 +2242,15 @@ namespace astia::usb::xhci {
                                 }
                             }
                             else {
-                                astia::module::log("usb", "rndis unavailable");
-                                astia::module::log("usb", "trying NCM");
-
-                                if (controller_instance.start_ncm_device(port, *model)) {
-                                    if (!controller_instance.register_rndis_device()) {
-                                        astia::module::log("usb",
-                                                           "ncm network setup failed");
-                                        delete model;
-                                        controller_instance.stop();
-                                        co_return -ENODEV;
-                                    }
-
-                                    (void) co_await astia::net::bus::bind(
-                                        controller_instance.rndis_device());
-
-                                    if (!controller_instance.activate_rndis_device()) {
-                                        astia::module::log("usb",
-                                                           "ncm data setup failed");
-                                        delete model;
-                                        controller_instance.stop();
-                                        controller_instance.unregister_rndis();
-                                        co_return -ENODEV;
-                                    }
-                                }
-                                else {
-                                    astia::module::log("usb", "ncm unavailable");
-                                }
+                                astia::module::log("usb", "ncm unavailable");
                             }
                         }
-
-                        delete model;
-
-                        co_return 0;
                     }
+
+                    delete model;
+
+                    co_return 0;
+                }
                 astia::module::log("usb", "xhci enumeration failed");
                 delete model;
                 controller_instance.stop();
