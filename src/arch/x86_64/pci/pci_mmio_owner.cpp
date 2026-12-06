@@ -21,11 +21,17 @@ namespace astia::arch::x86_64 {
         struct mmio_reservation {
             u64                    first           = 0;
             u64                    last            = 0;
+            u64                    mapped_base     = 0;
             u64                    virtual_address = 0;
             u64                    size            = 0;
             mmio_reservation_owner owner           = mmio_reservation_owner::pci;
             bool                   used            = false;
         };
+
+        // A BAR above the direct map is mapped in the arch high window; the
+        // physical address is not encodable in a page-table entry beyond
+        // MAXPHYADDR (x86_64: 52 bits).
+        constexpr u64 max_physical_address = (u64{1} << 52) - 1;
 
         core::spinlock   mmio_reservation_lock;
         mmio_reservation mmio_reservations[pci_mmio_owner_capacity]{};
@@ -48,6 +54,58 @@ namespace astia::arch::x86_64 {
 
             return nullptr;
         }
+
+        /// Page extent a live reservation occupies in the virtual window.
+        u64 reserved_bytes(const mmio_reservation& item) {
+            return item.last - item.first + mm::page_size;
+        }
+
+        /// Lowest free page-aligned range of `bytes` in the high BAR window.
+        /// Live reservations are kept in no particular order, so the scan
+        /// restarts at the end of every blocker; capacity bounds the loop.
+        u64 allocate_high_va(u64 bytes) {
+            const mmio_window_bounds window = pci_high_window();
+
+            if (window.base == 0 || window.limit <= window.base || bytes == 0 ||
+                bytes > window.limit - window.base)
+                return 0;
+
+            u64 cursor = align_up(window.base, static_cast<u64>(mm::page_size));
+
+            if (bytes > window.limit - cursor)
+                return 0;
+
+            for (unsigned attempt = 0; attempt <= pci_mmio_owner_capacity; ++attempt) {
+                u64 blocker        = 0;
+                u64 blocker_end    = 0;
+
+                for (const auto& item : mmio_reservations) {
+                    if (!item.used || item.mapped_base == 0)
+                        continue;
+
+                    const u64 start = item.mapped_base;
+                    const u64 end   = start + reserved_bytes(item);
+
+                    if (end <= cursor || start >= cursor + bytes)
+                        continue;
+
+                    if (blocker == 0 || start < blocker) {
+                        blocker     = start;
+                        blocker_end = end;
+                    }
+                }
+
+                if (blocker == 0)
+                    return cursor;
+
+                cursor = align_up(blocker_end, static_cast<u64>(mm::page_size));
+
+                if (bytes > window.limit - cursor)
+                    return 0;
+            }
+
+            return 0;
+        }
     } // namespace
 
     void pci_mmio_owner_configure(u64 alias_floor, pci_mmio_va_limits limits) {
@@ -62,7 +120,9 @@ namespace astia::arch::x86_64 {
     }
 
     bool pci_mmio_owner_map(u64 physical, u64 size, bool prefetchable,
-                            u64& virtual_address) {
+                            pci_mmio_mapping& mapping) {
+        mapping = {};
+
         core::spinlock_guard guard(mmio_reservation_lock);
 
         const pci_mmio_range range =
@@ -86,12 +146,36 @@ namespace astia::arch::x86_64 {
 
         const pci_mmio_page_span span = pci_mmio_page_span_of(physical, size);
 
-        if (!pci_mmio_range_fits_direct_map(span.first, span.last, pci_mmio_limits)) {
-            logs::error("PCI BAR refused: phys=%llx size=%llx "
-                        "page=%llx-%llx outside direct-map segment",
-                        physical, size, span.first, span.last);
+        const bool direct =
+            pci_mmio_range_fits_direct_map(span.first, span.last, pci_mmio_limits);
 
-            return false;
+        u64 mapped_base = 0;
+
+        if (direct) {
+            mapped_base = pci_mmio_limits.kernel_base + span.first;
+        }
+        else {
+            // Above the direct map: a 64-bit BAR can live anywhere below
+            // MAXPHYADDR, so place it in the high virtual window instead of
+            // refusing the device.
+            if (span.last > max_physical_address) {
+                logs::error("PCI BAR refused: phys=%llx size=%llx "
+                            "page=%llx-%llx exceeds MAXPHYADDR",
+                            physical, size, span.first, span.last);
+
+                return false;
+            }
+
+            mapped_base =
+                allocate_high_va(span.last - span.first + mm::page_size);
+
+            if (mapped_base == 0) {
+                logs::error("PCI BAR refused: phys=%llx size=%llx "
+                            "no space left in the high MMIO window",
+                            physical, size);
+
+                return false;
+            }
         }
 
         auto* map = kernel_page_map();
@@ -121,11 +205,12 @@ namespace astia::arch::x86_64 {
             return false;
         }
 
-        for (u64 page = span.first;; page += mm::page_size) {
-            if (map->translate(kernel_base + page) != page_map::invalid) {
+        for (u64 page = span.first, virt = mapped_base;; page += mm::page_size,
+                 virt += mm::page_size) {
+            if (map->translate(virt) != page_map::invalid) {
                 logs::error("PCI BAR refused: phys=%llx size=%llx "
                             "target=%llx already mapped",
-                            physical, size, kernel_base + page);
+                            physical, size, virt);
 
                 return false;
             }
@@ -136,11 +221,12 @@ namespace astia::arch::x86_64 {
 
         const page_flags flags = pci_bar_page_flags(prefetchable);
 
-        for (u64 page = span.first;; page += mm::page_size) {
-            if (!map->map_4k(kernel_base + page, page, flags)) {
-                for (u64 rollback = span.first; rollback < page;
+        for (u64 page = span.first, virt = mapped_base;; page += mm::page_size,
+                 virt += mm::page_size) {
+            if (!map->map_4k(virt, page, flags)) {
+                for (u64 rollback = mapped_base; rollback < virt;
                      rollback += mm::page_size) {
-                    map->unmap(kernel_base + rollback);
+                    map->unmap(rollback);
                 }
 
                 return false;
@@ -150,10 +236,21 @@ namespace astia::arch::x86_64 {
                 break;
         }
 
-        const u64 mapped = kernel_base + physical;
+        // Callers address the BAR by its own start, which may sit inside the
+        // first page; only the page-aligned base is mapped.
+        const u64 visible = mapped_base + (physical - span.first);
 
-        *slot = {span.first, span.last, mapped, size, mmio_reservation_owner::pci, true};
-        virtual_address = mapped;
+        *slot = {span.first, span.last, mapped_base, visible, size,
+                 mmio_reservation_owner::pci, true};
+
+        mapping.physical        = physical;
+        mapping.virtual_address = visible;
+        mapping.mapped_base     = mapped_base;
+        mapping.size            = size;
+
+        if (!direct)
+            logs::info("PCI BAR high mapping: phys=%llx size=%llx va=%llx", physical,
+                       size, visible);
 
         return true;
     }
@@ -178,11 +275,9 @@ namespace astia::arch::x86_64 {
             return;
         }
 
-        for (u64 page = mapping->first;; page += mm::page_size) {
-            map->unmap(kernel_base + page);
-
-            if (page == mapping->last)
-                break;
+        for (u64 offset = 0; offset <= mapping->last - mapping->first;
+             offset += mm::page_size) {
+            map->unmap(mapping->mapped_base + offset);
         }
 
         *mapping = {};
@@ -257,6 +352,7 @@ namespace astia::arch::x86_64 {
 
         *slot = {span.first,
                  span.last,
+                 virtual_address & ~static_cast<u64>(mm::page_mask),
                  virtual_address,
                  mapped_bytes,
                  mmio_reservation_owner::generic,
