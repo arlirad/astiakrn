@@ -48,9 +48,11 @@ ordinary Ethernet II frames over bulk endpoints into the shared `eth` and `ip`
 modules.
 
 Enable **Settings → Network & internet → Hotspot & tethering → USB tethering**
-on the Pixel before booting Astia with the phone connected. Load `usb.km`,
-`eth.km`, `ip.km`, `udp.km`, and `tcp.km` from the initrd. `netctl link` should
-then show an interface such as `eth0`.
+on the Pixel. The xHCI controller polls its ports, so the phone may be plugged in
+before or after boot; attaching it enumerates the device and registers `eth0`,
+and unplugging tears the interface down again. Load `usb.km`, `eth.km`, `ip.km`,
+`udp.km`, and `tcp.km` from the initrd. `netctl link` should then show an
+interface such as `eth0`.
 
 The development initrd includes `dhcpcd`; configure it for the new interface
 after `netctl link` shows it. Modern Pixel builds commonly use a

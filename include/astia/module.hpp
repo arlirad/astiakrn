@@ -62,4 +62,11 @@ namespace astia::module {
     /// the module owns its entrypoint context.
     bool make_resident();
 
+    /// Spawns a detached kernel thread running `entry(argument)`.  The module
+    /// must stay resident for as long as the thread can run.
+    bool start_thread(void (*entry)(void*), void* argument);
+
+    /// Yields the current kernel thread to the scheduler.
+    void yield();
+
 } // namespace astia::module
