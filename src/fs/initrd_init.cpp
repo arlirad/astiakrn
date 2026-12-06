@@ -40,6 +40,7 @@ namespace astia::fs {
 
             return true;
         }
+
         /// A boot without a ramdisk still needs a namespace: the devfs module
         /// mounts /dev and the self-tests expect /tmp.  Give it a writable
         /// memory root with those mount points instead of leaving the mount
