@@ -467,6 +467,18 @@ namespace astia::ext4 {
             return v.write_block(physical, block);
         }
 
+        core::task<bool> write_index_block_async(volume& v, const inode_record& dir,
+                                                 u32 logical, const u8* block,
+                                                 core::cltoken token) {
+            u64 physical = 0;
+
+            if (!task_ok(co_await extent::map_async(v, dir, logical, physical, token)) ||
+                physical == 0)
+                co_return false;
+
+            co_return task_ok(co_await v.write_block_async(physical, block, token));
+        }
+
         bool read_dx_root(volume& v, const inode_record& dir, dx_geometry& g, u8* block,
                           dx_root_header& header) {
             if (g.block_size < 0x40 || !read_index_block(v, dir, 0, block))
@@ -928,6 +940,87 @@ namespace astia::ext4 {
             return 0;
         }
 
+        core::task<long> try_insert_dx_leaf_async(volume& v, const inode_record& dir,
+                                                  const dx_geometry& g, u32 logical,
+                                                  u32 lower, u32 upper, const char* name,
+                                                  u8 length, u32 inode, u8 type,
+                                                  core::cltoken token) {
+            u64 physical = 0;
+
+            if (!task_ok(co_await extent::map_async(v, dir, logical, physical, token)) ||
+                physical == 0)
+                co_return -EIO;
+
+            u8 block[4096];
+
+            if (!task_ok(co_await v.read_block_async(physical, block, token)) ||
+                !verify_block(v, dir, block))
+                co_return -EIO;
+
+            const u32 usable = g.usable;
+            const u32 needed = dx_header_size + round_up4(length);
+
+            walker      scan(block, usable);
+            dirent_view entry{};
+
+            u32  split_offset = 0;
+            u16  split_rec    = 0;
+            u32  split_min    = 0;
+            bool split        = false;
+            bool split_free   = false;
+
+            while (scan.next(entry)) {
+                if (entry.inode != 0) {
+                    const u32 hash =
+                        directory_hash(v, reinterpret_cast<const char*>(entry.name),
+                                       entry.name_len, g.root_hash_version, g.hash_flags);
+
+                    if (hash < lower || hash > upper)
+                        co_return -EIO;
+
+                    if (name_matches(entry.name, entry.name_len, name, length))
+                        co_return -EEXIST;
+                }
+
+                const u32 minimum = entry.inode == 0
+                                        ? dx_header_size
+                                        : dx_header_size + round_up4(entry.name_len);
+
+                if (!split && entry.rec_len >= needed + minimum) {
+                    split_offset = entry.offset;
+                    split_rec    = entry.rec_len;
+                    split_min    = minimum;
+                    split        = true;
+                    split_free   = entry.inode == 0;
+                }
+            }
+
+            if (!scan.valid())
+                co_return -EIO;
+
+            if (!split)
+                co_return 1;
+
+            if (split_free) {
+                store_entry(block, split_offset, inode, type, static_cast<u16>(needed),
+                            name, length);
+                store_entry(block, split_offset + needed, 0, 0,
+                            static_cast<u16>(split_rec - needed), nullptr, 0);
+            }
+            else {
+                store16(block + split_offset + 4, static_cast<u16>(split_min));
+                store_entry(block, split_offset + split_min, inode, type,
+                            static_cast<u16>(split_rec - split_min), name, length);
+            }
+
+            directory::finish_block(v, dir, block);
+
+            if (!task_ok(co_await v.write_block_async(physical, block, token)))
+                co_return -EIO;
+
+            co_return 0;
+        }
+
         bool append_dx_block(volume& v, space& alloc, inode_record& dir, u32& logical,
                              u64& physical) {
             const u32 block_size = v.block_size();
@@ -947,6 +1040,29 @@ namespace astia::ext4 {
             logical = static_cast<u32>(count);
 
             return true;
+        }
+
+        core::task<bool> append_dx_block_async(volume& v, space& alloc, inode_record& dir,
+                                               u32& logical, u64& physical,
+                                               core::cltoken token) {
+            const u32 block_size = v.block_size();
+
+            if (block_size == 0 || dir.size() % block_size != 0)
+                co_return false;
+
+            const u64 count = dir.size() / block_size;
+            if (count > dx_block_mask)
+                co_return false;
+
+            if (!task_ok(co_await extent::map_or_alloc_async(
+                    v, alloc, dir, static_cast<u32>(count), physical, token)))
+                co_return false;
+
+            dir.set_size(dir.size() + block_size);
+
+            logical = static_cast<u32>(count);
+
+            co_return true;
         }
 
         long split_dx_leaf(volume& v, space& alloc, inode_record& dir,
@@ -1132,6 +1248,194 @@ namespace astia::ext4 {
             return 0;
         }
 
+        core::task<long> split_dx_leaf_async(volume& v, space& alloc, inode_record& dir,
+                                             const dx_geometry& g, u32 logical, u32 hash,
+                                             const char* name, u8 length, u32 inode,
+                                             u8 type, dx_split& split_out,
+                                             core::cltoken token) {
+            u64 physical = 0;
+
+            if (!task_ok(co_await extent::map_async(v, dir, logical, physical, token)) ||
+                physical == 0)
+                co_return -EIO;
+
+            u8 leaf[4096];
+
+            if (!task_ok(co_await v.read_block_async(physical, leaf, token)) ||
+                !verify_block(v, dir, leaf))
+                co_return -EIO;
+
+            u32 hashes[dx_max_map_entries];
+            u16 offsets[dx_max_map_entries];
+            u32 count = 0;
+
+            walker      scan(leaf, g.usable);
+            dirent_view entry{};
+
+            while (scan.next(entry)) {
+                if (entry.inode == 0 || entry.name_len == 0)
+                    continue;
+
+                if (count >= dx_max_map_entries)
+                    co_return -EIO;
+
+                hashes[count] =
+                    directory_hash(v, reinterpret_cast<const char*>(entry.name),
+                                   entry.name_len, g.root_hash_version, g.hash_flags);
+                offsets[count] = static_cast<u16>(entry.offset);
+
+                ++count;
+            }
+
+            if (!scan.valid() || count < 2)
+                co_return count < 2 ? -ENOSPC : -EIO;
+
+            for (u32 i = 1; i < count; ++i) {
+                const u32 hash_value = hashes[i];
+                const u16 offset     = offsets[i];
+                u32       j          = i;
+
+                while (j > 0 && hashes[j - 1] > hash_value) {
+                    hashes[j]  = hashes[j - 1];
+                    offsets[j] = offsets[j - 1];
+
+                    --j;
+                }
+
+                hashes[j]  = hash_value;
+                offsets[j] = offset;
+            }
+
+            u32 total = 0;
+            u32 move  = 0;
+            u32 index = count;
+
+            while (index > 0) {
+                --index;
+
+                const u32 size = load16(leaf + offsets[index] + 4);
+
+                if (total + size / 2 > g.block_size / 2)
+                    break;
+
+                total += size;
+
+                ++move;
+            }
+
+            u32 split = index > 0 ? count - move : count / 2;
+
+            if (split == 0 || split >= count)
+                co_return -ENOSPC;
+
+            const u32  hash2     = hashes[split];
+            const bool continued = hashes[split - 1] == hash2;
+            const bool to_new    = hash >= hash2;
+            const u32  needed    = dx_header_size + round_up4(length);
+
+            u32 size_first  = 0;
+            u32 size_second = 0;
+
+            for (u32 i = 0; i < count; ++i) {
+                const u32 size = dx_header_size + round_up4(leaf[offsets[i] + 6]);
+
+                if (i < split)
+                    size_first += size;
+                else
+                    size_second += size;
+            }
+
+            if (to_new)
+                size_second += needed;
+            else
+                size_first += needed;
+
+            if (size_first > g.usable || size_second > g.usable)
+                co_return -ENOSPC;
+
+            u32 new_logical  = 0;
+            u64 new_physical = 0;
+
+            if (!task_ok(co_await append_dx_block_async(v, alloc, dir, new_logical,
+                                                        new_physical, token)))
+                co_return -ENOSPC;
+
+            u8 work[4096];
+
+            clear_bytes(work, g.block_size);
+
+            u32 write_offset = 0;
+            u32 last_offset  = 0;
+
+            for (u32 i = split; i < count; ++i) {
+                const u32 source   = offsets[i];
+                const u8  name_len = leaf[source + 6];
+                const u16 rec_len =
+                    static_cast<u16>(dx_header_size + round_up4(name_len));
+
+                store_entry(work, write_offset, load32(leaf + source), leaf[source + 7],
+                            rec_len, reinterpret_cast<const char*>(leaf + source + 8),
+                            name_len);
+
+                last_offset = write_offset;
+                write_offset += rec_len;
+            }
+
+            if (to_new) {
+                store_entry(work, write_offset, inode, type, static_cast<u16>(needed),
+                            name, length);
+
+                last_offset = write_offset;
+                write_offset += needed;
+            }
+
+            store16(work + last_offset + 4, static_cast<u16>(g.usable - last_offset));
+
+            directory::finish_block(v, dir, work);
+
+            if (!task_ok(co_await v.write_block_async(new_physical, work, token)))
+                co_return -EIO;
+
+            clear_bytes(work, g.block_size);
+
+            write_offset = 0;
+            last_offset  = 0;
+
+            for (u32 i = 0; i < split; ++i) {
+                const u32 source   = offsets[i];
+                const u8  name_len = leaf[source + 6];
+                const u16 rec_len =
+                    static_cast<u16>(dx_header_size + round_up4(name_len));
+
+                store_entry(work, write_offset, load32(leaf + source), leaf[source + 7],
+                            rec_len, reinterpret_cast<const char*>(leaf + source + 8),
+                            name_len);
+
+                last_offset = write_offset;
+                write_offset += rec_len;
+            }
+
+            if (!to_new) {
+                store_entry(work, write_offset, inode, type, static_cast<u16>(needed),
+                            name, length);
+
+                last_offset = write_offset;
+                write_offset += needed;
+            }
+
+            store16(work + last_offset + 4, static_cast<u16>(g.usable - last_offset));
+
+            directory::finish_block(v, dir, work);
+
+            if (!task_ok(co_await v.write_block_async(physical, work, token)))
+                co_return -EIO;
+
+            split_out.key   = hash2 + (continued ? 1 : 0);
+            split_out.block = new_logical;
+
+            co_return 0;
+        }
+
         long insert_index_entry(volume& v, inode_record& dir, const dx_frame& frame,
                                 bool root, u32 position, const dx_split& split) {
             u8 block[4096];
@@ -1156,6 +1460,36 @@ namespace astia::ext4 {
                 return -EIO;
 
             return 0;
+        }
+
+        core::task<long> insert_index_entry_async(volume& v, inode_record& dir,
+                                                  const dx_frame& frame, bool root,
+                                                  u32 position, const dx_split& split,
+                                                  core::cltoken token) {
+            u8 block[4096];
+
+            if (!task_ok(
+                    co_await read_index_block_async(v, dir, frame.logical, block, token)))
+                co_return -EIO;
+
+            const u32 count_offset = root ? dx_root_count_offset : dx_node_count_offset;
+            const u32 limit        = load16(block + count_offset);
+            const u32 count        = load16(block + count_offset + 2);
+
+            if (count != frame.count || limit != frame.limit || count >= limit ||
+                position > count)
+                co_return -EIO;
+
+            dx_insert_entry(block, count_offset, count, position, split.key, split.block);
+            store16(block + count_offset + 2, static_cast<u16>(count + 1));
+            zero_dx_unused(block, count_offset, count + 1, limit);
+            finish_dx_tail(v, dir, block, count_offset, limit, count + 1);
+
+            if (!task_ok(co_await write_index_block_async(v, dir, frame.logical, block,
+                                                          token)))
+                co_return -EIO;
+
+            co_return 0;
         }
 
         long grow_root(volume& v, space& alloc, inode_record& dir, const dx_geometry& g,
@@ -1219,6 +1553,71 @@ namespace astia::ext4 {
                 return -EIO;
 
             return 0;
+        }
+
+        core::task<long> grow_root_async(volume& v, space& alloc, inode_record& dir,
+                                         const dx_geometry& g, const dx_frame& frame,
+                                         u8 depth, u32 position, const dx_split& split,
+                                         core::cltoken token) {
+            u8 root[4096];
+
+            if (!task_ok(co_await read_index_block_async(v, dir, 0, root, token)))
+                co_return -EIO;
+
+            const u32 count = load16(root + dx_root_count_offset + 2);
+            const u32 limit = load16(root + dx_root_count_offset);
+
+            if (count != frame.count || limit != frame.limit || count > limit ||
+                position > count)
+                co_return -EIO;
+
+            u32 new_logical  = 0;
+            u64 new_physical = 0;
+
+            if (!task_ok(co_await append_dx_block_async(v, alloc, dir, new_logical,
+                                                        new_physical, token)))
+                co_return -ENOSPC;
+
+            u8 node[4096];
+
+            clear_bytes(node, g.block_size);
+
+            store32(node, 0);
+            store16(node + 4, static_cast<u16>(g.block_size));
+
+            node[6] = 0;
+            node[7] = 0;
+
+            store16(node + dx_node_count_offset, static_cast<u16>(g.node_limit));
+
+            for (u32 i = 0; i < count; ++i) {
+                store32(node + dx_node_count_offset + i * dx_entry_size,
+                        load32(root + dx_root_count_offset + i * dx_entry_size));
+                store32(node + dx_node_count_offset + i * dx_entry_size + 4,
+                        load32(root + dx_root_count_offset + i * dx_entry_size + 4));
+            }
+
+            dx_insert_entry(node, dx_node_count_offset, count, position, split.key,
+                            split.block);
+            store16(node + dx_node_count_offset + 2, static_cast<u16>(count + 1));
+            zero_dx_unused(node, dx_node_count_offset, count + 1, g.node_limit);
+            finish_dx_tail(v, dir, node, dx_node_count_offset, g.node_limit, count + 1);
+
+            if (!task_ok(co_await v.write_block_async(new_physical, node, token)))
+                co_return -EIO;
+
+            store16(root + dx_root_count_offset + 2, 1);
+            store32(root + dx_root_count_offset + 4, new_logical);
+
+            root[dx_root_info_offset + 6] = static_cast<u8>(depth + 1);
+
+            zero_dx_unused(root, dx_root_count_offset, 1, g.root_limit);
+            finish_dx_tail(v, dir, root, dx_root_count_offset, g.root_limit, 1);
+
+            if (!task_ok(co_await write_index_block_async(v, dir, 0, root, token)))
+                co_return -EIO;
+
+            co_return 0;
         }
 
         long split_dx_node(volume& v, space& alloc, inode_record& dir,
@@ -1310,6 +1709,99 @@ namespace astia::ext4 {
             return 0;
         }
 
+        core::task<long> split_dx_node_async(volume& v, space& alloc, inode_record& dir,
+                                             const dx_geometry& g, const dx_frame& frame,
+                                             const dx_split& split, dx_split& up,
+                                             core::cltoken token) {
+            u8 node[4096];
+
+            if (!task_ok(
+                    co_await read_index_block_async(v, dir, frame.logical, node, token)))
+                co_return -EIO;
+
+            const u32 count = load16(node + dx_node_count_offset + 2);
+            const u32 limit = load16(node + dx_node_count_offset);
+
+            if (count != frame.count || limit != frame.limit || count < 2)
+                co_return count < 2 ? -ENOSPC : -EIO;
+
+            const u32 split_index = count / 2;
+            const u32 other_count = count - split_index;
+            const u32 separator =
+                dx_key(node, dx_node_count_offset, split_index) & ~u32{1};
+            const u32 first_child = dx_child(node, dx_node_count_offset, split_index);
+
+            u32 new_logical  = 0;
+            u64 new_physical = 0;
+
+            if (!task_ok(co_await append_dx_block_async(v, alloc, dir, new_logical,
+                                                        new_physical, token)))
+                co_return -ENOSPC;
+
+            u8 fresh[4096];
+
+            clear_bytes(fresh, g.block_size);
+
+            store32(fresh, 0);
+            store16(fresh + 4, static_cast<u16>(g.block_size));
+
+            fresh[6] = 0;
+            fresh[7] = 0;
+
+            store16(fresh + dx_node_count_offset, static_cast<u16>(g.node_limit));
+            store16(fresh + dx_node_count_offset + 2, static_cast<u16>(other_count));
+            store32(fresh + dx_node_count_offset + 4, first_child);
+
+            for (u32 i = 1; i < other_count; ++i) {
+                const u32 source =
+                    dx_node_count_offset + (split_index + i) * dx_entry_size;
+
+                store32(fresh + dx_node_count_offset + i * dx_entry_size,
+                        load32(node + source));
+                store32(fresh + dx_node_count_offset + i * dx_entry_size + 4,
+                        load32(node + source + 4));
+            }
+
+            store16(node + dx_node_count_offset + 2, static_cast<u16>(split_index));
+
+            if (frame.index < split_index) {
+                dx_insert_entry(node, dx_node_count_offset, split_index, frame.index + 1,
+                                split.key, split.block);
+                store16(node + dx_node_count_offset + 2,
+                        static_cast<u16>(split_index + 1));
+            }
+
+            if (frame.index >= split_index) {
+                dx_insert_entry(fresh, dx_node_count_offset, other_count,
+                                frame.index - split_index + 1, split.key, split.block);
+                store16(fresh + dx_node_count_offset + 2,
+                        static_cast<u16>(other_count + 1));
+            }
+
+            const u32 node_count =
+                frame.index < split_index ? split_index + 1 : split_index;
+            const u32 fresh_count =
+                frame.index >= split_index ? other_count + 1 : other_count;
+
+            zero_dx_unused(node, dx_node_count_offset, node_count, g.node_limit);
+            finish_dx_tail(v, dir, node, dx_node_count_offset, g.node_limit, node_count);
+            zero_dx_unused(fresh, dx_node_count_offset, fresh_count, g.node_limit);
+            finish_dx_tail(v, dir, fresh, dx_node_count_offset, g.node_limit,
+                           fresh_count);
+
+            if (!task_ok(co_await v.write_block_async(new_physical, fresh, token)))
+                co_return -EIO;
+
+            if (!task_ok(
+                    co_await write_index_block_async(v, dir, frame.logical, node, token)))
+                co_return -EIO;
+
+            up.key   = separator;
+            up.block = new_logical;
+
+            co_return 0;
+        }
+
         bool discard_split_blocks(volume& v, space& alloc, inode_record& dir,
                                   u64 original_size) {
             if (dir.size() <= original_size)
@@ -1322,6 +1814,22 @@ namespace astia::ext4 {
             }
 
             return true;
+        }
+
+        core::task<bool> discard_split_blocks_async(volume& v, space& alloc,
+                                                    inode_record& dir, u64 original_size,
+                                                    core::cltoken token) {
+            if (dir.size() <= original_size)
+                co_return true;
+
+            if (!task_ok(co_await extent::truncate_async(v, alloc, dir, original_size,
+                                                         token))) {
+                v.mark_failed();
+
+                co_return false;
+            }
+
+            co_return true;
         }
 
         long insert_dx_key(volume& v, space& alloc, inode_record& dir,
@@ -1394,6 +1902,85 @@ namespace astia::ext4 {
             v.mark_failed();
 
             return -EIO;
+        }
+
+        core::task<long> insert_dx_key_async(volume& v, space& alloc, inode_record& dir,
+                                             const dx_geometry& g, const dx_frame* frames,
+                                             u8 depth, dx_split split, u64 original_size,
+                                             core::cltoken token) {
+            bool may_reclaim = true;
+
+            for (i32 level = depth; level >= 0; --level) {
+                const dx_frame& frame = frames[level];
+
+                if (frame.count < frame.limit) {
+                    const long rc = task_code(co_await insert_index_entry_async(
+                        v, dir, frame, level == 0, frame.index + 1, split, token));
+                    if (rc < 0) {
+                        if (may_reclaim)
+                            (void) co_await discard_split_blocks_async(
+                                v, alloc, dir, original_size, token);
+
+                        v.mark_failed();
+
+                        co_return rc;
+                    }
+
+                    co_return 0;
+                }
+
+                if (level == 0) {
+                    if (depth >= max_index_depth(v)) {
+                        if (may_reclaim)
+                            (void) co_await discard_split_blocks_async(
+                                v, alloc, dir, original_size, token);
+
+                        v.mark_failed();
+
+                        co_return -ENOSPC;
+                    }
+
+                    const long rc = task_code(co_await grow_root_async(
+                        v, alloc, dir, g, frame, depth, frame.index + 1, split, token));
+                    if (rc < 0) {
+                        if (may_reclaim)
+                            (void) co_await discard_split_blocks_async(
+                                v, alloc, dir, original_size, token);
+
+                        v.mark_failed();
+
+                        co_return rc;
+                    }
+
+                    co_return 0;
+                }
+
+                dx_split up{};
+
+                const long rc = task_code(co_await split_dx_node_async(
+                    v, alloc, dir, g, frame, split, up, token));
+
+                if (rc < 0) {
+                    if (may_reclaim)
+                        (void) co_await discard_split_blocks_async(v, alloc, dir,
+                                                                   original_size, token);
+
+                    v.mark_failed();
+
+                    co_return rc;
+                }
+
+                may_reclaim = false;
+                split       = up;
+            }
+
+            if (may_reclaim)
+                (void) co_await discard_split_blocks_async(v, alloc, dir, original_size,
+                                                           token);
+
+            v.mark_failed();
+
+            co_return -EIO;
         }
 
         long add_indexed(volume& v, space& alloc, inode_record& dir, const char* name,
@@ -1562,9 +2149,53 @@ namespace astia::ext4 {
         core::task<long> add_indexed_async(volume& v, space& alloc, inode_record& dir,
                                            const char* name, u8 length, u32 inode,
                                            u8 type, core::cltoken token) {
-            (void) token;
+            dx_geometry g = make_dx_geometry(v);
+            dx_frame    frames[dx_max_frames]{};
 
-            co_return add_indexed(v, alloc, dir, name, length, inode, type);
+            u8  depth = 0;
+            u32 leaf  = 0;
+            u32 hash  = 0;
+
+            const long probe = task_code(co_await dx_probe_async(
+                v, dir, g, name, length, frames, depth, leaf, hash, token));
+
+            if (probe == -EOPNOTSUPP) {
+#if !defined(ASTIA_HOST_TEST)
+                logs::error("directory hash version %u is unsupported",
+                            static_cast<unsigned>(g.hash_version));
+#endif
+
+                co_return probe;
+            }
+
+            if (probe < 0)
+                co_return probe;
+
+            const long inserted = task_code(co_await try_insert_dx_leaf_async(
+                v, dir, g, leaf, frames[depth].lower, frames[depth].upper, name, length,
+                inode, type, token));
+            if (inserted != 1)
+                co_return inserted;
+
+            dx_split split{};
+
+            const u64 original_size = dir.size();
+
+            const long rc = task_code(co_await split_dx_leaf_async(
+                v, alloc, dir, g, leaf, hash, name, length, inode, type, split, token));
+
+            if (rc < 0) {
+                if (dir.size() > original_size) {
+                    (void) co_await discard_split_blocks_async(v, alloc, dir,
+                                                               original_size, token);
+                    v.mark_failed();
+                }
+
+                co_return rc;
+            }
+
+            co_return task_code(co_await insert_dx_key_async(
+                v, alloc, dir, g, frames, depth, split, original_size, token));
         }
 
         long add_linear(volume& v, space& alloc, inode_record& dir, const char* name,
