@@ -135,19 +135,20 @@ namespace astia::fs {
                                    const node_identity& expected);
     /// Atomically rename within one mounted filesystem.  Different mounts
     /// are rejected with -EXDEV; the filesystem owns replacement rules.
-    long rename_path(const char* old_path, const char* new_path);
-    /// rename_path() counterpart that moves only the node in `expected`, which
+    long rename_path_sync(const char* old_path, const char* new_path);
+    /// rename_path_sync() counterpart that moves only the node in `expected`, which
     /// the caller captured from the resolution its permission checks used.
     /// Both paths must already be canonical: the verified path is not resolved
     /// again, so a swapped component cannot redirect the rename.  A name that
     /// now names another node or another mount fails with -EAGAIN and moves
     /// nothing.  A zero identity skips the requirement.
-    long rename_path_verified(const char* old_path, const char* new_path,
-                              const node_identity& expected);
+    long rename_path_verified_sync(const char* old_path, const char* new_path,
+                                   const node_identity& expected);
     /// Create a hard link.  A trailing symlink in `old_path` is itself
     /// linked unless `follow_old` is set; `new_path` is never dereferenced
     /// and must not exist.
-    long link_path(const char* old_path, const char* new_path, bool follow_old = false);
+    long      link_path_sync(const char* old_path, const char* new_path,
+                             bool follow_old = false);
     file_type node_type_sync(const char* path);
     file_mode node_mode(const char* path);
     /// Device identity of the mount backing `path`.  A live mount always
@@ -190,21 +191,23 @@ namespace astia::fs {
     /// Timestamps the mount records for this node, all zero when it records
     /// none.
     file_timestamps node_timestamps(const char* path);
-    long            chmod_path(const char* path, file_permissions permissions);
+    long            chmod_path_sync(const char* path, file_permissions permissions);
     /// Apply a permission change to the node in `expected`, which the caller
     /// captured from the resolution it checked.  `path` must already be the
     /// canonical name of that resolution.  A name that now resolves to another
     /// node fails with -EAGAIN and changes nothing.
-    long chmod_verified(const char* path, const node_identity& expected,
-                        file_permissions permissions);
-    long chown_path(const char* path, uid_t uid, gid_t gid, bool follow_final = true);
+    long chmod_verified_sync(const char* path, const node_identity& expected,
+                             file_permissions permissions);
+    long chown_path_sync(const char* path, uid_t uid, gid_t gid,
+                         bool follow_final = true);
     /// Apply an ownership change to the node in `expected`, which the caller
     /// captured from the resolution it checked.  `path` must already be the
     /// canonical name of that resolution.  A name that now resolves to another
     /// node fails with -EAGAIN and changes nothing.
-    long chown_verified(const char* path, const node_identity& expected, uid_t uid,
-                        gid_t gid);
-    long touch_path(const char* path, const file_timestamps& times, bool follow_final);
+    long chown_verified_sync(const char* path, const node_identity& expected, uid_t uid,
+                             gid_t gid);
+    long touch_path_sync(const char* path, const file_timestamps& times,
+                         bool follow_final);
     /// Create a symbolic link.  `attributes` describes the link node itself,
     /// never the object `target` names, so it carries lchown semantics: the
     /// mount applies the owner to the unpublished link, exactly like
@@ -256,6 +259,20 @@ namespace astia::fs {
     core::task<mm::shptr<open_file>>
     open_directory_verified(const char* path, const node_identity& expected,
                             long* error = nullptr);
+    core::task<long> rename_path(const char* old_path, const char* new_path);
+    core::task<long> rename_path_verified(const char* old_path, const char* new_path,
+                                          const node_identity& expected);
+    core::task<long> link_path(const char* old_path, const char* new_path,
+                               bool follow_old = false);
+    core::task<long> chmod_path(const char* path, file_permissions permissions);
+    core::task<long> chmod_verified(const char* path, const node_identity& expected,
+                                    file_permissions permissions);
+    core::task<long> chown_path(const char* path, uid_t uid, gid_t gid,
+                                bool follow_final = true);
+    core::task<long> chown_verified(const char* path, const node_identity& expected,
+                                    uid_t uid, gid_t gid);
+    core::task<long> touch_path(const char* path, const file_timestamps& times,
+                                bool follow_final);
 
     /// Coroutine namespace mutations used by the AIO handlers.  The base
     /// mount implementations perform the synchronous call inline; a

@@ -94,11 +94,12 @@ namespace astia::fs {
         return unlink_sync(path, directory);
     }
 
-    long mount::rename(const char*, const char*) {
+    long mount::rename_sync(const char*, const char*) {
         return -ENOSYS;
     }
 
-    long mount::rename_verified(const char* old_path, const char* new_path, u64 inode) {
+    long mount::rename_verified_sync(const char* old_path, const char* new_path,
+                                     u64 inode) {
         if (inode != 0) {
             const u64 actual = node_inode(old_path);
 
@@ -106,10 +107,10 @@ namespace astia::fs {
                 return -EAGAIN;
         }
 
-        return rename(old_path, new_path);
+        return rename_sync(old_path, new_path);
     }
 
-    long mount::link(const char*, const char*) {
+    long mount::link_sync(const char*, const char*) {
         return -ENOSYS;
     }
 
@@ -194,6 +195,37 @@ namespace astia::fs {
         co_return open_creating_verified_sync(path, flags, inode, attributes, error);
     }
 
+    core::task<long> mount::rename(const char* old_path, const char* new_path) {
+        co_return rename_sync(old_path, new_path);
+    }
+
+    core::task<long> mount::rename_verified(const char* old_path, const char* new_path,
+                                            u64 inode) {
+        co_return rename_verified_sync(old_path, new_path, inode);
+    }
+
+    core::task<long> mount::link(const char* old_path, const char* new_path) {
+        co_return link_sync(old_path, new_path);
+    }
+
+    core::task<long> mount::chmod(const char* path, file_permissions permissions) {
+        co_return chmod_sync(path, permissions);
+    }
+
+    core::task<long> mount::chmod_verified(const char* path, u64 inode,
+                                           file_permissions permissions) {
+        co_return chmod_verified_sync(path, inode, permissions);
+    }
+
+    core::task<long> mount::chown(const char* path, uid_t uid, gid_t gid) {
+        co_return chown_sync(path, uid, gid);
+    }
+
+    core::task<long> mount::chown_verified(const char* path, u64 inode, uid_t uid,
+                                           gid_t gid) {
+        co_return chown_verified_sync(path, inode, uid, gid);
+    }
+
     file_mode mount::node_mode(const char*) const {
         return {};
     }
@@ -218,26 +250,26 @@ namespace astia::fs {
         return {};
     }
 
-    long mount::chmod(const char*, file_permissions) {
+    long mount::chmod_sync(const char*, file_permissions) {
         return -ENOSYS;
     }
 
-    long mount::chmod_verified(const char* path, u64 inode,
-                               file_permissions permissions) {
+    long mount::chmod_verified_sync(const char* path, u64 inode,
+                                    file_permissions permissions) {
         if (inode != 0 && node_inode(path) != inode)
             return -EAGAIN;
 
-        return chmod(path, permissions);
+        return chmod_sync(path, permissions);
     }
 
-    long mount::chown(const char*, uid_t, gid_t) {
+    long mount::chown_sync(const char*, uid_t, gid_t) {
         return -ENOSYS;
     }
 
-    long mount::chown_verified(const char* path, u64 inode, uid_t uid, gid_t gid) {
+    long mount::chown_verified_sync(const char* path, u64 inode, uid_t uid, gid_t gid) {
         (void) inode;
 
-        return chown(path, uid, gid);
+        return chown_sync(path, uid, gid);
     }
 
     long mount::symlink_sync(const char*, const char*, const creation_attributes&) {

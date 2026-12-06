@@ -1445,7 +1445,7 @@ namespace astia::fs {
         return _parent ? _parent->size() : -EBADF;
     }
 
-    long open_file::truncate(u64 length) {
+    long open_file::truncate_sync(u64 length) {
         if (!_parent)
             return -EBADF;
 
@@ -1456,6 +1456,19 @@ namespace astia::fs {
         auto result = detail::await_now(contract->truncate(length, {}));
 
         return result ? static_cast<long>(result.value) : error_errno(result.error);
+    }
+
+    core::task<long> open_file::truncate(u64 length) {
+        if (!_parent)
+            co_return -EBADF;
+
+        auto contract = _parent->as_truncatable();
+        if (!contract)
+            co_return -EINVAL;
+
+        auto result = co_await contract->truncate(length, {});
+
+        co_return result ? static_cast<long>(result.value) : error_errno(result.error);
     }
 
     long open_file::ioctl(u64 request, void* argument, usz size) {
@@ -1719,7 +1732,7 @@ namespace astia::fs {
         return {node_device(path), node_inode(path)};
     }
 
-    long chmod_path(const char* path, file_permissions permissions) {
+    long chmod_path_sync(const char* path, file_permissions permissions) {
         auto& record = ::astia::io::aio::test_support::detail::last_chmod_path_record;
 
         record = {};
@@ -1733,8 +1746,8 @@ namespace astia::fs {
         return 0;
     }
 
-    long chmod_verified(const char* path, const node_identity& expected,
-                        file_permissions permissions) {
+    long chmod_verified_sync(const char* path, const node_identity& expected,
+                             file_permissions permissions) {
         const node_identity current = node_identity_of_sync(path);
 
         if (expected.device != 0 && current.device != expected.device)
@@ -1743,10 +1756,10 @@ namespace astia::fs {
         if (expected.inode != 0 && current.inode != expected.inode)
             return -EAGAIN;
 
-        return chmod_path(path, permissions);
+        return chmod_path_sync(path, permissions);
     }
 
-    long chown_path(const char* path, uid_t uid, gid_t gid, bool follow_final) {
+    long chown_path_sync(const char* path, uid_t uid, gid_t gid, bool follow_final) {
         ::astia::io::aio::test_support::detail::last_chown_path_record = {true, uid, gid,
                                                                           follow_final};
 
@@ -1763,8 +1776,8 @@ namespace astia::fs {
         return 0;
     }
 
-    long chown_verified(const char* path, const node_identity& expected, uid_t uid,
-                        gid_t gid) {
+    long chown_verified_sync(const char* path, const node_identity& expected, uid_t uid,
+                             gid_t gid) {
         const node_identity current = node_identity_of_sync(path);
 
         if (expected.device != 0 && current.device != expected.device)
@@ -1773,10 +1786,11 @@ namespace astia::fs {
         if (expected.inode != 0 && current.inode != expected.inode)
             return -EAGAIN;
 
-        return chown_path(path, uid, gid, true);
+        return chown_path_sync(path, uid, gid, true);
     }
 
-    long touch_path(const char* path, const file_timestamps& times, bool follow_final) {
+    long touch_path_sync(const char* path, const file_timestamps& times,
+                         bool follow_final) {
         auto& record = ::astia::io::aio::test_support::detail::touch_value;
 
         record = {};
@@ -1853,7 +1867,7 @@ namespace astia::fs {
         return remove_path_sync(path, directory);
     }
 
-    long rename_path(const char* old_path, const char* new_path) {
+    long rename_path_sync(const char* old_path, const char* new_path) {
         auto& record = ::astia::io::aio::test_support::detail::last_rename_path_record;
 
         record = {};
@@ -1871,8 +1885,8 @@ namespace astia::fs {
         return 0;
     }
 
-    long rename_path_verified(const char* old_path, const char* new_path,
-                              const node_identity& expected) {
+    long rename_path_verified_sync(const char* old_path, const char* new_path,
+                                   const node_identity& expected) {
         const node_identity current = node_identity_of_sync(old_path);
 
         if (expected.device != 0 && current.device != expected.device)
@@ -1881,10 +1895,10 @@ namespace astia::fs {
         if (expected.inode != 0 && current.inode != 0 && current.inode != expected.inode)
             return -EAGAIN;
 
-        return rename_path(old_path, new_path);
+        return rename_path_sync(old_path, new_path);
     }
 
-    long link_path(const char* old_path, const char* new_path, bool follow_old) {
+    long link_path_sync(const char* old_path, const char* new_path, bool follow_old) {
         auto& record = ::astia::io::aio::test_support::detail::last_link_record;
 
         record = {};
@@ -2026,6 +2040,44 @@ namespace astia::fs {
     open_directory_verified(const char* path, const node_identity& expected,
                             long* error) {
         co_return open_directory_verified_sync(path, expected, error);
+    }
+
+    core::task<long> rename_path(const char* old_path, const char* new_path) {
+        co_return rename_path_sync(old_path, new_path);
+    }
+
+    core::task<long> rename_path_verified(const char* old_path, const char* new_path,
+                                          const node_identity& expected) {
+        co_return rename_path_verified_sync(old_path, new_path, expected);
+    }
+
+    core::task<long> link_path(const char* old_path, const char* new_path,
+                               bool follow_old) {
+        co_return link_path_sync(old_path, new_path, follow_old);
+    }
+
+    core::task<long> chmod_path(const char* path, file_permissions permissions) {
+        co_return chmod_path_sync(path, permissions);
+    }
+
+    core::task<long> chmod_verified(const char* path, const node_identity& expected,
+                                    file_permissions permissions) {
+        co_return chmod_verified_sync(path, expected, permissions);
+    }
+
+    core::task<long> chown_path(const char* path, uid_t uid, gid_t gid,
+                                bool follow_final) {
+        co_return chown_path_sync(path, uid, gid, follow_final);
+    }
+
+    core::task<long> chown_verified(const char* path, const node_identity& expected,
+                                    uid_t uid, gid_t gid) {
+        co_return chown_verified_sync(path, expected, uid, gid);
+    }
+
+    core::task<long> touch_path(const char* path, const file_timestamps& times,
+                                bool follow_final) {
+        co_return touch_path_sync(path, times, follow_final);
     }
 
     optional<pipe_endpoints> create_pipe() {

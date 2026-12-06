@@ -3166,7 +3166,7 @@ namespace astia::ext4 {
         };
     } // namespace
 
-    long mount::rename(const char* old_path, const char* new_path) {
+    long mount::rename_sync(const char* old_path, const char* new_path) {
         if (old_path == nullptr || new_path == nullptr)
             return -EINVAL;
 
@@ -3340,7 +3340,7 @@ namespace astia::ext4 {
         return finish(0);
     }
 
-    long mount::link(const char* old_path, const char* new_path) {
+    long mount::link_sync(const char* old_path, const char* new_path) {
         if (old_path == nullptr || new_path == nullptr)
             return -EINVAL;
 
@@ -3497,7 +3497,7 @@ namespace astia::ext4 {
         return finish(0);
     }
 
-    long mount::chmod(const char* path, fs::file_permissions permissions) {
+    long mount::chmod_sync(const char* path, fs::file_permissions permissions) {
         if (path == nullptr)
             return -EINVAL;
 
@@ -3514,7 +3514,7 @@ namespace astia::ext4 {
         return finish(do_chmod_node(node, permissions));
     }
 
-    long mount::chown(const char* path, uid_t uid, gid_t gid) {
+    long mount::chown_sync(const char* path, uid_t uid, gid_t gid) {
         if (path == nullptr)
             return -EINVAL;
 

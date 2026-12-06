@@ -206,7 +206,7 @@ ASTIA_TEST(overlay_symlink_copy_up_keeps_lower_attributes) {
 
     // The copy-up is triggered by a metadata change and must publish the
     // upper link with the lower link's owner, not a default one.
-    ASTIA_CHECK(overlay.chmod("/link", file_permissions{0750}) == 0);
+    ASTIA_CHECK(overlay.chmod_sync("/link", file_permissions{0750}) == 0);
     ASTIA_CHECK(overlay.node_type_sync("/link") == file_type::symlink);
     ASTIA_CHECK(overlay.node_uid("/link") == astia::uid_t{3150});
     ASTIA_CHECK(overlay.node_gid("/link") == astia::gid_t{3151});
@@ -280,7 +280,7 @@ ASTIA_TEST(overlay_renames_files_and_keeps_lower_hidden) {
     fixture f;
 
     ASTIA_CHECK(write_all(f.overlay, "/etc/new-name", "renamed") == 0);
-    ASTIA_CHECK(f.overlay.rename("/etc/new-name", "/etc/final-name") == 0);
+    ASTIA_CHECK(f.overlay.rename_sync("/etc/new-name", "/etc/final-name") == 0);
     ASTIA_CHECK(f.overlay.node_type_sync("/etc/new-name") == directory_unknown);
     ASTIA_CHECK(f.overlay.node_type_sync("/etc/final-name") == file_type::regular);
 
@@ -290,17 +290,17 @@ ASTIA_TEST(overlay_renames_files_and_keeps_lower_hidden) {
     ASTIA_CHECK(std::strcmp(buffer, "renamed") == 0);
 
     // Renaming a lower-only file copies it up and whiteouts the old name.
-    ASTIA_CHECK(f.overlay.rename("/etc/astia/conf", "/etc/astia/conf.moved") == 0);
+    ASTIA_CHECK(f.overlay.rename_sync("/etc/astia/conf", "/etc/astia/conf.moved") == 0);
     ASTIA_CHECK(f.overlay.node_type_sync("/etc/astia/conf") == directory_unknown);
     ASTIA_CHECK(
         read_all(f.overlay, "/etc/astia/conf.moved", buffer, sizeof buffer, nullptr));
     ASTIA_CHECK(std::strcmp(buffer, "key=value\n") == 0);
 
     // A lower directory cannot be renamed without merging its subtree.
-    ASTIA_CHECK(f.overlay.rename("/etc/astia", "/etc/other") == -EXDEV);
+    ASTIA_CHECK(f.overlay.rename_sync("/etc/astia", "/etc/other") == -EXDEV);
 
     // Renaming a name onto itself is a no-op, not a whiteout.
-    ASTIA_CHECK(f.overlay.rename("/etc/final-name", "/etc/final-name") == 0);
+    ASTIA_CHECK(f.overlay.rename_sync("/etc/final-name", "/etc/final-name") == 0);
     ASTIA_CHECK(f.overlay.node_type_sync("/etc/final-name") == file_type::regular);
 }
 
@@ -314,7 +314,7 @@ ASTIA_TEST(overlay_rename_over_a_lower_name_keeps_the_new_file) {
     // hide it, because node_type_sync() consults the whiteouts before the upper
     // layer.
     ASTIA_CHECK(write_all(f.overlay, "/etc/replacement", "replacement") == 0);
-    ASTIA_CHECK(f.overlay.rename("/etc/replacement", "/etc/astia/conf") == 0);
+    ASTIA_CHECK(f.overlay.rename_sync("/etc/replacement", "/etc/astia/conf") == 0);
     ASTIA_CHECK(f.overlay.node_type_sync("/etc/replacement") == directory_unknown);
     ASTIA_CHECK(f.overlay.node_type_sync("/etc/astia/conf") == file_type::regular);
 
@@ -329,11 +329,11 @@ ASTIA_TEST(overlay_metadata_changes_copy_up) {
 
     fixture f;
 
-    ASTIA_CHECK(f.overlay.chmod("/etc/astia/conf", file_permissions{0600}) == 0);
+    ASTIA_CHECK(f.overlay.chmod_sync("/etc/astia/conf", file_permissions{0600}) == 0);
     ASTIA_CHECK(f.overlay.node_mode("/etc/astia/conf").permissions().raw() == 0600);
     ASTIA_CHECK(f.lower.node_mode("/etc/astia/conf").permissions().raw() == 0640);
-    ASTIA_CHECK(f.overlay.chown("/etc/astia/conf", astia::uid_t{7}, astia::gid_t{9}) ==
-                0);
+    ASTIA_CHECK(
+        f.overlay.chown_sync("/etc/astia/conf", astia::uid_t{7}, astia::gid_t{9}) == 0);
     ASTIA_CHECK(f.overlay.node_uid("/etc/astia/conf") == astia::uid_t{7});
     ASTIA_CHECK(f.overlay.node_gid("/etc/astia/conf") == astia::gid_t{9});
 }

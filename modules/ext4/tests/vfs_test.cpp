@@ -465,7 +465,7 @@ ASTIA_TEST(ext4_vfs_rejects_bad_images_and_mutations) {
     ASTIA_CHECK(journaled && journaled->read(journal_data, sizeof journal_data) == 16);
     ASTIA_CHECK(std::strcmp(journal_data, "hello from ext4\n") == 0);
     ASTIA_CHECK(journaled && journaled->write("x", 1) == -EROFS);
-    ASTIA_CHECK(journaled && journaled->truncate(0) == -EROFS);
+    ASTIA_CHECK(journaled && journaled->truncate_sync(0) == -EROFS);
 
     journaled = {};
 

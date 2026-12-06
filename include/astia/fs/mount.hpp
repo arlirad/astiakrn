@@ -85,15 +85,15 @@ namespace astia::fs {
         /// fails with -EAGAIN instead of removing the replacement.  A zero
         /// inode skips the requirement.
         virtual long unlink_verified_sync(const char* path, bool directory, u64 inode);
-        virtual long rename(const char* old_path, const char* new_path);
+        virtual long rename_sync(const char* old_path, const char* new_path);
         /// Rename `old_path` only when the filesystem still reports `inode`
         /// for it.  A backend that resolves and renames under one namespace
         /// lock overrides this so a name that changed since the caller checked
         /// it fails with -EAGAIN instead of moving the replacement.  A zero
         /// inode skips the requirement.
-        virtual long      rename_verified(const char* old_path, const char* new_path,
-                                          u64 inode);
-        virtual long      link(const char* old_path, const char* new_path);
+        virtual long      rename_verified_sync(const char* old_path, const char* new_path,
+                                               u64 inode);
+        virtual long      link_sync(const char* old_path, const char* new_path);
         virtual file_type node_type_sync(const char* path) const;
         virtual file_mode node_mode(const char* path) const;
         virtual u64       node_inode(const char* path) const;
@@ -104,22 +104,23 @@ namespace astia::fs {
         virtual uid_t           node_uid(const char* path) const;
         virtual gid_t           node_gid(const char* path) const;
         virtual file_timestamps node_timestamps(const char* path) const;
-        virtual long            chmod(const char* path, file_permissions permissions);
+        virtual long chmod_sync(const char* path, file_permissions permissions);
         /// Change permissions only when `path` still names the node in `inode`
         /// (`0` when the mount cannot identify one).  Backends that resolve and
         /// mutate under one namespace lock override this so a name swapped
         /// since the caller checked it fails with -EAGAIN instead of changing
         /// the replacement.  The default checks node_inode() then calls
         /// chmod(), which is not atomic; ext4 relies on that default.
-        virtual long chmod_verified(const char* path, u64 inode,
-                                    file_permissions permissions);
-        virtual long chown(const char* path, uid_t uid, gid_t gid);
+        virtual long chmod_verified_sync(const char* path, u64 inode,
+                                         file_permissions permissions);
+        virtual long chown_sync(const char* path, uid_t uid, gid_t gid);
         /// Change ownership only when `path` still names the node in `inode`
         /// (`0` when the mount cannot identify one).  Backends that resolve and
         /// mutate under one namespace lock override this so a name swapped
         /// since the caller checked it fails with -EAGAIN instead of changing
         /// the replacement.
-        virtual long chown_verified(const char* path, u64 inode, uid_t uid, gid_t gid);
+        virtual long chown_verified_sync(const char* path, u64 inode, uid_t uid,
+                                         gid_t gid);
         /// Create a symbolic link at `path` pointing at `target`.  `attributes`
         /// is applied to the link node before it is published and describes
         /// the link itself (lchown semantics), never the target.
@@ -161,6 +162,16 @@ namespace astia::fs {
         open_creating_verified(const char* path, u32 flags, u64 inode,
                                const creation_attributes& attributes,
                                long*                      error = nullptr);
+        virtual core::task<long> rename(const char* old_path, const char* new_path);
+        virtual core::task<long> rename_verified(const char* old_path,
+                                                 const char* new_path, u64 inode);
+        virtual core::task<long> link(const char* old_path, const char* new_path);
+        virtual core::task<long> chmod(const char* path, file_permissions permissions);
+        virtual core::task<long> chmod_verified(const char* path, u64 inode,
+                                                file_permissions permissions);
+        virtual core::task<long> chown(const char* path, uid_t uid, gid_t gid);
+        virtual core::task<long> chown_verified(const char* path, u64 inode, uid_t uid,
+                                                gid_t gid);
 
         void retain_open() {
             astia::atomic_ref<u32>(_open_count)

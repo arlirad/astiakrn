@@ -126,7 +126,7 @@ namespace astia::io::aio::operations {
                 fs::events::chown_checked::emit(path_only);
 
                 co_return static_cast<i32>(
-                    fs::chown_verified(path_only, checked, target_uid, target_gid));
+                    fs::chown_verified_sync(path_only, checked, target_uid, target_gid));
             }
 
             char path[fs::path_max];
@@ -137,17 +137,29 @@ namespace astia::io::aio::operations {
 
             char       resolved[fs::path_max];
             const bool follow_final = (view.nofollow_flags() & STATX_NOFOLLOW) == 0;
+
+            auto resolved_result = co_await resolve_at(current, AT_FDCWD, path, resolved,
+                                                       sizeof resolved, follow_final);
+
             const long resolve_rc =
-                resolve_path_for(current, path, resolved, sizeof resolved, follow_final);
+                resolved_result ? resolved_result.value
+                                : static_cast<long>(error_errno(resolved_result.error));
 
             if (resolve_rc < 0)
                 co_return (i32) resolve_rc;
 
-            // Capture the identity before the ownership read so the same
+            // Capture the identity and owners in one metadata read so the same
             // node the checks authorize is the one the backend changes.
-            const fs::node_identity checked      = fs::node_identity_of_sync(resolved);
-            const uid_t             existing_uid = fs::node_uid(resolved);
-            const gid_t             existing_gid = fs::node_gid(resolved);
+            fs::node_metadata info{};
+
+            auto info_result = co_await fs::node_info(resolved, info);
+
+            if (!info_result || info_result.value < 0)
+                co_return info_result&& info_result.value == -ENOENT ? -ENOENT : -EIO;
+
+            const fs::node_identity checked      = {info.device, info.inode};
+            const uid_t             existing_uid = info.uid;
+            const gid_t             existing_gid = info.gid;
             const uid_t             target_uid   = owner_unchanged ? existing_uid : owner;
             const gid_t             target_gid   = group_unchanged ? existing_gid : group;
 
@@ -157,8 +169,10 @@ namespace astia::io::aio::operations {
 
             fs::events::chown_checked::emit(resolved);
 
-            co_return static_cast<i32>(
-                fs::chown_verified(resolved, checked, target_uid, target_gid));
+            auto result =
+                co_await fs::chown_verified(resolved, checked, target_uid, target_gid);
+
+            co_return static_cast<i32>(result ? result.value : error_errno(result.error));
         }
     };
 

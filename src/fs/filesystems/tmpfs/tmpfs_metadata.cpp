@@ -151,12 +151,12 @@ namespace astia::fs::filesystems {
         return {};
     }
 
-    long tmpfs_mount::chmod(const char* path, file_permissions permissions) {
-        return chmod_verified(path, 0, permissions);
+    long tmpfs_mount::chmod_sync(const char* path, file_permissions permissions) {
+        return chmod_verified_sync(path, 0, permissions);
     }
 
-    long tmpfs_mount::chmod_verified(const char* path, u64 inode,
-                                     file_permissions permissions) {
+    long tmpfs_mount::chmod_verified_sync(const char* path, u64 inode,
+                                          file_permissions permissions) {
         core::spinlock_guard guard(_namespace_lock);
 
         if (path == nullptr || path[0] != '/')
@@ -183,11 +183,12 @@ namespace astia::fs::filesystems {
         return -ENOENT;
     }
 
-    long tmpfs_mount::chown(const char* path, uid_t uid, gid_t gid) {
-        return chown_verified(path, 0, uid, gid);
+    long tmpfs_mount::chown_sync(const char* path, uid_t uid, gid_t gid) {
+        return chown_verified_sync(path, 0, uid, gid);
     }
 
-    long tmpfs_mount::chown_verified(const char* path, u64 inode, uid_t uid, gid_t gid) {
+    long tmpfs_mount::chown_verified_sync(const char* path, u64 inode, uid_t uid,
+                                          gid_t gid) {
         core::spinlock_guard guard(_namespace_lock);
 
         if (path == nullptr || path[0] != '/')

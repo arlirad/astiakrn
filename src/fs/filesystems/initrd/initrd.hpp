@@ -37,14 +37,14 @@ namespace astia::fs::filesystems {
                                        long* error = nullptr) override;
         long mkdir_sync(const char* path, const creation_attributes& attributes) override;
         long unlink_sync(const char* path, bool directory) override;
-        long rename(const char* old_path, const char* new_path) override;
-        long link(const char* old_path, const char* new_path) override;
+        long rename_sync(const char* old_path, const char* new_path) override;
+        long link_sync(const char* old_path, const char* new_path) override;
         long symlink_sync(const char* target, const char* path,
                           const creation_attributes& attributes) override;
-        long chmod(const char* path, file_permissions permissions) override;
-        long chmod_verified(const char* path, u64 inode,
-                            file_permissions permissions) override;
-        long chown(const char* path, uid_t uid, gid_t gid) override;
+        long chmod_sync(const char* path, file_permissions permissions) override;
+        long chmod_verified_sync(const char* path, u64 inode,
+                                 file_permissions permissions) override;
+        long chown_sync(const char* path, uid_t uid, gid_t gid) override;
         file_type node_type_sync(const char* path) const override;
         file_mode node_mode(const char* path) const override;
         long read_directory_sync(const char* path, u64 index, char* name, u32 capacity,

@@ -130,7 +130,7 @@ ASTIA_TEST(tmpfs_timestamps_track_read_write_and_metadata_changes) {
 
     set_clock(1004, 0);
 
-    ASTIA_CHECK(mount.chown("/timed", astia::uid_t{10}, astia::gid_t{20}) == 0);
+    ASTIA_CHECK(mount.chown_sync("/timed", astia::uid_t{10}, astia::gid_t{20}) == 0);
 
     times = file->timestamps();
 
