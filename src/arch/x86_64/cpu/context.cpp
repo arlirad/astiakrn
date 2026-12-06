@@ -80,10 +80,14 @@ namespace astia::arch {
     }
 
     bool context_prepare_kernel(context* value, u64 stack_top, u64 entry) {
-        if (value == nullptr)
+        if (value == nullptr || stack_top < sizeof(u64))
             return false;
 
-        value->rsp = stack_top;
+        // context_switch jumps to `entry`; it does not call it. The SysV ABI
+        // still expects RSP % 16 == 8 at the first instruction (as if a return
+        // address had been pushed). Leaving RSP 16-byte aligned misaligns every
+        // frame in the new thread and faults the first aligned SSE spill.
+        value->rsp = stack_top - sizeof(u64);
         value->rip = entry;
 
         return true;
