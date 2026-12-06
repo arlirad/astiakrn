@@ -1,6 +1,7 @@
 #pragma once
 
 #include <astia/atomic.hpp>
+#include <astia/core/task.hpp>
 #include <astia/fs.hpp>
 
 namespace astia::fs {
