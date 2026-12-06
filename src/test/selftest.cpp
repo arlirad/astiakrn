@@ -2004,7 +2004,7 @@ namespace astia::test {
             open = {};
 
             if (fs::unmount_type("/tmp") != 0 ||
-                fs::node_type("/tmp") != fs::directory_unknown ||
+                fs::node_type("/tmp") != fs::directory_dir ||
                 fs::mount_type("tmpfs", "/tmp") != 0) {
                 logs::error("mount lifecycle fail (teardown/remount)");
 
