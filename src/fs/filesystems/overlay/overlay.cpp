@@ -681,12 +681,12 @@ namespace astia::fs::filesystems {
         return 0;
     }
 
-    long overlay_mount::rename(const char* old_path, const char* new_path) {
-        return rename_verified(old_path, new_path, 0);
+    long overlay_mount::rename_sync(const char* old_path, const char* new_path) {
+        return rename_verified_sync(old_path, new_path, 0);
     }
 
-    long overlay_mount::rename_verified(const char* old_path, const char* new_path,
-                                        u64 inode) {
+    long overlay_mount::rename_verified_sync(const char* old_path, const char* new_path,
+                                             u64 inode) {
         if (old_path == nullptr || new_path == nullptr || old_path[0] != '/' ||
             new_path[0] != '/')
             return -EINVAL;
@@ -749,7 +749,7 @@ namespace astia::fs::filesystems {
                 return rc;
         }
 
-        rc = _upper->rename(old_path, new_path);
+        rc = _upper->rename_sync(old_path, new_path);
         if (rc < 0)
             return rc;
 
@@ -769,7 +769,7 @@ namespace astia::fs::filesystems {
         return 0;
     }
 
-    long overlay_mount::link(const char* old_path, const char* new_path) {
+    long overlay_mount::link_sync(const char* old_path, const char* new_path) {
         if (old_path == nullptr || new_path == nullptr || old_path[0] != '/' ||
             new_path[0] != '/')
             return -EINVAL;
@@ -790,7 +790,7 @@ namespace astia::fs::filesystems {
                 return rc;
         }
 
-        rc = _upper->link(old_path, new_path);
+        rc = _upper->link_sync(old_path, new_path);
         if (rc == 0)
             whiteout_remove(new_path);
 
@@ -904,7 +904,7 @@ namespace astia::fs::filesystems {
         return _lower->node_timestamps(path);
     }
 
-    long overlay_mount::chmod(const char* path, file_permissions permissions) {
+    long overlay_mount::chmod_sync(const char* path, file_permissions permissions) {
         if (node_type_sync(path) == directory_unknown)
             return -ENOENT;
 
@@ -912,11 +912,11 @@ namespace astia::fs::filesystems {
         if (rc < 0)
             return rc;
 
-        return _upper->chmod(path, permissions);
+        return _upper->chmod_sync(path, permissions);
     }
 
-    long overlay_mount::chmod_verified(const char* path, u64 inode,
-                                       file_permissions permissions) {
+    long overlay_mount::chmod_verified_sync(const char* path, u64 inode,
+                                            file_permissions permissions) {
         if (node_type_sync(path) == directory_unknown)
             return -ENOENT;
 
@@ -931,10 +931,10 @@ namespace astia::fs::filesystems {
         if (rc < 0)
             return rc;
 
-        return _upper->chmod(path, permissions);
+        return _upper->chmod_sync(path, permissions);
     }
 
-    long overlay_mount::chown(const char* path, uid_t uid, gid_t gid) {
+    long overlay_mount::chown_sync(const char* path, uid_t uid, gid_t gid) {
         if (node_type_sync(path) == directory_unknown)
             return -ENOENT;
 
@@ -942,11 +942,11 @@ namespace astia::fs::filesystems {
         if (rc < 0)
             return rc;
 
-        return _upper->chown(path, uid, gid);
+        return _upper->chown_sync(path, uid, gid);
     }
 
-    long overlay_mount::chown_verified(const char* path, u64 inode, uid_t uid,
-                                       gid_t gid) {
+    long overlay_mount::chown_verified_sync(const char* path, u64 inode, uid_t uid,
+                                            gid_t gid) {
         if (node_type_sync(path) == directory_unknown)
             return -ENOENT;
 
@@ -961,7 +961,7 @@ namespace astia::fs::filesystems {
         if (rc < 0)
             return rc;
 
-        return _upper->chown(path, uid, gid);
+        return _upper->chown_sync(path, uid, gid);
     }
 
     fs::mount* overlay_filesystem::mount(const char* source) const {

@@ -46,12 +46,22 @@ namespace astia::io::aio::operations {
             if (current == nullptr)
                 co_return -ESRCH;
 
-            long old_rc = resolve_at_sync(current, view.olddirfd(), old_path,
-                                          old_resolved, sizeof old_resolved, false);
-            i32  new_dirfd =
+            auto old_result =
+                co_await resolve_at(current, view.olddirfd(), old_path, old_resolved,
+                                    sizeof old_resolved, false);
+
+            i32 new_dirfd =
                 view.newdirfd() == 0 ? AT_FDCWD : static_cast<i32>(view.newdirfd());
-            long new_rc = resolve_at_sync(current, new_dirfd, new_path, new_resolved,
-                                          sizeof new_resolved, false);
+
+            auto new_result = co_await resolve_at(
+                current, new_dirfd, new_path, new_resolved, sizeof new_resolved, false);
+
+            const long old_rc = old_result
+                                    ? old_result.value
+                                    : static_cast<long>(error_errno(old_result.error));
+            const long new_rc = new_result
+                                    ? new_result.value
+                                    : static_cast<long>(error_errno(new_result.error));
 
             if (old_rc < 0)
                 co_return (i32) old_rc;
@@ -62,20 +72,30 @@ namespace astia::io::aio::operations {
             // The identity is captured once, from the resolution the checks
             // below use.  The rename must move this same node; a source name
             // that changed after the checks fails with -EAGAIN.
-            const fs::node_identity checked = fs::node_identity_of_sync(old_resolved);
+            auto checked_result = co_await fs::node_identity_of(old_resolved);
 
-            if (!parent_writable_sync(current, old_resolved) ||
-                !parent_writable_sync(current, new_resolved))
+            const fs::node_identity checked =
+                checked_result ? checked_result.value : fs::node_identity{};
+
+            auto old_writable = co_await parent_writable(current, old_resolved);
+            auto new_writable = co_await parent_writable(current, new_resolved);
+
+            if (!old_writable || !old_writable.value || !new_writable ||
+                !new_writable.value)
                 co_return -EACCES;
 
-            if (!sticky_directory_allows_sync(current, old_resolved) ||
-                !sticky_directory_allows_sync(current, new_resolved))
+            auto old_sticky = co_await sticky_directory_allows(current, old_resolved);
+            auto new_sticky = co_await sticky_directory_allows(current, new_resolved);
+
+            if (!old_sticky || !old_sticky.value || !new_sticky || !new_sticky.value)
                 co_return -EPERM;
 
             fs::events::rename_checked::emit(old_resolved);
 
-            co_return static_cast<i32>(
-                fs::rename_path_verified(old_resolved, new_resolved, checked));
+            auto result =
+                co_await fs::rename_path_verified(old_resolved, new_resolved, checked);
+
+            co_return static_cast<i32>(result ? result.value : error_errno(result.error));
         }
     };
 

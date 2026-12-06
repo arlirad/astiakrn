@@ -16,6 +16,7 @@ namespace astia::io::aio::operations {
     using ::astia::io::aio::dispatch::directory_listable_sync;
     using ::astia::io::aio::dispatch::file_for;
     using ::astia::io::aio::dispatch::file_size_limit_for;
+    using ::astia::io::aio::dispatch::owner_or_writable;
     using ::astia::io::aio::dispatch::owner_or_writable_sync;
     using ::astia::io::aio::dispatch::parent_searchable;
     using ::astia::io::aio::dispatch::parent_searchable_sync;

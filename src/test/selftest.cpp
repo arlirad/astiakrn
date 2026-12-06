@@ -1826,9 +1826,9 @@ namespace astia::test {
             // differ, a symlink reports its own inode, and two mounts
             // report different devices.  The probe node has no inode of
             // its own, so it also covers the synthetic per-name fallback.
-            static const char first_dir[]  = "/tmp/statx_dir_a";
-            static const char second_dir[] = "/tmp/statx_dir_b";
-            static const char link_path[]  = "/tmp/statx_link";
+            static const char first_dir[]      = "/tmp/statx_dir_a";
+            static const char second_dir[]     = "/tmp/statx_dir_b";
+            static const char link_path_sync[] = "/tmp/statx_link";
 
             const fs::creation_attributes directory_attributes{fs::file_permissions(0755),
                                                                uid_t{}, gid_t{}};
@@ -1836,7 +1836,7 @@ namespace astia::test {
             if (fs::make_directory_sync(first_dir, directory_attributes) != 0 ||
                 fs::make_directory_sync(second_dir, directory_attributes) != 0 ||
                 fs::make_symlink_sync(
-                    "/tmp", link_path,
+                    "/tmp", link_path_sync,
                     fs::creation_attributes{fs::default_symlink_permissions, uid_t{},
                                             gid_t{}}) != 0) {
                 logs::error("statx fail (identity fixtures)");
@@ -1848,7 +1848,7 @@ namespace astia::test {
 
             if (statx(first_dir, -1, &first) != 0 ||
                 statx(second_dir, -1, &second) != 0 ||
-                statx(link_path, -1, &link, STATX_NOFOLLOW) != 0 ||
+                statx(link_path_sync, -1, &link, STATX_NOFOLLOW) != 0 ||
                 statx("/dev", -1, &dev_root) != 0) {
                 logs::error("statx fail (identity stat)");
 
@@ -1865,7 +1865,7 @@ namespace astia::test {
             }
 
             if (link.dev != first.dev || link.ino == 0 || link.ino == first.ino ||
-                link.ino == second.ino || link.ino != fs::node_inode(link_path)) {
+                link.ino == second.ino || link.ino != fs::node_inode(link_path_sync)) {
                 logs::error("statx fail (symlink identity)");
 
                 return false;

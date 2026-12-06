@@ -92,15 +92,21 @@ namespace astia::io::aio::operations {
 
             char resolved[fs::path_max];
 
-            const long resolve_rc = resolve_at_sync(current, view.dirfd(), path, resolved,
-                                                    sizeof resolved, follow_final);
+            auto resolved_result = co_await resolve_at(
+                current, view.dirfd(), path, resolved, sizeof resolved, follow_final);
+
+            const long resolve_rc =
+                resolved_result ? resolved_result.value
+                                : static_cast<long>(error_errno(resolved_result.error));
             if (resolve_rc < 0)
                 co_return (i32) resolve_rc;
 
-            const fs::file_mode mode = fs::node_mode(resolved);
+            fs::node_metadata info{};
 
-            if (!mode.exists())
-                co_return -ENOENT;
+            auto info_result = co_await fs::node_info(resolved, info);
+
+            if (!info_result || info_result.value < 0)
+                co_return info_result&& info_result.value == -ENOENT ? -ENOENT : -EIO;
 
             astia_timespec input[2] = {
                 {0, ASTIA_UTIME_NOW},
@@ -118,7 +124,7 @@ namespace astia::io::aio::operations {
 
             requested_times requested;
 
-            requested.value = fs::node_timestamps(resolved);
+            requested.value = info.timestamps;
 
             long add_rc = add_time(input[0], true, requested);
             if (add_rc >= 0)
@@ -131,13 +137,16 @@ namespace astia::io::aio::operations {
                 co_return 0;
 
             if (requested.need_owner) {
-                const uid_t owner = fs::node_uid(resolved);
+                const uid_t owner = info.uid;
 
                 if (current->euid() != 0 && current->euid() != static_cast<u32>(owner))
                     co_return -EPERM;
             }
-            else if (!owner_or_writable_sync(current, resolved)) {
-                co_return -EACCES;
+            else {
+                auto writable = co_await owner_or_writable(current, resolved);
+
+                if (!writable || !writable.value)
+                    co_return -EACCES;
             }
 
             if (requested.need_now) {
@@ -158,8 +167,10 @@ namespace astia::io::aio::operations {
                 }
             }
 
-            co_return static_cast<i32>(
-                fs::touch_path(resolved, requested.value, follow_final));
+            auto result =
+                co_await fs::touch_path(resolved, requested.value, follow_final);
+
+            co_return static_cast<i32>(result ? result.value : error_errno(result.error));
         }
     };
 
