@@ -1445,6 +1445,128 @@ namespace astia::ext4 {
             return insert_dx_key(v, alloc, dir, g, frames, depth, split, original_size);
         }
 
+        core::task<long> add_linear_async(volume& v, space& alloc, inode_record& dir,
+                                          const char* name, u8 length, u32 inode, u8 type,
+                                          core::cltoken token) {
+            const u32 block_size = v.block_size();
+            const u32 usable     = usable_bytes(v);
+
+            if (block_size == 0 || dir.size() % block_size != 0)
+                co_return -EINVAL;
+
+            if (usable < 8)
+                co_return -EOPNOTSUPP;
+
+            const u32 needed = 8 + round_up4(length);
+            const u64 count  = dir.size() / block_size;
+
+            u8 block[4096];
+
+            for (u64 logical = 0; logical < count; ++logical) {
+                u64 physical = 0;
+
+                if (!task_ok(co_await extent::map_async(v, dir, static_cast<u32>(logical),
+                                                        physical, token)))
+                    co_return -EIO;
+
+                if (physical == 0)
+                    continue;
+
+                if (!task_ok(co_await v.read_block_async(physical, block, token)))
+                    co_return -EIO;
+
+                walker      scan(block, usable);
+                dirent_view entry{};
+
+                u32  split_offset = 0;
+                u16  split_rec    = 0;
+                u32  split_min    = 0;
+                bool split        = false;
+                bool split_free   = false;
+
+                while (scan.next(entry)) {
+                    if (entry.inode != 0 &&
+                        name_matches(entry.name, entry.name_len, name, length))
+                        co_return -EEXIST;
+
+                    const u32 minimum =
+                        entry.inode == 0 ? 8 : 8 + round_up4(entry.name_len);
+
+                    if (!split && entry.rec_len >= needed + minimum) {
+                        split_offset = entry.offset;
+                        split_rec    = entry.rec_len;
+                        split_min    = minimum;
+                        split        = true;
+                        split_free   = entry.inode == 0;
+                    }
+                }
+
+                if (!scan.valid())
+                    co_return -EIO;
+
+                if (!split)
+                    continue;
+
+                if (split_free) {
+                    store_entry(block, split_offset, inode, type,
+                                static_cast<u16>(needed), name, length);
+                    store_entry(block, split_offset + needed, 0, 0,
+                                static_cast<u16>(split_rec - needed), nullptr, 0);
+                }
+                else {
+                    store16(block + split_offset + 4, static_cast<u16>(split_min));
+                    store_entry(block, split_offset + split_min, inode, type,
+                                static_cast<u16>(split_rec - split_min), name, length);
+                }
+
+                directory::finish_block(v, dir, block);
+
+                if (!task_ok(co_await v.write_block_async(physical, block, token)))
+                    co_return -EIO;
+
+                co_return 0;
+            }
+
+            if (dir.size() == 0)
+                co_return -EINVAL;
+
+            const u64 logical = dir.size() / block_size;
+
+            if (logical > ~u32{0})
+                co_return -ENOSPC;
+
+            u64 physical = 0;
+
+            if (!task_ok(co_await extent::map_or_alloc_async(
+                    v, alloc, dir, static_cast<u32>(logical), physical, token)))
+                co_return -ENOSPC;
+
+            clear_bytes(block, block_size);
+
+            store_entry(block, 0, inode, type, static_cast<u16>(needed), name, length);
+            store_entry(block, needed, 0, 0, static_cast<u16>(usable - needed), nullptr,
+                        0);
+
+            directory::finish_block(v, dir, block);
+
+            if (!task_ok(co_await v.write_block_async(physical, block, token)))
+                co_return -EIO;
+
+            dir.set_size(dir.size() + block_size);
+
+            co_return 0;
+        }
+
+        // HTree insertion still runs the synchronous split/insert helpers;
+        // indexing a directory is a rarer, larger edit than the linear case.
+        core::task<long> add_indexed_async(volume& v, space& alloc, inode_record& dir,
+                                           const char* name, u8 length, u32 inode,
+                                           u8 type, core::cltoken token) {
+            (void) token;
+
+            co_return add_indexed(v, alloc, dir, name, length, inode, type);
+        }
+
         long add_linear(volume& v, space& alloc, inode_record& dir, const char* name,
                         u8 length, u32 inode, u8 type) {
             const u32 block_size = v.block_size();
@@ -2172,6 +2294,262 @@ namespace astia::ext4 {
             return false;
 
         return state.empty;
+    }
+
+    core::task<long> directory::add_async(volume& v, space& alloc, inode_record& dir,
+                                          const char* name, u32 inode, u8 type,
+                                          core::cltoken token) {
+        u8 length = 0;
+
+        if (!v.writable())
+            co_return -EROFS;
+
+        if (!dir.is_directory() || inode == 0 || !measure_name(name, length))
+            co_return -EINVAL;
+
+        if ((dir.flags() & inode_inline_data) != 0)
+            co_return -EOPNOTSUPP;
+
+        if (v.block_size() == 0 || dir.size() % v.block_size() != 0)
+            co_return -EINVAL;
+
+        if (is_indexed(dir)) {
+            auto result = co_await add_indexed_async(v, alloc, dir, name, length, inode,
+                                                     type, token);
+
+            co_return task_code(result);
+        }
+
+        auto result =
+            co_await add_linear_async(v, alloc, dir, name, length, inode, type, token);
+
+        co_return task_code(result);
+    }
+
+    core::task<long> directory::remove_async(volume& v, space& alloc, inode_record& dir,
+                                             const char* name, u32& inode_out,
+                                             core::cltoken token) {
+        (void) alloc;
+
+        u8 length = 0;
+
+        inode_out = 0;
+
+        if (!v.writable())
+            co_return -EROFS;
+
+        if (!dir.is_directory() || !measure_name(name, length))
+            co_return -EINVAL;
+
+        if ((dir.flags() & inode_inline_data) != 0)
+            co_return -EOPNOTSUPP;
+
+        if ((length == 1 && name[0] == '.') ||
+            (length == 2 && name[0] == '.' && name[1] == '.'))
+            co_return -EINVAL;
+
+        const u32 block_size = v.block_size();
+        const u32 usable     = usable_bytes(v);
+
+        if (block_size == 0 || dir.size() % block_size != 0)
+            co_return -EINVAL;
+
+        const u64 count = dir.size() / block_size;
+
+        u8 block[4096];
+
+        for (u64 logical = 0; logical < count; ++logical) {
+            u64 physical = 0;
+
+            if (!task_ok(co_await extent::map_async(v, dir, static_cast<u32>(logical),
+                                                    physical, token)))
+                co_return -EIO;
+
+            if (physical == 0)
+                continue;
+
+            if (is_indexed(dir) && logical == 0)
+                continue;
+
+            if (!task_ok(co_await v.read_block_async(physical, block, token)))
+                co_return -EIO;
+
+            if (is_indexed(dir) && is_index_block(block, block_size))
+                continue;
+
+            walker      scan(block, usable);
+            dirent_view entry{};
+
+            bool have_previous    = false;
+            u32  previous_offset  = 0;
+            u16  previous_rec_len = 0;
+
+            while (scan.next(entry)) {
+                if (entry.inode != 0 &&
+                    name_matches(entry.name, entry.name_len, name, length)) {
+                    if (entry.offset == 0) {
+                        store32(block, 0);
+                    }
+                    else {
+                        if (!have_previous)
+                            co_return -EIO;
+
+                        store16(block + previous_offset + 4,
+                                static_cast<u16>(previous_rec_len + entry.rec_len));
+                    }
+
+                    directory::finish_block(v, dir, block);
+
+                    if (!task_ok(co_await v.write_block_async(physical, block, token)))
+                        co_return -EIO;
+
+                    inode_out = entry.inode;
+
+                    co_return 0;
+                }
+
+                have_previous    = true;
+                previous_offset  = entry.offset;
+                previous_rec_len = entry.rec_len;
+            }
+
+            if (!scan.valid())
+                co_return -EIO;
+        }
+
+        co_return -ENOENT;
+    }
+
+    core::task<long> directory::initialize_async(volume& v, space& alloc,
+                                                 inode_record& dir, u32 self, u32 parent,
+                                                 core::cltoken token) {
+        if (!v.writable())
+            co_return -EROFS;
+
+        if (!dir.is_directory() || self == 0 || parent == 0)
+            co_return -EINVAL;
+
+        if ((dir.flags() & inode_inline_data) != 0)
+            co_return -EOPNOTSUPP;
+
+        const u32 block_size = v.block_size();
+        const u32 usable     = usable_bytes(v);
+
+        if (block_size == 0 || usable <= 12)
+            co_return -EINVAL;
+
+        u64 physical = 0;
+
+        if (!task_ok(
+                co_await extent::map_or_alloc_async(v, alloc, dir, 0, physical, token)))
+            co_return -ENOSPC;
+
+        u8 block[4096];
+
+        clear_bytes(block, block_size);
+
+        store_entry(block, 0, self, dirent_directory, 12, ".", 1);
+        store_entry(block, 12, parent, dirent_directory, static_cast<u16>(usable - 12),
+                    "..", 2);
+
+        directory::finish_block(v, dir, block);
+
+        if (!task_ok(co_await v.write_block_async(physical, block, token)))
+            co_return -EIO;
+
+        dir.set_size(block_size);
+        dir.set_links_count(2);
+
+        co_return 0;
+    }
+
+    core::task<bool> directory::is_empty_async(volume& v, const inode_record& dir,
+                                               core::cltoken token) {
+        if (!dir.is_directory())
+            co_return false;
+
+        empty_state state{true};
+
+        if (dir.is_inline())
+            co_return iterate(v, dir, empty_visit, &state) && state.empty;
+
+        const bool filetype   = v.has_filetype_feature();
+        const u32  block_size = v.block_size();
+        const u32  usable     = usable_bytes(v);
+        const u64  count =
+            dir.size() / block_size + (dir.size() % block_size != 0 ? 1 : 0);
+
+        if (count > v.blocks_count())
+            co_return false;
+
+        u8 block[4096];
+
+        for (u64 logical = 0; logical < count; ++logical) {
+            u64 physical = 0;
+
+            if (!task_ok(co_await extent::map_async(v, dir, static_cast<u32>(logical),
+                                                    physical, token)))
+                co_return false;
+
+            if (physical == 0)
+                continue;
+
+            if (!task_ok(co_await v.read_block_async(physical, block, token)))
+                co_return false;
+
+            if (is_indexed(dir) && logical == 0)
+                continue;
+
+            if (is_indexed(dir) && is_index_block(block, block_size))
+                continue;
+
+            if (!verify_block(v, dir, block))
+                co_return false;
+
+            const region_scan scan =
+                scan_region(block, usable, filetype, empty_visit, &state);
+
+            if (scan == region_scan::invalid)
+                co_return false;
+
+            if (!state.empty)
+                co_return false;
+        }
+
+        co_return true;
+    }
+
+    core::task<bool> directory::set_parent_async(volume& v, inode_record& dir, u32 parent,
+                                                 core::cltoken token) {
+        if (!v.writable() || !dir.is_directory() || parent == 0)
+            co_return false;
+
+        if ((dir.flags() & inode_inline_data) != 0)
+            co_return false;
+
+        u64 physical = 0;
+
+        if (!task_ok(co_await extent::map_async(v, dir, 0, physical, token)) ||
+            physical == 0)
+            co_return false;
+
+        u8 block[4096];
+
+        if (!task_ok(co_await v.read_block_async(physical, block, token)))
+            co_return false;
+
+        const u32  block_size = v.block_size();
+        const bool indexed    = is_indexed(dir);
+        const u32  scan_bytes = indexed ? block_size : usable_bytes(v);
+        const u16  parent_rec = load16(block + 0x10);
+
+        if (parent_rec == 0 || parent_rec > scan_bytes)
+            co_return false;
+
+        store32(block + 0x0C, parent);
+        directory::finish_block(v, dir, block);
+
+        co_return task_ok(co_await v.write_block_async(physical, block, token));
     }
 
     bool directory::set_parent(volume& v, inode_record& dir, u32 parent) {
