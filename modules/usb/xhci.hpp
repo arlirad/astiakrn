@@ -942,6 +942,10 @@ namespace astia::usb::xhci {
         explicit enumeration_engine(enumeration_transport& transport)
             : transport_(transport) {}
 
+        enumeration_phase phase() const {
+            return session_.phase();
+        }
+
         bool run(uint8_t port, uint8_t address, device_model& result) {
             usb_speed speed  = usb_speed::full;
             bool      early  = false;

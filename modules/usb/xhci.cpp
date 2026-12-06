@@ -274,6 +274,21 @@ namespace astia::usb::xhci {
                     value = 0;
             }
 
+            static void delay_ms(unsigned milliseconds) {
+                const astia::u32 hz = astia::arch::timer_hz();
+
+                if (hz == 0)
+                    return;
+
+                const astia::u64 ticks =
+                    (static_cast<astia::u64>(hz) * milliseconds + 999) / 1000;
+                const astia::u64 deadline =
+                    astia::arch::timer_ticks() + (ticks == 0 ? 1 : ticks);
+
+                while (astia::arch::timer_ticks() < deadline)
+                    asm volatile("pause");
+            }
+
             template <typename T>
             static void drive(astia::core::task<T> task) {
                 unsigned spins = 0;
@@ -1101,6 +1116,9 @@ namespace astia::usb::xhci {
                     return false;
 
                 astia::module::log_u64("usb", "xhci address device", slot);
+
+                if (!block_address)
+                    delay_ms(2); // USB 2.0 §9.2.6.3 after SET_ADDRESS
 
                 return true;
             }
@@ -2200,6 +2218,10 @@ namespace astia::usb::xhci {
                 }
 
                 astia::module::log_u64("usb", "port reset ok", port);
+
+                // USB 2.0 §7.1.7.5: recovery time after a port reset.
+                delay_ms(10);
+
                 return true;
             }
 
@@ -2272,6 +2294,13 @@ namespace astia::usb::xhci {
 
                 doorbells_.write<uint32_t>(slot * 4, endpoint_control);
 
+                astia::module::log_u64(
+                    "usb", "control request",
+                    (static_cast<astia::u64>(setup.request) << 40) |
+                        (static_cast<astia::u64>(setup.request_type) << 32) |
+                        (static_cast<astia::u64>(setup.value) << 16) |
+                        static_cast<astia::u64>(setup.length));
+
                 for (unsigned spin = 0; spin < timeout_spins; ++spin) {
                     trb event{};
 
@@ -2303,6 +2332,9 @@ namespace astia::usb::xhci {
                     }
 
                     (void) control_.release(handle);
+
+                    astia::module::log_u64("usb", "control result",
+                                           static_cast<astia::u64>(result));
 
                     return static_cast<int>(result);
                 }
@@ -2367,6 +2399,12 @@ namespace astia::usb::xhci {
 
                 astia::module::log_u64(
                     "usb", success ? "enumeration ok" : "enumeration failed", port);
+
+                if (!success)
+                    astia::module::log_u64(
+                        "usb", "enumeration stop phase",
+                        static_cast<astia::u64>(enumerator_.phase()));
+
                 if (success)
                     astia::module::log_u64("usb", "configuration count",
                                            result.configuration_count);
