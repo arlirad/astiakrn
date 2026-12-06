@@ -91,20 +91,20 @@ namespace astia::ext4 {
         ~mount() override;
 
         bool                     initialize();
-        mm::shptr<fs::open_file> open(const char* path, u32 flags,
-                                      long* error = nullptr) override;
+        mm::shptr<fs::open_file> open_sync(const char* path, u32 flags,
+                                           long* error = nullptr) override;
         long read_directory(const char* path, u64 index, char* name, u32 capacity,
                             fs::file_type* type, u64* inode) override;
         long read_directory_node(u64 inode, u64 index, char* name, u32 capacity,
                                  fs::file_type* type, u64* out_inode) override;
-        fs::file_type node_type(const char* path) const override;
+        fs::file_type node_type_sync(const char* path) const override;
         fs::file_mode node_mode(const char* path) const override;
         u64           node_inode(const char* path) const override;
         long          node_path(u64 inode, char* buffer, u32 capacity) const override;
         uid_t         node_uid(const char* path) const override;
         gid_t         node_gid(const char* path) const override;
         fs::file_timestamps node_timestamps(const char* path) const override;
-        long readlink(const char* path, char* buffer, u32 capacity) const override;
+        long readlink_sync(const char* path, char* buffer, u32 capacity) const override;
 
         bool read_only() const override {
             return !_writable;
@@ -206,7 +206,7 @@ namespace astia::ext4 {
         bool orphan_add(inode_record& node);
         bool orphan_remove(inode_record& node);
 
-        static fs::file_type       vfs_type(ext4::node_type type);
+        static fs::file_type       vfs_type(ext4::node_type_sync type);
         static fs::file_mode       vfs_mode(const inode_record& node);
         static fs::file_timestamps timestamps_of(const inode_record& node);
 

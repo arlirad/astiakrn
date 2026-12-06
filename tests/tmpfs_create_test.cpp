@@ -118,7 +118,7 @@ ASTIA_TEST(tmpfs_create_observer_sees_final_permissions_immediately) {
         started.store(true, std::memory_order_release);
 
         while (!stop.load(std::memory_order_acquire)) {
-            if (mount.node_type("/observed") != astia::fs::directory_reg)
+            if (mount.node_type_sync("/observed") != astia::fs::directory_reg)
                 continue;
 
             observed_mode.store(mount.node_mode("/observed").permissions().raw(),
@@ -197,7 +197,7 @@ ASTIA_TEST(tmpfs_create_failure_rolls_back_namespace_entry) {
 
     ASTIA_CHECK(!rejected);
     ASTIA_CHECK(error == -ENOSPC);
-    ASTIA_CHECK(mount.node_type("/three") == astia::fs::directory_unknown);
+    ASTIA_CHECK(mount.node_type_sync("/three") == astia::fs::directory_unknown);
 
     ASTIA_CHECK(mount.unlink("/one", false) == 0);
 
@@ -205,7 +205,7 @@ ASTIA_TEST(tmpfs_create_failure_rolls_back_namespace_entry) {
         "/three", ASTIA_AIO_O_CREAT, attributes(0600, astia::uid_t{}, astia::gid_t{}));
 
     ASTIA_CHECK(replacement);
-    ASTIA_CHECK(mount.node_type("/three") == astia::fs::directory_reg);
+    ASTIA_CHECK(mount.node_type_sync("/three") == astia::fs::directory_reg);
 }
 
 ASTIA_TEST(tmpfs_mkfifo_publishes_fifo_node_with_mode_and_inode) {
@@ -220,7 +220,7 @@ ASTIA_TEST(tmpfs_mkfifo_publishes_fifo_node_with_mode_and_inode) {
     ASTIA_CHECK(mode.is_fifo());
     ASTIA_CHECK(mode.type() == astia::fs::directory_fifo);
     ASTIA_CHECK(mode.permissions().raw() == 0640);
-    ASTIA_CHECK(mount.node_type("/control") == astia::fs::directory_fifo);
+    ASTIA_CHECK(mount.node_type_sync("/control") == astia::fs::directory_fifo);
     ASTIA_CHECK(mount.node_inode("/control") != 0);
 
     ASTIA_CHECK(mount.mkfifo("/control", fifo_attributes(0600)) == -EEXIST);
@@ -236,8 +236,8 @@ ASTIA_TEST(tmpfs_fifo_endpoints_transfer_bytes_through_one_buffer) {
 
     ASTIA_CHECK(mount.mkfifo("/channel", fifo_attributes(0666)) == 0);
 
-    auto reader = mount.open("/channel", ASTIA_AIO_O_RDONLY);
-    auto writer = mount.open("/channel", ASTIA_AIO_O_WRONLY);
+    auto reader = mount.open_sync("/channel", ASTIA_AIO_O_RDONLY);
+    auto writer = mount.open_sync("/channel", ASTIA_AIO_O_WRONLY);
 
     ASTIA_CHECK(reader);
     ASTIA_CHECK(writer);
@@ -267,8 +267,8 @@ ASTIA_TEST(tmpfs_fifo_blocking_read_parks_until_writer_publishes) {
 
     ASTIA_CHECK(mount.mkfifo("/wait", fifo_attributes(0666)) == 0);
 
-    auto reader = mount.open("/wait", ASTIA_AIO_O_RDONLY);
-    auto writer = mount.open("/wait", ASTIA_AIO_O_WRONLY);
+    auto reader = mount.open_sync("/wait", ASTIA_AIO_O_RDONLY);
+    auto writer = mount.open_sync("/wait", ASTIA_AIO_O_WRONLY);
 
     ASTIA_CHECK(reader);
     ASTIA_CHECK(writer);

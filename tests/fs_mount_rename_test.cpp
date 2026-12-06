@@ -127,18 +127,18 @@ ASTIA_TEST(fs_mount_rename_moves_descendant_mount_to_the_new_path) {
 
     ASTIA_CHECK(read_text("/tmp/mount-rename-target/a/leaf", readback, sizeof readback));
     ASTIA_CHECK(std::strcmp(readback, "mounted") == 0);
-    ASTIA_CHECK(astia::fs::node_type("/tmp/mount-rename-target/a") ==
+    ASTIA_CHECK(astia::fs::node_type_sync("/tmp/mount-rename-target/a") ==
                 astia::fs::directory_dir);
 
-    ASTIA_CHECK(astia::fs::node_type("/tmp/mount-rename-parent/a") ==
+    ASTIA_CHECK(astia::fs::node_type_sync("/tmp/mount-rename-parent/a") ==
                 astia::fs::directory_unknown);
     ASTIA_CHECK(astia::fs::unmount_type("/tmp/mount-rename-parent/a") == -ENOENT);
 
     ASTIA_CHECK(astia::fs::unmount_type("/tmp/mount-rename-target/a") == 0);
 
-    ASTIA_CHECK(astia::fs::node_type("/tmp/mount-rename-target/a") ==
+    ASTIA_CHECK(astia::fs::node_type_sync("/tmp/mount-rename-target/a") ==
                 astia::fs::directory_dir);
-    ASTIA_CHECK(astia::fs::node_type("/tmp/mount-rename-target/a/leaf") ==
+    ASTIA_CHECK(astia::fs::node_type_sync("/tmp/mount-rename-target/a/leaf") ==
                 astia::fs::directory_unknown);
 
     remove_tree("/tmp/mount-rename-target");
@@ -163,7 +163,7 @@ ASTIA_TEST(fs_mount_rename_without_mounts_changes_nothing) {
     ASTIA_CHECK(
         read_text("/tmp/plain-rename-target/child/leaf", readback, sizeof readback));
     ASTIA_CHECK(std::strcmp(readback, "plain") == 0);
-    ASTIA_CHECK(astia::fs::node_type("/tmp/plain-rename-source") ==
+    ASTIA_CHECK(astia::fs::node_type_sync("/tmp/plain-rename-source") ==
                 astia::fs::directory_unknown);
 
     remove_tree("/tmp/plain-rename-target");
@@ -180,7 +180,7 @@ ASTIA_TEST(fs_mount_rename_refuses_to_rename_a_mount_point) {
 
     ASTIA_CHECK(astia::fs::rename_path("/tmp/mount-point-source",
                                        "/tmp/mount-point-target") == -EBUSY);
-    ASTIA_CHECK(astia::fs::node_type("/tmp/mount-point-target") ==
+    ASTIA_CHECK(astia::fs::node_type_sync("/tmp/mount-point-target") ==
                 astia::fs::directory_unknown);
     ASTIA_CHECK(astia::fs::unmount_type("/tmp/mount-point-source") == 0);
 
@@ -199,7 +199,7 @@ ASTIA_TEST(fs_mount_rename_refuses_to_replace_a_mount_point) {
 
     ASTIA_CHECK(astia::fs::rename_path("/tmp/mount-replace-source",
                                        "/tmp/mount-replace-target") == -EBUSY);
-    ASTIA_CHECK(astia::fs::node_type("/tmp/mount-replace-source") ==
+    ASTIA_CHECK(astia::fs::node_type_sync("/tmp/mount-replace-source") ==
                 astia::fs::directory_dir);
     ASTIA_CHECK(astia::fs::unmount_type("/tmp/mount-replace-target") == 0);
 

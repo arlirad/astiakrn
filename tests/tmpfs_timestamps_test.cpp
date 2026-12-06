@@ -83,7 +83,7 @@ ASTIA_TEST(tmpfs_timestamps_track_read_write_and_metadata_changes) {
 
     set_clock(1000, 1);
 
-    auto file = mount.open("/timed", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
+    auto file = mount.open_sync("/timed", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
 
     ASTIA_CHECK(static_cast<bool>(file));
 

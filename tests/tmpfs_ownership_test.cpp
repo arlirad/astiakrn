@@ -65,7 +65,7 @@ ASTIA_TEST(tmpfs_ownership_follows_inode_across_hard_links) {
 
     astia::fs::filesystems::tmpfs_mount mount;
 
-    auto file = mount.open("/owned", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
+    auto file = mount.open_sync("/owned", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
 
     ASTIA_CHECK(static_cast<bool>(file));
 
@@ -97,7 +97,7 @@ ASTIA_TEST(tmpfs_ownership_survives_rename) {
 
     astia::fs::filesystems::tmpfs_mount mount;
 
-    auto file = mount.open("/before", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
+    auto file = mount.open_sync("/before", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
 
     ASTIA_CHECK(static_cast<bool>(file));
 
@@ -145,7 +145,7 @@ ASTIA_TEST(tmpfs_chmod_verified_changes_the_named_inode) {
 
     astia::fs::filesystems::tmpfs_mount mount;
 
-    auto file = mount.open("/file", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
+    auto file = mount.open_sync("/file", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
 
     ASTIA_CHECK(static_cast<bool>(file));
 
@@ -169,10 +169,10 @@ ASTIA_TEST(tmpfs_chmod_verified_rejects_inode_mismatch) {
 
     astia::fs::filesystems::tmpfs_mount mount;
 
-    ASTIA_CHECK(
-        static_cast<bool>(mount.open("/slot", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR)));
-    ASTIA_CHECK(
-        static_cast<bool>(mount.open("/other", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR)));
+    ASTIA_CHECK(static_cast<bool>(
+        mount.open_sync("/slot", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR)));
+    ASTIA_CHECK(static_cast<bool>(
+        mount.open_sync("/other", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR)));
     ASTIA_CHECK(mount.chmod("/slot", astia::fs::file_permissions(0644)) == 0);
     ASTIA_CHECK(mount.chmod("/other", astia::fs::file_permissions(0600)) == 0);
 
@@ -205,8 +205,8 @@ ASTIA_TEST(tmpfs_chmod_verified_skips_zero_inode) {
 
     astia::fs::filesystems::tmpfs_mount mount;
 
-    ASTIA_CHECK(
-        static_cast<bool>(mount.open("/plain", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR)));
+    ASTIA_CHECK(static_cast<bool>(
+        mount.open_sync("/plain", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR)));
     ASTIA_CHECK(mount.chmod_verified("/plain", 0, astia::fs::file_permissions(0600)) ==
                 0);
     ASTIA_CHECK(mount.node_mode("/plain").permissions().raw() == 0600);
@@ -233,7 +233,7 @@ ASTIA_TEST(tmpfs_ownership_mkfifo_applies_creation_attributes) {
                                               astia::uid_t{8200}, astia::gid_t{8201}};
 
     ASTIA_CHECK(mount.mkfifo("/control", fifo) == 0);
-    ASTIA_CHECK(mount.node_type("/control") == astia::fs::directory_fifo);
+    ASTIA_CHECK(mount.node_type_sync("/control") == astia::fs::directory_fifo);
     ASTIA_CHECK(mount.node_mode("/control").permissions().raw() == 0640);
     ASTIA_CHECK(mount.node_uid("/control") == astia::uid_t{8200});
     ASTIA_CHECK(mount.node_gid("/control") == astia::gid_t{8201});
@@ -247,7 +247,7 @@ ASTIA_TEST(tmpfs_ownership_symlink_applies_creation_attributes) {
     ASTIA_CHECK(
         mount.symlink("/some/target", "/link",
                       symlink_attributes(astia::uid_t{8300}, astia::gid_t{8301})) == 0);
-    ASTIA_CHECK(mount.node_type("/link") == astia::fs::directory_lnk);
+    ASTIA_CHECK(mount.node_type_sync("/link") == astia::fs::directory_lnk);
     ASTIA_CHECK(mount.node_mode("/link").permissions().raw() ==
                 astia::fs::default_symlink_permissions.raw());
     ASTIA_CHECK(mount.node_uid("/link") == astia::uid_t{8300});
@@ -259,7 +259,7 @@ ASTIA_TEST(tmpfs_ownership_symlink_keeps_the_target_owner) {
 
     astia::fs::filesystems::tmpfs_mount mount;
 
-    auto victim = mount.open("/victim", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
+    auto victim = mount.open_sync("/victim", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
 
     ASTIA_CHECK(static_cast<bool>(victim));
     ASTIA_CHECK(mount.chown("/victim", astia::uid_t{3000}, astia::gid_t{3001}) == 0);
@@ -281,7 +281,7 @@ ASTIA_TEST(tmpfs_ownership_symlink_refuses_replacement_without_chown) {
 
     astia::fs::filesystems::tmpfs_mount mount;
 
-    auto victim = mount.open("/victim", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
+    auto victim = mount.open_sync("/victim", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
 
     ASTIA_CHECK(static_cast<bool>(victim));
     ASTIA_CHECK(mount.chown("/victim", astia::uid_t{3000}, astia::gid_t{3001}) == 0);
@@ -293,11 +293,11 @@ ASTIA_TEST(tmpfs_ownership_symlink_refuses_replacement_without_chown) {
     ASTIA_CHECK(mount.node_uid("/victim") == astia::uid_t{3000});
     ASTIA_CHECK(mount.node_gid("/victim") == astia::gid_t{3001});
     ASTIA_CHECK(mount.node_uid("/slot") == astia::uid_t{0});
-    ASTIA_CHECK(mount.node_type("/slot") == astia::fs::directory_lnk);
+    ASTIA_CHECK(mount.node_type_sync("/slot") == astia::fs::directory_lnk);
 
     char target[astia::fs::path_max]{};
 
-    ASTIA_CHECK(mount.readlink("/slot", target, sizeof target) == 7);
+    ASTIA_CHECK(mount.readlink_sync("/slot", target, sizeof target) == 7);
     ASTIA_CHECK(__builtin_strcmp(target, "/victim") == 0);
 }
 
@@ -323,7 +323,7 @@ ASTIA_TEST(tmpfs_ownership_mkdir_refuses_symlink_replacement_without_chown) {
 
     astia::fs::filesystems::tmpfs_mount mount;
 
-    auto victim = mount.open("/victim", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
+    auto victim = mount.open_sync("/victim", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR);
 
     ASTIA_CHECK(static_cast<bool>(victim));
     ASTIA_CHECK(mount.chown("/victim", astia::uid_t{3000}, astia::gid_t{3001}) == 0);
@@ -334,7 +334,7 @@ ASTIA_TEST(tmpfs_ownership_mkdir_refuses_symlink_replacement_without_chown) {
                 -EEXIST);
     ASTIA_CHECK(mount.node_uid("/victim") == astia::uid_t{3000});
     ASTIA_CHECK(mount.node_gid("/victim") == astia::gid_t{3001});
-    ASTIA_CHECK(mount.node_type("/slot") == astia::fs::directory_lnk);
+    ASTIA_CHECK(mount.node_type_sync("/slot") == astia::fs::directory_lnk);
 }
 
 ASTIA_TEST(tmpfs_ownership_root_create_in_foreign_directory_keeps_root_owner) {

@@ -1,7 +1,7 @@
 #include "tmpfs_internal.hpp"
 
 namespace astia::fs::filesystems {
-    file_type tmpfs_mount::node_type(const char* path) const {
+    file_type tmpfs_mount::node_type_sync(const char* path) const {
         core::spinlock_guard guard(_namespace_lock);
 
         return node_type_unlocked(path);

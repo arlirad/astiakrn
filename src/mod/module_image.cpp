@@ -79,8 +79,8 @@ namespace astia::mod {
         }
     } // namespace
 
-    core::task<module_open_result> open_path(proc::process& caller, const char* path,
-                                             const module_load_options& options) {
+    core::task<module_open_result> open_path_sync(proc::process& caller, const char* path,
+                                                  const module_load_options& options) {
         module_open_result result{};
 
         if (path == nullptr || path[0] == '\0') {
@@ -90,7 +90,7 @@ namespace astia::mod {
         }
 
         char       resolved[fs::path_max]{};
-        const long resolved_rc = io::aio::dispatch::resolve_at(
+        const long resolved_rc = io::aio::dispatch::resolve_at_sync(
             &caller, -1, path, resolved, sizeof resolved, true);
         if (resolved_rc < 0) {
             result.error = path_error(resolved_rc);
@@ -119,7 +119,7 @@ namespace astia::mod {
             co_return result;
         }
 
-        auto file = fs::open_path(resolved, ASTIA_AIO_O_RDONLY);
+        auto file = fs::open_path_sync(resolved, ASTIA_AIO_O_RDONLY);
         if (!file) {
             result.error = module_error::not_found;
 

@@ -240,8 +240,8 @@ namespace astia::fs::path_service {
                 continue;
             }
 
-            if (rlen > 1 && node_type(result) != directory_dir)
-                return node_type(result) == directory_unknown ? -ENOENT : -ENOTDIR;
+            if (rlen > 1 && node_type_sync(result) != directory_dir)
+                return node_type_sync(result) == directory_unknown ? -ENOENT : -ENOTDIR;
 
             const u32 parent_len = rlen;
 
@@ -259,11 +259,11 @@ namespace astia::fs::path_service {
 
             const bool last = plen == 0;
 
-            if ((!last || follow_final) && node_type(result) == directory_lnk) {
+            if ((!last || follow_final) && node_type_sync(result) == directory_lnk) {
                 if (++links > 16)
                     return -ELOOP;
 
-                long n = read_symlink(result, target, sizeof target);
+                long n = read_symlink_sync(result, target, sizeof target);
                 if (n < 0)
                     return n;
 
@@ -319,7 +319,7 @@ namespace astia::fs::path_service {
         }
 
         if (trailing_slash) {
-            const file_type final_type = node_type(result);
+            const file_type final_type = node_type_sync(result);
             if (final_type == directory_unknown)
                 return -ENOENT;
 

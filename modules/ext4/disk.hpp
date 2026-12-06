@@ -336,13 +336,13 @@ namespace astia::ext4 {
     };
 
     struct inode_record {
-        bool      parse(const u8* bytes, u32 size, u32 inode_number);
-        node_type type() const;
-        bool      is_directory() const;
-        bool      is_regular() const;
-        bool      is_inline() const;
-        bool      inline_system_data(u32& offset, u32& size) const;
-        u32       inline_parent() const;
+        bool           parse(const u8* bytes, u32 size, u32 inode_number);
+        node_type_sync type() const;
+        bool           is_directory() const;
+        bool           is_regular() const;
+        bool           is_inline() const;
+        bool           inline_system_data(u32& offset, u32& size) const;
+        u32            inline_parent() const;
 
         u64       logical_block_at(u32 index) const;
         bool      set_block_pointer(u32 index, u64 block);

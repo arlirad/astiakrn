@@ -40,8 +40,8 @@ namespace astia::io::aio::operations {
             if (!current)
                 co_return -ESRCH;
 
-            long resolve_rc =
-                resolve_at(current, view.dirfd(), path, resolved, sizeof resolved, false);
+            long resolve_rc = resolve_at_sync(current, view.dirfd(), path, resolved,
+                                              sizeof resolved, false);
             if (resolve_rc < 0)
                 co_return (i32) resolve_rc;
 

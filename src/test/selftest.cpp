@@ -2005,7 +2005,7 @@ namespace astia::test {
 
             const long unmount_rc = fs::unmount_type("/tmp");
 
-            const fs::file_type tmp_type = fs::node_type("/tmp");
+            const fs::file_type tmp_type = fs::node_type_sync("/tmp");
 
             // With a root archive /tmp is a real directory; a headless boot
             // has no backing node at all.  Either way it must not report the
@@ -2018,7 +2018,7 @@ namespace astia::test {
                 return false;
             }
 
-            if (fs::node_type("/tmp/lifecycle") != fs::directory_unknown) {
+            if (fs::node_type_sync("/tmp/lifecycle") != fs::directory_unknown) {
                 logs::error("mount lifecycle fail (stale contents after remount)");
 
                 return false;
@@ -2027,7 +2027,7 @@ namespace astia::test {
             // A headless boot has no root to validate against and keeps the
             // early-mount window open for devfs; only a rooted boot can prove
             // that an unknown target is rejected.
-            const bool headless = fs::node_type("/") == fs::directory_unknown;
+            const bool headless = fs::node_type_sync("/") == fs::directory_unknown;
 
             if (fs::mount_type("tmpfs", "/tmp/.") != -EEXIST ||
                 (!headless && fs::mount_type("tmpfs", "/does-not-exist") != -ENOENT) ||
@@ -2065,8 +2065,8 @@ namespace astia::test {
             inner = {};
 
             if (fs::unmount_type("/tmp/nested/.") != 0 ||
-                fs::node_type("/tmp/nested/outer") != fs::directory_reg ||
-                fs::node_type("/tmp/nested/inner") != fs::directory_unknown ||
+                fs::node_type_sync("/tmp/nested/outer") != fs::directory_reg ||
+                fs::node_type_sync("/tmp/nested/inner") != fs::directory_unknown ||
                 fs::unmount_type("/tmp") != 0) {
                 logs::error("mount lifecycle fail (nested contents)");
 
@@ -2128,8 +2128,8 @@ namespace astia::test {
                 return false;
             }
 
-            if (fs::node_type("/tmp") != fs::directory_dir ||
-                fs::node_type("/dev") != fs::directory_dir) {
+            if (fs::node_type_sync("/tmp") != fs::directory_dir ||
+                fs::node_type_sync("/dev") != fs::directory_dir) {
                 logs::error("filesystem registry fail (built-in filesystem)");
 
                 return false;

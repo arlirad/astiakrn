@@ -18,7 +18,7 @@ namespace astia::fs {
         bool mount_boot_tmpfs() {
             constexpr char path[] = "/tmp";
 
-            const file_type type = node_type(path);
+            const file_type type = node_type_sync(path);
 
             if (type == directory_unknown) {
                 logs::error("initrd: /tmp mount point is missing");

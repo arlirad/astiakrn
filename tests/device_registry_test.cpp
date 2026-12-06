@@ -251,7 +251,7 @@ ASTIA_TEST(device_registry_activation_materialises_pending_nodes) {
 
     ASTIA_CHECK(astia::fs::lookup_device_node("null", info) == 0);
     ASTIA_CHECK(info.type == astia::fs::file_type::character);
-    ASTIA_CHECK(astia::fs::node_type("/dev/null") == astia::fs::directory_chr);
+    ASTIA_CHECK(astia::fs::node_type_sync("/dev/null") == astia::fs::directory_chr);
     ASTIA_CHECK(astia::fs::node_mode("/dev/null").permissions().raw() == 0666);
 
     auto opened = astia::fs::open("/dev/null");
@@ -382,9 +382,9 @@ ASTIA_TEST(devfs_mounts_special_and_pending_pseudo_nodes) {
     initialize_runtime();
     mount_devfs();
 
-    ASTIA_CHECK(astia::fs::node_type("/dev/null") == astia::fs::directory_chr);
-    ASTIA_CHECK(astia::fs::node_type("/dev/tty") == astia::fs::directory_chr);
-    ASTIA_CHECK(astia::fs::node_type("/dev/ptmx") == astia::fs::directory_chr);
-    ASTIA_CHECK(astia::fs::node_type("/dev/pts") == astia::fs::directory_dir);
+    ASTIA_CHECK(astia::fs::node_type_sync("/dev/null") == astia::fs::directory_chr);
+    ASTIA_CHECK(astia::fs::node_type_sync("/dev/tty") == astia::fs::directory_chr);
+    ASTIA_CHECK(astia::fs::node_type_sync("/dev/ptmx") == astia::fs::directory_chr);
+    ASTIA_CHECK(astia::fs::node_type_sync("/dev/pts") == astia::fs::directory_dir);
     ASTIA_CHECK(astia::fs::node_mode("/dev/tty").permissions().raw() == 0666);
 }

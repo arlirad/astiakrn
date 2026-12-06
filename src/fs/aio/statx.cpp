@@ -3,7 +3,7 @@
 
 namespace astia::io::aio::operations {
     namespace {
-        void fill_node_stat(const fs::node_info& info, astia_stat* out) {
+        void fill_node_stat(const fs::node_metadata& info, astia_stat* out) {
             __builtin_memset(out, 0, sizeof *out);
 
             out->dev   = info.device;
@@ -82,7 +82,7 @@ namespace astia::io::aio::operations {
                 if (current == nullptr)
                     co_return -EINVAL;
 
-                auto resolved_rc = co_await resolve_at_async(
+                auto resolved_rc = co_await resolve_at(
                     current, view.fd_or_dirfd() == -1 ? AT_FDCWD : view.fd_or_dirfd(),
                     path, resolved, sizeof resolved,
                     (view.stat_flags() & STATX_NOFOLLOW) == 0);
@@ -94,9 +94,9 @@ namespace astia::io::aio::operations {
 
                 identity_path = resolved;
 
-                fs::node_info info{};
+                fs::node_metadata info{};
 
-                auto info_rc = co_await fs::node_info_async(resolved, info);
+                auto info_rc = co_await fs::node_info(resolved, info);
 
                 auto* stat_out = reinterpret_cast<astia_stat*>(out.value.get());
 
@@ -138,7 +138,7 @@ namespace astia::io::aio::operations {
                     char target[fs::path_max]{};
 
                     auto link =
-                        co_await fs::read_symlink_async(resolved, target, sizeof target);
+                        co_await fs::read_symlink(resolved, target, sizeof target);
 
                     if (!link)
                         co_return static_cast<i32>(error_errno(link.error));
@@ -166,7 +166,7 @@ namespace astia::io::aio::operations {
 
                 long open_error = 0;
 
-                auto opened = co_await fs::open_path_async(resolved, 0, &open_error);
+                auto opened = co_await fs::open_path(resolved, 0, &open_error);
 
                 if (!opened || !opened.value) {
                     // An implicit directory is still a directory even when the

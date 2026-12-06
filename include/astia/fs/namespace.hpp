@@ -35,8 +35,8 @@ namespace astia::fs {
     /// `error` (when given) receives the filesystem's reason, such as
     /// -ENOSPC when a create exhausts the mount's node table; it stays
     /// untouched on success.
-    mm::shptr<open_file> open_path(const char* path, u32 flags = 0,
-                                   long* error = nullptr);
+    mm::shptr<open_file> open_path_sync(const char* path, u32 flags = 0,
+                                        long* error = nullptr);
 
     /// Open a path, creating it with `attributes` when it is absent.  The
     /// mount applies the metadata before publishing the new node, so a
@@ -149,7 +149,7 @@ namespace astia::fs {
     /// linked unless `follow_old` is set; `new_path` is never dereferenced
     /// and must not exist.
     long link_path(const char* old_path, const char* new_path, bool follow_old = false);
-    file_type node_type(const char* path);
+    file_type node_type_sync(const char* path);
     file_mode node_mode(const char* path);
     /// Device identity of the mount backing `path`.  A live mount always
     /// reports a nonzero value; 0 means the path names no mount.
@@ -212,17 +212,17 @@ namespace astia::fs {
     /// make_directory() does for a directory, and no pathname chown follows.
     long make_symlink(const char* target, const char* path,
                       const creation_attributes& attributes);
-    long read_symlink(const char* path, char* buffer, u32 capacity);
-    long resolve_path(const char* path, char* buffer, u32 capacity,
-                      bool follow_final = true);
-    long resolve_path_from(const char* root, const char* path, char* buffer, u32 capacity,
+    long read_symlink_sync(const char* path, char* buffer, u32 capacity);
+    long resolve_path_sync(const char* path, char* buffer, u32 capacity,
                            bool follow_final = true);
+    long resolve_path_from_sync(const char* root, const char* path, char* buffer,
+                                u32 capacity, bool follow_final = true);
 
     /// Metadata an asynchronous lookup resolved.  The default mount
     /// implementation fills it from the synchronous node accessors; a
     /// storage-backed filesystem overrides it and loads the inode through
     /// its block layer instead.
-    struct node_info {
+    struct node_metadata {
         file_type       type = directory_unknown;
         file_mode       mode{};
         u64             inode  = 0;
@@ -236,14 +236,13 @@ namespace astia::fs {
     /// Coroutine counterparts used by AIO handlers.  The base mount
     /// implementations perform the synchronous operation inline; a backend
     /// that must wait for storage overrides them and parks the operation.
-    core::task<long>      resolve_path_from_async(const char* root, const char* path,
-                                                  char* buffer, u32 capacity,
-                                                  bool follow_final = true);
-    core::task<file_type> node_type_async(const char* path);
-    core::task<long> read_symlink_async(const char* path, char* buffer, u32 capacity);
-    core::task<long> node_info_async(const char* path, node_info& info);
-    core::task<mm::shptr<open_file>> open_path_async(const char* path, u32 flags = 0,
-                                                     long* error = nullptr);
+    core::task<long> resolve_path_from(const char* root, const char* path, char* buffer,
+                                       u32 capacity, bool follow_final = true);
+    core::task<file_type> node_type(const char* path);
+    core::task<long>      read_symlink(const char* path, char* buffer, u32 capacity);
+    core::task<long>      node_info(const char* path, node_metadata& info);
+    core::task<mm::shptr<open_file>> open_path(const char* path, u32 flags = 0,
+                                               long* error = nullptr);
     inline constexpr u32             max_unix_paths = 32;
 
     /// Endpoints whose registry keys a rename moved.  A backend rename can

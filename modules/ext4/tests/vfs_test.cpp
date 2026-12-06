@@ -339,10 +339,11 @@ ASTIA_TEST(ext4_vfs_mount_read_stat_readdir_and_lifetime) {
 
     char canonical[astia::fs::path_max]{};
 
-    ASTIA_CHECK(astia::fs::resolve_path("/tmp/ext4/./known.txt", canonical,
-                                        sizeof canonical) == 0);
+    ASTIA_CHECK(astia::fs::resolve_path_sync("/tmp/ext4/./known.txt", canonical,
+                                             sizeof canonical) == 0);
     ASTIA_CHECK(std::strcmp(canonical, "/tmp/ext4/known.txt") == 0);
-    ASTIA_CHECK(astia::fs::node_type("/tmp/ext4/known.txt") == astia::fs::directory_reg);
+    ASTIA_CHECK(astia::fs::node_type_sync("/tmp/ext4/known.txt") ==
+                astia::fs::directory_reg);
     ASTIA_CHECK(astia::fs::node_mode("/tmp/ext4").permissions().raw() == 0755);
     ASTIA_CHECK(astia::raw_id(astia::fs::node_uid("/tmp/ext4/known.txt")) == 0);
 
@@ -365,20 +366,20 @@ ASTIA_TEST(ext4_vfs_mount_read_stat_readdir_and_lifetime) {
 
     char long_target[65]{};
 
-    ASTIA_CHECK(
-        astia::fs::read_symlink("/tmp/ext4/long", long_target, sizeof long_target) == 64);
+    ASTIA_CHECK(astia::fs::read_symlink_sync("/tmp/ext4/long", long_target,
+                                             sizeof long_target) == 64);
 
     for (u32 i = 0; i < 64; ++i) {
         ASTIA_CHECK(long_target[i] == static_cast<char>('a' + i % 26));
     }
 
-    ASTIA_CHECK(astia::fs::read_symlink("/tmp/ext4/long", long_target, 64) ==
+    ASTIA_CHECK(astia::fs::read_symlink_sync("/tmp/ext4/long", long_target, 64) ==
                 -ENAMETOOLONG);
 
     char resolved[astia::fs::path_max]{};
 
-    ASTIA_CHECK(astia::fs::resolve_path("/tmp/ext4/loop1", resolved, sizeof resolved) ==
-                -ELOOP);
+    ASTIA_CHECK(astia::fs::resolve_path_sync("/tmp/ext4/loop1", resolved,
+                                             sizeof resolved) == -ELOOP);
     ASTIA_CHECK(!astia::fs::open("/tmp/ext4/missing"));
 
     ASTIA_CHECK(astia::fs::unmount_type("/tmp/ext4") == -EBUSY);
@@ -394,7 +395,7 @@ ASTIA_TEST(devfs_mount_point_reports_a_directory_mode) {
 
     const auto mode = astia::fs::node_mode("/dev");
 
-    ASTIA_CHECK(astia::fs::node_type("/dev") == astia::fs::directory_dir);
+    ASTIA_CHECK(astia::fs::node_type_sync("/dev") == astia::fs::directory_dir);
     ASTIA_CHECK(mode.is_directory());
     ASTIA_CHECK(mode.other_allows(astia::fs::permission_bits::execute));
 }

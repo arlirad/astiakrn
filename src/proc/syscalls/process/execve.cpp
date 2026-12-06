@@ -41,7 +41,7 @@ namespace astia::proc::syscalls {
 
             char      resolved[fs::path_max]{};
             const i64 resolve_rc =
-                owner->resolve_path(path.c_str(), resolved, sizeof resolved, true);
+                owner->resolve_path_sync(path.c_str(), resolved, sizeof resolved, true);
             if (resolve_rc < 0)
                 co_return resolve_rc;
 
@@ -49,7 +49,7 @@ namespace astia::proc::syscalls {
             if (permission_rc < 0)
                 co_return permission_rc;
 
-            auto file = fs::open_path(resolved);
+            auto file = fs::open_path_sync(resolved);
             if (!file)
                 co_return -ENOENT;
 

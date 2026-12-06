@@ -916,33 +916,33 @@ namespace astia::ext4 {
         return true;
     }
 
-    node_type inode_record::type() const {
+    node_type_sync inode_record::type() const {
         switch (mode() & 0xF000) {
         case 0x1000:
-            return node_type::fifo;
+            return node_type_sync::fifo;
         case 0x2000:
-            return node_type::character;
+            return node_type_sync::character;
         case 0x4000:
-            return node_type::directory;
+            return node_type_sync::directory;
         case 0x6000:
-            return node_type::block;
+            return node_type_sync::block;
         case 0x8000:
-            return node_type::regular;
+            return node_type_sync::regular;
         case 0xA000:
-            return node_type::symlink;
+            return node_type_sync::symlink;
         case 0xC000:
-            return node_type::socket;
+            return node_type_sync::socket;
         default:
-            return node_type::unknown;
+            return node_type_sync::unknown;
         }
     }
 
     bool inode_record::is_directory() const {
-        return type() == node_type::directory;
+        return type() == node_type_sync::directory;
     }
 
     bool inode_record::is_regular() const {
-        return type() == node_type::regular;
+        return type() == node_type_sync::regular;
     }
 
     bool inode_record::is_inline() const {

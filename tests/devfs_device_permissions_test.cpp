@@ -162,7 +162,8 @@ ASTIA_TEST(registered_block_device_defaults_to_root_only) {
     const astia::fs::file_mode mode = astia::fs::node_mode(default_block_path);
 
     ASTIA_CHECK(mode.is_block_device());
-    ASTIA_CHECK(astia::fs::node_type(default_block_path) == astia::fs::file_type::block);
+    ASTIA_CHECK(astia::fs::node_type_sync(default_block_path) ==
+                astia::fs::file_type::block);
     ASTIA_CHECK(mode.permissions().raw() == 0600);
     ASTIA_CHECK(!mode.other_allows(astia::fs::permission_bits::read));
     ASTIA_CHECK(!mode.other_allows(astia::fs::permission_bits::write));
