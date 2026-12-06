@@ -97,12 +97,18 @@ namespace astia::ext4 {
                                  fs::file_type* type, u64* inode) override;
         long read_directory_node_sync(u64 inode, u64 index, char* name, u32 capacity,
                                       fs::file_type* type, u64* out_inode) override;
-        fs::file_type node_type_sync(const char* path) const override;
-        fs::file_mode node_mode(const char* path) const override;
-        u64           node_inode(const char* path) const override;
-        long          node_path(u64 inode, char* buffer, u32 capacity) const override;
-        uid_t         node_uid(const char* path) const override;
-        gid_t         node_gid(const char* path) const override;
+        core::task<long> read_directory(const char* path, u64 index, char* name,
+                                        u32 capacity, fs::file_type* type,
+                                        u64* inode) override;
+        core::task<long> read_directory_node(u64 inode, u64 index, char* name,
+                                             u32 capacity, fs::file_type* type,
+                                             u64* out_inode) override;
+        fs::file_type    node_type_sync(const char* path) const override;
+        fs::file_mode    node_mode(const char* path) const override;
+        u64              node_inode(const char* path) const override;
+        long             node_path(u64 inode, char* buffer, u32 capacity) const override;
+        uid_t            node_uid(const char* path) const override;
+        gid_t            node_gid(const char* path) const override;
         fs::file_timestamps node_timestamps(const char* path) const override;
         long readlink_sync(const char* path, char* buffer, u32 capacity) const override;
         core::task<fs::file_type> node_type(const char* path) const override;
@@ -174,6 +180,9 @@ namespace astia::ext4 {
         bool parent_lookup(const char* path, inode_record& parent, char* name) const;
         long read_directory_at(const inode_record& node, u64 index, char* name,
                                u32 capacity, fs::file_type* type, u64* inode);
+        core::task<long> read_directory_at_async(const inode_record& node, u64 index,
+                                                 char* name, u32 capacity,
+                                                 fs::file_type* type, u64* inode);
 
         long do_read_file(const inode_record& node, void* buffer, u32 length,
                           u64 offset) const;
