@@ -51,7 +51,10 @@ namespace astia::fs {
         const boot::module_info& ramdisk = context.info->initrd;
 
         if (ramdisk.paddr == 0 || ramdisk.size == 0) {
-            seal_boot_mounts();
+            // There is no root filesystem to validate mount points against.
+            // Keep the boot window open and give the self-test namespace its
+            // /tmp: a headless kernel has no archive to carry the directory.
+            (void) mount_type("tmpfs", "/tmp");
 
             return true;
         }
@@ -133,4 +136,4 @@ namespace astia::fs {
     }
 } // namespace astia::fs
 
-ASTIA_INIT_STEP(devices, initrd, astia::fs::step_initrd, "fs", "boot_info")
+ASTIA_INIT_STEP(devices, initrd, astia::fs::step_initrd, "fs", "boot_info", "interrupts")
