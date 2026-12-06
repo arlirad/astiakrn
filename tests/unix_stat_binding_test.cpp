@@ -60,10 +60,7 @@ namespace astia::io::aio {
 } // namespace astia::io::aio
 
 namespace astia::io::aio::operations {
-    struct statx {
-        static core::task<aio_result> invoke(ring::ring_slot& slot, astia_rings* ring,
-                                             astia_sqe sqe, core::cltoken token) noexcept;
-    };
+    extern const operation_descriptor statx_descriptor;
 } // namespace astia::io::aio::operations
 
 namespace {
@@ -194,7 +191,7 @@ namespace {
         sqe.length   = sizeof *out;
         sqe.op_flags = flags;
 
-        auto task = aio::operations::statx::invoke(slot, nullptr, sqe, {});
+        auto task = aio::operations::statx_descriptor.invoke(slot, nullptr, sqe, {});
 
         while (!task.done()) {
             ASTIA_CHECK(task.resume());

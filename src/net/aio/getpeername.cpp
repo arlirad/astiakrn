@@ -2,15 +2,20 @@
 #include "common.hpp"
 
 namespace astia::io::aio::operations {
-    struct getpeername : handler<getpeername, opcode::getpeername> {
+    struct getpeername_view : op_view {
+        using op_view::op_view;
+    };
+
+    struct getpeername : handler<getpeername, opcode::getpeername, getpeername_view> {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               astia_sqe sqe, [[maybe_unused]] core::cltoken token) noexcept {
-            auto handle = file_for(sqe.fd);
+               getpeername_view view, [[maybe_unused]] core::cltoken token) noexcept {
+            auto handle = file_for(view.fd());
             if (!handle)
                 co_return -EBADF;
 
-            const auto address = memory::user_ptr<astia_sockaddr>(sqe.address).validate();
+            const auto address =
+                memory::user_ptr<astia_sockaddr>(view.address()).validate();
             if (!address)
                 co_return -EFAULT;
 

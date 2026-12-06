@@ -4,24 +4,29 @@
 #include "common.hpp"
 
 namespace astia::io::aio::operations {
-    struct sendmsg : handler<sendmsg, opcode::sendmsg> {
+    struct sendmsg_view : op_view {
+        using op_view::op_view;
+    };
+
+    struct sendmsg : handler<sendmsg, opcode::sendmsg, sendmsg_view> {
         static core::task<aio_result> invoke([[maybe_unused]] ring::ring_slot& slot,
                                              [[maybe_unused]] astia_rings*     ring,
-                                             astia_sqe                         sqe,
+                                             sendmsg_view                      view,
                                              core::cltoken token) noexcept {
-            mm::shptr<fs::open_file> handle = file_for(sqe.fd);
+            mm::shptr<fs::open_file> handle = file_for(view.fd());
             if (!handle)
                 co_return -EBADF;
 
-            if (sqe.length > max_operation_bytes)
+            if (view.length() > max_operation_bytes)
                 co_return -EINVAL;
 
-            span<u8> data = span<u8>::bytes(sqe.address, sqe.length);
+            span<u8> data = span<u8>::bytes(view.address(), view.length());
 
             if (!memory::user_span_ok_for(data))
                 co_return -EFAULT;
 
-            const auto header_ptr = memory::user_ptr<astia_msghdr>(sqe.offset).validate();
+            const auto header_ptr =
+                memory::user_ptr<astia_msghdr>(view.offset()).validate();
             if (!header_ptr)
                 co_return -EFAULT;
 
@@ -93,16 +98,16 @@ namespace astia::io::aio::operations {
                     co_return static_cast<i32>(parsed);
             }
 
-            if (sqe.length == 0 && dgram == nullptr)
+            if (view.length() == 0 && dgram == nullptr)
                 co_return control ? -EOPNOTSUPP : 0;
 
-            auto storage = mm::heap::alloc(sqe.length == 0 ? 1 : sqe.length);
+            auto storage = mm::heap::alloc(view.length() == 0 ? 1 : view.length());
             if (!storage)
                 co_return -ENOMEM;
 
-            span<u8> kernel(storage.value, sqe.length);
+            span<u8> kernel(storage.value, view.length());
 
-            if (sqe.length != 0 && !memory::copy_in(kernel.data(), data)) {
+            if (view.length() != 0 && !memory::copy_in(kernel.data(), data)) {
                 mm::heap::free(storage.value);
 
                 co_return -EFAULT;

@@ -51,14 +51,33 @@ namespace astia::io::aio::operations {
         }
     } // namespace
 
-    struct utimensat : handler<utimensat, opcode::utimensat> {
+    struct utimensat_view : op_view {
+        using op_view::op_view;
+
+        int32_t dirfd() const {
+            return fd();
+        }
+
+        u64 times() const {
+            return offset();
+        }
+
+        memory::user_ptr<char> path() const {
+            return memory::user_ptr<char>(address());
+        }
+
+        u32 flags() const {
+            return op_flags();
+        }
+    };
+
+    struct utimensat : handler<utimensat, opcode::utimensat, utimensat_view> {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               astia_sqe sqe, [[maybe_unused]] core::cltoken token) noexcept {
+               utimensat_view view, [[maybe_unused]] core::cltoken token) noexcept {
             char path[fs::path_max];
 
-            long copy_rc =
-                copy_user_string(path, sizeof path, memory::user_ptr<char>(sqe.address));
+            long copy_rc = copy_user_string(path, sizeof path, view.path());
             if (copy_rc < 0)
                 co_return static_cast<i32>(copy_rc);
 
@@ -66,14 +85,14 @@ namespace astia::io::aio::operations {
             if (current == nullptr)
                 co_return -ESRCH;
 
-            if ((sqe.op_flags & ~static_cast<u32>(AT_SYMLINK_NOFOLLOW)) != 0)
+            if ((view.flags() & ~static_cast<u32>(AT_SYMLINK_NOFOLLOW)) != 0)
                 co_return -EINVAL;
 
-            const bool follow_final = (sqe.op_flags & AT_SYMLINK_NOFOLLOW) == 0;
+            const bool follow_final = (view.flags() & AT_SYMLINK_NOFOLLOW) == 0;
 
             char resolved[fs::path_max];
 
-            const long resolve_rc = resolve_at(current, sqe.fd, path, resolved,
+            const long resolve_rc = resolve_at(current, view.dirfd(), path, resolved,
                                                sizeof resolved, follow_final);
             if (resolve_rc < 0)
                 co_return (i32) resolve_rc;
@@ -88,8 +107,8 @@ namespace astia::io::aio::operations {
                 {0, ASTIA_UTIME_NOW},
             };
 
-            if (sqe.offset != 0) {
-                auto source = memory::user_ptr<astia_timespec>(sqe.offset).validate(2);
+            if (view.times() != 0) {
+                auto source = memory::user_ptr<astia_timespec>(view.times()).validate(2);
                 if (!source)
                     co_return -EFAULT;
 

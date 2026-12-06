@@ -24,23 +24,47 @@ namespace astia::io::aio::operations {
         }
     } // namespace
 
-    struct statx : handler<statx, opcode::statx> {
+    struct statx_view : op_view {
+        using op_view::op_view;
+
+        int32_t fd_or_dirfd() const {
+            return fd();
+        }
+
+        u32 stat_flags() const {
+            return op_flags();
+        }
+
+        u64 out() const {
+            return offset();
+        }
+
+        memory::user_ptr<char> path() const {
+            return memory::user_ptr<char>(address());
+        }
+
+        u32 size() const {
+            return length();
+        }
+    };
+
+    struct statx : handler<statx, opcode::statx, statx_view> {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               astia_sqe sqe, [[maybe_unused]] core::cltoken token) noexcept {
+               statx_view view, [[maybe_unused]] core::cltoken token) noexcept {
             // Footnote ‡ of <astia/api/aio.h>: address NULL means fd is
             // the stat target (fstat), otherwise address is a pathname
             // resolved relative to the directory fd (or AT_FDCWD).
-            const auto out = memory::user_ptr<astia_stat>(sqe.offset).validate();
+            const auto out = memory::user_ptr<astia_stat>(view.out()).validate();
             if (!out)
                 co_return -EFAULT;
 
             if (!memory::user_span_writable_ok_for(
                     proc::current_process(),
-                    span<u8>::bytes(sqe.offset, sizeof(astia_stat))))
+                    span<u8>::bytes(view.out(), sizeof(astia_stat))))
                 co_return -EFAULT;
 
-            if (sqe.length != sizeof(astia_stat))
+            if (view.size() != sizeof(astia_stat))
                 co_return -EINVAL;
 
             mm::shptr<fs::open_file> handle;
@@ -49,11 +73,10 @@ namespace astia::io::aio::operations {
 
             const char* identity_path = nullptr;
 
-            if (sqe.address != 0) {
+            if (view.address() != 0) {
                 char path[fs::path_max];
 
-                long copy_rc = copy_user_string(path, sizeof path,
-                                                memory::user_ptr<char>(sqe.address));
+                long copy_rc = copy_user_string(path, sizeof path, view.path());
                 if (copy_rc < 0)
                     co_return static_cast<i32>(copy_rc);
 
@@ -61,9 +84,10 @@ namespace astia::io::aio::operations {
                 if (current == nullptr)
                     co_return -EINVAL;
 
-                long resolve_rc =
-                    resolve_at(current, sqe.fd == -1 ? AT_FDCWD : sqe.fd, path, resolved,
-                               sizeof resolved, (sqe.op_flags & STATX_NOFOLLOW) == 0);
+                long resolve_rc = resolve_at(
+                    current, view.fd_or_dirfd() == -1 ? AT_FDCWD : view.fd_or_dirfd(),
+                    path, resolved, sizeof resolved,
+                    (view.stat_flags() & STATX_NOFOLLOW) == 0);
                 if (resolve_rc < 0)
                     co_return (i32) resolve_rc;
 
@@ -71,7 +95,8 @@ namespace astia::io::aio::operations {
 
                 const fs::file_type type = fs::node_type(resolved);
 
-                if ((sqe.op_flags & STATX_NOFOLLOW) != 0 && type == fs::directory_lnk) {
+                if ((view.stat_flags() & STATX_NOFOLLOW) != 0 &&
+                    type == fs::directory_lnk) {
                     __builtin_memset(reinterpret_cast<void*>(out.value.get()), 0,
                                      sizeof(astia_stat));
 
@@ -172,7 +197,7 @@ namespace astia::io::aio::operations {
                 }
             }
             else {
-                handle = file_for(sqe.fd);
+                handle = file_for(view.fd_or_dirfd());
                 if (!handle)
                     co_return -EBADF;
 

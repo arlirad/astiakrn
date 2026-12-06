@@ -5,15 +5,27 @@
 
 namespace astia::io::aio::operations {
     namespace {
+        struct fcntl_view : op_view {
+            using op_view::op_view;
+
+            u32 command() const {
+                return op_flags();
+            }
+
+            memory::user_ptr<astia_flock> lock() const {
+                return memory::user_ptr<astia_flock>(address());
+            }
+        };
+
         /// Apply an F_GETLK/F_SETLK/F_SETLKW request.  The byte range is
         /// relative to the start of the file; SEEK_CUR/SEEK_END would need
         /// the stream position, which the userspace layer resolves itself.
         long record_lock(const fs::open_file& handle, proc::process& current,
-                         astia_sqe sqe) {
-            if (sqe.length != sizeof(astia_flock))
+                         fcntl_view view) {
+            if (view.length() != sizeof(astia_flock))
                 return -EINVAL;
 
-            const auto user = memory::user_ptr<astia_flock>(sqe.address).validate();
+            const auto user = view.lock().validate();
             if (!user)
                 return -EFAULT;
 
@@ -32,7 +44,7 @@ namespace astia::io::aio::operations {
             const u64 start  = static_cast<u64>(request.l_start);
             const u64 length = static_cast<u64>(request.l_len);
 
-            if (sqe.op_flags == ASTIA_F_GETLK) {
+            if (view.command() == ASTIA_F_GETLK) {
                 fs::locks::conflict found{};
 
                 const long rc = fs::locks::get(device, inode, pid, request.l_type, start,
@@ -57,27 +69,27 @@ namespace astia::io::aio::operations {
         }
     } // namespace
 
-    struct fcntl : handler<fcntl, opcode::fcntl> {
+    struct fcntl : handler<fcntl, opcode::fcntl, fcntl_view> {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               astia_sqe sqe, [[maybe_unused]] core::cltoken token) noexcept {
+               fcntl_view view, [[maybe_unused]] core::cltoken token) noexcept {
             proc::process* current = proc::current_process();
-            auto           mapped  = mapper<fd_t>::from(sqe.fd);
+            auto           mapped  = mapper<fd_t>::from(view.fd());
 
             if (current == nullptr || !mapped.has_value ||
                 !current->descriptor(mapped.value))
                 co_return -EBADF;
 
-            const u32 argument = sqe.aux;
+            const u32 argument = view.aux();
 
-            switch (sqe.op_flags) {
+            switch (view.command()) {
             case ASTIA_F_DUPFD:
             case ASTIA_F_DUPFD_CLOEXEC: {
                 if (static_cast<i32>(argument) < 0)
                     co_return -EINVAL;
 
                 const u32 flags =
-                    sqe.op_flags == ASTIA_F_DUPFD_CLOEXEC ? ASTIA_FD_CLOEXEC : 0;
+                    view.command() == ASTIA_F_DUPFD_CLOEXEC ? ASTIA_FD_CLOEXEC : 0;
 
                 const auto result = current->duplicate_descriptor(
                     mapped.value, fd_t{static_cast<i32>(argument)}, flags);
@@ -134,7 +146,7 @@ namespace astia::io::aio::operations {
             case ASTIA_F_SETLKW: {
                 auto handle = current->descriptor(mapped.value);
 
-                co_return static_cast<i32>(record_lock(*handle, *current, sqe));
+                co_return static_cast<i32>(record_lock(*handle, *current, view));
             }
             default:
                 co_return -EINVAL;

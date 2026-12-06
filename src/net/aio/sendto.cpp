@@ -4,22 +4,28 @@
 #include "common.hpp"
 
 namespace astia::io::aio::operations {
-    struct sendto : handler<sendto, opcode::sendto> {
+    struct sendto_view : op_view {
+        using op_view::op_view;
+    };
+
+    struct sendto : handler<sendto, opcode::sendto, sendto_view> {
         static core::task<aio_result> invoke([[maybe_unused]] ring::ring_slot& slot,
                                              [[maybe_unused]] astia_rings*     ring,
-                                             astia_sqe                         sqe,
+                                             sendto_view                       view,
                                              core::cltoken token) noexcept {
-            mm::shptr<fs::open_file> handle = file_for(sqe.fd);
+            mm::shptr<fs::open_file> handle = file_for(view.fd());
             if (!handle)
                 co_return -EBADF;
 
-            const auto address = memory::user_ptr<astia_sockaddr>(sqe.offset).validate();
+            const auto address =
+                memory::user_ptr<astia_sockaddr>(view.offset()).validate();
 
-            if (!memory::user_span_ok_for(span<u8>::bytes(sqe.address, sqe.length)) ||
+            if (!memory::user_span_ok_for(
+                    span<u8>::bytes(view.address(), view.length())) ||
                 !address)
                 co_return -EFAULT;
 
-            if (sqe.length > max_operation_bytes)
+            if (view.length() > max_operation_bytes)
                 co_return -EINVAL;
 
             astia_sockaddr a{};
@@ -45,15 +51,15 @@ namespace astia::io::aio::operations {
             if (socket == nullptr)
                 co_return -EOPNOTSUPP;
 
-            auto storage = mm::heap::alloc(sqe.length == 0 ? 1 : sqe.length);
+            auto storage = mm::heap::alloc(view.length() == 0 ? 1 : view.length());
             if (!storage)
                 co_return -ENOMEM;
 
-            span<u8> kernel(storage.value, sqe.length);
+            span<u8> kernel(storage.value, view.length());
 
-            if (sqe.length != 0 &&
+            if (view.length() != 0 &&
                 !memory::copy_in(kernel.data(),
-                                 span<u8>::bytes(sqe.address, sqe.length))) {
+                                 span<u8>::bytes(view.address(), view.length()))) {
                 mm::heap::free(storage.value);
 
                 co_return -EFAULT;

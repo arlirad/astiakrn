@@ -3,19 +3,33 @@
 #include "common.hpp"
 
 namespace astia::io::aio::operations {
-    struct symlinkat : handler<symlinkat, opcode::symlinkat> {
+    struct symlinkat_view : op_view {
+        using op_view::op_view;
+
+        int32_t dirfd() const {
+            return fd();
+        }
+
+        memory::user_ptr<char> target() const {
+            return memory::user_ptr<char>(address());
+        }
+
+        memory::user_ptr<char> path() const {
+            return memory::user_ptr<char>(offset());
+        }
+    };
+
+    struct symlinkat : handler<symlinkat, opcode::symlinkat, symlinkat_view> {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               astia_sqe sqe, [[maybe_unused]] core::cltoken token) noexcept {
+               symlinkat_view view, [[maybe_unused]] core::cltoken token) noexcept {
             char target[fs::path_max], path[fs::path_max];
 
-            long target_rc = copy_user_string(target, sizeof target,
-                                              memory::user_ptr<char>(sqe.address));
+            long target_rc = copy_user_string(target, sizeof target, view.target());
             if (target_rc < 0)
                 co_return static_cast<i32>(target_rc);
 
-            long path_rc =
-                copy_user_string(path, sizeof path, memory::user_ptr<char>(sqe.offset));
+            long path_rc = copy_user_string(path, sizeof path, view.path());
             if (path_rc < 0)
                 co_return static_cast<i32>(path_rc);
 
@@ -27,7 +41,7 @@ namespace astia::io::aio::operations {
                 co_return -ESRCH;
 
             long resolve_rc =
-                resolve_at(current, sqe.fd, path, resolved, sizeof resolved, false);
+                resolve_at(current, view.dirfd(), path, resolved, sizeof resolved, false);
             if (resolve_rc < 0)
                 co_return (i32) resolve_rc;
 

@@ -5,12 +5,16 @@
 #include "common.hpp"
 
 namespace astia::io::aio::operations {
-    struct close : handler<close, opcode::close> {
+    struct close_view : op_view {
+        using op_view::op_view;
+    };
+
+    struct close : handler<close, opcode::close, close_view> {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               astia_sqe sqe, [[maybe_unused]] core::cltoken token) noexcept {
+               close_view view, [[maybe_unused]] core::cltoken token) noexcept {
             proc::process* current = proc::current_process();
-            auto           mapped  = mapper<fd_t>::from(sqe.fd);
+            auto           mapped  = mapper<fd_t>::from(view.fd());
 
             if (current == nullptr || !mapped.has_value)
                 co_return -EBADF;

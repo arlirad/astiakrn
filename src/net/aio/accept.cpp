@@ -42,12 +42,16 @@ namespace astia::io::aio::operations {
         };
     } // namespace
 
-    struct accept : handler<accept, opcode::accept> {
+    struct accept_view : op_view {
+        using op_view::op_view;
+    };
+
+    struct accept : handler<accept, opcode::accept, accept_view> {
         static core::task<aio_result> invoke(ring::ring_slot&              slot,
                                              [[maybe_unused]] astia_rings* ring,
-                                             astia_sqe                     sqe,
+                                             accept_view                   view,
                                              core::cltoken token) noexcept {
-            auto handle = file_for(sqe.fd);
+            auto handle = file_for(view.fd());
             if (!handle)
                 co_return -EBADF;
 
@@ -59,9 +63,10 @@ namespace astia::io::aio::operations {
             if (current == nullptr)
                 co_return -ESRCH;
 
-            const auto address = memory::user_ptr<astia_sockaddr>(sqe.address).validate();
+            const auto address =
+                memory::user_ptr<astia_sockaddr>(view.address()).validate();
 
-            if (sqe.address != 0) {
+            if (view.address() != 0) {
                 if (!address ||
                     !memory::user_span_writable_ok_for(current, address.value.bytes()))
                     co_return -EFAULT;

@@ -32,16 +32,20 @@ namespace astia::io::aio::operations {
         };
     } // namespace
 
-    struct recvmsg : handler<recvmsg, opcode::recvmsg> {
+    struct recvmsg_view : op_view {
+        using op_view::op_view;
+    };
+
+    struct recvmsg : handler<recvmsg, opcode::recvmsg, recvmsg_view> {
         static core::task<aio_result> invoke([[maybe_unused]] ring::ring_slot& slot,
                                              [[maybe_unused]] astia_rings*     ring,
-                                             astia_sqe                         sqe,
+                                             recvmsg_view                      view,
                                              core::cltoken token) noexcept {
-            mm::shptr<fs::open_file> handle = file_for(sqe.fd);
+            mm::shptr<fs::open_file> handle = file_for(view.fd());
             if (!handle)
                 co_return -EBADF;
 
-            if (sqe.length > max_operation_bytes)
+            if (view.length() > max_operation_bytes)
                 co_return -EINVAL;
 
             auto* current = proc::current_process();
@@ -50,12 +54,13 @@ namespace astia::io::aio::operations {
 
             descriptor_rollback rollback(*current);
 
-            span<u8> data = span<u8>::bytes(sqe.address, sqe.length);
+            span<u8> data = span<u8>::bytes(view.address(), view.length());
 
             if (!memory::user_span_writable_ok_for(current, data))
                 co_return -EFAULT;
 
-            const auto header_ptr = memory::user_ptr<astia_msghdr>(sqe.offset).validate();
+            const auto header_ptr =
+                memory::user_ptr<astia_msghdr>(view.offset()).validate();
             if (!header_ptr)
                 co_return -EFAULT;
 
@@ -94,17 +99,17 @@ namespace astia::io::aio::operations {
             if (dgram == nullptr && stream == nullptr)
                 co_return -EOPNOTSUPP;
 
-            if (sqe.length == 0 && dgram == nullptr)
+            if (view.length() == 0 && dgram == nullptr)
                 co_return header.controllen != 0 ? -EOPNOTSUPP : 0;
 
             if (dgram != nullptr && (header.flags & ASTIA_MSG_PEEK) != 0)
                 co_return -EOPNOTSUPP;
 
-            auto storage = mm::heap::alloc(sqe.length == 0 ? 1 : sqe.length);
+            auto storage = mm::heap::alloc(view.length() == 0 ? 1 : view.length());
             if (!storage)
                 co_return -ENOMEM;
 
-            span<u8> kernel(storage.value, sqe.length);
+            span<u8> kernel(storage.value, view.length());
 
             optional<fs::message> received;
 

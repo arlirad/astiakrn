@@ -2,11 +2,15 @@
 #include "common.hpp"
 
 namespace astia::io::aio::operations {
-    struct fsync : handler<fsync, opcode::fsync> {
+    struct fsync_view : op_view {
+        using op_view::op_view;
+    };
+
+    struct fsync : handler<fsync, opcode::fsync, fsync_view> {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               astia_sqe sqe, [[maybe_unused]] core::cltoken token) noexcept {
-            auto handle = file_for(sqe.fd);
+               fsync_view view, [[maybe_unused]] core::cltoken token) noexcept {
+            auto handle = file_for(view.fd());
             if (!handle)
                 co_return -EBADF;
 
