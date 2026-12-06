@@ -1,11 +1,15 @@
 #include "common.hpp"
 
 namespace astia::io::aio::operations {
-    struct write : handler<write, opcode::write> {
+    struct write_view : op_view {
+        using op_view::op_view;
+    };
+
+    struct write : handler<write, opcode::write, write_view> {
         static core::task<aio_result> invoke(ring::ring_slot& slot, astia_rings* ring,
-                                             astia_sqe     sqe,
+                                             write_view    view,
                                              core::cltoken token) noexcept {
-            auto io = dispatch::prepare_file_io(slot, ring, sqe,
+            auto io = dispatch::prepare_file_io(slot, ring, view.raw,
                                                 ::astia::io::direction::output, false);
             if (!io)
                 co_return io.error;
@@ -17,7 +21,7 @@ namespace astia::io::aio::operations {
                                   ? dispatch::file_size_limit_for(slot.owner.get())
                                   : ~u64{0};
 
-            auto result = co_await io.value.handle->writev(io.value.view(), sqe.offset,
+            auto result = co_await io.value.handle->writev(io.value.view(), view.offset(),
                                                            token, limit);
             if (!result)
                 co_return result.error;

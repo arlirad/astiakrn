@@ -99,30 +99,43 @@ namespace astia::io::aio::operations {
         };
     } // namespace
 
-    struct eventfd_create : handler<eventfd_create, opcode::eventfd_create> {
+    struct eventfd_create_view : op_view {
+        using op_view::op_view;
+
+        u64 initial() const {
+            return offset();
+        }
+
+        u32 event_flags() const {
+            return op_flags();
+        }
+    };
+
+    struct eventfd_create
+        : handler<eventfd_create, opcode::eventfd_create, eventfd_create_view> {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               astia_sqe sqe, [[maybe_unused]] core::cltoken token) noexcept {
-            if ((sqe.op_flags & ~(ASTIA_EFD_NONBLOCK | ASTIA_EFD_CLOEXEC)) != 0 ||
-                sqe.offset == UINT64_MAX)
+               eventfd_create_view view, [[maybe_unused]] core::cltoken token) noexcept {
+            if ((view.event_flags() & ~(ASTIA_EFD_NONBLOCK | ASTIA_EFD_CLOEXEC)) != 0 ||
+                view.initial() == UINT64_MAX)
                 co_return -EINVAL;
 
             proc::process* current = proc::current_process();
             if (!current)
                 co_return -ESRCH;
 
-            mm::shptr<eventfd_file> event(
-                new eventfd_file(sqe.offset, (sqe.op_flags & ASTIA_EFD_NONBLOCK) != 0));
+            mm::shptr<eventfd_file> event(new eventfd_file(
+                view.initial(), (view.event_flags() & ASTIA_EFD_NONBLOCK) != 0));
 
             if (!event)
                 co_return -ENOMEM;
 
             const u32 status_flags =
                 ASTIA_AIO_O_RDWR |
-                (sqe.op_flags & ASTIA_EFD_NONBLOCK
+                (view.event_flags() & ASTIA_EFD_NONBLOCK
                      ? static_cast<u32>(fs::open_file_status_flags::nonblock)
                      : 0u);
-            const u32 descriptor_flags = sqe.op_flags & ASTIA_EFD_CLOEXEC
+            const u32 descriptor_flags = view.event_flags() & ASTIA_EFD_CLOEXEC
                                              ? static_cast<u32>(ASTIA_FD_CLOEXEC)
                                              : 0u;
 

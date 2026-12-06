@@ -2,16 +2,20 @@
 #include "common.hpp"
 
 namespace astia::io::aio::operations {
-    struct poll_add : handler<poll_add, opcode::poll_add> {
+    struct poll_add_view : op_view {
+        using op_view::op_view;
+    };
+
+    struct poll_add : handler<poll_add, opcode::poll_add, poll_add_view> {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               astia_sqe sqe, [[maybe_unused]] core::cltoken token) noexcept {
-            const mm::shptr<fs::open_file> handle = dispatch::file_for(sqe.fd);
+               poll_add_view view, [[maybe_unused]] core::cltoken token) noexcept {
+            const mm::shptr<fs::open_file> handle = dispatch::file_for(view.fd());
             if (!handle)
                 co_return POLLNVAL;
 
             const u64 generation = ready_generation();
-            const u32 ready      = handle->poll(sqe.aux);
+            const u32 ready      = handle->poll(view.aux());
             if (ready != 0)
                 co_return static_cast<i32>(ready);
 
@@ -38,22 +42,22 @@ namespace astia::io::aio::operations {
             p->control              = true;
             p->signal_interruptible = true;
             p->readiness            = true;
-            p->poll_events          = sqe.aux;
+            p->poll_events          = view.aux();
             p->token                = {};
-            p->fd                   = sqe.fd;
+            p->fd                   = view.fd();
             p->handle               = handle;
-            p->operation = new ::astia::io::operation(nullptr, 0, 0, sqe.user_data,
+            p->operation = new ::astia::io::operation(nullptr, 0, 0, view.user_data(),
                                                       ::astia::io::direction::input);
 
             if (p->operation == nullptr) {
                 p->type = parked_op::kind::oom_completion;
 
-                if (cq_post_guarded(ring, sqe.user_data, -ENOMEM)) {
+                if (cq_post_guarded(ring, view.user_data(), -ENOMEM)) {
                     p->done = true;
                 }
                 else {
                     p->pending_cqe       = true;
-                    p->pending_user_data = sqe.user_data;
+                    p->pending_user_data = view.user_data();
                     p->pending_result    = -ENOMEM;
                 }
 

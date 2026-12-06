@@ -3,22 +3,39 @@
 #include "common.hpp"
 
 namespace astia::io::aio::operations {
-    struct chmod : handler<chmod, opcode::chmod> {
+    struct chmod_view : op_view {
+        using op_view::op_view;
+
+        int32_t fd_or_dirfd() const {
+            return fd();
+        }
+
+        memory::user_ptr<char> path() const {
+            return memory::user_ptr<char>(address());
+        }
+
+        u32 permissions() const {
+            return aux();
+        }
+    };
+
+    struct chmod : handler<chmod, opcode::chmod, chmod_view> {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               astia_sqe sqe, [[maybe_unused]] core::cltoken token) noexcept {
+               chmod_view view, [[maybe_unused]] core::cltoken token) noexcept {
             auto* current = proc::current_process();
             if (current == nullptr)
                 co_return -ESRCH;
 
             auto requested = mapper<fs::file_permissions>::from(
-                sqe.address == 0 ? sqe.aux & fs::file_permissions_mask : sqe.aux);
+                view.address() == 0 ? view.permissions() & fs::file_permissions_mask
+                                    : view.permissions());
 
             if (!requested.has_value)
                 co_return -EINVAL;
 
-            if (sqe.address == 0) {
-                auto mapped_fd = mapper<fd_t>::from(sqe.fd);
+            if (view.address() == 0) {
+                auto mapped_fd = mapper<fd_t>::from(view.fd_or_dirfd());
 
                 if (!mapped_fd.has_value)
                     co_return -EBADF;
@@ -39,8 +56,7 @@ namespace astia::io::aio::operations {
 
             char path[fs::path_max];
 
-            long copy_rc =
-                copy_user_string(path, sizeof path, memory::user_ptr<char>(sqe.address));
+            long copy_rc = copy_user_string(path, sizeof path, view.path());
             if (copy_rc < 0)
                 co_return static_cast<i32>(copy_rc);
 
