@@ -122,13 +122,22 @@ namespace astia::usb::ncm {
     }
 
     inline bool parse_parameters(const uint8_t* data, uint32_t length, uint32_t& in_max,
-                                 uint32_t& out_max) {
+                                 uint32_t& out_max, uint16_t* out_divisor = nullptr,
+                                 uint16_t* out_remainder = nullptr,
+                                 uint16_t* out_alignment = nullptr) {
         if (data == nullptr || length < 28 || le16(data) < 28 ||
             (le16(data + 2) & 1u) == 0)
             return false;
 
         in_max  = le32(data + 4);
         out_max = le32(data + 16);
+
+        if (out_divisor != nullptr)
+            *out_divisor = le16(data + 20);
+        if (out_remainder != nullptr)
+            *out_remainder = le16(data + 22);
+        if (out_alignment != nullptr)
+            *out_alignment = le16(data + 24);
 
         return in_max >= 2048 && out_max >= 2048;
     }
@@ -141,12 +150,44 @@ namespace astia::usb::ncm {
         store_le32(data, size);
     }
 
+    constexpr uint32_t align_up(uint32_t value, uint32_t alignment) {
+        if (alignment <= 1)
+            return value;
+
+        return ((value + alignment - 1) / alignment) * alignment;
+    }
+
+    inline uint32_t ncm_modulus(uint16_t value, uint32_t fallback) {
+        if (value < 4 || value >= 0x8000u || (value & (value - 1)) != 0)
+            return fallback;
+
+        return value;
+    }
+
     inline bool make_ntb16(uint8_t* data, uint32_t capacity, const uint8_t* frame,
                            uint32_t frame_length, uint32_t& total_length,
-                           uint16_t sequence = 0) {
-        constexpr uint32_t nth_length   = 12;
-        constexpr uint32_t ndp_length   = 16;
-        constexpr uint32_t frame_offset = nth_length + ndp_length;
+                           uint16_t sequence = 0, uint16_t output_divisor = 4,
+                           uint16_t output_remainder = 0,
+                           uint16_t output_alignment = 4) {
+        constexpr uint32_t nth_length = 12;
+        constexpr uint32_t ndp_length = 16;
+
+        const uint32_t modulus =
+            ncm_modulus(output_divisor == 0 ? 4 : output_divisor, 4);
+        const uint32_t alignment =
+            ncm_modulus(output_alignment == 0 ? 4 : output_alignment, 4);
+        const uint32_t ndp_offset = align_up(nth_length, alignment);
+
+        // The device's remainder applies to the payload after the Ethernet
+        // header; Linux cdc_ncm adjusts it with ETH_HLEN before aligning.
+        const uint32_t remainder =
+            output_remainder < modulus
+                ? (static_cast<uint32_t>(output_remainder) + modulus -
+                   (14 % modulus)) %
+                      modulus
+                : (modulus - (14 % modulus)) % modulus;
+        const uint32_t frame_offset =
+            align_up(ndp_offset + ndp_length, modulus) + remainder;
 
         if (data == nullptr || frame == nullptr || capacity < frame_offset ||
             frame_length < 14 || frame_length > capacity - frame_offset)
@@ -157,16 +198,15 @@ namespace astia::usb::ncm {
 
         store_le32(data + 0, nth16_signature);
         store_le16(data + 4, nth_length);
-        store_le16(data + 6, 0);
         store_le16(data + 6, sequence);
         store_le16(data + 8, static_cast<uint16_t>(frame_offset + frame_length));
-        store_le16(data + 10, nth_length);
+        store_le16(data + 10, static_cast<uint16_t>(ndp_offset));
 
-        store_le32(data + nth_length, ndp16_signature);
-        store_le16(data + nth_length + 4, ndp_length);
-        store_le16(data + nth_length + 6, 0);
-        store_le16(data + nth_length + 8, static_cast<uint16_t>(frame_offset));
-        store_le16(data + nth_length + 10, static_cast<uint16_t>(frame_length));
+        store_le32(data + ndp_offset, ndp16_signature);
+        store_le16(data + ndp_offset + 4, ndp_length);
+        store_le16(data + ndp_offset + 6, 0);
+        store_le16(data + ndp_offset + 8, static_cast<uint16_t>(frame_offset));
+        store_le16(data + ndp_offset + 10, static_cast<uint16_t>(frame_length));
 
         for (uint32_t index = 0; index < frame_length; ++index)
             data[frame_offset + index] = frame[index];
