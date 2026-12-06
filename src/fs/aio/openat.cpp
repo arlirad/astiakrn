@@ -23,13 +23,33 @@ namespace astia::io::aio::operations {
         }
     } // namespace
 
-    struct openat : handler<openat, opcode::openat> {
+    struct openat_view : op_view {
+        using op_view::op_view;
+
+        int32_t dirfd() const {
+            return fd();
+        }
+
+        u32 open_flags() const {
+            return op_flags();
+        }
+
+        memory::user_ptr<char> path() const {
+            return memory::user_ptr<char>(address());
+        }
+
+        u32 mode() const {
+            return aux();
+        }
+    };
+
+    struct openat : handler<openat, opcode::openat, openat_view> {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               astia_sqe sqe, [[maybe_unused]] core::cltoken token) noexcept {
+               openat_view view, [[maybe_unused]] core::cltoken token) noexcept {
             // O_ACCMODE value 3 is reserved; reject it before touching the
             // pathname or the namespace so it never behaves like O_RDWR.
-            const fs::access_mode access = fs::access_mode_from_flags(sqe.op_flags);
+            const fs::access_mode access = fs::access_mode_from_flags(view.open_flags());
 
             if (access == fs::access_mode::invalid)
                 co_return -EINVAL;
@@ -38,15 +58,14 @@ namespace astia::io::aio::operations {
             // than letting the VFS walk a raw user pointer.
             char path[fs::path_max];
 
-            long copy_rc =
-                copy_user_string(path, sizeof path, memory::user_ptr<char>(sqe.address));
+            long copy_rc = copy_user_string(path, sizeof path, view.path());
             if (copy_rc < 0)
                 co_return static_cast<i32>(copy_rc);
 
             // A directory-only open cannot also demand creation: the create
             // branch publishes regular files, so the combination is invalid
             // regardless of whether the target already exists.
-            if ((sqe.op_flags & (ASTIA_AIO_O_DIRECTORY | ASTIA_AIO_O_CREAT)) ==
+            if ((view.open_flags() & (ASTIA_AIO_O_DIRECTORY | ASTIA_AIO_O_CREAT)) ==
                 (ASTIA_AIO_O_DIRECTORY | ASTIA_AIO_O_CREAT))
                 co_return -EINVAL;
 
@@ -60,13 +79,13 @@ namespace astia::io::aio::operations {
             // O_CREAT|O_EXCL must observe the final component itself: an
             // existing symlink is the conflict, never a path to create
             // through.
-            const bool exclusive = (sqe.op_flags & ASTIA_AIO_O_CREAT) != 0 &&
-                                   (sqe.op_flags & ASTIA_AIO_O_EXCL) != 0;
-            const bool nofollow = (sqe.op_flags & ASTIA_AIO_O_NOFOLLOW) != 0;
+            const bool exclusive = (view.open_flags() & ASTIA_AIO_O_CREAT) != 0 &&
+                                   (view.open_flags() & ASTIA_AIO_O_EXCL) != 0;
+            const bool nofollow = (view.open_flags() & ASTIA_AIO_O_NOFOLLOW) != 0;
 
             long resolve_rc =
-                resolve_at(current, sqe.fd == -1 ? AT_FDCWD : sqe.fd, path, resolved,
-                           sizeof resolved, !(exclusive || nofollow));
+                resolve_at(current, view.dirfd() == -1 ? AT_FDCWD : view.dirfd(), path,
+                           resolved, sizeof resolved, !(exclusive || nofollow));
             if (resolve_rc < 0)
                 co_return (i32) resolve_rc;
 
@@ -85,35 +104,35 @@ namespace astia::io::aio::operations {
                 co_return -EEXIST;
 
             if (existing_mode.exists() && existing_mode.is_directory() &&
-                (sqe.op_flags & ASTIA_AIO_O_DIRECTORY) == 0)
+                (view.open_flags() & ASTIA_AIO_O_DIRECTORY) == 0)
                 co_return -EISDIR;
 
             if (existing_mode.exists()) {
                 const long directory_error =
-                    fs::directory_open_error(existing_mode, sqe.op_flags);
+                    fs::directory_open_error(existing_mode, view.open_flags());
                 if (directory_error != 0)
                     co_return static_cast<i32>(directory_error);
             }
 
             if (existing_mode.exists() && !existing_mode.is_directory() &&
-                (sqe.op_flags & ASTIA_AIO_O_DIRECTORY) != 0)
+                (view.open_flags() & ASTIA_AIO_O_DIRECTORY) != 0)
                 co_return -ENOTDIR;
 
-            if (!existing_mode.exists() && (sqe.op_flags & ASTIA_AIO_O_CREAT) == 0)
+            if (!existing_mode.exists() && (view.open_flags() & ASTIA_AIO_O_CREAT) == 0)
                 co_return -ENOENT;
 
             // A create or write on an immutable mount is a read-only failure,
             // not a missing path.  The mount's open() has no create branch, so
             // without this a new file under /bin would surface as ENOENT.
             const bool needs_mutation =
-                (sqe.op_flags &
+                (view.open_flags() &
                  (ASTIA_AIO_O_WRONLY | ASTIA_AIO_O_RDWR | ASTIA_AIO_O_TRUNC)) != 0 ||
-                (!existing_mode.exists() && (sqe.op_flags & ASTIA_AIO_O_CREAT) != 0);
+                (!existing_mode.exists() && (view.open_flags() & ASTIA_AIO_O_CREAT) != 0);
 
             if (needs_mutation && fs::read_only_path(resolved))
                 co_return -EROFS;
 
-            if (!existing_mode.exists() && (sqe.op_flags & ASTIA_AIO_O_CREAT) != 0 &&
+            if (!existing_mode.exists() && (view.open_flags() & ASTIA_AIO_O_CREAT) != 0 &&
                 !parent_writable(current, resolved))
                 co_return -EACCES;
 
@@ -139,7 +158,7 @@ namespace astia::io::aio::operations {
             long open_error = 0;
 
             const bool creating =
-                !existing_mode.exists() && (sqe.op_flags & ASTIA_AIO_O_CREAT) != 0;
+                !existing_mode.exists() && (view.open_flags() & ASTIA_AIO_O_CREAT) != 0;
 
             mm::shptr<fs::open_file> handle;
 
@@ -147,7 +166,7 @@ namespace astia::io::aio::operations {
                 handle = fs::open_directory_verified(resolved, checked, &open_error);
             }
             else if (creating) {
-                const auto requested = mapper<fs::file_permissions>::from(sqe.aux);
+                const auto requested = mapper<fs::file_permissions>::from(view.mode());
 
                 if (!requested.has_value)
                     co_return -EINVAL;
@@ -156,11 +175,12 @@ namespace astia::io::aio::operations {
                     fs::apply_umask(requested.value, current->umask()),
                     uid_t{current->euid()}, gid_t{current->egid()}};
 
-                handle = fs::open_creating_verified(resolved, sqe.op_flags, checked,
+                handle = fs::open_creating_verified(resolved, view.open_flags(), checked,
                                                     attributes, &open_error);
             }
             else {
-                handle = fs::open_verified(resolved, sqe.op_flags, checked, &open_error);
+                handle =
+                    fs::open_verified(resolved, view.open_flags(), checked, &open_error);
             }
 
             if (!handle)
@@ -183,7 +203,7 @@ namespace astia::io::aio::operations {
                 co_return -ESRCH;
 
             const auto installed = current->allocate_descriptor(
-                handle, (sqe.op_flags & ASTIA_AIO_O_CLOEXEC) != 0
+                handle, (view.open_flags() & ASTIA_AIO_O_CLOEXEC) != 0
                             ? static_cast<u32>(ASTIA_FD_CLOEXEC)
                             : 0u);
 

@@ -4,11 +4,19 @@
 #include "common.hpp"
 
 namespace astia::io::aio::operations {
-    struct cancel : handler<cancel, opcode::cancel> {
+    struct cancel_view : op_view {
+        using op_view::op_view;
+
+        u64 target() const {
+            return offset();
+        }
+    };
+
+    struct cancel : handler<cancel, opcode::cancel, cancel_view> {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               astia_sqe sqe, [[maybe_unused]] core::cltoken token) noexcept {
-            const u64 target = sqe.offset;
+               cancel_view view, [[maybe_unused]] core::cltoken token) noexcept {
+            const u64 target = view.target();
 
             auto has_capacity = [&slot, ring](u32 count) {
                 return cq_has_capacity(slot, ring, count);
@@ -54,8 +62,8 @@ namespace astia::io::aio::operations {
 
                     p.done = true;
 
-                    co_return cq_post(ring, sqe.user_data, 0) ? aio_result::pending
-                                                              : aio_result::retry;
+                    co_return cq_post(ring, view.user_data(), 0) ? aio_result::pending
+                                                                 : aio_result::retry;
                 }
 
                 if (p.used && p.type == parked_op::kind::oom_completion && !p.done &&
@@ -66,8 +74,8 @@ namespace astia::io::aio::operations {
                     if (!publish_pending(ring, p))
                         co_return aio_result::retry;
 
-                    co_return cq_post(ring, sqe.user_data, 0) ? aio_result::pending
-                                                              : aio_result::retry;
+                    co_return cq_post(ring, view.user_data(), 0) ? aio_result::pending
+                                                                 : aio_result::retry;
                 }
             }
 
@@ -85,8 +93,8 @@ namespace astia::io::aio::operations {
 
                 source->cancel(astia::core::cancel_reason::request);
 
-                co_return cq_post(ring, sqe.user_data, 0) ? aio_result::pending
-                                                          : aio_result::retry;
+                co_return cq_post(ring, view.user_data(), 0) ? aio_result::pending
+                                                             : aio_result::retry;
             }
 
             co_return -ENOENT;

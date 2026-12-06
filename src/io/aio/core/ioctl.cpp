@@ -16,10 +16,26 @@ namespace astia::io::aio::operations {
         }
     } // namespace
 
-    struct ioctl : handler<ioctl, opcode::ioctl> {
+    struct ioctl_view : op_view {
+        using op_view::op_view;
+
+        u64 request() const {
+            return offset();
+        }
+
+        u64 argument() const {
+            return address();
+        }
+
+        u32 size() const {
+            return length();
+        }
+    };
+
+    struct ioctl : handler<ioctl, opcode::ioctl, ioctl_view> {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               astia_sqe sqe, [[maybe_unused]] core::cltoken token) noexcept {
+               ioctl_view view, [[maybe_unused]] core::cltoken token) noexcept {
             /* ioctl is a control-plane fence.  Do not consume this SQE
                while an older read/write is parked: otherwise a batch
                containing READ, IOCTL, READ could observe tty state out
@@ -29,43 +45,43 @@ namespace astia::io::aio::operations {
                 co_return aio_result::retry;
 
             // ioctl implementations expect a stable kernel object and
-            // may both read and write it.  Decode the ABI'sqe typed
+            // may both read and write it.  Decode the ABI'view.raw typed
             // requests here instead of passing a caller pointer into a
             // device (which was both a TOCTOU and kernel-pointer bug).
             usz  expected = 0;
             bool input = false, output = false;
 
-            if (sqe.offset == TCGETS || sqe.offset == TCSETS || sqe.offset == TCSETSW ||
-                sqe.offset == TCSETSF) {
+            if (view.request() == TCGETS || view.request() == TCSETS ||
+                view.request() == TCSETSW || view.request() == TCSETSF) {
                 expected = sizeof(struct termios);
-                input    = sqe.offset != TCGETS;
-                output   = sqe.offset == TCGETS;
+                input    = view.request() != TCGETS;
+                output   = view.request() == TCGETS;
             }
-            else if (sqe.offset == TCFLSH) {
+            else if (view.request() == TCFLSH) {
                 expected = sizeof(int);
                 input    = true;
             }
-            else if (sqe.offset == TCSBRK || sqe.offset == TCXONC) {
+            else if (view.request() == TCSBRK || view.request() == TCXONC) {
                 expected = sizeof(int);
                 input    = true;
             }
-            else if (sqe.offset == TIOCGWINSZ || sqe.offset == TIOCSWINSZ) {
+            else if (view.request() == TIOCGWINSZ || view.request() == TIOCSWINSZ) {
                 expected = sizeof(struct winsize);
-                input    = sqe.offset == TIOCSWINSZ;
-                output   = sqe.offset == TIOCGWINSZ;
+                input    = view.request() == TIOCSWINSZ;
+                output   = view.request() == TIOCGWINSZ;
             }
-            else if (sqe.offset == TIOCGPGRP || sqe.offset == TIOCSPGRP ||
-                     sqe.offset == TIOCGPTN || sqe.offset == TIOCSPTLCK ||
-                     sqe.offset == TIOCGPTLCK) {
+            else if (view.request() == TIOCGPGRP || view.request() == TIOCSPGRP ||
+                     view.request() == TIOCGPTN || view.request() == TIOCSPTLCK ||
+                     view.request() == TIOCGPTLCK) {
                 expected = sizeof(i32);
-                input    = sqe.offset == TIOCSPGRP || sqe.offset == TIOCSPTLCK;
-                output   = sqe.offset == TIOCGPGRP || sqe.offset == TIOCGPTN ||
-                         sqe.offset == TIOCGPTLCK;
+                input    = view.request() == TIOCSPGRP || view.request() == TIOCSPTLCK;
+                output   = view.request() == TIOCGPGRP || view.request() == TIOCGPTN ||
+                         view.request() == TIOCGPTLCK;
             }
-            else if (sqe.offset == TIOCSCTTY) {
+            else if (view.request() == TIOCSCTTY) {
                 expected = 0;
             }
-            else if (sqe.offset == TIOCGNAME) {
+            else if (view.request() == TIOCGNAME) {
                 expected = sizeof(struct astia_tty_name);
                 output   = true;
             }
@@ -73,12 +89,13 @@ namespace astia::io::aio::operations {
                 co_return -ENOTTY;
             }
 
-            const auto argument = memory::user_ptr<u8>(sqe.address).validate(expected);
+            const auto argument =
+                memory::user_ptr<u8>(view.argument()).validate(expected);
 
-            if (sqe.length != expected || !argument)
+            if (view.size() != expected || !argument)
                 co_return -EFAULT;
 
-            mm::shptr<fs::open_file> handle = file_for(sqe.fd);
+            mm::shptr<fs::open_file> handle = file_for(view.fd());
             if (!handle)
                 co_return -EBADF;
 
@@ -99,9 +116,9 @@ namespace astia::io::aio::operations {
 
             long rc = 0;
 
-            rc = handle->ioctl(sqe.offset, kernel_arg, expected);
+            rc = handle->ioctl(view.request(), kernel_arg, expected);
 
-            if (rc >= 0 && sqe.offset == TIOCSCTTY)
+            if (rc >= 0 && view.request() == TIOCSCTTY)
                 rc = proc::acquire_controlling_terminal(handle);
 
             if (rc >= 0 && output &&

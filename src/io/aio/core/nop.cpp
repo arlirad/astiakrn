@@ -1,10 +1,14 @@
 #include "common.hpp"
 
 namespace astia::io::aio::operations {
-    struct nop : handler<nop, opcode::nop> {
+    struct nop_view : op_view {
+        using op_view::op_view;
+    };
+
+    struct nop : handler<nop, opcode::nop, nop_view> {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               [[maybe_unused]] astia_sqe     sqe,
+               [[maybe_unused]] nop_view      view,
                [[maybe_unused]] core::cltoken token) noexcept {
             co_return 0;
         }

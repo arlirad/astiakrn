@@ -2,11 +2,15 @@
 #include "common.hpp"
 
 namespace astia::io::aio::operations {
-    struct pipe : handler<pipe, opcode::pipe> {
+    struct pipe_view : op_view {
+        using op_view::op_view;
+    };
+
+    struct pipe : handler<pipe, opcode::pipe, pipe_view> {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               astia_sqe sqe, [[maybe_unused]] core::cltoken token) noexcept {
-            const auto out = memory::user_ptr<i32>(sqe.address).validate(2);
+               pipe_view view, [[maybe_unused]] core::cltoken token) noexcept {
+            const auto out = memory::user_ptr<i32>(view.address()).validate(2);
             if (!out)
                 co_return -EFAULT;
 

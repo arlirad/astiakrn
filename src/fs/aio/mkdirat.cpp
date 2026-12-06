@@ -3,14 +3,29 @@
 #include "common.hpp"
 
 namespace astia::io::aio::operations {
-    struct mkdirat : handler<mkdirat, opcode::mkdirat> {
+    struct mkdirat_view : op_view {
+        using op_view::op_view;
+
+        int32_t dirfd() const {
+            return fd();
+        }
+
+        memory::user_ptr<char> path() const {
+            return memory::user_ptr<char>(address());
+        }
+
+        u32 mode() const {
+            return aux();
+        }
+    };
+
+    struct mkdirat : handler<mkdirat, opcode::mkdirat, mkdirat_view> {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               astia_sqe sqe, [[maybe_unused]] core::cltoken token) noexcept {
+               mkdirat_view view, [[maybe_unused]] core::cltoken token) noexcept {
             char path[fs::path_max];
 
-            long copy_rc =
-                copy_user_string(path, sizeof path, memory::user_ptr<char>(sqe.address));
+            long copy_rc = copy_user_string(path, sizeof path, view.path());
             if (copy_rc < 0)
                 co_return static_cast<i32>(copy_rc);
 
@@ -32,7 +47,7 @@ namespace astia::io::aio::operations {
                 co_return -ESRCH;
 
             long resolve_rc =
-                resolve_at(current, sqe.fd, path, resolved, sizeof resolved, false);
+                resolve_at(current, view.dirfd(), path, resolved, sizeof resolved, false);
             if (resolve_rc < 0)
                 co_return (i32) resolve_rc;
 
@@ -42,7 +57,7 @@ namespace astia::io::aio::operations {
             if (!parent_writable(current, resolved))
                 co_return -EACCES;
 
-            const auto requested = mapper<fs::file_mode>::from(sqe.aux);
+            const auto requested = mapper<fs::file_mode>::from(view.mode());
 
             if (!requested.has_value)
                 co_return -EINVAL;
