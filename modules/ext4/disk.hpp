@@ -593,6 +593,10 @@ namespace astia::ext4 {
                                            core::cltoken token = {});
         core::task<bool> write_inode_async(inode_record& value, core::cltoken token = {});
 
+        core::task<bool> write_superblock_async(core::cltoken token = {});
+        core::task<bool> commit_async(core::cltoken token = {});
+        core::task<bool> abort_transaction_async(core::cltoken token = {});
+
         bool read_superblock();
         bool write_superblock();
         bool write_superblock_home();
