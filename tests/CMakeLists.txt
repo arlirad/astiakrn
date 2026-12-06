@@ -365,6 +365,10 @@ astia_add_host_test(astia_completion_test
         support/resume_queue_host.cpp)
 astia_add_host_test(astia_atomic_test atomic_test.cpp)
 astia_add_test_label(astia_atomic_test "deterministic;core")
+astia_add_host_test(astia_sem_test sem_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
+        support/resume_queue_host.cpp)
+astia_add_test_label(astia_sem_test "deterministic;core")
 astia_add_host_test(astia_hook_test hook_test.cpp)
 astia_add_host_test(astia_dl_test dl_test.cpp)
 astia_add_host_test(astia_dl_address_space_test dl_address_space_test.cpp)
