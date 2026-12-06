@@ -40,6 +40,36 @@ namespace astia::fs {
 
             return true;
         }
+        /// A boot without a ramdisk still needs a namespace: the devfs module
+        /// mounts /dev and the self-tests expect /tmp.  Give it a writable
+        /// memory root with those mount points instead of leaving the mount
+        /// table without a root.  No userspace image ships here, so the boot
+        /// remains a kernel self-test rather than an init launch.
+        bool mount_fallback_root() {
+            const creation_attributes directory_attributes{default_directory_permissions,
+                                                           uid_t{}, gid_t{}};
+
+            // Only mount points live here, so ask for the production node
+            // budget explicitly instead of the larger test-image default:
+            // the root table then stays inside the mount object and does not
+            // spend a megabyte of heap the self-tests may need.
+            constexpr char root_source[] = "nodes=32";
+
+            if (mount_type("tmpfs", "/", root_source) != 0) {
+                logs::error("initrd: fallback root mount failed");
+
+                return false;
+            }
+
+            if (make_directory("/dev", directory_attributes) != 0 ||
+                make_directory("/tmp", directory_attributes) != 0) {
+                logs::error("initrd: fallback root mount points failed");
+
+                return false;
+            }
+
+            return mount_boot_tmpfs();
+        }
     } // namespace
 
     static bool step_initrd(init::context& context) {
@@ -47,13 +77,16 @@ namespace astia::fs {
             return false;
 
         // The loader's ramdisk, split out of the module list by the boot step
-        // (boot::boot_info::initrd). A boot without one has nothing to mount.
+        // (boot::boot_info::initrd). A boot without one has no root to mount,
+        // so install the memory fallback above.
         const boot::module_info& ramdisk = context.info->initrd;
 
         if (ramdisk.paddr == 0 || ramdisk.size == 0) {
+            const bool mounted = mount_fallback_root();
+
             seal_boot_mounts();
 
-            return true;
+            return mounted;
         }
 
         // The ramdisk is physical memory where the bootloader left
