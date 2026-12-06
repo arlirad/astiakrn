@@ -5,6 +5,15 @@
 #include <cstring>
 #include <vector>
 
+namespace astia::fs {
+    bool realtime_now(u64& sec, u64& nsec) {
+        sec  = 1700000200;
+        nsec = 0;
+
+        return true;
+    }
+} // namespace astia::fs
+
 namespace {
     using astia::u16;
     using astia::u32;
