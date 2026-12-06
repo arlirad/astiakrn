@@ -1734,6 +1734,118 @@ namespace astia::fs {
         return path_service::resolve_from(root, path, buffer, capacity, follow_final);
     }
 
+    core::task<long> resolve_path_from_async(const char* root, const char* path,
+                                             char* buffer, u32 capacity,
+                                             bool follow_final) {
+        auto result = co_await path_service::resolve_from_async(root, path, buffer,
+                                                                capacity, follow_final);
+
+        co_return result ? result.value : static_cast<long>(error_errno(result.error));
+    }
+
+    core::task<file_type> node_type_async(const char* path) {
+        if (path == nullptr || path[0] != '/')
+            co_return directory_unknown;
+
+        mount_operation operation(path);
+
+        if (!operation)
+            co_return directory_unknown;
+
+        mount_entry* entry = operation.entry();
+
+        if (string_equal(entry->target, path))
+            co_return directory_dir;
+
+        const file_type unix_type = unix_node_type(path, operation.instance());
+        if (unix_type != directory_unknown)
+            co_return unix_type;
+
+        auto type =
+            co_await operation.instance()->node_type_async(relative_path(*entry, path));
+
+        co_return type ? type.value : directory_unknown;
+    }
+
+    core::task<long> read_symlink_async(const char* path, char* buffer, u32 capacity) {
+        if (path == nullptr || path[0] != '/' || buffer == nullptr || capacity == 0)
+            co_return -EINVAL;
+
+        mount_operation operation(path);
+
+        if (!operation)
+            co_return -ENOENT;
+
+        auto result = co_await operation.instance()->readlink_async(
+            relative_path(*operation.entry(), path), buffer, capacity);
+
+        co_return result ? result.value : static_cast<long>(error_errno(result.error));
+    }
+
+    core::task<long> node_info_async(const char* path, node_info& info) {
+        if (path == nullptr || path[0] != '/')
+            co_return -EINVAL;
+
+        mount_operation operation(path);
+
+        if (!operation)
+            co_return -ENOENT;
+
+        mount_entry* entry = operation.entry();
+
+        if (string_equal(entry->target, path) ||
+            unix_node_type(path, operation.instance()) != directory_unknown) {
+            // Mount roots and unix endpoints are registry metadata: no
+            // storage backend is involved, so the synchronous accessors are
+            // the authoritative source.
+            info.type       = node_type(path);
+            info.mode       = node_mode(path);
+            info.inode      = node_inode(path);
+            info.device     = node_device(path);
+            info.nlink      = 1;
+            info.uid        = node_uid(path);
+            info.gid        = node_gid(path);
+            info.timestamps = node_timestamps(path);
+
+            co_return info.type == directory_unknown ? -ENOENT : 0;
+        }
+
+        auto result = co_await operation.instance()->node_info_async(
+            relative_path(*entry, path), info);
+
+        co_return result ? result.value : static_cast<long>(error_errno(result.error));
+    }
+
+    core::task<mm::shptr<open_file>> open_path_async(const char* path, u32 flags,
+                                                     long* error) {
+        if (path == nullptr || path[0] != '/') {
+            if (error != nullptr)
+                *error = -EINVAL;
+
+            co_return mm::shptr<open_file>{};
+        }
+
+        mount_operation operation(path);
+
+        if (!operation) {
+            if (error != nullptr)
+                *error = -ENOENT;
+
+            co_return mm::shptr<open_file>{};
+        }
+
+        auto result = co_await operation.instance()->open_async(
+            relative_path(*operation.entry(), path), flags, error);
+        if (!result) {
+            if (error != nullptr)
+                *error = static_cast<long>(error_errno(result.error));
+
+            co_return mm::shptr<open_file>{};
+        }
+
+        co_return result.value;
+    }
+
     long make_symlink(const char* target, const char* path,
                       const creation_attributes& attributes) {
         if (target == nullptr || path == nullptr || path[0] != '/')

@@ -74,6 +74,11 @@ namespace astia::proc {
                                    follow_final);
         }
 
+        core::task<i64> resolve_path_async(const char* path, span<char> buffer,
+                                           bool follow_final) const;
+        core::task<i64> resolve_path_at_async(const char* directory, const char* path,
+                                              span<char> buffer, bool follow_final) const;
+
         bool within_root(const char* path) const;
 
         void inherit_from(const cwd_context& parent);

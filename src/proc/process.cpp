@@ -119,6 +119,40 @@ namespace astia::proc {
         return _cwd.resolve_path_at(base, path, buffer, follow_final);
     }
 
+    core::task<i64> process::resolve_path_at_async(fd_t dirfd, const char* path,
+                                                   span<char> buffer,
+                                                   bool       follow_final) const {
+        if (path == nullptr || buffer.null() || buffer.empty())
+            co_return -EINVAL;
+
+        if (path[0] == '\0')
+            co_return -ENOENT;
+
+        if (path[0] == '/' || dirfd.value == AT_FDCWD) {
+            auto result = co_await _cwd.resolve_path_async(path, buffer, follow_final);
+
+            co_return result ? result.value : static_cast<i64>(error_errno(result.error));
+        }
+
+        auto directory = descriptor(dirfd);
+        if (!directory)
+            co_return -EBADF;
+
+        char base[fs::path_max]{};
+
+        const long base_rc = fs::directory_path(*directory, base, sizeof base);
+        if (base_rc < 0)
+            co_return base_rc;
+
+        if (!_cwd.within_root(base))
+            co_return -ENOENT;
+
+        auto result =
+            co_await _cwd.resolve_path_at_async(base, path, buffer, follow_final);
+
+        co_return result ? result.value : static_cast<i64>(error_errno(result.error));
+    }
+
     i64 process::chroot(const char* path) {
         if (euid() != 0)
             return -EPERM;

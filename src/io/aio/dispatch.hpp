@@ -24,19 +24,22 @@ namespace astia::io::aio::dispatch {
     mm::shptr<fs::open_file> file_for(i32 fd);
     long resolve_at(proc::process* current, i32 raw_dirfd, const char* path, char* out,
                     usz capacity, bool follow_final = true);
-    long resolve_path_for(proc::process* current, const char* path, char* out,
-                          usz capacity, bool follow_final);
-    bool parent_writable(proc::process* current, const char* path);
-    bool parent_searchable(proc::process* current, const char* path);
-    bool sticky_directory_allows(proc::process* current, const char* path);
-    bool directory_listable(proc::process* current, const char* path);
-    bool owner_or_writable(proc::process* current, const char* path);
-    bool submit_socket_request(ring::ring_slot& slot, astia_rings* ring,
-                               const astia_sqe&                sqe,
-                               const mm::shptr<fs::open_file>& handle,
-                               const span<u8>* entries, u32 count,
-                               ::astia::io::direction direction, bool control = false,
-                               bool socket_accept = false, core::cltoken token = {});
+    core::task<long> resolve_at_async(proc::process* current, i32 raw_dirfd,
+                                      const char* path, char* out, usz capacity,
+                                      bool follow_final = true);
+    long             resolve_path_for(proc::process* current, const char* path, char* out,
+                                      usz capacity, bool follow_final);
+    bool             parent_writable(proc::process* current, const char* path);
+    bool             parent_searchable(proc::process* current, const char* path);
+    bool             sticky_directory_allows(proc::process* current, const char* path);
+    bool             directory_listable(proc::process* current, const char* path);
+    bool             owner_or_writable(proc::process* current, const char* path);
+    bool             submit_socket_request(ring::ring_slot& slot, astia_rings* ring,
+                                           const astia_sqe&                sqe,
+                                           const mm::shptr<fs::open_file>& handle,
+                                           const span<u8>* entries, u32 count,
+                                           ::astia::io::direction direction, bool control = false,
+                                           bool socket_accept = false, core::cltoken token = {});
     bool submit_io(ring::ring_slot& slot, astia_rings* ring, const astia_sqe& sqe,
                    ::astia::io::direction direction, bool vectored,
                    core::cltoken token = {});
