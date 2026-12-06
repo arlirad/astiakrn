@@ -204,6 +204,7 @@ namespace astia::usb::xhci {
             const interface_model*    rndis_control_interface_      = nullptr;
             const interface_model*    rndis_data_interface_         = nullptr;
             uint8_t                   rndis_bulk_in_id_             = 0;
+            uint16_t                  ncm_tx_sequence_              = 0;
             uint8_t                   rndis_bulk_out_id_            = 0;
             uint16_t                  rndis_bulk_in_packet_         = 0;
             uint16_t                  rndis_bulk_out_packet_        = 0;
@@ -1652,8 +1653,12 @@ namespace astia::usb::xhci {
                     ncm_mode_ && ncm_in_max_ != 0 ? ncm_in_max_ : astia::mm::page_size;
 
                 if (!rndis_bulk_in_.submit(rndis_rx_buffer_, rndis_rx_buffer_physical_,
-                                           receive_capacity, 0, handle))
+                                           receive_capacity, 0, handle)) {
+                    astia::module::log("usb", "ncm rx submit failed");
                     return false;
+                }
+
+                astia::module::log_u64("usb", "ncm rx submit", receive_capacity);
 
                 const trb* descriptor = rndis_bulk_in_.descriptor(handle);
                 auto*      ring       = reinterpret_cast<trb*>(
@@ -1724,14 +1729,19 @@ namespace astia::usb::xhci {
                 uint32_t block_length = 0;
 
                 if (!ncm::make_ntb16(rndis_tx_buffer_, ncm_out_max_, request.data,
-                                     request.length, block_length))
+                                     request.length, block_length,
+                                     ncm_tx_sequence_++))
                     return false;
 
                 transfer_handle handle{};
 
                 if (!rndis_bulk_out_.submit(rndis_tx_buffer_, rndis_tx_buffer_physical_,
-                                            block_length, 0, handle))
+                                            block_length, 0, handle)) {
+                    astia::module::log("usb", "ncm tx submit failed");
                     return false;
+                }
+
+                astia::module::log_u64("usb", "ncm tx submit", block_length);
 
                 const trb* descriptor = rndis_bulk_out_.descriptor(handle);
                 auto*      ring       = static_cast<trb*>(network_memory_.data());
@@ -1770,9 +1780,15 @@ namespace astia::usb::xhci {
                         static_cast<uint8_t>((event.control.get() >> 16) & 0x1fu);
 
                     if (endpoint == rndis_bulk_in_id_ && rndis_bulk_in_pending_) {
+                        astia::module::log_u64(
+                            "usb", "ncm rx event",
+                            (static_cast<uint64_t>(completion(event)) << 32) |
+                                residual(event));
+
                         if (!rndis_bulk_in_.complete(rndis_bulk_in_transfer_,
                                                      completion(event),
                                                      residual(event))) {
+                            astia::module::log("usb", "ncm rx complete mismatch");
                             rndis_bulk_in_pending_ = false;
                             continue;
                         }
@@ -1781,6 +1797,11 @@ namespace astia::usb::xhci {
                             rndis_bulk_in_.result(rndis_bulk_in_transfer_);
                         const uint32_t actual =
                             rndis_bulk_in_.actual(rndis_bulk_in_transfer_);
+
+                        astia::module::log_u64(
+                            "usb", "ncm rx result",
+                            (static_cast<uint64_t>(static_cast<uint32_t>(result)) << 32) |
+                                actual);
 
                         (void) rndis_bulk_in_.release(rndis_bulk_in_transfer_);
                         rndis_bulk_in_transfer_ = {};
@@ -1813,6 +1834,11 @@ namespace astia::usb::xhci {
                             (void) submit_rndis_rx();
                     }
                     else if (endpoint == rndis_bulk_out_id_ && rndis_bulk_out_pending_) {
+                        astia::module::log_u64(
+                            "usb", "ncm tx event",
+                            (static_cast<uint64_t>(completion(event)) << 32) |
+                                residual(event));
+
                         (void) rndis_bulk_out_.complete(
                             rndis_bulk_out_transfer_, completion(event), residual(event));
                         (void) rndis_bulk_out_.release(rndis_bulk_out_transfer_);
