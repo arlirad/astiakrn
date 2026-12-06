@@ -593,6 +593,7 @@ astia_add_arena_test(astia_sigaltstack_test
         process_mmap_stubs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/mmap.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/process.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/locks.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/thread.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
@@ -631,6 +632,7 @@ set(ASTIA_AIO_REGISTRY_TEST_SOURCES
         ${ASTIA_KERNEL_SOURCE_DIR}/src/io/aio/registry.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/io/aio/runner.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/fs_io.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/locks.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/ipc/unix_control.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/net/control.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/net/net.cpp
@@ -664,6 +666,7 @@ astia_add_host_test(astia_unix_pathname_test
 astia_add_arena_test(astia_unix_stat_binding_test
         unix_stat_binding_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/process.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/locks.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/cwd_context.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/fd_table.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/io/aio/dispatch.cpp
@@ -1583,6 +1586,7 @@ astia_add_arena_test(astia_exec_rollback_test
         exec_transaction_stubs.cpp
         ${_fixture_plain_cpp}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/process.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/locks.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/mmap.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/exec.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/exec_hooks.cpp
@@ -1656,6 +1660,7 @@ astia_add_arena_test(astia_process_mmap_test
         process_mmap_stubs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/mmap.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/process.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/locks.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/thread.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
@@ -1675,6 +1680,7 @@ astia_add_test_label(astia_process_mmap_test "deterministic;proc")
 astia_add_host_test(astia_process_thread_at_test
         process_thread_at_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/process.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/locks.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/thread.cpp
 )
 target_compile_options(astia_process_thread_at_test PRIVATE
@@ -1687,6 +1693,7 @@ astia_add_arena_test(astia_process_credentials_test
         process_credentials_test.cpp
         process_mmap_stubs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/process.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/locks.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
@@ -1706,6 +1713,7 @@ astia_add_arena_test(astia_process_rlimit_test
         process_rlimit_test.cpp
         process_mmap_stubs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/process.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/locks.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
