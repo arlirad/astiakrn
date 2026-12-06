@@ -219,6 +219,9 @@ namespace astia::proc {
             return resolve_path_sync(path, span<char>(buffer, length), follow_final);
         }
 
+        core::task<i64> resolve_path(const char* path, span<char> buffer,
+                                     bool follow_final) const;
+
         /// Resolve a path relative to dirfd, rejecting a directory descriptor
         /// whose canonical path is outside this process's root.
         i64 resolve_path_at_sync(fd_t dirfd, const char* path, span<char> buffer,
@@ -240,7 +243,7 @@ namespace astia::proc {
         /// Make `path` the process filesystem root.  Only euid 0 may call it;
         /// the path is resolved through the current root first, so a process
         /// can only move its root deeper, never back out.
-        i64 chroot(const char* path);
+        core::task<i64> chroot(const char* path);
 
         void inherit_groups(const process& parent) {
             _cwd.inherit_from(parent._cwd);

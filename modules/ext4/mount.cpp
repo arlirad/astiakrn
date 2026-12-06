@@ -2526,6 +2526,65 @@ namespace astia::ext4 {
         return _volume.write_inode(node) ? 0 : -EIO;
     }
 
+    core::task<long> mount::chmod_node_async(inode_record&        node,
+                                             fs::file_permissions permissions) {
+        auto lock_permit = co_await _mutation_lock.lock();
+        if (!lock_permit)
+            co_return -EIO;
+
+        mutation_guard mutation{_mutation_lock, lock_permit.value};
+
+        if (!_writable)
+            co_return -EROFS;
+
+        node.set_mode(with_permissions(node, permissions));
+        stamp_now(node, false, false, true);
+
+        if (!task_ok(co_await _volume.write_inode_async(node, {})))
+            co_return task_code(co_await finish_async(-EIO));
+
+        co_return task_code(co_await finish_async(0));
+    }
+
+    core::task<long> mount::chown_node_async(inode_record& node, uid_t uid, gid_t gid) {
+        auto lock_permit = co_await _mutation_lock.lock();
+        if (!lock_permit)
+            co_return -EIO;
+
+        mutation_guard mutation{_mutation_lock, lock_permit.value};
+
+        if (!_writable)
+            co_return -EROFS;
+
+        node.set_uid(static_cast<u32>(uid));
+        node.set_gid(static_cast<u32>(gid));
+        stamp_now(node, false, false, true);
+
+        if (!task_ok(co_await _volume.write_inode_async(node, {})))
+            co_return task_code(co_await finish_async(-EIO));
+
+        co_return task_code(co_await finish_async(0));
+    }
+
+    core::task<long> mount::touch_node_async(inode_record&              node,
+                                             const fs::file_timestamps& times) {
+        auto lock_permit = co_await _mutation_lock.lock();
+        if (!lock_permit)
+            co_return -EIO;
+
+        mutation_guard mutation{_mutation_lock, lock_permit.value};
+
+        if (!_writable)
+            co_return -EROFS;
+
+        apply_timestamps(node, times);
+
+        if (!task_ok(co_await _volume.write_inode_async(node, {})))
+            co_return task_code(co_await finish_async(-EIO));
+
+        co_return task_code(co_await finish_async(0));
+    }
+
     long mount::chmod_node(inode_record& node, fs::file_permissions permissions) {
         core::spinlock_guard guard(_lock);
 

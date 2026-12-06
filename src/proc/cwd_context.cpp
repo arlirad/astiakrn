@@ -438,18 +438,25 @@ namespace astia::proc {
                                           buffer.data(), buffer.size(), follow_final);
     }
 
-    core::task<i64> cwd_context::change_directory(const char*                  path,
-                                                  const fs::search_permission* search) {
+    core::task<i64>
+    cwd_context::change_directory(const char*                        path,
+                                  const fs::search_permission_async* search) {
         if (path == nullptr || path[0] == '\0')
             co_return -EINVAL;
 
-        char      full[fs::path_max]{};
+        char full[fs::path_max]{};
+
+        auto resolved = co_await resolve_path(path, span<char>(full, sizeof full), true);
+
         const i64 resolve_rc =
-            resolve_path_sync(path, span<char>(full, sizeof full), true);
+            resolved ? resolved.value : static_cast<i64>(error_errno(resolved.error));
         if (resolve_rc < 0)
             co_return resolve_rc;
 
-        const fs::file_type type = fs::node_type_sync(full);
+        auto type_result = co_await fs::node_type(full);
+
+        const fs::file_type type =
+            type_result ? type_result.value : fs::directory_unknown;
 
         if (type == fs::directory_unknown)
             co_return -ENOENT;
@@ -466,7 +473,11 @@ namespace astia::proc {
                 co_return -ENAMETOOLONG;
         }
 
-        const long search_rc = fs::check_search(root, full, search, true);
+        auto search_result = co_await fs::check_search_async(root, full, search, true);
+
+        const long search_rc = search_result
+                                   ? search_result.value
+                                   : static_cast<long>(error_errno(search_result.error));
         if (search_rc < 0)
             co_return search_rc;
 

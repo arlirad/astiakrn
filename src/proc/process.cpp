@@ -28,7 +28,7 @@ void* operator new[](astia::usz size, void* where) noexcept;
 
 namespace astia::proc {
     core::task<i64> process::change_directory(const char* path) {
-        const process_search_permission search(*this);
+        const process_search_permission_async search(*this);
 
         auto result = co_await _cwd.change_directory(path, &search);
 
@@ -92,6 +92,13 @@ namespace astia::proc {
         return _cwd.resolve_path_sync(path, buffer, follow_final);
     }
 
+    core::task<i64> process::resolve_path(const char* path, span<char> buffer,
+                                          bool follow_final) const {
+        auto result = co_await _cwd.resolve_path(path, buffer, follow_final);
+
+        co_return result ? result.value : static_cast<i64>(error_errno(result.error));
+    }
+
     i64 process::resolve_path_at_sync(fd_t dirfd, const char* path, span<char> buffer,
                                       bool follow_final) const {
         if (path == nullptr || buffer.null() || buffer.empty())
@@ -151,40 +158,45 @@ namespace astia::proc {
         co_return result ? result.value : static_cast<i64>(error_errno(result.error));
     }
 
-    i64 process::chroot(const char* path) {
+    core::task<i64> process::chroot(const char* path) {
         if (euid() != 0)
-            return -EPERM;
+            co_return -EPERM;
 
         if (path == nullptr || path[0] == '\0')
-            return -ENOENT;
+            co_return -ENOENT;
 
-        char      canonical[fs::path_max]{};
+        char canonical[fs::path_max]{};
+
+        auto resolved = co_await _cwd.resolve_path(
+            path, span<char>(canonical, sizeof canonical), true);
+
         const i64 resolve_rc =
-            _cwd.resolve_path_sync(path, span<char>(canonical, sizeof canonical), true);
+            resolved ? resolved.value : static_cast<i64>(error_errno(resolved.error));
         if (resolve_rc < 0)
-            return resolve_rc;
+            co_return resolve_rc;
 
-        const fs::file_type type = fs::node_type_sync(canonical);
+        fs::node_metadata info{};
 
-        if (type == fs::directory_unknown)
-            return -ENOENT;
+        auto metadata = co_await fs::node_info(canonical, info);
 
-        if (type != fs::directory_dir)
-            return -ENOTDIR;
+        if (!metadata || metadata.value < 0)
+            co_return -ENOENT;
 
-        const fs::file_mode mode = fs::node_mode(canonical);
+        if (info.type != fs::directory_dir)
+            co_return -ENOTDIR;
 
-        if (mode.exists() &&
-            !can_access(mode, fs::node_uid(canonical), fs::node_gid(canonical),
-                        fs::permission_bits::execute))
-            return -EACCES;
+        if (info.mode.exists() &&
+            !can_access(info.mode, info.uid, info.gid, fs::permission_bits::execute))
+            co_return -EACCES;
 
-        auto handle = fs::open_directory(canonical);
-        if (!handle)
-            return -ENOENT;
+        auto opened = co_await fs::open_directory_verified(
+            canonical, fs::node_identity{info.device, info.inode});
 
-        return _cwd.change_root(canonical,
-                                static_cast<mm::shptr<fs::open_file>&&>(handle));
+        if (!opened || !opened.value)
+            co_return -ENOENT;
+
+        co_return _cwd.change_root(canonical,
+                                   static_cast<mm::shptr<fs::open_file>&&>(opened.value));
     }
 
     namespace {

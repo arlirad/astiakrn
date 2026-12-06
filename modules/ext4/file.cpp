@@ -229,6 +229,42 @@ namespace astia::ext4 {
         co_return static_cast<i64>(result);
     }
 
+    core::task<long> file::chmod_async(fs::file_permissions permissions) {
+        if (_owner == nullptr)
+            co_return -EIO;
+
+        if (!task_ok(co_await _owner->refresh_inode_async(_node, {})))
+            co_return -EIO;
+
+        auto result = co_await _owner->chmod_node_async(_node, permissions);
+
+        co_return task_code(result);
+    }
+
+    core::task<long> file::chown_async(uid_t uid, gid_t gid) {
+        if (_owner == nullptr)
+            co_return -EIO;
+
+        if (!task_ok(co_await _owner->refresh_inode_async(_node, {})))
+            co_return -EIO;
+
+        auto result = co_await _owner->chown_node_async(_node, uid, gid);
+
+        co_return task_code(result);
+    }
+
+    core::task<long> file::touch_async(const fs::file_timestamps& times) {
+        if (_owner == nullptr)
+            co_return -EIO;
+
+        if (!task_ok(co_await _owner->refresh_inode_async(_node, {})))
+            co_return -EIO;
+
+        auto result = co_await _owner->touch_node_async(_node, times);
+
+        co_return task_code(result);
+    }
+
     core::task<i64> file::sync(core::cltoken token) {
         (void) token;
 
