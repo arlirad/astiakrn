@@ -1,3 +1,7 @@
+#include <astia/arch/cpu.hpp>
+#if defined(ASTIA_HOST_TEST)
+#include <cstdio>
+#endif
 #include <astia/api/errno.h>
 #include <astia/api/termios.h>
 #include <astia/atomic.hpp>
@@ -1110,62 +1114,91 @@ namespace astia::fs {
             return result;
         }
 
-        mm::shptr<open_file> open_resolved(const char* path, u32 flags,
-                                           const creation_attributes* attributes,
-                                           long*                      error) {
-            char resolved[path_max]{};
+        /// Complete queued device work for every live mount.  The
+        /// transitional synchronous entry points below run a coroutine to
+        /// completion here; a storage backend reports the parked requests
+        /// that must be serviced in the meantime.
+        void service_all_mounts() {
+            mount* live[max_mounts];
 
-            if (resolve_path_sync(path, resolved, sizeof resolved, true) < 0)
-                return {};
+            u32    count = 0;
 
-            const long directory_error = directory_open_error(node_mode(resolved), flags);
-            if (directory_error != 0) {
-                if (error != nullptr)
-                    *error = directory_error;
+            {
+                core::spinlock_guard guard(mount_registry_lock);
 
-                return {};
-            }
-
-            mount_operation operation(resolved);
-
-            if (!operation)
-                return {};
-
-            mm::shptr<file> unix_endpoint;
-
-            if (lookup_unix_path(resolved, unix_endpoint) == 0) {
-                auto result = open_unix_endpoint(unix_endpoint, flags);
-                if (result) {
-                    result->set_path(resolved);
-                    result->attach_mount(operation.instance());
+                for (u32 i = 0; i < max_mounts; ++i) {
+                    if (mounts[i].used && mounts[i].instance != nullptr)
+                        live[count++] = mounts[i].instance;
                 }
-
-                return result;
             }
 
-            const char* relative = relative_path(*operation.entry(), resolved);
+            for (u32 i = 0; i < count; ++i) {
+                live[i]->service_io();
+            }
+        }
 
-            auto result = attributes != nullptr
-                              ? operation.instance()->open_creating_sync(
-                                    relative, flags, *attributes, error)
-                              : operation.instance()->open_sync(relative, flags, error);
-            if (result) {
-                result->set_path(resolved);
-                result->attach_mount(operation.instance());
+        /// Run a coroutine to completion on the current stack.  This is the
+        /// adapter the remaining non-coroutine callers use while the async
+        /// VFS entry points are the native API.
+        template <typename T>
+        optional<T> block_on(core::task<T> task) {
+            if (!task.valid())
+                return task.error() != error_t::enone ? optional<T>(task.error())
+                                                      : optional<T>(error_t::eio);
+
+            task.resume();
+
+            constexpr u32 max_pumps = 50'000'000;
+            u32           pumps     = 0;
+
+            while (!task.done() && pumps < max_pumps) {
+                service_all_mounts();
+
+                astia::arch::cpu::relax();
+
+                ++pumps;
             }
 
-            return result;
+            if (!task.done())
+                return error_t::etimedout;
+
+            if (task.failed())
+                return task.error();
+
+            return *task.value();
+        }
+
+        /// Default-valued adapter result for the sync entry points that
+        /// return a handle, a type or an identity.
+        template <typename T>
+        T block_value(core::task<T> task) {
+            auto result = block_on(static_cast<core::task<T>&&>(task));
+
+            return result ? static_cast<T&&>(result.value) : T{};
+        }
+
+        /// Errno-valued adapter result for the sync entry points.
+        long block_code(core::task<long> task) {
+            auto result = block_on(static_cast<core::task<long>&&>(task));
+
+            return result ? result.value : static_cast<long>(error_errno(result.error));
         }
     } // namespace
 
     mm::shptr<open_file> open_path_sync(const char* path, u32 flags, long* error) {
-        return open_resolved(path, flags, nullptr, error);
+        auto result = block_value(open_path(path, flags, error));
+#if defined(ASTIA_HOST_TEST)
+        if (!result)
+            std::fprintf(stderr, "TRACE open_path_sync fail %s flags=%x err=%ld\n", path,
+                         flags, error != nullptr ? *error : 0);
+#endif
+        return result;
     }
 
     mm::shptr<open_file> open_creating_sync(const char* path, u32 flags,
                                             const creation_attributes& attributes,
                                             long*                      error) {
-        return open_resolved(path, flags, &attributes, error);
+        return block_value(open_creating(path, flags, attributes, error));
     }
 
     mm::shptr<open_file> open(const char* path, u32 flags, long* error) {
@@ -1174,193 +1207,21 @@ namespace astia::fs {
 
     mm::shptr<open_file> open_verified_sync(const char* path, u32 flags,
                                             const node_identity& expected, long* error) {
-        if (path == nullptr || path[0] != '/') {
-            if (error != nullptr)
-                *error = -EINVAL;
-
-            return {};
-        }
-
-        mount_operation operation(path);
-
-        if (!operation) {
-            if (error != nullptr)
-                *error = -ENOENT;
-
-            return {};
-        }
-
-        if (expected.device != 0 && operation.instance()->device() != expected.device) {
-            if (error != nullptr)
-                *error = -EAGAIN;
-
-            return {};
-        }
-
-        mm::shptr<file> unix_endpoint;
-
-        if (lookup_unix_path(path, unix_endpoint) == 0) {
-            auto result = open_unix_endpoint(unix_endpoint, flags);
-            if (result) {
-                result->set_path(path);
-                result->attach_mount(operation.instance());
-            }
-            else if (error != nullptr) {
-                *error = -ENOMEM;
-            }
-
-            return result;
-        }
-
-        auto result = operation.instance()->open_verified_sync(
-            relative_path(*operation.entry(), path), flags, expected.inode, error);
-        if (result) {
-            result->set_path(path);
-            result->attach_mount(operation.instance());
-        }
-        else if (error != nullptr && *error == 0) {
-            *error = -ENOENT;
-        }
-
-        return result;
+        return block_value(open_verified(path, flags, expected, error));
     }
 
     mm::shptr<open_file>
     open_creating_verified_sync(const char* path, u32 flags,
                                 const node_identity&       expected,
                                 const creation_attributes& attributes, long* error) {
-        if (path == nullptr || path[0] != '/') {
-            if (error != nullptr)
-                *error = -EINVAL;
-
-            return {};
-        }
-
-        mount_operation operation(path);
-
-        if (!operation) {
-            if (error != nullptr)
-                *error = -ENOENT;
-
-            return {};
-        }
-
-        if (expected.device != 0 && operation.instance()->device() != expected.device) {
-            if (error != nullptr)
-                *error = -EAGAIN;
-
-            return {};
-        }
-
-        mm::shptr<file> unix_endpoint;
-
-        if (lookup_unix_path(path, unix_endpoint) == 0) {
-            auto result = open_unix_endpoint(unix_endpoint, flags);
-            if (result) {
-                result->set_path(path);
-                result->attach_mount(operation.instance());
-            }
-            else if (error != nullptr) {
-                *error = -ENOMEM;
-            }
-
-            return result;
-        }
-
-        auto result = operation.instance()->open_creating_verified_sync(
-            relative_path(*operation.entry(), path), flags, expected.inode, attributes,
-            error);
-        if (result) {
-            result->set_path(path);
-            result->attach_mount(operation.instance());
-        }
-        else if (error != nullptr && *error == 0) {
-            *error = -EIO;
-        }
-
-        return result;
+        return block_value(
+            open_creating_verified(path, flags, expected, attributes, error));
     }
 
     mm::shptr<open_file> open_directory_verified_sync(const char*          path,
                                                       const node_identity& expected,
                                                       long*                error) {
-        if (path == nullptr || path[0] != '/') {
-            if (error != nullptr)
-                *error = -EINVAL;
-
-            return {};
-        }
-
-        const file_type initial_type = node_type_sync(path);
-        if (initial_type != directory_dir) {
-            if (error != nullptr)
-                *error = initial_type == directory_unknown ? -ENOENT : -ENOTDIR;
-
-            return {};
-        }
-
-        mount_operation operation(path);
-
-        if (!operation) {
-            if (error != nullptr)
-                *error = -ENOENT;
-
-            return {};
-        }
-
-        if (expected.device != 0 && operation.instance()->device() != expected.device) {
-            if (error != nullptr)
-                *error = -EAGAIN;
-
-            return {};
-        }
-
-        auto result = operation.instance()->open_verified_sync(
-            relative_path(*operation.entry(), path), ASTIA_AIO_O_DIRECTORY,
-            expected.inode, error);
-        if (!result) {
-            if (error != nullptr && *error != 0 && *error != -ENOENT)
-                return {};
-
-            const node_identity current = node_identity_of_sync(path);
-
-            if (expected.device != 0 && current.device != expected.device) {
-                if (error != nullptr)
-                    *error = -EAGAIN;
-
-                return {};
-            }
-
-            if (expected.inode != 0 && current.inode != expected.inode) {
-                if (error != nullptr)
-                    *error = -EAGAIN;
-
-                return {};
-            }
-
-            const file_type current_type = node_type_sync(path);
-            if (current_type != directory_dir) {
-                if (error != nullptr)
-                    *error = current_type == directory_unknown ? -ENOENT : -ENOTDIR;
-
-                return {};
-            }
-
-            result = mm::share<open_file>(path, node_mode(path));
-
-            if (!result && error != nullptr)
-                *error = -ENOMEM;
-        }
-
-        if (result) {
-            if (error != nullptr)
-                *error = 0;
-
-            result->set_path(path);
-            result->attach_mount(operation.instance());
-        }
-
-        return result;
+        return block_value(open_directory_verified(path, expected, error));
     }
 
     bool read_only_path(const char* path) {
@@ -1379,277 +1240,56 @@ namespace astia::fs {
         if (rc < 0 || node_type_sync(resolved) != directory_dir)
             return {};
 
+        auto result = block_value(open_path(resolved, ASTIA_AIO_O_DIRECTORY));
+        if (result)
+            return result;
+
+        // A backend may not model directory objects (the initrd does not);
+        // the path-only handle still carries the mount for readdir.
         mount_operation operation(resolved);
 
         if (!operation)
             return {};
 
-        auto result = operation.instance()->open_sync(
-            relative_path(*operation.entry(), resolved), ASTIA_AIO_O_DIRECTORY);
-        if (!result)
-            result = mm::share<open_file>(resolved, node_mode(resolved));
-
-        if (result)
+        result = mm::share<open_file>(resolved, node_mode(resolved));
+        if (result) {
             result->set_path(resolved);
-
-        if (result)
             result->attach_mount(operation.instance());
+        }
 
         return result;
     }
 
     long read_directory_sync(const char* path, u64 index, char* name, u32 capacity,
-                             file_type* type, u64* inode) {
-        if (path == nullptr || name == nullptr || type == nullptr || capacity == 0)
-            return -EINVAL;
-
-        char resolved[path_max]{};
-        long rc = resolve_path_sync(path, resolved, sizeof resolved, true);
-        if (rc < 0)
-            return rc;
-
-        mount_operation operation(resolved);
-
-        if (!operation)
-            return -ENOENT;
-
-        const char* relative = relative_path(*operation.entry(), resolved);
-
-        rc = operation.instance()->read_directory_sync(relative, index, name, capacity,
-                                                       type, inode);
-
-        if (rc > 0 || rc == -ENAMETOOLONG)
-            return rc;
-
-        if (rc < 0)
-            return rc;
-
-        u64 base = 0;
-
-        while (true) {
-            rc = operation.instance()->read_directory_sync(relative, base, name, capacity,
-                                                           type, nullptr);
-            if (rc > 0) {
-                ++base;
-                continue;
-            }
-
-            if (rc == -ENAMETOOLONG)
-                return rc;
-
-            if (rc < 0)
-                return rc;
-
-            break;
-        }
-
-        return read_unix_directory(resolved, operation.instance(), index - base,
-                                   astia::span<char>(name, capacity), type, inode);
+                             fs::file_type* type, u64* inode) {
+        return block_code(read_directory(path, index, name, capacity, type, inode));
     }
 
     long read_directory_sync(const mm::shptr<open_file>& directory, u64 index, char* name,
-                             u32 capacity, file_type* type, u64* inode) {
-        if (!directory)
-            return -EBADF;
-
-        if (name == nullptr || type == nullptr || capacity == 0)
-            return -EINVAL;
-
-        if (!directory->mode().is_directory())
-            return -ENOTDIR;
-
-        mount*     owner  = directory->mount_owner();
-        const auto parent = directory->parent();
-
-        const u64 node = parent ? parent->inode() : 0;
-
-        if (owner != nullptr && node != 0)
-            return owner->read_directory_node_sync(node, index, name, capacity, type,
-                                                   inode);
-
-        char path[path_max]{};
-
-        const long path_rc = directory_path(*directory, path, sizeof path);
-        if (path_rc < 0)
-            return path_rc;
-
-        return read_directory_sync(path, index, name, capacity, type, inode);
+                             u32 capacity, fs::file_type* type, u64* inode) {
+        return block_code(read_directory(directory, index, name, capacity, type, inode));
     }
 
     long make_directory_sync(const char* path, const creation_attributes& attributes) {
-        if (path == nullptr || path[0] != '/')
-            return -EINVAL;
-
-        char resolved[path_max]{};
-        long rc = resolve_path_sync(path, resolved, sizeof resolved, false);
-        if (rc < 0)
-            return rc;
-
-        mount_operation operation(resolved);
-
-        if (!operation)
-            return -ENOENT;
-
-        if (operation.instance()->read_only())
-            return -EROFS;
-
-        return operation.instance()->mkdir_sync(
-            relative_path(*operation.entry(), resolved), attributes);
+        return block_code(make_directory(path, attributes));
     }
 
     long make_fifo_sync(const char* path, const creation_attributes& attributes) {
-        if (path == nullptr || path[0] != '/')
-            return -EINVAL;
-
-        char resolved[path_max]{};
-        long rc = resolve_path_sync(path, resolved, sizeof resolved, false);
-        if (rc < 0)
-            return rc;
-
-        mount_operation operation(resolved);
-
-        if (!operation)
-            return -ENOENT;
-
-        if (operation.instance()->read_only())
-            return -EROFS;
-
-        return operation.instance()->mkfifo_sync(
-            relative_path(*operation.entry(), resolved), attributes);
+        return block_code(make_fifo(path, attributes));
     }
 
-    namespace {
-        long remove_resolved(const char* path, bool directory,
-                             const node_identity* expected) {
-            if (path == nullptr || path[0] != '/')
-                return -EINVAL;
-
-            char resolved[path_max]{};
-            long rc = resolve_path_sync(path, resolved, sizeof resolved, false);
-            if (rc < 0)
-                return rc;
-
-            mount_operation operation(resolved);
-
-            if (!operation)
-                return -ENOENT;
-
-            if (operation.instance()->read_only())
-                return -EROFS;
-
-            if (expected != nullptr && expected->device != 0 &&
-                operation.instance()->device() != expected->device)
-                return -EAGAIN;
-
-            long unix_rc = remove_unix_path(resolved, operation.instance(), directory);
-            if (unix_rc != 0)
-                return unix_rc > 0 ? 0 : unix_rc;
-
-            const char* relative = relative_path(*operation.entry(), resolved);
-
-            if (expected == nullptr)
-                return operation.instance()->unlink_sync(relative, directory);
-
-            return operation.instance()->unlink_verified_sync(relative, directory,
-                                                              expected->inode);
-        }
-    } // namespace
+    namespace {} // namespace
 
     long remove_path_sync(const char* path, bool directory) {
-        return remove_resolved(path, directory, nullptr);
+        return block_code(remove_path(path, directory));
     }
 
     long remove_path_verified_sync(const char* path, bool directory,
                                    const node_identity& expected) {
-        return remove_resolved(path, directory, &expected);
+        return block_code(remove_path_verified(path, directory, expected));
     }
 
-    namespace {
-        long rename_resolved(const char* old_path, const char* new_path,
-                             const node_identity* expected) {
-            if (old_path == nullptr || new_path == nullptr || old_path[0] != '/' ||
-                new_path[0] != '/')
-                return -EINVAL;
-
-            mount_operation old_operation(old_path);
-            mount_operation new_operation(new_path);
-
-            if (!old_operation || !new_operation)
-                return -ENOENT;
-
-            // A mount point is a filesystem boundary: a path rename cannot
-            // move one and cannot replace one.  Mounts below a renamed
-            // directory follow that directory instead.
-            if (string_equal(old_operation.entry()->target, old_path) ||
-                string_equal(new_operation.entry()->target, new_path))
-                return -EBUSY;
-
-            if (old_operation.instance()->read_only() ||
-                new_operation.instance()->read_only())
-                return -EROFS;
-
-            if (old_operation.instance() != new_operation.instance())
-                return -EXDEV;
-
-            if (expected != nullptr && expected->device != 0 &&
-                old_operation.instance()->device() != expected->device)
-                return -EAGAIN;
-
-            u32 nested_start = 0;
-
-            if (descendant_of(old_path, new_path, nested_start))
-                return -EINVAL;
-
-            mount_rename_record mount_record;
-
-            long mount_rc = 0;
-
-            {
-                core::spinlock_guard registry_guard(mount_registry_lock);
-
-                mount_rc = rename_mount_targets_locked(old_path, new_path, &mount_record);
-            }
-
-            if (mount_rc < 0)
-                return mount_rc;
-
-            unix_rename_record record;
-
-            long unix_rc =
-                rename_unix_path(old_path, new_path, old_operation.instance(), &record);
-            if (unix_rc < 0) {
-                restore_mount_targets(new_path, old_path, mount_record);
-
-                return unix_rc;
-            }
-
-            // A bound socket has no backend node; only the registry moved.
-            if (unix_rc == 1)
-                return 0;
-
-            const char* old_relative = relative_path(*old_operation.entry(), old_path);
-            const char* new_relative = relative_path(*new_operation.entry(), new_path);
-
-            long renamed = 0;
-
-            if (expected == nullptr)
-                renamed =
-                    old_operation.instance()->rename_sync(old_relative, new_relative);
-            else
-                renamed = old_operation.instance()->rename_verified_sync(
-                    old_relative, new_relative, expected->inode);
-
-            if (renamed < 0) {
-                if (unix_rc == 2)
-                    restore_unix_path(new_path, old_path, old_operation.instance(),
-                                      record);
-
-                restore_mount_targets(new_path, old_path, mount_record);
-            }
-
-            return renamed;
-        }
-    } // namespace
+    namespace {} // namespace
 
     namespace {
         core::task<long> rename_resolved_async(const char* old_path, const char* new_path,
@@ -1737,98 +1377,32 @@ namespace astia::fs {
     } // namespace
 
     long rename_path_sync(const char* old_path, const char* new_path) {
-        if (old_path == nullptr || new_path == nullptr || old_path[0] != '/' ||
-            new_path[0] != '/')
-            return -EINVAL;
-
-        char old_resolved[path_max]{}, new_resolved[path_max]{};
-        long rc = resolve_path_sync(old_path, old_resolved, sizeof old_resolved, false);
-        if (rc < 0)
-            return rc;
-
-        rc = resolve_path_sync(new_path, new_resolved, sizeof new_resolved, false);
-        if (rc < 0)
-            return rc;
-
-        return rename_resolved(old_resolved, new_resolved, nullptr);
+        return block_code(rename_path(old_path, new_path));
     }
 
     long rename_path_verified_sync(const char* old_path, const char* new_path,
                                    const node_identity& expected) {
-        return rename_resolved(old_path, new_path, &expected);
+        return block_code(rename_path_verified(old_path, new_path, expected));
     }
 
     long link_path_sync(const char* old_path, const char* new_path, bool follow_old) {
-        if (old_path == nullptr || new_path == nullptr || old_path[0] != '/' ||
-            new_path[0] != '/')
-            return -EINVAL;
-
-        char old_resolved[path_max]{}, new_resolved[path_max]{};
-        long rc =
-            resolve_path_sync(old_path, old_resolved, sizeof old_resolved, follow_old);
-        if (rc < 0)
-            return rc;
-
-        rc = resolve_path_sync(new_path, new_resolved, sizeof new_resolved, false);
-        if (rc < 0)
-            return rc;
-
-        mount_operation old_operation(old_resolved);
-        mount_operation new_operation(new_resolved);
-
-        if (!old_operation || !new_operation)
-            return -ENOENT;
-
-        if (old_operation.instance()->read_only() ||
-            new_operation.instance()->read_only())
-            return -EROFS;
-
-        if (old_operation.instance() != new_operation.instance())
-            return -EXDEV;
-
-        if (unix_node_type(old_resolved, old_operation.instance()) != directory_unknown)
-            return -EPERM;
-
-        if (unix_node_type(new_resolved, new_operation.instance()) != directory_unknown)
-            return -EEXIST;
-
-        return old_operation.instance()->link_sync(
-            relative_path(*old_operation.entry(), old_resolved),
-            relative_path(*new_operation.entry(), new_resolved));
+        return block_code(link_path(old_path, new_path, follow_old));
     }
 
     file_type node_type_sync(const char* path) {
-        if (path == nullptr || path[0] != '/')
-            return directory_unknown;
+        auto result = block_on(node_type(path));
 
-        mount_operation operation(path);
-
-        if (!operation)
-            return directory_unknown;
-
-        mount_entry* entry = operation.entry();
-
-        // A mount point is itself a directory in the namespace.  Some
-        // filesystems (notably devfs) only expose entries below their root
-        // and therefore cannot describe the mount root through node_type_sync().
-        if (string_equal(entry->target, path))
-            return directory_dir;
-
-        file_type unix_type = unix_node_type(path, operation.instance());
-        if (unix_type != directory_unknown)
-            return unix_type;
-
-        return operation.instance()->node_type_sync(relative_path(*entry, path));
+        return result ? result.value : directory_unknown;
     }
 
     long resolve_path_sync(const char* path, char* buffer, u32 capacity,
                            bool follow_final) {
-        return path_service::resolve(path, buffer, capacity, follow_final);
+        return block_code(resolve_path(path, buffer, capacity, follow_final));
     }
 
     long resolve_path_from_sync(const char* root, const char* path, char* buffer,
                                 u32 capacity, bool follow_final) {
-        return path_service::resolve_from(root, path, buffer, capacity, follow_final);
+        return block_code(resolve_path_from(root, path, buffer, capacity, follow_final));
     }
 
     core::task<long> resolve_path_from(const char* root, const char* path, char* buffer,
@@ -1927,7 +1501,36 @@ namespace astia::fs {
             co_return mm::shptr<open_file>{};
         }
 
-        mount_operation operation(path);
+        char resolved[path_max]{};
+
+        auto resolved_result =
+            co_await resolve_path(path, resolved, sizeof resolved, true);
+
+        const long resolved_rc =
+            resolved_result ? resolved_result.value
+                            : static_cast<long>(error_errno(resolved_result.error));
+        if (resolved_rc < 0) {
+            if (error != nullptr)
+                *error = resolved_rc;
+
+            co_return mm::shptr<open_file>{};
+        }
+
+        node_metadata info{};
+
+        auto info_result = co_await node_info(resolved, info);
+
+        const long directory_error = info_result && info_result.value == 0
+                                         ? directory_open_error(info.mode, flags)
+                                         : 0;
+        if (directory_error != 0) {
+            if (error != nullptr)
+                *error = directory_error;
+
+            co_return mm::shptr<open_file>{};
+        }
+
+        mount_operation operation(resolved);
 
         if (!operation) {
             if (error != nullptr)
@@ -1937,7 +1540,7 @@ namespace astia::fs {
         }
 
         auto result = co_await operation.instance()->open(
-            relative_path(*operation.entry(), path), flags, error);
+            relative_path(*operation.entry(), resolved), flags, error);
 
         if (!result || !result.value) {
             if (error != nullptr && !result)
@@ -1948,7 +1551,7 @@ namespace astia::fs {
 
         auto handle = result.value;
 
-        handle->set_path(path);
+        handle->set_path(resolved);
         handle->attach_mount(operation.instance());
 
         co_return handle;
@@ -2761,37 +2364,11 @@ namespace astia::fs {
 
     long make_symlink_sync(const char* target, const char* path,
                            const creation_attributes& attributes) {
-        if (target == nullptr || path == nullptr || path[0] != '/')
-            return -EINVAL;
-
-        char resolved[path_max]{};
-        long rc = resolve_path_sync(path, resolved, sizeof resolved, false);
-        if (rc < 0)
-            return rc;
-
-        mount_operation operation(resolved);
-
-        if (!operation)
-            return -ENOENT;
-
-        if (operation.instance()->read_only())
-            return -EROFS;
-
-        return operation.instance()->symlink_sync(
-            target, relative_path(*operation.entry(), resolved), attributes);
+        return block_code(make_symlink(target, path, attributes));
     }
 
     long read_symlink_sync(const char* path, char* buffer, u32 capacity) {
-        if (path == nullptr || path[0] != '/' || buffer == nullptr || capacity == 0)
-            return -EINVAL;
-
-        mount_operation operation(path);
-
-        if (!operation)
-            return -ENOENT;
-
-        return operation.instance()->readlink_sync(
-            relative_path(*operation.entry(), path), buffer, capacity);
+        return block_code(read_symlink(path, buffer, capacity));
     }
 
     file_mode node_mode(const char* path) {
@@ -2860,7 +2437,9 @@ namespace astia::fs {
     }
 
     node_identity node_identity_of_sync(const char* path) {
-        return {node_device(path), node_inode(path)};
+        auto result = block_on(node_identity_of(path));
+
+        return result ? result.value : node_identity{};
     }
 
     bool directory_matches(const char* path, mount* owner, u64 inode) {
@@ -3045,111 +2624,26 @@ namespace astia::fs {
     }
 
     long chmod_path_sync(const char* path, file_permissions permissions) {
-        if (path == nullptr || path[0] != '/')
-            return -EINVAL;
-
-        mount_operation operation(path);
-
-        if (!operation)
-            return -ENOENT;
-
-        if (operation.instance()->read_only())
-            return -EROFS;
-
-        long unix_rc = unix_chmod_path(path, operation.instance(), permissions);
-
-        if (unix_rc != -ENOENT)
-            return unix_rc;
-
-        return operation.instance()->chmod_sync(relative_path(*operation.entry(), path),
-                                                permissions);
+        return block_code(chmod_path(path, permissions));
     }
 
     long chmod_verified_sync(const char* path, const node_identity& expected,
                              file_permissions permissions) {
-        if (path == nullptr || path[0] != '/')
-            return -EINVAL;
-
-        mount_operation operation(path);
-
-        if (!operation)
-            return -ENOENT;
-
-        if (expected.device != 0 && operation.instance()->device() != expected.device)
-            return -EAGAIN;
-
-        if (operation.instance()->read_only())
-            return -EROFS;
-
-        long unix_rc = unix_chmod_path(path, operation.instance(), permissions);
-
-        if (unix_rc != -ENOENT)
-            return unix_rc;
-
-        return operation.instance()->chmod_verified_sync(
-            relative_path(*operation.entry(), path), expected.inode, permissions);
+        return block_code(chmod_verified(path, expected, permissions));
     }
 
     long chown_verified_sync(const char* path, const node_identity& expected, uid_t uid,
                              gid_t gid) {
-        if (path == nullptr || path[0] != '/')
-            return -EINVAL;
-
-        mount_operation operation(path);
-
-        if (!operation)
-            return -ENOENT;
-
-        if (expected.device != 0 && operation.instance()->device() != expected.device)
-            return -EAGAIN;
-
-        if (operation.instance()->read_only())
-            return -EROFS;
-
-        long unix_rc = unix_chown_path(path, operation.instance(), uid, gid);
-
-        if (unix_rc != -ENOENT)
-            return unix_rc;
-
-        return operation.instance()->chown_verified_sync(
-            relative_path(*operation.entry(), path), expected.inode, uid, gid);
+        return block_code(chown_verified(path, expected, uid, gid));
     }
 
     long chown_path_sync(const char* path, uid_t uid, gid_t gid, bool follow_final) {
-        if (path == nullptr || path[0] != '/')
-            return -EINVAL;
-
-        char resolved[path_max]{};
-        long rc = resolve_path_sync(path, resolved, sizeof resolved, follow_final);
-        if (rc < 0)
-            return rc;
-
-        return chown_verified_sync(resolved, node_identity_of_sync(resolved), uid, gid);
+        return block_code(chown_path(path, uid, gid, follow_final));
     }
 
     long touch_path_sync(const char* path, const file_timestamps& times,
                          bool follow_final) {
-        if (path == nullptr || path[0] != '/')
-            return -EINVAL;
-
-        mount_operation operation(path);
-
-        if (!operation)
-            return -ENOENT;
-
-        if (operation.instance()->read_only())
-            return -EROFS;
-
-        auto handle =
-            operation.instance()->open_sync(relative_path(*operation.entry(), path), 0);
-        if (!handle) {
-            if (!follow_final && node_type_sync(path) == directory_lnk)
-                return 0;
-
-            return -ENOENT;
-        }
-
-        return handle->parent()->touch(times);
+        return block_code(touch_path(path, times, follow_final));
     }
 
     open_file::~open_file() {

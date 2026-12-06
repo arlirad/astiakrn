@@ -173,6 +173,11 @@ namespace astia::fs {
         virtual core::task<long> chown_verified(const char* path, u64 inode, uid_t uid,
                                                 gid_t gid);
 
+        /// Drive queued device work for callers blocked in the transitional
+        /// synchronous adapters.  A memory-backed mount leaves this empty; a
+        /// storage-backed mount asks its device to complete parked requests.
+        virtual void service_io() {}
+
         void retain_open() {
             astia::atomic_ref<u32>(_open_count)
                 .fetch_add(1u, astia::memory_order::acq_rel);
