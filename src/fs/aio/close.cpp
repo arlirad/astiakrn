@@ -1,4 +1,7 @@
+#include <astia/fs/mount.hpp>
+
 #include "../../io/aio/handler.hpp"
+#include "../locks.hpp"
 #include "common.hpp"
 
 namespace astia::io::aio::operations {
@@ -9,9 +12,20 @@ namespace astia::io::aio::operations {
             proc::process* current = proc::current_process();
             auto           mapped  = mapper<fd_t>::from(sqe.fd);
 
-            if (current == nullptr || !mapped.has_value ||
-                !current->descriptor(mapped.value))
+            if (current == nullptr || !mapped.has_value)
                 co_return -EBADF;
+
+            auto handle = current->descriptor(mapped.value);
+            if (!handle)
+                co_return -EBADF;
+
+            // POSIX record locks belong to the process and the inode: closing
+            // any descriptor for the file drops all of them.
+            const u32 device =
+                handle->mount_owner() != nullptr ? handle->mount_owner()->device() : 0;
+
+            fs::locks::release_file(device, fs::node_inode(*handle),
+                                    raw_id(current->pid()));
 
             current->clear_descriptor(mapped.value);
 
