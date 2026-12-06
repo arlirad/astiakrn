@@ -11,6 +11,13 @@ from normalize_init_log import normalize
 
 
 class NormalizeInitLogTest(unittest.TestCase):
+    def test_ignores_ansi_colour_around_the_level(self):
+        text = "[ 0.100000  \x1b[92mINFO\x1b[0m] core: init launched pid=1\n"
+
+        self.assertEqual(
+            normalize(text), "[ 0.100000  INFO] core: init launched pid=1\n"
+        )
+
     def test_foreign_record_interleaved_mid_marker(self):
         text = (
             "[ 0.100000  INFO] core: init "
