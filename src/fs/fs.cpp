@@ -3583,6 +3583,11 @@ namespace astia::fs {
         if (!contract)
             return -EINVAL;
 
+        const long direct = contract->truncate_sync(length);
+
+        if (direct != -ENOSYS)
+            return direct;
+
         auto result = detail::await_now(contract->truncate(length, {}));
 
         return result ? static_cast<long>(result.value) : error_errno(result.error);

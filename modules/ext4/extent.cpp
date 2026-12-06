@@ -1455,6 +1455,222 @@ namespace astia::ext4 {
             u32           _count = 0;
         };
 
+        core::task<bool> free_range_async(const volume& v, space& alloc, u64 start,
+                                          u32 from, u32 length, u32& freed,
+                                          core::cltoken token) {
+            if (from >= length)
+                co_return true;
+
+            const u32 unit  = v.allocation_unit();
+            const u64 begin = start + from;
+            const u64 end   = start + length;
+
+            if (unit == 1) {
+                for (u64 block = begin; block < end; ++block) {
+                    if (!task_ok(co_await alloc.free_block_async(block, token)))
+                        co_return false;
+
+                    ++freed;
+                }
+
+                co_return true;
+            }
+
+            u64 cluster = unit_first(v, begin);
+
+            if (from != 0 && begin != cluster)
+                cluster += unit;
+
+            for (; cluster < end; cluster += unit) {
+                bool released = false;
+
+                if (!task_ok(
+                        co_await alloc.release_block_async(cluster, released, token)))
+                    co_return false;
+
+                if (released)
+                    ++freed;
+            }
+
+            co_return true;
+        }
+
+        core::task<bool> release_extent_async(const volume& v, space& alloc,
+                                              const u8* entry, u32 from, u32& freed,
+                                              core::cltoken token) {
+            const u16 encoded = load16(entry + 4);
+            const u32 length  = extent_length(encoded);
+            const u64 start   = extent_start(entry);
+
+            if (start == 0 || from >= length)
+                co_return true;
+
+            auto result =
+                co_await free_range_async(v, alloc, start, from, length, freed, token);
+
+            co_return task_ok(result);
+        }
+
+        core::task<bool> prune_leaf_async(volume& v, space& alloc, u8* block, u32 keep,
+                                          u32& freed, bool& changed,
+                                          core::cltoken token) {
+            u16 entries = load16(block + 2);
+
+            changed = false;
+
+            u16 position = 0;
+
+            while (position < entries) {
+                u8* entry = node_entry(block, position);
+
+                const u32 first   = load32(entry);
+                const u16 encoded = load16(entry + 4);
+                const u32 length  = extent_length(encoded);
+
+                if (first >= keep) {
+                    if (!task_ok(co_await release_extent_async(v, alloc, entry, 0, freed,
+                                                               token)))
+                        co_return false;
+
+                    for (u16 i = position; i + 1 < entries; ++i) {
+                        copy_bytes(node_entry(block, i),
+                                   node_entry(block, static_cast<u16>(i + 1)), 12);
+                    }
+
+                    --entries;
+                    store16(block + 2, entries);
+
+                    changed = true;
+
+                    continue;
+                }
+
+                if (static_cast<u64>(first) + length > keep) {
+                    const u32 keep_length = keep - first;
+
+                    if (!task_ok(co_await release_extent_async(
+                            v, alloc, entry, keep_length, freed, token)))
+                        co_return false;
+
+                    store16(entry + 4, static_cast<u16>(keep_length));
+
+                    changed = true;
+                }
+
+                ++position;
+            }
+
+            co_return true;
+        }
+
+        core::task<bool> prune_node_async(volume& v, space& alloc, const geometry& g,
+                                          inode_record& node, u8* block, bool root,
+                                          u64 block_number, u16 depth, u32 keep,
+                                          u32& freed, core::cltoken token) {
+            u16 entries = 0;
+            u16 maximum = 0;
+
+            if (!read_header(g, block, root, depth, entries, maximum))
+                co_return false;
+
+            if (depth == 0) {
+                bool changed = false;
+
+                if (!task_ok(co_await prune_leaf_async(v, alloc, block, keep, freed,
+                                                       changed, token)))
+                    co_return false;
+
+                if (changed && !root) {
+                    store_node_checksum(g, block, node.number, node.generation());
+
+                    if (!task_ok(
+                            co_await v.write_block_async(block_number, block, token)))
+                        co_return false;
+                }
+
+                co_return true;
+            }
+
+            bool changed  = false;
+            u16  position = 0;
+
+            while (position < entries) {
+                u8* entry = node_entry(block, position);
+
+                const u64 child = index_child(entry);
+
+                if (child == 0 || child >= v.blocks_count())
+                    co_return false;
+
+                u8 child_block[4096];
+
+                if (!task_ok(co_await v.read_block_async(child, child_block, token)))
+                    co_return false;
+
+                if (!verify_node_checksum(g, child_block, node.number, node.generation()))
+                    co_return false;
+
+                if (!task_ok(co_await prune_node_async(
+                        v, alloc, g, node, child_block, false, child,
+                        static_cast<u16>(depth - 1), keep, freed, token)))
+                    co_return false;
+
+                if (load16(child_block + 2) == 0) {
+                    if (!task_ok(co_await alloc.free_block_async(child, token)))
+                        co_return false;
+
+                    ++freed;
+
+                    for (u16 i = position; i + 1 < entries; ++i) {
+                        copy_bytes(node_entry(block, i),
+                                   node_entry(block, static_cast<u16>(i + 1)), 12);
+                    }
+
+                    --entries;
+                    store16(block + 2, entries);
+
+                    changed = true;
+
+                    continue;
+                }
+
+                const u32 child_key = load32(node_entry(child_block, 0));
+
+                if (child_key != load32(entry)) {
+                    store32(entry, child_key);
+
+                    changed = true;
+                }
+
+                ++position;
+            }
+
+            if (root) {
+                if (entries == 0) {
+                    for (u32 i = 0; i < 60; ++i) {
+                        block[i] = 0;
+                    }
+
+                    store16(block, extent_magic);
+                    store16(block + 2, 0);
+                    store16(block + 4, extent_root_entries);
+                    store16(block + 6, 0);
+                    store32(block + 8, 0);
+                }
+
+                co_return true;
+            }
+
+            if (changed) {
+                store_node_checksum(g, block, node.number, node.generation());
+
+                if (!task_ok(co_await v.write_block_async(block_number, block, token)))
+                    co_return false;
+            }
+
+            co_return true;
+        }
+
         // Release the allocation units covered by `[start + from, start + length)`
         // and count them in `freed`.  A bigalloc unit is freed once even when
         // two extents share its blocks; the trailing partial unit that still
@@ -2009,6 +2225,80 @@ namespace astia::ext4 {
         }
 
         return truncate(v, alloc, node, 0);
+    }
+
+    core::task<bool> extent::truncate_async(volume& v, space& alloc, inode_record& node,
+                                            u64 new_size, core::cltoken token) {
+        if (!v.writable())
+            co_return false;
+
+        if ((node.flags() & inode_inline_data) != 0)
+            co_return false;
+
+        if ((node.flags() & inode_extents) == 0) {
+            if (v.has_bigalloc())
+                co_return false;
+
+            co_return indirect::truncate(v, alloc, node, new_size);
+        }
+
+        const u64 block_size = v.block_size();
+        if (block_size == 0)
+            co_return false;
+
+        if (new_size >= node.size()) {
+            node.set_size(new_size);
+
+            co_return true;
+        }
+
+        const u64 keep_wide =
+            new_size / block_size + (new_size % block_size != 0 ? 1 : 0);
+
+        if (keep_wide > ~u32{0})
+            co_return false;
+
+        const geometry g    = make_geometry(v);
+        u8*            root = node.block_area();
+
+        const u16 depth = load16(root + 6);
+
+        if (load16(root) != extent_magic || depth > extent_max_depth)
+            co_return false;
+
+        u32 freed = 0;
+
+        if (!task_ok(co_await prune_node_async(v, alloc, g, node, root, true, 0, depth,
+                                               static_cast<u32>(keep_wide), freed,
+                                               token)))
+            co_return false;
+
+        const u64 reclaimed = static_cast<u64>(freed) * unit_sectors(v);
+
+        node.set_blocks(node.blocks() > reclaimed ? node.blocks() - reclaimed : 0);
+        node.set_size(new_size);
+
+        if (new_size == 0)
+            node.set_blocks(0);
+
+        co_return true;
+    }
+
+    core::task<bool> extent::free_all_async(volume& v, space& alloc, inode_record& node,
+                                            core::cltoken token) {
+        if ((node.flags() & inode_inline_data) != 0)
+            co_return true;
+
+        if ((node.flags() & inode_extents) == 0) {
+            if (v.has_bigalloc())
+                co_return false;
+
+            co_return indirect::free_all(v, alloc, node);
+        }
+
+        auto result = co_await truncate_async(v, alloc, node, 0, token);
+
+        co_return task_ok(result);
     }
 
     u64 extent::max_blocks(const volume& v, const inode_record& node) {

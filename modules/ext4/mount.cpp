@@ -27,6 +27,26 @@ namespace astia::ext4 {
             }
         };
 
+        /// Keep the journal from auto-committing mid-operation, so a rename
+        /// that cannot fit in one transaction fails without staging part of
+        /// the change.  Every early return clears the guard through the
+        /// destructor; an explicit commit (from finish(0)) still runs.
+        struct deferred_commit_guard {
+            explicit deferred_commit_guard(volume& v) : _volume(v) {
+                _volume.set_deferred_auto_commit(true);
+            }
+
+            ~deferred_commit_guard() {
+                _volume.set_deferred_auto_commit(false);
+            }
+
+            deferred_commit_guard(const deferred_commit_guard&)            = delete;
+            deferred_commit_guard& operator=(const deferred_commit_guard&) = delete;
+
+            private:
+            volume& _volume;
+        };
+
         constexpr u32 inline_symlink_max = 60;
         constexpr u32 max_name_length    = 255;
 
@@ -2283,6 +2303,107 @@ namespace astia::ext4 {
         return 0;
     }
 
+    core::task<long> mount::do_truncate_file_async(inode_record& node, u64 size,
+                                                   core::cltoken token) {
+        if (!_writable)
+            co_return -EROFS;
+
+        if (node.is_directory())
+            co_return -EISDIR;
+
+        if (refuses_verity_write(node))
+            co_return -EPERM;
+
+        const u32 block_size = _volume.block_size();
+        const u64 max_blocks = extent::max_blocks(_volume, node);
+
+        if (block_size == 0 || block_size > 4096 || max_blocks == 0)
+            co_return -EFBIG;
+
+        if (size > max_blocks * static_cast<u64>(block_size))
+            co_return -EFBIG;
+
+        if (node.is_inline()) {
+            if (size == 0) {
+                if (!_volume.has_extents_feature())
+                    co_return -EOPNOTSUPP;
+
+                node.set_flags((node.flags() & ~inode_inline_data) | inode_extents);
+                node.init_extent_root();
+                node.set_size(0);
+                node.set_blocks(0);
+                stamp_now(node, false, true, true);
+
+                if (!task_ok(co_await _volume.write_inode_async(node, token))) {
+                    (void) co_await reload_inode_async(node, token);
+
+                    co_return -EIO;
+                }
+
+                co_return 0;
+            }
+
+            const long rc = task_code(co_await deinline_async(node));
+            if (rc < 0) {
+                (void) co_await reload_inode_async(node, token);
+
+                co_return rc;
+            }
+        }
+
+        if (!task_ok(
+                co_await extent::truncate_async(_volume, _space, node, size, token))) {
+            (void) co_await reload_inode_async(node, token);
+
+            co_return -EIO;
+        }
+
+        node.set_size(size);
+        stamp_now(node, false, true, true);
+
+        if (!task_ok(co_await _volume.write_inode_async(node, token))) {
+            (void) co_await reload_inode_async(node, token);
+
+            co_return -EIO;
+        }
+
+        co_return 0;
+    }
+
+    core::task<bool> mount::reload_inode_async(inode_record& node,
+                                               core::cltoken token) const {
+        if (node.number == 0)
+            co_return false;
+
+        auto result = co_await _volume.read_inode_async(node.number, node, true, token);
+
+        co_return task_ok(result);
+    }
+
+    core::task<bool> mount::refresh_inode_async(inode_record& node,
+                                                core::cltoken token) const {
+        auto result = co_await reload_inode_async(node, token);
+
+        co_return task_ok(result);
+    }
+
+    core::task<long> mount::truncate_file_async(inode_record& node, u64 size,
+                                                core::cltoken token) {
+        auto lock_permit = co_await _mutation_lock.lock();
+        if (!lock_permit)
+            co_return -EIO;
+
+        mutation_guard mutation{_mutation_lock, lock_permit.value};
+
+        const long result = task_code(co_await finish_async(
+            task_code(co_await do_truncate_file_async(node, size, token))));
+
+        if (result < 0)
+            (void) co_await reload_inode_async(node, token);
+
+        co_return result;
+    }
+
     bool mount::refresh_inode(inode_record& node) {
         if (node.number == 0)
             return false;
@@ -2484,6 +2605,200 @@ namespace astia::ext4 {
         core::spinlock_guard guard(_lock);
 
         return finish(do_touch_node(node, times));
+    }
+
+    core::task<mm::shptr<fs::open_file>>
+    mount::open_impl(const char* path, u32 flags, u64 expected, bool verified,
+                     const fs::creation_attributes* attributes, long* error) {
+        if (path == nullptr || path[0] != '/')
+            co_return mm::shptr<fs::open_file>{};
+
+        const bool mutating =
+            (flags & (ASTIA_AIO_O_WRONLY | ASTIA_AIO_O_RDWR | ASTIA_AIO_O_CREAT |
+                      ASTIA_AIO_O_TRUNC | ASTIA_AIO_O_APPEND)) != 0;
+
+        if (_volume.failed() && mutating) {
+            logs::error("journal checkpoint previously failed; open refused");
+
+            if (error != nullptr)
+                *error = -EIO;
+
+            co_return mm::shptr<fs::open_file>{};
+        }
+
+        auto lock_permit = co_await _mutation_lock.lock();
+        if (!lock_permit)
+            co_return mm::shptr<fs::open_file>{};
+
+        mutation_guard mutation{_mutation_lock, lock_permit.value};
+
+        inode_record node;
+
+        if (task_ok(co_await lookup_async(path, node, {}))) {
+            if ((flags & ASTIA_AIO_O_CREAT) != 0 && (flags & ASTIA_AIO_O_EXCL) != 0)
+                co_return mm::shptr<fs::open_file>{};
+
+            if (verified && expected != 0 && node.number != expected) {
+                if (error != nullptr)
+                    *error = -EAGAIN;
+
+                co_return mm::shptr<fs::open_file>{};
+            }
+
+            if ((flags & ASTIA_AIO_O_DIRECTORY) != 0 && !node.is_directory())
+                co_return mm::shptr<fs::open_file>{};
+
+            if (node.is_directory() &&
+                (flags & (ASTIA_AIO_O_WRONLY | ASTIA_AIO_O_RDWR | ASTIA_AIO_O_TRUNC |
+                          ASTIA_AIO_O_CREAT | ASTIA_AIO_O_APPEND)) != 0)
+                co_return mm::shptr<fs::open_file>{};
+
+            if ((flags & ASTIA_AIO_O_TRUNC) != 0 &&
+                (flags & (ASTIA_AIO_O_WRONLY | ASTIA_AIO_O_RDWR)) != 0 &&
+                node.is_regular()) {
+                if (!_writable)
+                    co_return mm::shptr<fs::open_file>{};
+
+                const long truncate_result =
+                    task_code(co_await do_truncate_file_async(node, 0, {}));
+
+                if (truncate_result < 0 ||
+                    task_code(co_await finish_async(truncate_result)) < 0) {
+                    if (error != nullptr && truncate_result < 0)
+                        *error = truncate_result;
+
+                    co_return mm::shptr<fs::open_file>{};
+                }
+            }
+
+            if (!node.is_regular() && !node.is_directory())
+                co_return mm::shptr<fs::open_file>{};
+
+            auto handle = ext4::file::create(this, node);
+            if (!handle)
+                co_return mm::shptr<fs::open_file>{};
+
+            co_return mm::share<fs::open_file>(handle, flags);
+        }
+
+        if ((flags & ASTIA_AIO_O_CREAT) == 0 || !_writable) {
+            if (!_writable && error != nullptr)
+                *error = -EROFS;
+
+            co_return mm::shptr<fs::open_file>{};
+        }
+
+        if ((flags & ASTIA_AIO_O_DIRECTORY) != 0)
+            co_return mm::shptr<fs::open_file>{};
+
+        inode_record parent;
+
+        char name[256]{};
+
+        if (task_code(co_await resolve_parent_async(path, parent, name)) < 0) {
+            if (error != nullptr)
+                *error = -ENOENT;
+
+            co_return mm::shptr<fs::open_file>{};
+        }
+
+        u32 existing = 0;
+        u8  type     = 0;
+
+        if (task_ok(co_await directory::find_async(_volume, parent, name, existing, type,
+                                                   {})))
+            co_return mm::shptr<fs::open_file>{};
+
+        if (parent.is_inline()) {
+            const long rc = task_code(co_await deinline_async(parent));
+            if (rc < 0) {
+                (void) co_await _volume.abort_transaction_async({});
+
+                if (error != nullptr)
+                    *error = rc;
+
+                co_return mm::shptr<fs::open_file>{};
+            }
+        }
+
+        inode_record created;
+
+        if (!task_ok(co_await _space.alloc_inode_async(ext4::node_type_sync::regular,
+                                                       created, {}))) {
+            (void) co_await _volume.abort_transaction_async({});
+
+            if (error != nullptr)
+                *error = -ENOSPC;
+
+            co_return mm::shptr<fs::open_file>{};
+        }
+
+        const fs::file_permissions permissions = attributes != nullptr
+                                                     ? attributes->permissions
+                                                     : fs::default_file_permissions;
+
+        created.set_mode(with_permissions(created, permissions));
+
+        if (attributes != nullptr) {
+            created.set_uid(static_cast<u32>(attributes->uid));
+            created.set_gid(static_cast<u32>(attributes->gid));
+        }
+
+        if (task_code(co_await directory::add_async(
+                _volume, _space, parent, name, created.number, dirent_regular, {})) < 0) {
+            (void) co_await _space.free_inode_async(created, {});
+            (void) co_await _volume.abort_transaction_async({});
+
+            if (error != nullptr)
+                *error = -ENOSPC;
+
+            co_return mm::shptr<fs::open_file>{};
+        }
+
+        stamp_now(parent, false, true, true);
+
+        if (!task_ok(co_await _volume.write_inode_async(parent, {})) ||
+            !task_ok(co_await _volume.write_inode_async(created, {})) ||
+            task_code(co_await finish_async(0)) < 0) {
+            (void) co_await _volume.abort_transaction_async({});
+
+            if (error != nullptr)
+                *error = -EIO;
+
+            co_return mm::shptr<fs::open_file>{};
+        }
+
+        auto handle = ext4::file::create(this, created);
+        if (!handle)
+            co_return mm::shptr<fs::open_file>{};
+
+        co_return mm::share<fs::open_file>(handle, flags);
+    }
+
+    core::task<mm::shptr<fs::open_file>> mount::open(const char* path, u32 flags,
+                                                     long* error) {
+        co_return task_value(co_await open_impl(path, flags, 0, false, nullptr, error));
+    }
+
+    core::task<mm::shptr<fs::open_file>> mount::open_verified(const char* path, u32 flags,
+                                                              u64 inode, long* error) {
+        co_return task_value(
+            co_await open_impl(path, flags, inode, true, nullptr, error));
+    }
+
+    core::task<mm::shptr<fs::open_file>>
+    mount::open_creating(const char* path, u32 flags,
+                         const fs::creation_attributes& attributes, long* error) {
+        co_return task_value(
+            co_await open_impl(path, flags, 0, false, &attributes, error));
+    }
+
+    core::task<mm::shptr<fs::open_file>>
+    mount::open_creating_verified(const char* path, u32 flags, u64 inode,
+                                  const fs::creation_attributes& attributes,
+                                  long*                          error) {
+        co_return task_value(
+            co_await open_impl(path, flags, inode, true, &attributes, error));
     }
 
     mm::shptr<fs::open_file> mount::open_sync(const char* path, u32 flags, long* error) {
@@ -3528,6 +3843,58 @@ namespace astia::ext4 {
         co_return task_code(co_await finish_async(0));
     }
 
+    core::task<long> mount::chmod_verified(const char* path, u64 inode,
+                                           fs::file_permissions permissions) {
+        if (path == nullptr)
+            co_return -EINVAL;
+
+        auto lock_permit = co_await _mutation_lock.lock();
+        if (!lock_permit)
+            co_return -EIO;
+
+        mutation_guard mutation{_mutation_lock, lock_permit.value};
+
+        if (!_writable)
+            co_return -EROFS;
+
+        inode_record node;
+
+        if (!task_ok(co_await lookup_async(path, node, {})))
+            co_return task_code(co_await finish_async(-ENOENT));
+
+        if (inode != 0 && node.number != inode)
+            co_return task_code(co_await finish_async(-EAGAIN));
+
+        co_return task_code(co_await finish_async(
+            task_code(co_await do_chmod_node_async(node, permissions))));
+    }
+
+    core::task<long> mount::chown_verified(const char* path, u64 inode, uid_t uid,
+                                           gid_t gid) {
+        if (path == nullptr)
+            co_return -EINVAL;
+
+        auto lock_permit = co_await _mutation_lock.lock();
+        if (!lock_permit)
+            co_return -EIO;
+
+        mutation_guard mutation{_mutation_lock, lock_permit.value};
+
+        if (!_writable)
+            co_return -EROFS;
+
+        inode_record node;
+
+        if (!task_ok(co_await lookup_async(path, node, {})))
+            co_return task_code(co_await finish_async(-ENOENT));
+
+        if (inode != 0 && node.number != inode)
+            co_return task_code(co_await finish_async(-EAGAIN));
+
+        co_return task_code(co_await finish_async(
+            task_code(co_await do_chown_node_async(node, uid, gid))));
+    }
+
     core::task<long> mount::symlink(const char* target, const char* path,
                                     const fs::creation_attributes& attributes) {
         if (target == nullptr || path == nullptr || path[0] != '/')
@@ -3637,6 +4004,282 @@ namespace astia::ext4 {
         co_return task_code(co_await finish_async(0));
     }
 
+    core::task<long> mount::unlink_impl(const char* path, bool directory, u64 expected,
+                                        bool verified, core::cltoken token) {
+        if (path == nullptr || path[0] != '/')
+            co_return -EINVAL;
+
+        auto lock_permit = co_await _mutation_lock.lock();
+        if (!lock_permit)
+            co_return -EIO;
+
+        mutation_guard mutation{_mutation_lock, lock_permit.value};
+
+        if (!_writable)
+            co_return -EROFS;
+
+        inode_record parent;
+
+        char name[256]{};
+        long rc = task_code(co_await resolve_parent_async(path, parent, name));
+
+        if (rc < 0)
+            co_return task_code(co_await finish_async(rc));
+
+        u32 inode = 0;
+        u8  type  = 0;
+
+        if (!task_ok(co_await directory::find_async(_volume, parent, name, inode, type,
+                                                    token)))
+            co_return task_code(co_await finish_async(-ENOENT));
+
+        if (verified && expected != 0 && inode != expected)
+            co_return task_code(co_await finish_async(-EAGAIN));
+
+        inode_record node;
+
+        if (!task_ok(co_await _volume.read_inode_async(inode, node, true, token)))
+            co_return task_code(co_await finish_async(-EIO));
+
+        if (directory) {
+            if (!node.is_directory())
+                co_return task_code(co_await finish_async(-ENOTDIR));
+
+            if (!task_ok(co_await directory::is_empty_async(_volume, node, token)))
+                co_return task_code(co_await finish_async(-ENOTEMPTY));
+        }
+        else if (node.is_directory()) {
+            co_return task_code(co_await finish_async(-EISDIR));
+        }
+
+        if (parent.is_inline()) {
+            rc = task_code(co_await deinline_async(parent));
+            if (rc < 0)
+                co_return task_code(co_await finish_async(rc));
+        }
+
+        rc = task_code(co_await remove_entry_async(parent, name, node, token));
+        if (rc < 0)
+            co_return task_code(co_await finish_async(rc));
+
+        stamp_now(parent, false, true, true);
+
+        co_return task_code(co_await finish_async(
+            task_ok(co_await _volume.write_inode_async(parent, token)) ? 0 : -EIO));
+    }
+
+    core::task<long> mount::unlink(const char* path, bool directory) {
+        co_return task_code(co_await unlink_impl(path, directory, 0, false, {}));
+    }
+
+    core::task<long> mount::unlink_verified(const char* path, bool directory, u64 inode) {
+        co_return task_code(co_await unlink_impl(path, directory, inode, true, {}));
+    }
+
+    core::task<long> mount::rename_impl(const char* old_path, const char* new_path,
+                                        u64 expected, bool verified,
+                                        core::cltoken token) {
+        if (old_path == nullptr || new_path == nullptr)
+            co_return -EINVAL;
+
+        auto lock_permit = co_await _mutation_lock.lock();
+        if (!lock_permit)
+            co_return -EIO;
+
+        mutation_guard mutation{_mutation_lock, lock_permit.value};
+
+        deferred_commit_guard transaction(_volume);
+
+        if (!_writable)
+            co_return -EROFS;
+
+        if (string_equal(old_path, new_path))
+            co_return task_code(co_await finish_async(0));
+
+        inode_record old_parent;
+        inode_record new_parent;
+
+        char old_name[256]{};
+        char new_name[256]{};
+        long rc =
+            task_code(co_await resolve_parent_async(old_path, old_parent, old_name));
+
+        if (rc < 0)
+            co_return task_code(co_await finish_async(rc));
+
+        rc = task_code(co_await resolve_parent_async(new_path, new_parent, new_name));
+        if (rc < 0)
+            co_return task_code(co_await finish_async(rc));
+
+        u32 old_inode = 0;
+        u8  old_type  = 0;
+
+        if (!task_ok(co_await directory::find_async(_volume, old_parent, old_name,
+                                                    old_inode, old_type, token)))
+            co_return task_code(co_await finish_async(-ENOENT));
+
+        if (verified && expected != 0 && old_inode != expected)
+            co_return task_code(co_await finish_async(-EAGAIN));
+
+        inode_record node;
+
+        if (!task_ok(co_await _volume.read_inode_async(old_inode, node, true, token)))
+            co_return task_code(co_await finish_async(-EIO));
+
+        if (node.is_directory() &&
+            !task_ok(co_await descends_from_async(node, new_parent, token)))
+            co_return task_code(co_await finish_async(-EINVAL));
+
+        const bool same_parent = old_parent.number == new_parent.number;
+
+        inode_record& source_parent = same_parent ? new_parent : old_parent;
+
+        u32  target_inode   = 0;
+        u8   target_type    = 0;
+        bool target_present = task_ok(co_await directory::find_async(
+            _volume, new_parent, new_name, target_inode, target_type, token));
+
+        inode_record target;
+
+        if (target_present) {
+            if (target_inode == node.number)
+                co_return task_code(co_await finish_async(0));
+
+            if (!task_ok(
+                    co_await _volume.read_inode_async(target_inode, target, true, token)))
+                co_return task_code(co_await finish_async(-EIO));
+
+            if (node.is_directory() && !target.is_directory())
+                co_return task_code(co_await finish_async(-ENOTDIR));
+
+            if (!node.is_directory() && target.is_directory())
+                co_return task_code(co_await finish_async(-EISDIR));
+
+            if (target.is_directory() &&
+                !task_ok(co_await directory::is_empty_async(_volume, target, token)))
+                co_return task_code(co_await finish_async(-ENOTEMPTY));
+        }
+
+        if (node.is_directory() && !same_parent) {
+            const u32 target_links = target_present && target.is_directory() ? 1u : 0u;
+            const u32 projected =
+                static_cast<u32>(new_parent.links_count()) + 1 - target_links;
+
+            if (projected > 0xFFFFu)
+                co_return task_code(co_await finish_async(-EMLINK));
+        }
+
+        if (old_parent.is_inline() && !same_parent) {
+            rc = task_code(co_await deinline_async(old_parent));
+            if (rc < 0)
+                co_return task_code(co_await finish_async(rc));
+        }
+
+        if (new_parent.is_inline()) {
+            rc = task_code(co_await deinline_async(new_parent));
+            if (rc < 0)
+                co_return task_code(co_await finish_async(rc));
+        }
+
+        if (target_present) {
+            u32 removed = 0;
+
+            rc = task_code(co_await directory::remove_async(_volume, _space, new_parent,
+                                                            new_name, removed, token));
+
+            if (rc < 0)
+                co_return task_code(co_await finish_async(rc));
+
+            if (removed != target_inode)
+                co_return task_code(co_await finish_async(-EIO));
+        }
+
+        rc = task_code(co_await directory::add_async(_volume, _space, new_parent,
+                                                     new_name, node.number,
+                                                     dirent_for(node.type()), token));
+        if (rc < 0) {
+            const long restore = target_present
+                                     ? task_code(co_await directory::add_async(
+                                           _volume, _space, new_parent, new_name,
+                                           target_inode, target_type, token))
+                                     : 0;
+
+            if (target_present && restore < 0)
+                co_return task_code(co_await finish_async(-EIO));
+
+            co_return task_code(co_await finish_async(rc));
+        }
+
+        u32 removed = 0;
+
+        rc = task_code(co_await directory::remove_async(_volume, _space, source_parent,
+                                                        old_name, removed, token));
+
+        if (rc < 0) {
+            u32 discard = 0;
+
+            if (task_code(co_await directory::remove_async(_volume, _space, new_parent,
+                                                           new_name, discard, token)) < 0)
+                co_return task_code(co_await finish_async(-EIO));
+
+            if (target_present && task_code(co_await directory::add_async(
+                                      _volume, _space, new_parent, new_name, target_inode,
+                                      target_type, token)) < 0)
+                co_return task_code(co_await finish_async(-EIO));
+
+            co_return task_code(co_await finish_async(rc));
+        }
+
+        if (removed != node.number)
+            co_return task_code(co_await finish_async(-EIO));
+
+        if (target_present) {
+            rc = task_code(co_await release_node_async(new_parent, target, token));
+            if (rc < 0)
+                co_return task_code(co_await finish_async(rc));
+        }
+
+        if (node.is_directory() && !same_parent) {
+            rc = task_code(
+                co_await rewrite_parent_entry_async(node, new_parent.number, token));
+            if (rc < 0)
+                co_return task_code(co_await finish_async(rc));
+
+            if (old_parent.links_count() != 0)
+                old_parent.set_links_count(
+                    static_cast<u16>(old_parent.links_count() - 1));
+
+            new_parent.set_links_count(static_cast<u16>(new_parent.links_count() + 1));
+        }
+
+        stamp_now(source_parent, false, true, true);
+        stamp_now(node, false, true, true);
+
+        if (!same_parent)
+            stamp_now(new_parent, false, true, true);
+
+        if (!task_ok(co_await _volume.write_inode_async(source_parent, token)))
+            co_return task_code(co_await finish_async(-EIO));
+
+        if (!same_parent &&
+            !task_ok(co_await _volume.write_inode_async(new_parent, token)))
+            co_return task_code(co_await finish_async(-EIO));
+
+        if (!task_ok(co_await _volume.write_inode_async(node, token)))
+            co_return task_code(co_await finish_async(-EIO));
+
+        co_return task_code(co_await finish_async(0));
+    }
+
+    core::task<long> mount::rename(const char* old_path, const char* new_path) {
+        co_return task_code(co_await rename_impl(old_path, new_path, 0, false, {}));
+    }
+
+    core::task<long> mount::rename_verified(const char* old_path, const char* new_path,
+                                            u64 inode) {
+        co_return task_code(co_await rename_impl(old_path, new_path, inode, true, {}));
+    }
+
     core::task<long> mount::chmod(const char* path, fs::file_permissions permissions) {
         if (path == nullptr)
             co_return -EINVAL;
@@ -3679,6 +4322,260 @@ namespace astia::ext4 {
 
         co_return task_code(co_await finish_async(
             task_code(co_await do_chown_node_async(node, uid, gid))));
+    }
+
+    core::task<bool> mount::orphan_add_async(inode_record& node, core::cltoken token) {
+        const u32 number = _volume.sb().orphan_file_inum();
+
+        if ((_volume.feature_compat() & compat_orphan_file) != 0 && number != 0) {
+            inode_record file;
+
+            if (!task_ok(co_await _volume.read_inode_async(number, file, true, token)))
+                co_return false;
+
+            const u32 block_size = _volume.block_size();
+
+            if (block_size < 12 || block_size > sector_size_max)
+                co_return false;
+
+            const u64 blocks = file.size() / block_size;
+
+            if (blocks > _volume.blocks_count() || blocks > ~u32{0})
+                co_return false;
+
+            for (u64 logical = 0; logical < blocks; ++logical) {
+                u64 physical = 0;
+
+                if (!task_ok(co_await extent::map_async(
+                        _volume, file, static_cast<u32>(logical), physical, token)))
+                    co_return false;
+
+                u8 block[sector_size_max];
+
+                if (!task_ok(co_await _volume.read_block_async(physical, block, token)))
+                    co_return false;
+
+                if (load32(block + block_size - 8) != orphan_file_magic)
+                    co_return false;
+
+                if (_volume.metadata_csum() &&
+                    orphan_block_checksum(_volume.checksum_seed(), number,
+                                          file.generation(), physical, block,
+                                          block_size) != load32(block + block_size - 4))
+                    co_return false;
+
+                for (u32 offset = 0; offset + 4 <= block_size - 8; offset += 4) {
+                    if (load32(block + offset) != 0)
+                        continue;
+
+                    store32(block + offset, node.number);
+                    refresh_orphan_checksum(_volume, number, file.generation(), physical,
+                                            block);
+
+                    if (!task_ok(
+                            co_await _volume.write_block_async(physical, block, token)))
+                        co_return false;
+
+                    _volume.sb().set_feature_ro_compat(_volume.feature_ro_compat() |
+                                                       ro_orphan_present);
+
+                    if (!task_ok(co_await _volume.write_superblock_home_async(token)))
+                        co_return false;
+
+                    _volume.mark_superblock_dirty();
+                    node.set_dtime(deletion_time());
+
+                    co_return true;
+                }
+            }
+
+            co_return false;
+        }
+
+        node.set_dtime(_volume.sb().last_orphan());
+        _volume.sb().set_last_orphan(node.number);
+        _volume.mark_superblock_dirty();
+
+        co_return true;
+    }
+
+    core::task<bool> mount::orphan_remove_async(inode_record& node, core::cltoken token) {
+        const u32 number = _volume.sb().orphan_file_inum();
+
+        if ((_volume.feature_compat() & compat_orphan_file) != 0 && number != 0) {
+            inode_record file;
+
+            if (!task_ok(co_await _volume.read_inode_async(number, file, true, token)))
+                co_return false;
+
+            const u32 block_size = _volume.block_size();
+
+            if (block_size < 12 || block_size > sector_size_max)
+                co_return false;
+
+            const u64 blocks = file.size() / block_size;
+
+            if (blocks > _volume.blocks_count() || blocks > ~u32{0})
+                co_return false;
+
+            for (u64 logical = 0; logical < blocks; ++logical) {
+                u64 physical = 0;
+
+                if (!task_ok(co_await extent::map_async(
+                        _volume, file, static_cast<u32>(logical), physical, token)))
+                    co_return false;
+
+                u8 block[sector_size_max];
+
+                if (!task_ok(co_await _volume.read_block_async(physical, block, token)))
+                    co_return false;
+
+                if (load32(block + block_size - 8) != orphan_file_magic)
+                    co_return false;
+
+                if (_volume.metadata_csum() &&
+                    orphan_block_checksum(_volume.checksum_seed(), number,
+                                          file.generation(), physical, block,
+                                          block_size) != load32(block + block_size - 4))
+                    co_return false;
+
+                for (u32 offset = 0; offset + 4 <= block_size - 8; offset += 4) {
+                    if (load32(block + offset) != node.number)
+                        continue;
+
+                    store32(block + offset, 0);
+                    refresh_orphan_checksum(_volume, number, file.generation(), physical,
+                                            block);
+
+                    co_return task_ok(
+                        co_await _volume.write_block_async(physical, block, token));
+                }
+            }
+
+            co_return false;
+        }
+
+        const u32 head = _volume.sb().last_orphan();
+        if (head == 0)
+            co_return false;
+
+        if (head == node.number) {
+            _volume.sb().set_last_orphan(node.dtime());
+            _volume.mark_superblock_dirty();
+
+            co_return true;
+        }
+
+        const u64 limit    = static_cast<u64>(_volume.inodes_count()) + 1;
+        u32       previous = head;
+        u64       walked   = 0;
+
+        while (previous != 0) {
+            if (++walked > limit)
+                co_return false;
+
+            inode_record current;
+
+            if (!task_ok(
+                    co_await _volume.read_inode_async(previous, current, true, token)))
+                co_return false;
+
+            const u32 following = current.dtime();
+
+            if (following == node.number) {
+                current.set_dtime(node.dtime());
+
+                co_return task_ok(co_await _volume.write_inode_async(current, token));
+            }
+
+            if (following == 0 || following == previous)
+                co_return false;
+
+            previous = following;
+        }
+
+        co_return false;
+    }
+
+    core::task<long> mount::release_node_async(inode_record& parent, inode_record& node,
+                                               core::cltoken token) {
+        bool referenced = false;
+
+        {
+            core::spinlock_guard guard(_lock);
+
+            referenced = open_count_for(node.number) != 0;
+        }
+
+        if (node.is_directory()) {
+            if (parent.links_count() != 0)
+                parent.set_links_count(static_cast<u16>(parent.links_count() - 1));
+
+            if (referenced) {
+                node.set_links_count(0);
+
+                if (!task_ok(co_await orphan_add_async(node, token)))
+                    co_return -EIO;
+
+                co_return task_ok(co_await _volume.write_inode_async(node, token)) ? 0
+                                                                                   : -EIO;
+            }
+
+            if (!task_ok(co_await extent::free_all_async(_volume, _space, node, token)))
+                co_return -EIO;
+
+            co_return task_ok(co_await _space.free_inode_async(node, token)) ? 0 : -EIO;
+        }
+
+        if (node.links_count() != 0)
+            node.set_links_count(static_cast<u16>(node.links_count() - 1));
+
+        if (node.links_count() == 0) {
+            if (referenced) {
+                if (!task_ok(co_await orphan_add_async(node, token)))
+                    co_return -EIO;
+
+                co_return task_ok(co_await _volume.write_inode_async(node, token)) ? 0
+                                                                                   : -EIO;
+            }
+
+            if (!task_ok(co_await extent::free_all_async(_volume, _space, node, token)))
+                co_return -EIO;
+
+            co_return task_ok(co_await _space.free_inode_async(node, token)) ? 0 : -EIO;
+        }
+
+        co_return task_ok(co_await _volume.write_inode_async(node, token)) ? 0 : -EIO;
+    }
+
+    core::task<long> mount::remove_entry_async(inode_record& parent, const char* name,
+                                               inode_record& node, core::cltoken token) {
+        u32 removed = 0;
+
+        const long rc = task_code(co_await directory::remove_async(
+            _volume, _space, parent, name, removed, token));
+
+        if (rc < 0)
+            co_return rc;
+
+        if (removed != node.number)
+            co_return -EIO;
+
+        co_return task_code(co_await release_node_async(parent, node, token));
+    }
+
+    core::task<long> mount::rewrite_parent_entry_async(inode_record& directory_node,
+                                                       u32 parent, core::cltoken token) {
+        if (!directory_node.is_directory())
+            co_return -EINVAL;
+
+        if (directory_node.is_inline())
+            co_return directory_node.set_block_pointer(0, parent) ? 0 : -EIO;
+
+        co_return task_ok(
+            co_await directory::set_parent_async(_volume, directory_node, parent, token))
+            ? 0
+            : -EIO;
     }
 
     long mount::release_node(inode_record& parent, inode_record& node) {
@@ -3818,6 +4715,37 @@ namespace astia::ext4 {
         return false;
     }
 
+    core::task<bool> mount::descends_from_async(const inode_record& ancestor,
+                                                const inode_record& node,
+                                                core::cltoken       token) const {
+        inode_record current = node;
+
+        for (u32 depth = 0; depth < 64; ++depth) {
+            if (current.number == ancestor.number)
+                co_return true;
+
+            if (!current.is_directory())
+                co_return false;
+
+            u32 parent_number = 0;
+
+            inode_record parent;
+
+            if (!task_ok(co_await directory::parent_inode_async(_volume, current,
+                                                                parent_number, token)) ||
+                !task_ok(co_await _volume.read_inode_async(parent_number, parent, true,
+                                                           token)))
+                co_return false;
+
+            if (parent_number == current.number)
+                co_return false;
+
+            current = parent;
+        }
+
+        co_return false;
+    }
+
     long mount::rewrite_parent_entry(inode_record& directory_node, u32 parent) {
         if (!directory_node.is_directory())
             return -EINVAL;
@@ -3827,28 +4755,6 @@ namespace astia::ext4 {
 
         return directory::set_parent(_volume, directory_node, parent) ? 0 : -EIO;
     }
-
-    namespace {
-        /// Keep the journal from auto-committing mid-operation, so a rename
-        /// that cannot fit in one transaction fails without staging part of
-        /// the change.  Every early return clears the guard through the
-        /// destructor; an explicit commit (from finish(0)) still runs.
-        struct deferred_commit_guard {
-            explicit deferred_commit_guard(volume& v) : _volume(v) {
-                _volume.set_deferred_auto_commit(true);
-            }
-
-            ~deferred_commit_guard() {
-                _volume.set_deferred_auto_commit(false);
-            }
-
-            deferred_commit_guard(const deferred_commit_guard&)            = delete;
-            deferred_commit_guard& operator=(const deferred_commit_guard&) = delete;
-
-            private:
-            volume& _volume;
-        };
-    } // namespace
 
     long mount::rename_sync(const char* old_path, const char* new_path) {
         if (old_path == nullptr || new_path == nullptr)

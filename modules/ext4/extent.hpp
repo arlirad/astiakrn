@@ -14,6 +14,12 @@ namespace astia::ext4 {
                                                    inode_record& node, u32 logical,
                                                    u64&          physical,
                                                    core::cltoken token = {});
+        static core::task<bool> truncate_async(volume& v, space& alloc,
+                                               inode_record& node, u64 new_size,
+                                               core::cltoken token = {});
+        static core::task<bool> free_all_async(volume& v, space& alloc,
+                                               inode_record& node,
+                                               core::cltoken token = {});
         static u64              next_physical(const inode_record& node);
         static bool map_or_alloc(volume& v, space& alloc, inode_record& node, u32 logical,
                                  u64& physical);

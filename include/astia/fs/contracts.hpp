@@ -57,6 +57,16 @@ namespace astia::fs {
         public:
         virtual ~truncatable()                                            = default;
         virtual core::task<i64> truncate(u64 length, core::cltoken token) = 0;
+
+        /// Blocking bridge for the descriptor-level truncate_sync().  A
+        /// storage backend overrides it when its async truncate needs the
+        /// device pump the synchronous caller owns; the default keeps the
+        /// one-shot await_now() behaviour used by in-memory contracts.
+        virtual long truncate_sync(u64 length) {
+            (void) length;
+
+            return -ENOSYS;
+        }
     };
 
     class syncable {
