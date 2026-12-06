@@ -390,6 +390,78 @@ ASTIA_TEST(ext4_vfs_mount_read_stat_readdir_and_lifetime) {
     ASTIA_CHECK(astia::fs::unmount_type("/tmp/ext4") == 0);
 }
 
+ASTIA_TEST(ext4_vfs_async_metadata_contracts) {
+    initialize_runtime();
+    mount_fixture(fake_device, fake_file);
+
+    auto drive = [](auto& task) {
+        for (u32 i = 0; i < 100000 && !task.done(); ++i) {
+            task.resume();
+        }
+    };
+
+    auto type = astia::fs::node_type("/tmp/ext4/known.txt");
+
+    drive(type);
+
+    ASTIA_CHECK(type.done() && !type.failed() && type.value() != nullptr &&
+                *type.value() == astia::fs::directory_reg);
+
+    auto missing = astia::fs::node_type("/tmp/ext4/missing.txt");
+
+    drive(missing);
+
+    ASTIA_CHECK(missing.done() && !missing.failed() && missing.value() != nullptr &&
+                *missing.value() == astia::fs::directory_unknown);
+
+    astia::fs::node_metadata info{};
+
+    auto info_task = astia::fs::node_info("/tmp/ext4/known.txt", info);
+
+    drive(info_task);
+
+    ASTIA_CHECK(info_task.done() && !info_task.failed() && info_task.value() != nullptr &&
+                *info_task.value() == 0);
+    ASTIA_CHECK(info.type == astia::fs::directory_reg && info.inode == 12);
+    ASTIA_CHECK(info.mode.permissions().raw() == 0644);
+
+    char short_target[64]{};
+
+    auto link =
+        astia::fs::read_symlink("/tmp/ext4/known", short_target, sizeof short_target);
+
+    drive(link);
+
+    ASTIA_CHECK(link.done() && !link.failed() && link.value() != nullptr &&
+                *link.value() == 9);
+    ASTIA_CHECK(std::strcmp(short_target, "known.txt") == 0);
+
+    char long_target[80]{};
+
+    auto long_link =
+        astia::fs::read_symlink("/tmp/ext4/long", long_target, sizeof long_target);
+
+    drive(long_link);
+
+    ASTIA_CHECK(long_link.done() && !long_link.failed() && long_link.value() != nullptr &&
+                *long_link.value() == 64);
+
+    for (u32 i = 0; i < 64; ++i) {
+        ASTIA_CHECK(long_target[i] == static_cast<char>('a' + i % 26));
+    }
+
+    char tiny[8]{};
+
+    auto too_small = astia::fs::read_symlink("/tmp/ext4/long", tiny, sizeof tiny);
+
+    drive(too_small);
+
+    ASTIA_CHECK(too_small.done() && !too_small.failed() && too_small.value() != nullptr &&
+                *too_small.value() == -ENAMETOOLONG);
+
+    ASTIA_CHECK(astia::fs::unmount_type("/tmp/ext4") == 0);
+}
+
 ASTIA_TEST(devfs_mount_point_reports_a_directory_mode) {
     initialize_runtime();
 
@@ -494,6 +566,17 @@ ASTIA_TEST(ext4_vfs_reads_indexed_directory) {
     ASTIA_CHECK(astia::fs::read_directory_sync("/tmp/ext4", 2, name, sizeof name, &type,
                                                nullptr) == 1);
     ASTIA_CHECK(std::strcmp(name, "known.txt") == 0 && type == astia::fs::directory_reg);
+
+    // The indexed walk has its own async path (HTree probe plus leaf scan).
+    auto async_type = astia::fs::node_type("/tmp/ext4/known.txt");
+
+    for (u32 i = 0; i < 100000 && !async_type.done(); ++i) {
+        async_type.resume();
+    }
+
+    ASTIA_CHECK(async_type.done() && !async_type.failed() &&
+                async_type.value() != nullptr &&
+                *async_type.value() == astia::fs::directory_reg);
 
     known = {};
 
