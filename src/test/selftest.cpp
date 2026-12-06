@@ -2003,8 +2003,15 @@ namespace astia::test {
 
             open = {};
 
-            if (fs::unmount_type("/tmp") != 0 ||
-                fs::node_type("/tmp") != fs::directory_dir ||
+            const long unmount_rc = fs::unmount_type("/tmp");
+
+            const fs::file_type tmp_type = fs::node_type("/tmp");
+
+            // With a root archive /tmp is a real directory; a headless boot
+            // has no backing node at all.  Either way it must not report the
+            // tmpfs contents.
+            if (unmount_rc != 0 ||
+                (tmp_type != fs::directory_unknown && tmp_type != fs::directory_dir) ||
                 fs::mount_type("tmpfs", "/tmp") != 0) {
                 logs::error("mount lifecycle fail (teardown/remount)");
 
@@ -2017,8 +2024,13 @@ namespace astia::test {
                 return false;
             }
 
+            // A headless boot has no root to validate against and keeps the
+            // early-mount window open for devfs; only a rooted boot can prove
+            // that an unknown target is rejected.
+            const bool headless = fs::node_type("/") == fs::directory_unknown;
+
             if (fs::mount_type("tmpfs", "/tmp/.") != -EEXIST ||
-                fs::mount_type("tmpfs", "/does-not-exist") != -ENOENT ||
+                (!headless && fs::mount_type("tmpfs", "/does-not-exist") != -ENOENT) ||
                 fs::mount_type("tmpfs", "tmpfs") != -EINVAL ||
                 fs::make_directory("/tmp/nested",
                                    fs::creation_attributes{fs::file_permissions(0755),

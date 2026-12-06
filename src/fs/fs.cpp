@@ -848,7 +848,12 @@ namespace astia::fs {
 
         if (bootstrapping ||
             astia::atomic_ref<bool>(early_mounts).load(astia::memory_order::acquire)) {
-            if (!copy_path(checked_target, target))
+            // The early window skips the existence check, not path
+            // normalisation: "/tmp/." must still collide with "/tmp".
+            const long resolve_rc =
+                resolve_path(target, checked_target, sizeof checked_target, false);
+
+            if (resolve_rc < 0 && !copy_path(checked_target, target))
                 return -ENAMETOOLONG;
         }
         else if (string_equal(target, "/")) {

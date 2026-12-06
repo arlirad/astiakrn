@@ -22,6 +22,11 @@ command -v "$cpio" >/dev/null 2>&1 || {
 
 (
     cd "$root"
-    find "$@" -print | "$cpio" -o --format=newc --quiet >"$temporary"
+    # The kernel mounts tmpfs on /tmp and devfs on /dev after the root is
+    # installed, and it never creates their mount points.  Test archives
+    # therefore carry both directories.
+    mkdir -p tmp dev
+    find "$@" tmp dev -print | awk '!seen[$0]++' |
+        "$cpio" -o --format=newc --quiet >"$temporary"
 )
 mv -f "$temporary" "$output"
