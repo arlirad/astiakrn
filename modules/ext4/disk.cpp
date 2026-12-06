@@ -1927,11 +1927,53 @@ namespace astia::ext4 {
 
     core::task<bool> volume::write_bytes_async(u64 offset, const void* buffer, usz length,
                                                core::cltoken token) {
-        if (_failed)
+        if (_failed || _io.write == nullptr || (buffer == nullptr && length != 0))
             co_return false;
 
-        if (_hooks.crashed != nullptr && _hooks.crashed(_hooks.context))
+        if (offset > _io.size || length > _io.size - offset)
             co_return false;
+
+        const bool journal_crashed =
+            _hooks.crashed != nullptr && _hooks.crashed(_hooks.context);
+
+        if (_journal != nullptr) {
+            if (journal_crashed)
+                co_return false;
+
+            const u32 block_size_value = block_size();
+
+            if (length == 0)
+                co_return true;
+
+            if (block_size_value == 0 || block_size_value > 4096)
+                co_return false;
+
+            const auto* source = static_cast<const u8*>(buffer);
+
+            const u64 end   = offset + length;
+            u64       block = offset / block_size_value;
+            const u64 last  = (end - 1) / block_size_value;
+
+            for (; block <= last; ++block) {
+                u8        scratch[4096];
+                const u64 start = block * static_cast<u64>(block_size_value);
+                const u64 low   = offset > start ? offset : start;
+                const u64 high =
+                    end < start + block_size_value ? end : start + block_size_value;
+
+                if (!task_ok(co_await read_block_async(block, scratch, token)))
+                    co_return false;
+
+                for (u64 i = low; i < high; ++i) {
+                    scratch[i - start] = source[i - offset];
+                }
+
+                if (!task_ok(co_await write_block_async(block, scratch, token)))
+                    co_return false;
+            }
+
+            co_return true;
+        }
 
         auto result = co_await write_direct_bytes_async(offset, buffer, length, token);
 
