@@ -37,7 +37,7 @@ fi
 rm -rf "$staging"
 mkdir -p "$staging/mod"
 cp "$artifact_build/modules/ext4/ext4.km" "$staging/mod/ext4.km"
-(cd "$staging" && find mod -print | cpio -o -H newc > "$initrd")
+(cd "$staging" && mkdir -p dev tmp && find mod dev tmp -print | cpio -o -H newc > "$initrd")
 
 set +e
 timeout "$timeout_seconds" "$qemu" \

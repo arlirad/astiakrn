@@ -37,7 +37,7 @@ rm -rf "$staging"
 mkdir -p "$staging"
 mkdir -p "$staging/mod"
 cp "$artifact_build/modules/virtio-blk/virtio_blk.km" "$staging/mod/virtio_blk.km"
-(cd "$staging" && find mod -print | cpio -o -H newc > "$initrd")
+(cd "$staging" && mkdir -p dev tmp && find mod dev tmp -print | cpio -o -H newc > "$initrd")
 
 drive_readonly=
 if test "$readonly" = 1; then

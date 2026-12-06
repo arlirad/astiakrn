@@ -10,6 +10,24 @@ root=$1
 output=$2
 shift 2
 cpio=${ASTIA_CPIO:-cpio}
+
+# Every archive this script packs is a root filesystem.  The devfs module
+# mounts /dev and the initrd step mounts tmpfs on /tmp, and the kernel never
+# creates mount points, so ship empty mount points in the archive.
+for mount_point in dev tmp; do
+    mkdir -p "$root/$mount_point"
+
+    present=
+    for path in "$@"; do
+        if [ "$path" = "$mount_point" ]; then
+            present=1
+        fi
+    done
+
+    if [ -z "$present" ]; then
+        set -- "$@" "$mount_point"
+    fi
+done
 output_dir=$(CDPATH= cd -- "$(dirname -- "$output")" && pwd)
 output=$output_dir/$(basename -- "$output")
 temporary=$output.$$

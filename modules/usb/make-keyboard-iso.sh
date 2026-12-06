@@ -32,7 +32,7 @@ $cc $compile_flags -c "$source_dir/tests/usb_noop.c" -o "$work/noop.o"
 $cc $link_flags -o "$work/bin/init_libc" "$work/noop.o"
 
 cp "$module" "$work/mod/usb.km"
-(cd "$work" && find mod sbin bin -print |
+(cd "$work" && mkdir -p dev tmp && find mod sbin bin dev tmp -print |
     "$cpio" -o --format=newc --quiet) >"$stage/boot/initrd.cpio"
 
 cp "$kernel" "$stage/boot/astiakrn"

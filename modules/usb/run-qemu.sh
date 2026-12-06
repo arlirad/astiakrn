@@ -53,7 +53,7 @@ fi
 mkdir -p "$staging"
 mkdir -p "$staging/mod"
 cp "${ASTIA_USB_MODULE:-$artifact_build/modules/usb/usb.km}" "$staging/mod/usb.km"
-(cd "$staging" && find mod -print | cpio -o -H newc > "$initrd")
+(cd "$staging" && mkdir -p dev tmp && find mod dev tmp -print | cpio -o -H newc > "$initrd")
 
 rm -f "$log" "$trace"
 set +e

@@ -38,7 +38,7 @@ rm -rf "$staging"
 mkdir -p "$staging"
 mkdir -p "$staging/mod"
 cp "$artifact_build/modules/ip/ip.km" "$staging/mod/ip.km"
-(cd "$staging" && find mod -print | cpio -o -H newc > "$initrd")
+(cd "$staging" && mkdir -p dev tmp && find mod dev tmp -print | cpio -o -H newc > "$initrd")
 
 set +e
 timeout "$timeout_seconds" "$qemu" \
