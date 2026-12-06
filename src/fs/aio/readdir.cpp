@@ -63,12 +63,18 @@ namespace astia::io::aio::operations {
                 if (current == nullptr)
                     co_return -ESRCH;
 
+                auto resolved_result = co_await resolve_at(
+                    current, AT_FDCWD, path, resolved, sizeof resolved, true);
+
                 const long resolve_rc =
-                    resolve_path_for(current, path, resolved, sizeof resolved, true);
+                    resolved_result
+                        ? resolved_result.value
+                        : static_cast<long>(error_errno(resolved_result.error));
                 if (resolve_rc < 0)
                     co_return (i32) resolve_rc;
 
-                if (!directory_listable(current, resolved))
+                auto listable = co_await directory_listable(current, resolved);
+                if (!listable || !listable.value)
                     co_return -EACCES;
 
                 index = view.dirfd() < 0 ? 0 : static_cast<u64>(view.dirfd());
@@ -78,10 +84,17 @@ namespace astia::io::aio::operations {
             if (!out)
                 co_return -EFAULT;
 
-            rc = by_handle ? fs::read_directory(handle, index, result.name,
-                                                sizeof result.name, &type, &inode)
-                           : fs::read_directory(resolved, index, result.name,
-                                                sizeof result.name, &type, &inode);
+            optional<long> read_result;
+
+            if (by_handle)
+                read_result = co_await fs::read_directory(
+                    handle, index, result.name, sizeof result.name, &type, &inode);
+            else
+                read_result = co_await fs::read_directory(
+                    resolved, index, result.name, sizeof result.name, &type, &inode);
+
+            rc = read_result ? read_result.value
+                             : static_cast<long>(error_errno(read_result.error));
 
             result.type = static_cast<u32>(type);
             result.ino  = inode;

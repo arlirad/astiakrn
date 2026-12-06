@@ -198,7 +198,7 @@ namespace astia::fs::filesystems {
         const creation_attributes attributes{mode.permissions(), _lower->node_uid(dir),
                                              _lower->node_gid(dir)};
 
-        const long rc = _upper->mkdir(dir, attributes);
+        const long rc = _upper->mkdir_sync(dir, attributes);
 
         if (rc == -EEXIST && _upper->node_type_sync(dir) == directory_dir)
             return 0;
@@ -256,7 +256,7 @@ namespace astia::fs::filesystems {
 
         long error = 0;
 
-        auto target = _upper->open_creating(
+        auto target = _upper->open_creating_sync(
             path, ASTIA_AIO_O_WRONLY | ASTIA_AIO_O_CREAT | ASTIA_AIO_O_TRUNC, attributes,
             &error);
 
@@ -327,7 +327,7 @@ namespace astia::fs::filesystems {
 
         switch (type) {
         case file_type::directory:
-            rc = _upper->mkdir(path, attributes);
+            rc = _upper->mkdir_sync(path, attributes);
 
             break;
         case file_type::regular:
@@ -343,7 +343,7 @@ namespace astia::fs::filesystems {
                 return length;
 
             target[length] = '\0';
-            rc             = _upper->symlink(target, path, attributes);
+            rc             = _upper->symlink_sync(target, path, attributes);
 
             break;
         }
@@ -362,7 +362,8 @@ namespace astia::fs::filesystems {
 
         file_type type = directory_unknown;
 
-        const long entries = read_directory(path, 0, name, sizeof name, &type, nullptr);
+        const long entries =
+            read_directory_sync(path, 0, name, sizeof name, &type, nullptr);
 
         return entries == 0;
     }
@@ -398,8 +399,8 @@ namespace astia::fs::filesystems {
         return _upper->open_sync(path, flags, error);
     }
 
-    mm::shptr<open_file> overlay_mount::open_verified(const char* path, u32 flags,
-                                                      u64 inode, long* error) {
+    mm::shptr<open_file> overlay_mount::open_verified_sync(const char* path, u32 flags,
+                                                           u64 inode, long* error) {
         if (path == nullptr || path[0] != '/') {
             set_error(error, -EINVAL);
 
@@ -419,9 +420,8 @@ namespace astia::fs::filesystems {
         return open_sync(path, flags, error);
     }
 
-    mm::shptr<open_file>
-    overlay_mount::open_creating(const char* path, u32 flags,
-                                 const creation_attributes& attributes, long* error) {
+    mm::shptr<open_file> overlay_mount::open_creating_sync(
+        const char* path, u32 flags, const creation_attributes& attributes, long* error) {
         if (path == nullptr || path[0] != '/') {
             set_error(error, -EINVAL);
 
@@ -446,7 +446,7 @@ namespace astia::fs::filesystems {
             return {};
         }
 
-        auto file = _upper->open_creating(path, flags, attributes, error);
+        auto file = _upper->open_creating_sync(path, flags, attributes, error);
         if (file)
             whiteout_remove(path);
 
@@ -454,9 +454,9 @@ namespace astia::fs::filesystems {
     }
 
     mm::shptr<open_file>
-    overlay_mount::open_creating_verified(const char* path, u32 flags, u64 inode,
-                                          const creation_attributes& attributes,
-                                          long*                      error) {
+    overlay_mount::open_creating_verified_sync(const char* path, u32 flags, u64 inode,
+                                               const creation_attributes& attributes,
+                                               long*                      error) {
         if (inode != 0) {
             const u64 current = node_inode(path);
 
@@ -467,11 +467,11 @@ namespace astia::fs::filesystems {
             }
         }
 
-        return open_creating(path, flags, attributes, error);
+        return open_creating_sync(path, flags, attributes, error);
     }
 
-    long overlay_mount::read_directory(const char* path, u64 index, char* name,
-                                       u32 capacity, file_type* type, u64* inode) {
+    long overlay_mount::read_directory_sync(const char* path, u64 index, char* name,
+                                            u32 capacity, file_type* type, u64* inode) {
         if (path == nullptr || name == nullptr || type == nullptr || capacity == 0)
             return -EINVAL;
 
@@ -488,8 +488,8 @@ namespace astia::fs::filesystems {
 
         // Upper entries shadow the lower namespace and are enumerated first.
         for (u64 i = 0;; ++i) {
-            const long rc = _upper->read_directory(path, i, entry_name, sizeof entry_name,
-                                                   &entry_type, &entry_inode);
+            const long rc = _upper->read_directory_sync(
+                path, i, entry_name, sizeof entry_name, &entry_type, &entry_inode);
             if (rc <= 0) {
                 if (rc < 0 && rc != -ENOTDIR)
                     return rc;
@@ -525,8 +525,8 @@ namespace astia::fs::filesystems {
 
         // Lower entries the upper layer does not shadow.
         for (u64 i = 0;; ++i) {
-            const long rc = _lower->read_directory(path, i, entry_name, sizeof entry_name,
-                                                   &entry_type, &entry_inode);
+            const long rc = _lower->read_directory_sync(
+                path, i, entry_name, sizeof entry_name, &entry_type, &entry_inode);
             if (rc <= 0) {
                 if (rc < 0 && rc != -ENOTDIR)
                     return rc;
@@ -566,9 +566,9 @@ namespace astia::fs::filesystems {
         return 0;
     }
 
-    long overlay_mount::read_directory_node(u64 inode, u64 index, char* name,
-                                            u32 capacity, file_type* type,
-                                            u64* out_inode) {
+    long overlay_mount::read_directory_node_sync(u64 inode, u64 index, char* name,
+                                                 u32 capacity, file_type* type,
+                                                 u64* out_inode) {
         if (inode == 0)
             return -ENOENT;
 
@@ -579,10 +579,11 @@ namespace astia::fs::filesystems {
         if (rc < 0)
             return rc;
 
-        return read_directory(path, index, name, capacity, type, out_inode);
+        return read_directory_sync(path, index, name, capacity, type, out_inode);
     }
 
-    long overlay_mount::mkdir(const char* path, const creation_attributes& attributes) {
+    long overlay_mount::mkdir_sync(const char*                path,
+                                   const creation_attributes& attributes) {
         if (path == nullptr || path[0] != '/')
             return -EINVAL;
 
@@ -596,14 +597,15 @@ namespace astia::fs::filesystems {
         if (rc < 0)
             return rc;
 
-        rc = _upper->mkdir(path, attributes);
+        rc = _upper->mkdir_sync(path, attributes);
         if (rc == 0)
             whiteout_remove(path);
 
         return rc;
     }
 
-    long overlay_mount::mkfifo(const char* path, const creation_attributes& attributes) {
+    long overlay_mount::mkfifo_sync(const char*                path,
+                                    const creation_attributes& attributes) {
         if (path == nullptr || path[0] != '/')
             return -EINVAL;
 
@@ -617,18 +619,19 @@ namespace astia::fs::filesystems {
         if (rc < 0)
             return rc;
 
-        rc = _upper->mkfifo(path, attributes);
+        rc = _upper->mkfifo_sync(path, attributes);
         if (rc == 0)
             whiteout_remove(path);
 
         return rc;
     }
 
-    long overlay_mount::unlink(const char* path, bool directory) {
-        return unlink_verified(path, directory, 0);
+    long overlay_mount::unlink_sync(const char* path, bool directory) {
+        return unlink_verified_sync(path, directory, 0);
     }
 
-    long overlay_mount::unlink_verified(const char* path, bool directory, u64 inode) {
+    long overlay_mount::unlink_verified_sync(const char* path, bool directory,
+                                             u64 inode) {
         if (path == nullptr || path[0] != '/')
             return -EINVAL;
 
@@ -664,7 +667,7 @@ namespace astia::fs::filesystems {
             return -ENOTEMPTY;
 
         if (in_upper) {
-            const long rc = _upper->unlink(path, directory);
+            const long rc = _upper->unlink_sync(path, directory);
             if (rc < 0)
                 return rc;
         }
@@ -794,8 +797,8 @@ namespace astia::fs::filesystems {
         return rc;
     }
 
-    long overlay_mount::symlink(const char* target, const char* path,
-                                const creation_attributes& attributes) {
+    long overlay_mount::symlink_sync(const char* target, const char* path,
+                                     const creation_attributes& attributes) {
         if (target == nullptr || path == nullptr || path[0] != '/')
             return -EINVAL;
 
@@ -806,7 +809,7 @@ namespace astia::fs::filesystems {
         if (rc < 0)
             return rc;
 
-        rc = _upper->symlink(target, path, attributes);
+        rc = _upper->symlink_sync(target, path, attributes);
         if (rc == 0)
             whiteout_remove(path);
 

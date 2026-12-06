@@ -65,8 +65,8 @@ namespace astia::io::aio::operations {
             if (new_rc < 0)
                 co_return (i32) new_rc;
 
-            if (!parent_searchable(current, old_resolved) ||
-                !parent_writable(current, new_resolved))
+            if (!parent_searchable_sync(current, old_resolved) ||
+                !parent_writable_sync(current, new_resolved))
                 co_return -EACCES;
 
             co_return static_cast<i32>(

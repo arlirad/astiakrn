@@ -59,7 +59,7 @@ namespace {
 
     long write_all(mount& target, const char* path, const char* text,
                    astia::u32 flags = ASTIA_AIO_O_WRONLY | ASTIA_AIO_O_CREAT) {
-        auto file = target.open_creating(path, flags, attributes(0644));
+        auto file = target.open_creating_sync(path, flags, attributes(0644));
         if (!file)
             return -1;
 
@@ -96,8 +96,8 @@ namespace {
         file_type type = directory_unknown;
 
         for (astia::u64 index = 0;; ++index) {
-            const long rc =
-                target.read_directory(path, index, name, sizeof name, &type, nullptr);
+            const long rc = target.read_directory_sync(path, index, name, sizeof name,
+                                                       &type, nullptr);
             if (rc < 0)
                 return false;
 
@@ -158,7 +158,7 @@ ASTIA_TEST(overlay_creates_nodes_in_the_upper_layer) {
 
     fixture f;
 
-    ASTIA_CHECK(f.overlay.mkdir("/work", attributes(0755)) == 0);
+    ASTIA_CHECK(f.overlay.mkdir_sync("/work", attributes(0755)) == 0);
     ASTIA_CHECK(f.overlay.node_type_sync("/work") == file_type::directory);
     ASTIA_CHECK(write_all(f.overlay, "/work/notes.txt", "written-through-overlay") == 0);
 
@@ -181,7 +181,7 @@ ASTIA_TEST(overlay_symlink_applies_creation_attributes) {
     const creation_attributes link{file_permissions{0777}, astia::uid_t{3100},
                                    astia::gid_t{3101}};
 
-    ASTIA_CHECK(overlay.symlink("/target", "/link", link) == 0);
+    ASTIA_CHECK(overlay.symlink_sync("/target", "/link", link) == 0);
     ASTIA_CHECK(overlay.node_type_sync("/link") == file_type::symlink);
     ASTIA_CHECK(overlay.node_uid("/link") == astia::uid_t{3100});
     ASTIA_CHECK(overlay.node_gid("/link") == astia::gid_t{3101});
@@ -200,7 +200,7 @@ ASTIA_TEST(overlay_symlink_copy_up_keeps_lower_attributes) {
     const creation_attributes link{file_permissions{0700}, astia::uid_t{3150},
                                    astia::gid_t{3151}};
 
-    ASTIA_CHECK(lower.symlink("/target", "/link", link) == 0);
+    ASTIA_CHECK(lower.symlink_sync("/target", "/link", link) == 0);
 
     filesystems::overlay_mount overlay{&lower, new filesystems::tmpfs_mount()};
 
@@ -241,7 +241,7 @@ ASTIA_TEST(overlay_hides_deleted_lower_nodes) {
 
     fixture f;
 
-    ASTIA_CHECK(f.overlay.unlink("/etc/motd", false) == 0);
+    ASTIA_CHECK(f.overlay.unlink_sync("/etc/motd", false) == 0);
     ASTIA_CHECK(f.overlay.node_type_sync("/etc/motd") == directory_unknown);
     ASTIA_CHECK(!f.overlay.open_sync("/etc/motd", ASTIA_AIO_O_RDONLY));
     ASTIA_CHECK(!directory_contains(f.overlay, "/etc", "motd"));
@@ -261,17 +261,17 @@ ASTIA_TEST(overlay_enforces_directory_semantics) {
 
     fixture f;
 
-    ASTIA_CHECK(f.overlay.mkdir("/etc/astia", attributes(0755)) == -EEXIST);
-    ASTIA_CHECK(f.overlay.mkdir("/bin/sh", attributes(0755)) == -EEXIST);
-    ASTIA_CHECK(f.overlay.mkdir("/work", attributes(0755)) == 0);
+    ASTIA_CHECK(f.overlay.mkdir_sync("/etc/astia", attributes(0755)) == -EEXIST);
+    ASTIA_CHECK(f.overlay.mkdir_sync("/bin/sh", attributes(0755)) == -EEXIST);
+    ASTIA_CHECK(f.overlay.mkdir_sync("/work", attributes(0755)) == 0);
     ASTIA_CHECK(write_all(f.overlay, "/work/file", "x") == 0);
-    ASTIA_CHECK(f.overlay.mkdir("/work", attributes(0755)) == -EEXIST);
-    ASTIA_CHECK(f.overlay.unlink("/work", true) == -ENOTEMPTY);
-    ASTIA_CHECK(f.overlay.unlink("/work", false) == -EISDIR);
-    ASTIA_CHECK(f.overlay.unlink("/bin/sh", true) == -ENOTDIR);
-    ASTIA_CHECK(f.overlay.unlink("/work/file", true) == -ENOTDIR);
-    ASTIA_CHECK(f.overlay.unlink("/work/file", false) == 0);
-    ASTIA_CHECK(f.overlay.unlink("/work", true) == 0);
+    ASTIA_CHECK(f.overlay.mkdir_sync("/work", attributes(0755)) == -EEXIST);
+    ASTIA_CHECK(f.overlay.unlink_sync("/work", true) == -ENOTEMPTY);
+    ASTIA_CHECK(f.overlay.unlink_sync("/work", false) == -EISDIR);
+    ASTIA_CHECK(f.overlay.unlink_sync("/bin/sh", true) == -ENOTDIR);
+    ASTIA_CHECK(f.overlay.unlink_sync("/work/file", true) == -ENOTDIR);
+    ASTIA_CHECK(f.overlay.unlink_sync("/work/file", false) == 0);
+    ASTIA_CHECK(f.overlay.unlink_sync("/work", true) == 0);
 }
 
 ASTIA_TEST(overlay_renames_files_and_keeps_lower_hidden) {

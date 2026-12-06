@@ -13,15 +13,19 @@
 namespace astia::io::aio::operations {
     using namespace ::astia::io::aio::ring;
     using ::astia::io::aio::dispatch::directory_listable;
+    using ::astia::io::aio::dispatch::directory_listable_sync;
     using ::astia::io::aio::dispatch::file_for;
     using ::astia::io::aio::dispatch::file_size_limit_for;
-    using ::astia::io::aio::dispatch::owner_or_writable;
+    using ::astia::io::aio::dispatch::owner_or_writable_sync;
     using ::astia::io::aio::dispatch::parent_searchable;
+    using ::astia::io::aio::dispatch::parent_searchable_sync;
     using ::astia::io::aio::dispatch::parent_writable;
+    using ::astia::io::aio::dispatch::parent_writable_sync;
     using ::astia::io::aio::dispatch::resolve_at;
     using ::astia::io::aio::dispatch::resolve_at_sync;
     using ::astia::io::aio::dispatch::resolve_path_for;
     using ::astia::io::aio::dispatch::sticky_directory_allows;
+    using ::astia::io::aio::dispatch::sticky_directory_allows_sync;
 
     /// Copy a caller string into fixed kernel storage.  A missing terminator
     /// is only ENAMETOOLONG when the bounded source range is actually mapped;

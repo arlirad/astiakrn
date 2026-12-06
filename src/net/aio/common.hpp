@@ -17,7 +17,7 @@
 namespace astia::io::aio::operations {
     using namespace ::astia::io::aio::ring;
     using ::astia::io::aio::dispatch::file_for;
-    using ::astia::io::aio::dispatch::parent_writable;
+    using ::astia::io::aio::dispatch::parent_writable_sync;
     using ::astia::io::aio::dispatch::submit_socket_request;
 
     inline constexpr usz max_operation_bytes = ASTIA_AIO_MAX_OPERATION_BYTES;
@@ -88,7 +88,7 @@ namespace astia::io::aio::operations {
         if (search < 0)
             return search;
 
-        return parent_writable(current, path) ? 0 : -EACCES;
+        return parent_writable_sync(current, path) ? 0 : -EACCES;
     }
 
     inline long decode_unix_path(const astia_sockaddr& address, char* path,

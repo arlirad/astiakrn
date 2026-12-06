@@ -35,29 +35,30 @@ namespace astia::fs::filesystems {
 
         mm::shptr<open_file> open_sync(const char* path, u32 flags,
                                        long* error = nullptr) override;
-        mm::shptr<open_file> open_verified(const char* path, u32 flags, u64 inode,
-                                           long* error = nullptr) override;
-        mm::shptr<open_file> open_creating(const char* path, u32 flags,
-                                           const creation_attributes& attributes,
-                                           long* error = nullptr) override;
-        mm::shptr<open_file> open_creating_verified(const char* path, u32 flags,
-                                                    u64                        inode,
-                                                    const creation_attributes& attributes,
-                                                    long* error = nullptr) override;
-        long read_directory(const char* path, u64 index, char* name, u32 capacity,
-                            file_type* type, u64* inode) override;
-        long read_directory_node(u64 inode, u64 index, char* name, u32 capacity,
-                                 file_type* type, u64* out_inode) override;
-        long mkdir(const char* path, const creation_attributes& attributes) override;
-        long mkfifo(const char* path, const creation_attributes& attributes) override;
-        long unlink(const char* path, bool directory) override;
-        long unlink_verified(const char* path, bool directory, u64 inode) override;
+        mm::shptr<open_file> open_verified_sync(const char* path, u32 flags, u64 inode,
+                                                long* error = nullptr) override;
+        mm::shptr<open_file> open_creating_sync(const char* path, u32 flags,
+                                                const creation_attributes& attributes,
+                                                long* error = nullptr) override;
+        mm::shptr<open_file>
+             open_creating_verified_sync(const char* path, u32 flags, u64 inode,
+                                         const creation_attributes& attributes,
+                                         long*                      error = nullptr) override;
+        long read_directory_sync(const char* path, u64 index, char* name, u32 capacity,
+                                 file_type* type, u64* inode) override;
+        long read_directory_node_sync(u64 inode, u64 index, char* name, u32 capacity,
+                                      file_type* type, u64* out_inode) override;
+        long mkdir_sync(const char* path, const creation_attributes& attributes) override;
+        long mkfifo_sync(const char*                path,
+                         const creation_attributes& attributes) override;
+        long unlink_sync(const char* path, bool directory) override;
+        long unlink_verified_sync(const char* path, bool directory, u64 inode) override;
         long rename(const char* old_path, const char* new_path) override;
         long rename_verified(const char* old_path, const char* new_path,
                              u64 inode) override;
         long link(const char* old_path, const char* new_path) override;
-        long symlink(const char* target, const char* path,
-                     const creation_attributes& attributes) override;
+        long symlink_sync(const char* target, const char* path,
+                          const creation_attributes& attributes) override;
         long readlink_sync(const char* path, char* buffer, u32 capacity) const override;
 
         file_type       node_type_sync(const char* path) const override;

@@ -3580,6 +3580,8 @@ ASTIA_TEST(aio_parent_permission_handles_long_paths) {
         path[301 + i] = suffix[i];
     }
 
-    ASTIA_CHECK(aio::dispatch::parent_writable(astia::proc::current_process(), path));
-    ASTIA_CHECK(aio::dispatch::parent_searchable(astia::proc::current_process(), path));
+    ASTIA_CHECK(
+        aio::dispatch::parent_writable_sync(astia::proc::current_process(), path));
+    ASTIA_CHECK(
+        aio::dispatch::parent_searchable_sync(astia::proc::current_process(), path));
 }

@@ -88,8 +88,8 @@ namespace astia::ext4 {
         bool read_inode(u32 number, inode& result);
         bool map_file_block(const inode& node, u32 logical_block, u64& physical_block);
         bool read_file(const inode& node, u64 offset, void* buffer, usz length);
-        bool read_directory(const inode& node, directory_callback callback,
-                            void* context);
+        bool read_directory_sync(const inode& node, directory_callback callback,
+                                 void* context);
 
         static u32 crc32c(u32 seed, const void* data, usz length);
 

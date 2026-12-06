@@ -145,8 +145,8 @@ ASTIA_TEST(initrd_accepts_paths_at_path_max) {
 
     astia::u64 listed_inode = 1;
 
-    ASTIA_CHECK(mount.read_directory("/", 0, listed, sizeof listed, &listed_type,
-                                     &listed_inode) == 1);
+    ASTIA_CHECK(mount.read_directory_sync("/", 0, listed, sizeof listed, &listed_type,
+                                          &listed_inode) == 1);
     ASTIA_CHECK(listed_type == astia::fs::file_type::regular);
     ASTIA_CHECK(std::strcmp(listed, name) == 0);
     ASTIA_CHECK(listed_inode == 0);
@@ -207,15 +207,15 @@ ASTIA_TEST(initrd_mounts_zero_length_regular_files) {
     astia::fs::file_type type  = astia::fs::directory_unknown;
     astia::u64           inode = 1;
 
-    ASTIA_CHECK(mount.read_directory("/emptydir", 0, name, sizeof name, &type, &inode) ==
-                0);
+    ASTIA_CHECK(
+        mount.read_directory_sync("/emptydir", 0, name, sizeof name, &type, &inode) == 0);
 
     bool saw_empty  = false;
     bool saw_filled = false;
 
     for (astia::u64 index = 0;; ++index) {
         const long listed =
-            mount.read_directory("/", index, name, sizeof name, &type, &inode);
+            mount.read_directory_sync("/", index, name, sizeof name, &type, &inode);
         if (listed <= 0)
             break;
 
@@ -274,27 +274,27 @@ ASTIA_TEST(initrd_read_directory_reports_short_names) {
 
     ASTIA_CHECK(mount.add("a", astia::span<const astia::u8>(data, sizeof data)));
 
-    ASTIA_CHECK(mount.read_directory("/", 0, name, sizeof name, &type, &inode) == 1);
+    ASTIA_CHECK(mount.read_directory_sync("/", 0, name, sizeof name, &type, &inode) == 1);
     ASTIA_CHECK(std::strcmp(name, "a") == 0);
     ASTIA_CHECK(type == astia::fs::file_type::regular);
     ASTIA_CHECK(inode == 0);
-    ASTIA_CHECK(mount.read_directory("/", 1, name, sizeof name, &type, &inode) == 0);
+    ASTIA_CHECK(mount.read_directory_sync("/", 1, name, sizeof name, &type, &inode) == 0);
 }
 
 ASTIA_TEST(initrd_mount_is_read_only) {
     astia::fs::filesystems::initrd_mount mount;
 
     ASTIA_CHECK(mount.read_only());
-    ASTIA_CHECK(mount.mkdir("/x", astia::fs::creation_attributes{
-                                      astia::fs::default_directory_permissions,
-                                      astia::uid_t{}, astia::gid_t{}}) == -EROFS);
-    ASTIA_CHECK(mount.unlink("/x", false) == -EROFS);
+    ASTIA_CHECK(mount.mkdir_sync("/x", astia::fs::creation_attributes{
+                                           astia::fs::default_directory_permissions,
+                                           astia::uid_t{}, astia::gid_t{}}) == -EROFS);
+    ASTIA_CHECK(mount.unlink_sync("/x", false) == -EROFS);
     ASTIA_CHECK(mount.rename("/a", "/b") == -EROFS);
     ASTIA_CHECK(mount.link("/a", "/b") == -EROFS);
-    ASTIA_CHECK(mount.symlink("/a", "/b",
-                              astia::fs::creation_attributes{
-                                  astia::fs::default_symlink_permissions, astia::uid_t{},
-                                  astia::gid_t{}}) == -EROFS);
+    ASTIA_CHECK(mount.symlink_sync("/a", "/b",
+                                   astia::fs::creation_attributes{
+                                       astia::fs::default_symlink_permissions,
+                                       astia::uid_t{}, astia::gid_t{}}) == -EROFS);
     ASTIA_CHECK(mount.chmod("/a", astia::fs::default_file_permissions) == -EROFS);
     ASTIA_CHECK(mount.chmod_verified("/a", 1, astia::fs::default_file_permissions) ==
                 -EROFS);

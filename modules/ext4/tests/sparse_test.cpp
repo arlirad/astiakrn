@@ -191,7 +191,8 @@ namespace {
                    "register fake device"))
             return false;
 
-        if (!check(astia::fs::make_directory("/tmp/ext4", directory_attributes()) == 0,
+        if (!check(astia::fs::make_directory_sync("/tmp/ext4", directory_attributes()) ==
+                       0,
                    "create mount point"))
             return false;
 
@@ -456,8 +457,8 @@ namespace {
             mount_payload[index] = pattern_byte(index);
         }
 
-        if (!check(astia::fs::make_directory("/tmp/ext4/bigdir",
-                                             directory_attributes()) == 0,
+        if (!check(astia::fs::make_directory_sync("/tmp/ext4/bigdir",
+                                                  directory_attributes()) == 0,
                    "mkdir /bigdir"))
             return 1;
 

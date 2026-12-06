@@ -116,14 +116,19 @@ namespace astia::io::aio::dispatch {
         }
 
         bool credential_allows(proc::process* current, const fs::file_mode& mode,
-                               const char* path, fs::permission_bits want) {
+                               uid_t uid, gid_t gid, fs::permission_bits want) {
             // Root bypasses directory search and access checks, matching the
             // process_search_permission policy: no execute bit is required.
             if (current->euid() == 0)
                 return true;
 
-            return current->can_access(mode, fs::node_uid(path), fs::node_gid(path),
-                                       want);
+            return current->can_access(mode, uid, gid, want);
+        }
+
+        bool credential_allows(proc::process* current, const fs::file_mode& mode,
+                               const char* path, fs::permission_bits want) {
+            return credential_allows(current, mode, fs::node_uid(path),
+                                     fs::node_gid(path), want);
         }
 
         bool parent_directory(const char* path, char* parent) {
@@ -151,8 +156,8 @@ namespace astia::io::aio::dispatch {
             return true;
         }
 
-        bool parent_allows(proc::process* current, const char* path,
-                           fs::permission_bits want) {
+        bool parent_allows_sync(proc::process* current, const char* path,
+                                fs::permission_bits want) {
             if (current == nullptr || path == nullptr)
                 return false;
 
@@ -169,13 +174,13 @@ namespace astia::io::aio::dispatch {
             return credential_allows(current, mode, parent, want);
         }
 
-        bool parent_writable(proc::process* current, const char* path) {
-            return parent_allows(current, path, fs::permission_bits::write) &&
-                   parent_allows(current, path, fs::permission_bits::execute);
+        bool parent_writable_sync(proc::process* current, const char* path) {
+            return parent_allows_sync(current, path, fs::permission_bits::write) &&
+                   parent_allows_sync(current, path, fs::permission_bits::execute);
         }
 
-        bool parent_searchable(proc::process* current, const char* path) {
-            return parent_allows(current, path, fs::permission_bits::execute);
+        bool parent_searchable_sync(proc::process* current, const char* path) {
+            return parent_allows_sync(current, path, fs::permission_bits::execute);
         }
 
         /// Apply the sticky-directory ("save text") removal rule to one
@@ -183,7 +188,7 @@ namespace astia::io::aio::dispatch {
         /// remove or replace the entry; anyone else is refused.  A non-sticky
         /// parent, or a parent whose mode is unavailable, defers to the
         /// filesystem.
-        bool sticky_directory_allows(proc::process* current, const char* path) {
+        bool sticky_directory_allows_sync(proc::process* current, const char* path) {
             if (current == nullptr || path == nullptr)
                 return false;
 
@@ -213,8 +218,8 @@ namespace astia::io::aio::dispatch {
             return current->euid() == static_cast<u32>(fs::node_uid(path));
         }
 
-        bool node_allows(proc::process* current, const char* path,
-                         fs::permission_bits want) {
+        bool node_allows_sync(proc::process* current, const char* path,
+                              fs::permission_bits want) {
             if (current == nullptr || path == nullptr)
                 return false;
 
@@ -228,7 +233,7 @@ namespace astia::io::aio::dispatch {
             return credential_allows(current, mode, path, want);
         }
 
-        bool directory_listable(proc::process* current, const char* path) {
+        bool directory_listable_sync(proc::process* current, const char* path) {
             if (current == nullptr || path == nullptr)
                 return false;
 
@@ -239,11 +244,11 @@ namespace astia::io::aio::dispatch {
             if (!mode.exists() || !mode.is_directory())
                 return true;
 
-            return node_allows(current, path, fs::permission_bits::read) &&
-                   node_allows(current, path, fs::permission_bits::execute);
+            return node_allows_sync(current, path, fs::permission_bits::read) &&
+                   node_allows_sync(current, path, fs::permission_bits::execute);
         }
 
-        bool owner_or_writable(proc::process* current, const char* path) {
+        bool owner_or_writable_sync(proc::process* current, const char* path) {
             if (current == nullptr || path == nullptr)
                 return false;
 
@@ -257,6 +262,123 @@ namespace astia::io::aio::dispatch {
 
             return current->can_access(mode, fs::node_uid(path), fs::node_gid(path),
                                        fs::permission_bits::write);
+        }
+
+        core::task<bool> node_allows(proc::process* current, const char* path,
+                                     fs::permission_bits want) {
+            if (current == nullptr || path == nullptr)
+                co_return false;
+
+            fs::node_metadata info{};
+
+            auto result = co_await fs::node_info(path, info);
+
+            // A missing node has no credentials to check; leave ENOENT to the
+            // layer that owns the operation.
+            if (!result || result.value < 0)
+                co_return true;
+
+            co_return credential_allows(current, info.mode, info.uid, info.gid, want);
+        }
+
+        core::task<bool> parent_allows(proc::process* current, const char* path,
+                                       fs::permission_bits want) {
+            if (current == nullptr || path == nullptr)
+                co_return false;
+
+            char parent[fs::path_max]{};
+
+            if (!parent_directory(path, parent))
+                co_return false;
+
+            fs::node_metadata info{};
+
+            auto result = co_await fs::node_info(parent, info);
+
+            if (!result || result.value < 0 || !info.mode.is_directory())
+                co_return false;
+
+            co_return credential_allows(current, info.mode, info.uid, info.gid, want);
+        }
+
+        core::task<bool> parent_writable(proc::process* current, const char* path) {
+            auto write =
+                co_await parent_allows(current, path, fs::permission_bits::write);
+
+            if (!write || !write.value)
+                co_return false;
+
+            auto execute =
+                co_await parent_allows(current, path, fs::permission_bits::execute);
+
+            co_return execute&& execute.value;
+        }
+
+        core::task<bool> parent_searchable(proc::process* current, const char* path) {
+            auto execute =
+                co_await parent_allows(current, path, fs::permission_bits::execute);
+
+            co_return execute&& execute.value;
+        }
+
+        core::task<bool> sticky_directory_allows(proc::process* current,
+                                                 const char*    path) {
+            if (current == nullptr || path == nullptr)
+                co_return false;
+
+            char parent[fs::path_max]{};
+
+            if (!parent_directory(path, parent))
+                co_return false;
+
+            fs::node_metadata directory{};
+
+            auto directory_result = co_await fs::node_info(parent, directory);
+
+            if (!directory_result || directory_result.value < 0 ||
+                !directory.mode.is_sticky())
+                co_return true;
+
+            if (current->euid() == 0)
+                co_return true;
+
+            if (current->euid() == static_cast<u32>(directory.uid))
+                co_return true;
+
+            fs::node_metadata entry{};
+
+            auto entry_result = co_await fs::node_info(path, entry);
+
+            // A missing destination has no owner to protect; the filesystem
+            // reports ENOENT where the entry was meant to be removed.
+            if (!entry_result || entry_result.value < 0)
+                co_return true;
+
+            co_return current->euid() == static_cast<u32>(entry.uid);
+        }
+
+        core::task<bool> directory_listable(proc::process* current, const char* path) {
+            if (current == nullptr || path == nullptr)
+                co_return false;
+
+            fs::node_metadata info{};
+
+            auto result = co_await fs::node_info(path, info);
+
+            // Missing and non-directory targets are reported by the VFS so the
+            // handler does not turn ENOENT or ENOTDIR into EACCES.
+            if (!result || result.value < 0 || !info.mode.is_directory())
+                co_return true;
+
+            auto readable =
+                co_await node_allows(current, path, fs::permission_bits::read);
+            if (!readable || !readable.value)
+                co_return false;
+
+            auto searchable =
+                co_await node_allows(current, path, fs::permission_bits::execute);
+
+            co_return searchable&& searchable.value;
         }
 
         constexpr usz max_operation_bytes = ASTIA_AIO_MAX_OPERATION_BYTES;
@@ -1124,24 +1246,48 @@ namespace astia::io::aio::dispatch {
         return detail::resolve_path_for(current, path, out, capacity, follow_final);
     }
 
-    bool parent_writable(proc::process* current, const char* path) {
-        return detail::parent_writable(current, path);
+    bool parent_writable_sync(proc::process* current, const char* path) {
+        return detail::parent_writable_sync(current, path);
     }
 
-    bool parent_searchable(proc::process* current, const char* path) {
-        return detail::parent_searchable(current, path);
+    bool parent_searchable_sync(proc::process* current, const char* path) {
+        return detail::parent_searchable_sync(current, path);
     }
 
-    bool sticky_directory_allows(proc::process* current, const char* path) {
-        return detail::sticky_directory_allows(current, path);
+    bool sticky_directory_allows_sync(proc::process* current, const char* path) {
+        return detail::sticky_directory_allows_sync(current, path);
     }
 
-    bool directory_listable(proc::process* current, const char* path) {
-        return detail::directory_listable(current, path);
+    bool directory_listable_sync(proc::process* current, const char* path) {
+        return detail::directory_listable_sync(current, path);
     }
 
-    bool owner_or_writable(proc::process* current, const char* path) {
-        return detail::owner_or_writable(current, path);
+    bool owner_or_writable_sync(proc::process* current, const char* path) {
+        return detail::owner_or_writable_sync(current, path);
+    }
+
+    core::task<bool> parent_writable(proc::process* current, const char* path) {
+        auto result = co_await detail::parent_writable(current, path);
+
+        co_return result&& result.value;
+    }
+
+    core::task<bool> parent_searchable(proc::process* current, const char* path) {
+        auto result = co_await detail::parent_searchable(current, path);
+
+        co_return result&& result.value;
+    }
+
+    core::task<bool> sticky_directory_allows(proc::process* current, const char* path) {
+        auto result = co_await detail::sticky_directory_allows(current, path);
+
+        co_return result&& result.value;
+    }
+
+    core::task<bool> directory_listable(proc::process* current, const char* path) {
+        auto result = co_await detail::directory_listable(current, path);
+
+        co_return result&& result.value;
     }
 
     bool submit_socket_request(ring::ring_slot& slot, astia_rings* ring,

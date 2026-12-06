@@ -696,8 +696,8 @@ namespace astia::ext4 {
         return true;
     }
 
-    bool reader::read_directory(const inode& node, directory_callback callback,
-                                void* context) {
+    bool reader::read_directory_sync(const inode& node, directory_callback callback,
+                                     void* context) {
         if (node.type() != node_type_sync::directory || callback == nullptr)
             return fail(error::unsupported_feature);
 

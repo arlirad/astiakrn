@@ -141,7 +141,7 @@ ASTIA_TEST(tmpfs_truncate_then_sparse_write_hides_previous_pages) {
     ASTIA_CHECK(all_zero(buffer, 0, hole));
     ASTIA_CHECK(buffer[hole] == marker);
 
-    ASTIA_CHECK(mount.unlink("/reused", false) == 0);
+    ASTIA_CHECK(mount.unlink_sync("/reused", false) == 0);
 
     file = {};
 

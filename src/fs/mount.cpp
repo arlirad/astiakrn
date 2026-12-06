@@ -18,8 +18,8 @@ namespace astia::fs {
         co_return open_sync(path, flags, error);
     }
 
-    mm::shptr<open_file> mount::open_verified(const char* path, u32 flags, u64 inode,
-                                              long* error) {
+    mm::shptr<open_file> mount::open_verified_sync(const char* path, u32 flags, u64 inode,
+                                                   long* error) {
         auto result = open_sync(path, flags, error);
         if (!result)
             return {};
@@ -39,50 +39,51 @@ namespace astia::fs {
         return result;
     }
 
-    mm::shptr<open_file> mount::open_creating(const char* path, u32 flags,
-                                              const creation_attributes& attributes,
-                                              long*                      error) {
+    mm::shptr<open_file> mount::open_creating_sync(const char* path, u32 flags,
+                                                   const creation_attributes& attributes,
+                                                   long*                      error) {
         (void) attributes;
 
         return open_sync(path, flags, error);
     }
 
     mm::shptr<open_file>
-    mount::open_creating_verified(const char* path, u32 flags, u64 inode,
-                                  const creation_attributes& attributes, long* error) {
+    mount::open_creating_verified_sync(const char* path, u32 flags, u64 inode,
+                                       const creation_attributes& attributes,
+                                       long*                      error) {
         (void) attributes;
 
-        return open_verified(path, flags, inode, error);
+        return open_verified_sync(path, flags, inode, error);
     }
 
-    long mount::read_directory(const char*, u64, char*, u32, file_type*, u64*) {
+    long mount::read_directory_sync(const char*, u64, char*, u32, file_type*, u64*) {
         return -ENOSYS;
     }
 
-    long mount::read_directory_node(u64 inode, u64 index, char* name, u32 capacity,
-                                    file_type* type, u64* out_inode) {
+    long mount::read_directory_node_sync(u64 inode, u64 index, char* name, u32 capacity,
+                                         file_type* type, u64* out_inode) {
         char path[path_max]{};
 
         const long rc = node_path(inode, path, sizeof path);
         if (rc < 0)
             return rc;
 
-        return read_directory(path, index, name, capacity, type, out_inode);
+        return read_directory_sync(path, index, name, capacity, type, out_inode);
     }
 
-    long mount::mkdir(const char*, const creation_attributes&) {
+    long mount::mkdir_sync(const char*, const creation_attributes&) {
         return -ENOSYS;
     }
 
-    long mount::mkfifo(const char*, const creation_attributes&) {
+    long mount::mkfifo_sync(const char*, const creation_attributes&) {
         return -ENOSYS;
     }
 
-    long mount::unlink(const char*, bool) {
+    long mount::unlink_sync(const char*, bool) {
         return -ENOSYS;
     }
 
-    long mount::unlink_verified(const char* path, bool directory, u64 inode) {
+    long mount::unlink_verified_sync(const char* path, bool directory, u64 inode) {
         if (inode != 0) {
             const u64 actual = node_inode(path);
 
@@ -90,7 +91,7 @@ namespace astia::fs {
                 return -EAGAIN;
         }
 
-        return unlink(path, directory);
+        return unlink_sync(path, directory);
     }
 
     long mount::rename(const char*, const char*) {
@@ -142,6 +143,57 @@ namespace astia::fs {
         co_return readlink_sync(path, buffer, capacity);
     }
 
+    core::task<long> mount::read_directory(const char* path, u64 index, char* name,
+                                           u32 capacity, file_type* type, u64* inode) {
+        co_return read_directory_sync(path, index, name, capacity, type, inode);
+    }
+
+    core::task<long> mount::read_directory_node(u64 inode, u64 index, char* name,
+                                                u32 capacity, file_type* type,
+                                                u64* out_inode) {
+        co_return read_directory_node_sync(inode, index, name, capacity, type, out_inode);
+    }
+
+    core::task<long> mount::mkdir(const char*                path,
+                                  const creation_attributes& attributes) {
+        co_return mkdir_sync(path, attributes);
+    }
+
+    core::task<long> mount::mkfifo(const char*                path,
+                                   const creation_attributes& attributes) {
+        co_return mkfifo_sync(path, attributes);
+    }
+
+    core::task<long> mount::unlink(const char* path, bool directory) {
+        co_return unlink_sync(path, directory);
+    }
+
+    core::task<long> mount::unlink_verified(const char* path, bool directory, u64 inode) {
+        co_return unlink_verified_sync(path, directory, inode);
+    }
+
+    core::task<long> mount::symlink(const char* target, const char* path,
+                                    const creation_attributes& attributes) {
+        co_return symlink_sync(target, path, attributes);
+    }
+
+    core::task<mm::shptr<open_file>> mount::open_verified(const char* path, u32 flags,
+                                                          u64 inode, long* error) {
+        co_return open_verified_sync(path, flags, inode, error);
+    }
+
+    core::task<mm::shptr<open_file>>
+    mount::open_creating(const char* path, u32 flags,
+                         const creation_attributes& attributes, long* error) {
+        co_return open_creating_sync(path, flags, attributes, error);
+    }
+
+    core::task<mm::shptr<open_file>>
+    mount::open_creating_verified(const char* path, u32 flags, u64 inode,
+                                  const creation_attributes& attributes, long* error) {
+        co_return open_creating_verified_sync(path, flags, inode, attributes, error);
+    }
+
     file_mode mount::node_mode(const char*) const {
         return {};
     }
@@ -188,7 +240,7 @@ namespace astia::fs {
         return chown(path, uid, gid);
     }
 
-    long mount::symlink(const char*, const char*, const creation_attributes&) {
+    long mount::symlink_sync(const char*, const char*, const creation_attributes&) {
         return -ENOSYS;
     }
 
