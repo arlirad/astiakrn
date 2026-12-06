@@ -16,6 +16,7 @@
 
 #include "hid_keyboard.hpp"
 #include "mmio_width.hpp"
+#include "ncm.hpp"
 #include "rndis.hpp"
 
 #include <new>
@@ -207,6 +208,11 @@ namespace astia::usb::xhci {
             bool                      rndis_registered_       = false;
             bool                      rndis_polling_          = false;
             uint32_t                  rndis_request_id_       = 1;
+            bool                      ncm_mode_               = false;
+            uint32_t                  ncm_in_max_             = 0;
+            uint32_t                  ncm_out_max_            = 0;
+            uint16_t                  ncm_control_interface_  = 0;
+            uint16_t                  ncm_data_interface_     = 0;
 
             void abandon_dma() {
                 interrupt_memory_.abandon();
@@ -537,7 +543,7 @@ namespace astia::usb::xhci {
 
                 uint64_t       command_address = 0;
                 const uint32_t control         = trb_type_bits(trb_type::address_device) |
-                                         (block_address ? address_bsr : 0u);
+                                                 (block_address ? address_bsr : 0u);
 
                 if (!enqueue_command(slot, input_memory_.physical(), control,
                                      command_address) ||
@@ -829,7 +835,8 @@ namespace astia::usb::xhci {
                 auto* self = static_cast<controller*>(context);
 
                 self->rndis_rx_owned_ = false;
-                (void) self->submit_rndis_rx();
+                (void) (self->ncm_mode_ ? self->submit_ncm_rx()
+                                        : self->submit_rndis_rx());
             }
 
             bool rndis_control_out(const uint8_t* message, uint16_t length) {
@@ -842,6 +849,69 @@ namespace astia::usb::xhci {
 
                 return control_transfer(slot_, setup, 64, const_cast<uint8_t*>(message),
                                         length) == length;
+            }
+
+            int ncm_control_transfer(uint8_t request_type, uint8_t request,
+                                     uint16_t value, void* buffer, uint16_t length) {
+                const setup_packet setup{request_type, request, value,
+                                         ncm_control_interface_, length};
+
+                return control_transfer(slot_, setup, 64, static_cast<uint8_t*>(buffer),
+                                        length);
+            }
+
+            bool initialize_ncm_protocol() {
+                uint8_t parameters[28]{};
+                uint8_t address[6]{};
+
+                if (ncm_control_transfer(0xa1, ncm::request_get_ntb_parameters, 0,
+                                         parameters, sizeof parameters) !=
+                        static_cast<int>(sizeof parameters) ||
+                    !ncm::parse_parameters(parameters, sizeof parameters, ncm_in_max_,
+                                           ncm_out_max_) ||
+                    ncm_control_transfer(0xa1, ncm::request_get_net_address, 0, address,
+                                         sizeof address) !=
+                        static_cast<int>(sizeof address))
+                    return false;
+
+                ncm_in_max_  = ncm_in_max_ > astia::mm::page_size ? astia::mm::page_size
+                                                                  : ncm_in_max_;
+                ncm_out_max_ = ncm_out_max_ > astia::mm::page_size ? astia::mm::page_size
+                                                                   : ncm_out_max_;
+
+                if (ncm_in_max_ < 2048 || ncm_out_max_ < 2048)
+                    return false;
+
+                if (ncm_control_transfer(0x21, ncm::request_set_ntb_format, 0, nullptr,
+                                         0) < 0)
+                    return false;
+
+                uint8_t input_size[4]{};
+                ncm::make_ntb_input_size(input_size, ncm_in_max_);
+
+                if (ncm_control_transfer(0x21, ncm::request_set_ntb_input_size, 0,
+                                         input_size, sizeof input_size) !=
+                    static_cast<int>(sizeof input_size))
+                    return false;
+
+                if (ncm_control_transfer(0x21, ncm::request_set_packet_filter,
+                                         ncm::packet_filter_directed |
+                                             ncm::packet_filter_multicast |
+                                             ncm::packet_filter_all_multicast |
+                                             ncm::packet_filter_broadcast,
+                                         nullptr, 0) < 0)
+                    return false;
+
+                rndis_device_.initialize("ncm", this);
+                rndis_device_.set_kind(astia::net::link_kind::ethernet);
+                rndis_device_.set_mac(address);
+                rndis_device_.set_mtu(1500);
+                rndis_device_.add_link_flags(astia::net::link_up);
+                rndis_device_.set_generation(1);
+                ncm_mode_    = true;
+                rndis_ready_ = true;
+
+                return true;
             }
 
             int rndis_control_in(uint8_t* response, uint16_t capacity) {
@@ -953,8 +1023,11 @@ namespace astia::usb::xhci {
 
                 transfer_handle handle{};
 
+                const uint32_t receive_capacity =
+                    ncm_mode_ && ncm_in_max_ != 0 ? ncm_in_max_ : astia::mm::page_size;
+
                 if (!rndis_bulk_in_.submit(rndis_rx_buffer_, rndis_rx_buffer_physical_,
-                                           astia::mm::page_size, 0, handle))
+                                           receive_capacity, 0, handle))
                     return false;
 
                 const trb* descriptor = rndis_bulk_in_.descriptor(handle);
@@ -1014,6 +1087,46 @@ namespace astia::usb::xhci {
                 return true;
             }
 
+            bool submit_ncm_rx() {
+                return submit_rndis_rx();
+            }
+
+            bool submit_ncm_tx(const astia::net::tx_request& request) {
+                if (rndis_bulk_out_pending_ || rndis_tx_buffer_ == nullptr ||
+                    request.data == nullptr || request.length == 0)
+                    return false;
+
+                uint32_t block_length = 0;
+
+                if (!ncm::make_ntb16(rndis_tx_buffer_, ncm_out_max_, request.data,
+                                     request.length, block_length))
+                    return false;
+
+                transfer_handle handle{};
+
+                if (!rndis_bulk_out_.submit(rndis_tx_buffer_, rndis_tx_buffer_physical_,
+                                            block_length, 0, handle))
+                    return false;
+
+                const trb* descriptor = rndis_bulk_out_.descriptor(handle);
+                auto*      ring       = static_cast<trb*>(network_memory_.data());
+
+                if (descriptor == nullptr)
+                    return false;
+
+                ring[0] = *descriptor;
+                ring[1] = make_link_trb(rndis_bulk_out_ring_physical_,
+                                        (descriptor->control.get() & trb_cycle) != 0);
+
+                rndis_active_tx_         = request;
+                rndis_bulk_out_transfer_ = handle;
+                rndis_bulk_out_pending_  = true;
+
+                memory_barrier();
+                doorbells_.write<uint32_t>(slot_ * 4, rndis_bulk_out_id_);
+                return true;
+            }
+
             void service_rndis_locked() {
                 for (unsigned spin = 0; spin < event_capacity; ++spin) {
                     trb event{};
@@ -1052,8 +1165,13 @@ namespace astia::usb::xhci {
                             uint32_t data_offset = 0;
                             uint32_t data_length = 0;
 
-                            if (rndis::packet_view(rndis_rx_buffer_, actual, data_offset,
-                                                   data_length)) {
+                            const bool packet_valid =
+                                ncm_mode_ ? ncm::packet_view(rndis_rx_buffer_, actual,
+                                                             data_offset, data_length)
+                                          : rndis::packet_view(rndis_rx_buffer_, actual,
+                                                               data_offset, data_length);
+
+                            if (packet_valid) {
                                 rndis_rx_owned_ = true;
                                 astia::net::packet_view packet{};
                                 packet.first = astia::span<const astia::u8>(
@@ -1087,8 +1205,13 @@ namespace astia::usb::xhci {
                 if (!rndis_bulk_out_pending_) {
                     astia::net::tx_request request{};
 
-                    if (rndis_device_.tx().dequeue(request))
-                        (void) submit_rndis_tx(request);
+                    if (rndis_device_.tx().dequeue(request)) {
+                        const bool submitted =
+                            ncm_mode_ ? submit_ncm_tx(request) : submit_rndis_tx(request);
+
+                        if (!submitted)
+                            (void) rndis_device_.tx().complete(request, -22);
+                    }
                 }
             }
 
@@ -1195,6 +1318,44 @@ namespace astia::usb::xhci {
                 rndis_device_.tx().set_quiesce(&controller::rndis_quiesce_tx, this);
                 rndis_device_.tx().set_kick(&controller::rndis_kick_tx, this);
 
+                return true;
+            }
+
+            bool start_ncm(uint8_t port, const device_model& device) {
+                if (device.configuration_count == 0)
+                    return false;
+
+                ncm::interface_pair pair{};
+
+                if (!ncm::find_interface_pair(device.configurations[0], pair))
+                    return false;
+
+                const endpoint_model* bulk_in  = ncm::bulk_in_endpoint(*pair.data);
+                const endpoint_model* bulk_out = ncm::bulk_out_endpoint(*pair.data);
+
+                if (pair.data->alternate != 0) {
+                    const setup_packet set_interface{0x01, 0x0b, pair.data->alternate,
+                                                     pair.data->number, 0};
+
+                    if (control_transfer(slot_, set_interface,
+                                         device.descriptor.max_packet_size0, nullptr,
+                                         0) < 0)
+                        return false;
+                }
+
+                if (!configure_rndis_endpoints(slot_, port, device.speed,
+                                               device.descriptor.max_packet_size0,
+                                               *bulk_in, *bulk_out))
+                    return false;
+
+                ncm_control_interface_ = pair.control->number;
+                ncm_data_interface_    = pair.data->number;
+
+                if (!initialize_ncm_protocol())
+                    return false;
+
+                rndis_device_.tx().set_quiesce(&controller::rndis_quiesce_tx, this);
+                rndis_device_.tx().set_kick(&controller::rndis_kick_tx, this);
                 return true;
             }
 
@@ -1410,6 +1571,10 @@ namespace astia::usb::xhci {
 
             bool start_rndis_device(uint8_t port, const device_model& device) {
                 return start_rndis(port, device);
+            }
+
+            bool start_ncm_device(uint8_t port, const device_model& device) {
+                return start_ncm(port, device);
             }
 
             bool register_rndis_device() {
@@ -1924,6 +2089,31 @@ namespace astia::usb::xhci {
                             }
                             else {
                                 astia::module::log("usb", "rndis unavailable");
+
+                                if (controller_instance.start_ncm_device(port, *model)) {
+                                    if (!controller_instance.register_rndis_device()) {
+                                        astia::module::log("usb",
+                                                           "ncm network setup failed");
+                                        delete model;
+                                        controller_instance.stop();
+                                        co_return -ENODEV;
+                                    }
+
+                                    (void) co_await astia::net::bus::bind(
+                                        controller_instance.rndis_device());
+
+                                    if (!controller_instance.activate_rndis_device()) {
+                                        astia::module::log("usb",
+                                                           "ncm data setup failed");
+                                        delete model;
+                                        controller_instance.stop();
+                                        controller_instance.unregister_rndis();
+                                        co_return -ENODEV;
+                                    }
+                                }
+                                else {
+                                    astia::module::log("usb", "ncm unavailable");
+                                }
                             }
                         }
 
