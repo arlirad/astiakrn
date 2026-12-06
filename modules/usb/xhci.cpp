@@ -1589,15 +1589,20 @@ namespace astia::usb::xhci {
 
             private:
             bool reset_port(uint8_t port, usb_speed& speed) override {
-                if (port == 0 || port > capabilities_.max_ports)
+                if (port == 0 || port > capabilities_.max_ports) {
+                    astia::module::log_u64("usb", "port invalid", port);
                     return false;
+                }
 
                 const unsigned offset = operational(0x400 + (port - 1) * 0x10);
 
                 uint32_t status = common_.read<uint32_t>(offset);
+                astia::module::log_u64("usb", "port status", status);
 
-                if ((status & port_connected) == 0)
+                if ((status & port_connected) == 0) {
+                    astia::module::log_u64("usb", "port disconnected", port);
                     return false;
+                }
 
                 common_.write<uint32_t>(offset, status | port_reset);
 
@@ -1610,8 +1615,10 @@ namespace astia::usb::xhci {
                     asm volatile("pause");
                 }
 
-                if ((status & port_reset) != 0 || (status & port_enabled) == 0)
+                if ((status & port_reset) != 0 || (status & port_enabled) == 0) {
+                    astia::module::log_u64("usb", "port reset failed", status);
                     return false;
+                }
 
                 const uint8_t value =
                     static_cast<uint8_t>((status >> port_speed_shift) & 0xfu);
@@ -1638,9 +1645,11 @@ namespace astia::usb::xhci {
 
                     break;
                 default:
+                    astia::module::log_u64("usb", "port speed unsupported", value);
                     return false;
                 }
 
+                astia::module::log_u64("usb", "port reset ok", port);
                 return true;
             }
 
@@ -1731,6 +1740,8 @@ namespace astia::usb::xhci {
                             ? control_.result(handle)
                             : -5;
                     if (result < 0) {
+                        astia::module::log_u64("usb", "control transfer failed",
+                                               static_cast<astia::u64>(-result));
                         recover_control_endpoint(slot);
                         (void) control_.release(handle);
 
@@ -1775,6 +1786,7 @@ namespace astia::usb::xhci {
 
                 (void) control_.release(handle);
 
+                astia::module::log("usb", "control transfer timeout");
                 return static_cast<int>(transfer_timeout);
             }
 
@@ -1791,39 +1803,61 @@ namespace astia::usb::xhci {
             }
 
             bool enumerate(uint8_t port, device_model& result) {
-                if (!started_ || enumerating_)
+                if (!started_ || enumerating_) {
+                    astia::module::log_u64("usb", "enumeration rejected", port);
                     return false;
+                }
 
                 exclusive_scope scope(enumerating_);
 
                 const uint8_t address =
                     next_address_ == 0 || next_address_ > 127 ? 1 : next_address_++;
 
-                return enumerator_.run(port, address, result);
+                const bool success = enumerator_.run(port, address, result);
+
+                astia::module::log_u64(
+                    "usb", success ? "enumeration ok" : "enumeration failed", port);
+                if (success)
+                    astia::module::log_u64("usb", "configuration count",
+                                           result.configuration_count);
+
+                return success;
             }
 
             public:
             int start(astia::hw::pci_device* device) {
+                astia::module::log("usb", "xhci start");
+
                 if (started_ || quarantined_ || device == nullptr || !pci_match(device))
                     return -19;
+
+                const uint64_t bdf = static_cast<uint64_t>(device->bdf.bus) << 16 |
+                                     static_cast<uint64_t>(device->bdf.device) << 8 |
+                                     static_cast<uint64_t>(device->bdf.function);
+                astia::module::log_u64("usb", "xhci pci bdf", bdf);
 
                 pci_                = device;
                 original_command_   = astia::hw::pci_read16(pci_, 0x04);
                 bus_master_changed_ = (original_command_ & (1u << 2)) == 0;
 
-                if (!astia::hw::pci_enable_bus_master(pci_))
+                if (!astia::hw::pci_enable_bus_master(pci_)) {
+                    astia::module::log("usb", "xhci bus mastering failed");
                     return rollback_pci(), -19;
+                }
 
                 if (pci_->interrupt.msix)
                     original_msix_ = astia::hw::pci_read16(
                         pci_, static_cast<uint16_t>(pci_->interrupt.capability + 2));
 
-                if (!astia::hw::pci_disable_msix(pci_))
+                if (!astia::hw::pci_disable_msix(pci_)) {
+                    astia::module::log("usb", "xhci MSI-X disable failed");
                     return rollback_pci(), -19;
+                }
 
                 msix_modified_ = pci_->interrupt.msix;
 
                 if (!map_bar(*pci_, bar_)) {
+                    astia::module::log("usb", "xhci BAR map failed");
                     rollback_pci();
 #ifdef ASTIA_USB_TEST_BAR_MAP_FAILURE
                     const uint16_t control = astia::hw::pci_read16(
@@ -1844,8 +1878,10 @@ namespace astia::usb::xhci {
                 const uint64_t mapped = bar_.base();
                 const uint64_t size   = bar_.length();
 
-                if (mapped == 0 || size < 0x800)
+                if (mapped == 0 || size < 0x800) {
+                    astia::module::log_u64("usb", "xhci BAR too small", size);
                     return rollback_pci(), -95;
+                }
 
                 astia::module::log("usb", "xhci bar mapped");
 
@@ -2047,9 +2083,12 @@ namespace astia::usb::xhci {
 
             astia::core::task<astia::i64>
             probe(const astia::hw::device_info& info) override {
+                astia::module::log("usb", "xhci driver probe");
                 const auto* pci = astia::hw::pci_device_info::get(info);
-                if (pci == nullptr)
+                if (pci == nullptr) {
+                    astia::module::log("usb", "xhci probe has no PCI device");
                     co_return -ENODEV;
+                }
                 auto* stable = astia::hw::pci_devices().find(pci->device().bdf);
                 if (stable == nullptr || controller_instance.start(stable) != 0) {
                     astia::module::log("usb", "xhci start failed");
@@ -2065,9 +2104,26 @@ namespace astia::usb::xhci {
                 for (uint8_t port = 1; port <= controller_instance.max_ports(); ++port)
                     if (controller_instance.enumerate_port(port, *model) == 0) {
                         astia::module::log_u64("usb", "xhci port enumerated", port);
+                        for (unsigned index = 0;
+                             index < model->configurations[0].interface_descriptors;
+                             ++index) {
+                            const interface_model& interface =
+                                model->configurations[0].interfaces[index];
+                            const uint64_t descriptor =
+                                static_cast<uint64_t>(interface.interface_class) |
+                                (static_cast<uint64_t>(interface.interface_subclass)
+                                 << 8) |
+                                (static_cast<uint64_t>(interface.interface_protocol)
+                                 << 16) |
+                                (static_cast<uint64_t>(interface.alternate) << 24) |
+                                (static_cast<uint64_t>(interface.endpoint_count) << 32);
+                            astia::module::log_u64(
+                                "usb", "interface class/subclass/protocol", descriptor);
+                        }
 
                         if (controller_instance.start_keyboard(port, *model) != 0) {
                             astia::module::log("usb", "keyboard unavailable");
+                            astia::module::log("usb", "trying RNDIS");
 
                             if (controller_instance.start_rndis_device(port, *model)) {
                                 if (!controller_instance.register_rndis_device()) {
@@ -2091,6 +2147,7 @@ namespace astia::usb::xhci {
                             }
                             else {
                                 astia::module::log("usb", "rndis unavailable");
+                                astia::module::log("usb", "trying NCM");
 
                                 if (controller_instance.start_ncm_device(port, *model)) {
                                     if (!controller_instance.register_rndis_device()) {
@@ -2161,10 +2218,13 @@ namespace astia::usb::xhci {
 astia::core::task<void> module_main() {
     astia::hw::driver_handle handle{};
 
-    co_return astia::hw::drivers().register_driver(
+    astia::module::log("usb", "xhci module init");
+    const int result = astia::hw::drivers().register_driver(
         astia::usb::xhci::driver, handle, astia::hw::kernel_owner,
         astia::hw::driver_resource_mmio | astia::hw::driver_resource_dma |
-            astia::hw::driver_resource_msix | astia::hw::driver_resource_async) == 0
-        ? astia::error_t::enone
-        : astia::error_t::eio;
+            astia::hw::driver_resource_msix | astia::hw::driver_resource_async);
+
+    astia::module::log_u64("usb", "xhci driver registration result",
+                           static_cast<astia::u64>(result));
+    co_return result == 0 ? astia::error_t::enone : astia::error_t::eio;
 }
