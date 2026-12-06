@@ -2,6 +2,7 @@
 
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/arch/timer.hpp>
+#include <astia/atomic.hpp>
 #include <astia/core/name.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/core/task.hpp>
@@ -214,6 +215,262 @@ namespace astia::usb::xhci {
             uint32_t                  ncm_out_max_            = 0;
             uint16_t                  ncm_control_interface_  = 0;
             uint16_t                  ncm_data_interface_     = 0;
+
+            enum class active_kind : uint8_t {
+                none,
+                keyboard,
+                network,
+            };
+
+            astia::core::spinlock hotplug_lock_{};
+            astia::atomic<bool>   hotplug_running_{false};
+            astia::atomic<bool>   hotplug_exited_{false};
+            bool                  hotplug_started_ = false;
+            device_model          active_device_{};
+            uint8_t               active_port_        = 0;
+            active_kind           active_device_kind_ = active_kind::none;
+            uint64_t              ports_tried_[4]{};
+            uint8_t               port_attempts_[256]{};
+
+            bool port_tried(uint8_t port) const {
+                return ((ports_tried_[port / 64] >> (port % 64)) & 1) != 0;
+            }
+
+            void mark_port_tried(uint8_t port) {
+                ports_tried_[port / 64] |= uint64_t{1} << (port % 64);
+            }
+
+            void clear_port_tried(uint8_t port) {
+                ports_tried_[port / 64] &= ~(uint64_t{1} << (port % 64));
+                port_attempts_[port] = 0;
+            }
+
+            void clear_ports_tried() {
+                for (uint64_t& value : ports_tried_)
+                    value = 0;
+
+                for (uint8_t& value : port_attempts_)
+                    value = 0;
+            }
+
+            template <typename T>
+            static void drive(astia::core::task<T> task) {
+                unsigned spins = 0;
+
+                while (!task.done() && task.resume() && ++spins < 1000000) {
+                }
+            }
+
+            void detach_network() {
+                deactivate_rndis();
+
+                if (rndis_registered_) {
+                    drive(astia::net::bus::unbind(rndis_device_));
+                    unregister_rndis();
+                }
+
+                rndis_control_interface_ = nullptr;
+                rndis_data_interface_    = nullptr;
+                ncm_mode_                = false;
+            }
+
+            void detach_active() {
+                uint8_t port = 0;
+
+                {
+                    astia::arch::interrupt_spinlock_guard guard(hotplug_lock_);
+
+                    port = active_port_;
+                }
+
+                if (port == 0)
+                    return;
+
+                detach_network();
+                deactivate_keyboard();
+
+                if (slot_ != 0) {
+                    (void) release_slot(slot_);
+                    slot_ = 0;
+                }
+
+                {
+                    astia::arch::interrupt_spinlock_guard guard(hotplug_lock_);
+
+                    active_port_        = 0;
+                    active_device_kind_ = active_kind::none;
+                }
+
+                active_device_ = {};
+
+                astia::module::log_u64("usb", "hotplug detached", port);
+            }
+
+            bool attach_port(uint8_t port) {
+                astia::module::log_u64("usb", "hotplug attach", port);
+
+                if (!enumerate(port, active_device_)) {
+                    astia::module::log_u64("usb", "hotplug enumeration failed", port);
+                    return false;
+                }
+
+                for (unsigned index = 0;
+                     index < active_device_.configurations[0].interface_descriptors;
+                     ++index) {
+                    const interface_model& interface =
+                        active_device_.configurations[0].interfaces[index];
+                    const uint64_t descriptor =
+                        static_cast<uint64_t>(interface.interface_class) |
+                        (static_cast<uint64_t>(interface.interface_subclass) << 8) |
+                        (static_cast<uint64_t>(interface.interface_protocol) << 16) |
+                        (static_cast<uint64_t>(interface.alternate) << 24) |
+                        (static_cast<uint64_t>(interface.endpoint_count) << 32);
+                    astia::module::log_u64("usb", "interface class/subclass/protocol",
+                                           descriptor);
+                }
+
+                if (start_keyboard(port, active_device_) == 0) {
+                    {
+                        astia::arch::interrupt_spinlock_guard guard(hotplug_lock_);
+
+                        active_port_        = port;
+                        active_device_kind_ = active_kind::keyboard;
+                    }
+
+                    return true;
+                }
+
+                astia::module::log("usb", "trying RNDIS");
+
+                bool started = start_rndis_device(port, active_device_);
+                if (!started) {
+                    astia::module::log("usb", "rndis unavailable");
+                    astia::module::log("usb", "trying NCM");
+
+                    started = start_ncm_device(port, active_device_);
+                    if (!started)
+                        astia::module::log("usb", "ncm unavailable");
+                }
+
+                if (started) {
+                    bool ready = false;
+
+                    if (register_rndis_device()) {
+                        drive(astia::net::bus::bind(rndis_device_));
+
+                        ready = activate_rndis_device();
+                    }
+
+                    if (ready) {
+                        {
+                            astia::arch::interrupt_spinlock_guard guard(hotplug_lock_);
+
+                            active_port_        = port;
+                            active_device_kind_ = active_kind::network;
+                        }
+
+                        return true;
+                    }
+
+                    astia::module::log("usb", "hotplug network setup failed");
+                }
+
+                detach_network();
+                deactivate_keyboard();
+
+                if (slot_ != 0) {
+                    (void) release_slot(slot_);
+                    slot_ = 0;
+                }
+
+                active_device_ = {};
+
+                return false;
+            }
+
+            void service_hotplug() {
+                if (!started_ || quarantined_)
+                    return;
+
+                uint8_t active = 0;
+
+                {
+                    astia::arch::interrupt_spinlock_guard guard(hotplug_lock_);
+
+                    active = active_port_;
+                }
+
+                if (active != 0) {
+                    const unsigned offset = operational(0x400 + (active - 1) * 0x10);
+                    const uint32_t status = common_.read<uint32_t>(offset);
+
+                    if ((status & port_connected) == 0) {
+                        astia::module::log_u64("usb", "hotplug disconnect", active);
+                        detach_active();
+                    }
+
+                    return;
+                }
+
+                for (uint8_t port = 1; port <= capabilities_.max_ports; ++port) {
+                    const unsigned offset = operational(0x400 + (port - 1) * 0x10);
+                    const uint32_t status = common_.read<uint32_t>(offset);
+
+                    if ((status & port_connected) == 0) {
+                        clear_port_tried(port);
+                        continue;
+                    }
+
+                    if (port_tried(port))
+                        continue;
+
+                    if (port_attempts_[port] >= 4) {
+                        mark_port_tried(port);
+                        astia::module::log_u64("usb", "hotplug port unsupported", port);
+                        continue;
+                    }
+
+                    ++port_attempts_[port];
+
+                    if (attach_port(port))
+                        return;
+                }
+            }
+
+            static void hotplug_entry(void* context) {
+                auto* self = static_cast<controller*>(context);
+
+                const astia::u32 hz = astia::arch::timer_hz();
+                astia::u64 ticks    = hz == 0 ? 1 : (static_cast<astia::u64>(hz) + 3) / 4;
+
+                if (ticks == 0)
+                    ticks = 1;
+
+                while (self->hotplug_running_.load(astia::memory_order::acquire)) {
+                    self->service_hotplug();
+
+                    const astia::u64 deadline = astia::arch::timer_ticks() + ticks;
+
+                    while (self->hotplug_running_.load(astia::memory_order::acquire) &&
+                           astia::arch::timer_ticks() < deadline) {
+                        astia::module::yield();
+                    }
+                }
+
+                self->hotplug_exited_.store(true, astia::memory_order::release);
+            }
+
+            void stop_hotplug() {
+                hotplug_running_.store(false, astia::memory_order::release);
+
+                if (!hotplug_started_)
+                    return;
+
+                while (!hotplug_exited_.load(astia::memory_order::acquire))
+                    astia::module::yield();
+
+                hotplug_started_ = false;
+            }
 
             void abandon_dma() {
                 interrupt_memory_.abandon();
@@ -2011,8 +2268,13 @@ namespace astia::usb::xhci {
                 if (quarantined_)
                     return false;
 
+                stop_hotplug();
+                detach_active();
+
                 deactivate_rndis();
                 deactivate_keyboard();
+
+                clear_ports_tried();
 
                 if (common_.mapped()) {
                     const uint32_t command = common_.read<uint32_t>(operational(0));
@@ -2066,6 +2328,40 @@ namespace astia::usb::xhci {
 
             int enumerate_port(uint8_t port, device_model& result) {
                 return enumerate(port, result) ? 0 : -95;
+            }
+
+            bool start_hotplug() {
+                if (!started_ || quarantined_)
+                    return false;
+
+                // A device already present at boot is attached before the first
+                // timer tick so an early USB keyboard still works.
+                service_hotplug();
+
+                {
+                    astia::arch::interrupt_spinlock_guard guard(hotplug_lock_);
+
+                    if (hotplug_running_.load(astia::memory_order::acquire))
+                        return true;
+
+                    hotplug_exited_.store(false, astia::memory_order::release);
+                    hotplug_running_.store(true, astia::memory_order::release);
+                }
+
+                if (!astia::module::start_thread(hotplug_entry, this)) {
+                    hotplug_running_.store(false, astia::memory_order::release);
+                    hotplug_exited_.store(true, astia::memory_order::release);
+
+                    astia::module::log("usb", "hotplug thread unavailable");
+
+                    return false;
+                }
+
+                hotplug_started_ = true;
+
+                astia::module::log("usb", "hotplug thread started");
+
+                return true;
             }
 
             uint8_t max_ports() const {
@@ -2161,100 +2457,13 @@ namespace astia::usb::xhci {
 
                     co_return -ENODEV;
                 }
-                auto* model = new (std::nothrow) device_model{};
-                if (model == nullptr) {
-                    controller_instance.stop();
 
-                    co_return -ENODEV;
-                }
-                for (uint8_t port = 1; port <= controller_instance.max_ports(); ++port) {
-                    astia::module::log_u64("usb", "port probe begin", port);
-                    const int port_result =
-                        controller_instance.enumerate_port(port, *model);
+                // Keep the controller bound even when no device is attached:
+                // the hotplug worker enumerates ports as they connect.
+                if (!controller_instance.start_hotplug())
+                    astia::module::log("usb", "hotplug unavailable");
 
-                    astia::module::log_u64(
-                        "usb", "port probe result",
-                        static_cast<astia::u64>(static_cast<astia::i64>(port_result)));
-
-                    if (port_result != 0)
-                        continue;
-
-                    astia::module::log_u64("usb", "xhci port enumerated", port);
-                    for (unsigned index = 0;
-                         index < model->configurations[0].interface_descriptors;
-                         ++index) {
-                        const interface_model& interface =
-                            model->configurations[0].interfaces[index];
-                        const uint64_t descriptor =
-                            static_cast<uint64_t>(interface.interface_class) |
-                            (static_cast<uint64_t>(interface.interface_subclass) << 8) |
-                            (static_cast<uint64_t>(interface.interface_protocol) << 16) |
-                            (static_cast<uint64_t>(interface.alternate) << 24) |
-                            (static_cast<uint64_t>(interface.endpoint_count) << 32);
-                        astia::module::log_u64("usb", "interface class/subclass/protocol",
-                                               descriptor);
-                    }
-
-                    if (controller_instance.start_keyboard(port, *model) != 0) {
-                        astia::module::log("usb", "keyboard unavailable");
-                        astia::module::log("usb", "trying RNDIS");
-
-                        if (controller_instance.start_rndis_device(port, *model)) {
-                            if (!controller_instance.register_rndis_device()) {
-                                astia::module::log("usb", "rndis network setup failed");
-                                delete model;
-                                controller_instance.stop();
-                                co_return -ENODEV;
-                            }
-
-                            (void) co_await astia::net::bus::bind(
-                                controller_instance.rndis_device());
-
-                            if (!controller_instance.activate_rndis_device()) {
-                                astia::module::log("usb", "rndis data setup failed");
-                                delete model;
-                                controller_instance.stop();
-                                controller_instance.unregister_rndis();
-                                co_return -ENODEV;
-                            }
-                        }
-                        else {
-                            astia::module::log("usb", "rndis unavailable");
-                            astia::module::log("usb", "trying NCM");
-
-                            if (controller_instance.start_ncm_device(port, *model)) {
-                                if (!controller_instance.register_rndis_device()) {
-                                    astia::module::log("usb", "ncm network setup failed");
-                                    delete model;
-                                    controller_instance.stop();
-                                    co_return -ENODEV;
-                                }
-
-                                (void) co_await astia::net::bus::bind(
-                                    controller_instance.rndis_device());
-
-                                if (!controller_instance.activate_rndis_device()) {
-                                    astia::module::log("usb", "ncm data setup failed");
-                                    delete model;
-                                    controller_instance.stop();
-                                    controller_instance.unregister_rndis();
-                                    co_return -ENODEV;
-                                }
-                            }
-                            else {
-                                astia::module::log("usb", "ncm unavailable");
-                            }
-                        }
-                    }
-
-                    delete model;
-
-                    co_return 0;
-                }
-                astia::module::log("usb", "xhci enumeration failed");
-                delete model;
-                controller_instance.stop();
-                co_return -ENODEV;
+                co_return 0;
             }
 
             astia::core::task<astia::i64> start(const astia::hw::device_info&) override {
@@ -2290,6 +2499,11 @@ astia::core::task<void> module_main() {
     astia::hw::driver_handle handle{};
 
     astia::module::log("usb", "xhci module init");
+
+    // The hotplug worker executes module code from a kernel thread for as long
+    // as the controller is bound, so the image must not be unloaded.
+    if (!astia::module::make_resident())
+        astia::module::log("usb", "usb module residency unavailable");
     const int result = astia::hw::drivers().register_driver(
         astia::usb::xhci::driver, handle, astia::hw::kernel_owner,
         astia::hw::driver_resource_mmio | astia::hw::driver_resource_dma |
