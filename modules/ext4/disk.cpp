@@ -2199,8 +2199,8 @@ namespace astia::ext4 {
 
         _sb.compute_checksum();
 
-        auto result = co_await write_bytes_async(superblock_block, _sb.raw,
-                                                 sizeof _sb.raw, token);
+        auto result =
+            co_await write_bytes_async(superblock_block, _sb.raw, sizeof _sb.raw, token);
 
         if (!task_ok(result))
             co_return false;

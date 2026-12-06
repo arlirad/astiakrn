@@ -17,6 +17,16 @@ namespace astia::ext4 {
 #endif
 
     namespace {
+        /// Releases the mount mutation lock when the coroutine leaves scope.
+        struct mutation_guard {
+            core::mutex& mutex;
+            core::permit permit;
+
+            ~mutation_guard() {
+                mutex.unlock(permit);
+            }
+        };
+
         constexpr u32 inline_symlink_max = 60;
         constexpr u32 max_name_length    = 255;
 
@@ -3263,6 +3273,412 @@ namespace astia::ext4 {
             return finish(-EIO);
 
         return finish(0);
+    }
+
+    core::task<long> mount::finish_async(long result) {
+        if (result < 0) {
+            (void) co_await _volume.abort_transaction_async({});
+
+            co_return result;
+        }
+
+        if (_volume.failed()) {
+            logs::error("journal checkpoint previously failed; refusing writes");
+            (void) co_await _volume.abort_transaction_async({});
+
+            co_return -EIO;
+        }
+
+        if (!task_ok(co_await _volume.commit_async({}))) {
+            if (_volume.failed())
+                logs::error("journal checkpoint failed; filesystem is now read-only");
+
+            (void) co_await _volume.abort_transaction_async({});
+
+            co_return -EIO;
+        }
+
+        co_return result;
+    }
+
+    core::task<long> mount::resolve_parent_async(const char* path, inode_record& parent,
+                                                 char name[256]) const {
+        char parent_path[fs::path_max]{};
+
+        if (!split_parent(path, parent_path, sizeof parent_path, name, 256))
+            co_return -EINVAL;
+
+        if (!task_ok(co_await lookup_async(parent_path, parent, {})))
+            co_return -ENOENT;
+
+        if (!parent.is_directory())
+            co_return -ENOTDIR;
+
+        co_return 0;
+    }
+
+    core::task<long> mount::deinline_async(inode_record& node) {
+        if (!node.is_inline())
+            co_return 0;
+
+        if (!_writable)
+            co_return -EROFS;
+
+        if (!_volume.has_extents_feature()) {
+            (void) co_await _volume.abort_transaction_async({});
+
+            co_return -EOPNOTSUPP;
+        }
+
+        if (!node.is_directory())
+            co_return deinline(node);
+
+        const u32 parent = node.inline_parent();
+        if (parent == 0)
+            co_return -EIO;
+
+        inline_directory_entries collected{};
+
+        if (!directory::iterate(_volume, node, collect_inline_dirent, &collected) ||
+            collected.overflow)
+            co_return -EIO;
+
+        node.set_flags((node.flags() & ~inode_inline_data) | inode_extents);
+        node.init_extent_root();
+
+        long rc = task_code(co_await directory::initialize_async(
+            _volume, _space, node, node.number, parent, {}));
+        if (rc < 0)
+            co_return rc;
+
+        for (u32 i = 0; i < collected.count; ++i) {
+            const inline_directory_entries::entry& slot = collected.entries[i];
+
+            char entry_name[max_name_length + 1]{};
+
+            for (u32 j = 0; j < slot.name_len; ++j) {
+                entry_name[j] = static_cast<char>(collected.names[slot.name_offset + j]);
+            }
+
+            rc = task_code(co_await directory::add_async(
+                _volume, _space, node, entry_name, slot.inode, slot.type, {}));
+            if (rc < 0)
+                co_return rc;
+        }
+
+        co_return 0;
+    }
+
+    core::task<long> mount::do_chmod_node_async(inode_record&        node,
+                                                fs::file_permissions permissions) {
+        if (!_writable)
+            co_return -EROFS;
+
+        node.set_mode(with_permissions(node, permissions));
+        stamp_now(node, false, false, true);
+
+        co_return task_ok(co_await _volume.write_inode_async(node, {})) ? 0 : -EIO;
+    }
+
+    core::task<long> mount::do_chown_node_async(inode_record& node, uid_t uid,
+                                                gid_t gid) {
+        if (!_writable)
+            co_return -EROFS;
+
+        node.set_uid(static_cast<u32>(uid));
+        node.set_gid(static_cast<u32>(gid));
+        stamp_now(node, false, false, true);
+
+        co_return task_ok(co_await _volume.write_inode_async(node, {})) ? 0 : -EIO;
+    }
+
+    core::task<long> mount::mkdir(const char*                    path,
+                                  const fs::creation_attributes& attributes) {
+        if (path == nullptr || path[0] != '/')
+            co_return -EINVAL;
+
+        auto lock_permit = co_await _mutation_lock.lock();
+        if (!lock_permit)
+            co_return -EIO;
+
+        mutation_guard mutation{_mutation_lock, lock_permit.value};
+
+        if (!_writable)
+            co_return -EROFS;
+
+        inode_record parent;
+
+        char name[256]{};
+        long rc = task_code(co_await resolve_parent_async(path, parent, name));
+
+        if (rc < 0)
+            co_return task_code(co_await finish_async(rc));
+
+        u32 existing = 0;
+        u8  type     = 0;
+
+        if (task_ok(co_await directory::find_async(_volume, parent, name, existing, type,
+                                                   {})))
+            co_return task_code(co_await finish_async(-EEXIST));
+
+        if (parent.links_count() == 0xFFFF)
+            co_return task_code(co_await finish_async(-EMLINK));
+
+        if (parent.is_inline()) {
+            rc = task_code(co_await deinline_async(parent));
+            if (rc < 0)
+                co_return task_code(co_await finish_async(rc));
+        }
+
+        inode_record directory_node;
+
+        if (!task_ok(co_await _space.alloc_inode_async(ext4::node_type_sync::directory,
+                                                       directory_node, {})))
+            co_return task_code(co_await finish_async(-ENOSPC));
+
+        directory_node.set_mode(
+            with_permissions(directory_node, attributes.permissions.chmod_mask()));
+        directory_node.set_uid(static_cast<u32>(attributes.uid));
+        directory_node.set_gid(static_cast<u32>(attributes.gid));
+
+        rc = task_code(co_await directory::initialize_async(
+            _volume, _space, directory_node, directory_node.number, parent.number, {}));
+        if (rc < 0) {
+            (void) co_await _space.free_inode_async(directory_node, {});
+
+            co_return task_code(co_await finish_async(rc));
+        }
+
+        rc = task_code(co_await directory::add_async(
+            _volume, _space, parent, name, directory_node.number, dirent_directory, {}));
+        if (rc < 0) {
+            (void) extent::free_all(_volume, _space, directory_node);
+            (void) co_await _space.free_inode_async(directory_node, {});
+
+            co_return task_code(co_await finish_async(rc));
+        }
+
+        parent.set_links_count(static_cast<u16>(parent.links_count() + 1));
+        stamp_now(parent, false, true, true);
+
+        if (!task_ok(co_await _volume.write_inode_async(parent, {})) ||
+            !task_ok(co_await _volume.write_inode_async(directory_node, {})))
+            co_return task_code(co_await finish_async(-EIO));
+
+        co_return task_code(co_await finish_async(0));
+    }
+
+    core::task<long> mount::link(const char* old_path, const char* new_path) {
+        if (old_path == nullptr || new_path == nullptr)
+            co_return -EINVAL;
+
+        auto lock_permit = co_await _mutation_lock.lock();
+        if (!lock_permit)
+            co_return -EIO;
+
+        mutation_guard mutation{_mutation_lock, lock_permit.value};
+
+        if (!_writable)
+            co_return -EROFS;
+
+        inode_record node;
+
+        if (!task_ok(co_await lookup_async(old_path, node, {})))
+            co_return task_code(co_await finish_async(-ENOENT));
+
+        if (node.is_directory())
+            co_return task_code(co_await finish_async(-EPERM));
+
+        inode_record parent;
+
+        char name[256]{};
+        long rc = task_code(co_await resolve_parent_async(new_path, parent, name));
+
+        if (rc < 0)
+            co_return task_code(co_await finish_async(rc));
+
+        u32 existing = 0;
+        u8  type     = 0;
+
+        if (task_ok(co_await directory::find_async(_volume, parent, name, existing, type,
+                                                   {})))
+            co_return task_code(co_await finish_async(-EEXIST));
+
+        if (node.links_count() == 0xFFFF)
+            co_return task_code(co_await finish_async(-EMLINK));
+
+        if (parent.is_inline()) {
+            rc = task_code(co_await deinline_async(parent));
+            if (rc < 0)
+                co_return task_code(co_await finish_async(rc));
+        }
+
+        rc = task_code(co_await directory::add_async(
+            _volume, _space, parent, name, node.number, dirent_for(node.type()), {}));
+        if (rc < 0)
+            co_return task_code(co_await finish_async(rc));
+
+        node.set_links_count(static_cast<u16>(node.links_count() + 1));
+        stamp_now(parent, false, true, true);
+
+        if (!task_ok(co_await _volume.write_inode_async(parent, {})) ||
+            !task_ok(co_await _volume.write_inode_async(node, {})))
+            co_return task_code(co_await finish_async(-EIO));
+
+        co_return task_code(co_await finish_async(0));
+    }
+
+    core::task<long> mount::symlink(const char* target, const char* path,
+                                    const fs::creation_attributes& attributes) {
+        if (target == nullptr || path == nullptr || path[0] != '/')
+            co_return -EINVAL;
+
+        const u32 target_length = text_length(target);
+
+        if (target_length == 0 || target_length >= fs::path_max)
+            co_return -ENAMETOOLONG;
+
+        auto lock_permit = co_await _mutation_lock.lock();
+        if (!lock_permit)
+            co_return -EIO;
+
+        mutation_guard mutation{_mutation_lock, lock_permit.value};
+
+        if (!_writable)
+            co_return -EROFS;
+
+        inode_record parent;
+
+        char name[256]{};
+        long rc = task_code(co_await resolve_parent_async(path, parent, name));
+
+        if (rc < 0)
+            co_return task_code(co_await finish_async(rc));
+
+        u32 existing = 0;
+        u8  type     = 0;
+
+        if (task_ok(co_await directory::find_async(_volume, parent, name, existing, type,
+                                                   {})))
+            co_return task_code(co_await finish_async(-EEXIST));
+
+        if (parent.is_inline()) {
+            rc = task_code(co_await deinline_async(parent));
+            if (rc < 0)
+                co_return task_code(co_await finish_async(rc));
+        }
+
+        inode_record node;
+
+        if (!task_ok(co_await _space.alloc_inode_async(ext4::node_type_sync::symlink,
+                                                       node, {})))
+            co_return task_code(co_await finish_async(-ENOSPC));
+
+        node.set_mode(with_permissions(node, attributes.permissions.chmod_mask()));
+        node.set_uid(static_cast<u32>(attributes.uid));
+        node.set_gid(static_cast<u32>(attributes.gid));
+
+        if (target_length < inline_symlink_max) {
+            u8* area = node.block_area();
+
+            for (u32 i = 0; i < inline_symlink_max; ++i) {
+                area[i] = 0;
+            }
+
+            for (u32 i = 0; i < target_length; ++i) {
+                area[i] = static_cast<u8>(target[i]);
+            }
+
+            node.set_size(target_length);
+            node.set_blocks(0);
+            node.set_flags(node.flags() & ~inode_extents);
+        }
+        else {
+            if (_volume.has_extents_feature()) {
+                node.set_flags(node.flags() | inode_extents);
+                node.init_extent_root();
+            }
+            else {
+                u8* area = node.block_area();
+
+                for (u32 i = 0; i < inline_symlink_max; ++i) {
+                    area[i] = 0;
+                }
+
+                node.set_flags(node.flags() & ~inode_extents);
+            }
+
+            auto written = co_await write_file_async(
+                node, target, static_cast<u32>(target_length), 0, {});
+
+            if (!written || written.value != static_cast<i64>(target_length)) {
+                (void) extent::free_all(_volume, _space, node);
+                (void) co_await _space.free_inode_async(node, {});
+
+                co_return task_code(co_await finish_async(-EIO));
+            }
+        }
+
+        rc = task_code(co_await directory::add_async(_volume, _space, parent, name,
+                                                     node.number, dirent_symlink, {}));
+        if (rc < 0) {
+            (void) extent::free_all(_volume, _space, node);
+            (void) co_await _space.free_inode_async(node, {});
+
+            co_return task_code(co_await finish_async(rc));
+        }
+
+        stamp_now(parent, false, true, true);
+
+        if (!task_ok(co_await _volume.write_inode_async(parent, {})) ||
+            !task_ok(co_await _volume.write_inode_async(node, {})))
+            co_return task_code(co_await finish_async(-EIO));
+
+        co_return task_code(co_await finish_async(0));
+    }
+
+    core::task<long> mount::chmod(const char* path, fs::file_permissions permissions) {
+        if (path == nullptr)
+            co_return -EINVAL;
+
+        auto lock_permit = co_await _mutation_lock.lock();
+        if (!lock_permit)
+            co_return -EIO;
+
+        mutation_guard mutation{_mutation_lock, lock_permit.value};
+
+        if (!_writable)
+            co_return -EROFS;
+
+        inode_record node;
+
+        if (!task_ok(co_await lookup_async(path, node, {})))
+            co_return -ENOENT;
+
+        co_return task_code(co_await finish_async(
+            task_code(co_await do_chmod_node_async(node, permissions))));
+    }
+
+    core::task<long> mount::chown(const char* path, uid_t uid, gid_t gid) {
+        if (path == nullptr)
+            co_return -EINVAL;
+
+        auto lock_permit = co_await _mutation_lock.lock();
+        if (!lock_permit)
+            co_return -EIO;
+
+        mutation_guard mutation{_mutation_lock, lock_permit.value};
+
+        if (!_writable)
+            co_return -EROFS;
+
+        inode_record node;
+
+        if (!task_ok(co_await lookup_async(path, node, {})))
+            co_return -ENOENT;
+
+        co_return task_code(co_await finish_async(
+            task_code(co_await do_chown_node_async(node, uid, gid))));
     }
 
     long mount::release_node(inode_record& parent, inode_record& node) {
