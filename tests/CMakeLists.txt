@@ -118,7 +118,7 @@ add_library(astia_test_support STATIC
         support/interrupts_host.cpp
         support/platform_host.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/io/request_queue.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
+        support/task_runtime_host.cpp
 )
 set_source_files_properties(support/main.cpp
         PROPERTIES COMPILE_OPTIONS "-fno-threadsafe-statics")
