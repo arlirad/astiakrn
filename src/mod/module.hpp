@@ -146,7 +146,7 @@ namespace astia::mod {
     /// Upper bound on a module's diagnostic name.
     inline constexpr usz max_module_name = 64;
 
-    /// Upper bound on a userspace module image accepted by open_path_sync().
+    /// Upper bound on a userspace module image accepted by open_path().
     inline constexpr usz max_module_image_bytes = 1u << 20;
 
     /// Options for a transactional load.
@@ -245,8 +245,8 @@ namespace astia::mod {
     /// load it.  Resolution, permission, size, format, and dependency checks
     /// all precede publication; failure leaves no visible slot.  Task-shaped
     /// because filesystem reads can wait.
-    core::task<module_open_result> open_path_sync(proc::process& caller, const char* path,
-                                                  const module_load_options& options);
+    core::task<module_open_result> open_path(proc::process& caller, const char* path,
+                                             const module_load_options& options);
 
     /// Validate the kernel-module ABI image header.  Only ET_REL relocatable
     /// objects are modules; ET_EXEC/ET_DYN images are userspace executables

@@ -30,13 +30,19 @@ namespace astia::proc::syscalls {
             char new_canonical[fs::path_max]{};
             char put_canonical[fs::path_max]{};
 
-            i64 rc = owner->resolve_path_sync(
+            auto new_resolved = co_await owner->resolve_path(
                 new_root, span<char>(new_canonical, sizeof new_canonical), true);
+
+            i64 rc = new_resolved ? new_resolved.value
+                                  : static_cast<i64>(error_errno(new_resolved.error));
             if (rc < 0)
                 co_return rc;
 
-            rc = owner->resolve_path_sync(
+            auto put_resolved = co_await owner->resolve_path(
                 put_old, span<char>(put_canonical, sizeof put_canonical), true);
+
+            rc = put_resolved ? put_resolved.value
+                              : static_cast<i64>(error_errno(put_resolved.error));
             if (rc < 0)
                 co_return rc;
 

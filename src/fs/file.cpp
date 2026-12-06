@@ -84,5 +84,17 @@ namespace astia::fs {
 
     void file::duplicate(u32) {}
 
+    core::task<long> file::chmod_async(file_permissions permissions) {
+        co_return chmod(permissions);
+    }
+
+    core::task<long> file::chown_async(uid_t owner, gid_t group) {
+        co_return chown(owner, group);
+    }
+
+    core::task<long> file::touch_async(const file_timestamps& times) {
+        co_return touch(times);
+    }
+
     void file::close(u32) {}
 } // namespace astia::fs

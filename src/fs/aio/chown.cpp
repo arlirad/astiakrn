@@ -107,9 +107,14 @@ namespace astia::io::aio::operations {
                 // The identity is captured once, before the ownership read
                 // the checks use.  The backend must change this same node; a
                 // name that changed after the checks fails with -EAGAIN.
-                const fs::node_identity checked =
-                    path_only != nullptr ? fs::node_identity_of_sync(path_only)
-                                         : fs::node_identity{};
+                fs::node_identity checked{};
+
+                if (path_only != nullptr) {
+                    auto identity = co_await fs::node_identity_of(path_only);
+                    if (identity)
+                        checked = identity.value;
+                }
+
                 const uid_t existing_uid = handle_uid(*handle);
                 const gid_t existing_gid = handle_gid(*handle);
                 const uid_t target_uid   = owner_unchanged ? existing_uid : owner;
@@ -119,14 +124,21 @@ namespace astia::io::aio::operations {
                                 group_unchanged, group))
                     co_return -EPERM;
 
-                if (handle->parent())
-                    co_return static_cast<i32>(
-                        handle->parent()->chown(target_uid, target_gid));
+                if (handle->parent()) {
+                    auto result =
+                        co_await handle->parent()->chown_async(target_uid, target_gid);
+
+                    co_return result ? static_cast<i32>(result.value)
+                                     : static_cast<i32>(error_errno(result.error));
+                }
 
                 fs::events::chown_checked::emit(path_only);
 
-                co_return static_cast<i32>(
-                    fs::chown_verified_sync(path_only, checked, target_uid, target_gid));
+                auto result = co_await fs::chown_verified(path_only, checked, target_uid,
+                                                          target_gid);
+
+                co_return result ? static_cast<i32>(result.value)
+                                 : static_cast<i32>(error_errno(result.error));
             }
 
             char path[fs::path_max];
