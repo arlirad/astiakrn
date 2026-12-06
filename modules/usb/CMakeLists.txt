@@ -16,7 +16,8 @@ astia_add_module_object(
                 -std=c++20 -O2 -ffreestanding -fno-builtin -fno-pic -fno-pie
                 -fno-exceptions -fno-rtti -fno-threadsafe-statics
                 -fno-stack-protector -fno-omit-frame-pointer -mno-red-zone
-                -mcmodel=large -fno-asynchronous-unwind-tables -fno-use-cxa-atexit
+                -mcmodel=large -mno-sse -mno-mmx -mgeneral-regs-only
+                -fno-asynchronous-unwind-tables -fno-use-cxa-atexit
                 -DASTIA_MODULE_ET_REL=1
                 -Wall -Wextra -Werror -pedantic
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
@@ -41,7 +42,8 @@ astia_add_module_object(
                 -std=c++20 -O2 -ffreestanding -fno-builtin -fno-pic -fno-pie
                 -fno-exceptions -fno-rtti -fno-threadsafe-statics
                 -fno-stack-protector -fno-omit-frame-pointer -mno-red-zone
-                -mcmodel=large -fno-asynchronous-unwind-tables
+                -mcmodel=large -mno-sse -mno-mmx -mgeneral-regs-only
+                -fno-asynchronous-unwind-tables
                 -DASTIA_MODULE_ET_REL=1
                 -Wall -Wextra -Werror -pedantic
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include
