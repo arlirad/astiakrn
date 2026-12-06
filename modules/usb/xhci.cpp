@@ -152,6 +152,11 @@ namespace astia::usb::xhci {
             dma                                                scratchpad_memory_{};
             dma                                                transfer_memory_{};
             dma                                                interrupt_memory_{};
+            static constexpr unsigned ncm_buffer_pages = 4;
+            static constexpr uint32_t ncm_buffer_bytes =
+                ncm_buffer_pages * static_cast<uint32_t>(astia::mm::page_size);
+            static constexpr unsigned network_pages = 2 + ncm_buffer_pages * 2;
+
             dma                                                network_memory_{};
             control_transfer_engine<1, transfer_ring_capacity> control_{};
             interrupt_transfer_engine<1>                       interrupt_{};
@@ -654,7 +659,8 @@ namespace astia::usb::xhci {
                            physical_limit &&
                        interrupt_memory_.physical() + astia::mm::page_size * 2 <=
                            physical_limit &&
-                       network_memory_.physical() + astia::mm::page_size * 4 <=
+                       network_memory_.physical() +
+                               astia::mm::page_size * network_pages <=
                            physical_limit;
             }
 
@@ -671,7 +677,7 @@ namespace astia::usb::xhci {
                          true, physical_limit)) ||
                     !transfer_memory_.allocate(2, true, physical_limit) ||
                     !interrupt_memory_.allocate(2, true, physical_limit) ||
-                    !network_memory_.allocate(4, true, physical_limit) ||
+                    !network_memory_.allocate(network_pages, true, physical_limit) ||
                     !allocation_below(physical_limit))
                     return false;
 
@@ -702,7 +708,8 @@ namespace astia::usb::xhci {
                 }
                 clear_bytes(transfer_memory_.data(), astia::mm::page_size * 2);
                 clear_bytes(interrupt_memory_.data(), astia::mm::page_size * 2);
-                clear_bytes(network_memory_.data(), astia::mm::page_size * 4);
+                clear_bytes(network_memory_.data(),
+                            astia::mm::page_size * network_pages);
 
                 command_physical_ = command_memory_.physical();
                 event_physical_   = event_memory_.physical();
@@ -717,11 +724,12 @@ namespace astia::usb::xhci {
                 rndis_tx_buffer_physical_ =
                     network_memory_.physical() + astia::mm::page_size * 2;
                 rndis_rx_buffer_physical_ =
-                    network_memory_.physical() + astia::mm::page_size * 3;
+                    network_memory_.physical() + astia::mm::page_size * 2 +
+                    ncm_buffer_bytes;
                 rndis_tx_buffer_ = static_cast<uint8_t*>(network_memory_.data()) +
                                    astia::mm::page_size * 2;
                 rndis_rx_buffer_ = static_cast<uint8_t*>(network_memory_.data()) +
-                                   astia::mm::page_size * 3;
+                                   astia::mm::page_size * 2 + ncm_buffer_bytes;
 
                 auto* interrupt_ring = static_cast<trb*>(interrupt_memory_.data());
 
@@ -1496,10 +1504,10 @@ namespace astia::usb::xhci {
             }
 
             bool finish_ncm_protocol() {
-                ncm_in_max_  = ncm_in_max_ > astia::mm::page_size ? astia::mm::page_size
-                                                                  : ncm_in_max_;
-                ncm_out_max_ = ncm_out_max_ > astia::mm::page_size ? astia::mm::page_size
-                                                                   : ncm_out_max_;
+                ncm_in_max_  = ncm_in_max_ > ncm_buffer_bytes ? ncm_buffer_bytes
+                                                              : ncm_in_max_;
+                ncm_out_max_ = ncm_out_max_ > ncm_buffer_bytes ? ncm_buffer_bytes
+                                                               : ncm_out_max_;
 
                 if (ncm_in_max_ < 2048 || ncm_out_max_ < 2048)
                     return false;
@@ -1803,6 +1811,15 @@ namespace astia::usb::xhci {
                             (static_cast<uint64_t>(static_cast<uint32_t>(result)) << 32) |
                                 actual);
 
+                        if (result >= 0 && actual >= 12) {
+                            const uint8_t* ntb = rndis_rx_buffer_;
+                            astia::module::log_u64(
+                                "usb", "ncm ntb header",
+                                (static_cast<uint64_t>(le32(ntb)) << 32) |
+                                    (static_cast<uint64_t>(le16(ntb + 8)) << 16) |
+                                    le16(ntb + 10));
+                        }
+
                         (void) rndis_bulk_in_.release(rndis_bulk_in_transfer_);
                         rndis_bulk_in_transfer_ = {};
                         rndis_bulk_in_pending_  = false;
@@ -1816,6 +1833,12 @@ namespace astia::usb::xhci {
                                                              data_offset, data_length)
                                           : rndis::packet_view(rndis_rx_buffer_, actual,
                                                                data_offset, data_length);
+
+                            astia::module::log_u64(
+                                "usb",
+                                packet_valid ? "ncm rx frame" : "ncm rx frame invalid",
+                                (static_cast<uint64_t>(data_offset) << 16) |
+                                    data_length);
 
                             if (packet_valid) {
                                 rndis_rx_owned_ = true;
