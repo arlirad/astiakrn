@@ -1524,6 +1524,11 @@ astia_add_host_test(astia_ext4_test
         ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/tests/test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/reader.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/disk.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/extent.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/indirect.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/space.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/hash.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/journal.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
 )
 target_include_directories(astia_ext4_test PRIVATE
@@ -1547,6 +1552,11 @@ if (ASTIA_MKFS_EXT4 AND ASTIA_E2FSCK)
             ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/tests/real_test.cpp
             ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/reader.cpp
             ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/disk.cpp
+            ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/extent.cpp
+            ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/indirect.cpp
+            ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/space.cpp
+            ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/hash.cpp
+            ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/journal.cpp
             ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
             support/cpu_relax_host.cpp
             support/interrupts_host.cpp
