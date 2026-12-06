@@ -253,6 +253,10 @@ namespace astia::arch {
     u32 timer_hz() {
         return 0;
     }
+
+    u64 timer_ticks() {
+        return 0;
+    }
 } // namespace astia::arch
 
 namespace astia::dev {
