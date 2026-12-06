@@ -50,8 +50,26 @@ namespace astia::ip {
         // interface does not need to own the destination address.
         const bool loopback = packet.egress->kind() == net::link_kind::loopback;
 
-        if (!broadcast && !unspecified && !loopback &&
-            !packet.egress->contains_address(net::protocol_id::ipv4, destination))
+        const bool owned = packet.egress->contains_address(
+            net::protocol_id::ipv4, destination);
+
+        // A DHCP server may answer a DISCOVER with a unicast OFFER to the
+        // address it is about to assign, before that address exists on the
+        // interface.  DHCP clients bind the client port and must see it.
+        bool dhcp_client = false;
+
+        if (!owned && header.protocol.get() == ip_protocol::udp &&
+            total_length >= header_length + 8) {
+            const net::packet_view ports =
+                packet.payload.slice(static_cast<u32>(header_length + 2), 2);
+
+            u8 bytes[2]{};
+
+            if (ports.length == 2 && ports.copy_to(bytes, sizeof bytes))
+                dhcp_client = bytes[0] == 0 && bytes[1] == 68;
+        }
+
+        if (!broadcast && !unspecified && !loopback && !owned && !dhcp_client)
             return;
 
         const auto protocol =
