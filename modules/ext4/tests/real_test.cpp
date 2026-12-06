@@ -15,7 +15,6 @@ namespace astia::fs {
     }
 } // namespace astia::fs
 
-
 namespace {
     using astia::u16;
     using astia::u32;
