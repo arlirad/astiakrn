@@ -83,13 +83,13 @@ namespace astia::io::aio::operations {
                                    (view.open_flags() & ASTIA_AIO_O_EXCL) != 0;
             const bool nofollow = (view.open_flags() & ASTIA_AIO_O_NOFOLLOW) != 0;
 
-            long resolve_rc =
-                resolve_at(current, view.dirfd() == -1 ? AT_FDCWD : view.dirfd(), path,
-                           resolved, sizeof resolved, !(exclusive || nofollow));
+            long resolve_rc = resolve_at_sync(
+                current, view.dirfd() == -1 ? AT_FDCWD : view.dirfd(), path, resolved,
+                sizeof resolved, !(exclusive || nofollow));
             if (resolve_rc < 0)
                 co_return (i32) resolve_rc;
 
-            if (nofollow && fs::node_type(resolved) == fs::directory_lnk)
+            if (nofollow && fs::node_type_sync(resolved) == fs::directory_lnk)
                 co_return -ELOOP;
 
             if (resolved[0] == '/' && resolved[1] == 'd' && resolved[2] == 'e' &&

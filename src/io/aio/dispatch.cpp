@@ -72,8 +72,8 @@ namespace astia::io::aio::dispatch {
             return fs::check_search(root, path, &search, include_final);
         }
 
-        long resolve_at(proc::process* current, i32 raw_dirfd, const char* path,
-                        char* out, usz capacity, bool follow_final) {
+        long resolve_at_sync(proc::process* current, i32 raw_dirfd, const char* path,
+                             char* out, usz capacity, bool follow_final) {
             if (current == nullptr)
                 return -ESRCH;
 
@@ -83,8 +83,8 @@ namespace astia::io::aio::dispatch {
             // -1; treat it like AT_FDCWD just as the explicit *at wrappers
             // do for AT_FDCWD.
             if (raw_dirfd == AT_FDCWD || raw_dirfd == -1) {
-                rc = current->resolve_path_at(fd_t{AT_FDCWD}, path,
-                                              span<char>(out, capacity), follow_final);
+                rc = current->resolve_path_at_sync(
+                    fd_t{AT_FDCWD}, path, span<char>(out, capacity), follow_final);
             }
             else {
                 auto dirfd = mapper<fd_t>::from(raw_dirfd);
@@ -92,8 +92,8 @@ namespace astia::io::aio::dispatch {
                 if (!dirfd.has_value)
                     return -EBADF;
 
-                rc = current->resolve_path_at(dirfd.value, path,
-                                              span<char>(out, capacity), follow_final);
+                rc = current->resolve_path_at_sync(
+                    dirfd.value, path, span<char>(out, capacity), follow_final);
             }
 
             if (rc < 0)
@@ -108,7 +108,7 @@ namespace astia::io::aio::dispatch {
                 return -ESRCH;
 
             const i64 resolve_rc =
-                current->resolve_path(path, span<char>(out, capacity), follow_final);
+                current->resolve_path_sync(path, span<char>(out, capacity), follow_final);
             if (resolve_rc < 0)
                 return static_cast<long>(resolve_rc);
 
@@ -1080,14 +1080,14 @@ namespace astia::io::aio::dispatch {
         return detail::file_for(fd);
     }
 
-    long resolve_at(proc::process* current, i32 raw_dirfd, const char* path, char* out,
-                    usz capacity, bool follow_final) {
-        return detail::resolve_at(current, raw_dirfd, path, out, capacity, follow_final);
+    long resolve_at_sync(proc::process* current, i32 raw_dirfd, const char* path,
+                         char* out, usz capacity, bool follow_final) {
+        return detail::resolve_at_sync(current, raw_dirfd, path, out, capacity,
+                                       follow_final);
     }
 
-    core::task<long> resolve_at_async(proc::process* current, i32 raw_dirfd,
-                                      const char* path, char* out, usz capacity,
-                                      bool follow_final) {
+    core::task<long> resolve_at(proc::process* current, i32 raw_dirfd, const char* path,
+                                char* out, usz capacity, bool follow_final) {
         if (current == nullptr)
             co_return -ESRCH;
 
@@ -1096,7 +1096,7 @@ namespace astia::io::aio::dispatch {
         optional<i64> resolved;
 
         if (raw_dirfd == AT_FDCWD || raw_dirfd == -1) {
-            resolved = co_await current->resolve_path_at_async(
+            resolved = co_await current->resolve_path_at(
                 fd_t{AT_FDCWD}, path, span<char>(out, capacity), follow_final);
         }
         else {
@@ -1105,7 +1105,7 @@ namespace astia::io::aio::dispatch {
             if (!dirfd.has_value)
                 co_return -EBADF;
 
-            resolved = co_await current->resolve_path_at_async(
+            resolved = co_await current->resolve_path_at(
                 dirfd.value, path, span<char>(out, capacity), follow_final);
         }
 

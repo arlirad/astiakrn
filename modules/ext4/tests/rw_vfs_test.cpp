@@ -801,8 +801,8 @@ int main(int argc, char** argv) {
 
         char target[32]{};
 
-        if (!check(astia::fs::read_symlink("/tmp/ext4/sub2/link", target,
-                                           sizeof target) == 5,
+        if (!check(astia::fs::read_symlink_sync("/tmp/ext4/sub2/link", target,
+                                                sizeof target) == 5,
                    "read sub2/link length") ||
             !check(std::strcmp(target, "moved") == 0, "read sub2/link target"))
             return 1;
@@ -857,7 +857,7 @@ int main(int argc, char** argv) {
 
         if (!check(astia::fs::remove_path("/tmp/ext4/phase.bin", false) == 0,
                    "unlink phase.bin") ||
-            !check(astia::fs::node_type("/tmp/ext4/phase.bin") ==
+            !check(astia::fs::node_type_sync("/tmp/ext4/phase.bin") ==
                        astia::fs::directory_unknown,
                    "phase.bin is gone"))
             return 1;
@@ -1132,7 +1132,7 @@ int main(int argc, char** argv) {
 
         if (!check(astia::fs::remove_path("/tmp/ext4/dir/nested.txt", false) == 0,
                    "unlink de-inlined /dir/nested.txt") ||
-            !check(astia::fs::node_type("/tmp/ext4/dir/nested.txt") ==
+            !check(astia::fs::node_type_sync("/tmp/ext4/dir/nested.txt") ==
                        astia::fs::directory_unknown,
                    "/dir/nested.txt is gone"))
             return 1;
@@ -1280,7 +1280,7 @@ int main(int argc, char** argv) {
 
         if (!check(astia::fs::remove_path("/tmp/ext4/clusterdir/child.txt", false) == 0,
                    "unlink clusterdir/child.txt") ||
-            !check(astia::fs::node_type("/tmp/ext4/clusterdir/child.txt") ==
+            !check(astia::fs::node_type_sync("/tmp/ext4/clusterdir/child.txt") ==
                        astia::fs::directory_unknown,
                    "clusterdir/child.txt is gone"))
             return 1;
@@ -1570,7 +1570,7 @@ int main(int argc, char** argv) {
 
         if (!check(astia::fs::remove_path("/tmp/ext4/legacy.bin", false) == 0,
                    "unlink legacy.bin") ||
-            !check(astia::fs::node_type("/tmp/ext4/legacy.bin") ==
+            !check(astia::fs::node_type_sync("/tmp/ext4/legacy.bin") ==
                        astia::fs::directory_unknown,
                    "legacy.bin is gone"))
             return 1;
@@ -1940,7 +1940,7 @@ int main(int argc, char** argv) {
                 auto found = astia::fs::open(path, ASTIA_AIO_O_RDONLY);
 
                 if (!check_handle(found, "open indexed leaf sample") ||
-                    !check(astia::fs::node_type(path) == astia::fs::directory_reg,
+                    !check(astia::fs::node_type_sync(path) == astia::fs::directory_reg,
                            "indexed leaf sample type")) {
                     std::fclose(samples);
 
@@ -2257,7 +2257,7 @@ int main(int argc, char** argv) {
                    "replace an empty same-parent directory") ||
             !check(astia::fs::node_inode("/tmp/ext4/same/b") == source_inode,
                    "replacement keeps the source directory") ||
-            !check(astia::fs::node_type("/tmp/ext4/same/a") ==
+            !check(astia::fs::node_type_sync("/tmp/ext4/same/a") ==
                        astia::fs::directory_unknown,
                    "renamed source name is gone"))
             return 1;
@@ -2354,7 +2354,8 @@ int main(int argc, char** argv) {
 
     char target[32]{};
 
-    if (!check(astia::fs::read_symlink("/tmp/ext4/sub/link", target, sizeof target) == 5,
+    if (!check(astia::fs::read_symlink_sync("/tmp/ext4/sub/link", target,
+                                            sizeof target) == 5,
                "read symlink length") ||
         !check(std::strcmp(target, "moved") == 0, "read symlink target") ||
         !check(astia::fs::chmod_path("/tmp/ext4/sub/moved",
@@ -2424,7 +2425,7 @@ int main(int argc, char** argv) {
         auto entry = astia::fs::open(path, ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY);
 
         if (!check_handle(entry, "create root entry") ||
-            !check(astia::fs::node_type(path) == astia::fs::directory_reg,
+            !check(astia::fs::node_type_sync(path) == astia::fs::directory_reg,
                    "root entry resolves"))
             return 1;
 
@@ -2490,7 +2491,8 @@ int main(int argc, char** argv) {
 
     if (!check(astia::fs::remove_path("/tmp/ext4/victim", false) == 0,
                "unlink open victim") ||
-        !check(astia::fs::node_type("/tmp/ext4/victim") == astia::fs::directory_unknown,
+        !check(astia::fs::node_type_sync("/tmp/ext4/victim") ==
+                   astia::fs::directory_unknown,
                "victim name is gone"))
         return 1;
 
@@ -2559,7 +2561,7 @@ int main(int argc, char** argv) {
 
     if (!check(root_links_after == root_links_mkdir,
                "same-parent rename keeps root link count") ||
-        !check(astia::fs::node_type("/tmp/ext4/ren3") == astia::fs::directory_dir,
+        !check(astia::fs::node_type_sync("/tmp/ext4/ren3") == astia::fs::directory_dir,
                "ren3 is a directory") ||
         !check(astia::fs::remove_path("/tmp/ext4/ren3", true) == 0, "rmdir ren3"))
         return 1;

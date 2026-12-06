@@ -15,7 +15,7 @@ namespace astia::ext4 {
         checksum,
     };
 
-    enum class node_type : u8 {
+    enum class node_type_sync : u8 {
         unknown,
         regular,
         directory,
@@ -37,14 +37,14 @@ namespace astia::ext4 {
         u32 gid        = 0;
         u8  block[60]{};
 
-        node_type type() const;
+        node_type_sync type() const;
     };
 
     struct directory_entry {
-        u32       inode       = 0;
-        node_type type        = node_type::unknown;
-        const u8* name        = nullptr;
-        u8        name_length = 0;
+        u32            inode       = 0;
+        node_type_sync type        = node_type_sync::unknown;
+        const u8*      name        = nullptr;
+        u8             name_length = 0;
     };
 
     using directory_callback = bool (*)(void* context, const directory_entry& entry);

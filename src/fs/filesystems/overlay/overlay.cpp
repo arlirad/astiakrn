@@ -96,7 +96,7 @@ namespace astia::fs::filesystems {
     }
 
     bool overlay_mount::upper_has(const char* path) const {
-        return _upper->node_type(path) != directory_unknown;
+        return _upper->node_type_sync(path) != directory_unknown;
     }
 
     bool overlay_mount::whiteouted(const char* path) const {
@@ -184,14 +184,14 @@ namespace astia::fs::filesystems {
         if (string_equal(dir, "/"))
             return 0;
 
-        const file_type upper = _upper->node_type(dir);
+        const file_type upper = _upper->node_type_sync(dir);
         if (upper == directory_dir)
             return 0;
 
         if (upper != directory_unknown)
             return -ENOTDIR;
 
-        if (_lower->node_type(dir) != directory_dir)
+        if (_lower->node_type_sync(dir) != directory_dir)
             return -ENOENT;
 
         const file_mode           mode = _lower->node_mode(dir);
@@ -200,7 +200,7 @@ namespace astia::fs::filesystems {
 
         const long rc = _upper->mkdir(dir, attributes);
 
-        if (rc == -EEXIST && _upper->node_type(dir) == directory_dir)
+        if (rc == -EEXIST && _upper->node_type_sync(dir) == directory_dir)
             return 0;
 
         return rc;
@@ -240,7 +240,7 @@ namespace astia::fs::filesystems {
 
     long overlay_mount::copy_up_regular(const char*                path,
                                         const creation_attributes& attributes) {
-        auto source = _lower->open(path, ASTIA_AIO_O_RDONLY);
+        auto source = _lower->open_sync(path, ASTIA_AIO_O_RDONLY);
         if (!source)
             return -ENOENT;
 
@@ -313,7 +313,7 @@ namespace astia::fs::filesystems {
         if (whiteouted(path))
             return -ENOENT;
 
-        const file_type type = _lower->node_type(path);
+        const file_type type = _lower->node_type_sync(path);
         if (type == directory_unknown)
             return -ENOENT;
 
@@ -337,7 +337,7 @@ namespace astia::fs::filesystems {
         case file_type::symlink: {
             char target[path_max]{};
 
-            const long length = _lower->readlink(path, target, sizeof target - 1);
+            const long length = _lower->readlink_sync(path, target, sizeof target - 1);
 
             if (length < 0)
                 return length;
@@ -367,14 +367,15 @@ namespace astia::fs::filesystems {
         return entries == 0;
     }
 
-    mm::shptr<open_file> overlay_mount::open(const char* path, u32 flags, long* error) {
+    mm::shptr<open_file> overlay_mount::open_sync(const char* path, u32 flags,
+                                                  long* error) {
         if (path == nullptr || path[0] != '/') {
             set_error(error, -EINVAL);
 
             return {};
         }
 
-        const file_type type = node_type(path);
+        const file_type type = node_type_sync(path);
         if (type == directory_unknown) {
             set_error(error, -ENOENT);
 
@@ -382,10 +383,10 @@ namespace astia::fs::filesystems {
         }
 
         if (upper_has(path))
-            return _upper->open(path, flags, error);
+            return _upper->open_sync(path, flags, error);
 
         if (type == file_type::directory || !write_intent(flags))
-            return _lower->open(path, flags, error);
+            return _lower->open_sync(path, flags, error);
 
         const long rc = copy_up(path);
         if (rc < 0) {
@@ -394,7 +395,7 @@ namespace astia::fs::filesystems {
             return {};
         }
 
-        return _upper->open(path, flags, error);
+        return _upper->open_sync(path, flags, error);
     }
 
     mm::shptr<open_file> overlay_mount::open_verified(const char* path, u32 flags,
@@ -415,7 +416,7 @@ namespace astia::fs::filesystems {
             }
         }
 
-        return open(path, flags, error);
+        return open_sync(path, flags, error);
     }
 
     mm::shptr<open_file>
@@ -427,7 +428,7 @@ namespace astia::fs::filesystems {
             return {};
         }
 
-        const file_type type = node_type(path);
+        const file_type type = node_type_sync(path);
         if (type != directory_unknown) {
             if (type == file_type::directory) {
                 set_error(error, -EISDIR);
@@ -435,7 +436,7 @@ namespace astia::fs::filesystems {
                 return {};
             }
 
-            return open(path, flags, error);
+            return open_sync(path, flags, error);
         }
 
         const long rc = ensure_parent(path);
@@ -474,7 +475,7 @@ namespace astia::fs::filesystems {
         if (path == nullptr || name == nullptr || type == nullptr || capacity == 0)
             return -EINVAL;
 
-        if (node_type(path) != directory_dir)
+        if (node_type_sync(path) != directory_dir)
             return -ENOTDIR;
 
         char entry_name[path_max]{};
@@ -539,7 +540,7 @@ namespace astia::fs::filesystems {
             if (whiteouted(child))
                 continue;
 
-            if (_upper->node_type(child) != directory_unknown)
+            if (_upper->node_type_sync(child) != directory_unknown)
                 continue;
 
             if (ordinal++ != index)
@@ -588,7 +589,7 @@ namespace astia::fs::filesystems {
         if (string_equal(path, "/"))
             return -EEXIST;
 
-        if (node_type(path) != directory_unknown)
+        if (node_type_sync(path) != directory_unknown)
             return -EEXIST;
 
         long rc = ensure_parent(path);
@@ -609,7 +610,7 @@ namespace astia::fs::filesystems {
         if (string_equal(path, "/"))
             return -EEXIST;
 
-        if (node_type(path) != directory_unknown)
+        if (node_type_sync(path) != directory_unknown)
             return -EEXIST;
 
         long rc = ensure_parent(path);
@@ -637,9 +638,9 @@ namespace astia::fs::filesystems {
         const bool in_upper = upper_has(path);
 
         const file_type upper_type =
-            in_upper ? _upper->node_type(path) : directory_unknown;
+            in_upper ? _upper->node_type_sync(path) : directory_unknown;
         const file_type lower_type =
-            whiteouted(path) ? directory_unknown : _lower->node_type(path);
+            whiteouted(path) ? directory_unknown : _lower->node_type_sync(path);
 
         const file_type type = upper_type != directory_unknown ? upper_type : lower_type;
 
@@ -696,13 +697,13 @@ namespace astia::fs::filesystems {
         const bool old_upper = upper_has(old_path);
 
         const file_type old_lower_type =
-            whiteouted(old_path) ? directory_unknown : _lower->node_type(old_path);
+            whiteouted(old_path) ? directory_unknown : _lower->node_type_sync(old_path);
 
         if (!old_upper && old_lower_type == directory_unknown)
             return -ENOENT;
 
         const file_type old_type =
-            old_upper ? _upper->node_type(old_path) : old_lower_type;
+            old_upper ? _upper->node_type_sync(old_path) : old_lower_type;
 
         if (inode != 0) {
             const u64 current = old_upper ? _upper->node_inode(old_path) : 0;
@@ -720,9 +721,9 @@ namespace astia::fs::filesystems {
         const bool new_upper = upper_has(new_path);
 
         const file_type new_lower_type =
-            whiteouted(new_path) ? directory_unknown : _lower->node_type(new_path);
+            whiteouted(new_path) ? directory_unknown : _lower->node_type_sync(new_path);
         const file_type new_type =
-            new_upper ? _upper->node_type(new_path) : new_lower_type;
+            new_upper ? _upper->node_type_sync(new_path) : new_lower_type;
 
         if (new_type != directory_unknown) {
             if (old_type == directory_dir && new_type != directory_dir)
@@ -759,7 +760,7 @@ namespace astia::fs::filesystems {
 
         // The renamed file now lives in the upper layer at new_path, so it
         // covers any lower entry there; a whiteout would hide it again
-        // (node_type() consults the whiteouts before the upper layer).
+        // (node_type_sync() consults the whiteouts before the upper layer).
         whiteout_remove(new_path);
 
         return 0;
@@ -770,10 +771,10 @@ namespace astia::fs::filesystems {
             new_path[0] != '/')
             return -EINVAL;
 
-        if (node_type(old_path) == directory_unknown)
+        if (node_type_sync(old_path) == directory_unknown)
             return -ENOENT;
 
-        if (node_type(new_path) != directory_unknown)
+        if (node_type_sync(new_path) != directory_unknown)
             return -EEXIST;
 
         long rc = ensure_parent(new_path);
@@ -798,7 +799,7 @@ namespace astia::fs::filesystems {
         if (target == nullptr || path == nullptr || path[0] != '/')
             return -EINVAL;
 
-        if (node_type(path) != directory_unknown)
+        if (node_type_sync(path) != directory_unknown)
             return -EEXIST;
 
         long rc = ensure_parent(path);
@@ -812,31 +813,32 @@ namespace astia::fs::filesystems {
         return rc;
     }
 
-    long overlay_mount::readlink(const char* path, char* buffer, u32 capacity) const {
+    long overlay_mount::readlink_sync(const char* path, char* buffer,
+                                      u32 capacity) const {
         if (path == nullptr || path[0] != '/' || buffer == nullptr || capacity == 0)
             return -EINVAL;
 
         if (whiteouted(path))
             return -ENOENT;
 
-        if (_upper->node_type(path) == file_type::symlink)
-            return _upper->readlink(path, buffer, capacity);
+        if (_upper->node_type_sync(path) == file_type::symlink)
+            return _upper->readlink_sync(path, buffer, capacity);
 
-        return _lower->readlink(path, buffer, capacity);
+        return _lower->readlink_sync(path, buffer, capacity);
     }
 
-    file_type overlay_mount::node_type(const char* path) const {
+    file_type overlay_mount::node_type_sync(const char* path) const {
         if (path == nullptr || path[0] != '/')
             return directory_unknown;
 
         if (whiteouted(path))
             return directory_unknown;
 
-        const file_type upper = _upper->node_type(path);
+        const file_type upper = _upper->node_type_sync(path);
         if (upper != directory_unknown)
             return upper;
 
-        return _lower->node_type(path);
+        return _lower->node_type_sync(path);
     }
 
     file_mode overlay_mount::node_mode(const char* path) const {
@@ -900,7 +902,7 @@ namespace astia::fs::filesystems {
     }
 
     long overlay_mount::chmod(const char* path, file_permissions permissions) {
-        if (node_type(path) == directory_unknown)
+        if (node_type_sync(path) == directory_unknown)
             return -ENOENT;
 
         const long rc = copy_up(path);
@@ -912,7 +914,7 @@ namespace astia::fs::filesystems {
 
     long overlay_mount::chmod_verified(const char* path, u64 inode,
                                        file_permissions permissions) {
-        if (node_type(path) == directory_unknown)
+        if (node_type_sync(path) == directory_unknown)
             return -ENOENT;
 
         if (inode != 0) {
@@ -930,7 +932,7 @@ namespace astia::fs::filesystems {
     }
 
     long overlay_mount::chown(const char* path, uid_t uid, gid_t gid) {
-        if (node_type(path) == directory_unknown)
+        if (node_type_sync(path) == directory_unknown)
             return -ENOENT;
 
         const long rc = copy_up(path);
@@ -942,7 +944,7 @@ namespace astia::fs::filesystems {
 
     long overlay_mount::chown_verified(const char* path, u64 inode, uid_t uid,
                                        gid_t gid) {
-        if (node_type(path) == directory_unknown)
+        if (node_type_sync(path) == directory_unknown)
             return -ENOENT;
 
         if (inode != 0) {

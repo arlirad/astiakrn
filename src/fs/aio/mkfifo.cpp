@@ -45,12 +45,12 @@ namespace astia::io::aio::operations {
 
             char resolved[fs::path_max];
 
-            long resolve_rc =
-                resolve_at(current, view.dirfd(), path, resolved, sizeof resolved, false);
+            long resolve_rc = resolve_at_sync(current, view.dirfd(), path, resolved,
+                                              sizeof resolved, false);
             if (resolve_rc < 0)
                 co_return (i32) resolve_rc;
 
-            if (fs::node_type(resolved) != fs::directory_unknown)
+            if (fs::node_type_sync(resolved) != fs::directory_unknown)
                 co_return -EEXIST;
 
             if (!parent_writable(current, resolved))

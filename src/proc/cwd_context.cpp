@@ -193,8 +193,8 @@ namespace astia::proc {
         return fs::path_service::within_root(root, path);
     }
 
-    i64 cwd_context::resolve_path(const char* path, span<char> buffer,
-                                  bool follow_final) const {
+    i64 cwd_context::resolve_path_sync(const char* path, span<char> buffer,
+                                       bool follow_final) const {
         if (path == nullptr || buffer.null() || buffer.empty() || path[0] == '\0')
             return -EINVAL;
 
@@ -217,8 +217,8 @@ namespace astia::proc {
         }
 
         if (path[0] == '/')
-            return fs::resolve_path_from(workspace->root, path, buffer.data(),
-                                         buffer.size(), follow_final);
+            return fs::resolve_path_from_sync(workspace->root, path, buffer.data(),
+                                              buffer.size(), follow_final);
 
         if (!fs::path_service::within_root(workspace->root, workspace->cwd))
             return -ENOENT;
@@ -242,7 +242,7 @@ namespace astia::proc {
 
                 (void) copy_path(workspace->cwd, workspace->full);
             }
-            else if (fs::node_type(workspace->cwd) != fs::directory_unknown) {
+            else if (fs::node_type_sync(workspace->cwd) != fs::directory_unknown) {
                 // The recorded name now denotes some other node, so following
                 // it would leave the process in an unrelated directory.
                 return -ENOENT;
@@ -260,13 +260,13 @@ namespace astia::proc {
         if (!fs::path_service::within_root(workspace->root, workspace->full))
             return -ENOENT;
 
-        return fs::resolve_path_from(workspace->root,
-                                     root_relative(workspace->root, workspace->full),
-                                     buffer.data(), buffer.size(), follow_final);
+        return fs::resolve_path_from_sync(workspace->root,
+                                          root_relative(workspace->root, workspace->full),
+                                          buffer.data(), buffer.size(), follow_final);
     }
 
-    core::task<i64> cwd_context::resolve_path_async(const char* path, span<char> buffer,
-                                                    bool follow_final) const {
+    core::task<i64> cwd_context::resolve_path(const char* path, span<char> buffer,
+                                              bool follow_final) const {
         if (path == nullptr || buffer.null() || buffer.empty() || path[0] == '\0')
             co_return -EINVAL;
 
@@ -289,7 +289,7 @@ namespace astia::proc {
         }
 
         if (path[0] == '/') {
-            auto result = co_await fs::resolve_path_from_async(
+            auto result = co_await fs::resolve_path_from(
                 workspace->root, path, buffer.data(), buffer.size(), follow_final);
 
             co_return result ? result.value : static_cast<i64>(error_errno(result.error));
@@ -318,7 +318,7 @@ namespace astia::proc {
                 (void) copy_path(workspace->cwd, workspace->full);
             }
             else {
-                auto type = co_await fs::node_type_async(workspace->cwd);
+                auto type = co_await fs::node_type(workspace->cwd);
 
                 if (type && type.value != fs::directory_unknown) {
                     // The recorded name now denotes some other node, so
@@ -337,17 +337,16 @@ namespace astia::proc {
         if (!fs::path_service::within_root(workspace->root, workspace->full))
             co_return -ENOENT;
 
-        auto result = co_await fs::resolve_path_from_async(
+        auto result = co_await fs::resolve_path_from(
             workspace->root, root_relative(workspace->root, workspace->full),
             buffer.data(), buffer.size(), follow_final);
 
         co_return result ? result.value : static_cast<i64>(error_errno(result.error));
     }
 
-    core::task<i64> cwd_context::resolve_path_at_async(const char* directory,
-                                                       const char* path,
-                                                       span<char>  buffer,
-                                                       bool        follow_final) const {
+    core::task<i64> cwd_context::resolve_path_at(const char* directory, const char* path,
+                                                 span<char> buffer,
+                                                 bool       follow_final) const {
         if (path == nullptr || buffer.null() || buffer.empty())
             co_return -EINVAL;
 
@@ -355,7 +354,7 @@ namespace astia::proc {
             co_return -ENOENT;
 
         if (path[0] == '/') {
-            auto result = co_await resolve_path_async(path, buffer, follow_final);
+            auto result = co_await resolve_path(path, buffer, follow_final);
 
             co_return result ? result.value : static_cast<i64>(error_errno(result.error));
         }
@@ -388,15 +387,15 @@ namespace astia::proc {
         if (!fs::path_service::within_root(workspace->root, workspace->full))
             co_return -ENOENT;
 
-        auto result = co_await fs::resolve_path_from_async(
+        auto result = co_await fs::resolve_path_from(
             workspace->root, root_relative(workspace->root, workspace->full),
             buffer.data(), buffer.size(), follow_final);
 
         co_return result ? result.value : static_cast<i64>(error_errno(result.error));
     }
 
-    i64 cwd_context::resolve_path_at(const char* directory, const char* path,
-                                     span<char> buffer, bool follow_final) const {
+    i64 cwd_context::resolve_path_at_sync(const char* directory, const char* path,
+                                          span<char> buffer, bool follow_final) const {
         if (path == nullptr || buffer.null() || buffer.empty())
             return -EINVAL;
 
@@ -404,7 +403,7 @@ namespace astia::proc {
             return -ENOENT;
 
         if (path[0] == '/')
-            return resolve_path(path, buffer, follow_final);
+            return resolve_path_sync(path, buffer, follow_final);
 
         if (directory == nullptr)
             return -ENOTDIR;
@@ -434,9 +433,9 @@ namespace astia::proc {
         if (!fs::path_service::within_root(workspace->root, workspace->full))
             return -ENOENT;
 
-        return fs::resolve_path_from(workspace->root,
-                                     root_relative(workspace->root, workspace->full),
-                                     buffer.data(), buffer.size(), follow_final);
+        return fs::resolve_path_from_sync(workspace->root,
+                                          root_relative(workspace->root, workspace->full),
+                                          buffer.data(), buffer.size(), follow_final);
     }
 
     core::task<i64> cwd_context::change_directory(const char*                  path,
@@ -445,11 +444,12 @@ namespace astia::proc {
             co_return -EINVAL;
 
         char      full[fs::path_max]{};
-        const i64 resolve_rc = resolve_path(path, span<char>(full, sizeof full), true);
+        const i64 resolve_rc =
+            resolve_path_sync(path, span<char>(full, sizeof full), true);
         if (resolve_rc < 0)
             co_return resolve_rc;
 
-        const fs::file_type type = fs::node_type(full);
+        const fs::file_type type = fs::node_type_sync(full);
 
         if (type == fs::directory_unknown)
             co_return -ENOENT;

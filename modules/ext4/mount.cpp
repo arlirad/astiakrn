@@ -34,21 +34,21 @@ namespace astia::ext4 {
                                     permissions.chmod_mask().raw());
         }
 
-        u8 dirent_for(node_type type) {
+        u8 dirent_for(node_type_sync type) {
             switch (type) {
-            case node_type::regular:
+            case node_type_sync::regular:
                 return dirent_regular;
-            case node_type::directory:
+            case node_type_sync::directory:
                 return dirent_directory;
-            case node_type::symlink:
+            case node_type_sync::symlink:
                 return dirent_symlink;
-            case node_type::character:
+            case node_type_sync::character:
                 return dirent_character;
-            case node_type::block:
+            case node_type_sync::block:
                 return dirent_block;
-            case node_type::fifo:
+            case node_type_sync::fifo:
                 return dirent_fifo;
-            case node_type::socket:
+            case node_type_sync::socket:
                 return dirent_socket;
             default:
                 return dirent_unknown;
@@ -76,7 +76,7 @@ namespace astia::ext4 {
             }
         }
 
-        fs::file_type convert_type(node_type type) {
+        fs::file_type convert_type(node_type_sync type) {
             return convert_dirent(dirent_for(type));
         }
 
@@ -1511,7 +1511,7 @@ namespace astia::ext4 {
         return name != nullptr && resolve_parent(path, parent, name) == 0;
     }
 
-    fs::file_type mount::vfs_type(ext4::node_type type) {
+    fs::file_type mount::vfs_type(ext4::node_type_sync type) {
         return convert_type(type);
     }
 
@@ -2388,7 +2388,7 @@ namespace astia::ext4 {
         return finish(do_touch_node(node, times));
     }
 
-    mm::shptr<fs::open_file> mount::open(const char* path, u32 flags, long* error) {
+    mm::shptr<fs::open_file> mount::open_sync(const char* path, u32 flags, long* error) {
         (void) error;
 
         if (path == nullptr || path[0] != '/')
@@ -2484,7 +2484,7 @@ namespace astia::ext4 {
 
         inode_record created;
 
-        if (!_space.alloc_inode(ext4::node_type::regular, created)) {
+        if (!_space.alloc_inode(ext4::node_type_sync::regular, created)) {
             (void) _volume.abort_transaction();
 
             return {};
@@ -2602,7 +2602,7 @@ namespace astia::ext4 {
         return context.result;
     }
 
-    long mount::readlink(const char* path, char* buffer, u32 capacity) const {
+    long mount::readlink_sync(const char* path, char* buffer, u32 capacity) const {
         if (path == nullptr || buffer == nullptr || capacity == 0)
             return -EINVAL;
 
@@ -2613,7 +2613,7 @@ namespace astia::ext4 {
         if (!lookup(path, node))
             return -ENOENT;
 
-        if (node.type() != ext4::node_type::symlink)
+        if (node.type() != ext4::node_type_sync::symlink)
             return -EINVAL;
 
         const u64 size = node.size();
@@ -2641,7 +2641,7 @@ namespace astia::ext4 {
         return static_cast<long>(size);
     }
 
-    fs::file_type mount::node_type(const char* path) const {
+    fs::file_type mount::node_type_sync(const char* path) const {
         core::spinlock_guard guard(_lock);
 
         inode_record node;
@@ -2733,7 +2733,7 @@ namespace astia::ext4 {
                 inode_record candidate;
 
                 if (!scan.v->read_inode(entry.inode, candidate) ||
-                    candidate.type() == node_type::unknown ||
+                    candidate.type() == node_type_sync::unknown ||
                     candidate.links_count() == 0)
                     return true;
 
@@ -2960,7 +2960,7 @@ namespace astia::ext4 {
 
         inode_record directory_node;
 
-        if (!_space.alloc_inode(ext4::node_type::directory, directory_node))
+        if (!_space.alloc_inode(ext4::node_type_sync::directory, directory_node))
             return finish(-ENOSPC);
 
         directory_node.set_mode(
@@ -3431,7 +3431,7 @@ namespace astia::ext4 {
 
         inode_record node;
 
-        if (!_space.alloc_inode(ext4::node_type::symlink, node))
+        if (!_space.alloc_inode(ext4::node_type_sync::symlink, node))
             return finish(-ENOSPC);
 
         // alloc_inode() already wrote S_IFLNK into i_mode; only the permission

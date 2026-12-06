@@ -311,7 +311,8 @@ namespace astia::fs::filesystems {
         return true;
     }
 
-    mm::shptr<open_file> initrd_mount::open(const char* path, u32 flags, long* error) {
+    mm::shptr<open_file> initrd_mount::open_sync(const char* path, u32 flags,
+                                                 long* error) {
         (void) flags;
         (void) error;
 
@@ -362,7 +363,7 @@ namespace astia::fs::filesystems {
         return -EROFS;
     }
 
-    file_type initrd_mount::node_type(const char* path) const {
+    file_type initrd_mount::node_type_sync(const char* path) const {
         u32 length = 0;
 
         if (!bounded_name_length(path, length) || length == 0 || path[0] != '/')

@@ -75,10 +75,10 @@ ASTIA_TEST(initrd_open_returns_empty_when_file_allocation_fails) {
         astia_test::heap_exhaustion exhaustion;
 
         ASTIA_CHECK(exhaustion.acquire());
-        ASTIA_CHECK(!mount.open("/oom", 0));
+        ASTIA_CHECK(!mount.open_sync("/oom", 0));
     }
 
-    auto handle = mount.open("/oom", 0);
+    auto handle = mount.open_sync("/oom", 0);
 
     ASTIA_CHECK(handle);
 
@@ -102,7 +102,7 @@ ASTIA_TEST(initrd_entry_table_grows_past_a_fixed_cap) {
         ASTIA_CHECK(mount.add(name, astia::span<const astia::u8>(data, sizeof data)));
     }
 
-    auto handle = mount.open("/e299", 0);
+    auto handle = mount.open_sync("/e299", 0);
 
     ASTIA_CHECK(handle);
     ASTIA_CHECK(handle && handle->size() == 1);
@@ -134,7 +134,7 @@ ASTIA_TEST(initrd_accepts_paths_at_path_max) {
 
     ASTIA_CHECK(mount.add(name, astia::span<const astia::u8>(data, sizeof data)));
 
-    auto handle = mount.open(absolute, 0);
+    auto handle = mount.open_sync(absolute, 0);
 
     ASTIA_CHECK(handle);
     ASTIA_CHECK(handle && handle->size() == 1);
@@ -172,11 +172,11 @@ ASTIA_TEST(initrd_mounts_zero_length_regular_files) {
 
     ASTIA_CHECK(mount.attach(archive));
 
-    ASTIA_CHECK(mount.node_type("/empty") == astia::fs::file_type::regular);
+    ASTIA_CHECK(mount.node_type_sync("/empty") == astia::fs::file_type::regular);
     ASTIA_CHECK(mount.node_mode("/empty").is_regular());
     ASTIA_CHECK(mount.node_mode("/empty").permissions().raw() == 0644);
 
-    auto empty = mount.open("/empty", 0);
+    auto empty = mount.open_sync("/empty", 0);
 
     ASTIA_CHECK(empty);
     ASTIA_CHECK(empty && empty->size() == 0);
@@ -186,7 +186,7 @@ ASTIA_TEST(initrd_mounts_zero_length_regular_files) {
     ASTIA_CHECK(empty && empty->read(&byte, sizeof byte) == 0);
     ASTIA_CHECK(byte == 0xa5);
 
-    auto filled = mount.open("/filled", 0);
+    auto filled = mount.open_sync("/filled", 0);
 
     ASTIA_CHECK(filled);
     ASTIA_CHECK(filled && filled->size() == 1);
@@ -195,12 +195,12 @@ ASTIA_TEST(initrd_mounts_zero_length_regular_files) {
 
     // A zero-length link is still a special entry: the documented behaviour
     // is to skip links rather than surface them as empty regular files.
-    ASTIA_CHECK(mount.node_type("/link") == astia::fs::directory_unknown);
-    ASTIA_CHECK(!mount.open("/link", 0));
-    ASTIA_CHECK(mount.node_type("/empty-link") == astia::fs::directory_unknown);
-    ASTIA_CHECK(!mount.open("/empty-link", 0));
+    ASTIA_CHECK(mount.node_type_sync("/link") == astia::fs::directory_unknown);
+    ASTIA_CHECK(!mount.open_sync("/link", 0));
+    ASTIA_CHECK(mount.node_type_sync("/empty-link") == astia::fs::directory_unknown);
+    ASTIA_CHECK(!mount.open_sync("/empty-link", 0));
 
-    ASTIA_CHECK(mount.node_type("/emptydir") == astia::fs::file_type::directory);
+    ASTIA_CHECK(mount.node_type_sync("/emptydir") == astia::fs::file_type::directory);
 
     char name[astia::fs::path_max]{};
 
@@ -239,14 +239,14 @@ ASTIA_TEST(initrd_lookups_are_bounded_by_stored_name_lengths) {
 
     ASTIA_CHECK(mount.add("a", astia::span<const astia::u8>(data, sizeof data)));
 
-    ASTIA_CHECK(mount.node_type("/a") == astia::fs::file_type::regular);
-    ASTIA_CHECK(mount.node_type("/x") == astia::fs::directory_unknown);
-    ASTIA_CHECK(mount.node_type("/ab") == astia::fs::directory_unknown);
-    ASTIA_CHECK(mount.node_type("/abcdef") == astia::fs::directory_unknown);
-    ASTIA_CHECK(mount.node_type("/a/b") == astia::fs::directory_unknown);
+    ASTIA_CHECK(mount.node_type_sync("/a") == astia::fs::file_type::regular);
+    ASTIA_CHECK(mount.node_type_sync("/x") == astia::fs::directory_unknown);
+    ASTIA_CHECK(mount.node_type_sync("/ab") == astia::fs::directory_unknown);
+    ASTIA_CHECK(mount.node_type_sync("/abcdef") == astia::fs::directory_unknown);
+    ASTIA_CHECK(mount.node_type_sync("/a/b") == astia::fs::directory_unknown);
     ASTIA_CHECK(!mount.node_mode("/abcdef").exists());
-    ASTIA_CHECK(!mount.open("/abcdef", 0));
-    ASTIA_CHECK(mount.open("/a", 0));
+    ASTIA_CHECK(!mount.open_sync("/abcdef", 0));
+    ASTIA_CHECK(mount.open_sync("/a", 0));
 }
 
 ASTIA_TEST(initrd_implicit_directory_prefix_checks_are_bounded) {
@@ -255,10 +255,10 @@ ASTIA_TEST(initrd_implicit_directory_prefix_checks_are_bounded) {
 
     ASTIA_CHECK(mount.add("dir/child", astia::span<const astia::u8>(data, sizeof data)));
 
-    ASTIA_CHECK(mount.node_type("/dir") == astia::fs::file_type::directory);
+    ASTIA_CHECK(mount.node_type_sync("/dir") == astia::fs::file_type::directory);
     ASTIA_CHECK(mount.node_mode("/dir").is_directory());
-    ASTIA_CHECK(mount.node_type("/dirx") == astia::fs::directory_unknown);
-    ASTIA_CHECK(mount.node_type("/directory/with/a/long/name") ==
+    ASTIA_CHECK(mount.node_type_sync("/dirx") == astia::fs::directory_unknown);
+    ASTIA_CHECK(mount.node_type_sync("/directory/with/a/long/name") ==
                 astia::fs::directory_unknown);
     ASTIA_CHECK(!mount.node_mode("/directory/with/a/long/name").exists());
 }

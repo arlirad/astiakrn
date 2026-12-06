@@ -91,7 +91,7 @@ namespace {
 }
 
 namespace astia::fs {
-    file_type node_type(const char* path) {
+    file_type node_type_sync(const char* path) {
         if (path == nullptr)
             return directory_unknown;
 
@@ -107,7 +107,7 @@ namespace astia::fs {
         return directory_unknown;
     }
 
-    long read_symlink(const char* path, char* buffer, u32 capacity) {
+    long read_symlink_sync(const char* path, char* buffer, u32 capacity) {
         const char* target = symlink_target(path);
         if (target == nullptr)
             return -ENOENT;

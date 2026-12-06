@@ -216,24 +216,24 @@ namespace astia::ext4 {
         return true;
     }
 
-    node_type inode::type() const {
+    node_type_sync inode::type() const {
         switch (mode & 0xF000) {
         case 0x1000:
-            return node_type::fifo;
+            return node_type_sync::fifo;
         case 0x2000:
-            return node_type::character;
+            return node_type_sync::character;
         case 0x4000:
-            return node_type::directory;
+            return node_type_sync::directory;
         case 0x6000:
-            return node_type::block;
+            return node_type_sync::block;
         case 0x8000:
-            return node_type::regular;
+            return node_type_sync::regular;
         case 0xA000:
-            return node_type::symlink;
+            return node_type_sync::symlink;
         case 0xC000:
-            return node_type::socket;
+            return node_type_sync::socket;
         default:
-            return node_type::unknown;
+            return node_type_sync::unknown;
         }
     }
 
@@ -698,7 +698,7 @@ namespace astia::ext4 {
 
     bool reader::read_directory(const inode& node, directory_callback callback,
                                 void* context) {
-        if (node.type() != node_type::directory || callback == nullptr)
+        if (node.type() != node_type_sync::directory || callback == nullptr)
             return fail(error::unsupported_feature);
 
         u8 block[4096]{};
@@ -786,35 +786,35 @@ namespace astia::ext4 {
                     if ((_feature_incompat & incompat_filetype) != 0) {
                         switch (block[offset + 7]) {
                         case 1:
-                            entry.type = node_type::regular;
+                            entry.type = node_type_sync::regular;
 
                             break;
                         case 2:
-                            entry.type = node_type::directory;
+                            entry.type = node_type_sync::directory;
 
                             break;
                         case 3:
-                            entry.type = node_type::character;
+                            entry.type = node_type_sync::character;
 
                             break;
                         case 4:
-                            entry.type = node_type::block;
+                            entry.type = node_type_sync::block;
 
                             break;
                         case 5:
-                            entry.type = node_type::fifo;
+                            entry.type = node_type_sync::fifo;
 
                             break;
                         case 6:
-                            entry.type = node_type::socket;
+                            entry.type = node_type_sync::socket;
 
                             break;
                         case 7:
-                            entry.type = node_type::symlink;
+                            entry.type = node_type_sync::symlink;
 
                             break;
                         default:
-                            entry.type = node_type::unknown;
+                            entry.type = node_type_sync::unknown;
 
                             break;
                         }

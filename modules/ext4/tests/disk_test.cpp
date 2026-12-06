@@ -354,7 +354,7 @@ namespace {
     int run_space_mode(astia::ext4::volume& volume) {
         using astia::ext4::group_descriptor;
         using astia::ext4::inode_record;
-        using astia::ext4::node_type;
+        using astia::ext4::node_type_sync;
         using astia::ext4::space;
 
         space allocator(volume);
@@ -380,7 +380,7 @@ namespace {
 
         inode_record node;
 
-        while (allocator.alloc_inode(node_type::regular, node)) {
+        while (allocator.alloc_inode(node_type_sync::regular, node)) {
             allocated.push_back(node);
 
             if (allocated.size() > total_free) {
@@ -488,7 +488,7 @@ namespace {
 
         inode_record fresh;
 
-        const bool inode_refused = !allocator.alloc_inode(node_type::regular, fresh);
+        const bool inode_refused = !allocator.alloc_inode(node_type_sync::regular, fresh);
 
         if (!check(inode_refused, "inode allocation refused a bad bitmap") ||
             !check(volume.sb().free_inodes_count() == inodes_before,
@@ -499,7 +499,7 @@ namespace {
 
         if (!check(volume.write_block(group0.inode_bitmap(), inode_bitmap),
                    "restore inode bitmap") ||
-            !check(allocator.alloc_inode(node_type::regular, fresh),
+            !check(allocator.alloc_inode(node_type_sync::regular, fresh),
                    "inode allocation works after restore") ||
             !check(allocator.free_inode(fresh), "restored inode can be freed"))
             return 1;

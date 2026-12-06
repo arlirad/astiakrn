@@ -33,8 +33,8 @@ namespace astia::fs::filesystems {
             return true;
         }
 
-        mm::shptr<open_file> open(const char* path, u32 flags,
-                                  long* error = nullptr) override;
+        mm::shptr<open_file> open_sync(const char* path, u32 flags,
+                                       long* error = nullptr) override;
         long      mkdir(const char* path, const creation_attributes& attributes) override;
         long      unlink(const char* path, bool directory) override;
         long      rename(const char* old_path, const char* new_path) override;
@@ -45,7 +45,7 @@ namespace astia::fs::filesystems {
         long      chmod_verified(const char* path, u64 inode,
                                  file_permissions permissions) override;
         long      chown(const char* path, uid_t uid, gid_t gid) override;
-        file_type node_type(const char* path) const override;
+        file_type node_type_sync(const char* path) const override;
         file_mode node_mode(const char* path) const override;
         long      read_directory(const char* path, u64 index, char* name, u32 capacity,
                                  file_type* type, u64* inode) override;

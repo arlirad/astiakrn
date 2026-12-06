@@ -380,13 +380,13 @@ int main(int argc, char** argv) {
     u32 previous = 0;
 
     for (u32 i = 0; i < 8; ++i) {
-        if (!check(space.alloc_inode(astia::ext4::node_type::regular, allocated[i]),
+        if (!check(space.alloc_inode(astia::ext4::node_type_sync::regular, allocated[i]),
                    "allocate inode") ||
             !check(allocated[i].number > previous, "inode number increases") ||
             !check(allocated[i].number >= volume.sb().first_ino(),
                    "inode number above first_ino") ||
             !check(allocated[i].links_count() == 1, "inode link count is one") ||
-            !check(allocated[i].type() == astia::ext4::node_type::regular,
+            !check(allocated[i].type() == astia::ext4::node_type_sync::regular,
                    "inode type is regular") ||
             !check((allocated[i].flags() & astia::ext4::inode_extents) != 0,
                    "inode uses extents") ||
