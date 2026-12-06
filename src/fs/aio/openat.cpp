@@ -83,14 +83,22 @@ namespace astia::io::aio::operations {
                                    (view.open_flags() & ASTIA_AIO_O_EXCL) != 0;
             const bool nofollow = (view.open_flags() & ASTIA_AIO_O_NOFOLLOW) != 0;
 
-            long resolve_rc = resolve_at_sync(
+            auto resolved_result = co_await resolve_at(
                 current, view.dirfd() == -1 ? AT_FDCWD : view.dirfd(), path, resolved,
                 sizeof resolved, !(exclusive || nofollow));
+
+            const long resolve_rc =
+                resolved_result ? resolved_result.value
+                                : static_cast<long>(error_errno(resolved_result.error));
             if (resolve_rc < 0)
                 co_return (i32) resolve_rc;
 
-            if (nofollow && fs::node_type_sync(resolved) == fs::directory_lnk)
-                co_return -ELOOP;
+            if (nofollow) {
+                auto final_type = co_await fs::node_type(resolved);
+
+                if (final_type && final_type.value == fs::directory_lnk)
+                    co_return -ELOOP;
+            }
 
             if (resolved[0] == '/' && resolved[1] == 'd' && resolved[2] == 'e' &&
                 resolved[3] == 'v' && resolved[4] == '/' && resolved[5] == 't' &&
@@ -98,7 +106,14 @@ namespace astia::io::aio::operations {
                 !proc::has_controlling_terminal())
                 co_return -ENXIO;
 
-            const fs::file_mode existing_mode = fs::node_mode(resolved);
+            fs::node_metadata existing_info{};
+
+            auto existing_result = co_await fs::node_info(resolved, existing_info);
+
+            const bool exists = existing_result && existing_result.value == 0;
+
+            const fs::file_mode existing_mode =
+                exists ? existing_info.mode : fs::file_mode{};
 
             if (exclusive && existing_mode.exists())
                 co_return -EEXIST;
@@ -132,21 +147,22 @@ namespace astia::io::aio::operations {
             if (needs_mutation && fs::read_only_path(resolved))
                 co_return -EROFS;
 
-            if (!existing_mode.exists() && (view.open_flags() & ASTIA_AIO_O_CREAT) != 0 &&
-                !parent_writable(current, resolved))
-                co_return -EACCES;
+            if (!existing_mode.exists() && (view.open_flags() & ASTIA_AIO_O_CREAT) != 0) {
+                auto writable = co_await parent_writable(current, resolved);
+
+                if (!writable || !writable.value)
+                    co_return -EACCES;
+            }
 
             // The identity is captured once, from the resolution the checks
             // above used.  The backend must bind this same node; a name that
             // changed after the checks fails with -EAGAIN.
-            const fs::node_identity checked = existing_mode.exists()
-                                                  ? fs::node_identity_of(resolved)
-                                                  : fs::node_identity{};
+            const fs::node_identity checked =
+                exists ? fs::node_identity{existing_info.device, existing_info.inode}
+                       : fs::node_identity{};
 
-            const uid_t existing_uid =
-                existing_mode.exists() ? fs::node_uid(resolved) : uid_t{};
-            const gid_t existing_gid =
-                existing_mode.exists() ? fs::node_gid(resolved) : gid_t{};
+            const uid_t existing_uid = exists ? existing_info.uid : uid_t{};
+            const gid_t existing_gid = exists ? existing_info.gid : gid_t{};
 
             if (existing_mode.exists() &&
                 !access_allowed(*current, existing_mode, existing_uid, existing_gid,
@@ -160,10 +176,11 @@ namespace astia::io::aio::operations {
             const bool creating =
                 !existing_mode.exists() && (view.open_flags() & ASTIA_AIO_O_CREAT) != 0;
 
-            mm::shptr<fs::open_file> handle;
+            optional<mm::shptr<fs::open_file>> opened;
 
             if (existing_mode.is_directory()) {
-                handle = fs::open_directory_verified(resolved, checked, &open_error);
+                opened =
+                    co_await fs::open_directory_verified(resolved, checked, &open_error);
             }
             else if (creating) {
                 const auto requested = mapper<fs::file_permissions>::from(view.mode());
@@ -175,14 +192,16 @@ namespace astia::io::aio::operations {
                     fs::apply_umask(requested.value, current->umask()),
                     uid_t{current->euid()}, gid_t{current->egid()}};
 
-                handle = fs::open_creating_verified(resolved, view.open_flags(), checked,
-                                                    attributes, &open_error);
+                opened = co_await fs::open_creating_verified(
+                    resolved, view.open_flags(), checked, attributes, &open_error);
             }
             else {
-                handle =
-                    fs::open_verified(resolved, view.open_flags(), checked, &open_error);
+                opened = co_await fs::open_verified(resolved, view.open_flags(), checked,
+                                                    &open_error);
             }
 
+            mm::shptr<fs::open_file> handle =
+                opened ? opened.value : mm::shptr<fs::open_file>{};
             if (!handle)
                 co_return open_error != 0 ? static_cast<i32>(open_error)
                                           : (creating ? -EIO : -ENOENT);

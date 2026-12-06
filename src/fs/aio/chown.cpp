@@ -107,13 +107,13 @@ namespace astia::io::aio::operations {
                 // The identity is captured once, before the ownership read
                 // the checks use.  The backend must change this same node; a
                 // name that changed after the checks fails with -EAGAIN.
-                const fs::node_identity checked      = path_only != nullptr
-                                                           ? fs::node_identity_of(path_only)
-                                                           : fs::node_identity{};
-                const uid_t             existing_uid = handle_uid(*handle);
-                const gid_t             existing_gid = handle_gid(*handle);
-                const uid_t target_uid = owner_unchanged ? existing_uid : owner;
-                const gid_t target_gid = group_unchanged ? existing_gid : group;
+                const fs::node_identity checked =
+                    path_only != nullptr ? fs::node_identity_of_sync(path_only)
+                                         : fs::node_identity{};
+                const uid_t existing_uid = handle_uid(*handle);
+                const gid_t existing_gid = handle_gid(*handle);
+                const uid_t target_uid   = owner_unchanged ? existing_uid : owner;
+                const gid_t target_gid   = group_unchanged ? existing_gid : group;
 
                 if (!may_change(current, existing_uid, owner_unchanged, owner,
                                 group_unchanged, group))
@@ -145,7 +145,7 @@ namespace astia::io::aio::operations {
 
             // Capture the identity before the ownership read so the same
             // node the checks authorize is the one the backend changes.
-            const fs::node_identity checked      = fs::node_identity_of(resolved);
+            const fs::node_identity checked      = fs::node_identity_of_sync(resolved);
             const uid_t             existing_uid = fs::node_uid(resolved);
             const gid_t             existing_gid = fs::node_gid(resolved);
             const uid_t             target_uid   = owner_unchanged ? existing_uid : owner;

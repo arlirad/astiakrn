@@ -41,9 +41,9 @@ namespace astia::fs {
     /// Open a path, creating it with `attributes` when it is absent.  The
     /// mount applies the metadata before publishing the new node, so a
     /// concurrent lookup never sees the default permissions.
-    mm::shptr<open_file> open_creating(const char* path, u32 flags,
-                                       const creation_attributes& attributes,
-                                       long*                      error = nullptr);
+    mm::shptr<open_file> open_creating_sync(const char* path, u32 flags,
+                                            const creation_attributes& attributes,
+                                            long*                      error = nullptr);
 
     /// Open a registered path.  Descriptor allocation belongs to the
     /// syscall/ring layer; the VFS returns an open file description.
@@ -66,7 +66,7 @@ namespace astia::fs {
 
     /// Identity of one namespace node: the backing mount and the inode the
     /// filesystem reports for it.  Callers that must check a node before
-    /// opening it capture this once and pass it to open_verified(), so the
+    /// opening it capture this once and pass it to open_verified_sync(), so the
     /// open binds the checked object instead of whatever the name points at
     /// by the time the backend looks it up again.
     struct node_identity {
@@ -74,7 +74,7 @@ namespace astia::fs {
         u64 inode  = 0;
     };
 
-    node_identity node_identity_of(const char* path);
+    node_identity node_identity_of_sync(const char* path);
 
     /// Inode of the node an open descriptor is bound to.  A path-only handle
     /// reports the identity of the path it captured.
@@ -84,23 +84,22 @@ namespace astia::fs {
     /// the node in `expected`.  A zero identity skips the requirement, which
     /// is what create-new callers need.  A name that now resolves to another
     /// node fails with -EAGAIN and binds no descriptor.
-    mm::shptr<open_file> open_verified(const char* path, u32 flags,
-                                       const node_identity& expected,
-                                       long*                error = nullptr);
+    mm::shptr<open_file> open_verified_sync(const char* path, u32 flags,
+                                            const node_identity& expected,
+                                            long*                error = nullptr);
 
     /// Verified create: bind `expected` when the node exists, or publish a new
     /// node with `attributes` already applied when the name is absent.
-    mm::shptr<open_file> open_creating_verified(const char* path, u32 flags,
-                                                const node_identity&       expected,
-                                                const creation_attributes& attributes,
-                                                long* error = nullptr);
+    mm::shptr<open_file> open_creating_verified_sync(
+        const char* path, u32 flags, const node_identity& expected,
+        const creation_attributes& attributes, long* error = nullptr);
 
-    /// open_directory() counterpart of open_verified().  A failure reports the
+    /// open_directory() counterpart of open_verified_sync().  A failure reports the
     /// reason through `error`; ENOENT is reserved for a path that no longer
     /// names a directory.
-    mm::shptr<open_file> open_directory_verified(const char*          path,
-                                                 const node_identity& expected,
-                                                 long*                error = nullptr);
+    mm::shptr<open_file> open_directory_verified_sync(const char*          path,
+                                                      const node_identity& expected,
+                                                      long* error = nullptr);
 
     /// True when the path resolves to a read-only mount.
     bool read_only_path(const char* path);
@@ -109,31 +108,31 @@ namespace astia::fs {
        when the mount has no persistent inode identity (an initrd archive or a
        UNIX pathname record).  The pointer may be null when the caller only
        needs the name and type. */
-    long read_directory(const char* path, u64 index, char* name, u32 capacity,
-                        file_type* type, u64* inode);
+    long read_directory_sync(const char* path, u64 index, char* name, u32 capacity,
+                             file_type* type, u64* inode);
     /* Enumerate the directory an open descriptor was bound to.  The entry
        index is a property of the stream, not the directory, so it is the
        caller's to keep; the directory is resolved through the handle's
        retained mount/inode identity, never a caller-supplied path. */
-    long read_directory(const mm::shptr<open_file>& directory, u64 index, char* name,
-                        u32 capacity, file_type* type, u64* inode);
+    long read_directory_sync(const mm::shptr<open_file>& directory, u64 index, char* name,
+                             u32 capacity, file_type* type, u64* inode);
     /// Create a directory.  `attributes` carries the final permissions (the
     /// caller applies its umask first) and owner, which the mount applies
     /// before publishing the node.  A name that appears between the caller's
     /// resolution and the creation fails with -EEXIST; nothing is chowned
     /// afterwards.
-    long make_directory(const char* path, const creation_attributes& attributes);
+    long make_directory_sync(const char* path, const creation_attributes& attributes);
     /// Create a named FIFO.  `attributes` is applied before publication, the
-    /// same way make_directory() applies it.
-    long make_fifo(const char* path, const creation_attributes& attributes);
-    long remove_path(const char* path, bool directory);
-    /// remove_path() counterpart that removes only the node the caller
+    /// same way make_directory_sync() applies it.
+    long make_fifo_sync(const char* path, const creation_attributes& attributes);
+    long remove_path_sync(const char* path, bool directory);
+    /// remove_path_sync() counterpart that removes only the node the caller
     /// checked.  `expected` is the identity captured from the resolution the
     /// permission checks used; a pathname that now names another node, or
     /// another mount, fails with -EAGAIN and removes nothing.  A zero
     /// identity skips the requirement.
-    long remove_path_verified(const char* path, bool directory,
-                              const node_identity& expected);
+    long remove_path_verified_sync(const char* path, bool directory,
+                                   const node_identity& expected);
     /// Atomically rename within one mounted filesystem.  Different mounts
     /// are rejected with -EXDEV; the filesystem owns replacement rules.
     long rename_path(const char* old_path, const char* new_path);
@@ -209,9 +208,9 @@ namespace astia::fs {
     /// Create a symbolic link.  `attributes` describes the link node itself,
     /// never the object `target` names, so it carries lchown semantics: the
     /// mount applies the owner to the unpublished link, exactly like
-    /// make_directory() does for a directory, and no pathname chown follows.
-    long make_symlink(const char* target, const char* path,
-                      const creation_attributes& attributes);
+    /// make_directory_sync() does for a directory, and no pathname chown follows.
+    long make_symlink_sync(const char* target, const char* path,
+                           const creation_attributes& attributes);
     long read_symlink_sync(const char* path, char* buffer, u32 capacity);
     long resolve_path_sync(const char* path, char* buffer, u32 capacity,
                            bool follow_final = true);
@@ -238,12 +237,44 @@ namespace astia::fs {
     /// that must wait for storage overrides them and parks the operation.
     core::task<long> resolve_path_from(const char* root, const char* path, char* buffer,
                                        u32 capacity, bool follow_final = true);
+    core::task<long> resolve_path(const char* path, char* buffer, u32 capacity,
+                                  bool follow_final = true);
     core::task<file_type> node_type(const char* path);
     core::task<long>      read_symlink(const char* path, char* buffer, u32 capacity);
     core::task<long>      node_info(const char* path, node_metadata& info);
     core::task<mm::shptr<open_file>> open_path(const char* path, u32 flags = 0,
                                                long* error = nullptr);
-    inline constexpr u32             max_unix_paths = 32;
+    core::task<mm::shptr<open_file>> open_verified(const char* path, u32 flags,
+                                                   const node_identity& expected,
+                                                   long*                error = nullptr);
+    core::task<mm::shptr<open_file>> open_creating(const char* path, u32 flags,
+                                                   const creation_attributes& attributes,
+                                                   long* error = nullptr);
+    core::task<mm::shptr<open_file>>
+    open_creating_verified(const char* path, u32 flags, const node_identity& expected,
+                           const creation_attributes& attributes, long* error = nullptr);
+    core::task<mm::shptr<open_file>>
+    open_directory_verified(const char* path, const node_identity& expected,
+                            long* error = nullptr);
+
+    /// Coroutine namespace mutations used by the AIO handlers.  The base
+    /// mount implementations perform the synchronous call inline; a
+    /// storage-backed filesystem overrides them and parks the operation.
+    core::task<long> read_directory(const char* path, u64 index, char* name, u32 capacity,
+                                    file_type* type, u64* inode);
+    core::task<long> read_directory(const mm::shptr<open_file>& directory, u64 index,
+                                    char* name, u32 capacity, file_type* type,
+                                    u64* inode);
+    core::task<node_identity> node_identity_of(const char* path);
+    core::task<long>          make_directory(const char*                path,
+                                             const creation_attributes& attributes);
+    core::task<long> make_fifo(const char* path, const creation_attributes& attributes);
+    core::task<long> make_symlink(const char* target, const char* path,
+                                  const creation_attributes& attributes);
+    core::task<long> remove_path(const char* path, bool directory);
+    core::task<long> remove_path_verified(const char* path, bool directory,
+                                          const node_identity& expected);
+    inline constexpr u32 max_unix_paths = 32;
 
     /// Endpoints whose registry keys a rename moved.  A backend rename can
     /// still fail after the registry swap, so the caller hands the record

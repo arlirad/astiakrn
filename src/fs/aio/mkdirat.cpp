@@ -46,15 +46,25 @@ namespace astia::io::aio::operations {
             if (current == nullptr)
                 co_return -ESRCH;
 
-            long resolve_rc = resolve_at_sync(current, view.dirfd(), path, resolved,
-                                              sizeof resolved, false);
+            auto resolved_result = co_await resolve_at(current, view.dirfd(), path,
+                                                       resolved, sizeof resolved, false);
+
+            const long resolve_rc =
+                resolved_result ? resolved_result.value
+                                : static_cast<long>(error_errno(resolved_result.error));
             if (resolve_rc < 0)
                 co_return (i32) resolve_rc;
 
-            if (fs::node_type_sync(resolved) == fs::directory_lnk)
+            auto                final_type = co_await fs::node_type(resolved);
+            const fs::file_type final_kind =
+                final_type ? final_type.value : fs::directory_unknown;
+
+            if (final_kind == fs::directory_lnk)
                 co_return -EEXIST;
 
-            if (!parent_writable(current, resolved))
+            auto writable = co_await parent_writable(current, resolved);
+
+            if (!writable || !writable.value)
                 co_return -EACCES;
 
             const auto requested = mapper<fs::file_mode>::from(view.mode());
@@ -71,7 +81,9 @@ namespace astia::io::aio::operations {
 
             fs::events::mkdir_checked::emit(resolved);
 
-            co_return static_cast<i32>(fs::make_directory(resolved, attributes));
+            auto result = co_await fs::make_directory(resolved, attributes);
+
+            co_return static_cast<i32>(result ? result.value : error_errno(result.error));
         }
     };
 

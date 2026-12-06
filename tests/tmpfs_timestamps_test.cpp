@@ -161,7 +161,7 @@ ASTIA_TEST(tmpfs_timestamps_cover_directories_symlinks_and_root) {
 
     set_clock(3000, 0);
 
-    ASTIA_CHECK(mount.mkdir("/d", directory_attributes()) == 0);
+    ASTIA_CHECK(mount.mkdir_sync("/d", directory_attributes()) == 0);
 
     astia::fs::file_timestamps times = mount.node_timestamps("/d");
 
@@ -171,7 +171,7 @@ ASTIA_TEST(tmpfs_timestamps_cover_directories_symlinks_and_root) {
 
     set_clock(3100, 0);
 
-    ASTIA_CHECK(mount.symlink("target", "/d/link", symlink_attributes()) == 0);
+    ASTIA_CHECK(mount.symlink_sync("target", "/d/link", symlink_attributes()) == 0);
 
     times = mount.node_timestamps("/d/link");
 

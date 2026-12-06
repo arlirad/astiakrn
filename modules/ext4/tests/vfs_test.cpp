@@ -77,7 +77,7 @@ namespace {
             put32(offset + 0x3C, block);
         }
 
-        void make_symlink(u64 offset, const char* target) {
+        void make_symlink_sync(u64 offset, const char* target) {
             u32 length = 0;
 
             while (target[length] != '\0') {
@@ -116,10 +116,10 @@ namespace {
             put32(2048 + 0x08, 3);
             make_inode(3200, 040755, 2, 5);
             make_inode(4480, 0100644, 12, 6);
-            make_symlink(4608, "known.txt");
+            make_symlink_sync(4608, "known.txt");
             make_long_symlink(4736, 7, 64);
-            make_symlink(4864, "loop2");
-            make_symlink(4992, "loop1");
+            make_symlink_sync(4864, "loop2");
+            make_symlink_sync(4992, "loop1");
             put32(5 * 1024, 2);
             put16(5 * 1024 + 4, 12);
 
@@ -306,8 +306,8 @@ namespace {
         }
 
         if (!fake_mountpoint) {
-            ASTIA_CHECK(astia::fs::make_directory("/tmp/ext4", directory_attributes()) ==
-                        0);
+            ASTIA_CHECK(
+                astia::fs::make_directory_sync("/tmp/ext4", directory_attributes()) == 0);
 
             fake_mountpoint = true;
         }
@@ -351,17 +351,17 @@ ASTIA_TEST(ext4_vfs_mount_read_stat_readdir_and_lifetime) {
 
     astia::fs::file_type type{};
 
-    ASTIA_CHECK(astia::fs::read_directory("/tmp/ext4", 0, name, sizeof name, &type,
-                                          nullptr) == 1);
+    ASTIA_CHECK(astia::fs::read_directory_sync("/tmp/ext4", 0, name, sizeof name, &type,
+                                               nullptr) == 1);
     ASTIA_CHECK(std::strcmp(name, ".") == 0 && type == astia::fs::directory_dir);
-    ASTIA_CHECK(astia::fs::read_directory("/tmp/ext4", 2, name, sizeof name, &type,
-                                          nullptr) == 1);
+    ASTIA_CHECK(astia::fs::read_directory_sync("/tmp/ext4", 2, name, sizeof name, &type,
+                                               nullptr) == 1);
     ASTIA_CHECK(std::strcmp(name, "known.txt") == 0 && type == astia::fs::directory_reg);
-    ASTIA_CHECK(astia::fs::read_directory("/tmp/ext4", 3, name, sizeof name, &type,
-                                          nullptr) == 1);
+    ASTIA_CHECK(astia::fs::read_directory_sync("/tmp/ext4", 3, name, sizeof name, &type,
+                                               nullptr) == 1);
     ASTIA_CHECK(std::strcmp(name, "known") == 0 && type == astia::fs::directory_lnk);
-    ASTIA_CHECK(astia::fs::read_directory("/tmp/ext4", 4, name, sizeof name, &type,
-                                          nullptr) == 1);
+    ASTIA_CHECK(astia::fs::read_directory_sync("/tmp/ext4", 4, name, sizeof name, &type,
+                                               nullptr) == 1);
     ASTIA_CHECK(std::strcmp(name, "long") == 0 && type == astia::fs::directory_lnk);
 
     char long_target[65]{};
@@ -444,7 +444,7 @@ ASTIA_TEST(ext4_vfs_rejects_bad_images_and_mutations) {
     auto known = astia::fs::open("/tmp/ext4/known.txt");
 
     ASTIA_CHECK(known && known->write("x", 1) == -EROFS);
-    ASTIA_CHECK(astia::fs::remove_path("/tmp/ext4/known.txt", false) == -EROFS);
+    ASTIA_CHECK(astia::fs::remove_path_sync("/tmp/ext4/known.txt", false) == -EROFS);
 
     known = {};
 
@@ -491,8 +491,8 @@ ASTIA_TEST(ext4_vfs_reads_indexed_directory) {
 
     astia::fs::file_type type{};
 
-    ASTIA_CHECK(astia::fs::read_directory("/tmp/ext4", 2, name, sizeof name, &type,
-                                          nullptr) == 1);
+    ASTIA_CHECK(astia::fs::read_directory_sync("/tmp/ext4", 2, name, sizeof name, &type,
+                                               nullptr) == 1);
     ASTIA_CHECK(std::strcmp(name, "known.txt") == 0 && type == astia::fs::directory_reg);
 
     known = {};

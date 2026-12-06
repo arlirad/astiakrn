@@ -42,48 +42,49 @@ namespace astia::fs {
         /// open under one namespace lock override this so a name that changed
         /// since the caller checked it fails with -EAGAIN instead of binding
         /// the replacement.
-        virtual mm::shptr<open_file> open_verified(const char* path, u32 flags, u64 inode,
-                                                   long* error = nullptr);
+        virtual mm::shptr<open_file> open_verified_sync(const char* path, u32 flags,
+                                                        u64 inode, long* error = nullptr);
         /// Open `path`, creating it with `attributes` when it is absent.  A
         /// filesystem with a create path overrides this so the new node is
         /// published with its final metadata instead of a temporary default.
-        virtual mm::shptr<open_file> open_creating(const char* path, u32 flags,
-                                                   const creation_attributes& attributes,
-                                                   long* error = nullptr);
+        virtual mm::shptr<open_file>
+        open_creating_sync(const char* path, u32 flags,
+                           const creation_attributes& attributes, long* error = nullptr);
         /// Verified create: bind the node in `inode` when it already exists,
         /// or publish a new node with `attributes` when the name is absent.
         /// A create-capable backend applies the metadata before publication.
         virtual mm::shptr<open_file>
-                     open_creating_verified(const char* path, u32 flags, u64 inode,
-                                            const creation_attributes& attributes,
-                                            long*                      error = nullptr);
-        virtual long read_directory(const char* path, u64 index, char* name, u32 capacity,
-                                    file_type* type, u64* inode);
+                     open_creating_verified_sync(const char* path, u32 flags, u64 inode,
+                                                 const creation_attributes& attributes,
+                                                 long*                      error = nullptr);
+        virtual long read_directory_sync(const char* path, u64 index, char* name,
+                                         u32 capacity, file_type* type, u64* inode);
         /// Enumerate the directory identified by `inode`, independent of any
         /// name currently referring to it.  Descriptor-based reads use this
         /// so a rename or a recycled pathname cannot switch the object under
         /// an open directory description.  The base implementation resolves
         /// the current name through node_path(); a backend that can walk the
         /// node directly overrides it.
-        virtual long read_directory_node(u64 inode, u64 index, char* name, u32 capacity,
-                                         file_type* type, u64* out_inode);
+        virtual long read_directory_node_sync(u64 inode, u64 index, char* name,
+                                              u32 capacity, file_type* type,
+                                              u64* out_inode);
         /// Create a directory at `path` carrying the final permissions and
         /// owner in `attributes`.  A backend applies the metadata before it
         /// publishes the node, so no observer (and no concurrent replacement
         /// of the name) is ever handed the directory's ownership.
-        virtual long mkdir(const char* path, const creation_attributes& attributes);
+        virtual long mkdir_sync(const char* path, const creation_attributes& attributes);
         /// Create a named FIFO at `path` carrying `attributes`.  The filesystem
         /// backs the node with a pipe buffer shared by every open endpoint.
         /// The owner is applied before publication for the same reason as
         /// mkdir().
-        virtual long mkfifo(const char* path, const creation_attributes& attributes);
-        virtual long unlink(const char* path, bool directory);
+        virtual long mkfifo_sync(const char* path, const creation_attributes& attributes);
+        virtual long unlink_sync(const char* path, bool directory);
         /// Unlink `path` only when the filesystem still reports `inode` for
         /// it.  A backend that resolves and removes under one namespace lock
         /// overrides this so a name that changed since the caller checked it
         /// fails with -EAGAIN instead of removing the replacement.  A zero
         /// inode skips the requirement.
-        virtual long unlink_verified(const char* path, bool directory, u64 inode);
+        virtual long unlink_verified_sync(const char* path, bool directory, u64 inode);
         virtual long rename(const char* old_path, const char* new_path);
         /// Rename `old_path` only when the filesystem still reports `inode`
         /// for it.  A backend that resolves and renames under one namespace
@@ -122,8 +123,8 @@ namespace astia::fs {
         /// Create a symbolic link at `path` pointing at `target`.  `attributes`
         /// is applied to the link node before it is published and describes
         /// the link itself (lchown semantics), never the target.
-        virtual long symlink(const char* target, const char* path,
-                             const creation_attributes& attributes);
+        virtual long symlink_sync(const char* target, const char* path,
+                                  const creation_attributes& attributes);
         virtual long readlink_sync(const char* path, char* buffer, u32 capacity) const;
 
         /// Coroutine forms appended after every pre-existing virtual: kernel
@@ -136,6 +137,30 @@ namespace astia::fs {
         virtual core::task<long> node_info(const char* path, node_metadata& info) const;
         virtual core::task<long> read_symlink(const char* path, char* buffer,
                                               u32 capacity) const;
+        virtual core::task<long> read_directory(const char* path, u64 index, char* name,
+                                                u32 capacity, file_type* type,
+                                                u64* inode);
+        virtual core::task<long> read_directory_node(u64 inode, u64 index, char* name,
+                                                     u32 capacity, file_type* type,
+                                                     u64* out_inode);
+        virtual core::task<long> mkdir(const char*                path,
+                                       const creation_attributes& attributes);
+        virtual core::task<long> mkfifo(const char*                path,
+                                        const creation_attributes& attributes);
+        virtual core::task<long> unlink(const char* path, bool directory);
+        virtual core::task<long> unlink_verified(const char* path, bool directory,
+                                                 u64 inode);
+        virtual core::task<long> symlink(const char* target, const char* path,
+                                         const creation_attributes& attributes);
+        virtual core::task<mm::shptr<open_file>>
+        open_verified(const char* path, u32 flags, u64 inode, long* error = nullptr);
+        virtual core::task<mm::shptr<open_file>>
+        open_creating(const char* path, u32 flags, const creation_attributes& attributes,
+                      long* error = nullptr);
+        virtual core::task<mm::shptr<open_file>>
+        open_creating_verified(const char* path, u32 flags, u64 inode,
+                               const creation_attributes& attributes,
+                               long*                      error = nullptr);
 
         void retain_open() {
             astia::atomic_ref<u32>(_open_count)

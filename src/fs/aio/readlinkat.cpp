@@ -39,8 +39,12 @@ namespace astia::io::aio::operations {
             if (!current)
                 co_return -ESRCH;
 
-            long resolve_rc = resolve_at_sync(current, view.dirfd(), path, resolved,
-                                              sizeof resolved, false);
+            auto resolved_result = co_await resolve_at(current, view.dirfd(), path,
+                                                       resolved, sizeof resolved, false);
+
+            const long resolve_rc =
+                resolved_result ? resolved_result.value
+                                : static_cast<long>(error_errno(resolved_result.error));
             if (resolve_rc < 0)
                 co_return (i32) resolve_rc;
 
@@ -53,11 +57,16 @@ namespace astia::io::aio::operations {
             // caller address.  The fixed path limit is also the VFS's
             // maximum link length, so an oversized user capacity is
             // harmless and cannot become a kernel stack allocation.
-            char       target[fs::path_max]{};
-            const u32  capacity = view.capacity() < sizeof target
-                                      ? view.capacity()
-                                      : static_cast<u32>(sizeof target);
-            const long n        = fs::read_symlink_sync(resolved, target, capacity);
+            char      target[fs::path_max]{};
+            const u32 capacity = view.capacity() < sizeof target
+                                     ? view.capacity()
+                                     : static_cast<u32>(sizeof target);
+
+            auto link_result = co_await fs::read_symlink(resolved, target, capacity);
+
+            const long n = link_result
+                               ? link_result.value
+                               : static_cast<long>(error_errno(link_result.error));
             if (n < 0)
                 co_return (i32) n;
 
