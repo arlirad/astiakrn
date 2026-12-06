@@ -1,6 +1,7 @@
 #include "path_service.hpp"
 
 #include <astia/api/errno.h>
+#include <astia/fs/namespace.hpp>
 #include <astia/mm/heap.hpp>
 #include <astia/strings.hpp>
 

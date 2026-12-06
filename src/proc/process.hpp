@@ -223,6 +223,9 @@ namespace astia::proc {
         i64 resolve_path_at(fd_t dirfd, const char* path, span<char> buffer,
                             bool follow_final) const;
 
+        core::task<i64> resolve_path_at_async(fd_t dirfd, const char* path,
+                                              span<char> buffer, bool follow_final) const;
+
         i64 resolve_path_at(fd_t dirfd, const char* path, char* buffer, usz length,
                             bool follow_final) const {
             return resolve_path_at(dirfd, path, span<char>(buffer, length), follow_final);

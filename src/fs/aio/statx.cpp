@@ -3,24 +3,22 @@
 
 namespace astia::io::aio::operations {
     namespace {
-        void fill_socket_stat(const char* path, astia_stat* out) {
+        void fill_node_stat(const fs::node_info& info, astia_stat* out) {
             __builtin_memset(out, 0, sizeof *out);
 
-            out->dev   = fs::node_device(path);
-            out->ino   = fs::node_inode(path);
-            out->nlink = 1;
-            out->mode  = mapper<fs::file_mode>::to(fs::node_mode(path));
-            out->uid   = static_cast<u32>(fs::node_uid(path));
-            out->gid   = static_cast<u32>(fs::node_gid(path));
+            out->dev   = info.device;
+            out->ino   = info.inode;
+            out->nlink = info.nlink;
+            out->mode  = mapper<fs::file_mode>::to(info.mode);
+            out->uid   = static_cast<u32>(info.uid);
+            out->gid   = static_cast<u32>(info.gid);
 
-            const fs::file_timestamps times = fs::node_timestamps(path);
-
-            out->atime_sec  = times.atime_sec;
-            out->atime_nsec = times.atime_nsec;
-            out->mtime_sec  = times.mtime_sec;
-            out->mtime_nsec = times.mtime_nsec;
-            out->ctime_sec  = times.ctime_sec;
-            out->ctime_nsec = times.ctime_nsec;
+            out->atime_sec  = info.timestamps.atime_sec;
+            out->atime_nsec = info.timestamps.atime_nsec;
+            out->mtime_sec  = info.timestamps.mtime_sec;
+            out->mtime_nsec = info.timestamps.mtime_nsec;
+            out->ctime_sec  = info.timestamps.ctime_sec;
+            out->ctime_nsec = info.timestamps.ctime_nsec;
         }
     } // namespace
 
@@ -84,45 +82,73 @@ namespace astia::io::aio::operations {
                 if (current == nullptr)
                     co_return -EINVAL;
 
-                long resolve_rc = resolve_at(
+                auto resolved_rc = co_await resolve_at_async(
                     current, view.fd_or_dirfd() == -1 ? AT_FDCWD : view.fd_or_dirfd(),
                     path, resolved, sizeof resolved,
                     (view.stat_flags() & STATX_NOFOLLOW) == 0);
-                if (resolve_rc < 0)
-                    co_return (i32) resolve_rc;
+                if (!resolved_rc)
+                    co_return static_cast<i32>(error_errno(resolved_rc.error));
+
+                if (resolved_rc.value < 0)
+                    co_return static_cast<i32>(resolved_rc.value);
 
                 identity_path = resolved;
 
-                const fs::file_type type = fs::node_type(resolved);
+                fs::node_info info{};
 
-                if ((view.stat_flags() & STATX_NOFOLLOW) != 0 &&
-                    type == fs::directory_lnk) {
-                    __builtin_memset(reinterpret_cast<void*>(out.value.get()), 0,
-                                     sizeof(astia_stat));
+                auto info_rc = co_await fs::node_info_async(resolved, info);
 
-                    auto* link = reinterpret_cast<astia_stat*>(out.value.get());
+                auto* stat_out = reinterpret_cast<astia_stat*>(out.value.get());
 
-                    char target[fs::path_max]{};
-                    long n = fs::read_symlink(resolved, target, sizeof target);
-                    if (n < 0)
-                        co_return static_cast<i32>(n);
+                if (!info_rc || info_rc.value < 0) {
+                    // Some implicit directories have no standalone node
+                    // record; keep the historical probe through the listing.
+                    char child[256]{};
 
-                    link->dev   = fs::node_device(resolved);
-                    link->ino   = fs::node_inode(resolved);
-                    link->nlink = 1;
-                    link->size  = (u64) n;
-                    link->mode  = mapper<fs::file_mode>::to(fs::node_mode(resolved));
-                    link->uid   = static_cast<u32>(fs::node_uid(resolved));
-                    link->gid   = static_cast<u32>(fs::node_gid(resolved));
+                    fs::file_type child_type = fs::directory_unknown;
+
+                    if (fs::read_directory(resolved, 0, child, sizeof child, &child_type,
+                                           nullptr) <= 0)
+                        co_return !info_rc ? static_cast<i32>(error_errno(info_rc.error))
+                                           : static_cast<i32>(info_rc.value);
+
+                    __builtin_memset(stat_out, 0, sizeof *stat_out);
+
+                    stat_out->dev   = fs::node_device(resolved);
+                    stat_out->ino   = fs::node_inode(resolved);
+                    stat_out->nlink = 1;
+                    stat_out->mode  = mapper<fs::file_mode>::to(fs::node_mode(resolved));
+                    stat_out->uid   = static_cast<u32>(fs::node_uid(resolved));
+                    stat_out->gid   = static_cast<u32>(fs::node_gid(resolved));
 
                     const fs::file_timestamps times = fs::node_timestamps(resolved);
 
-                    link->atime_sec  = times.atime_sec;
-                    link->atime_nsec = times.atime_nsec;
-                    link->mtime_sec  = times.mtime_sec;
-                    link->mtime_nsec = times.mtime_nsec;
-                    link->ctime_sec  = times.ctime_sec;
-                    link->ctime_nsec = times.ctime_nsec;
+                    stat_out->atime_sec  = times.atime_sec;
+                    stat_out->atime_nsec = times.atime_nsec;
+                    stat_out->mtime_sec  = times.mtime_sec;
+                    stat_out->mtime_nsec = times.mtime_nsec;
+                    stat_out->ctime_sec  = times.ctime_sec;
+                    stat_out->ctime_nsec = times.ctime_nsec;
+
+                    co_return 0;
+                }
+
+                if ((view.stat_flags() & STATX_NOFOLLOW) != 0 &&
+                    info.type == fs::directory_lnk) {
+                    char target[fs::path_max]{};
+
+                    auto link =
+                        co_await fs::read_symlink_async(resolved, target, sizeof target);
+
+                    if (!link)
+                        co_return static_cast<i32>(error_errno(link.error));
+
+                    if (link.value < 0)
+                        co_return static_cast<i32>(link.value);
+
+                    fill_node_stat(info, stat_out);
+
+                    stat_out->size = static_cast<u64>(link.value);
 
                     co_return 0;
                 }
@@ -132,69 +158,37 @@ namespace astia::io::aio::operations {
                 // release a handle on the bound socket, and releasing the
                 // last handle unregisters the name.  A query must not mutate
                 // the binding, so fill its stat directly from the node.
-                if (type == fs::directory_sock) {
-                    fill_socket_stat(resolved,
-                                     reinterpret_cast<astia_stat*>(out.value.get()));
+                if (info.type == fs::directory_sock || info.type == fs::directory_dir) {
+                    fill_node_stat(info, stat_out);
 
                     co_return 0;
                 }
 
-                if (type == fs::directory_dir) {
-                    __builtin_memset(reinterpret_cast<void*>(out.value.get()), 0,
-                                     sizeof(astia_stat));
+                long open_error = 0;
 
-                    auto* directory = reinterpret_cast<astia_stat*>(out.value.get());
+                auto opened = co_await fs::open_path_async(resolved, 0, &open_error);
 
-                    directory->dev   = fs::node_device(resolved);
-                    directory->ino   = fs::node_inode(resolved);
-                    directory->nlink = 1;
-                    directory->mode  = mapper<fs::file_mode>::to(fs::node_mode(resolved));
-                    directory->uid   = static_cast<u32>(fs::node_uid(resolved));
-                    directory->gid   = static_cast<u32>(fs::node_gid(resolved));
-
-                    const fs::file_timestamps times = fs::node_timestamps(resolved);
-
-                    directory->atime_sec  = times.atime_sec;
-                    directory->atime_nsec = times.atime_nsec;
-                    directory->mtime_sec  = times.mtime_sec;
-                    directory->mtime_nsec = times.mtime_nsec;
-                    directory->ctime_sec  = times.ctime_sec;
-                    directory->ctime_nsec = times.ctime_nsec;
-
-                    co_return 0;
-                }
-
-                handle = fs::open_path(resolved);
-                if (!handle) {
+                if (!opened || !opened.value) {
+                    // An implicit directory is still a directory even when the
+                    // backend has no openable node record for it.
                     char child[256]{};
 
                     fs::file_type child_type = fs::directory_unknown;
 
                     if (fs::read_directory(resolved, 0, child, sizeof child, &child_type,
                                            nullptr) <= 0)
-                        co_return -ENOENT;
+                        co_return static_cast<i32>(open_error != 0 ? open_error
+                                                                   : -ENOENT);
 
-                    __builtin_memset(reinterpret_cast<void*>(out.value.get()), 0,
-                                     sizeof(astia_stat));
+                    fill_node_stat(info, stat_out);
 
-                    auto* directory = reinterpret_cast<astia_stat*>(out.value.get());
-
-                    directory->dev   = fs::node_device(resolved);
-                    directory->ino   = fs::node_inode(resolved);
-                    directory->nlink = 1;
-                    directory->mode  = mapper<fs::file_mode>::to(fs::node_mode(resolved));
-
-                    const fs::file_timestamps times = fs::node_timestamps(resolved);
-
-                    directory->atime_sec  = times.atime_sec;
-                    directory->atime_nsec = times.atime_nsec;
-                    directory->mtime_sec  = times.mtime_sec;
-                    directory->mtime_nsec = times.mtime_nsec;
-                    directory->ctime_sec  = times.ctime_sec;
-                    directory->ctime_nsec = times.ctime_nsec;
+                    stat_out->dev = fs::node_device(resolved);
+                    stat_out->ino = fs::node_inode(resolved);
 
                     co_return 0;
                 }
+
+                handle = opened.value;
             }
             else {
                 handle = file_for(view.fd_or_dirfd());
