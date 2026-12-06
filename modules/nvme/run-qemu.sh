@@ -60,9 +60,9 @@ run_case() {
     fi
     cp "$image" "$case_image"
     rm -rf "$staging"
-    mkdir -p "$staging/mod"
+    mkdir -p "$staging/mod" "$staging/tmp" "$staging/dev"
     cp "$module" "$staging/mod/nvme.km"
-    (cd "$staging" && find mod -print | cpio -o -H newc > "$initrd")
+    (cd "$staging" && find mod tmp dev -print | cpio -o -H newc > "$initrd")
 
     set +e
     timeout "$timeout_seconds" "$qemu" \
