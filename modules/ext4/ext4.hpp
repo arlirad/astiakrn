@@ -105,6 +105,11 @@ namespace astia::ext4 {
         gid_t         node_gid(const char* path) const override;
         fs::file_timestamps node_timestamps(const char* path) const override;
         long readlink_sync(const char* path, char* buffer, u32 capacity) const override;
+        core::task<fs::file_type> node_type(const char* path) const override;
+        core::task<long>          node_info(const char*        path,
+                                            fs::node_metadata& info) const override;
+        core::task<long>          read_symlink(const char* path, char* buffer,
+                                               u32 capacity) const override;
 
         bool read_only() const override {
             return !_writable;
@@ -160,9 +165,11 @@ namespace astia::ext4 {
                                             u64 offset, core::cltoken token);
         static void            source_service(void* context);
 
-        static bool split_parent(const char* path, char* parent, u32 parent_capacity,
-                                 char* name, u32 name_capacity);
-        bool        lookup(const char* path, inode_record& node) const;
+        static bool      split_parent(const char* path, char* parent, u32 parent_capacity,
+                                      char* name, u32 name_capacity);
+        bool             lookup(const char* path, inode_record& node) const;
+        core::task<bool> lookup_async(const char* path, inode_record& node,
+                                      core::cltoken token) const;
         long resolve_parent(const char* path, inode_record& parent, char name[256]) const;
         bool parent_lookup(const char* path, inode_record& parent, char* name) const;
         long read_directory_at(const inode_record& node, u64 index, char* name,
