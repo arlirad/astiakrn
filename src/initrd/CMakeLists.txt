@@ -14,6 +14,12 @@ target_include_directories(initrd_decoders
 )
 
 target_compile_options(initrd_decoders PRIVATE -w)
+
+# The kernel runs these decoders from the early initrd step, before the FPU
+# and SSE unit are enabled (CR4.OSFXSR).  Plain struct zeroing in these C
+# sources otherwise compiles to xorps/movups and faults with #UD there, so
+# keep the whole decoder on general-purpose registers like the kernel C++.
+target_compile_options(initrd_decoders PRIVATE -mgeneral-regs-only)
 target_compile_definitions(initrd_decoders PRIVATE
         MINIZ_NO_MALLOC
         MINIZ_NO_STDIO
