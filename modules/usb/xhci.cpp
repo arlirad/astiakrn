@@ -481,6 +481,8 @@ namespace astia::usb::xhci {
 
                     if ((status & port_connected) == 0) {
                         astia::module::log_u64("usb", "hotplug disconnect", active);
+                        astia::module::log_u64("usb", "hotplug disconnect status",
+                                               status);
                         detach_active();
                     }
 
@@ -1450,16 +1452,49 @@ namespace astia::usb::xhci {
                                         length);
             }
 
-            bool initialize_ncm_protocol() {
+            // NCM initialization is split in two: the parameter/format
+            // requests are only valid while the data interface is in
+            // alternate setting 0, and Linux cdc_ncm waits 10-20 ms after
+            // them before selecting the data altsetting.  Android gadgets
+            // reset the function if this order is not followed.
+            bool begin_ncm_protocol() {
                 uint8_t parameters[28]{};
 
                 if (ncm_control_transfer(0xa1, ncm::request_get_ntb_parameters, 0,
                                          parameters, sizeof parameters) !=
                         static_cast<int>(sizeof parameters) ||
                     !ncm::parse_parameters(parameters, sizeof parameters, ncm_in_max_,
-                                           ncm_out_max_))
+                                           ncm_out_max_)) {
+                    astia::module::log("usb", "ncm parameters unavailable");
                     return false;
+                }
 
+                const uint16_t formats = ncm::ntb_formats(parameters);
+
+                astia::module::log_u64("usb", "ncm in max", ncm_in_max_);
+                astia::module::log_u64("usb", "ncm out max", ncm_out_max_);
+                astia::module::log_u64("usb", "ncm formats", formats);
+
+                // Optional in NCM.  The Pixel stalls GET_NET_ADDRESS and
+                // some gadgets do not implement CRC mode; use a locally
+                // administered MAC and keep the device defaults.
+                if (ncm_control_transfer(0x21, ncm::request_set_crc_mode, 0, nullptr, 0) <
+                    0)
+                    astia::module::log("usb", "ncm crc mode unavailable");
+
+                // The host shall only send SET_NTB_FORMAT while the data
+                // interface is in alternate setting 0, and only when both
+                // formats are supported.
+                if ((formats & ncm::ntb32_supported) != 0) {
+                    if (ncm_control_transfer(0x21, ncm::request_set_ntb_format, 0,
+                                             nullptr, 0) < 0)
+                        astia::module::log("usb", "ncm ntb format unavailable");
+                }
+
+                return true;
+            }
+
+            bool finish_ncm_protocol() {
                 ncm_in_max_  = ncm_in_max_ > astia::mm::page_size ? astia::mm::page_size
                                                                   : ncm_in_max_;
                 ncm_out_max_ = ncm_out_max_ > astia::mm::page_size ? astia::mm::page_size
@@ -1467,26 +1502,6 @@ namespace astia::usb::xhci {
 
                 if (ncm_in_max_ < 2048 || ncm_out_max_ < 2048)
                     return false;
-
-                // GET_NET_ADDRESS and the configuration requests are optional
-                // in NCM.  Pixel gadgets stall GET_NET_ADDRESS; use a locally
-                // administered address and leave the device defaults alone
-                // instead of failing the whole function.
-                uint8_t address[6] = {0x02, 0, 0, 0, 0, 1};
-
-                if (ncm_control_transfer(0xa1, ncm::request_get_net_address, 0, address,
-                                         sizeof address) !=
-                    static_cast<int>(sizeof address)) {
-                    const uint8_t fallback[6] = {0x02, 0, 0, 0, 0, 1};
-
-                    for (unsigned index = 0; index < sizeof address; ++index)
-                        address[index] = fallback[index];
-
-                    astia::module::log("usb", "ncm address unavailable");
-                }
-
-                const int format =
-                    ncm_control_transfer(0x21, ncm::request_set_ntb_format, 0, nullptr, 0);
 
                 uint8_t input_size[4]{};
                 ncm::make_ntb_input_size(input_size, ncm_in_max_);
@@ -1502,12 +1517,13 @@ namespace astia::usb::xhci {
                         ncm::packet_filter_broadcast,
                     nullptr, 0);
 
-                if (format < 0 || input < 0 || filter < 0)
+                if (input < 0 || filter < 0)
                     astia::module::log_u64(
                         "usb", "ncm optional request stalled",
-                        (static_cast<uint64_t>(format < 0 ? 1 : 0) << 2) |
-                            (static_cast<uint64_t>(input < 0 ? 1 : 0) << 1) |
+                        (static_cast<uint64_t>(input < 0 ? 1 : 0) << 1) |
                             (filter < 0 ? 1 : 0));
+
+                const uint8_t address[6] = {0x02, 0, 0, 0, 0, 1};
 
                 rndis_device_.initialize("ncm", this);
                 rndis_device_.set_kind(astia::net::link_kind::ethernet);
@@ -1957,25 +1973,56 @@ namespace astia::usb::xhci {
                 const endpoint_model* bulk_in  = ncm::bulk_in_endpoint(*pair.data);
                 const endpoint_model* bulk_out = ncm::bulk_out_endpoint(*pair.data);
 
-                if (pair.data->alternate != 0) {
-                    const setup_packet set_interface{0x01, 0x0b, pair.data->alternate,
-                                                     pair.data->number, 0};
+                ncm_control_interface_ = pair.control->number;
+                ncm_data_interface_    = pair.data->number;
 
-                    if (control_transfer(slot_, set_interface,
-                                         device.descriptor.max_packet_size0, nullptr,
-                                         0) < 0)
-                        return false;
-                }
+                astia::module::log_u64(
+                    "usb", "ncm interfaces",
+                    static_cast<uint64_t>(ncm_control_interface_) |
+                        (static_cast<uint64_t>(ncm_data_interface_) << 8) |
+                        (static_cast<uint64_t>(pair.data->alternate) << 16));
+                astia::module::log_u64(
+                    "usb", "ncm bulk in",
+                    static_cast<uint64_t>(bulk_in->number) |
+                        (static_cast<uint64_t>(bulk_in->max_packet_size) << 8) |
+                        (static_cast<uint64_t>(bulk_in->interval) << 24));
+                astia::module::log_u64(
+                    "usb", "ncm bulk out",
+                    static_cast<uint64_t>(bulk_out->number) |
+                        (static_cast<uint64_t>(bulk_out->max_packet_size) << 8) |
+                        (static_cast<uint64_t>(bulk_out->interval) << 24));
+
+                const auto set_data_alt = [&](uint8_t alternate) {
+                    const setup_packet set_interface{0x01, 0x0b, alternate,
+                                                     ncm_data_interface_, 0};
+
+                    return control_transfer(slot_, set_interface,
+                                            device.descriptor.max_packet_size0, nullptr,
+                                            0) >= 0;
+                };
+
+                // Apply the cdc_ncm reset/init sequence: toggle the data
+                // interface to force a reset, initialize in alternate
+                // setting 0, let the gadget settle, then select the data
+                // altsetting and enable the endpoints.
+                if (pair.data->alternate != 0 &&
+                    (!set_data_alt(pair.data->alternate) || !set_data_alt(0)))
+                    return false;
+
+                if (!begin_ncm_protocol())
+                    return false;
+
+                delay_ms(20);
+
+                if (pair.data->alternate != 0 && !set_data_alt(pair.data->alternate))
+                    return false;
 
                 if (!configure_rndis_endpoints(slot_, port, device.speed,
                                                device.descriptor.max_packet_size0,
                                                *bulk_in, *bulk_out))
                     return false;
 
-                ncm_control_interface_ = pair.control->number;
-                ncm_data_interface_    = pair.data->number;
-
-                if (!initialize_ncm_protocol())
+                if (!finish_ncm_protocol())
                     return false;
 
                 rndis_device_.tx().set_quiesce(&controller::rndis_quiesce_tx, this);
