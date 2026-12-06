@@ -860,6 +860,10 @@ namespace astia::ext4 {
             inode = state.inode;
             type  = state.type;
 
+#if defined(ASTIA_EXT4_TEST_HOOKS)
+            ++indexed_lookup_hits;
+#endif
+
             co_return true;
         }
 
@@ -3174,11 +3178,57 @@ namespace astia::ext4 {
         const u32  scan_bytes = indexed ? block_size : usable_bytes(v);
         const u16  parent_rec = load16(block + 0x10);
 
-        if (parent_rec == 0 || parent_rec > scan_bytes)
+        if (block_size < 0x40 || load32(block) != dir.number || load16(block + 4) != 12 ||
+            block[6] != 1 || block[8] != '.' || block[0x12] != 2 || block[0x14] != '.' ||
+            block[0x15] != '.' || parent_rec < 12 || 12u + parent_rec > scan_bytes ||
+            (indexed && parent_rec != block_size - 12))
             co_return false;
 
         store32(block + 0x0C, parent);
-        directory::finish_block(v, dir, block);
+
+        if (indexed) {
+            if (v.metadata_csum()) {
+                const u32 count_offset = 0x20;
+                const u32 limit        = load16(block + 0x20);
+                const u32 count        = load16(block + 0x22);
+
+                if (count < 1 || count > limit ||
+                    limit > (block_size - count_offset - 8) / 8)
+                    co_return false;
+
+                const u32 tail_offset = count_offset + limit * 8;
+
+                if (tail_offset + 8 != block_size)
+                    co_return false;
+
+                u8 tail[8]{};
+
+                for (u32 i = 0; i < 8; ++i) {
+                    tail[i] = block[tail_offset + i];
+                }
+
+                for (u32 i = 4; i < 8; ++i) {
+                    tail[i] = 0;
+                }
+
+                u8 number[4];
+                u8 generation[4];
+
+                store32(number, dir.number);
+                store32(generation, dir.generation());
+
+                u32 value = crc32c(v.checksum_seed(), number, sizeof number);
+
+                value = crc32c(value, generation, sizeof generation);
+                value = crc32c(value, block, count_offset + count * 8);
+                value = crc32c(value, tail, sizeof tail);
+
+                store32(block + tail_offset + 4, value);
+            }
+        }
+        else {
+            directory::finish_block(v, dir, block);
+        }
 
         co_return task_ok(co_await v.write_block_async(physical, block, token));
     }
