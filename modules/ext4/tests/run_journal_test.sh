@@ -44,6 +44,11 @@ cp "$image" "$out/commit.img"
 e2fsck -fn "$out/commit.img"
 check_content "$out/commit.img"
 
+cp "$image" "$out/commit-async.img"
+"$tool" --commit-async "$out/commit-async.img" "$out/commit-async.img"
+e2fsck -fn "$out/commit-async.img"
+check_content "$out/commit-async.img"
+
 cp "$image" "$out/crash.img"
 "$tool" --crash "$out/crash.img" "$out/crash.img"
 
