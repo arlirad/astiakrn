@@ -2,6 +2,7 @@
 
 #include <astia/arch/cpu.hpp>
 
+#include "journal.hpp"
 #include "task_result.hpp"
 
 namespace astia::ext4 {
@@ -2066,6 +2067,64 @@ namespace astia::ext4 {
         count_written_block();
 
         return true;
+    }
+
+    core::task<bool> volume::write_home_block_async(u64 block, const void* input,
+                                                    core::cltoken token) {
+        if (_failed || !_writable || block >= _sb.blocks_count())
+            co_return false;
+
+        u64 offset = 0;
+
+        if (mul_overflow(block, block_size(), offset))
+            co_return false;
+
+        auto result =
+            co_await write_direct_bytes_async(offset, input, block_size(), token);
+
+        if (!task_ok(result)) {
+            _failed = true;
+
+            co_return false;
+        }
+
+        count_written_block();
+
+        co_return true;
+    }
+
+    core::task<bool> volume::write_superblock_home_async(core::cltoken token) {
+        if (!_writable)
+            co_return false;
+
+        _sb.compute_checksum();
+
+        auto result = co_await write_direct_bytes_async(superblock_block, _sb.raw,
+                                                        sizeof _sb.raw, token);
+
+        if (!task_ok(result))
+            co_return false;
+
+        _dirty = false;
+
+        co_return true;
+    }
+
+    core::task<bool> volume::write_block_async(u64 block, const void* input,
+                                               core::cltoken token) {
+        if (_failed)
+            co_return false;
+
+        if (_journal != nullptr) {
+            if (_hooks.crashed != nullptr && _hooks.crashed(_hooks.context))
+                co_return false;
+
+            co_return task_ok(co_await _journal->stage_async(*this, block, input, token));
+        }
+
+        auto result = co_await write_home_block_async(block, input, token);
+
+        co_return task_ok(result);
     }
 
     void volume::count_written_block() {

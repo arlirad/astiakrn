@@ -278,6 +278,94 @@ namespace {
         return check(record.commit(v), "commit transaction");
     }
 
+    template <typename T>
+    bool drive(astia::core::task<T>& task) {
+        for (u32 i = 0; i < 1000000 && !task.done(); ++i) {
+            task.resume();
+        }
+
+        return task.done() && !task.failed() && task.value() != nullptr;
+    }
+
+    bool stage_transaction_async(astia::ext4::volume& v) {
+        inode_record node;
+
+        u32 number = 0;
+
+        if (!check(find_target(v, number, node), "locate fixture file"))
+            return false;
+
+        u64 data_block = 0;
+
+        if (!check(astia::ext4::extent::map(v, node, 0, data_block) && data_block != 0,
+                   "map fixture data block"))
+            return false;
+
+        u64 inode_block  = 0;
+        u32 inode_offset = 0;
+
+        if (!check(inode_location(v, node, inode_block, inode_offset),
+                   "locate fixture inode block"))
+            return false;
+
+        u8 inode_bytes[4096];
+
+        if (!check(v.read_block(inode_block, inode_bytes), "read fixture inode block"))
+            return false;
+
+        node.set_size(target_size);
+        node.set_mtime(target_mtime);
+        node.compute_checksum(v.checksum_seed());
+
+        for (u32 i = 0; i < v.inode_size(); ++i) {
+            inode_bytes[inode_offset + i] = node.raw[i];
+        }
+
+        u8 stale[4096];
+
+        for (u32 i = 0; i < sizeof stale; ++i) {
+            stale[i] = 0xA5;
+        }
+
+        u8 content[4096];
+
+        build_content(content);
+
+        if (!check(enable_journal_checksum(v), "enable journal checksums"))
+            return false;
+
+        journal record;
+
+        if (!check(record.open(v, journal_inode), "open journal"))
+            return false;
+
+        auto begin = record.begin_async(v, {});
+
+        if (!check(drive(begin) && *begin.value(), "begin transaction (async)"))
+            return false;
+
+        auto stale_stage = record.stage_async(v, data_block, stale, {});
+
+        if (!check(drive(stale_stage) && *stale_stage.value(),
+                   "stage stale data block (async)"))
+            return false;
+
+        auto stage = record.stage_async(v, data_block, content, {});
+
+        if (!check(drive(stage) && *stage.value(), "stage data block (async)"))
+            return false;
+
+        auto inode_stage = record.stage_async(v, inode_block, inode_bytes, {});
+
+        if (!check(drive(inode_stage) && *inode_stage.value(),
+                   "stage inode block (async)"))
+            return false;
+
+        auto commit = record.commit_async(v, {});
+
+        return check(drive(commit) && *commit.value(), "commit transaction (async)");
+    }
+
     bool verify_target(astia::ext4::volume& v) {
         inode_record node;
 
@@ -559,6 +647,10 @@ int main(int argc, char** argv) {
 
     if (std::strcmp(mode, "--commit") == 0) {
         ok = stage_transaction(v, false) && check(v.sync(), "sync volume");
+    }
+    else if (std::strcmp(mode, "--commit-async") == 0) {
+        ok = stage_transaction_async(v) && verify_target(v) &&
+             check(v.sync(), "sync volume");
     }
     else if (std::strcmp(mode, "--crash") == 0) {
         ok = stage_transaction(v, true);
