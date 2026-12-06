@@ -54,6 +54,14 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # enabled for userspace (init_gdt_tss sets CR4.OSFXSR so ring-3 code
 # may); kernel XMM codegen would have no state management behind it.
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-exceptions -fno-rtti -mgeneral-regs-only -Wall -Wextra -pedantic")
+# operator new returns nullptr when the kernel heap is exhausted (the
+# standard one throws instead).  Clang otherwise assumes a successful
+# allocation and drops the null check before the array element constructors,
+# so a failed `new T[n]` would construct T at address zero and corrupt low
+# memory.  Honour the kernel contract.
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-assume-sane-operator-new")
+endif()
 
 # Host-side unit tests (built with the system toolchain, run via CTest).
 option(ASTIA_BUILD_TESTS "Build and register host-side unit tests" OFF)
