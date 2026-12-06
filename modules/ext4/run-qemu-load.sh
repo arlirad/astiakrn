@@ -35,9 +35,9 @@ else
 fi
 
 rm -rf "$staging"
-mkdir -p "$staging/mod"
+mkdir -p "$staging/mod" "$staging/tmp" "$staging/dev"
 cp "$artifact_build/modules/ext4/ext4.km" "$staging/mod/ext4.km"
-(cd "$staging" && find mod -print | cpio -o -H newc > "$initrd")
+(cd "$staging" && find mod tmp dev -print | cpio -o -H newc > "$initrd")
 
 set +e
 timeout "$timeout_seconds" "$qemu" \
