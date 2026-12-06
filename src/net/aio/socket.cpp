@@ -31,24 +31,28 @@ namespace astia::io::aio::operations {
         }
     } // namespace
 
-    struct socket : handler<socket, opcode::socket> {
+    struct socket_view : op_view {
+        using op_view::op_view;
+    };
+
+    struct socket : handler<socket, opcode::socket, socket_view> {
         static core::task<aio_result> invoke([[maybe_unused]] ring::ring_slot& slot,
                                              [[maybe_unused]] astia_rings*     ring,
-                                             astia_sqe                         sqe,
+                                             socket_view                       view,
                                              core::cltoken token) noexcept {
-            const u32  flags    = static_cast<u32>(sqe.op_flags);
+            const u32  flags    = static_cast<u32>(view.op_flags());
             const u32  type     = flags & socket_type_mask;
             const bool nonblock = (flags & socket_nonblock) != 0;
             const bool cloexec  = (flags & socket_cloexec) != 0;
 
-            if (!protocol_matches(type, sqe.aux))
+            if (!protocol_matches(type, view.aux()))
                 co_return -EPROTONOSUPPORT;
 
             proc::process* current = proc::current_process();
             if (current == nullptr)
                 co_return -ESRCH;
 
-            const u16 family = static_cast<u16>(sqe.fd);
+            const u16 family = static_cast<u16>(view.fd());
 
             mm::shptr<fs::socketer> factory = fs::find_socketer(family, type);
             if (!factory)

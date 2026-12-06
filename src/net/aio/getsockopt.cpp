@@ -4,15 +4,19 @@
 #include "common.hpp"
 
 namespace astia::io::aio::operations {
-    struct getsockopt : handler<getsockopt, opcode::getsockopt> {
+    struct getsockopt_view : op_view {
+        using op_view::op_view;
+    };
+
+    struct getsockopt : handler<getsockopt, opcode::getsockopt, getsockopt_view> {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               astia_sqe sqe, [[maybe_unused]] core::cltoken token) noexcept {
-            auto handle = file_for(sqe.fd);
+               getsockopt_view view, [[maybe_unused]] core::cltoken token) noexcept {
+            auto handle = file_for(view.fd());
             if (!handle)
                 co_return -EBADF;
 
-            auto length = memory::user_ptr<u32>(sqe.offset).validate();
+            auto length = memory::user_ptr<u32>(view.offset()).validate();
 
             if (!length || !memory::user_span_writable_ok_for(proc::current_process(),
                                                               length.value.bytes()))
@@ -34,10 +38,10 @@ namespace astia::io::aio::operations {
             long rc     = -ENOTSOCK;
 
             if (auto* socket = dgram_for(handle))
-                rc = socket->getsockopt(sqe.op_flags, sqe.aux,
+                rc = socket->getsockopt(view.op_flags(), view.aux(),
                                         span<u8>(storage.value, capacity), actual);
             else if (auto* socket = stream_for(handle))
-                rc = socket->getsockopt(sqe.op_flags, sqe.aux,
+                rc = socket->getsockopt(view.op_flags(), view.aux(),
                                         span<u8>(storage.value, capacity), actual);
 
             if (rc < 0) {
@@ -50,7 +54,7 @@ namespace astia::io::aio::operations {
 
             const bool copied =
                 memory::copy_out_for(proc::current_process(),
-                                     span<u8>::bytes(sqe.address, result_length),
+                                     span<u8>::bytes(view.address(), result_length),
                                      storage.value) &&
                 memory::copy_out_for(proc::current_process(), length.value.bytes(),
                                      &actual);

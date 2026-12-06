@@ -2,11 +2,31 @@
 #include "common.hpp"
 
 namespace astia::io::aio::operations {
-    struct readdir : handler<readdir, opcode::readdir> {
+    struct readdir_view : op_view {
+        using op_view::op_view;
+
+        int32_t dirfd() const {
+            return fd();
+        }
+
+        u64 index() const {
+            return offset();
+        }
+
+        u64 out() const {
+            return address();
+        }
+
+        u32 flags() const {
+            return op_flags();
+        }
+    };
+
+    struct readdir : handler<readdir, opcode::readdir, readdir_view> {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               astia_sqe sqe, [[maybe_unused]] core::cltoken token) noexcept {
-            const bool by_handle = (sqe.op_flags & ASTIA_AIO_READDIR_FD) != 0;
+               readdir_view view, [[maybe_unused]] core::cltoken token) noexcept {
+            const bool by_handle = (view.flags() & ASTIA_AIO_READDIR_FD) != 0;
 
             char path[fs::path_max];
             char resolved[fs::path_max];
@@ -21,7 +41,7 @@ namespace astia::io::aio::operations {
             long rc;
 
             if (by_handle) {
-                handle = file_for(sqe.fd);
+                handle = file_for(view.dirfd());
                 if (!handle)
                     co_return -EBADF;
 
@@ -31,11 +51,11 @@ namespace astia::io::aio::operations {
                 if (!fs::open_file_readable(handle->flags()))
                     co_return -EBADF;
 
-                index = sqe.offset;
+                index = view.index();
             }
             else {
                 long copy_rc = copy_user_string(path, sizeof path,
-                                                memory::user_ptr<char>(sqe.offset));
+                                                memory::user_ptr<char>(view.index()));
                 if (copy_rc < 0)
                     co_return static_cast<i32>(copy_rc);
 
@@ -51,10 +71,10 @@ namespace astia::io::aio::operations {
                 if (!directory_listable(current, resolved))
                     co_return -EACCES;
 
-                index = sqe.fd < 0 ? 0 : static_cast<u64>(sqe.fd);
+                index = view.dirfd() < 0 ? 0 : static_cast<u64>(view.dirfd());
             }
 
-            const auto out = memory::user_ptr<astia_dirent>(sqe.address).validate();
+            const auto out = memory::user_ptr<astia_dirent>(view.out()).validate();
             if (!out)
                 co_return -EFAULT;
 

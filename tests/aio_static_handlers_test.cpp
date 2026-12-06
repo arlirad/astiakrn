@@ -29,7 +29,7 @@ namespace {
 
     struct fake_read : aio::handler<fake_read, aio::opcode::read> {
         static core::task<aio::aio_result>
-        invoke(aio::ring::ring_slot&, astia_rings*, astia_sqe,
+        invoke(aio::ring::ring_slot&, astia_rings*, aio::op_view,
                [[maybe_unused]] core::cltoken) noexcept {
             co_return 0;
         }
@@ -37,7 +37,7 @@ namespace {
 
     struct fake_cancel : aio::handler<fake_cancel, aio::opcode::cancel> {
         static core::task<aio::aio_result>
-        invoke(aio::ring::ring_slot&, astia_rings*, astia_sqe,
+        invoke(aio::ring::ring_slot&, astia_rings*, aio::op_view,
                [[maybe_unused]] core::cltoken) noexcept {
             co_return 0;
         }

@@ -3,14 +3,29 @@
 #include "common.hpp"
 
 namespace astia::io::aio::operations {
-    struct unlinkat : handler<unlinkat, opcode::unlinkat> {
+    struct unlinkat_view : op_view {
+        using op_view::op_view;
+
+        int32_t dirfd() const {
+            return fd();
+        }
+
+        memory::user_ptr<char> path() const {
+            return memory::user_ptr<char>(address());
+        }
+
+        u32 flags() const {
+            return op_flags();
+        }
+    };
+
+    struct unlinkat : handler<unlinkat, opcode::unlinkat, unlinkat_view> {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               astia_sqe sqe, [[maybe_unused]] core::cltoken token) noexcept {
+               unlinkat_view view, [[maybe_unused]] core::cltoken token) noexcept {
             char path[fs::path_max];
 
-            long copy_rc =
-                copy_user_string(path, sizeof path, memory::user_ptr<char>(sqe.address));
+            long copy_rc = copy_user_string(path, sizeof path, view.path());
             if (copy_rc < 0)
                 co_return static_cast<i32>(copy_rc);
 
@@ -22,7 +37,7 @@ namespace astia::io::aio::operations {
                 co_return -ESRCH;
 
             long resolve_rc =
-                resolve_at(current, sqe.fd, path, resolved, sizeof resolved, false);
+                resolve_at(current, view.dirfd(), path, resolved, sizeof resolved, false);
             if (resolve_rc < 0)
                 co_return (i32) resolve_rc;
 
@@ -40,7 +55,7 @@ namespace astia::io::aio::operations {
             fs::events::unlink_checked::emit(resolved);
 
             const long rc = fs::remove_path_verified(
-                resolved, (sqe.op_flags & UNLINKAT_REMOVEDIR) != 0, checked);
+                resolved, (view.flags() & UNLINKAT_REMOVEDIR) != 0, checked);
 
             co_return static_cast<i32>(rc);
         }

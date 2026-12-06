@@ -2,11 +2,19 @@
 #include "common.hpp"
 
 namespace astia::io::aio::operations {
-    struct ftruncate : handler<ftruncate, opcode::ftruncate> {
+    struct ftruncate_view : op_view {
+        using op_view::op_view;
+
+        u64 size() const {
+            return offset();
+        }
+    };
+
+    struct ftruncate : handler<ftruncate, opcode::ftruncate, ftruncate_view> {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               astia_sqe sqe, [[maybe_unused]] core::cltoken token) noexcept {
-            auto handle = file_for(sqe.fd);
+               ftruncate_view view, [[maybe_unused]] core::cltoken token) noexcept {
+            auto handle = file_for(view.fd());
             if (!handle)
                 co_return -EBADF;
 
@@ -21,10 +29,10 @@ namespace astia::io::aio::operations {
                                   ? file_size_limit_for(proc::current_process())
                                   : ~u64{0};
 
-            if (sqe.offset > limit)
+            if (view.size() > limit)
                 co_return -EFBIG;
 
-            co_return static_cast<i32>(handle->truncate(sqe.offset));
+            co_return static_cast<i32>(handle->truncate(view.size()));
         }
     };
 

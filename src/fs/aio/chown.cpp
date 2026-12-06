@@ -3,7 +3,31 @@
 #include "common.hpp"
 
 namespace astia::io::aio::operations {
-    struct chown : handler<chown, opcode::chown> {
+    struct chown_view : op_view {
+        using op_view::op_view;
+
+        int32_t fd_or_dirfd() const {
+            return fd();
+        }
+
+        memory::user_ptr<char> path() const {
+            return memory::user_ptr<char>(address());
+        }
+
+        u32 owner() const {
+            return aux();
+        }
+
+        u64 group() const {
+            return offset();
+        }
+
+        u32 nofollow_flags() const {
+            return op_flags();
+        }
+    };
+
+    struct chown : handler<chown, opcode::chown, chown_view> {
         static constexpr u32 unchanged_id = 0xffffffffu;
 
         static constexpr bool is_unchanged(u32 raw) noexcept {
@@ -35,17 +59,17 @@ namespace astia::io::aio::operations {
 
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               astia_sqe sqe, [[maybe_unused]] core::cltoken token) noexcept {
+               chown_view view, [[maybe_unused]] core::cltoken token) noexcept {
             auto* current = proc::current_process();
 
-            const bool owner_unchanged = is_unchanged(sqe.aux);
-            const bool group_unchanged = is_unchanged(static_cast<u64>(sqe.offset));
+            const bool owner_unchanged = is_unchanged(view.owner());
+            const bool group_unchanged = is_unchanged(static_cast<u64>(view.group()));
 
             uid_t owner{};
             gid_t group{};
 
             if (!owner_unchanged) {
-                auto mapped = mapper<uid_t>::from(static_cast<i64>(sqe.aux));
+                auto mapped = mapper<uid_t>::from(static_cast<i64>(view.owner()));
 
                 if (!mapped.has_value)
                     co_return -EINVAL;
@@ -54,7 +78,7 @@ namespace astia::io::aio::operations {
             }
 
             if (!group_unchanged) {
-                auto mapped = mapper<gid_t>::from(static_cast<i64>(sqe.offset));
+                auto mapped = mapper<gid_t>::from(static_cast<i64>(view.group()));
 
                 if (!mapped.has_value)
                     co_return -EINVAL;
@@ -65,8 +89,8 @@ namespace astia::io::aio::operations {
             if (current == nullptr)
                 co_return -ESRCH;
 
-            if (sqe.fd >= 0) {
-                auto mapped_fd = mapper<fd_t>::from(sqe.fd);
+            if (view.fd_or_dirfd() >= 0) {
+                auto mapped_fd = mapper<fd_t>::from(view.fd_or_dirfd());
 
                 if (!mapped_fd.has_value)
                     co_return -EBADF;
@@ -107,13 +131,12 @@ namespace astia::io::aio::operations {
 
             char path[fs::path_max];
 
-            long copy_rc =
-                copy_user_string(path, sizeof path, memory::user_ptr<char>(sqe.address));
+            long copy_rc = copy_user_string(path, sizeof path, view.path());
             if (copy_rc < 0)
                 co_return static_cast<i32>(copy_rc);
 
             char       resolved[fs::path_max];
-            const bool follow_final = (sqe.op_flags & STATX_NOFOLLOW) == 0;
+            const bool follow_final = (view.nofollow_flags() & STATX_NOFOLLOW) == 0;
             const long resolve_rc =
                 resolve_path_for(current, path, resolved, sizeof resolved, follow_final);
 

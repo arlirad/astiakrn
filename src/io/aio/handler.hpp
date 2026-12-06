@@ -127,7 +127,44 @@ namespace astia::io::aio {
                                          core::cltoken) noexcept;
     };
 
-    template <typename Derived, opcode Opcode>
+    /// Typed access to the generic SQE slots.  A handler that needs the
+    /// per-op meaning of the fields derives a view in its own translation
+    /// unit and names them there; the 48-byte ABI stays untouched.
+    struct op_view {
+        astia_sqe raw;
+
+        constexpr explicit op_view(astia_sqe value) : raw(value) {}
+
+        constexpr int32_t fd() const {
+            return raw.fd;
+        }
+
+        constexpr u32 op_flags() const {
+            return raw.op_flags;
+        }
+
+        constexpr u64 offset() const {
+            return raw.offset;
+        }
+
+        constexpr u64 address() const {
+            return raw.address;
+        }
+
+        constexpr u32 length() const {
+            return raw.length;
+        }
+
+        constexpr u32 aux() const {
+            return raw.aux;
+        }
+
+        constexpr u64 user_data() const {
+            return raw.user_data;
+        }
+    };
+
+    template <typename Derived, opcode Opcode, typename View = op_view>
     struct handler {
         static constexpr opcode opcode_value = Opcode;
 
@@ -135,8 +172,9 @@ namespace astia::io::aio {
                                             astia_sqe sqe, core::cltoken token) noexcept {
             static_assert(Derived::opcode_value == Opcode);
             static_assert(valid_opcode(Opcode));
+            static_assert(std::is_base_of_v<op_view, View>);
 
-            return Derived::invoke(slot, ring, sqe, token);
+            return Derived::invoke(slot, ring, View{sqe}, token);
         }
 
         static constexpr operation_descriptor descriptor{Opcode, &handler::thunk};

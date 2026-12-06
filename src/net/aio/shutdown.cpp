@@ -2,18 +2,22 @@
 #include "common.hpp"
 
 namespace astia::io::aio::operations {
-    struct shutdown : handler<shutdown, opcode::shutdown> {
+    struct shutdown_view : op_view {
+        using op_view::op_view;
+    };
+
+    struct shutdown : handler<shutdown, opcode::shutdown, shutdown_view> {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               astia_sqe sqe, [[maybe_unused]] core::cltoken token) noexcept {
-            auto handle = file_for(sqe.fd);
+               shutdown_view view, [[maybe_unused]] core::cltoken token) noexcept {
+            auto handle = file_for(view.fd());
             if (!handle)
                 co_return -EBADF;
 
             auto* socket = stream_for(handle);
 
             co_return static_cast<i32>(
-                socket == nullptr ? -EOPNOTSUPP : socket->shutdown(sqe.op_flags));
+                socket == nullptr ? -EOPNOTSUPP : socket->shutdown(view.op_flags()));
         }
     };
 

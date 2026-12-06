@@ -1,13 +1,17 @@
 #include "common.hpp"
 
 namespace astia::io::aio::operations {
-    struct send : handler<send, opcode::send> {
+    struct send_view : op_view {
+        using op_view::op_view;
+    };
+
+    struct send : handler<send, opcode::send, send_view> {
         static core::task<aio_result> invoke([[maybe_unused]] ring::ring_slot& slot,
                                              [[maybe_unused]] astia_rings*     ring,
-                                             astia_sqe                         sqe,
+                                             send_view                         view,
                                              core::cltoken token) noexcept {
-            co_return submit_io(slot, ring, sqe, ::astia::io::direction::output, false,
-                                token)
+            co_return submit_io(slot, ring, view.raw, ::astia::io::direction::output,
+                                false, token)
                 ? aio_result::pending
                 : aio_result::retry;
         }

@@ -4,11 +4,15 @@
 #include "common.hpp"
 
 namespace astia::io::aio::operations {
-    struct setsockopt : handler<setsockopt, opcode::setsockopt> {
+    struct setsockopt_view : op_view {
+        using op_view::op_view;
+    };
+
+    struct setsockopt : handler<setsockopt, opcode::setsockopt, setsockopt_view> {
         static core::task<aio_result>
         invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               astia_sqe sqe, [[maybe_unused]] core::cltoken token) noexcept {
-            auto handle = file_for(sqe.fd);
+               setsockopt_view view, [[maybe_unused]] core::cltoken token) noexcept {
+            auto handle = file_for(view.fd());
             if (!handle)
                 co_return -EBADF;
 
@@ -18,28 +22,28 @@ namespace astia::io::aio::operations {
             if (dgram == nullptr && stream == nullptr)
                 co_return -ENOTSOCK;
 
-            if (sqe.length == 0 || sqe.length > max_operation_bytes)
+            if (view.length() == 0 || view.length() > max_operation_bytes)
                 co_return -EINVAL;
 
-            auto bytes = memory::user_ptr<u8>(sqe.address).validate(sqe.length);
+            auto bytes = memory::user_ptr<u8>(view.address()).validate(view.length());
             if (!bytes)
                 co_return -EFAULT;
 
-            auto storage = mm::heap::alloc(sqe.length);
+            auto storage = mm::heap::alloc(view.length());
             if (!storage)
                 co_return -ENOMEM;
 
-            if (!memory::copy_in(storage.value, bytes.value.bytes(sqe.length))) {
+            if (!memory::copy_in(storage.value, bytes.value.bytes(view.length()))) {
                 mm::heap::free(storage.value);
 
                 co_return -EFAULT;
             }
 
-            const span<const u8> value(storage.value, sqe.length);
+            const span<const u8> value(storage.value, view.length());
 
-            const long result = dgram != nullptr
-                                    ? dgram->setsockopt(sqe.op_flags, sqe.aux, value)
-                                    : stream->setsockopt(sqe.op_flags, sqe.aux, value);
+            const long result =
+                dgram != nullptr ? dgram->setsockopt(view.op_flags(), view.aux(), value)
+                                 : stream->setsockopt(view.op_flags(), view.aux(), value);
 
             mm::heap::free(storage.value);
 
