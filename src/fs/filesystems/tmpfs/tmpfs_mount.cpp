@@ -67,21 +67,21 @@ namespace astia::fs::filesystems {
         return open_node(path, flags, 0, nullptr, error);
     }
 
-    mm::shptr<open_file> tmpfs_mount::open_verified(const char* path, u32 flags,
-                                                    u64 inode, long* error) {
+    mm::shptr<open_file> tmpfs_mount::open_verified_sync(const char* path, u32 flags,
+                                                         u64 inode, long* error) {
         return open_node(path, flags, inode, nullptr, error);
     }
 
-    mm::shptr<open_file> tmpfs_mount::open_creating(const char* path, u32 flags,
-                                                    const creation_attributes& attributes,
-                                                    long*                      error) {
+    mm::shptr<open_file>
+    tmpfs_mount::open_creating_sync(const char* path, u32 flags,
+                                    const creation_attributes& attributes, long* error) {
         return open_node(path, flags, 0, &attributes, error);
     }
 
     mm::shptr<open_file>
-    tmpfs_mount::open_creating_verified(const char* path, u32 flags, u64 inode,
-                                        const creation_attributes& attributes,
-                                        long*                      error) {
+    tmpfs_mount::open_creating_verified_sync(const char* path, u32 flags, u64 inode,
+                                             const creation_attributes& attributes,
+                                             long*                      error) {
         return open_node(path, flags, inode, &attributes, error);
     }
 
@@ -265,7 +265,8 @@ namespace astia::fs::filesystems {
         return mm::share<open_file>(node, flags);
     }
 
-    long tmpfs_mount::mkdir(const char* path, const creation_attributes& attributes) {
+    long tmpfs_mount::mkdir_sync(const char*                path,
+                                 const creation_attributes& attributes) {
         if (path == nullptr || path[0] != '/')
             return -EINVAL;
 
@@ -321,7 +322,8 @@ namespace astia::fs::filesystems {
         return -ENOSPC;
     }
 
-    long tmpfs_mount::mkfifo(const char* path, const creation_attributes& attributes) {
+    long tmpfs_mount::mkfifo_sync(const char*                path,
+                                  const creation_attributes& attributes) {
         if (path == nullptr || path[0] != '/')
             return -EINVAL;
 
@@ -373,8 +375,8 @@ namespace astia::fs::filesystems {
         return -ENOSPC;
     }
 
-    long tmpfs_mount::symlink(const char* target, const char* path,
-                              const creation_attributes& attributes) {
+    long tmpfs_mount::symlink_sync(const char* target, const char* path,
+                                   const creation_attributes& attributes) {
         if (target == nullptr || path == nullptr || path[0] != '/' || target[0] == '\0')
             return -EINVAL;
 
@@ -461,8 +463,8 @@ namespace astia::fs::filesystems {
         return -ENOENT;
     }
 
-    long tmpfs_mount::read_directory(const char* path, u64 index, char* name,
-                                     u32 capacity, file_type* type, u64* inode) {
+    long tmpfs_mount::read_directory_sync(const char* path, u64 index, char* name,
+                                          u32 capacity, file_type* type, u64* inode) {
         if (path == nullptr || name == nullptr || type == nullptr || capacity == 0)
             return -EINVAL;
 
@@ -471,8 +473,9 @@ namespace astia::fs::filesystems {
         return read_directory_locked(path, index, name, capacity, type, inode);
     }
 
-    long tmpfs_mount::read_directory_node(u64 inode, u64 index, char* name, u32 capacity,
-                                          file_type* type, u64* out_inode) {
+    long tmpfs_mount::read_directory_node_sync(u64 inode, u64 index, char* name,
+                                               u32 capacity, file_type* type,
+                                               u64* out_inode) {
         if (name == nullptr || type == nullptr || capacity == 0)
             return -EINVAL;
 
@@ -626,11 +629,11 @@ namespace astia::fs::filesystems {
         return 0;
     }
 
-    long tmpfs_mount::unlink(const char* path, bool directory) {
+    long tmpfs_mount::unlink_sync(const char* path, bool directory) {
         return unlink_node(path, directory, 0);
     }
 
-    long tmpfs_mount::unlink_verified(const char* path, bool directory, u64 inode) {
+    long tmpfs_mount::unlink_verified_sync(const char* path, bool directory, u64 inode) {
         return unlink_node(path, directory, inode);
     }
 

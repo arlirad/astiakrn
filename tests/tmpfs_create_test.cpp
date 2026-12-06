@@ -78,8 +78,8 @@ ASTIA_TEST(tmpfs_create_publishes_final_permissions_and_owner) {
     const astia::fs::creation_attributes private_file =
         attributes(0600, astia::uid_t{1000}, astia::gid_t{1000});
 
-    auto secret = mount.open_creating("/secret", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY,
-                                      private_file);
+    auto secret = mount.open_creating_sync(
+        "/secret", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY, private_file);
 
     ASTIA_CHECK(secret);
     ASTIA_CHECK(secret->mode().permissions().raw() == 0600);
@@ -92,8 +92,8 @@ ASTIA_TEST(tmpfs_create_publishes_final_permissions_and_owner) {
     const astia::fs::creation_attributes shared_file =
         attributes(0640, astia::uid_t{2000}, astia::gid_t{2000});
 
-    auto shared = mount.open_creating("/shared", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY,
-                                      shared_file);
+    auto shared = mount.open_creating_sync(
+        "/shared", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY, shared_file);
 
     ASTIA_CHECK(shared);
     ASTIA_CHECK(shared->mode().permissions().raw() == 0640);
@@ -132,9 +132,9 @@ ASTIA_TEST(tmpfs_create_observer_sees_final_permissions_immediately) {
     while (!started.load(std::memory_order_acquire)) {
     }
 
-    auto file =
-        mount.open_creating("/observed", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY,
-                            attributes(0600, astia::uid_t{1000}, astia::gid_t{1000}));
+    auto file = mount.open_creating_sync(
+        "/observed", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_WRONLY,
+        attributes(0600, astia::uid_t{1000}, astia::gid_t{1000}));
 
     const bool created = static_cast<bool>(file);
 
@@ -159,15 +159,15 @@ ASTIA_TEST(tmpfs_create_excl_leaves_existing_entry_untouched) {
 
     astia::fs::filesystems::tmpfs_mount mount;
 
-    auto first =
-        mount.open_creating("/exclusive", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_EXCL,
-                            attributes(0600, astia::uid_t{1000}, astia::gid_t{1000}));
+    auto first = mount.open_creating_sync(
+        "/exclusive", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_EXCL,
+        attributes(0600, astia::uid_t{1000}, astia::gid_t{1000}));
 
     ASTIA_CHECK(first);
 
     long error = 0;
 
-    auto second = mount.open_creating(
+    auto second = mount.open_creating_sync(
         "/exclusive", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_EXCL,
         attributes(0666, astia::uid_t{2000}, astia::gid_t{2000}), &error);
 
@@ -183,25 +183,25 @@ ASTIA_TEST(tmpfs_create_failure_rolls_back_namespace_entry) {
 
     astia::fs::filesystems::tmpfs_mount mount{2};
 
-    ASTIA_CHECK(mount.open_creating("/one", ASTIA_AIO_O_CREAT,
-                                    attributes(0600, astia::uid_t{}, astia::gid_t{})));
+    ASTIA_CHECK(mount.open_creating_sync(
+        "/one", ASTIA_AIO_O_CREAT, attributes(0600, astia::uid_t{}, astia::gid_t{})));
 
-    ASTIA_CHECK(mount.open_creating("/two", ASTIA_AIO_O_CREAT,
-                                    attributes(0600, astia::uid_t{}, astia::gid_t{})));
+    ASTIA_CHECK(mount.open_creating_sync(
+        "/two", ASTIA_AIO_O_CREAT, attributes(0600, astia::uid_t{}, astia::gid_t{})));
 
     long error = 0;
 
-    auto rejected =
-        mount.open_creating("/three", ASTIA_AIO_O_CREAT,
-                            attributes(0600, astia::uid_t{}, astia::gid_t{}), &error);
+    auto rejected = mount.open_creating_sync(
+        "/three", ASTIA_AIO_O_CREAT, attributes(0600, astia::uid_t{}, astia::gid_t{}),
+        &error);
 
     ASTIA_CHECK(!rejected);
     ASTIA_CHECK(error == -ENOSPC);
     ASTIA_CHECK(mount.node_type_sync("/three") == astia::fs::directory_unknown);
 
-    ASTIA_CHECK(mount.unlink("/one", false) == 0);
+    ASTIA_CHECK(mount.unlink_sync("/one", false) == 0);
 
-    auto replacement = mount.open_creating(
+    auto replacement = mount.open_creating_sync(
         "/three", ASTIA_AIO_O_CREAT, attributes(0600, astia::uid_t{}, astia::gid_t{}));
 
     ASTIA_CHECK(replacement);
@@ -213,7 +213,7 @@ ASTIA_TEST(tmpfs_mkfifo_publishes_fifo_node_with_mode_and_inode) {
 
     astia::fs::filesystems::tmpfs_mount mount;
 
-    ASTIA_CHECK(mount.mkfifo("/control", fifo_attributes(0640)) == 0);
+    ASTIA_CHECK(mount.mkfifo_sync("/control", fifo_attributes(0640)) == 0);
 
     const astia::fs::file_mode mode = mount.node_mode("/control");
 
@@ -223,10 +223,10 @@ ASTIA_TEST(tmpfs_mkfifo_publishes_fifo_node_with_mode_and_inode) {
     ASTIA_CHECK(mount.node_type_sync("/control") == astia::fs::directory_fifo);
     ASTIA_CHECK(mount.node_inode("/control") != 0);
 
-    ASTIA_CHECK(mount.mkfifo("/control", fifo_attributes(0600)) == -EEXIST);
+    ASTIA_CHECK(mount.mkfifo_sync("/control", fifo_attributes(0600)) == -EEXIST);
     ASTIA_CHECK(mount.node_mode("/control").permissions().raw() == 0640);
 
-    ASTIA_CHECK(mount.mkfifo("/missing/control", fifo_attributes(0600)) == -ENOENT);
+    ASTIA_CHECK(mount.mkfifo_sync("/missing/control", fifo_attributes(0600)) == -ENOENT);
 }
 
 ASTIA_TEST(tmpfs_fifo_endpoints_transfer_bytes_through_one_buffer) {
@@ -234,7 +234,7 @@ ASTIA_TEST(tmpfs_fifo_endpoints_transfer_bytes_through_one_buffer) {
 
     astia::fs::filesystems::tmpfs_mount mount;
 
-    ASTIA_CHECK(mount.mkfifo("/channel", fifo_attributes(0666)) == 0);
+    ASTIA_CHECK(mount.mkfifo_sync("/channel", fifo_attributes(0666)) == 0);
 
     auto reader = mount.open_sync("/channel", ASTIA_AIO_O_RDONLY);
     auto writer = mount.open_sync("/channel", ASTIA_AIO_O_WRONLY);
@@ -265,7 +265,7 @@ ASTIA_TEST(tmpfs_fifo_blocking_read_parks_until_writer_publishes) {
 
     astia::fs::filesystems::tmpfs_mount mount;
 
-    ASTIA_CHECK(mount.mkfifo("/wait", fifo_attributes(0666)) == 0);
+    ASTIA_CHECK(mount.mkfifo_sync("/wait", fifo_attributes(0666)) == 0);
 
     auto reader = mount.open_sync("/wait", ASTIA_AIO_O_RDONLY);
     auto writer = mount.open_sync("/wait", ASTIA_AIO_O_WRONLY);

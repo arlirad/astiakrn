@@ -79,8 +79,8 @@ namespace astia::fs::filesystems {
         return open_node(path, flags, 0, false, error);
     }
 
-    mm::shptr<open_file> devfs_mount::open_verified(const char* path, u32 flags,
-                                                    u64 inode, long* error) {
+    mm::shptr<open_file> devfs_mount::open_verified_sync(const char* path, u32 flags,
+                                                         u64 inode, long* error) {
         return open_node(path, flags, inode, true, error);
     }
 

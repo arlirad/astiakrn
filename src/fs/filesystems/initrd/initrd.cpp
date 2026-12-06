@@ -331,11 +331,11 @@ namespace astia::fs::filesystems {
         return file ? mm::share<open_file>(file, flags) : mm::shptr<open_file>{};
     }
 
-    long initrd_mount::mkdir(const char*, const creation_attributes&) {
+    long initrd_mount::mkdir_sync(const char*, const creation_attributes&) {
         return -EROFS;
     }
 
-    long initrd_mount::unlink(const char*, bool) {
+    long initrd_mount::unlink_sync(const char*, bool) {
         return -EROFS;
     }
 
@@ -347,7 +347,8 @@ namespace astia::fs::filesystems {
         return -EROFS;
     }
 
-    long initrd_mount::symlink(const char*, const char*, const creation_attributes&) {
+    long initrd_mount::symlink_sync(const char*, const char*,
+                                    const creation_attributes&) {
         return -EROFS;
     }
 
@@ -405,8 +406,8 @@ namespace astia::fs::filesystems {
         return {};
     }
 
-    long initrd_mount::read_directory(const char* path, u64 index, char* name,
-                                      u32 capacity, file_type* type, u64* inode) {
+    long initrd_mount::read_directory_sync(const char* path, u64 index, char* name,
+                                           u32 capacity, file_type* type, u64* inode) {
         u32 path_length = 0;
 
         if (name == nullptr || type == nullptr || capacity == 0 ||

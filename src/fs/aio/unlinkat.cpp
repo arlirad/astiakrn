@@ -36,28 +36,37 @@ namespace astia::io::aio::operations {
             if (current == nullptr)
                 co_return -ESRCH;
 
-            long resolve_rc = resolve_at_sync(current, view.dirfd(), path, resolved,
-                                              sizeof resolved, false);
+            auto resolved_result = co_await resolve_at(current, view.dirfd(), path,
+                                                       resolved, sizeof resolved, false);
+
+            const long resolve_rc =
+                resolved_result ? resolved_result.value
+                                : static_cast<long>(error_errno(resolved_result.error));
             if (resolve_rc < 0)
                 co_return (i32) resolve_rc;
 
             // The identity is captured once, from the resolution the checks
             // below use.  The removal must bind this same node; a name that
             // changed after the checks fails with -EAGAIN.
-            const fs::node_identity checked = fs::node_identity_of(resolved);
+            auto checked_result = co_await fs::node_identity_of(resolved);
 
-            if (!parent_writable(current, resolved))
+            const fs::node_identity checked =
+                checked_result ? checked_result.value : fs::node_identity{};
+
+            auto writable = co_await parent_writable(current, resolved);
+            if (!writable || !writable.value)
                 co_return -EACCES;
 
-            if (!sticky_directory_allows(current, resolved))
+            auto sticky = co_await sticky_directory_allows(current, resolved);
+            if (!sticky || !sticky.value)
                 co_return -EPERM;
 
             fs::events::unlink_checked::emit(resolved);
 
-            const long rc = fs::remove_path_verified(
+            auto result = co_await fs::remove_path_verified(
                 resolved, (view.flags() & UNLINKAT_REMOVEDIR) != 0, checked);
 
-            co_return static_cast<i32>(rc);
+            co_return static_cast<i32>(result ? result.value : error_errno(result.error));
         }
     };
 

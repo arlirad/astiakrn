@@ -55,7 +55,8 @@ namespace {
                     const char* name, astia::ext4::inode& result) {
         find_state state{name};
 
-        if (!reader.read_directory(directory, find_entry, &state) || state.inode == 0)
+        if (!reader.read_directory_sync(directory, find_entry, &state) ||
+            state.inode == 0)
             return false;
 
         return reader.read_inode(state.inode, result);

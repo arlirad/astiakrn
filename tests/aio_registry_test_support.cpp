@@ -1515,8 +1515,8 @@ namespace astia::fs {
         return open(path, flags, error);
     }
 
-    mm::shptr<open_file> open_verified(const char* path, u32 flags,
-                                       const node_identity& expected, long* error) {
+    mm::shptr<open_file> open_verified_sync(const char* path, u32 flags,
+                                            const node_identity& expected, long* error) {
         const u32 device = node_device(path);
 
         if (expected.device != 0 && device != 0 && device != expected.device) {
@@ -1542,9 +1542,9 @@ namespace astia::fs {
         return result;
     }
 
-    mm::shptr<open_file> open_directory_verified(const char*          path,
-                                                 const node_identity& expected,
-                                                 long*                error) {
+    mm::shptr<open_file> open_directory_verified_sync(const char*          path,
+                                                      const node_identity& expected,
+                                                      long*                error) {
         if (node_type_sync(path) != file_type::directory) {
             if (error != nullptr)
                 *error = -ENOTDIR;
@@ -1562,7 +1562,7 @@ namespace astia::fs {
             return {};
         }
 
-        const node_identity current = node_identity_of(path);
+        const node_identity current = node_identity_of_sync(path);
 
         if (expected.device != 0 && current.device != expected.device) {
             if (error != nullptr)
@@ -1581,9 +1581,9 @@ namespace astia::fs {
         return result;
     }
 
-    mm::shptr<open_file> open_creating(const char* path, u32 flags,
-                                       const creation_attributes& attributes,
-                                       long*                      error) {
+    mm::shptr<open_file> open_creating_sync(const char* path, u32 flags,
+                                            const creation_attributes& attributes,
+                                            long*                      error) {
         auto& record = ::astia::io::aio::test_support::detail::last_creation_record;
 
         record            = {};
@@ -1596,10 +1596,10 @@ namespace astia::fs {
         return open_path_sync(path, flags, error);
     }
 
-    mm::shptr<open_file> open_creating_verified(const char* path, u32 flags,
-                                                const node_identity&       expected,
-                                                const creation_attributes& attributes,
-                                                long*                      error) {
+    mm::shptr<open_file>
+    open_creating_verified_sync(const char* path, u32 flags,
+                                const node_identity&       expected,
+                                const creation_attributes& attributes, long* error) {
         auto& record = ::astia::io::aio::test_support::detail::last_creation_record;
 
         record            = {};
@@ -1609,7 +1609,7 @@ namespace astia::fs {
         ::astia::io::aio::test_support::detail::copy_text(record.path, sizeof record.path,
                                                           path != nullptr ? path : "");
 
-        return open_verified(path, flags, expected, error);
+        return open_verified_sync(path, flags, expected, error);
     }
 
     bool read_only_path(const char*) {
@@ -1677,8 +1677,8 @@ namespace astia::fs {
     }
 
     core::task<long> node_info(const char* path, node_metadata& info) {
-        info.type       = node_type_sync(path);
         info.mode       = node_mode(path);
+        info.type       = info.mode.type();
         info.inode      = node_inode(path);
         info.device     = node_device(path);
         info.nlink      = 1;
@@ -1686,7 +1686,7 @@ namespace astia::fs {
         info.gid        = node_gid(path);
         info.timestamps = node_timestamps(path);
 
-        co_return info.type == directory_unknown ? -ENOENT : 0;
+        co_return info.mode.exists() ? 0 : -ENOENT;
     }
 
     core::task<mm::shptr<open_file>> open_path(const char* path, u32 flags, long* error) {
@@ -1715,7 +1715,7 @@ namespace astia::fs {
         return inode != 0 ? inode : node_inode(handle.path());
     }
 
-    node_identity node_identity_of(const char* path) {
+    node_identity node_identity_of_sync(const char* path) {
         return {node_device(path), node_inode(path)};
     }
 
@@ -1735,7 +1735,7 @@ namespace astia::fs {
 
     long chmod_verified(const char* path, const node_identity& expected,
                         file_permissions permissions) {
-        const node_identity current = node_identity_of(path);
+        const node_identity current = node_identity_of_sync(path);
 
         if (expected.device != 0 && current.device != expected.device)
             return -EAGAIN;
@@ -1765,7 +1765,7 @@ namespace astia::fs {
 
     long chown_verified(const char* path, const node_identity& expected, uid_t uid,
                         gid_t gid) {
-        const node_identity current = node_identity_of(path);
+        const node_identity current = node_identity_of_sync(path);
 
         if (expected.device != 0 && current.device != expected.device)
             return -EAGAIN;
@@ -1791,7 +1791,7 @@ namespace astia::fs {
         return 0;
     }
 
-    long make_directory(const char* path, const creation_attributes& attributes) {
+    long make_directory_sync(const char* path, const creation_attributes& attributes) {
         auto& record = ::astia::io::aio::test_support::detail::last_mkdir_record;
 
         record            = {};
@@ -1809,7 +1809,7 @@ namespace astia::fs {
         return existing != nullptr && existing->mode_set ? -EEXIST : 0;
     }
 
-    long make_fifo(const char* path, const creation_attributes& attributes) {
+    long make_fifo_sync(const char* path, const creation_attributes& attributes) {
         auto& record = ::astia::io::aio::test_support::detail::last_mkfifo_record;
 
         record            = {};
@@ -1825,7 +1825,7 @@ namespace astia::fs {
         return existing != nullptr && existing->mode_set ? -EEXIST : 0;
     }
 
-    long remove_path(const char* path, bool directory) {
+    long remove_path_sync(const char* path, bool directory) {
         auto& record = ::astia::io::aio::test_support::detail::last_remove_path_record;
 
         record = {};
@@ -1840,9 +1840,9 @@ namespace astia::fs {
         return 0;
     }
 
-    long remove_path_verified(const char* path, bool directory,
-                              const node_identity& expected) {
-        const node_identity current = node_identity_of(path);
+    long remove_path_verified_sync(const char* path, bool directory,
+                                   const node_identity& expected) {
+        const node_identity current = node_identity_of_sync(path);
 
         if (expected.device != 0 && current.device != expected.device)
             return -EAGAIN;
@@ -1850,7 +1850,7 @@ namespace astia::fs {
         if (expected.inode != 0 && current.inode != 0 && current.inode != expected.inode)
             return -EAGAIN;
 
-        return remove_path(path, directory);
+        return remove_path_sync(path, directory);
     }
 
     long rename_path(const char* old_path, const char* new_path) {
@@ -1873,7 +1873,7 @@ namespace astia::fs {
 
     long rename_path_verified(const char* old_path, const char* new_path,
                               const node_identity& expected) {
-        const node_identity current = node_identity_of(old_path);
+        const node_identity current = node_identity_of_sync(old_path);
 
         if (expected.device != 0 && current.device != expected.device)
             return -EAGAIN;
@@ -1903,8 +1903,8 @@ namespace astia::fs {
         return 0;
     }
 
-    long make_symlink(const char* target, const char* path,
-                      const creation_attributes& attributes) {
+    long make_symlink_sync(const char* target, const char* path,
+                           const creation_attributes& attributes) {
         auto& record = ::astia::io::aio::test_support::detail::last_symlink_record;
 
         record            = {};
@@ -1941,8 +1941,8 @@ namespace astia::fs {
         return static_cast<long>(length);
     }
 
-    long read_directory(const char*, u64, char* name, u32 capacity, file_type* type,
-                        u64* inode) {
+    long read_directory_sync(const char*, u64, char* name, u32 capacity, file_type* type,
+                             u64* inode) {
         if (name == nullptr || capacity == 0)
             return -EINVAL;
 
@@ -1958,12 +1958,74 @@ namespace astia::fs {
         return 1;
     }
 
-    long read_directory(const mm::shptr<open_file>& directory, u64 index, char* name,
-                        u32 capacity, file_type* type, u64* inode) {
+    long read_directory_sync(const mm::shptr<open_file>& directory, u64 index, char* name,
+                             u32 capacity, file_type* type, u64* inode) {
         if (!directory)
             return -EBADF;
 
-        return read_directory(nullptr, index, name, capacity, type, inode);
+        return read_directory_sync(nullptr, index, name, capacity, type, inode);
+    }
+
+    core::task<long> read_directory(const char* path, u64 index, char* name, u32 capacity,
+                                    file_type* type, u64* inode) {
+        co_return read_directory_sync(path, index, name, capacity, type, inode);
+    }
+
+    core::task<long> read_directory(const mm::shptr<open_file>& directory, u64 index,
+                                    char* name, u32 capacity, file_type* type,
+                                    u64* inode) {
+        co_return read_directory_sync(directory, index, name, capacity, type, inode);
+    }
+
+    core::task<node_identity> node_identity_of(const char* path) {
+        co_return node_identity_of_sync(path);
+    }
+
+    core::task<long> make_directory(const char*                path,
+                                    const creation_attributes& attributes) {
+        co_return make_directory_sync(path, attributes);
+    }
+
+    core::task<long> make_fifo(const char* path, const creation_attributes& attributes) {
+        co_return make_fifo_sync(path, attributes);
+    }
+
+    core::task<long> make_symlink(const char* target, const char* path,
+                                  const creation_attributes& attributes) {
+        co_return make_symlink_sync(target, path, attributes);
+    }
+
+    core::task<long> remove_path(const char* path, bool directory) {
+        co_return remove_path_sync(path, directory);
+    }
+
+    core::task<long> remove_path_verified(const char* path, bool directory,
+                                          const node_identity& expected) {
+        co_return remove_path_verified_sync(path, directory, expected);
+    }
+
+    core::task<mm::shptr<open_file>> open_verified(const char* path, u32 flags,
+                                                   const node_identity& expected,
+                                                   long*                error) {
+        co_return open_verified_sync(path, flags, expected, error);
+    }
+
+    core::task<mm::shptr<open_file>> open_creating(const char* path, u32 flags,
+                                                   const creation_attributes& attributes,
+                                                   long*                      error) {
+        co_return open_creating_sync(path, flags, attributes, error);
+    }
+
+    core::task<mm::shptr<open_file>>
+    open_creating_verified(const char* path, u32 flags, const node_identity& expected,
+                           const creation_attributes& attributes, long* error) {
+        co_return open_creating_verified_sync(path, flags, expected, attributes, error);
+    }
+
+    core::task<mm::shptr<open_file>>
+    open_directory_verified(const char* path, const node_identity& expected,
+                            long* error) {
+        co_return open_directory_verified_sync(path, expected, error);
     }
 
     optional<pipe_endpoints> create_pipe() {
