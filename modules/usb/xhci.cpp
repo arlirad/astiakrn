@@ -210,6 +210,9 @@ namespace astia::usb::xhci {
             const interface_model*    rndis_data_interface_         = nullptr;
             uint8_t                   rndis_bulk_in_id_             = 0;
             uint16_t                  ncm_tx_sequence_              = 0;
+            uint16_t                  ncm_out_divisor_              = 4;
+            uint16_t                  ncm_out_remainder_            = 0;
+            uint16_t                  ncm_out_alignment_            = 4;
             uint8_t                   rndis_bulk_out_id_            = 0;
             uint16_t                  rndis_bulk_in_packet_         = 0;
             uint16_t                  rndis_bulk_out_packet_        = 0;
@@ -1473,7 +1476,9 @@ namespace astia::usb::xhci {
                                          parameters, sizeof parameters) !=
                         static_cast<int>(sizeof parameters) ||
                     !ncm::parse_parameters(parameters, sizeof parameters, ncm_in_max_,
-                                           ncm_out_max_)) {
+                                           ncm_out_max_, &ncm_out_divisor_,
+                                           &ncm_out_remainder_,
+                                           &ncm_out_alignment_)) {
                     astia::module::log("usb", "ncm parameters unavailable");
                     return false;
                 }
@@ -1483,6 +1488,11 @@ namespace astia::usb::xhci {
                 astia::module::log_u64("usb", "ncm in max", ncm_in_max_);
                 astia::module::log_u64("usb", "ncm out max", ncm_out_max_);
                 astia::module::log_u64("usb", "ncm formats", formats);
+                astia::module::log_u64("usb", "ncm out divisor", ncm_out_divisor_);
+                astia::module::log_u64("usb", "ncm out remainder",
+                                       ncm_out_remainder_);
+                astia::module::log_u64("usb", "ncm out alignment",
+                                       ncm_out_alignment_);
 
                 // Optional in NCM.  The Pixel stalls GET_NET_ADDRESS and
                 // some gadgets do not implement CRC mode; use a locally
@@ -1767,7 +1777,8 @@ namespace astia::usb::xhci {
 
                 if (!ncm::make_ntb16(rndis_tx_buffer_, ncm_out_max_, request.data,
                                      request.length, block_length,
-                                     ncm_tx_sequence_++))
+                                     ncm_tx_sequence_++, ncm_out_divisor_,
+                                     ncm_out_remainder_, ncm_out_alignment_))
                     return false;
 
                 {

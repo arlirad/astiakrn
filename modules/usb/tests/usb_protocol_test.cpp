@@ -593,8 +593,8 @@ int main() {
     uint32_t      ntb_length = 0;
     assert(ncm::make_ntb16(ntb, sizeof ntb, ethernet_frame, sizeof ethernet_frame,
                            ntb_length));
-    assert(ntb_length == 42);
+    assert(ntb_length == 44);
     assert(ncm::packet_view(ntb, ntb_length, data_offset, data_length));
-    assert(data_offset == 28 && data_length == sizeof ethernet_frame);
+    assert(data_offset == 30 && data_length == sizeof ethernet_frame);
     assert(ntb[data_offset] == ethernet_frame[0]);
 }
