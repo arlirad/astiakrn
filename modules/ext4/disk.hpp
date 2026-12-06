@@ -589,6 +589,9 @@ namespace astia::ext4 {
         core::task<bool> write_superblock_home_async(core::cltoken token = {});
         core::task<bool> write_block_async(u64 block, const void* input,
                                            core::cltoken token = {});
+        core::task<bool> write_group_async(u32 group, group_descriptor& value,
+                                           core::cltoken token = {});
+        core::task<bool> write_inode_async(inode_record& value, core::cltoken token = {});
 
         bool read_superblock();
         bool write_superblock();

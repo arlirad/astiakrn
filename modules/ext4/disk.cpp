@@ -2266,6 +2266,64 @@ namespace astia::ext4 {
         return write_bytes(block * block_size() + within, value.raw, size);
     }
 
+    core::task<bool> volume::write_group_async(u32 group, group_descriptor& value,
+                                               core::cltoken token) {
+        if (!_writable || group >= _group_count || desc_size() > sizeof value.raw)
+            co_return false;
+
+        const u64 block  = descriptor_block(group);
+        const u32 within = descriptor_offset(group);
+        const u32 size   = desc_size();
+
+        if (block >= _sb.blocks_count() || within + size > block_size())
+            co_return false;
+
+        if ((_sb.feature_ro_compat() & (ro_gdt_csum | ro_metadata_csum)) != 0)
+            value.compute_checksum(group, _checksum_seed, size);
+
+        auto result = co_await write_bytes_async(block * block_size() + within, value.raw,
+                                                 size, token);
+
+        co_return task_ok(result);
+    }
+
+    core::task<bool> volume::write_inode_async(inode_record& value, core::cltoken token) {
+        if (!_writable || value.number == 0 || value.number > _sb.inodes_count())
+            co_return false;
+
+        if (value.inode_size != _sb.inode_size())
+            co_return false;
+
+        const u32 group = (value.number - 1) / _sb.inodes_per_group();
+        const u32 index = (value.number - 1) % _sb.inodes_per_group();
+
+        group_descriptor descriptor;
+
+        if (!task_ok(co_await read_group_async(group, descriptor, token)))
+            co_return false;
+
+        const u64 table = descriptor.inode_table();
+
+        if (table == 0 || table >= _sb.blocks_count())
+            co_return false;
+
+        u64 table_offset = 0;
+        u64 index_offset = 0;
+
+        if (mul_overflow(table, block_size(), table_offset) ||
+            mul_overflow(index, _sb.inode_size(), index_offset) ||
+            add_overflow(table_offset, index_offset, table_offset))
+            co_return false;
+
+        if (_metadata_csum)
+            value.compute_checksum(_checksum_seed);
+
+        auto result =
+            co_await write_bytes_async(table_offset, value.raw, value.inode_size, token);
+
+        co_return task_ok(result);
+    }
+
     bool volume::read_inode(u32 number, inode_record& result, bool verify) {
         if (number == 0 || number > _sb.inodes_count())
             return false;
