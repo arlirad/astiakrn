@@ -1121,7 +1121,7 @@ namespace astia::fs {
         void service_all_mounts() {
             mount* live[max_mounts];
 
-            u32    count = 0;
+            u32 count = 0;
 
             {
                 core::spinlock_guard guard(mount_registry_lock);
@@ -1537,6 +1537,21 @@ namespace astia::fs {
                 *error = -ENOENT;
 
             co_return mm::shptr<open_file>{};
+        }
+
+        mm::shptr<file> unix_endpoint;
+
+        if (lookup_unix_path(resolved, unix_endpoint) == 0) {
+            auto result = open_unix_endpoint(unix_endpoint, flags);
+            if (result) {
+                result->set_path(resolved);
+                result->attach_mount(operation.instance());
+            }
+            else if (error != nullptr) {
+                *error = -ENOMEM;
+            }
+
+            co_return result;
         }
 
         auto result = co_await operation.instance()->open(
