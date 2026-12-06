@@ -689,12 +689,12 @@ namespace astia::fs::filesystems {
         return 0;
     }
 
-    long tmpfs_mount::rename(const char* old_path, const char* new_path) {
+    long tmpfs_mount::rename_sync(const char* old_path, const char* new_path) {
         return rename_node(old_path, new_path, 0);
     }
 
-    long tmpfs_mount::rename_verified(const char* old_path, const char* new_path,
-                                      u64 inode) {
+    long tmpfs_mount::rename_verified_sync(const char* old_path, const char* new_path,
+                                           u64 inode) {
         return rename_node(old_path, new_path, inode);
     }
 
@@ -867,7 +867,7 @@ namespace astia::fs::filesystems {
         return 0;
     }
 
-    long tmpfs_mount::link(const char* old_path, const char* new_path) {
+    long tmpfs_mount::link_sync(const char* old_path, const char* new_path) {
         {
             core::spinlock_guard guard(_namespace_lock);
 

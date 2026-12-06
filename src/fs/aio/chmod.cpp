@@ -60,25 +60,38 @@ namespace astia::io::aio::operations {
             if (copy_rc < 0)
                 co_return static_cast<i32>(copy_rc);
 
-            char       resolved[fs::path_max];
+            char resolved[fs::path_max];
+
+            auto resolved_result = co_await resolve_at(current, AT_FDCWD, path, resolved,
+                                                       sizeof resolved, true);
+
             const long resolve_rc =
-                resolve_path_for(current, path, resolved, sizeof resolved, true);
+                resolved_result ? resolved_result.value
+                                : static_cast<long>(error_errno(resolved_result.error));
 
             if (resolve_rc < 0)
                 co_return (i32) resolve_rc;
 
-            // Capture the identity before the ownership read so the same node
-            // the check authorizes is the one the backend changes.
-            const fs::node_identity checked      = fs::node_identity_of_sync(resolved);
-            const uid_t             existing_uid = fs::node_uid(resolved);
+            // Capture the identity and owner in one metadata read so the same
+            // node the check authorizes is the one the backend changes.
+            fs::node_metadata info{};
+
+            auto info_result = co_await fs::node_info(resolved, info);
+
+            if (!info_result || info_result.value < 0)
+                co_return info_result&& info_result.value == -ENOENT ? -ENOENT : -EIO;
+
+            const fs::node_identity checked      = {info.device, info.inode};
+            const uid_t             existing_uid = info.uid;
 
             if (current->euid() != 0 && current->euid() != static_cast<u32>(existing_uid))
                 co_return -EPERM;
 
             fs::events::chmod_checked::emit(resolved);
 
-            co_return static_cast<i32>(
-                fs::chmod_verified(resolved, checked, requested.value));
+            auto result = co_await fs::chmod_verified(resolved, checked, requested.value);
+
+            co_return static_cast<i32>(result ? result.value : error_errno(result.error));
         }
     };
 

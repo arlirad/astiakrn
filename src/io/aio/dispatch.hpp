@@ -37,6 +37,7 @@ namespace astia::io::aio::dispatch {
     core::task<bool> parent_searchable(proc::process* current, const char* path);
     core::task<bool> sticky_directory_allows(proc::process* current, const char* path);
     core::task<bool> directory_listable(proc::process* current, const char* path);
+    core::task<bool> owner_or_writable(proc::process* current, const char* path);
     bool             submit_socket_request(ring::ring_slot& slot, astia_rings* ring,
                                            const astia_sqe&                sqe,
                                            const mm::shptr<fs::open_file>& handle,

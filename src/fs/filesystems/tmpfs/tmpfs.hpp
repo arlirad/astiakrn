@@ -251,10 +251,10 @@ namespace astia::fs::filesystems {
                          const creation_attributes& attributes) override;
         long unlink_sync(const char* path, bool directory) override;
         long unlink_verified_sync(const char* path, bool directory, u64 inode) override;
-        long rename(const char* old_path, const char* new_path) override;
-        long rename_verified(const char* old_path, const char* new_path,
-                             u64 inode) override;
-        long link(const char* old_path, const char* new_path) override;
+        long rename_sync(const char* old_path, const char* new_path) override;
+        long rename_verified_sync(const char* old_path, const char* new_path,
+                                  u64 inode) override;
+        long link_sync(const char* old_path, const char* new_path) override;
         file_type       node_type_sync(const char* path) const override;
         file_mode       node_mode(const char* path) const override;
         u64             node_inode(const char* path) const override;
@@ -262,11 +262,12 @@ namespace astia::fs::filesystems {
         uid_t           node_uid(const char* path) const override;
         gid_t           node_gid(const char* path) const override;
         file_timestamps node_timestamps(const char* path) const override;
-        long            chmod(const char* path, file_permissions permissions) override;
-        long            chmod_verified(const char* path, u64 inode,
-                                       file_permissions permissions) override;
-        long            chown(const char* path, uid_t uid, gid_t gid) override;
-        long chown_verified(const char* path, u64 inode, uid_t uid, gid_t gid) override;
+        long chmod_sync(const char* path, file_permissions permissions) override;
+        long chmod_verified_sync(const char* path, u64 inode,
+                                 file_permissions permissions) override;
+        long chown_sync(const char* path, uid_t uid, gid_t gid) override;
+        long chown_verified_sync(const char* path, u64 inode, uid_t uid,
+                                 gid_t gid) override;
         long symlink_sync(const char* target, const char* path,
                           const creation_attributes& attributes) override;
         long readlink_sync(const char* path, char* buffer, u32 capacity) const override;

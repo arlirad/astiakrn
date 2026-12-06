@@ -139,7 +139,8 @@ namespace astia::fs {
             return _parent ? _parent->block_size() : 0;
         }
 
-        long truncate(u64 length);
+        long             truncate_sync(u64 length);
+        core::task<long> truncate(u64 length);
 
         /// The reason `truncate()` must fail before touching backend
         /// storage, or 0 when the backend may perform the request.  Only a

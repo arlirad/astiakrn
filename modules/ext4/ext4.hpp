@@ -119,10 +119,10 @@ namespace astia::ext4 {
         long mkdir_sync(const char*                    path,
                         const fs::creation_attributes& attributes) override;
         long unlink_sync(const char* path, bool directory) override;
-        long rename(const char* old_path, const char* new_path) override;
-        long link(const char* old_path, const char* new_path) override;
-        long chmod(const char* path, fs::file_permissions permissions) override;
-        long chown(const char* path, uid_t uid, gid_t gid) override;
+        long rename_sync(const char* old_path, const char* new_path) override;
+        long link_sync(const char* old_path, const char* new_path) override;
+        long chmod_sync(const char* path, fs::file_permissions permissions) override;
+        long chown_sync(const char* path, uid_t uid, gid_t gid) override;
         long symlink_sync(const char* target, const char* path,
                           const fs::creation_attributes& attributes) override;
 

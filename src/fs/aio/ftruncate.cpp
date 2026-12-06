@@ -32,7 +32,9 @@ namespace astia::io::aio::operations {
             if (view.size() > limit)
                 co_return -EFBIG;
 
-            co_return static_cast<i32>(handle->truncate(view.size()));
+            auto result = co_await handle->truncate(view.size());
+
+            co_return static_cast<i32>(result ? result.value : error_errno(result.error));
         }
     };
 

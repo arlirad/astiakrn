@@ -747,7 +747,7 @@ int main(int argc, char** argv) {
 
         if (!check_handle(truncated, "reopen big.bin for truncate") ||
             !check(truncated.get() != nullptr &&
-                       truncated->truncate(ext3_truncated_size) == 0,
+                       truncated->truncate_sync(ext3_truncated_size) == 0,
                    "truncate big.bin") ||
             !check(truncated.get() != nullptr &&
                        truncated->size() == static_cast<long>(ext3_truncated_size),
@@ -789,11 +789,11 @@ int main(int argc, char** argv) {
 
         data = {};
 
-        if (!check(astia::fs::rename_path("/tmp/ext4/sub2/data",
-                                          "/tmp/ext4/sub2/moved") == 0,
+        if (!check(astia::fs::rename_path_sync("/tmp/ext4/sub2/data",
+                                               "/tmp/ext4/sub2/moved") == 0,
                    "rename sub2/data") ||
-            !check(astia::fs::link_path("/tmp/ext4/sub2/moved",
-                                        "/tmp/ext4/sub2/moved2") == 0,
+            !check(astia::fs::link_path_sync("/tmp/ext4/sub2/moved",
+                                             "/tmp/ext4/sub2/moved2") == 0,
                    "link sub2/moved") ||
             !check(astia::fs::make_symlink_sync("moved", "/tmp/ext4/sub2/link",
                                                 symlink_attributes()) == 0,
@@ -1222,7 +1222,7 @@ int main(int argc, char** argv) {
 
         if (!check_handle(truncated, "reopen cluster.bin for truncate") ||
             !check(truncated.get() != nullptr &&
-                       truncated->truncate(bigalloc_truncated_size) == 0,
+                       truncated->truncate_sync(bigalloc_truncated_size) == 0,
                    "truncate cluster.bin") ||
             !check(truncated.get() != nullptr &&
                        truncated->size() == static_cast<long>(bigalloc_truncated_size),
@@ -1351,7 +1351,8 @@ int main(int argc, char** argv) {
         const u8   marker = 0x5A;
         const long write_result =
             writer.get() != nullptr ? writer->write(&marker, 1, 0) : 0;
-        const long truncate_result = writer.get() != nullptr ? writer->truncate(0) : 0;
+        const long truncate_result =
+            writer.get() != nullptr ? writer->truncate_sync(0) : 0;
 
         std::printf("VERITY_WRITE %s\n",
                     write_result == -EPERM ? "-EPERM" : "unexpected");
@@ -1418,7 +1419,7 @@ int main(int argc, char** argv) {
 
         after = {};
 
-        const long chmod_result = astia::fs::chmod_path(
+        const long chmod_result = astia::fs::chmod_path_sync(
             "/tmp/ext4/verity.bin", astia::fs::file_permissions(0600));
 
         std::printf("VERITY_CHMOD %ld\n", chmod_result);
@@ -1607,8 +1608,9 @@ int main(int argc, char** argv) {
 
         large = {};
 
-        if (!check(astia::fs::chown_path("/tmp/ext4/quota-large.bin", astia::uid_t(1001),
-                                         astia::gid_t(1001)) == 0,
+        if (!check(astia::fs::chown_path_sync("/tmp/ext4/quota-large.bin",
+                                              astia::uid_t(1001),
+                                              astia::gid_t(1001)) == 0,
                    "chown quota-large.bin"))
             return 1;
 
@@ -1619,7 +1621,7 @@ int main(int argc, char** argv) {
             !check(truncated.get() != nullptr &&
                        truncated->write(payload, 65536) == 65536,
                    "write quota-truncated.bin") ||
-            !check(truncated.get() != nullptr && truncated->truncate(1024) == 0,
+            !check(truncated.get() != nullptr && truncated->truncate_sync(1024) == 0,
                    "truncate quota-truncated.bin"))
             return 1;
 
@@ -1793,7 +1795,8 @@ int main(int argc, char** argv) {
         if (!check(astia::fs::make_directory_sync("/tmp/ext4/other",
                                                   directory_attributes()) == 0,
                    "mkdir /other") ||
-            !check(astia::fs::rename_path("/tmp/ext4/big", "/tmp/ext4/other/big") == 0,
+            !check(astia::fs::rename_path_sync("/tmp/ext4/big", "/tmp/ext4/other/big") ==
+                       0,
                    "rename indexed /big into /other"))
             return 1;
 
@@ -2061,8 +2064,8 @@ int main(int argc, char** argv) {
         const char* outsider_text = "outsider renamed into an indexed directory\n";
 
         if (!write_text_file("/tmp/ext4/outsider.txt", outsider_text) ||
-            !check(astia::fs::rename_path("/tmp/ext4/outsider.txt",
-                                          "/tmp/ext4/other/big/outsider.txt") == 0,
+            !check(astia::fs::rename_path_sync("/tmp/ext4/outsider.txt",
+                                               "/tmp/ext4/other/big/outsider.txt") == 0,
                    "rename /outsider.txt into indexed /other/big") ||
             !read_text_file("/tmp/ext4/other/big/outsider.txt", outsider_text,
                             "renamed outsider content") ||
@@ -2073,8 +2076,8 @@ int main(int argc, char** argv) {
 
         const char* known_text = "indexed fixture known payload\n";
 
-        if (!check(astia::fs::rename_path("/tmp/ext4/other/big/known.txt",
-                                          "/tmp/ext4/other/big/new-002.txt") == 0,
+        if (!check(astia::fs::rename_path_sync("/tmp/ext4/other/big/known.txt",
+                                               "/tmp/ext4/other/big/new-002.txt") == 0,
                    "replace an indexed entry by rename") ||
             !read_text_file("/tmp/ext4/other/big/new-002.txt", known_text,
                             "replacement holds the renamed payload") ||
@@ -2097,8 +2100,8 @@ int main(int argc, char** argv) {
 
         if (!check(movein_inode != 0 && big_inode != 0,
                    "capture moved directory inodes") ||
-            !check(astia::fs::rename_path("/tmp/ext4/movein",
-                                          "/tmp/ext4/other/big/movein-dir") == 0,
+            !check(astia::fs::rename_path_sync("/tmp/ext4/movein",
+                                               "/tmp/ext4/other/big/movein-dir") == 0,
                    "rename /movein into indexed /other/big") ||
             !check(astia::fs::node_inode("/tmp/ext4/other/big/movein-dir") ==
                        movein_inode,
@@ -2121,8 +2124,8 @@ int main(int argc, char** argv) {
         const u64 leaf_inode = astia::fs::node_inode(*leaf);
 
         if (!check(leaf_inode != 0, "capture leafdir inode") ||
-            !check(astia::fs::rename_path("/tmp/ext4/other/leafdir",
-                                          "/tmp/ext4/other/leafdir2") == 0,
+            !check(astia::fs::rename_path_sync("/tmp/ext4/other/leafdir",
+                                               "/tmp/ext4/other/leafdir2") == 0,
                    "rename open /other/leafdir"))
             return 1;
 
@@ -2256,7 +2259,8 @@ int main(int argc, char** argv) {
         const u64 source_inode = astia::fs::node_inode("/tmp/ext4/same/a");
 
         if (!check(source_inode != 0, "capture same-parent source inode") ||
-            !check(astia::fs::rename_path("/tmp/ext4/same/a", "/tmp/ext4/same/b") == 0,
+            !check(astia::fs::rename_path_sync("/tmp/ext4/same/a", "/tmp/ext4/same/b") ==
+                       0,
                    "replace an empty same-parent directory") ||
             !check(astia::fs::node_inode("/tmp/ext4/same/b") == source_inode,
                    "replacement keeps the source directory") ||
@@ -2305,7 +2309,7 @@ int main(int argc, char** argv) {
 
     if (!check_handle(grow, "open hello for growth") ||
         !check_handle(stale, "open hello second handle") ||
-        !check(grow->truncate(200000) == 0, "grow hello through first handle"))
+        !check(grow->truncate_sync(200000) == 0, "grow hello through first handle"))
         return 1;
 
     const u8 marker = 0x5A;
@@ -2347,9 +2351,11 @@ int main(int argc, char** argv) {
 
     data = {};
 
-    if (!check(astia::fs::rename_path("/tmp/ext4/sub/data", "/tmp/ext4/sub/moved") == 0,
+    if (!check(astia::fs::rename_path_sync("/tmp/ext4/sub/data", "/tmp/ext4/sub/moved") ==
+                   0,
                "rename data to moved") ||
-        !check(astia::fs::link_path("/tmp/ext4/sub/moved", "/tmp/ext4/sub/moved2") == 0,
+        !check(astia::fs::link_path_sync("/tmp/ext4/sub/moved", "/tmp/ext4/sub/moved2") ==
+                   0,
                "hard link moved to moved2") ||
         !check(astia::fs::make_symlink_sync("moved", "/tmp/ext4/sub/link",
                                             symlink_attributes()) == 0,
@@ -2362,8 +2368,8 @@ int main(int argc, char** argv) {
                                             sizeof target) == 5,
                "read symlink length") ||
         !check(std::strcmp(target, "moved") == 0, "read symlink target") ||
-        !check(astia::fs::chmod_path("/tmp/ext4/sub/moved",
-                                     astia::fs::file_permissions(0640)) == 0,
+        !check(astia::fs::chmod_path_sync("/tmp/ext4/sub/moved",
+                                          astia::fs::file_permissions(0640)) == 0,
                "chmod moved"))
         return 1;
 
@@ -2383,7 +2389,7 @@ int main(int argc, char** argv) {
     auto truncating = astia::fs::open("/tmp/ext4/hello", ASTIA_AIO_O_RDWR);
 
     if (!check_handle(truncating, "open hello for truncate") ||
-        !check(truncating.get() != nullptr && truncating->truncate(1500) == 0,
+        !check(truncating.get() != nullptr && truncating->truncate_sync(1500) == 0,
                "truncate hello") ||
         !check(truncating.get() != nullptr && truncating->size() == 1500,
                "hello is 1500 bytes"))
@@ -2547,9 +2553,9 @@ int main(int argc, char** argv) {
     }
 
     if (!check(root_links_mkdir == root_links_before + 1, "mkdir adds one root link") ||
-        !check(astia::fs::rename_path("/tmp/ext4/ren1", "/tmp/ext4/ren2") == 0,
+        !check(astia::fs::rename_path_sync("/tmp/ext4/ren1", "/tmp/ext4/ren2") == 0,
                "rename ren1 to ren2") ||
-        !check(astia::fs::rename_path("/tmp/ext4/ren2", "/tmp/ext4/ren3") == 0,
+        !check(astia::fs::rename_path_sync("/tmp/ext4/ren2", "/tmp/ext4/ren3") == 0,
                "rename ren2 to ren3"))
         return 1;
 
@@ -2627,7 +2633,8 @@ int main(int argc, char** argv) {
     times.ctime_sec  = 1700000003;
     times.ctime_nsec = 500000000;
 
-    if (!check(astia::fs::touch_path("/tmp/ext4/times", times, true) == 0, "touch times"))
+    if (!check(astia::fs::touch_path_sync("/tmp/ext4/times", times, true) == 0,
+               "touch times"))
         return 1;
 
     const astia::fs::file_timestamps recorded =
@@ -2698,7 +2705,7 @@ int main(int argc, char** argv) {
 
         const u64 expected = ext4_round_trip_seconds(value.seconds);
 
-        if (!check(astia::fs::touch_path("/tmp/ext4/times", edge, true) == 0,
+        if (!check(astia::fs::touch_path_sync("/tmp/ext4/times", edge, true) == 0,
                    "touch edge times"))
             return 1;
 
@@ -2720,7 +2727,7 @@ int main(int argc, char** argv) {
                     static_cast<unsigned>(value.nanoseconds));
     }
 
-    if (!check(astia::fs::touch_path("/tmp/ext4/times", times, true) == 0,
+    if (!check(astia::fs::touch_path_sync("/tmp/ext4/times", times, true) == 0,
                "restore times"))
         return 1;
 
