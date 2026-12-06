@@ -9,8 +9,10 @@
 
 namespace astia::fs {
     /// Reset the fixed VFS tables.  Called by the `fs` init step before
-    /// any device node is registered.
-    bool init();
+    /// any device node is registered.  `mount_tmp` also mounts tmpfs on
+    /// /tmp; the boot step disables that because the root is installed
+    /// first, while host tests and tools that never mount a root keep it.
+    bool init(bool mount_tmp = true);
 
     /// Node budget a tmpfs mount receives when its source names none.
     /// Production images keep fs::max_nodes.  Test images call the setter
