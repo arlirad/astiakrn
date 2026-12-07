@@ -2045,6 +2045,7 @@ namespace astia::usb::xhci {
 
             static void rndis_poll_entry(void* context) {
                 auto* self = static_cast<controller*>(context);
+                bool  service = false;
 
                 {
                     astia::arch::interrupt_spinlock_guard guard(self->rndis_lock_);
@@ -2054,18 +2055,21 @@ namespace astia::usb::xhci {
                     if (!self->started_ || self->quarantined_ || !self->rndis_ready_)
                         return;
 
-                    if (self->service_started_) {
+                    service = self->service_started_;
+
+                    if (service)
                         self->service_pending_.store(
                             true, astia::memory_order::release);
-                        return;
-                    }
-
-                    self->service_rndis_locked();
+                    else
+                        self->service_rndis_locked();
                 }
 
-                if (!self->service_started_)
+                if (!service)
                     self->service_rx_queue();
 
+                // The 100 ms timer is the safety net for controllers whose
+                // transfer interrupts never arrive; it must keep rearming even
+                // when the completion thread exists.
                 (void) self->start_rndis_polling();
             }
 
