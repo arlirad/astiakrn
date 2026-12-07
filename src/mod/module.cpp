@@ -2036,17 +2036,6 @@ namespace astia::module {
                              ASTIA_AIO_O_WRONLY, true);
     }
 
-    void log(const char* source, const char* message) {
-        astia::log::info("%s: %s", source == nullptr ? "module" : source,
-                         message == nullptr ? "" : message);
-    }
-
-    void log_u64(const char* source, const char* label, u64 value) {
-        astia::log::info("%s: %s=%llu", source == nullptr ? "module" : source,
-                         label == nullptr ? "value" : label,
-                         static_cast<unsigned long long>(value));
-    }
-
     int callback_context() {
         return arch::cpu::in_interrupt() ? 1 : 0;
     }

@@ -19,6 +19,11 @@
 #include "virtio_blk_protocol.hpp"
 
 namespace {
+    using vblk_logs     = astia::log::context<"vblk">;
+    using vblk_selftest = vblk_logs::child<"selftest">;
+} // namespace
+
+namespace {
     void copy_bytes(void* destination, const void* source, unsigned length) {
         auto*       to   = static_cast<unsigned char*>(destination);
         const auto* from = static_cast<const unsigned char*>(source);
@@ -736,7 +741,8 @@ namespace {
             started         = true;
             guard.committed = true;
 
-            astia::module::log_u64("vblk", "sectors", capacity);
+            vblk_logs::info("%s=%llu", "sectors",
+                            static_cast<unsigned long long>(capacity));
 
             return true;
         }
@@ -1564,7 +1570,8 @@ namespace {
             _product = block;
 
             if (_partitions.count() != 0)
-                astia::module::log_u64("vblk", "partitions", _partitions.count());
+                vblk_logs::info("%s=%llu", "partitions",
+                                static_cast<unsigned long long>(_partitions.count()));
 
             co_return 0;
         }
@@ -1629,8 +1636,8 @@ namespace {
                                sector[6] == 'V' && sector[7] == 'I';
             if (!known)
                 co_return false;
-            astia::module::log("vblk", "known sector ok");
-            astia::module::log("vblk", "invalid geometry rejected");
+            vblk_selftest::info("known sector ok");
+            vblk_selftest::info("invalid geometry rejected");
             char async_read[512]{};
             auto read_result = co_await astia::module::read_registered(
                 _path, async_read, sizeof async_read, 0);
@@ -1640,8 +1647,8 @@ namespace {
                 async_read[7] != 'I')
                 co_return false;
             if (!device.write_supported) {
-                astia::module::log("vblk", "attached kernel-buffer async read ok");
-                astia::module::log("vblk", "write rejected: read-only or no flush");
+                vblk_selftest::info("attached kernel-buffer async read ok");
+                vblk_selftest::info("write rejected: read-only or no flush");
 
                 co_return true;
             }
@@ -1660,20 +1667,20 @@ namespace {
             if (device.read(persisted, sizeof persisted, 512) != sizeof persisted ||
                 persisted[0] != 'A' || persisted[6] != 'W' || persisted[7] != 'R')
                 co_return false;
-            astia::module::log("vblk", "write flush persistence ok");
+            vblk_selftest::info("write flush persistence ok");
 
             if (_partitions.count() != 0) {
                 const auto mounted =
                     co_await astia::fs::mount_type_async("ext4", "/mnt", "/dev/vblk0p1");
 
                 if (!mounted || mounted.value != 0) {
-                    astia::module::log("vblk", "partition ext4 mount failed");
+                    vblk_selftest::info("partition ext4 mount failed");
                     astia::log::flush();
 
                     co_return false;
                 }
 
-                astia::module::log("vblk", "partition ext4 mount ok");
+                vblk_selftest::info("partition ext4 mount ok");
 
                 auto file = co_await astia::fs::open_creating(
                     "/mnt/rw.txt", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR,
@@ -1681,7 +1688,7 @@ namespace {
                                                    astia::uid_t{}, astia::gid_t{}});
 
                 if (!file || !file.value) {
-                    astia::module::log("vblk", "partition ext4 create failed");
+                    vblk_selftest::info("partition ext4 create failed");
                     astia::log::flush();
 
                     co_return false;
@@ -1696,7 +1703,7 @@ namespace {
 
                 if (!written ||
                     written.value != static_cast<astia::i64>(sizeof text - 1)) {
-                    astia::module::log("vblk", "partition ext4 write failed");
+                    vblk_selftest::info("partition ext4 write failed");
                     astia::log::flush();
 
                     co_return false;
@@ -1704,14 +1711,14 @@ namespace {
 
                 file.value = {};
 
-                astia::module::log("vblk", "partition ext4 write ok");
+                vblk_selftest::info("partition ext4 write ok");
                 astia::log::flush();
                 (void) astia::fs::unmount_type("/mnt");
 
                 if (!_partitions.rescan())
                     co_return false;
 
-                astia::module::log("vblk", "partition rescan ok");
+                vblk_selftest::info("partition rescan ok");
                 astia::log::flush();
             }
 

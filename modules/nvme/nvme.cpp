@@ -8,11 +8,20 @@
 #include <astia/fs.hpp>
 #include <astia/hw/pci.hpp>
 #include <astia/io.hpp>
+#include <astia/log.hpp>
 #include <astia/mm/dma_buffer.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/module.hpp>
 
 #include "nvme_protocol.hpp"
+
+namespace {
+    using nvme_logs       = astia::log::context<"nvme">;
+    using nvme_controller = nvme_logs::child<"controller">;
+    using nvme_queue      = nvme_logs::child<"queue">;
+    using nvme_namespace  = nvme_logs::child<"namespace">;
+    using nvme_selftest   = nvme_logs::child<"selftest">;
+} // namespace
 
 namespace {
     constexpr unsigned queue_depth        = 16;
@@ -206,7 +215,7 @@ namespace {
 
             started = false;
 
-            astia::module::log("nvme", fatal() ? "controller fatal" : "controller reset");
+            nvme_controller::info("%s", fatal() ? "fatal" : "reset");
 
             return true;
         }
@@ -537,8 +546,8 @@ namespace {
             if (!dispatch_io_completion(dw3)) {
                 ++stale_completions;
 
-                astia::module::log_u64("nvme", "discarded stale completion cid",
-                                       static_cast<unsigned>(dw3 & 0xffff));
+                nvme_queue::info("%s=%llu", "discarded stale completion cid",
+                                 static_cast<unsigned long long>(dw3 & 0xffff));
             }
 
             retire_io_completion();
@@ -588,14 +597,14 @@ namespace {
             if (!masked || !enabled) {
                 started = false;
 
-                astia::module::log("nvme", "controller recovery failed");
+                nvme_controller::info("recovery failed");
 
                 return false;
             }
 
             started = true;
 
-            astia::module::log("nvme", "controller recovery ok");
+            nvme_controller::info("recovery ok");
 
             return true;
         }
@@ -1187,7 +1196,7 @@ namespace {
 
             if (!setup_msix()) {
                 (void) astia::hw::pci_disable_msix(*pci);
-                astia::module::log("nvme", "polling fallback");
+                nvme_controller::info("polling fallback");
             }
 
             if (!create_io_queues())
@@ -1197,14 +1206,16 @@ namespace {
                 if (!astia::hw::pci_msix_unmask(&msix_route))
                     return false;
 
-                astia::module::log("nvme", "msix enabled");
+                nvme_controller::info("msix enabled");
             }
 
             started         = true;
             guard.committed = true;
 
-            astia::module::log_u64("nvme", "namespace count", namespace_count);
-            astia::module::log_u64("nvme", "namespace blocks", namespaces[0].size);
+            nvme_namespace::info("%s=%llu", "count",
+                                 static_cast<unsigned long long>(namespace_count));
+            nvme_namespace::info("%s=%llu", "blocks",
+                                 static_cast<unsigned long long>(namespaces[0].size));
 
             return true;
         }
@@ -1759,7 +1770,9 @@ namespace {
                 block->bind_partitions(&_partitions[i]);
 
                 if (_partitions[i].count() != 0)
-                    astia::module::log_u64("nvme", "partitions", _partitions[i].count());
+                    nvme_namespace::info(
+                        "%s=%llu", "partitions",
+                        static_cast<unsigned long long>(_partitions[i].count()));
 
                 _files[i] = file;
 
@@ -1818,8 +1831,8 @@ namespace {
                 device.read(device.namespaces[1], second, sizeof second, 0) !=
                     sizeof second)
                 co_return false;
-            astia::module::log("nvme", device.msix_active ? "async completion"
-                                                          : "async polling fallback");
+            nvme_selftest::info("%s", device.msix_active ? "async completion"
+                                                         : "async polling fallback");
             char write_sector[512]{};
             for (unsigned i = 0; i < sizeof write_sector; ++i)
                 write_sector[i] = static_cast<char>("NVME_WRITE_FUA_OK"[i % 17] ^ i);
@@ -1835,7 +1848,7 @@ namespace {
             for (unsigned i = 0; i < sizeof reopened; ++i)
                 if (reopened[i] != write_sector[i])
                     co_return false;
-            astia::module::log("nvme", "write flush reopen ok");
+            nvme_selftest::info("write flush reopen ok");
             if (!device.recover_controller())
                 co_return false;
             char reset_first[512]{};
@@ -1850,7 +1863,7 @@ namespace {
                     co_return false;
             if (!known(reset_second, "ASTIA_NVME_NAMESPACE_002", 24))
                 co_return false;
-            astia::module::log("nvme", "reset recovery persistence ok");
+            nvme_selftest::info("reset recovery persistence ok");
             char invalid[513]{};
             char missing_path[32]{};
             if (!device.format_path(missing_path, sizeof missing_path, 250))
@@ -1861,17 +1874,17 @@ namespace {
                 device.write(device.namespaces[0], invalid, sizeof invalid, 0) >= 0 ||
                 (missing_read && missing_read.value >= 0))
                 co_return false;
-            astia::module::log("nvme", "reset recovery error path");
+            nvme_selftest::info("reset recovery error path");
             if (!known(first, "ASTIA_NVME_FIXTURE_SECTOR_000", 29) ||
                 !known(second, "ASTIA_NVME_NAMESPACE_002", 24))
                 co_return false;
             if (device.msix_active && device.interrupts_seen == 0)
                 co_return false;
-            astia::module::log("nvme", "namespace 1 ok");
-            astia::module::log("nvme", "namespace 2 ok");
-            astia::module::log("nvme", device.msix_active ? "msix interrupt path"
-                                                          : "polling fallback");
-            astia::module::log("nvme", "known sector ok");
+            nvme_selftest::info("namespace 1 ok");
+            nvme_selftest::info("namespace 2 ok");
+            nvme_selftest::info("%s", device.msix_active ? "msix interrupt path"
+                                                         : "polling fallback");
+            nvme_selftest::info("known sector ok");
             co_return true;
         }
 
