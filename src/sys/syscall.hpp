@@ -104,6 +104,10 @@ namespace astia::sys {
         setitimer             = 84,
         getitimer             = 85,
         pivot_root            = 86,
+        epoll_create1         = 87,
+        epoll_ctl             = 88,
+        epoll_wait            = 89,
+        epoll_pwait           = 90,
     };
 
     /// How many registers the ABI hands every trap — and so the most

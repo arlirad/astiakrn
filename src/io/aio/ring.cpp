@@ -9,6 +9,8 @@
 
 #include <new>
 
+extern "C" void astia_readiness_notify() __attribute__((weak));
+
 namespace astia::io::aio::ring {
     static_assert(alignof(ring_slot) >= mm::page_size);
     static_assert(mapping_bytes <= sizeof(ring_slot::map));
@@ -262,6 +264,9 @@ namespace astia::io::aio::ring {
 
     void note_device_ready(const fs::file*) {
         (void) g_ready_generation.fetch_add(1, memory_order::acq_rel);
+
+        if (astia_readiness_notify != nullptr)
+            astia_readiness_notify();
     }
 
     void clear_waiter_hint(const ring_slot& slot, u32 park_index) {
