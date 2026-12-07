@@ -42,9 +42,9 @@ namespace astia::fs {
         }
     } // namespace
 
-    static bool step_initrd(init::context& context) {
+    static core::task<void> step_initrd(init::context& context) {
         if (context.info == nullptr)
-            return false;
+            co_return astia::error_t::eio;
 
         // The loader's ramdisk, split out of the module list by the boot step
         // (boot::boot_info::initrd). A boot without one has nothing to mount.
@@ -56,7 +56,7 @@ namespace astia::fs {
             // /tmp: a headless kernel has no archive to carry the directory.
             (void) mount_type("tmpfs", "/tmp");
 
-            return true;
+            co_return astia::error_t::enone;
         }
 
         // The ramdisk is physical memory where the bootloader left
@@ -71,13 +71,13 @@ namespace astia::fs {
                         initrd::container_name(initrd::boot_archive_container()),
                         initrd::decode_error_name(initrd::boot_archive_error()));
 
-            return false;
+            co_return astia::error_t::eio;
         }
 
         initrd::archive archive;
 
         if (!initrd::open_boot_archive(archive))
-            return false;
+            co_return astia::error_t::eio;
 
         logs::info("initrd: %s container, %llu -> %llu bytes",
                    initrd::container_name(initrd::boot_archive_container()),
@@ -88,7 +88,7 @@ namespace astia::fs {
             logs::error("initrd: namespace attach failed (out of memory or "
                         "malformed entry)");
 
-            return false;
+            co_return astia::error_t::eio;
         }
 
         // A development initrd opts into a writable root by carrying this
@@ -108,31 +108,31 @@ namespace astia::fs {
                     filesystems::initrd_type().mount(nullptr))) {
                 logs::error("initrd: overlay lower attach failed");
 
-                return false;
+                co_return astia::error_t::eio;
             }
 
             if (mount_type("overlay", "/") != 0) {
                 logs::error("initrd: overlay mount failed");
 
-                return false;
+                co_return astia::error_t::eio;
             }
 
             logs::info("initrd: writable root (overlay on tmpfs)");
 
             seal_boot_mounts();
 
-            return mount_boot_tmpfs();
+            co_return (mount_boot_tmpfs()) ? astia::error_t::enone : astia::error_t::eio;
         }
 
         if (mount_type("initrd", "/") != 0) {
             logs::error("initrd: mount failed");
 
-            return false;
+            co_return astia::error_t::eio;
         }
 
         seal_boot_mounts();
 
-        return mount_boot_tmpfs();
+        co_return (mount_boot_tmpfs()) ? astia::error_t::enone : astia::error_t::eio;
     }
 } // namespace astia::fs
 

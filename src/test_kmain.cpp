@@ -273,7 +273,11 @@ namespace {
         // filesystem step mounts /tmp; production keeps fs::max_nodes.
         astia::fs::set_default_tmpfs_nodes(256);
 
-        const bool init_ok = astia::init::run(ctx);
+        auto init_step = astia::init::run(ctx);
+
+        init_step.resume();
+
+        const bool init_ok = init_step.done() && !init_step.failed();
 
         astia::log::info("init result=%s", init_ok ? "ok" : "fail");
 

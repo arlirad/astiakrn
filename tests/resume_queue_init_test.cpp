@@ -61,6 +61,14 @@ namespace astia::log {
     }
 } // namespace astia::log
 
+namespace {
+    bool run_step(astia::core::task<void> step) {
+        step.resume();
+
+        return step.done() && !step.failed();
+    }
+} // namespace
+
 ASTIA_TEST(resume_queue_allocation_failure_fails_core_step) {
     astia::core::detail::reset_resume_queues_for_test();
 
@@ -72,7 +80,7 @@ ASTIA_TEST(resume_queue_allocation_failure_fails_core_step) {
 
     astia_test::fail_next_allocation();
 
-    ASTIA_CHECK(!astia::core::step_core(ctx));
+    ASTIA_CHECK(!run_step(astia::core::step_core(ctx)));
     ASTIA_CHECK(flush_count == 1);
     ASTIA_CHECK(capture_contains("core: resume queues: allocation failed"));
 
@@ -81,7 +89,7 @@ ASTIA_TEST(resume_queue_allocation_failure_fails_core_step) {
     ASTIA_CHECK(!astia::core::schedule_resume(fake));
 
     ASTIA_CHECK(astia::core::initialize_resume_queues() == astia::core::init_error::none);
-    ASTIA_CHECK(astia::core::step_core(ctx));
+    ASTIA_CHECK(run_step(astia::core::step_core(ctx)));
 }
 
 ASTIA_TEST(resume_queue_normal_boot_is_unchanged) {
@@ -93,8 +101,8 @@ ASTIA_TEST(resume_queue_normal_boot_is_unchanged) {
 
     flush_count = 0;
 
-    ASTIA_CHECK(astia::core::step_core(ctx));
-    ASTIA_CHECK(astia::core::step_core(ctx));
+    ASTIA_CHECK(run_step(astia::core::step_core(ctx)));
+    ASTIA_CHECK(run_step(astia::core::step_core(ctx)));
     ASTIA_CHECK(flush_count == 0);
     ASTIA_CHECK(captured_size == 0);
 }

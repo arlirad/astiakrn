@@ -3,8 +3,8 @@
 #include "dl.hpp"
 
 namespace astia::dl {
-    static bool step_dl(init::context&) {
-        return init();
+    static core::task<void> step_dl(init::context&) {
+        co_return (init()) ? astia::error_t::enone : astia::error_t::eio;
     }
 } // namespace astia::dl
 

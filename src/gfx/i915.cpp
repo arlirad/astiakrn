@@ -734,11 +734,13 @@ namespace astia::gfx {
         i915_pci_driver pci_driver;
     } // namespace
 
-    bool gfx_register_i915_driver(init::context&) {
+    core::task<void> gfx_register_i915_driver(init::context&) {
         hw::driver_handle handle{};
 
-        return hw::drivers().register_driver(pci_driver, handle, hw::kernel_owner,
-                                             hw::driver_resource_mmio) == 0;
+        co_return (hw::drivers().register_driver(pci_driver, handle, hw::kernel_owner,
+                                                 hw::driver_resource_mmio) == 0)
+            ? astia::error_t::enone
+            : astia::error_t::eio;
     }
 
     namespace detail {

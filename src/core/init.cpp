@@ -9,7 +9,7 @@ namespace astia::core {
         using logs = astia::log::context<"core">;
     }
 
-    bool step_core(init::context&) {
+    core::task<void> step_core(init::context&) {
         const auto status = initialize_resume_queues();
 
         if (status != init_error::none) {
@@ -17,10 +17,10 @@ namespace astia::core {
 
             astia::log::flush();
 
-            return false;
+            co_return astia::error_t::eio;
         }
 
-        return true;
+        co_return astia::error_t::enone;
     }
 } // namespace astia::core
 
