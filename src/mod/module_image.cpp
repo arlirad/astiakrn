@@ -79,8 +79,8 @@ namespace astia::mod {
         }
     } // namespace
 
-    core::task<module_open_result> open_path_sync(proc::process& caller, const char* path,
-                                                  const module_load_options& options) {
+    core::task<module_open_result> open_path(proc::process& caller, const char* path,
+                                             const module_load_options& options) {
         module_open_result result{};
 
         if (path == nullptr || path[0] == '\0') {
@@ -89,42 +89,52 @@ namespace astia::mod {
             co_return result;
         }
 
-        char       resolved[fs::path_max]{};
-        const long resolved_rc = io::aio::dispatch::resolve_at_sync(
+        char resolved[fs::path_max]{};
+
+        auto resolved_result = co_await io::aio::dispatch::resolve_at(
             &caller, -1, path, resolved, sizeof resolved, true);
+
+        const long resolved_rc =
+            resolved_result ? resolved_result.value
+                            : static_cast<long>(error_errno(resolved_result.error));
         if (resolved_rc < 0) {
             result.error = path_error(resolved_rc);
 
             co_return result;
         }
 
-        const fs::file_mode mode = fs::node_mode(resolved);
+        fs::node_metadata info{};
 
-        if (!mode.exists()) {
+        auto info_result = co_await fs::node_info(resolved, info);
+
+        if (!info_result || info_result.value < 0) {
             result.error = module_error::not_found;
 
             co_return result;
         }
 
-        if (!mode.is_regular()) {
+        if (!info.mode.is_regular()) {
             result.error = module_error::load_failed;
 
             co_return result;
         }
 
-        if (!caller.can_access(mode, fs::node_uid(resolved), fs::node_gid(resolved),
+        if (!caller.can_access(info.mode, info.uid, info.gid,
                                fs::permission_bits::read)) {
             result.error = module_error::access;
 
             co_return result;
         }
 
-        auto file = fs::open_path_sync(resolved, ASTIA_AIO_O_RDONLY);
-        if (!file) {
+        auto opened = co_await fs::open_path(resolved, ASTIA_AIO_O_RDONLY);
+
+        if (!opened || !opened.value) {
             result.error = module_error::not_found;
 
             co_return result;
         }
+
+        auto file = opened.value;
 
         const long size = file->size();
         if (size <= 0) {

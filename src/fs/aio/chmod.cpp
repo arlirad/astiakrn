@@ -51,7 +51,10 @@ namespace astia::io::aio::operations {
                     current->euid() != static_cast<u32>(handle->parent()->uid()))
                     co_return -EPERM;
 
-                co_return static_cast<i32>(handle->chmod(requested.value));
+                auto result = co_await handle->parent()->chmod_async(requested.value);
+
+                co_return result ? static_cast<i32>(result.value)
+                                 : static_cast<i32>(error_errno(result.error));
             }
 
             char path[fs::path_max];

@@ -75,6 +75,9 @@ namespace astia::ext4 {
         long                chmod(fs::file_permissions permissions) override;
         long                chown(uid_t uid, gid_t gid) override;
         long                touch(const fs::file_timestamps& times) override;
+        core::task<long>    chmod_async(fs::file_permissions permissions) override;
+        core::task<long>    chown_async(uid_t uid, gid_t gid) override;
+        core::task<long>    touch_async(const fs::file_timestamps& times) override;
         fs::file_timestamps timestamps() const override;
         u64                 mtime_sec() const override;
         u64                 mtime_nsec() const override;
@@ -206,6 +209,11 @@ namespace astia::ext4 {
         core::task<long> do_chmod_node_async(inode_record&        node,
                                              fs::file_permissions permissions);
         core::task<long> do_chown_node_async(inode_record& node, uid_t uid, gid_t gid);
+        core::task<long> chmod_node_async(inode_record&        node,
+                                          fs::file_permissions permissions);
+        core::task<long> chown_node_async(inode_record& node, uid_t uid, gid_t gid);
+        core::task<long> touch_node_async(inode_record&              node,
+                                          const fs::file_timestamps& times);
         core::task<long> do_truncate_file_async(inode_record& node, u64 size,
                                                 core::cltoken token);
         core::task<bool> reload_inode_async(inode_record& node,

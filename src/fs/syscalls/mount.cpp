@@ -31,9 +31,14 @@ namespace astia::fs::syscalls {
             if (current->euid() != 0)
                 co_return -EPERM;
 
-            char      resolved[path_max]{};
+            char resolved[path_max]{};
+
+            auto resolved_result = co_await current->resolve_path(
+                target, span<char>(resolved, sizeof resolved), false);
+
             const i64 resolve_rc =
-                current->resolve_path_sync(target, resolved, sizeof resolved, false);
+                resolved_result ? resolved_result.value
+                                : static_cast<i64>(error_errno(resolved_result.error));
             if (resolve_rc < 0)
                 co_return resolve_rc;
 

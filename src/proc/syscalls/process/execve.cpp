@@ -39,19 +39,31 @@ namespace astia::proc::syscalls {
             if (owner == nullptr || self == nullptr)
                 co_return -ESRCH;
 
-            char      resolved[fs::path_max]{};
+            char resolved[fs::path_max]{};
+
+            auto resolved_result = co_await owner->resolve_path(
+                path.c_str(), span<char>(resolved, sizeof resolved), true);
+
             const i64 resolve_rc =
-                owner->resolve_path_sync(path.c_str(), resolved, sizeof resolved, true);
+                resolved_result ? resolved_result.value
+                                : static_cast<i64>(error_errno(resolved_result.error));
             if (resolve_rc < 0)
                 co_return resolve_rc;
 
-            const i64 permission_rc = exec_path_check(*owner, resolved);
+            auto permission = co_await exec_path_check_async(*owner, resolved);
+
+            const i64 permission_rc =
+                permission ? permission.value
+                           : static_cast<i64>(error_errno(permission.error));
             if (permission_rc < 0)
                 co_return permission_rc;
 
-            auto file = fs::open_path_sync(resolved);
-            if (!file)
+            auto opened = co_await fs::open_path(resolved);
+
+            if (!opened || !opened.value)
                 co_return -ENOENT;
+
+            auto file = opened.value;
 
             const long size = file->size();
             if (size <= 0)

@@ -170,8 +170,8 @@ namespace astia::mod {
         next_error = error;
     }
 
-    core::task<module_open_result> open_path_sync(proc::process&, const char* path,
-                                                  const module_load_options& options) {
+    core::task<module_open_result> open_path(proc::process&, const char* path,
+                                             const module_load_options& options) {
         module_open_result result{};
 
         std::memset(last_path, 0, sizeof last_path);
