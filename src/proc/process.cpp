@@ -27,6 +27,21 @@
 void* operator new[](astia::usz size, void* where) noexcept;
 
 namespace astia::proc {
+    core::task<bool>
+    process_search_permission_async::allows(const char* directory) const {
+        if (directory == nullptr)
+            co_return false;
+
+        fs::node_metadata info{};
+
+        auto result = co_await fs::node_info(directory, info);
+
+        if (!result || result.value != 0)
+            co_return false;
+
+        co_return _owner.can_search(info.mode, info.uid, info.gid);
+    }
+
     core::task<i64> process::change_directory(const char* path) {
         const process_search_permission_async search(*this);
 

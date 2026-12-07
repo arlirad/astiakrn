@@ -36,18 +36,7 @@ namespace astia::proc {
         public:
         explicit process_search_permission_async(const process& owner) : _owner(owner) {}
 
-        core::task<bool> allows(const char* directory) const override {
-            if (directory == nullptr)
-                co_return false;
-
-            fs::node_metadata info{};
-
-            auto result = co_await fs::node_info(directory, info);
-            if (!result || result.value != 0)
-                co_return false;
-
-            co_return _owner.can_search(info.mode, info.uid, info.gid);
-        }
+        core::task<bool> allows(const char* directory) const override;
 
         private:
         const process& _owner;
