@@ -76,8 +76,8 @@ namespace astia::arch::x86_64 {
                 return 0;
 
             for (unsigned attempt = 0; attempt <= pci_mmio_owner_capacity; ++attempt) {
-                u64 blocker        = 0;
-                u64 blocker_end    = 0;
+                u64 blocker     = 0;
+                u64 blocker_end = 0;
 
                 for (const auto& item : mmio_reservations) {
                     if (!item.used || item.mapped_base == 0)
@@ -166,9 +166,7 @@ namespace astia::arch::x86_64 {
                 return false;
             }
 
-            mapped_base =
-                allocate_high_va(span.last - span.first + mm::page_size);
-
+            mapped_base = allocate_high_va(span.last - span.first + mm::page_size);
             if (mapped_base == 0) {
                 logs::error("PCI BAR refused: phys=%llx size=%llx "
                             "no space left in the high MMIO window",
@@ -205,8 +203,8 @@ namespace astia::arch::x86_64 {
             return false;
         }
 
-        for (u64 page = span.first, virt = mapped_base;; page += mm::page_size,
-                 virt += mm::page_size) {
+        for (u64 page = span.first, virt = mapped_base;;
+             page += mm::page_size, virt += mm::page_size) {
             if (map->translate(virt) != page_map::invalid) {
                 logs::error("PCI BAR refused: phys=%llx size=%llx "
                             "target=%llx already mapped",
@@ -221,8 +219,8 @@ namespace astia::arch::x86_64 {
 
         const page_flags flags = pci_bar_page_flags(prefetchable);
 
-        for (u64 page = span.first, virt = mapped_base;; page += mm::page_size,
-                 virt += mm::page_size) {
+        for (u64 page = span.first, virt = mapped_base;;
+             page += mm::page_size, virt += mm::page_size) {
             if (!map->map_4k(virt, page, flags)) {
                 for (u64 rollback = mapped_base; rollback < virt;
                      rollback += mm::page_size) {
@@ -240,8 +238,9 @@ namespace astia::arch::x86_64 {
         // first page; only the page-aligned base is mapped.
         const u64 visible = mapped_base + (physical - span.first);
 
-        *slot = {span.first, span.last, mapped_base, visible, size,
-                 mmio_reservation_owner::pci, true};
+        *slot = {span.first, span.last, mapped_base,
+                 visible,    size,      mmio_reservation_owner::pci,
+                 true};
 
         mapping.physical        = physical;
         mapping.virtual_address = visible;

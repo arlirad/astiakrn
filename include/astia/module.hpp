@@ -68,5 +68,4 @@ namespace astia::module {
 
     /// Yields the current kernel thread to the scheduler.
     void yield();
-
 } // namespace astia::module
