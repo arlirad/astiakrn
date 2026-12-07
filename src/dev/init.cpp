@@ -10,23 +10,23 @@ namespace astia::dev {
     // UART bring-up first: the console must be solid before paging,
     // heap or interrupts exist.  The ring/IRQ half is a separate step
     // because it needs the PIC remap and IDT that `interrupts` arms.
-    static bool step_uart16550(init::context&) {
-        return uart16550_init();
+    static core::task<void> step_uart16550(init::context&) {
+        co_return (uart16550_init()) ? astia::error_t::enone : astia::error_t::eio;
     }
 
-    static bool step_uart16550_irq(init::context&) {
-        return uart16550_init_irq();
+    static core::task<void> step_uart16550_irq(init::context&) {
+        co_return (uart16550_init_irq()) ? astia::error_t::enone : astia::error_t::eio;
     }
 
-    static bool step_virtual_tty(init::context&) {
-        return virtual_tty_init();
+    static core::task<void> step_virtual_tty(init::context&) {
+        co_return (virtual_tty_init()) ? astia::error_t::enone : astia::error_t::eio;
     }
 
-    static bool step_framebuffer(init::context& ctx) {
+    static core::task<void> step_framebuffer(init::context& ctx) {
         if (ctx.info == nullptr || !ctx.info->framebuffer.valid()) {
             astia::log::info("framebuffer: unavailable");
 
-            return true;
+            co_return astia::error_t::enone;
         }
 
         const bool ready = framebuffer_console_init(ctx.info);
@@ -34,13 +34,14 @@ namespace astia::dev {
         astia::log::info("framebuffer: %s", ready ? "ready" : "failed");
 
         if (!ready)
-            return false;
+            co_return astia::error_t::eio;
 
-        return framebuffer_console_activate();
+        co_return (framebuffer_console_activate()) ? astia::error_t::enone
+                                                   : astia::error_t::eio;
     }
 
-    static bool step_pseudo(init::context&) {
-        return pseudo_devices_init();
+    static core::task<void> step_pseudo(init::context&) {
+        co_return (pseudo_devices_init()) ? astia::error_t::enone : astia::error_t::eio;
     }
 } // namespace astia::dev
 

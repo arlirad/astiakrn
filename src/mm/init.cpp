@@ -40,9 +40,9 @@ namespace astia::mm {
         }
     } // namespace
 
-    bool step_frames(init::context& ctx) {
+    core::task<void> step_frames(init::context& ctx) {
         if (!ctx.info)
-            return false;
+            co_return astia::error_t::eio;
 
         const auto result =
             kernel_frames().init(ctx.info->memory, boot_reservations(*ctx.info));
@@ -55,7 +55,7 @@ namespace astia::mm {
 
             astia::log::flush();
 
-            return false;
+            co_return astia::error_t::eio;
         }
 
         if (result.dropped_regions != 0)
@@ -63,7 +63,7 @@ namespace astia::mm {
                           "whole frame",
                           static_cast<unsigned long long>(result.dropped_regions));
 
-        return true;
+        co_return astia::error_t::enone;
     }
 } // namespace astia::mm
 

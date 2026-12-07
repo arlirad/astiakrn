@@ -8,14 +8,14 @@
 namespace astia::proc {
     bool register_proc_hooks();
 
-    static bool step_proc(init::context&) {
+    static core::task<void> step_proc(init::context&) {
         if (!proc::init() || !scheduler::init())
-            return false;
+            co_return astia::error_t::eio;
 
         if (!shutdown::detail::set_dispatch_executor(&shutdown_executor))
-            return false;
+            co_return astia::error_t::eio;
 
-        return register_proc_hooks();
+        co_return (register_proc_hooks()) ? astia::error_t::enone : astia::error_t::eio;
     }
 } // namespace astia::proc
 

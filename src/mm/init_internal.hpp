@@ -3,5 +3,5 @@
 #include <astia/init.hpp>
 
 namespace astia::mm {
-    bool step_frames(init::context& ctx);
+    core::task<void> step_frames(init::context& ctx);
 }

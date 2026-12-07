@@ -17,7 +17,9 @@ namespace {
 
         ctx.start_info = start_info;
 
-        const bool ok = astia::init::run(ctx);
+        const auto init_error = co_await astia::init::run(ctx);
+
+        const bool ok = init_error == astia::error_t::enone;
 
         astia::log::info("init result=%s", ok ? "ok" : "fail");
 

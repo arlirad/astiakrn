@@ -70,6 +70,14 @@ namespace astia::log {
     void flush() {}
 } // namespace astia::log
 
+namespace {
+    bool run_step(astia::core::task<void> step) {
+        step.resume();
+
+        return step.done() && !step.failed();
+    }
+} // namespace
+
 ASTIA_TEST(frames_step_fails_with_allocator_reason_on_empty_map) {
     astia::boot::boot_info info{};
 
@@ -77,7 +85,7 @@ ASTIA_TEST(frames_step_fails_with_allocator_reason_on_empty_map) {
 
     reset_capture();
 
-    ASTIA_CHECK(!astia::mm::step_frames(ctx));
+    ASTIA_CHECK(!run_step(astia::mm::step_frames(ctx)));
     ASTIA_CHECK(!astia::mm::kernel_frames().initialized());
     ASTIA_CHECK(capture_contains("frame allocator"));
     ASTIA_CHECK(capture_contains("no usable memory"));
@@ -96,7 +104,7 @@ ASTIA_TEST(frames_step_fails_when_no_span_holds_the_bitmap) {
 
     reset_capture();
 
-    ASTIA_CHECK(!astia::mm::step_frames(ctx));
+    ASTIA_CHECK(!run_step(astia::mm::step_frames(ctx)));
     ASTIA_CHECK(!astia::mm::kernel_frames().initialized());
     ASTIA_CHECK(capture_contains("frame allocator"));
     ASTIA_CHECK(capture_contains("no span can hold the bitmap"));
@@ -114,7 +122,7 @@ ASTIA_TEST(frames_step_boots_with_usable_memory) {
 
     reset_capture();
 
-    ASTIA_CHECK(astia::mm::step_frames(ctx));
+    ASTIA_CHECK(run_step(astia::mm::step_frames(ctx)));
     ASTIA_CHECK(astia::mm::kernel_frames().initialized());
     ASTIA_CHECK(astia::mm::kernel_frames().available_frames() > 0);
     ASTIA_CHECK(!capture_contains("dropped"));
@@ -133,7 +141,7 @@ ASTIA_TEST(frames_step_reports_dropped_regions_and_boots) {
 
     reset_capture();
 
-    ASTIA_CHECK(astia::mm::step_frames(ctx));
+    ASTIA_CHECK(run_step(astia::mm::step_frames(ctx)));
     ASTIA_CHECK(astia::mm::kernel_frames().initialized());
     ASTIA_CHECK(astia::mm::kernel_frames().available_frames() > 0);
     ASTIA_CHECK(capture_contains("dropped 1 usable region"));

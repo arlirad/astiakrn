@@ -21,12 +21,12 @@ namespace astia::boot::virt {
         }
     } // namespace
 
-    static bool step_boot(init::context& ctx) {
+    static core::task<void> step_boot(init::context& ctx) {
         static astia::boot::boot_info info{};
         span<const u8>                start_info;
 
         if (!identity_span(ctx.start_info, start_info))
-            return false;
+            co_return astia::error_t::eio;
 
         const span<const u8> physical_memory =
             span<const u8>::bytes(0, static_cast<usz>(identity_map_limit));
@@ -34,11 +34,11 @@ namespace astia::boot::virt {
 
         if (is_efi_handoff(start_info)) {
             if (!parse_efi_handoff(start_info, info))
-                return false;
+                co_return astia::error_t::eio;
         }
         else if (!parse_start_info(pvh_start, physical_memory, info) &&
                  !parse_multiboot2_info(start_info, info)) {
-            return false;
+            co_return astia::error_t::eio;
         }
 
         if (info.framebuffer.valid())
@@ -51,7 +51,7 @@ namespace astia::boot::virt {
 
         ctx.info = &info;
 
-        return true;
+        co_return astia::error_t::enone;
     }
 } // namespace astia::boot::virt
 
