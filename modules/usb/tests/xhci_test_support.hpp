@@ -226,6 +226,10 @@ namespace astia::mm {
 } // namespace astia::mm
 
 namespace astia::core {
+    bool schedule_resume(std::coroutine_handle<>, u64) {
+        return false;
+    }
+
     void cancel_resume(std::coroutine_handle<>, u64) {}
 
     namespace detail {
