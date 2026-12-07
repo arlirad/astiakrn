@@ -80,6 +80,7 @@ namespace astia::usb::ncm {
 
             if (pair.control == nullptr && is_control_interface(value)) {
                 pair.control = &value;
+
                 continue;
             }
 
@@ -135,10 +136,13 @@ namespace astia::usb::ncm {
 
         if (out_divisor != nullptr)
             *out_divisor = le16(data + 20);
+
         if (out_remainder != nullptr)
             *out_remainder = le16(data + 22);
+
         if (out_alignment != nullptr)
             *out_alignment = le16(data + 24);
+
         if (out_datagrams != nullptr)
             *out_datagrams = le16(data + 26);
 
@@ -170,14 +174,12 @@ namespace astia::usb::ncm {
     inline bool make_ntb16(uint8_t* data, uint32_t capacity, const uint8_t* frame,
                            uint32_t frame_length, uint32_t& total_length,
                            uint16_t sequence = 0, uint16_t output_divisor = 4,
-                           uint16_t output_remainder = 0,
-                           uint16_t output_alignment = 4,
+                           uint16_t output_remainder = 0, uint16_t output_alignment = 4,
                            uint16_t output_datagrams = 40) {
         constexpr uint32_t nth_length = 12;
         constexpr uint32_t ndp_length = 16;
 
-        const uint32_t modulus =
-            ncm_modulus(output_divisor == 0 ? 4 : output_divisor, 4);
+        const uint32_t modulus = ncm_modulus(output_divisor == 0 ? 4 : output_divisor, 4);
         const uint32_t alignment =
             ncm_modulus(output_alignment == 0 ? 4 : output_alignment, 4);
         const uint32_t ndp_offset = align_up(nth_length, alignment);
@@ -186,8 +188,7 @@ namespace astia::usb::ncm {
         // header; Linux cdc_ncm adjusts it with ETH_HLEN before aligning.
         const uint32_t remainder =
             output_remainder < modulus
-                ? (static_cast<uint32_t>(output_remainder) + modulus -
-                   (14 % modulus)) %
+                ? (static_cast<uint32_t>(output_remainder) + modulus - (14 % modulus)) %
                       modulus
                 : (modulus - (14 % modulus)) % modulus;
         // Linux cdc_ncm reserves the full NDP area derived from
@@ -206,8 +207,9 @@ namespace astia::usb::ncm {
             frame_length < 14 || frame_length > capacity - frame_offset)
             return false;
 
-        for (uint32_t index = 0; index < frame_offset; ++index)
+        for (uint32_t index = 0; index < frame_offset; ++index) {
             data[index] = 0;
+        }
 
         store_le32(data + 0, nth16_signature);
         store_le16(data + 4, nth_length);
@@ -221,10 +223,12 @@ namespace astia::usb::ncm {
         store_le16(data + ndp_offset + 8, static_cast<uint16_t>(frame_offset));
         store_le16(data + ndp_offset + 10, static_cast<uint16_t>(frame_length));
 
-        for (uint32_t index = 0; index < frame_length; ++index)
+        for (uint32_t index = 0; index < frame_length; ++index) {
             data[frame_offset + index] = frame[index];
+        }
 
         total_length = frame_offset + frame_length;
+
         return true;
     }
 
@@ -246,6 +250,7 @@ namespace astia::usb::ncm {
             return false;
 
         const uint32_t ndp_length = le16(data + ndp_offset + 4);
+
         if (ndp_length < 16 || (ndp_length & 3u) != 0 ||
             ndp_length > block_length - ndp_offset)
             return false;
@@ -259,6 +264,7 @@ namespace astia::usb::ncm {
 
         offset       = frame_offset;
         frame_length = size;
+
         return true;
     }
 } // namespace astia::usb::ncm

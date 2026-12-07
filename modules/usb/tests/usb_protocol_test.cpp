@@ -513,6 +513,7 @@ int main() {
     assert(interrupt_engine.release(interrupt_handle));
 
     configuration_model rndis_configuration{};
+
     rndis_configuration.interface_count               = 2;
     rndis_configuration.interface_descriptors         = 3;
     rndis_configuration.interfaces[0].interface_class = rndis::class_wireless_controller;
@@ -529,6 +530,7 @@ int main() {
     rndis_configuration.interfaces[2].endpoints[1].type  = transfer_type::bulk;
 
     rndis::interface_pair rndis_pair{};
+
     assert(rndis::find_interface_pair(rndis_configuration, rndis_pair));
     assert(rndis_pair.control == &rndis_configuration.interfaces[0]);
     assert(rndis_pair.data == &rndis_configuration.interfaces[2]);
@@ -570,6 +572,7 @@ int main() {
     assert(rndis_message[data_offset] == frame[0]);
 
     configuration_model ncm_configuration{};
+
     ncm_configuration.interface_count                  = 2;
     ncm_configuration.interface_descriptors            = 3;
     ncm_configuration.interfaces[0].interface_class    = ncm::class_communication;
@@ -584,6 +587,7 @@ int main() {
     ncm_configuration.interfaces[2].endpoints[1].type  = transfer_type::bulk;
 
     ncm::interface_pair ncm_pair{};
+
     assert(ncm::find_interface_pair(ncm_configuration, ncm_pair));
     assert(ncm_pair.control == &ncm_configuration.interfaces[0]);
     assert(ncm_pair.data == &ncm_configuration.interfaces[2]);
@@ -591,6 +595,7 @@ int main() {
     const uint8_t ethernet_frame[14] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13};
     uint8_t       ntb[256]{};
     uint32_t      ntb_length = 0;
+
     assert(ncm::make_ntb16(ntb, sizeof ntb, ethernet_frame, sizeof ethernet_frame,
                            ntb_length));
     assert(ntb_length == 200);
@@ -600,12 +605,12 @@ int main() {
 
     // A 342-byte DHCP frame must produce the same block length and DPE
     // offset as Linux cdc_ncm (186 + 342 = 528).
-    uint8_t dhcp_frame[342]{};
-    uint8_t dhcp_ntb[1024]{};
+    uint8_t  dhcp_frame[342]{};
+    uint8_t  dhcp_ntb[1024]{};
     uint32_t dhcp_length = 0;
 
-    assert(ncm::make_ntb16(dhcp_ntb, sizeof dhcp_ntb, dhcp_frame,
-                           sizeof dhcp_frame, dhcp_length));
+    assert(ncm::make_ntb16(dhcp_ntb, sizeof dhcp_ntb, dhcp_frame, sizeof dhcp_frame,
+                           dhcp_length));
     assert(dhcp_length == 528);
     assert(ncm::le16(dhcp_ntb + 8) == 528);
     assert(ncm::le16(dhcp_ntb + 20) == 186);

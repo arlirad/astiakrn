@@ -73,8 +73,9 @@ namespace astia::usb::rndis {
         for (unsigned index = 0; index < interface_count; ++index) {
             const interface_model& value = configuration.interfaces[index];
 
-            if (pair.control == nullptr && is_control_interface(value))
+            if (pair.control == nullptr && is_control_interface(value)) {
                 pair.control = &value;
+            }
             else if (is_data_interface(value)) {
                 bool has_bulk_in  = false;
                 bool has_bulk_out = false;
@@ -83,8 +84,8 @@ namespace astia::usb::rndis {
                      ++endpoint_index) {
                     const endpoint_model& endpoint = value.endpoints[endpoint_index];
 
-                    has_bulk_in  = has_bulk_in ||
-                                   (endpoint.in && endpoint.type == transfer_type::bulk);
+                    has_bulk_in = has_bulk_in ||
+                                  (endpoint.in && endpoint.type == transfer_type::bulk);
                     has_bulk_out = has_bulk_out ||
                                    (!endpoint.in && endpoint.type == transfer_type::bulk);
                 }
@@ -140,8 +141,9 @@ namespace astia::usb::rndis {
 
     inline void make_initialize(uint8_t* message, uint32_t request_id,
                                 uint32_t max_transfer = 0x4000) {
-        for (unsigned index = 0; index < 24; ++index)
+        for (unsigned index = 0; index < 24; ++index) {
             message[index] = 0;
+        }
 
         store_le32(message + 0, message_initialize);
         store_le32(message + 4, 24);
@@ -152,8 +154,9 @@ namespace astia::usb::rndis {
     }
 
     inline void make_query(uint8_t* message, uint32_t request_id, uint32_t oid) {
-        for (unsigned index = 0; index < 28; ++index)
+        for (unsigned index = 0; index < 28; ++index) {
             message[index] = 0;
+        }
 
         store_le32(message + 0, message_query);
         store_le32(message + 4, 28);
@@ -162,8 +165,9 @@ namespace astia::usb::rndis {
     }
 
     inline void make_set_filter(uint8_t* message, uint32_t request_id, uint32_t filter) {
-        for (unsigned index = 0; index < 32; ++index)
+        for (unsigned index = 0; index < 32; ++index) {
             message[index] = 0;
+        }
 
         store_le32(message + 0, message_set);
         store_le32(message + 4, 32);
@@ -202,10 +206,12 @@ namespace astia::usb::rndis {
             start > length || data_length > length - start || data_length > capacity)
             return false;
 
-        for (uint32_t index = 0; index < data_length; ++index)
+        for (uint32_t index = 0; index < data_length; ++index) {
             value[index] = message[start + index];
+        }
 
         value_length = data_length;
+
         return true;
     }
 
@@ -224,18 +230,21 @@ namespace astia::usb::rndis {
             capacity < header_length || frame_length > capacity - header_length)
             return false;
 
-        for (uint32_t index = 0; index < header_length; ++index)
+        for (uint32_t index = 0; index < header_length; ++index) {
             message[index] = 0;
+        }
 
         store_le32(message + 0, message_packet);
         store_le32(message + 4, header_length + frame_length);
         store_le32(message + 8, 36);
         store_le32(message + 12, frame_length);
 
-        for (uint32_t index = 0; index < frame_length; ++index)
+        for (uint32_t index = 0; index < frame_length; ++index) {
             message[header_length + index] = frame[index];
+        }
 
         message_length = header_length + frame_length;
+
         return true;
     }
 
@@ -255,6 +264,7 @@ namespace astia::usb::rndis {
 
         data_offset = start;
         data_length = packet_length;
+
         return packet_length != 0;
     }
 } // namespace astia::usb::rndis

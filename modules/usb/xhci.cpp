@@ -57,35 +57,35 @@ namespace astia::usb::xhci {
         }
 #endif
 
-        constexpr unsigned timeout_spins               = 4000000;
-        constexpr unsigned command_ring_capacity       = 16;
-        constexpr unsigned transfer_ring_capacity      = 64;
-        constexpr unsigned event_capacity              = 32;
-        constexpr unsigned software_event_capacity     = 64;
-        constexpr unsigned endpoint_control            = 1;
-        constexpr unsigned operational_run_stop        = 1u;
-        constexpr unsigned operational_host_reset      = 1u << 1;
+        constexpr unsigned timeout_spins                = 4000000;
+        constexpr unsigned command_ring_capacity        = 16;
+        constexpr unsigned transfer_ring_capacity       = 64;
+        constexpr unsigned event_capacity               = 32;
+        constexpr unsigned software_event_capacity      = 64;
+        constexpr unsigned endpoint_control             = 1;
+        constexpr unsigned operational_run_stop         = 1u;
+        constexpr unsigned operational_host_reset       = 1u << 1;
         constexpr unsigned operational_interrupt_enable = 1u << 2;
-        constexpr unsigned status_halted               = 1u;
-        constexpr unsigned status_controller_not_ready = 1u << 11;
-        constexpr unsigned port_connected              = 1u;
-        constexpr unsigned port_enabled                = 1u << 1;
-        constexpr unsigned port_reset                  = 1u << 4;
-        constexpr unsigned port_change_bits            = 0x00fe0000u;
-        constexpr unsigned port_power                  = 1u << 9;
-        constexpr unsigned interrupter_pending         = 1u;
-        constexpr unsigned interrupter_enable          = 1u << 1;
-        constexpr unsigned port_speed_shift            = 10;
-        constexpr unsigned context_entries_shift       = 27;
-        constexpr unsigned slot_speed_shift            = 20;
-        constexpr unsigned slot_port_shift             = 16;
-        constexpr unsigned endpoint_type_control       = 4u << 3;
-        constexpr unsigned endpoint_type_bulk_out      = 2u << 3;
-        constexpr unsigned endpoint_type_bulk_in       = 6u << 3;
-        constexpr unsigned endpoint_type_interrupt_in  = 7u << 3;
-        constexpr unsigned endpoint_error_count        = 3u << 1;
-        constexpr unsigned address_bsr                 = 1u << 9;
-        constexpr uint64_t dma_32bit_limit             = uint64_t{1} << 32;
+        constexpr unsigned status_halted                = 1u;
+        constexpr unsigned status_controller_not_ready  = 1u << 11;
+        constexpr unsigned port_connected               = 1u;
+        constexpr unsigned port_enabled                 = 1u << 1;
+        constexpr unsigned port_reset                   = 1u << 4;
+        constexpr unsigned port_change_bits             = 0x00fe0000u;
+        constexpr unsigned port_power                   = 1u << 9;
+        constexpr unsigned interrupter_pending          = 1u;
+        constexpr unsigned interrupter_enable           = 1u << 1;
+        constexpr unsigned port_speed_shift             = 10;
+        constexpr unsigned context_entries_shift        = 27;
+        constexpr unsigned slot_speed_shift             = 20;
+        constexpr unsigned slot_port_shift              = 16;
+        constexpr unsigned endpoint_type_control        = 4u << 3;
+        constexpr unsigned endpoint_type_bulk_out       = 2u << 3;
+        constexpr unsigned endpoint_type_bulk_in        = 6u << 3;
+        constexpr unsigned endpoint_type_interrupt_in   = 7u << 3;
+        constexpr unsigned endpoint_error_count         = 3u << 1;
+        constexpr unsigned address_bsr                  = 1u << 9;
+        constexpr uint64_t dma_32bit_limit              = uint64_t{1} << 32;
 
         constexpr unsigned input_context_endpoint(unsigned endpoint_id) {
             return 1u << endpoint_id;
@@ -169,20 +169,20 @@ namespace astia::usb::xhci {
         };
 
         class controller final : public enumeration_transport {
-            astia::hw::pci_device*                             pci_ = nullptr;
-            mmio                                               common_{};
-            mmio                                               doorbells_{};
-            mmio                                               runtime_{};
-            capability_snapshot                                capabilities_{};
-            dma                                                dcbaa_{};
-            dma                                                command_memory_{};
-            dma                                                event_memory_{};
-            dma                                                erst_memory_{};
-            dma                                                input_memory_{};
-            dma                                                device_context_{};
-            dma                                                scratchpad_memory_{};
-            dma                                                transfer_memory_{};
-            dma                                                interrupt_memory_{};
+            astia::hw::pci_device*    pci_ = nullptr;
+            mmio                      common_{};
+            mmio                      doorbells_{};
+            mmio                      runtime_{};
+            capability_snapshot       capabilities_{};
+            dma                       dcbaa_{};
+            dma                       command_memory_{};
+            dma                       event_memory_{};
+            dma                       erst_memory_{};
+            dma                       input_memory_{};
+            dma                       device_context_{};
+            dma                       scratchpad_memory_{};
+            dma                       transfer_memory_{};
+            dma                       interrupt_memory_{};
             static constexpr unsigned ncm_buffer_pages = 4;
             static constexpr uint32_t ncm_buffer_bytes =
                 ncm_buffer_pages * static_cast<uint32_t>(astia::mm::page_size);
@@ -196,11 +196,11 @@ namespace astia::usb::xhci {
 
             enumeration_engine enumerator_{*this};
 
-            bool                       enumerating_      = false;
-            unsigned                   command_enqueue_  = 0;
-            bool                       command_cycle_    = true;
-            unsigned                   event_dequeue_    = 0;
-            bool                       event_cycle_      = true;
+            bool                       enumerating_     = false;
+            unsigned                   command_enqueue_ = 0;
+            bool                       command_cycle_   = true;
+            unsigned                   event_dequeue_   = 0;
+            bool                       event_cycle_     = true;
             astia::core::spinlock      event_lock_{};
             trb                        event_queue_[software_event_capacity]{};
             unsigned                   event_queue_head_ = 0;
@@ -239,15 +239,16 @@ namespace astia::usb::xhci {
 
             astia::core::spinlock     rndis_lock_{};
             astia::module::net_device rndis_device_{"rndis", this};
-            const interface_model*    rndis_control_interface_      = nullptr;
-            const interface_model*    rndis_data_interface_         = nullptr;
-            uint8_t                   rndis_bulk_in_id_             = 0;
-            uint16_t                  ncm_tx_sequence_              = 0;
-            uint16_t                  ncm_out_divisor_              = 4;
-            uint16_t                  ncm_out_remainder_            = 0;
-            uint16_t                  ncm_out_alignment_            = 4;
-            uint16_t                  ncm_out_datagrams_            = 40;
-            uint8_t                   ncm_host_mac_[6]              = {0x02, 0, 0, 0, 0, 1};
+            const interface_model*    rndis_control_interface_ = nullptr;
+            const interface_model*    rndis_data_interface_    = nullptr;
+            uint8_t                   rndis_bulk_in_id_        = 0;
+            uint16_t                  ncm_tx_sequence_         = 0;
+            uint16_t                  ncm_out_divisor_         = 4;
+            uint16_t                  ncm_out_remainder_       = 0;
+            uint16_t                  ncm_out_alignment_       = 4;
+            uint16_t                  ncm_out_datagrams_       = 40;
+            uint8_t                   ncm_host_mac_[6]         = {0x02, 0, 0, 0, 0, 1};
+
             struct rx_slot {
                 uint16_t length = 0;
                 uint8_t  data[2048]{};
@@ -255,13 +256,13 @@ namespace astia::usb::xhci {
 
             static constexpr unsigned rx_queue_capacity = 16;
             rx_slot                   rx_slots_[rx_queue_capacity]{};
-            unsigned                  rx_head_ = 0;
-            unsigned                  rx_tail_ = 0;
-            static constexpr unsigned rndis_ring_capacity = 16;
-            unsigned                  rndis_in_enqueue_  = 0;
-            unsigned                  rndis_out_enqueue_ = 0;
-            bool                      rndis_in_cycle_    = true;
-            bool                      rndis_out_cycle_   = true;
+            unsigned                  rx_head_                      = 0;
+            unsigned                  rx_tail_                      = 0;
+            static constexpr unsigned rndis_ring_capacity           = 16;
+            unsigned                  rndis_in_enqueue_             = 0;
+            unsigned                  rndis_out_enqueue_            = 0;
+            bool                      rndis_in_cycle_               = true;
+            bool                      rndis_out_cycle_              = true;
             uint8_t                   rndis_bulk_out_id_            = 0;
             uint16_t                  rndis_bulk_in_packet_         = 0;
             uint16_t                  rndis_bulk_out_packet_        = 0;
@@ -304,20 +305,20 @@ namespace astia::usb::xhci {
             // a work epoch; the scheduler's resume queue then runs the pass
             // from task context, never from the interrupt itself.
             astia::core::completion<astia::u32> service_notify_{};
-            astia::atomic<astia::u32> service_epoch_{0};
-            astia::atomic<astia::u32> service_consumed_{0};
-            astia::atomic<bool>       service_running_{false};
-            astia::atomic<bool>       service_exited_{false};
+            astia::atomic<astia::u32>           service_epoch_{0};
+            astia::atomic<astia::u32>           service_consumed_{0};
+            astia::atomic<bool>                 service_running_{false};
+            astia::atomic<bool>                 service_exited_{false};
             // Declared after `service_notify_` so the frame detaches from the
             // completion before the completion itself is destroyed.
             astia::core::task<void> service_task_{};
-            bool                  hotplug_started_ = false;
-            bool                  service_started_ = false;
-            device_model          active_device_{};
-            uint8_t               active_port_        = 0;
-            active_kind           active_device_kind_ = active_kind::none;
-            uint64_t              ports_tried_[4]{};
-            uint8_t               port_attempts_[256]{};
+            bool                    hotplug_started_ = false;
+            bool                    service_started_ = false;
+            device_model            active_device_{};
+            uint8_t                 active_port_        = 0;
+            active_kind             active_device_kind_ = active_kind::none;
+            uint64_t                ports_tried_[4]{};
+            uint8_t                 port_attempts_[256]{};
 
             // `device_model` is ~100 KiB; a value-initialised temporary would
             // be materialised on the stack of a 64 KiB kernel thread.
@@ -339,16 +340,17 @@ namespace astia::usb::xhci {
             }
 
             void clear_ports_tried() {
-                for (uint64_t& value : ports_tried_)
+                for (uint64_t& value : ports_tried_) {
                     value = 0;
+                }
 
-                for (uint8_t& value : port_attempts_)
+                for (uint8_t& value : port_attempts_) {
                     value = 0;
+                }
             }
 
             static void delay_ms(unsigned milliseconds) {
                 const astia::u32 hz = astia::arch::timer_hz();
-
                 if (hz == 0)
                     return;
 
@@ -357,8 +359,9 @@ namespace astia::usb::xhci {
                 const astia::u64 deadline =
                     astia::arch::timer_ticks() + (ticks == 0 ? 1 : ticks);
 
-                while (astia::arch::timer_ticks() < deadline)
+                while (astia::arch::timer_ticks() < deadline) {
                     asm volatile("pause");
+                }
             }
 
             template <typename T>
@@ -406,6 +409,7 @@ namespace astia::usb::xhci {
 
                 if (slot_ != 0) {
                     (void) release_slot(slot_);
+
                     slot_ = 0;
                 }
 
@@ -428,6 +432,7 @@ namespace astia::usb::xhci {
 
                 if (!enumerate(port, active_device_)) {
                     log_value<xhci_logs>("hotplug enumeration failed", port);
+
                     return false;
                 }
 
@@ -436,23 +441,27 @@ namespace astia::usb::xhci {
                      ++index) {
                     const interface_model& interface =
                         active_device_.configurations[0].interfaces[index];
+
                     const uint64_t descriptor =
                         static_cast<uint64_t>(interface.interface_class) |
                         (static_cast<uint64_t>(interface.interface_subclass) << 8) |
                         (static_cast<uint64_t>(interface.interface_protocol) << 16) |
                         (static_cast<uint64_t>(interface.alternate) << 24) |
                         (static_cast<uint64_t>(interface.endpoint_count) << 32);
+
                     log_value<xhci_logs>("interface class/subclass/protocol", descriptor);
                 }
 
                 {
                     const auto& configuration = active_device_.configurations[0];
+
                     const unsigned dump = configuration.total_length < 128
                                               ? configuration.total_length
                                               : 128;
 
                     for (unsigned offset = 0; offset + 8 <= dump; offset += 8) {
                         uint64_t value = 0;
+
                         __builtin_memcpy(&value,
                                          enumerator_.configuration_bytes() + offset,
                                          sizeof value);
@@ -471,6 +480,7 @@ namespace astia::usb::xhci {
 
                     if (slot_ != 0) {
                         (void) release_slot(slot_);
+
                         slot_ = 0;
                     }
 
@@ -484,6 +494,7 @@ namespace astia::usb::xhci {
 
                     if (slot_ != 0) {
                         (void) release_slot(slot_);
+
                         slot_ = 0;
                     }
 
@@ -498,6 +509,7 @@ namespace astia::usb::xhci {
 
                     if (slot_ != 0) {
                         (void) release_slot(slot_);
+
                         slot_ = 0;
                     }
 
@@ -524,7 +536,6 @@ namespace astia::usb::xhci {
             // RW, so it has to be carried over to keep the port powered.
             void acknowledge_port_change(unsigned offset, uint32_t status) {
                 const uint32_t changes = status & port_change_bits;
-
                 if (changes == 0)
                     return;
 
@@ -549,6 +560,7 @@ namespace astia::usb::xhci {
 
                 if (active != 0) {
                     const unsigned offset = operational(0x400 + (active - 1) * 0x10);
+
                     const uint32_t status = common_.read<uint32_t>(offset);
 
                     acknowledge_port_change(offset, status);
@@ -564,6 +576,7 @@ namespace astia::usb::xhci {
 
                 for (uint8_t port = 1; port <= capabilities_.max_ports; ++port) {
                     const unsigned offset = operational(0x400 + (port - 1) * 0x10);
+
                     const uint32_t status = common_.read<uint32_t>(offset);
 
                     acknowledge_port_change(offset, status);
@@ -606,17 +619,18 @@ namespace astia::usb::xhci {
                         if (!rndis_ready_ || rx_tail_ == rx_head_)
                             return;
 
-                        slot = &rx_slots_[rx_tail_];
+                        slot     = &rx_slots_[rx_tail_];
                         rx_tail_ = (rx_tail_ + 1) % rx_queue_capacity;
                     }
 
                     astia::net::packet_view packet{};
-                    packet.first = astia::span<const astia::u8>(
-                        slot->data, slot->length);
+
+                    packet.first = astia::span<const astia::u8>(slot->data, slot->length);
                     packet.length      = slot->length;
                     packet.wire_length = slot->length;
                     packet.owner       = nullptr;
                     packet.recycle     = nullptr;
+
                     rndis_device_.dispatch_rx(packet);
                 }
             }
@@ -649,7 +663,7 @@ namespace astia::usb::xhci {
             /// controller and the network stack never runs from the
             /// interrupt itself.
             static astia::core::task<void> service_loop(controller* self) {
-                for (;;) {
+                while (true) {
                     const astia::u32 epoch =
                         self->service_epoch_.load(astia::memory_order::acquire);
 
@@ -708,10 +722,12 @@ namespace astia::usb::xhci {
 
                 service_kick();
 
-                while (!service_exited_.load(astia::memory_order::acquire))
+                while (!service_exited_.load(astia::memory_order::acquire)) {
                     astia::module::yield();
+                }
 
                 service_task_.reset();
+
                 service_started_ = false;
             }
 
@@ -727,17 +743,16 @@ namespace astia::usb::xhci {
                 while (self->hotplug_running_.load(astia::memory_order::acquire)) {
                     // Consume the notification before the scan so a change
                     // that lands during it stays pending for the next pass.
-                    self->port_change_pending_.store(false,
-                                                     astia::memory_order::release);
+                    self->port_change_pending_.store(false, astia::memory_order::release);
 
                     self->service_hotplug();
 
                     const astia::u64 deadline = astia::arch::timer_ticks() + ticks;
 
-                    while (self->hotplug_running_.load(astia::memory_order::acquire) &&
-                           !self->port_change_pending_.load(
-                               astia::memory_order::acquire) &&
-                           astia::arch::timer_ticks() < deadline) {
+                    while (
+                        self->hotplug_running_.load(astia::memory_order::acquire) &&
+                        !self->port_change_pending_.load(astia::memory_order::acquire) &&
+                        astia::arch::timer_ticks() < deadline) {
                         astia::module::yield();
                     }
                 }
@@ -751,8 +766,9 @@ namespace astia::usb::xhci {
                 if (!hotplug_started_)
                     return;
 
-                while (!hotplug_exited_.load(astia::memory_order::acquire))
+                while (!hotplug_exited_.load(astia::memory_order::acquire)) {
                     astia::module::yield();
+                }
 
                 hotplug_started_ = false;
             }
@@ -873,6 +889,7 @@ namespace astia::usb::xhci {
                 clear_bytes(erst_memory_.data(), astia::mm::page_size);
                 clear_bytes(input_memory_.data(), astia::mm::page_size);
                 clear_bytes(device_context_.data(), astia::mm::page_size);
+
                 if (scratchpad_memory_) {
                     clear_bytes(
                         scratchpad_memory_.data(),
@@ -892,10 +909,10 @@ namespace astia::usb::xhci {
 
                     store64(dcbaa_.data(), 0, scratchpad_memory_.physical());
                 }
+
                 clear_bytes(transfer_memory_.data(), astia::mm::page_size * 2);
                 clear_bytes(interrupt_memory_.data(), astia::mm::page_size * 2);
-                clear_bytes(network_memory_.data(),
-                            astia::mm::page_size * network_pages);
+                clear_bytes(network_memory_.data(), astia::mm::page_size * network_pages);
 
                 command_physical_ = command_memory_.physical();
                 event_physical_   = event_memory_.physical();
@@ -909,9 +926,8 @@ namespace astia::usb::xhci {
                     network_memory_.physical() + astia::mm::page_size;
                 rndis_tx_buffer_physical_ =
                     network_memory_.physical() + astia::mm::page_size * 2;
-                rndis_rx_buffer_physical_ =
-                    network_memory_.physical() + astia::mm::page_size * 2 +
-                    ncm_buffer_bytes;
+                rndis_rx_buffer_physical_ = network_memory_.physical() +
+                                            astia::mm::page_size * 2 + ncm_buffer_bytes;
                 rndis_tx_buffer_ = static_cast<uint8_t*>(network_memory_.data()) +
                                    astia::mm::page_size * 2;
                 rndis_rx_buffer_ = static_cast<uint8_t*>(network_memory_.data()) +
@@ -998,8 +1014,8 @@ namespace astia::usb::xhci {
                 // EHB acknowledges the events consumed so far and re-arms
                 // interrupt delivery for this interrupter.
                 runtime_.write<uint64_t>(
-                    0x18,
-                    (event_physical_ + event_dequeue_ * sizeof(trb)) | (uint64_t{1} << 3));
+                    0x18, (event_physical_ + event_dequeue_ * sizeof(trb)) |
+                              (uint64_t{1} << 3));
 
                 return true;
             }
@@ -1033,9 +1049,8 @@ namespace astia::usb::xhci {
                 if (event_queue_head_ == event_queue_tail_)
                     return false;
 
-                result = event_queue_[event_queue_head_];
-                event_queue_head_ =
-                    (event_queue_head_ + 1) % software_event_capacity;
+                result            = event_queue_[event_queue_head_];
+                event_queue_head_ = (event_queue_head_ + 1) % software_event_capacity;
 
                 return true;
             }
@@ -1061,8 +1076,7 @@ namespace astia::usb::xhci {
                         return;
 
                     event_queue_[event_queue_tail_] = event;
-                    event_queue_tail_ =
-                        (event_queue_tail_ + 1) % software_event_capacity;
+                    event_queue_tail_ = (event_queue_tail_ + 1) % software_event_capacity;
                 }
             }
 
@@ -1075,8 +1089,7 @@ namespace astia::usb::xhci {
 
                 drain_events();
 
-                if (!irq_active_.load(astia::memory_order::acquire) ||
-                    !runtime_.mapped())
+                if (!irq_active_.load(astia::memory_order::acquire) || !runtime_.mapped())
                     return;
 
                 // Always re-arm: the controller sets EHB on every event
@@ -1088,8 +1101,8 @@ namespace astia::usb::xhci {
 
                 const uint32_t iman = runtime_.read<uint32_t>(0x00);
 
-                runtime_.write<uint32_t>(
-                    0x00, iman | interrupter_pending | interrupter_enable);
+                runtime_.write<uint32_t>(0x00,
+                                         iman | interrupter_pending | interrupter_enable);
             }
 
             static void irq_entry(void* context) {
@@ -1110,8 +1123,8 @@ namespace astia::usb::xhci {
                     // of being folded into this one.
                     const uint32_t iman = runtime_.read<uint32_t>(0x00);
 
-                    runtime_.write<uint32_t>(
-                        0x00, iman | interrupter_pending | interrupter_enable);
+                    runtime_.write<uint32_t>(0x00, iman | interrupter_pending |
+                                                       interrupter_enable);
 
                     drain_events();
                 }
@@ -1174,8 +1187,9 @@ namespace astia::usb::xhci {
 
                 // Wait out a handler that already passed the irq_active_
                 // check before the BAR or its DMA is torn down.
-                while (irq_depth_.load(astia::memory_order::acquire) != 0)
+                while (irq_depth_.load(astia::memory_order::acquire) != 0) {
                     astia::arch::cpu::relax();
+                }
             }
 
             void enable_interrupter() {
@@ -1186,9 +1200,8 @@ namespace astia::usb::xhci {
                 // now instead of being silently acknowledged here.
                 const uint32_t iman = runtime_.read<uint32_t>(0x00);
 
-                runtime_.write<uint32_t>(0x00,
-                                         (iman & ~interrupter_pending) |
-                                             interrupter_enable);
+                runtime_.write<uint32_t>(0x00, (iman & ~interrupter_pending) |
+                                                   interrupter_enable);
 
                 // IMAN.IE only enables this interrupter; USBCMD.INTE is the
                 // global gate and stays clear until an IRQ route exists.
@@ -1205,8 +1218,8 @@ namespace astia::usb::xhci {
                 const uint32_t command = common_.read<uint32_t>(operational(0));
 
                 if ((command & operational_interrupt_enable) != 0)
-                    common_.write<uint32_t>(
-                        operational(0), command & ~operational_interrupt_enable);
+                    common_.write<uint32_t>(operational(0),
+                                            command & ~operational_interrupt_enable);
 
                 runtime_.write<uint32_t>(0x00, 0);
             }
@@ -1334,7 +1347,7 @@ namespace astia::usb::xhci {
 
                 uint64_t       command_address = 0;
                 const uint32_t control         = trb_type_bits(trb_type::address_device) |
-                                                 (block_address ? address_bsr : 0u);
+                                         (block_address ? address_bsr : 0u);
 
                 if (!enqueue_command(slot, input_memory_.physical(), control,
                                      command_address) ||
@@ -1541,8 +1554,8 @@ namespace astia::usb::xhci {
                     keyboard_packet_size_ == 0 || interrupt_memory_.data() == nullptr)
                     return false;
 
-                auto*           buffer = static_cast<uint8_t*>(interrupt_memory_.data()) +
-                                         astia::mm::page_size;
+                auto* buffer = static_cast<uint8_t*>(interrupt_memory_.data()) +
+                               astia::mm::page_size;
                 transfer_handle handle{};
 
                 if (!interrupt_.submit(buffer, keyboard_buffer_physical_,
@@ -1639,6 +1652,7 @@ namespace astia::usb::xhci {
                 auto* self = static_cast<controller*>(context);
 
                 self->rndis_rx_owned_ = false;
+
                 (void) (self->ncm_mode_ ? self->submit_ncm_rx()
                                         : self->submit_rndis_rx());
             }
@@ -1677,10 +1691,10 @@ namespace astia::usb::xhci {
                         static_cast<int>(sizeof parameters) ||
                     !ncm::parse_parameters(parameters, sizeof parameters, ncm_in_max_,
                                            ncm_out_max_, &ncm_out_divisor_,
-                                           &ncm_out_remainder_,
-                                           &ncm_out_alignment_,
+                                           &ncm_out_remainder_, &ncm_out_alignment_,
                                            &ncm_out_datagrams_)) {
                     ncm_logs::info("parameters unavailable");
+
                     return false;
                 }
 
@@ -1714,26 +1728,26 @@ namespace astia::usb::xhci {
             }
 
             bool finish_ncm_protocol() {
-                ncm_in_max_  = ncm_in_max_ > ncm_buffer_bytes ? ncm_buffer_bytes
-                                                              : ncm_in_max_;
-                ncm_out_max_ = ncm_out_max_ > ncm_buffer_bytes ? ncm_buffer_bytes
-                                                               : ncm_out_max_;
+                ncm_in_max_ =
+                    ncm_in_max_ > ncm_buffer_bytes ? ncm_buffer_bytes : ncm_in_max_;
+                ncm_out_max_ =
+                    ncm_out_max_ > ncm_buffer_bytes ? ncm_buffer_bytes : ncm_out_max_;
 
                 if (ncm_in_max_ < 2048 || ncm_out_max_ < 2048)
                     return false;
 
                 uint8_t input_size[4]{};
+
                 ncm::make_ntb_input_size(input_size, ncm_in_max_);
 
-                const int input = ncm_control_transfer(
-                    0x21, ncm::request_set_ntb_input_size, 0, input_size,
-                    sizeof input_size);
+                const int input =
+                    ncm_control_transfer(0x21, ncm::request_set_ntb_input_size, 0,
+                                         input_size, sizeof input_size);
 
                 const int filter = ncm_control_transfer(
                     0x21, ncm::request_set_packet_filter,
                     ncm::packet_filter_directed | ncm::packet_filter_multicast |
-                        ncm::packet_filter_all_multicast |
-                        ncm::packet_filter_broadcast,
+                        ncm::packet_filter_all_multicast | ncm::packet_filter_broadcast,
                     nullptr, 0);
 
                 if (input < 0 || filter < 0)
@@ -1747,8 +1761,10 @@ namespace astia::usb::xhci {
                 rndis_device_.set_mtu(1500);
                 rndis_device_.add_link_flags(astia::net::link_up);
                 rndis_device_.set_generation(1);
+
                 ncm_mode_    = true;
                 rndis_ready_ = true;
+
                 ncm_logs::info("ready");
 
                 return true;
@@ -1773,8 +1789,9 @@ namespace astia::usb::xhci {
 
                 int received = -1;
 
-                for (unsigned attempt = 0; attempt < 8 && received <= 0; ++attempt)
+                for (unsigned attempt = 0; attempt < 8 && received <= 0; ++attempt) {
                     received = rndis_control_in(response, response_capacity);
+                }
 
                 if (received <= 0)
                     return false;
@@ -1816,6 +1833,7 @@ namespace astia::usb::xhci {
                     const uint32_t query_id = next_rndis_request_id();
 
                     rndis::make_query(command, query_id, oid);
+
                     response_length = 0;
 
                     if (!rndis_command(command, 28, rndis::message_query_done, response,
@@ -1838,6 +1856,7 @@ namespace astia::usb::xhci {
                                            rndis::packet_filter_multicast |
                                            rndis::packet_filter_all_multicast |
                                            rndis::packet_filter_broadcast);
+
                 response_length = 0;
 
                 if (!rndis_command(command, 32, rndis::message_set_done, response,
@@ -1853,17 +1872,17 @@ namespace astia::usb::xhci {
                 rndis_device_.set_generation(1);
 
                 rndis_ready_ = true;
+
                 rndis_logs::info("ready");
+
                 return true;
             }
 
             static void enqueue_bulk_trb(trb* ring, unsigned& enqueue, bool& cycle,
-                                         uint64_t physical,
-                                         const trb& descriptor) {
+                                         uint64_t physical, const trb& descriptor) {
                 trb value = descriptor;
 
-                value.control = (value.control & ~trb_cycle) |
-                                (cycle ? trb_cycle : 0u);
+                value.control = (value.control & ~trb_cycle) | (cycle ? trb_cycle : 0u);
 
                 ring[enqueue] = value;
 
@@ -1951,8 +1970,9 @@ namespace astia::usb::xhci {
                     request.length > astia::mm::page_size)
                     return false;
 
-                for (uint32_t index = 0; index < request.length; ++index)
+                for (uint32_t index = 0; index < request.length; ++index) {
                     rndis_tx_buffer_[index] = request.data[index];
+                }
 
                 transfer_handle handle{};
 
@@ -1991,10 +2011,9 @@ namespace astia::usb::xhci {
                 uint32_t block_length = 0;
 
                 if (!ncm::make_ntb16(rndis_tx_buffer_, ncm_out_max_, request.data,
-                                     request.length, block_length,
-                                     ncm_tx_sequence_++, ncm_out_divisor_,
-                                     ncm_out_remainder_, ncm_out_alignment_,
-                                     ncm_out_datagrams_))
+                                     request.length, block_length, ncm_tx_sequence_++,
+                                     ncm_out_divisor_, ncm_out_remainder_,
+                                     ncm_out_alignment_, ncm_out_datagrams_))
                     return false;
 
                 transfer_handle handle{};
@@ -2018,6 +2037,7 @@ namespace astia::usb::xhci {
 
                 memory_barrier();
                 doorbells_.write<uint32_t>(slot_ * 4, rndis_bulk_out_id_);
+
                 return true;
             }
 
@@ -2043,6 +2063,7 @@ namespace astia::usb::xhci {
                                                      completion(event),
                                                      residual(event))) {
                             rndis_bulk_in_pending_ = false;
+
                             continue;
                         }
 
@@ -2052,6 +2073,7 @@ namespace astia::usb::xhci {
                             rndis_bulk_in_.actual(rndis_bulk_in_transfer_);
 
                         (void) rndis_bulk_in_.release(rndis_bulk_in_transfer_);
+
                         rndis_bulk_in_transfer_ = {};
                         rndis_bulk_in_pending_  = false;
 
@@ -2062,12 +2084,12 @@ namespace astia::usb::xhci {
                             bool packet_valid = false;
 
                             if (ncm_mode_) {
-                                packet_valid = ncm::packet_view(
-                                    rndis_rx_buffer_, actual, data_offset, data_length);
+                                packet_valid = ncm::packet_view(rndis_rx_buffer_, actual,
+                                                                data_offset, data_length);
                             }
                             else if (ecm_mode_) {
-                                data_offset = 0;
-                                data_length = actual;
+                                data_offset  = 0;
+                                data_length  = actual;
                                 packet_valid = actual >= 14;
                             }
                             else {
@@ -2076,17 +2098,16 @@ namespace astia::usb::xhci {
                             }
 
                             if (packet_valid && data_length <= 2048) {
-                                const unsigned next =
-                                    (rx_head_ + 1) % rx_queue_capacity;
-
+                                const unsigned next = (rx_head_ + 1) % rx_queue_capacity;
                                 if (next != rx_tail_) {
                                     rx_slots_[rx_head_].length =
                                         static_cast<uint16_t>(data_length);
 
-                                    for (uint32_t index = 0;
-                                         index < data_length; ++index)
+                                    for (uint32_t index = 0; index < data_length;
+                                         ++index) {
                                         rx_slots_[rx_head_].data[index] =
                                             rndis_rx_buffer_[data_offset + index];
+                                    }
 
                                     rx_head_ = next;
                                 }
@@ -2094,12 +2115,14 @@ namespace astia::usb::xhci {
                         }
 
                         rndis_rx_owned_ = false;
+
                         (void) submit_rndis_rx();
                     }
                     else if (endpoint == rndis_bulk_out_id_ && rndis_bulk_out_pending_) {
                         (void) rndis_bulk_out_.complete(
                             rndis_bulk_out_transfer_, completion(event), residual(event));
                         (void) rndis_bulk_out_.release(rndis_bulk_out_transfer_);
+
                         rndis_bulk_out_transfer_ = {};
                         rndis_bulk_out_pending_  = false;
 
@@ -2107,6 +2130,7 @@ namespace astia::usb::xhci {
                             (void) rndis_device_.tx().complete(rndis_active_tx_, 0);
 
                         rndis_active_tx_ = {};
+
                         (void) rndis_device_.tx().poll();
                     }
                 }
@@ -2115,11 +2139,9 @@ namespace astia::usb::xhci {
                     astia::net::tx_request request{};
 
                     if (rndis_device_.tx().dequeue(request)) {
-                        const bool submitted =
-                            ncm_mode_ ? submit_ncm_tx(request)
-                                      : ecm_mode_ ? submit_ecm_tx(request)
-                                                  : submit_rndis_tx(request);
-
+                        const bool submitted = ncm_mode_   ? submit_ncm_tx(request)
+                                               : ecm_mode_ ? submit_ecm_tx(request)
+                                                           : submit_rndis_tx(request);
                         if (!submitted)
                             (void) rndis_device_.tx().complete(request, -22);
                     }
@@ -2128,7 +2150,8 @@ namespace astia::usb::xhci {
 
             static void rndis_poll_entry(void* context) {
                 auto* self = static_cast<controller*>(context);
-                bool  service = false;
+
+                bool service = false;
 
                 {
                     astia::arch::interrupt_spinlock_guard guard(self->rndis_lock_);
@@ -2139,7 +2162,6 @@ namespace astia::usb::xhci {
                         return;
 
                     service = self->service_started_;
-
                     if (!service)
                         self->service_rndis_locked();
                 }
@@ -2183,6 +2205,7 @@ namespace astia::usb::xhci {
                     astia::arch::interrupt_spinlock_guard guard(rndis_lock_);
 
                     rndis_polling_ = false;
+
                     return false;
                 }
 
@@ -2203,6 +2226,7 @@ namespace astia::usb::xhci {
                 self->rndis_bulk_out_pending_  = false;
                 self->rndis_bulk_out_transfer_ = {};
                 self->rndis_active_tx_         = {};
+
                 // Do not reset the tx path from its own quiesce callback:
                 // reset() invokes this hook, so doing so would recurse and
                 // re-enter rndis_lock_ forever.
@@ -2250,7 +2274,7 @@ namespace astia::usb::xhci {
 
             bool read_ncm_host_mac(const device_model& device) {
                 const uint8_t* configuration = enumerator_.configuration_bytes();
-                const uint32_t total = device.configurations[0].total_length;
+                const uint32_t total         = device.configurations[0].total_length;
 
                 if (configuration == nullptr || total < 11)
                     return false;
@@ -2259,7 +2283,6 @@ namespace astia::usb::xhci {
 
                 for (uint32_t offset = 0; offset + 3 <= total;) {
                     const uint8_t length = configuration[offset];
-
                     if (length < 2)
                         break;
 
@@ -2267,6 +2290,7 @@ namespace astia::usb::xhci {
                     if (length >= 4 && configuration[offset + 1] == 0x24 &&
                         configuration[offset + 2] == 0x0f) {
                         string_index = configuration[offset + 3];
+
                         break;
                     }
 
@@ -2276,19 +2300,20 @@ namespace astia::usb::xhci {
                 if (string_index == 0)
                     return false;
 
-                uint8_t string[256]{};
-                const setup_packet request{
-                    0x80, 6, static_cast<uint16_t>(0x0300u | string_index), 0x0409,
-                    static_cast<uint16_t>(sizeof string)};
+                uint8_t            string[256]{};
+                const setup_packet request{0x80, 6,
+                                           static_cast<uint16_t>(0x0300u | string_index),
+                                           0x0409, static_cast<uint16_t>(sizeof string)};
 
-                const int received = control_transfer(
-                    slot_, request, device.descriptor.max_packet_size0, string,
-                    static_cast<uint16_t>(sizeof string));
+                const int received =
+                    control_transfer(slot_, request, device.descriptor.max_packet_size0,
+                                     string, static_cast<uint16_t>(sizeof string));
 
                 if (received < 4 || string[1] != 3)
                     return false;
 
                 uint8_t digits[12]{};
+
                 unsigned count = 0;
 
                 for (int index = 2; index + 1 < received && count < 12; index += 2) {
@@ -2306,8 +2331,8 @@ namespace astia::usb::xhci {
                     return false;
 
                 for (unsigned index = 0; index < 6; ++index) {
-                    ncm_host_mac_[index] = static_cast<uint8_t>(
-                        (digits[index * 2] << 4) | digits[index * 2 + 1]);
+                    ncm_host_mac_[index] = static_cast<uint8_t>((digits[index * 2] << 4) |
+                                                                digits[index * 2 + 1]);
                 }
 
                 return true;
@@ -2392,6 +2417,7 @@ namespace astia::usb::xhci {
 
                 rndis_device_.tx().set_quiesce(&controller::rndis_quiesce_tx, this);
                 rndis_device_.tx().set_kick(&controller::rndis_kick_tx, this);
+
                 return true;
             }
 
@@ -2427,13 +2453,14 @@ namespace astia::usb::xhci {
 
                 const uint8_t fallback[6] = {0x02, 0, 0, 0, 0, 1};
 
-                for (unsigned index = 0; index < sizeof ncm_host_mac_; ++index)
+                for (unsigned index = 0; index < sizeof ncm_host_mac_; ++index) {
                     ncm_host_mac_[index] = fallback[index];
+                }
 
                 (void) read_ncm_host_mac(device);
 
-                const setup_packet packet_filter{
-                    0x21, 0x43, 0x0c, pair.control->number, 0};
+                const setup_packet packet_filter{0x21, 0x43, 0x0c, pair.control->number,
+                                                 0};
 
                 (void) control_transfer(slot_, packet_filter,
                                         device.descriptor.max_packet_size0, nullptr, 0);
@@ -2444,20 +2471,22 @@ namespace astia::usb::xhci {
                 rndis_device_.set_mtu(1500);
                 rndis_device_.add_link_flags(astia::net::link_up);
                 rndis_device_.set_generation(1);
+
                 ncm_mode_    = false;
                 ecm_mode_    = true;
                 rndis_ready_ = true;
+
                 ecm_logs::info("ready");
 
                 rndis_device_.tx().set_quiesce(&controller::rndis_quiesce_tx, this);
                 rndis_device_.tx().set_kick(&controller::rndis_kick_tx, this);
+
                 return true;
             }
 
             bool register_rndis() {
                 const auto generated = astia::core::name::get_network<
                     astia::core::name::network::ethernet>();
-
                 if (!generated)
                     return false;
 
@@ -2467,6 +2496,7 @@ namespace astia::usb::xhci {
                     return false;
 
                 rndis_registered_ = true;
+
                 return true;
             }
 
@@ -2559,8 +2589,9 @@ namespace astia::usb::xhci {
                     identity /= 10;
                 } while (identity != 0);
 
-                while (count != 0)
+                while (count != 0) {
                     *cursor++ = digits[--count];
+                }
 
                 return cursor;
             }
@@ -2598,6 +2629,7 @@ namespace astia::usb::xhci {
                 const configuration_model& configuration = device.configurations[0];
 
                 rndis::interface_pair rndis_pair{};
+
                 if (rndis::find_interface_pair(configuration, rndis_pair) &&
                     rndis::valid_pair(rndis_pair)) {
                     protocol = function_protocol::rndis;
@@ -2606,6 +2638,7 @@ namespace astia::usb::xhci {
                 }
 
                 ncm::interface_pair ncm_pair{};
+
                 if (ncm::find_interface_pair(configuration, ncm_pair)) {
                     protocol = function_protocol::ncm;
 
@@ -2613,6 +2646,7 @@ namespace astia::usb::xhci {
                 }
 
                 ecm::interface_pair ecm_pair{};
+
                 if (ecm::find_interface_pair(configuration, ecm_pair)) {
                     protocol = function_protocol::ecm;
 
@@ -2630,13 +2664,16 @@ namespace astia::usb::xhci {
                 static astia::u32 next_usb_identity = 0;
                 const astia::u32  identity          = next_usb_identity++;
 
-                char  name[astia::hw::node::max_name] = "usb:";
+                char name[astia::hw::node::max_name] = "usb:";
+
                 char* cursor = append_identity(name + 4, identity);
-                *cursor      = '\0';
+
+                *cursor = '\0';
 
                 detach_function();
 
                 usb_node_ = astia::hw::make_usb_device(name, identity);
+
                 if (!usb_node_ || !astia::hw::usb_bus().add_child(usb_node_)) {
                     usb_node_ = {};
 
@@ -2683,6 +2720,7 @@ namespace astia::usb::xhci {
 
                 if (!usb_node_->add_child(function_node_)) {
                     function_node_ = {};
+
                     detach_usb_node();
 
                     return false;
@@ -2875,6 +2913,7 @@ namespace astia::usb::xhci {
             bool reset_port(uint8_t port, usb_speed& speed) override {
                 if (port == 0 || port > capabilities_.max_ports) {
                     log_value<xhci_logs>("port invalid", port);
+
                     return false;
                 }
 
@@ -2885,6 +2924,7 @@ namespace astia::usb::xhci {
 
                 if ((status & port_connected) == 0) {
                     log_value<xhci_logs>("port disconnected", port);
+
                     return false;
                 }
 
@@ -2901,6 +2941,7 @@ namespace astia::usb::xhci {
 
                 if ((status & port_reset) != 0 || (status & port_enabled) == 0) {
                     log_value<xhci_logs>("port reset failed", status);
+
                     return false;
                 }
 
@@ -2930,6 +2971,7 @@ namespace astia::usb::xhci {
                     break;
                 default:
                     log_value<xhci_logs>("port speed unsupported", value);
+
                     return false;
                 }
 
@@ -3004,8 +3046,9 @@ namespace astia::usb::xhci {
                     return -22;
 
                 if (length != 0 && (setup.request_type & 0x80u) == 0) {
-                    for (unsigned index = 0; index < length; ++index)
+                    for (unsigned index = 0; index < length; ++index) {
                         source[index] = buffer[index];
+                    }
                 }
 
                 doorbells_.write<uint32_t>(slot * 4, endpoint_control);
@@ -3103,6 +3146,7 @@ namespace astia::usb::xhci {
             bool enumerate(uint8_t port, device_model& result) {
                 if (!started_ || enumerating_) {
                     log_value<xhci_logs>("enumeration rejected", port);
+
                     return false;
                 }
 
@@ -3137,6 +3181,7 @@ namespace astia::usb::xhci {
                 const uint64_t bdf = static_cast<uint64_t>(device->bdf.bus) << 16 |
                                      static_cast<uint64_t>(device->bdf.device) << 8 |
                                      static_cast<uint64_t>(device->bdf.function);
+
                 log_value<xhci_logs>("pci bdf", bdf);
 
                 pci_                = device;
@@ -3145,6 +3190,7 @@ namespace astia::usb::xhci {
 
                 if (!astia::hw::pci_enable_bus_master(pci_)) {
                     xhci_logs::info("bus mastering failed");
+
                     return rollback_pci(), -19;
                 }
 
@@ -3154,6 +3200,7 @@ namespace astia::usb::xhci {
 
                 if (!astia::hw::pci_disable_msix(pci_)) {
                     xhci_logs::info("msi-x disable failed");
+
                     return rollback_pci(), -19;
                 }
 
@@ -3182,6 +3229,7 @@ namespace astia::usb::xhci {
 
                 if (mapped == 0 || size < 0x800) {
                     log_value<xhci_logs>("bar too small", size);
+
                     return rollback_pci(), -95;
                 }
 
@@ -3441,6 +3489,7 @@ namespace astia::usb::xhci {
                     return;
 
                 (void) astia::net::devices().unregister_device(rndis_device_);
+
                 rndis_registered_ = false;
             }
         };
@@ -3558,6 +3607,7 @@ namespace astia::usb::xhci {
             void stopped(const astia::hw::device_info& device) {
                 const auto& function =
                     static_cast<const astia::hw::usb_function&>(device);
+
                 auto* self = static_cast<controller*>(function.context());
 
                 if (self != nullptr)
@@ -3597,6 +3647,7 @@ namespace astia::usb::xhci {
                 const auto* pci = astia::hw::pci_device_info::get(info);
                 if (pci == nullptr) {
                     xhci_logs::info("probe has no PCI device");
+
                     co_return -ENODEV;
                 }
                 auto* stable = astia::hw::pci_devices().find(pci->device().bdf);
@@ -3673,6 +3724,7 @@ astia::core::task<void> module_main() {
 
     if (class_error != 0) {
         xhci_logs::info("class driver registration failed");
+
         co_return astia::error_t::eio;
     }
 
@@ -3682,5 +3734,6 @@ astia::core::task<void> module_main() {
             astia::hw::driver_resource_msix | astia::hw::driver_resource_async);
 
     log_value<xhci_logs>("driver registration result", static_cast<astia::u64>(result));
+
     co_return result == 0 ? astia::error_t::enone : astia::error_t::eio;
 }

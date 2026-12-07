@@ -58,6 +58,7 @@ namespace astia::usb::ecm {
 
             if (pair.control == nullptr && is_control_interface(value)) {
                 pair.control = &value;
+
                 continue;
             }
 

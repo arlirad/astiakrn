@@ -182,9 +182,11 @@ namespace {
         assert(value.start(&device) == 0);
 
         trb transfer{};
+
         transfer.control = trb_type_bits(trb_type::transfer_event) | trb_cycle;
 
         trb port_change{};
+
         port_change.control =
             trb_type_bits(trb_type::port_status_change_event) | trb_cycle;
 
@@ -201,6 +203,7 @@ namespace {
         assert((value.test_erdp() & (astia::u64{1} << 3)) != 0);
 
         trb event{};
+
         assert(value.test_take_event(event));
         assert(((event.control.get() >> 10) & 0x3fu) ==
                static_cast<unsigned>(trb_type::transfer_event));
