@@ -17,6 +17,8 @@
 #include "runnable_queue.hpp"
 #include "wake_policy.hpp"
 
+extern "C" void astia_epoll_expire_waiters(astia::u64 now_ticks) __attribute__((weak));
+
 namespace astia::mod {
     // Provided when the module registry is linked into the kernel. Host tests
     // that link the scheduler without modules see a null hook.
@@ -478,6 +480,10 @@ namespace astia::proc::scheduler {
         sys::io_poll_tick();
         futex_tick();
         proc::expire_signal_waiters();
+
+        if (astia_epoll_expire_waiters != nullptr)
+            astia_epoll_expire_waiters(arch::timer_ticks());
+
         proc::expire_alarms();
 
         thread* current = proc::current_thread();
