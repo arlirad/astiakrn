@@ -3,6 +3,7 @@
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/arch/timer.hpp>
 #include <astia/atomic.hpp>
+#include <astia/core/completion.hpp>
 #include <astia/core/name.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/core/task.hpp>
@@ -266,9 +267,19 @@ namespace astia::usb::xhci {
             astia::atomic<bool>   hotplug_running_{false};
             astia::atomic<bool>   hotplug_exited_{false};
             astia::atomic<bool>   port_change_pending_{false};
-            astia::atomic<bool>   service_pending_{false};
-            astia::atomic<bool>   service_running_{false};
-            astia::atomic<bool>   service_exited_{false};
+
+            // Bottom half: a single coroutine parked on `service_notify_`.
+            // The MSI-X handler, the TX kick and the poll timer only publish
+            // a work epoch; the scheduler's resume queue then runs the pass
+            // from task context, never from the interrupt itself.
+            astia::core::completion<astia::u32> service_notify_{};
+            astia::atomic<astia::u32> service_epoch_{0};
+            astia::atomic<astia::u32> service_consumed_{0};
+            astia::atomic<bool>       service_running_{false};
+            astia::atomic<bool>       service_exited_{false};
+            // Declared after `service_notify_` so the frame detaches from the
+            // completion before the completion itself is destroyed.
+            astia::core::task<void> service_task_{};
             bool                  hotplug_started_ = false;
             bool                  service_started_ = false;
             device_model          active_device_{};
@@ -583,28 +594,59 @@ namespace astia::usb::xhci {
                 }
             }
 
-            static void service_entry(void* context) {
-                auto* self = static_cast<controller*>(context);
+            /// Publish one unit of bottom-half work.  Safe from the MSI-X
+            /// handler, the poll timer and task context: the epoch keeps the
+            /// information even when the completion is momentarily not
+            /// awaitable, and the completion hands the parked coroutine to
+            /// the scheduler's resume queue exactly once per suspension.
+            void service_kick() {
+                const astia::u32 epoch =
+                    service_epoch_.fetch_add(1, astia::memory_order::acq_rel) + 1;
 
-                while (self->service_running_.load(astia::memory_order::acquire)) {
-                    if (!self->service_pending_.exchange(
-                            false, astia::memory_order::acq_rel)) {
-                        astia::module::yield();
+                (void) service_notify_.complete_deferred(epoch);
+            }
+
+            void service_pass() {
+                {
+                    astia::arch::interrupt_spinlock_guard guard(rndis_lock_);
+
+                    if (started_ && !quarantined_ && rndis_ready_)
+                        service_rndis_locked();
+                }
+
+                service_rx_queue();
+            }
+
+            /// Bottom-half loop.  The pass runs from the scheduler's
+            /// deferred-resume drain, so no worker thread spins for the
+            /// controller and the network stack never runs from the
+            /// interrupt itself.
+            static astia::core::task<void> service_loop(controller* self) {
+                for (;;) {
+                    const astia::u32 epoch =
+                        self->service_epoch_.load(astia::memory_order::acquire);
+
+                    self->service_consumed_.store(epoch, astia::memory_order::release);
+
+                    self->service_pass();
+
+                    if (!self->service_running_.load(astia::memory_order::acquire))
+                        break;
+
+                    // Rearm before sampling the epoch: a kick that lands in
+                    // between still bumps the epoch, so the loop cannot park
+                    // while work is outstanding.
+                    (void) self->service_notify_.rearm();
+
+                    if (self->service_epoch_.load(astia::memory_order::acquire) != epoch)
                         continue;
-                    }
 
-                    {
-                        astia::arch::interrupt_spinlock_guard guard(self->rndis_lock_);
-
-                        if (self->started_ && !self->quarantined_ &&
-                            self->rndis_ready_)
-                            self->service_rndis_locked();
-                    }
-
-                    self->service_rx_queue();
+                    (void) co_await self->service_notify_;
                 }
 
                 self->service_exited_.store(true, astia::memory_order::release);
+
+                co_return astia::error_t::enone;
             }
 
             bool start_service() {
@@ -614,12 +656,20 @@ namespace astia::usb::xhci {
                 service_exited_.store(false, astia::memory_order::release);
                 service_running_.store(true, astia::memory_order::release);
 
-                if (!astia::module::start_thread(service_entry, this)) {
+                service_task_ = service_loop(this);
+
+                if (!service_task_.valid()) {
                     service_running_.store(false, astia::memory_order::release);
+                    service_exited_.store(true, astia::memory_order::release);
+
                     return false;
                 }
 
+                // Runs the initial pass, then parks on the completion.
+                service_task_.resume();
+
                 service_started_ = true;
+
                 return true;
             }
 
@@ -629,9 +679,12 @@ namespace astia::usb::xhci {
                 if (!service_started_)
                     return;
 
+                service_kick();
+
                 while (!service_exited_.load(astia::memory_order::acquire))
                     astia::module::yield();
 
+                service_task_.reset();
                 service_started_ = false;
             }
 
@@ -1022,18 +1075,25 @@ namespace astia::usb::xhci {
 
                 irq_depth_.fetch_add(1, astia::memory_order::acq_rel);
 
-                astia::arch::interrupt_spinlock_guard guard(event_lock_);
+                {
+                    astia::arch::interrupt_spinlock_guard guard(event_lock_);
 
-                // Acknowledge the interrupter first, so an event that lands
-                // during the drain raises a fresh interrupt instead of being
-                // folded into this one.
-                const uint32_t iman = runtime_.read<uint32_t>(0x00);
+                    // Acknowledge the interrupter first, so an event that
+                    // lands during the drain raises a fresh interrupt instead
+                    // of being folded into this one.
+                    const uint32_t iman = runtime_.read<uint32_t>(0x00);
 
-                runtime_.write<uint32_t>(
-                    0x00, iman | interrupter_pending | interrupter_enable);
+                    runtime_.write<uint32_t>(
+                        0x00, iman | interrupter_pending | interrupter_enable);
 
-                drain_events();
-                service_pending_.store(true, astia::memory_order::release);
+                    drain_events();
+                }
+
+                // Publishes the bottom half outside `event_lock_`: the
+                // fallback path inside complete_deferred() may resume the
+                // coroutine inline, and the pass must not run under the
+                // event-ring lock.
+                service_kick();
 
                 irq_depth_.fetch_sub(1, astia::memory_order::release);
             }
@@ -2057,19 +2117,18 @@ namespace astia::usb::xhci {
 
                     service = self->service_started_;
 
-                    if (service)
-                        self->service_pending_.store(
-                            true, astia::memory_order::release);
-                    else
+                    if (!service)
                         self->service_rndis_locked();
                 }
 
-                if (!service)
+                if (service)
+                    self->service_kick();
+                else
                     self->service_rx_queue();
 
                 // The 100 ms timer is the safety net for controllers whose
                 // transfer interrupts never arrive; it must keep rearming even
-                // when the completion thread exists.
+                // when the bottom half exists.
                 (void) self->start_rndis_polling();
             }
 
@@ -2110,7 +2169,7 @@ namespace astia::usb::xhci {
             static void rndis_kick_tx(void* context) {
                 auto* self = static_cast<controller*>(context);
 
-                self->service_pending_.store(true, astia::memory_order::release);
+                self->service_kick();
             }
 
             static void rndis_quiesce_tx(void* context) {
@@ -3105,7 +3164,7 @@ namespace astia::usb::xhci {
                     return false;
 
                 if (!start_service())
-                    astia::module::log("usb", "service thread unavailable");
+                    astia::module::log("usb", "service coroutine unavailable");
 
                 // A device already present at boot is attached before the first
                 // timer tick so an early USB keyboard still works.
