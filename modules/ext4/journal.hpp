@@ -30,14 +30,16 @@ namespace astia::ext4 {
 
     class journal {
         public:
-        bool open(volume& v, u32 inode_number);
-        bool present() const;
-        bool supported() const;
-        bool requires_recovery() const;
-        bool recover(volume& v);
-        bool enable_checksums(volume& v);
-        u32  sequence() const;
-        u32  head() const;
+        bool             open(volume& v, u32 inode_number);
+        core::task<bool> open_async(volume& v, u32 inode_number,
+                                    core::cltoken token = {});
+        bool             present() const;
+        bool             supported() const;
+        bool             requires_recovery() const;
+        bool             recover(volume& v);
+        bool             enable_checksums(volume& v);
+        u32              sequence() const;
+        u32              head() const;
 
         bool             begin(volume& v);
         bool             stage(volume& v, u64 fs_block, const void* data);

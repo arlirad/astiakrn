@@ -15,7 +15,7 @@ namespace astia::fs {
 
         /// /tmp is a tmpfs mounted on top of the root, not part of it.  The
         /// root archive owns the mount point; the kernel never creates it.
-        bool mount_boot_tmpfs() {
+        core::task<bool> mount_boot_tmpfs() {
             constexpr char path[] = "/tmp";
 
             const file_type type = node_type_sync(path);
@@ -23,22 +23,24 @@ namespace astia::fs {
             if (type == directory_unknown) {
                 logs::error("initrd: /tmp mount point is missing");
 
-                return false;
+                co_return false;
             }
 
             if (type != directory_dir) {
                 logs::error("initrd: /tmp is not a directory");
 
-                return false;
+                co_return false;
             }
 
-            if (mount_type("tmpfs", path) != 0) {
+            auto mounted = co_await mount_type_async("tmpfs", path);
+
+            if (!mounted || mounted.value != 0) {
                 logs::error("initrd: /tmp mount failed");
 
-                return false;
+                co_return false;
             }
 
-            return true;
+            co_return true;
         }
     } // namespace
 
@@ -54,7 +56,7 @@ namespace astia::fs {
             // There is no root filesystem to validate mount points against.
             // Keep the boot window open and give the self-test namespace its
             // /tmp: a headless kernel has no archive to carry the directory.
-            (void) mount_type("tmpfs", "/tmp");
+            (void) co_await mount_type_async("tmpfs", "/tmp");
 
             co_return astia::error_t::enone;
         }
@@ -111,7 +113,9 @@ namespace astia::fs {
                 co_return astia::error_t::eio;
             }
 
-            if (mount_type("overlay", "/") != 0) {
+            auto mounted = co_await mount_type_async("overlay", "/");
+
+            if (!mounted || mounted.value != 0) {
                 logs::error("initrd: overlay mount failed");
 
                 co_return astia::error_t::eio;
@@ -121,10 +125,14 @@ namespace astia::fs {
 
             seal_boot_mounts();
 
-            co_return (mount_boot_tmpfs()) ? astia::error_t::enone : astia::error_t::eio;
+            auto tmpfs = co_await mount_boot_tmpfs();
+
+            co_return tmpfs&& tmpfs.value ? astia::error_t::enone : astia::error_t::eio;
         }
 
-        if (mount_type("initrd", "/") != 0) {
+        auto root_mount = co_await mount_type_async("initrd", "/");
+
+        if (!root_mount || root_mount.value != 0) {
             logs::error("initrd: mount failed");
 
             co_return astia::error_t::eio;
@@ -132,7 +140,9 @@ namespace astia::fs {
 
         seal_boot_mounts();
 
-        co_return (mount_boot_tmpfs()) ? astia::error_t::enone : astia::error_t::eio;
+        auto tmpfs = co_await mount_boot_tmpfs();
+
+        co_return tmpfs&& tmpfs.value ? astia::error_t::enone : astia::error_t::eio;
     }
 } // namespace astia::fs
 
