@@ -229,6 +229,11 @@ namespace astia::usb::xhci {
             uint16_t                  ncm_out_alignment_            = 4;
             uint16_t                  ncm_out_datagrams_            = 40;
             uint8_t                   ncm_host_mac_[6]              = {0x02, 0, 0, 0, 0, 1};
+            static constexpr unsigned rndis_dispatch_count = 4;
+            static constexpr unsigned rndis_dispatch_size  = 2048;
+            uint8_t                   rndis_dispatch_[rndis_dispatch_count]
+                                                     [rndis_dispatch_size]{};
+            unsigned                  rndis_dispatch_next_ = 0;
             uint8_t                   rndis_bulk_out_id_            = 0;
             uint16_t                  rndis_bulk_in_packet_         = 0;
             uint16_t                  rndis_bulk_out_packet_        = 0;
@@ -1994,21 +1999,38 @@ namespace astia::usb::xhci {
                                 }
                             }
 
-                            if (packet_valid) {
-                                rndis_rx_owned_ = true;
+                            if (packet_valid && data_length <= rndis_dispatch_size) {
+                                // The network stack may drop a packet without
+                                // recycling it (multicast, unsupported
+                                // protocol, ...).  Hand it a private copy and
+                                // immediately resubmit the DMA buffer; tying
+                                // RX progress to the stack's recycle callback
+                                // stops all further receives after the first
+                                // dropped frame.
+                                uint8_t* target =
+                                    rndis_dispatch_[rndis_dispatch_next_];
+
+                                rndis_dispatch_next_ =
+                                    (rndis_dispatch_next_ + 1) % rndis_dispatch_count;
+
+                                for (uint32_t index = 0; index < data_length;
+                                     ++index)
+                                    target[index] =
+                                        rndis_rx_buffer_[data_offset + index];
+
                                 astia::net::packet_view packet{};
                                 packet.first = astia::span<const astia::u8>(
-                                    rndis_rx_buffer_ + data_offset, data_length);
+                                    target, data_length);
                                 packet.length      = data_length;
                                 packet.wire_length = data_length;
-                                packet.owner       = this;
-                                packet.recycle     = &controller::rndis_recycle_rx;
+                                packet.owner       = nullptr;
+                                packet.recycle     = nullptr;
                                 rndis_device_.dispatch_rx(packet);
                             }
                         }
 
-                        if (!rndis_rx_owned_)
-                            (void) submit_rndis_rx();
+                        rndis_rx_owned_ = false;
+                        (void) submit_rndis_rx();
                     }
                     else if (endpoint == rndis_bulk_out_id_ && rndis_bulk_out_pending_) {
                         astia::module::log_u64(
