@@ -1,4 +1,5 @@
 #include <astia/arch/layout.hpp>
+#include <astia/arch/mmio.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/log.hpp>
 
@@ -124,30 +125,36 @@ ASTIA_TEST(pci_mmio_owner_map_and_exact_release) {
     configured();
 
     constexpr astia::u64 physical = 0x1'0000'0000ull;
-    astia::u64           va       = 0;
 
-    ASTIA_CHECK(pci_mmio_owner_map(physical, 0x1000, false, va));
-    ASTIA_CHECK(va == kernel_base + physical);
-    ASTIA_CHECK(!pci_mmio_owner_map(physical, 0x1000, false, va));
+    astia::arch::pci_mmio_mapping mapping{};
 
-    pci_mmio_owner_unmap(va, 0x1000);
-    ASTIA_CHECK(pci_mmio_owner_map(physical, 0x1000, false, va));
-    pci_mmio_owner_unmap(va, 0x1000);
+    ASTIA_CHECK(pci_mmio_owner_map(physical, 0x1000, false, mapping));
+    ASTIA_CHECK(mapping.physical == physical);
+    ASTIA_CHECK(mapping.virtual_address == kernel_base + physical);
+    ASTIA_CHECK(mapping.mapped_base == kernel_base + physical);
+
+    const astia::u64 first = mapping.virtual_address;
+
+    ASTIA_CHECK(!pci_mmio_owner_map(physical, 0x1000, false, mapping));
+
+    pci_mmio_owner_unmap(first, 0x1000);
+    ASTIA_CHECK(pci_mmio_owner_map(physical, 0x1000, false, mapping));
+    pci_mmio_owner_unmap(mapping.virtual_address, 0x1000);
 }
 
 ASTIA_TEST(pci_mmio_owner_capacity_is_enforced) {
     reset_fake_page_map();
     configured();
 
-    astia::u64 va = 0;
+    astia::arch::pci_mmio_mapping mapping{};
 
     for (astia::u32 index = 0; index < pci_mmio_owner_capacity; ++index) {
-        ASTIA_CHECK(
-            pci_mmio_owner_map(0x1'0000'0000ull + index * 0x2000, 0x1000, false, va));
+        ASTIA_CHECK(pci_mmio_owner_map(0x1'0000'0000ull + index * 0x2000, 0x1000, false,
+                                       mapping));
     }
 
     ASTIA_CHECK(!pci_mmio_owner_map(0x1'0000'0000ull + pci_mmio_owner_capacity * 0x2000,
-                                    0x1000, false, va));
+                                    0x1000, false, mapping));
 }
 
 ASTIA_TEST(pci_mmio_owner_partial_map_rolls_back) {
@@ -156,15 +163,26 @@ ASTIA_TEST(pci_mmio_owner_partial_map_rolls_back) {
 
     fake_fail_on_map_call = 2;
 
-    astia::u64 va = 0;
+    astia::arch::pci_mmio_mapping mapping{};
 
-    ASTIA_CHECK(!pci_mmio_owner_map(0x1'0000'0000ull, 0x2000, false, va));
+    ASTIA_CHECK(!pci_mmio_owner_map(0x1'0000'0000ull, 0x2000, false, mapping));
     ASTIA_CHECK(fake_unmap_calls == 1);
 
     fake_fail_on_map_call = ~astia::u32{0};
 
-    ASTIA_CHECK(pci_mmio_owner_map(0x1'0000'0000ull, 0x2000, false, va));
-    pci_mmio_owner_unmap(va, 0x2000);
+    ASTIA_CHECK(pci_mmio_owner_map(0x1'0000'0000ull, 0x2000, false, mapping));
+    pci_mmio_owner_unmap(mapping.virtual_address, 0x2000);
+}
+
+ASTIA_TEST(pci_mmio_owner_rejects_unencodable_physical) {
+    reset_fake_page_map();
+    configured();
+
+    astia::arch::pci_mmio_mapping mapping{};
+
+    ASTIA_CHECK(
+        !pci_mmio_owner_map((astia::u64{1} << 52) + 0x1000, 0x1000, false, mapping));
+    ASTIA_CHECK(fake_map_calls == 0);
 }
 
 ASTIA_TEST(pci_mmio_owner_borrow_and_high_rejection) {
@@ -214,18 +232,77 @@ ASTIA_TEST(pci_mmio_owner_pci_generic_conflict_and_release_orders) {
     ASTIA_CHECK(pci_mmio_owner_borrow_status(physical, 0x1000) ==
                 mmio_borrow_status::generic_owned);
 
-    astia::u64 va = 0;
+    astia::arch::pci_mmio_mapping mapping{};
 
-    ASTIA_CHECK(!pci_mmio_owner_map(physical, 0x1000, false, va));
+    ASTIA_CHECK(!pci_mmio_owner_map(physical, 0x1000, false, mapping));
     pci_mmio_owner_release_generic(0xffffc00000001000ull, 0x1000);
 
-    ASTIA_CHECK(pci_mmio_owner_map(physical, 0x1000, false, va));
+    ASTIA_CHECK(pci_mmio_owner_map(physical, 0x1000, false, mapping));
     ASTIA_CHECK(pci_mmio_owner_borrow_status(physical, 0x1000) ==
                 mmio_borrow_status::pci_owned);
     ASTIA_CHECK(pci_mmio_owner_reserve_generic(physical, 0x1000, 0xffffc00000002000ull) ==
                 mmio_reserve_result::busy);
-    pci_mmio_owner_unmap(va, 0x1000);
+    pci_mmio_owner_unmap(mapping.virtual_address, 0x1000);
     ASTIA_CHECK(pci_mmio_owner_reserve_generic(physical, 0x1000, 0xffffc00000003000ull) ==
                 mmio_reserve_result::ok);
     pci_mmio_owner_release_generic(0xffffc00000003000ull, 0x1000);
+}
+
+ASTIA_TEST(pci_mmio_owner_maps_bar_above_direct_map) {
+    reset_fake_page_map();
+    configured();
+
+    constexpr astia::u64 physical = 0xc000004000ull;
+    constexpr astia::u64 size     = 0x4000;
+    constexpr astia::u64 page     = 0x1000;
+
+    const astia::arch::mmio_window_bounds window = astia::arch::pci_high_window();
+
+    astia::arch::pci_mmio_mapping mapping{};
+
+    ASTIA_CHECK(pci_mmio_owner_map(physical, size, false, mapping));
+    ASTIA_CHECK(mapping.physical == physical);
+    ASTIA_CHECK(mapping.size == size);
+    ASTIA_CHECK(mapping.virtual_address >= window.base &&
+                mapping.virtual_address < window.limit);
+    ASTIA_CHECK(mapping.mapped_base == mapping.virtual_address);
+    ASTIA_CHECK((mapping.virtual_address & (page - 1)) == 0);
+
+    // The direct-map alias is not used for a BAR above the window.
+    ASTIA_CHECK(fake_page_map.translate(kernel_base + physical) ==
+                astia::arch::page_map::invalid);
+
+    for (astia::u64 offset = 0; offset < size; offset += page) {
+        ASTIA_CHECK(fake_page_map.translate(mapping.virtual_address + offset) ==
+                    physical + offset);
+    }
+
+    pci_mmio_owner_unmap(mapping.virtual_address, size);
+    ASTIA_CHECK(fake_page_map.translate(mapping.virtual_address) ==
+                astia::arch::page_map::invalid);
+
+    // The released range is reused rather than leaked.
+    astia::arch::pci_mmio_mapping again{};
+
+    ASTIA_CHECK(pci_mmio_owner_map(physical, size, false, again));
+    ASTIA_CHECK(again.virtual_address == mapping.virtual_address);
+    pci_mmio_owner_unmap(again.virtual_address, size);
+}
+
+ASTIA_TEST(pci_mmio_owner_high_window_allocates_distinct_ranges) {
+    reset_fake_page_map();
+    configured();
+
+    constexpr astia::u64 first_physical  = 0xc000004000ull;
+    constexpr astia::u64 second_physical = 0xc00000c000ull;
+
+    astia::arch::pci_mmio_mapping first{};
+    astia::arch::pci_mmio_mapping second{};
+
+    ASTIA_CHECK(pci_mmio_owner_map(first_physical, 0x4000, false, first));
+    ASTIA_CHECK(pci_mmio_owner_map(second_physical, 0x2000, false, second));
+    ASTIA_CHECK(second.virtual_address >= first.virtual_address + 0x4000);
+
+    pci_mmio_owner_unmap(first.virtual_address, 0x4000);
+    pci_mmio_owner_unmap(second.virtual_address, 0x2000);
 }

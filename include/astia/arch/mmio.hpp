@@ -11,6 +11,11 @@ namespace astia::arch {
 
     mmio_window_bounds mmio_window();
 
+    /// Virtual window for PCI BARs whose physical address cannot use the
+    /// direct map (`kernel_base + phys`). `base` is page aligned and `limit`
+    /// is exclusive; {0, 0} when the architecture has no such window.
+    mmio_window_bounds pci_high_window();
+
     /// Strict uncached device MMIO flags. PCD+PWT with the PAT bit clear
     /// selects PAT entry 3, which is UC under the reset-compatible IA32_PAT.
     constexpr page_flags mmio_device_page_flags() {
@@ -77,8 +82,19 @@ namespace astia::arch {
     /// False when no matching generic reservation is live; nothing changes.
     bool mmio_release_generic(u64 virtual_address, u64 mapped_bytes);
 
+    /// Result of mapping an owning PCI BAR: both addresses are published so
+    /// callers never have to infer one from the other (a BAR above the direct
+    /// map gets a virtual address unrelated to its physical one).
+    struct pci_mmio_mapping {
+        u64 physical        = 0;
+        u64 virtual_address = 0;
+        u64 mapped_base     = 0;
+        u64 size            = 0;
+    };
+
     /// Map an owning PCI BAR through the fail-closed arch PCI mapper.
-    bool pci_mmio_map(u64 physical, u64 size, bool prefetchable, u64& virtual_address);
+    bool pci_mmio_map(u64 physical, u64 size, bool prefetchable,
+                      pci_mmio_mapping& mapping);
 
     /// Release an owning PCI BAR mapping returned by `pci_mmio_map`.
     void pci_mmio_unmap(u64 virtual_address, u64 size);

@@ -26,6 +26,8 @@
 
 #if defined(ASTIA_MODULE_HOST_TEST)
 #include <pthread.h>
+#else
+#include "../proc/scheduler.hpp"
 #endif
 
 #include "../sys/user_mem.hpp"
@@ -1622,7 +1624,6 @@ namespace astia::mod {
             return nullptr;
 
         auto* token = new (std::nothrow) module_id(id);
-
         if (token == nullptr) {
             (void) release(id);
 
@@ -2048,6 +2049,23 @@ namespace astia::module {
 
     int callback_context() {
         return arch::cpu::in_interrupt() ? 1 : 0;
+    }
+
+    bool start_thread(void (*entry)(void*), void* argument) {
+#ifdef ASTIA_MODULE_HOST_TEST
+        (void) entry;
+        (void) argument;
+
+        return false;
+#else
+        return entry != nullptr && proc::scheduler::spawn_kernel(entry, argument);
+#endif
+    }
+
+    void yield() {
+#ifndef ASTIA_MODULE_HOST_TEST
+        proc::scheduler::yield();
+#endif
     }
 } // namespace astia::module
 

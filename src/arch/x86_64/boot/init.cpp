@@ -269,8 +269,9 @@ namespace astia::arch {
         return x86_64::pci_mmio_owner_release_generic(virtual_address, mapped_bytes);
     }
 
-    bool pci_mmio_map(u64 physical, u64 size, bool prefetchable, u64& virtual_address) {
-        return x86_64::pci_mmio_owner_map(physical, size, prefetchable, virtual_address);
+    bool pci_mmio_map(u64 physical, u64 size, bool prefetchable,
+                      pci_mmio_mapping& mapping) {
+        return x86_64::pci_mmio_owner_map(physical, size, prefetchable, mapping);
     }
 
     void pci_mmio_unmap(u64 virtual_address, u64 size) {

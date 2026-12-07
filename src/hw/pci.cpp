@@ -863,16 +863,16 @@ namespace astia::hw {
         if (!reserve_resource(device, index))
             return false;
 
-        u64 virtual_address = 0;
+        arch::pci_mmio_mapping mapping{};
 
         if (!mmio_map(device.bars[index].address, device.bars[index].size,
-                      device.bars[index].prefetchable, virtual_address)) {
+                      device.bars[index].prefetchable, mapping)) {
             release_resource(device.bdf, index);
 
             return false;
         }
 
-        device.bars[index].mapped       = virtual_address;
+        device.bars[index].mapped       = mapping.virtual_address;
         device.bars[index].mapped_valid = true;
 
         return true;

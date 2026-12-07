@@ -1,4 +1,4 @@
-# USB xHCI HID keyboard module
+# USB xHCI HID keyboard and Android networking module
 
 This directory contains a bounded C++ USB host stack and an ET_REL xHCI PCI
 driver. `usb_protocol.hpp` owns the typed host-side USB model: little-endian
@@ -10,15 +10,19 @@ interfaces, requests boot protocol, decodes eight-byte boot reports, rejects
 malformed and rollover reports without inventing key events, and maps usage
 transitions to tty bytes and ANSI controls.
 
-`xhci.hpp` exposes setup-packet, TRB, control-ring, interrupt-ring,
-asynchronous cancellation, deferred interrupt, and enumeration session APIs.
+`xhci.hpp` exposes setup-packet, TRB, control-ring, interrupt-ring, bulk
+endpoint rings, asynchronous cancellation, deferred interrupt, and enumeration
+session APIs.
 The xHCI module enables bus mastering, allocates page-aligned DMA rings and
 contexts, resets a port, enables a slot, performs Address Device and control
 transfers, configures a HID interrupt endpoint, requests boot protocol, and
 routes decoded input through the kernel's selected `/dev/ttv0` backend. The
-interrupt endpoint is serviced by a 1 ms polling timer: the driver keeps MSI-X
-masked so the event ring stays under explicit software control. The serial
-fallback remains independent.
+interrupt endpoint is serviced by a 1 ms polling timer. Port attach and detach
+are interrupt driven: the driver programs the controller's MSI-X vector, enables
+interrupter 0, drains completed events into a software queue in the handler, and
+wakes the hotplug worker on Port Status Change events. Transfer completions stay
+with their existing polling consumers, and a 250 ms port scan remains as a
+fallback when MSI-X is unavailable. The serial fallback remains independent.
 
 The parser rejects truncated and zero-length descriptors, invalid standard
 lengths, malformed HID descriptors, endpoint zero descriptors, reserved
@@ -37,3 +41,31 @@ QMP, and requires `USB_KEYS:abc` from the reader. It attaches a QEMU
 `qemu-xhci` controller and `usb-kbd` device, so it exercises the complete
 enumeration → HID boot protocol → interrupt polling → tty path. The
 `usb_qemu_keyboard_vga_smoke` target remains a lightweight topology check.
+
+## Android USB tethering
+
+The module supports Android's Remote NDIS (RNDIS) and CDC Network Control
+Model (NCM) USB networking interfaces. Older Android devices commonly use
+RNDIS; recent Pixel phones use NCM. Both paths initialize the phone and carry
+ordinary Ethernet II frames over bulk endpoints into the shared `eth` and `ip`
+modules.
+
+Enable **Settings → Network & internet → Hotspot & tethering → USB tethering**
+on the Pixel. The controller reports port status changes through its event ring,
+so the phone may be plugged in before or after boot; attaching it enumerates the
+device and registers `eth0`, and unplugging tears the interface down again. If
+the MSI-X route cannot be set up, the same worker falls back to a 250 ms port
+scan. Load `usb.km`, `eth.km`, `ip.km`, `udp.km`, and `tcp.km` from the initrd.
+`netctl link` should then show an interface such as `eth0`.
+
+The development initrd includes `dhcpcd`; configure it for the new interface
+after `netctl link` shows it. Modern Pixel builds commonly use a
+`10.114.35.0/24` tethering network, while older Android builds commonly use
+`192.168.42.0/24`, so DHCP is preferable:
+
+```sh
+dhcpcd -1 eth0
+```
+
+If DHCP is unavailable, check the phone's tethering subnet and gateway before
+using `netctl` to set them manually.

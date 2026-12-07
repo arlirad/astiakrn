@@ -2,6 +2,7 @@
 #pragma once
 
 #include <astia/hw/pci.hpp>
+#include <astia/log.hpp>
 #include <astia/mm/dma_buffer.hpp>
 #include <astia/module.hpp>
 
@@ -225,7 +226,17 @@ namespace astia::mm {
     }
 } // namespace astia::mm
 
+namespace astia::log::detail {
+    void prefix(record_builder&, level, const char*, u32) {}
+
+    void emit(level, const char*, u32) {}
+} // namespace astia::log::detail
+
 namespace astia::core {
+    bool schedule_resume(std::coroutine_handle<>, u64) {
+        return false;
+    }
+
     void cancel_resume(std::coroutine_handle<>, u64) {}
 
     namespace detail {
@@ -251,6 +262,10 @@ namespace astia::arch {
     }
 
     u32 timer_hz() {
+        return 0;
+    }
+
+    u64 timer_ticks() {
         return 0;
     }
 } // namespace astia::arch
@@ -288,6 +303,32 @@ namespace astia::hw {
 
     mm::shptr<usb_device> make_usb_device(const char*, u32) {
         return {};
+    }
+
+    mm::shptr<usb_function> make_usb_function(const char*, u32, usb_function_kind) {
+        return {};
+    }
+
+    const void* usb_function::tag() {
+        static const int marker = 0;
+
+        return &marker;
+    }
+
+    driver_registry& drivers() {
+        static driver_registry value;
+
+        return value;
+    }
+
+    i64 driver_registry::bind_device_sync(mm::shptr<device_info>, device_handle& out) {
+        out = {};
+
+        return -19;
+    }
+
+    i64 driver_registry::unbind_sync(device_handle) {
+        return 0;
     }
 } // namespace astia::hw
 
@@ -347,10 +388,69 @@ namespace astia::hw {
     u16 pci_read16(const pci_device&, u16) {
         return 0;
     }
+
+    pci_msix_route::~pci_msix_route() = default;
+
+    pci_msix_route& pci_msix_route::operator=(pci_msix_route&&) noexcept = default;
+
+    bool pci_msix_route::request(pci_device&, arch::interrupt_vector_handler, void*) {
+        return false;
+    }
+
+    bool pci_msix_route::program() {
+        return false;
+    }
+
+    bool pci_msix_route::enable() {
+        return false;
+    }
+
+    bool pci_msix_route::unmask() {
+        return false;
+    }
+
+    bool pci_msix_route::disable() {
+        return false;
+    }
+
+    bool pci_msix_route::release() {
+        return false;
+    }
+
+    bool pci_msix_request(pci_device*, arch::interrupt_vector_handler, void*,
+                          pci_msix_route*) {
+        return false;
+    }
+
+    bool pci_msix_program(pci_msix_route*) {
+        return false;
+    }
+
+    bool pci_msix_enable(pci_msix_route*) {
+        return false;
+    }
+
+    bool pci_msix_unmask(pci_msix_route*) {
+        return false;
+    }
+
+    bool pci_msix_disable(pci_msix_route*) {
+        return false;
+    }
+
+    bool pci_msix_release(pci_msix_route*) {
+        return true;
+    }
 } // namespace astia::module
 
 namespace astia::module {
     void log(const char*, const char*) {}
 
     void log_u64(const char*, const char*, u64) {}
+
+    bool start_thread(void (*)(void*), void*) {
+        return false;
+    }
+
+    void yield() {}
 } // namespace astia::module

@@ -23,4 +23,12 @@ namespace astia::arch {
     mmio_window_bounds mmio_window() {
         return {0xFFFFC00000000000ull, 0xFFFFF00000000000ull};
     }
+
+    // BARs above the direct-map limit cannot be reached through
+    // `kernel_base + phys`; they are mapped in the free top-level slots
+    // between the generic MMIO window (ends at slot 480) and the recursive
+    // window (slot 510).  The base is derived from `mmio_window()`'s limit.
+    mmio_window_bounds pci_high_window() {
+        return {0xFFFFF00000000000ull, 0xFFFFFF0000000000ull};
+    }
 } // namespace astia::arch

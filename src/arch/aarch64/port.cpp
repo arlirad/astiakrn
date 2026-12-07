@@ -113,11 +113,16 @@ namespace astia::arch {
         return {kernel_base, kernel_base + 0x400000000000ull};
     }
 
+    // No high-BAR window yet (the port has no page_map or PCI host).
+    mmio_window_bounds pci_high_window() {
+        return {0, 0};
+    }
+
     bool write_combining_supported() {
         return false;
     }
 
-    bool pci_mmio_map(u64, u64, bool, u64&) {
+    bool pci_mmio_map(u64, u64, bool, pci_mmio_mapping&) {
         return false;
     }
 
