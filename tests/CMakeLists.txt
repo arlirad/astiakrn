@@ -365,6 +365,14 @@ astia_add_host_test(astia_completion_test
         support/resume_queue_host.cpp)
 astia_add_host_test(astia_atomic_test atomic_test.cpp)
 astia_add_test_label(astia_atomic_test "deterministic;core")
+astia_add_host_test(astia_partition_test
+        partition_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/partitions.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp)
+target_compile_options(astia_partition_test PRIVATE -ffunction-sections -fdata-sections)
+target_link_options(astia_partition_test PRIVATE -Wl,--gc-sections)
+astia_add_test_label(astia_partition_test "blk;host;deterministic")
 astia_add_host_test(astia_sem_test sem_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
         support/resume_queue_host.cpp)
