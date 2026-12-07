@@ -8,12 +8,19 @@
 #include <astia/core/task.hpp>
 #include <astia/core/timer.hpp>
 #include <astia/hw/pci.hpp>
+#include <astia/log.hpp>
 #include <astia/module.hpp>
 #include <astia/net/bus.hpp>
 #include <astia/net/registry.hpp>
 
 #include "rtl8139_protocol.hpp"
 #include "rtl8139_teardown.hpp"
+
+namespace {
+    using rtl8139_logs     = astia::log::context<"rtl8139">;
+    using rtl8139_irq      = rtl8139_logs::child<"irq">;
+    using rtl8139_selftest = rtl8139_logs::child<"selftest">;
+} // namespace
 
 namespace {
     using astia::mm::dma_buffer;
@@ -211,7 +218,8 @@ namespace {
         static void intx_leave(void*) {}
 
         static void report_intx_deferred(astia::u8 line) {
-            astia::module::log_u64("rtl8139", "intx unregister deferred", line);
+            rtl8139_irq::info("%s=%llu", "intx unregister deferred",
+                              static_cast<unsigned long long>(line));
         }
 
         static const intx_ops& intx_operations() {
@@ -546,13 +554,13 @@ namespace {
 
             if (state() == device_state::probed_no_irq) {
                 _registers.write16(register_offset::interrupt_mask, 0);
-                astia::module::log("rtl8139", "polling rx fallback");
+                rtl8139_irq::info("polling rx fallback");
                 start_polling();
             }
 
             guard.committed = true;
 
-            astia::module::log("rtl8139", "probe ok");
+            rtl8139_logs::info("probe ok");
 
             return 0;
         }
@@ -776,7 +784,8 @@ namespace {
 
             const int submitted = _net_device.tx().submit(request);
             if (submitted != 0) {
-                astia::module::log_u64("rtl8139", "public tx submit failed", submitted);
+                rtl8139_selftest::info("%s=%llu", "tx submit failed",
+                                       static_cast<unsigned long long>(submitted));
 
                 return 0;
             }
@@ -784,24 +793,24 @@ namespace {
             tx_request active{};
 
             if (!_net_device.tx().dequeue(active)) {
-                astia::module::log("rtl8139", "public tx dequeue failed");
+                rtl8139_selftest::info("tx dequeue failed");
 
                 return 0;
             }
 
             if (!_net_device.tx().complete(active, 0)) {
-                astia::module::log("rtl8139", "public tx complete failed");
+                rtl8139_selftest::info("tx complete failed");
 
                 return 0;
             }
 
             if (_net_device.tx().poll() != 1 || _tx_selftest_reclaimed != 1) {
-                astia::module::log("rtl8139", "public tx reclaim failed");
+                rtl8139_selftest::info("tx reclaim failed");
 
                 return 0;
             }
 
-            astia::module::log("rtl8139", "public tx selftest ok");
+            rtl8139_selftest::info("tx selftest ok");
 
             return 1;
         }
@@ -879,7 +888,7 @@ class rtl8139_driver final : public astia::hw::driver {
 
     astia::core::task<void> remove(const astia::hw::device_info&) override {
         if (controller.detach_process() != 0) {
-            astia::module::log("rtl8139", "detach deferred: irq dispatch in flight");
+            rtl8139_logs::info("detach deferred: irq dispatch in flight");
 
             co_return astia::error_t::ebusy;
         }

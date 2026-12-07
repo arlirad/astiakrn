@@ -4,6 +4,7 @@
 #include <astia/dev/pty.hpp>
 #include <astia/fs/device_node.hpp>
 #include <astia/fs/namespace.hpp>
+#include <astia/log.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/proc/terminal.hpp>
 #include <astia/strings.hpp>
@@ -13,6 +14,10 @@
 #include <astia/error.hpp>
 #include <astia/module.hpp>
 #endif
+
+namespace {
+    using devfs_logs = astia::log::context<"devfs">;
+} // namespace
 
 namespace astia::fs::filesystems {
     namespace {
@@ -274,7 +279,7 @@ astia::core::task<void> module_main() {
     if (astia::fs::activate_device_namespace() < 0)
         co_return astia::error_t::eio;
 
-    astia::module::log("devfs", "mounted /dev");
+    devfs_logs::info("mounted /dev");
 
     co_return astia::error_t::enone;
 }

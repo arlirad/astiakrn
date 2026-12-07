@@ -54,9 +54,7 @@ namespace astia::module {
     core::task<i64> write_registered(const char* path, const void* buffer, u32 length,
                                      u64 offset);
 
-    void log(const char* source, const char* message);
-    void log_u64(const char* source, const char* label, u64 value);
-    int  callback_context();
+    int callback_context();
 
     /// Permanently mark the calling module non-unloadable. Only valid while
     /// the module owns its entrypoint context.
