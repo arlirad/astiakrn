@@ -1,5 +1,6 @@
 #include <astia/core/timer.hpp>
 #include <astia/hw/pci.hpp>
+#include <astia/log.hpp>
 #include <astia/mm/dma_buffer.hpp>
 #include <astia/module.hpp>
 
@@ -176,14 +177,13 @@ namespace astia::hw {
     bool pci_msix_release(pci_msix_route*) {
         return true;
     }
-
 } // namespace astia::hw
 
-namespace astia::module {
-    void log(const char*, const char*) {}
+namespace astia::log::detail {
+    void prefix(record_builder&, level, const char*, u32) {}
 
-    void log_u64(const char*, const char*, u64) {}
-} // namespace astia::module
+    void emit(level, const char*, u32) {}
+} // namespace astia::log::detail
 
 namespace astia::net {
     void netdev::dispatch_rx(packet_view) {}
