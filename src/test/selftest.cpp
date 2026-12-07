@@ -726,8 +726,8 @@ namespace astia::test {
             constexpr u32 first_unassigned =
                 static_cast<u32>(sys::syscall_id::epoll_pwait) + 1;
 
-            if (sys::dispatch(static_cast<sys::syscall_id>(first_unassigned), 0, 0, 0,
-                              0, 0, 0, unassigned) != -ENOSYS) {
+            if (sys::dispatch(static_cast<sys::syscall_id>(first_unassigned), 0, 0, 0, 0,
+                              0, 0, unassigned) != -ENOSYS) {
                 logs::error("the first unassigned syscall id is not unassigned");
 
                 return false;
