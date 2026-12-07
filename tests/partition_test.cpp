@@ -138,8 +138,8 @@ ASTIA_TEST(partition_window_offsets_reads_and_writes) {
         image[i] = static_cast<astia::u8>(i);
     }
 
-    fake_disk                         disk(image, sizeof image);
-    astia::dev::blk::partition_blkdev part(disk, 4 * sector, 4 * sector);
+    fake_disk                  disk(image, sizeof image);
+    astia::dev::blk::partition part(disk, 4 * sector, 4 * sector);
 
     astia::u8 read[512]{};
 
@@ -157,9 +157,9 @@ ASTIA_TEST(partition_window_offsets_reads_and_writes) {
 }
 
 ASTIA_TEST(partition_window_translates_async_offset_once) {
-    astia::u8                         image[16 * 1024]{};
-    fake_disk                         disk(image, sizeof image);
-    astia::dev::blk::partition_blkdev part(disk, 4 * sector, 4 * sector);
+    astia::u8                  image[16 * 1024]{};
+    fake_disk                  disk(image, sizeof image);
+    astia::dev::blk::partition part(disk, 4 * sector, 4 * sector);
 
     astia::u8          buffer[512]{};
     astia::io::request request(buffer, sizeof buffer, 512, 0,
