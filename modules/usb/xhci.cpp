@@ -158,6 +158,16 @@ namespace astia::usb::xhci {
             exclusive_scope& operator=(const exclusive_scope&) = delete;
         };
 
+        /// Which class driver is being asked to drive a USB function.  The
+        /// enum travels through `usb_function::context`'s owner; the driver
+        /// turns it back into the matching setup method.
+        enum class function_protocol : astia::u8 {
+            hid,
+            rndis,
+            ncm,
+            ecm,
+        };
+
         class controller final : public enumeration_transport {
             astia::hw::pci_device*                             pci_ = nullptr;
             mmio                                               common_{};
@@ -223,7 +233,9 @@ namespace astia::usb::xhci {
             bool                  keyboard_active_           = false;
             bool                  keyboard_transfer_pending_ = false;
             bool                  keyboard_polling_          = false;
-            astia::mm::shptr<astia::hw::usb_device> usb_node_{};
+            astia::mm::shptr<astia::hw::usb_device>   usb_node_{};
+            astia::mm::shptr<astia::hw::usb_function> function_node_{};
+            astia::hw::device_handle                  active_function_{};
 
             astia::core::spinlock     rndis_lock_{};
             astia::module::net_device rndis_device_{"rndis", this};
@@ -383,8 +395,14 @@ namespace astia::usb::xhci {
                 if (port == 0)
                     return;
 
-                detach_network();
-                deactivate_keyboard();
+                // A bound class driver owns the function teardown through its
+                // remove(); only the fallback path has to clean up directly.
+                if (!active_function_.valid()) {
+                    detach_network();
+                    deactivate_keyboard();
+                }
+
+                detach_function();
 
                 if (slot_ != 0) {
                     (void) release_slot(slot_);
@@ -442,70 +460,62 @@ namespace astia::usb::xhci {
                     }
                 }
 
-                if (start_keyboard(port, active_device_) == 0) {
-                    {
-                        astia::arch::interrupt_spinlock_guard guard(hotplug_lock_);
+                astia::hw::usb_function_kind kind = astia::hw::usb_function_kind::network;
+                function_protocol            protocol = function_protocol::hid;
 
-                        active_port_        = port;
-                        active_device_kind_ = active_kind::keyboard;
+                if (has_boot_keyboard(active_device_)) {
+                    kind = astia::hw::usb_function_kind::hid;
+                }
+                else if (!detect_network_protocol(active_device_, protocol)) {
+                    net_logs::info("network function unsupported");
+
+                    if (slot_ != 0) {
+                        (void) release_slot(slot_);
+                        slot_ = 0;
                     }
 
-                    return true;
+                    reset_device(active_device_);
+
+                    return false;
                 }
 
-                net_logs::info("trying RNDIS");
+                if (!publish_function(port, kind, protocol)) {
+                    xhci_logs::info("usb bus attach unavailable");
 
-                bool started = start_rndis_device(port, active_device_);
-                if (!started) {
-                    net_logs::info("rndis unavailable");
-                    net_logs::info("trying NCM");
-
-                    started = start_ncm_device(port, active_device_);
-                    if (!started)
-                        net_logs::info("ncm unavailable");
-                }
-
-                if (!started) {
-                    net_logs::info("trying ECM");
-                    started = start_ecm_device(port, active_device_);
-                    if (!started)
-                        net_logs::info("ecm unavailable");
-                }
-
-                if (started) {
-                    bool ready = false;
-
-                    if (register_rndis_device()) {
-                        drive(astia::net::bus::bind(rndis_device_));
-
-                        ready = activate_rndis_device();
+                    if (slot_ != 0) {
+                        (void) release_slot(slot_);
+                        slot_ = 0;
                     }
 
-                    if (ready) {
-                        {
-                            astia::arch::interrupt_spinlock_guard guard(hotplug_lock_);
+                    reset_device(active_device_);
 
-                            active_port_        = port;
-                            active_device_kind_ = active_kind::network;
-                        }
+                    return false;
+                }
 
-                        return true;
+                if (!bind_function()) {
+                    xhci_logs::info("no class driver bound");
+                    detach_function();
+
+                    if (slot_ != 0) {
+                        (void) release_slot(slot_);
+                        slot_ = 0;
                     }
 
-                    net_logs::info("hotplug network setup failed");
+                    reset_device(active_device_);
+
+                    return false;
                 }
 
-                detach_network();
-                deactivate_keyboard();
+                {
+                    astia::arch::interrupt_spinlock_guard guard(hotplug_lock_);
 
-                if (slot_ != 0) {
-                    (void) release_slot(slot_);
-                    slot_ = 0;
+                    active_port_        = port;
+                    active_device_kind_ = kind == astia::hw::usb_function_kind::hid
+                                              ? active_kind::keyboard
+                                              : active_kind::network;
                 }
 
-                reset_device(active_device_);
-
-                return false;
+                return true;
             }
 
             // CONNECT/DISCONNECT and the other port change bits are RW1C.  A
@@ -2540,6 +2550,231 @@ namespace astia::usb::xhci {
                 }
             }
 
+            static char* append_identity(char* cursor, astia::u32 identity) {
+                char     digits[10];
+                unsigned count = 0;
+
+                do {
+                    digits[count++] = static_cast<char>('0' + identity % 10);
+                    identity /= 10;
+                } while (identity != 0);
+
+                while (count != 0)
+                    *cursor++ = digits[--count];
+
+                return cursor;
+            }
+
+            static bool has_boot_keyboard(const device_model& device) {
+                if (device.configuration_count == 0)
+                    return false;
+
+                const configuration_model& configuration = device.configurations[0];
+
+                for (unsigned index = 0; index < configuration.interface_count; ++index) {
+                    const interface_model& current = configuration.interfaces[index];
+
+                    if (!hid::is_boot_keyboard(current))
+                        continue;
+
+                    const endpoint_model* endpoint = hid::interrupt_in_endpoint(current);
+
+                    if (endpoint != nullptr && endpoint->max_packet_size >= 8 &&
+                        endpoint->interval != 0)
+                        return true;
+                }
+
+                return false;
+            }
+
+            /// Pick the network protocol the enumerated configuration speaks.
+            /// This is the same preference order the old attach loop used, but
+            /// it only selects which driver may bind, not the setup itself.
+            static bool detect_network_protocol(const device_model& device,
+                                                function_protocol&  protocol) {
+                if (device.configuration_count == 0)
+                    return false;
+
+                const configuration_model& configuration = device.configurations[0];
+
+                rndis::interface_pair rndis_pair{};
+                if (rndis::find_interface_pair(configuration, rndis_pair) &&
+                    rndis::valid_pair(rndis_pair)) {
+                    protocol = function_protocol::rndis;
+
+                    return true;
+                }
+
+                ncm::interface_pair ncm_pair{};
+                if (ncm::find_interface_pair(configuration, ncm_pair)) {
+                    protocol = function_protocol::ncm;
+
+                    return true;
+                }
+
+                ecm::interface_pair ecm_pair{};
+                if (ecm::find_interface_pair(configuration, ecm_pair)) {
+                    protocol = function_protocol::ecm;
+
+                    return true;
+                }
+
+                return false;
+            }
+
+            /// Publish the enumerated device and its function on the USB bus.
+            /// Drivers bind to the function node, not to the controller's
+            /// private state, so the controller no longer chooses NCM or ECM.
+            bool publish_function(uint8_t port, astia::hw::usb_function_kind kind,
+                                  function_protocol protocol) {
+                static astia::u32 next_usb_identity = 0;
+                const astia::u32  identity          = next_usb_identity++;
+
+                char  name[astia::hw::node::max_name] = "usb:";
+                char* cursor = append_identity(name + 4, identity);
+                *cursor      = '\0';
+
+                detach_function();
+
+                usb_node_ = astia::hw::make_usb_device(name, identity);
+                if (!usb_node_ || !astia::hw::usb_bus().add_child(usb_node_)) {
+                    usb_node_ = {};
+
+                    return false;
+                }
+
+                char     function_name[astia::hw::node::max_name];
+                unsigned length = 0;
+
+                while (name[length] != '\0' && length + 3 < sizeof function_name) {
+                    function_name[length] = name[length];
+
+                    ++length;
+                }
+
+                function_name[length++] = ':';
+                function_name[length++] = 'f';
+                function_name[length]   = '\0';
+
+                function_node_ =
+                    astia::hw::make_usb_function(function_name, identity, kind);
+
+                if (!function_node_) {
+                    detach_usb_node();
+
+                    return false;
+                }
+
+                function_node_->context(this);
+                // The argument is opaque to the core: low byte is the port,
+                // next byte is the function protocol the driver matches on.
+                function_node_->argument(static_cast<astia::u64>(port) |
+                                         (static_cast<astia::u64>(protocol) << 8));
+
+                if (active_device_.configuration_count != 0 &&
+                    active_device_.configurations[0].interface_count != 0) {
+                    const interface_model& first =
+                        active_device_.configurations[0].interfaces[0];
+
+                    function_node_->interface_class    = first.interface_class;
+                    function_node_->interface_subclass = first.interface_subclass;
+                    function_node_->interface_protocol = first.interface_protocol;
+                }
+
+                if (!usb_node_->add_child(function_node_)) {
+                    function_node_ = {};
+                    detach_usb_node();
+
+                    return false;
+                }
+
+                return true;
+            }
+
+            bool bind_function() {
+                active_function_ = {};
+
+                if (!function_node_)
+                    return false;
+
+                auto candidate = astia::mm::shptr<astia::hw::device_info>::borrowed(
+                    function_node_.get());
+
+                const astia::i64 bound = astia::hw::drivers().bind_device_sync(
+                    static_cast<astia::mm::shptr<astia::hw::device_info>&&>(candidate),
+                    active_function_);
+
+                if (bound != 0)
+                    xhci_logs::info("class bind failed: %d", static_cast<int>(bound));
+
+                return bound == 0;
+            }
+
+            void detach_function() {
+                if (active_function_.valid()) {
+                    (void) astia::hw::drivers().unbind_sync(active_function_);
+
+                    active_function_ = {};
+                }
+
+                if (function_node_) {
+                    function_node_->detach();
+
+                    function_node_ = {};
+                }
+
+                detach_usb_node();
+            }
+
+            public:
+            astia::i64 start_function(int protocol, uint8_t port) {
+                if (protocol == static_cast<int>(function_protocol::hid))
+                    return start_keyboard(port, active_device_) == 0 ? 0 : -ENODEV;
+
+                bool started = false;
+
+                switch (static_cast<function_protocol>(protocol)) {
+                case function_protocol::rndis:
+                    started = start_rndis(port, active_device_);
+                    break;
+                case function_protocol::ncm:
+                    started = start_ncm(port, active_device_);
+                    break;
+                case function_protocol::ecm:
+                    started = start_ecm(port, active_device_);
+                    break;
+                default:
+                    break;
+                }
+
+                if (!started)
+                    return -ENODEV;
+
+                if (!register_rndis_device()) {
+                    detach_network();
+
+                    return -EIO;
+                }
+
+                drive(astia::net::bus::bind(rndis_device_));
+
+                if (!activate_rndis_device()) {
+                    detach_network();
+
+                    return -EIO;
+                }
+
+                return 0;
+            }
+
+            void stop_function(int protocol) {
+                if (protocol == static_cast<int>(function_protocol::hid))
+                    deactivate_keyboard();
+                else
+                    detach_network();
+            }
+
+            private:
             void deactivate_keyboard() {
                 {
                     astia::arch::interrupt_spinlock_guard guard(keyboard_lock_);
@@ -2553,8 +2788,6 @@ namespace astia::usb::xhci {
                 }
 
                 (void) astia::core::detail::quiesce_timer(this);
-
-                detach_usb_node();
             }
 
             public:
@@ -2627,52 +2860,7 @@ namespace astia::usb::xhci {
 
                 hid_logs::info("ready");
 
-                static astia::u32 next_usb_identity = 0;
-                const astia::u32  identity          = next_usb_identity++;
-
-                char name[astia::hw::node::max_name] = "usb:";
-
-                astia::u32 remaining = identity;
-
-                char     digits[10];
-                unsigned digit_count = 0;
-
-                do {
-                    digits[digit_count++] = static_cast<char>('0' + remaining % 10);
-                    remaining /= 10;
-                } while (remaining != 0);
-
-                char* cursor = name + 4;
-
-                while (digit_count != 0) {
-                    *cursor++ = digits[--digit_count];
-                }
-
-                *cursor = '\0';
-
-                detach_usb_node();
-
-                usb_node_ = astia::hw::make_usb_device(name, identity);
-
-                if (usb_node_ && !astia::hw::usb_bus().add_child(usb_node_))
-                    usb_node_ = {};
-
-                xhci_logs::info("%s", usb_node_ ? "device attached to usb bus"
-                                                : "usb bus attach unavailable");
-
                 return 0;
-            }
-
-            bool start_rndis_device(uint8_t port, const device_model& device) {
-                return start_rndis(port, device);
-            }
-
-            bool start_ncm_device(uint8_t port, const device_model& device) {
-                return start_ncm(port, device);
-            }
-
-            bool start_ecm_device(uint8_t port, const device_model& device) {
-                return start_ecm(port, device);
             }
 
             bool register_rndis_device() {
@@ -3304,6 +3492,94 @@ namespace astia::usb::xhci {
 
 namespace astia::usb::xhci {
     namespace {
+        /// A class driver for one USB function.  The controller publishes
+        /// `usb_function` nodes; these drivers match them and call back into
+        /// the controller's setup methods through the node's context.
+        class usb_function_driver final : public astia::hw::driver {
+            public:
+            usb_function_driver(const char* name, astia::hw::usb_function_kind kind,
+                                function_protocol protocol)
+                : _name(name), _kind(kind), _protocol(protocol) {}
+
+            const char* name() const override {
+                return _name;
+            }
+
+            bool match(const astia::hw::device_info& device) const override {
+                if (device.bus() != astia::hw::bus_kind::usb ||
+                    device.type_tag() != astia::hw::usb_function::tag())
+                    return false;
+
+                const auto& function =
+                    static_cast<const astia::hw::usb_function&>(device);
+
+                if (function.kind() != _kind)
+                    return false;
+
+                if (_kind == astia::hw::usb_function_kind::hid)
+                    return true;
+
+                // The core publishes the detected protocol in the function
+                // argument, so exactly one network driver matches.
+                return ((function.argument() >> 8) & 0xffu) ==
+                       static_cast<astia::u64>(_protocol);
+            }
+
+            astia::core::task<astia::i64> probe(const astia::hw::device_info&) override {
+                co_return 0;
+            }
+
+            astia::core::task<astia::i64>
+            start(const astia::hw::device_info& device) override {
+                const auto& function =
+                    static_cast<const astia::hw::usb_function&>(device);
+                auto* self = static_cast<controller*>(function.context());
+
+                if (self == nullptr)
+                    co_return -ENODEV;
+
+                co_return self->start_function(
+                    static_cast<int>(_protocol),
+                    static_cast<astia::u8>(function.argument() & 0xffu));
+            }
+
+            astia::core::task<void> stop(const astia::hw::device_info& device) override {
+                stopped(device);
+                co_return astia::error_t::enone;
+            }
+
+            astia::core::task<void>
+            remove(const astia::hw::device_info& device) override {
+                stopped(device);
+                co_return astia::error_t::enone;
+            }
+
+            private:
+            void stopped(const astia::hw::device_info& device) {
+                const auto& function =
+                    static_cast<const astia::hw::usb_function&>(device);
+                auto* self = static_cast<controller*>(function.context());
+
+                if (self != nullptr)
+                    self->stop_function(static_cast<int>(_protocol));
+            }
+
+            const char*                  _name;
+            astia::hw::usb_function_kind _kind;
+            function_protocol            _protocol;
+        };
+
+        // Registration order is the protocol preference for a network
+        // function, matching the old RNDIS -> NCM -> ECM try order.
+        usb_function_driver rndis_function_driver{
+            "usb-rndis", astia::hw::usb_function_kind::network, function_protocol::rndis};
+        usb_function_driver ncm_function_driver{
+            "usb-ncm", astia::hw::usb_function_kind::network, function_protocol::ncm};
+        usb_function_driver ecm_function_driver{
+            "usb-ecm", astia::hw::usb_function_kind::network, function_protocol::ecm};
+        usb_function_driver hid_function_driver{
+            "usb-hid", astia::hw::usb_function_kind::hid, function_protocol::hid};
+
         class xhci_driver final : public astia::hw::driver {
             public:
             const char* name() const override {
@@ -3376,6 +3652,30 @@ astia::core::task<void> module_main() {
     // as the controller is bound, so the image must not be unloaded.
     if (!astia::module::make_resident())
         usb_logs::info("module residency unavailable");
+
+    astia::i64 class_error = 0;
+
+    const auto register_class_driver = [&class_error](astia::hw::driver& value) {
+        astia::hw::driver_handle function_handle{};
+
+        const astia::i64 registered = astia::hw::drivers().register_driver(
+            value, function_handle, astia::hw::kernel_owner,
+            astia::hw::driver_resource_dma | astia::hw::driver_resource_async);
+
+        if (registered != 0 && class_error == 0)
+            class_error = registered;
+    };
+
+    register_class_driver(astia::usb::xhci::rndis_function_driver);
+    register_class_driver(astia::usb::xhci::ncm_function_driver);
+    register_class_driver(astia::usb::xhci::ecm_function_driver);
+    register_class_driver(astia::usb::xhci::hid_function_driver);
+
+    if (class_error != 0) {
+        xhci_logs::info("class driver registration failed");
+        co_return astia::error_t::eio;
+    }
+
     const int result = astia::hw::drivers().register_driver(
         astia::usb::xhci::driver, handle, astia::hw::kernel_owner,
         astia::hw::driver_resource_mmio | astia::hw::driver_resource_dma |
