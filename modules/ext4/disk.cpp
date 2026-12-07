@@ -1423,7 +1423,7 @@ namespace astia::ext4 {
                is_power_of_two(size);
     }
 
-    bool volume::open(const device_io& io, bool writable) {
+    bool volume::reset_io(const device_io& io) {
         _io            = io;
         _sb            = superblock{};
         _journal       = nullptr;
@@ -1439,9 +1439,10 @@ namespace astia::ext4 {
         if (_io.read == nullptr || !valid_sector_size(_io.sector_size))
             return false;
 
-        if (!read_superblock())
-            return false;
+        return _io.read != nullptr && valid_sector_size(_io.sector_size);
+    }
 
+    bool volume::validate_superblock(bool writable) {
         const u32 incompat = _sb.feature_incompat();
         const u32 ro       = _sb.feature_ro_compat();
 
@@ -1613,6 +1614,27 @@ namespace astia::ext4 {
         _dirty         = false;
 
         return true;
+    }
+
+    bool volume::open(const device_io& io, bool writable) {
+        if (!reset_io(io))
+            return false;
+
+        if (!read_superblock())
+            return false;
+
+        return validate_superblock(writable);
+    }
+
+    core::task<bool> volume::open_async(const device_io& io, bool writable,
+                                        core::cltoken token) {
+        if (!reset_io(io))
+            co_return false;
+
+        if (!task_ok(co_await read_superblock_async(token)))
+            co_return false;
+
+        co_return validate_superblock(writable);
     }
 
     u32 volume::block_size() const {
@@ -2632,6 +2654,26 @@ namespace astia::ext4 {
         _sb = parsed;
 
         return true;
+    }
+
+    core::task<bool> volume::read_superblock_async(core::cltoken token) {
+        u8 raw[1024]{};
+
+        if (!task_ok(co_await read_bytes_async(superblock_block, raw, sizeof raw, token)))
+            co_return false;
+
+        superblock parsed;
+
+        if (!parsed.parse(raw))
+            co_return false;
+
+        if ((parsed.feature_ro_compat() & ro_metadata_csum) != 0 &&
+            !parsed.verify_checksum())
+            co_return false;
+
+        _sb = parsed;
+
+        co_return true;
     }
 
     bool volume::write_superblock() {

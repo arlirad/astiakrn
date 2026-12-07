@@ -96,6 +96,7 @@ namespace astia::ext4 {
         ~mount() override;
 
         bool             initialize();
+        core::task<bool> initialize_async();
         core::task<long> read_directory(const char* path, u64 index, char* name,
                                         u32 capacity, fs::file_type* type,
                                         u64* inode) override;
@@ -296,7 +297,8 @@ namespace astia::ext4 {
             return "ext4";
         }
 
-        fs::mount* mount(const char* source) const override;
+        fs::mount*             mount(const char* source) const override;
+        core::task<fs::mount*> mount_async(const char* source) const override;
 
         bool owns_mount() const override {
             return true;
