@@ -185,12 +185,16 @@ namespace {
     }
 
     bool map_bar(astia::u64 physical, astia::u64 size, bool,
-                 astia::u64& virtual_address) {
+                 astia::arch::pci_mmio_mapping& mapping) {
         ++map_count;
 
         mapped_physical = physical;
         mapped_size     = size;
-        virtual_address = physical + 0x100000000ull;
+
+        mapping.physical        = physical;
+        mapping.size            = size;
+        mapping.mapped_base     = physical + 0x100000000ull;
+        mapping.virtual_address = physical + 0x100000000ull;
 
         return true;
     }
