@@ -161,6 +161,10 @@ enum {
     SYS_SETITIMER             = 84,
     SYS_GETITIMER             = 85,
     SYS_PIVOT_ROOT            = 86,
+    SYS_EPOLL_CREATE1         = 87,
+    SYS_EPOLL_CTL             = 88,
+    SYS_EPOLL_WAIT            = 89,
+    SYS_EPOLL_PWAIT           = 90,
 };
 
 /* System power operations for astia_power().  These values are part of the
@@ -921,6 +925,59 @@ static inline long astia_thread_join(uint32_t tid, void** result) {
 
 static inline long astia_thread_detach(uint32_t tid) {
     return astia_raw6(SYS_THREAD_DETACH, (long) tid, 0, 0, 0, 0, 0);
+}
+
+/* ------------------------------------------------------------------ */
+/* epoll                                                               */
+/* ------------------------------------------------------------------ */
+
+#define ASTIA_EPOLL_CLOEXEC 0x080000
+
+enum {
+    ASTIA_EPOLL_CTL_ADD = 1,
+    ASTIA_EPOLL_CTL_DEL = 2,
+    ASTIA_EPOLL_CTL_MOD = 3,
+};
+
+#define ASTIA_EPOLLIN 0x00000001u
+#define ASTIA_EPOLLPRI 0x00000002u
+#define ASTIA_EPOLLOUT 0x00000004u
+#define ASTIA_EPOLLERR 0x00000008u
+#define ASTIA_EPOLLHUP 0x00000010u
+#define ASTIA_EPOLLRDNORM 0x00000040u
+#define ASTIA_EPOLLRDBAND 0x00000080u
+#define ASTIA_EPOLLWRNORM 0x00000100u
+#define ASTIA_EPOLLWRBAND 0x00000200u
+#define ASTIA_EPOLLMSG 0x00000400u
+#define ASTIA_EPOLLRDHUP 0x00002000u
+#define ASTIA_EPOLLONESHOT (1u << 30)
+#define ASTIA_EPOLLET (1u << 31)
+
+struct astia_epoll_event {
+    uint32_t events;
+    uint64_t data;
+} __attribute__((packed));
+
+static inline long astia_epoll_create1(int flags) {
+    return astia_raw6(SYS_EPOLL_CREATE1, (long) flags, 0, 0, 0, 0, 0);
+}
+
+static inline long astia_epoll_ctl(int epfd, int operation, int fd,
+                                   const struct astia_epoll_event* event) {
+    return astia_raw6(SYS_EPOLL_CTL, (long) epfd, (long) operation, (long) fd,
+                      (long) event, 0, 0);
+}
+
+static inline long astia_epoll_wait(int epfd, struct astia_epoll_event* events,
+                                    int maxevents, int timeout) {
+    return astia_raw6(SYS_EPOLL_WAIT, (long) epfd, (long) events, (long) maxevents,
+                      (long) timeout, 0, 0);
+}
+
+static inline long astia_epoll_pwait(int epfd, struct astia_epoll_event* events,
+                                     int maxevents, int timeout, const void* sigmask) {
+    return astia_raw6(SYS_EPOLL_PWAIT, (long) epfd, (long) events, (long) maxevents,
+                      (long) timeout, (long) sigmask, 0);
 }
 
 #ifdef __cplusplus
