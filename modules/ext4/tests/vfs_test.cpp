@@ -390,6 +390,30 @@ ASTIA_TEST(ext4_vfs_mount_read_stat_readdir_and_lifetime) {
     ASTIA_CHECK(astia::fs::unmount_type("/tmp/ext4") == 0);
 }
 
+ASTIA_TEST(ext4_vfs_async_mount_reads_superblock) {
+    initialize_runtime();
+    mount_fixture(fake_device, fake_file);
+
+    ASTIA_CHECK(astia::fs::unmount_type("/tmp/ext4") == 0);
+
+    auto mounted = astia::fs::mount_type_async("ext4", "/tmp/ext4", "/dev/fake-ext4");
+
+    for (u32 i = 0; i < 100000 && !mounted.done(); ++i) {
+        mounted.resume();
+    }
+
+    ASTIA_CHECK(mounted.done() && !mounted.failed() && mounted.value() != nullptr &&
+                *mounted.value() == 0);
+
+    auto known = astia::fs::open("/tmp/ext4/known.txt");
+
+    ASTIA_CHECK(known);
+
+    known = {};
+
+    ASTIA_CHECK(astia::fs::unmount_type("/tmp/ext4") == 0);
+}
+
 ASTIA_TEST(ext4_vfs_async_metadata_contracts) {
     initialize_runtime();
     mount_fixture(fake_device, fake_file);

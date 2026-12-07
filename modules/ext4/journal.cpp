@@ -221,6 +221,81 @@ namespace astia::ext4 {
         return true;
     }
 
+    core::task<bool> journal::open_async(volume& v, u32 inode_number,
+                                         core::cltoken token) {
+        reset();
+
+        _block_size = v.block_size();
+
+        if (_block_size == 0 ||
+            !task_ok(co_await v.read_inode_async(inode_number, _inode, true, token)))
+            co_return false;
+
+        if (_inode.size() == 0 || _inode.size() % _block_size != 0)
+            co_return false;
+
+        u64 physical = 0;
+
+        if (!task_ok(co_await extent::map_async(v, _inode, 0, physical, token)) ||
+            physical == 0 ||
+            !task_ok(co_await v.read_home_block_async(physical, _sb, token)))
+            co_return false;
+
+        if (load_be32(_sb) != journal_magic)
+            co_return false;
+
+        _present = true;
+
+        if (load_be32(_sb + 4) != journal_superblock_v2)
+            co_return false;
+
+        if (load_be32(_sb + 0x0C) != _block_size)
+            co_return false;
+
+        _maxlen   = load_be32(_sb + 0x10);
+        _first    = load_be32(_sb + 0x14);
+        _sequence = load_be32(_sb + super_sequence);
+        _start    = load_be32(_sb + super_start);
+        _head     = load_be32(_sb + super_head);
+
+        if (_sequence == 0)
+            _sequence = 1;
+
+        if (_maxlen == 0 || _first == 0 || _first >= _maxlen ||
+            _maxlen > _inode.size() / _block_size || _sequence == 0)
+            co_return false;
+
+        if (_start != 0 && (_start < _first || _start >= _maxlen))
+            co_return false;
+
+        const u32 compat   = load_be32(_sb + super_compat);
+        const u32 incompat = load_be32(_sb + super_incompat);
+        const u32 rocompat = load_be32(_sb + super_rocompat);
+
+        if (compat != 0 || rocompat != 0 || (incompat & ~known_incompat) != 0 ||
+            (incompat & journal_incompat_fast_commit) != 0)
+            co_return false;
+
+        _csum_v2 = (incompat & journal_incompat_csum_v2) != 0;
+        _csum_v3 = (incompat & journal_incompat_csum_v3) != 0;
+        _csum    = _csum_v2 || _csum_v3;
+        _wide    = (incompat & journal_incompat_64bit) != 0;
+
+        if (_wide && _inode.size() / _block_size > 0xFFFFFFFFu)
+            co_return false;
+
+        if (_csum) {
+            if (_sb[super_checksum_type] != journal_checksum_crc32c ||
+                !verify_superblock())
+                co_return false;
+        }
+
+        _seed      = crc32c(~u32{0}, _sb + super_uuid, 16);
+        _supported = true;
+
+        co_return true;
+    }
+
     bool journal::verify_superblock() {
         const u32 stored = load_be32(_sb + super_checksum);
 

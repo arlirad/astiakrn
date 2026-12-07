@@ -42,8 +42,11 @@ namespace astia::fs::syscalls {
             if (resolve_rc < 0)
                 co_return resolve_rc;
 
-            co_return mount_type(type, resolved,
-                                 source_address.null() ? nullptr : source);
+            auto mounted = co_await mount_type_async(
+                type, resolved, source_address.null() ? nullptr : source);
+
+            co_return mounted ? mounted.value
+                              : static_cast<i64>(error_errno(mounted.error));
         }
     };
 } // namespace astia::fs::syscalls

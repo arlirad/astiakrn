@@ -459,7 +459,11 @@ namespace astia::ext4 {
 
     class volume {
         public:
-        bool open(const device_io& io, bool writable);
+        bool             open(const device_io& io, bool writable);
+        core::task<bool> open_async(const device_io& io, bool writable,
+                                    core::cltoken token = {});
+        bool             reset_io(const device_io& io);
+        bool             validate_superblock(bool writable);
 
         bool writable() const {
             return _writable;
@@ -597,10 +601,11 @@ namespace astia::ext4 {
         core::task<bool> commit_async(core::cltoken token = {});
         core::task<bool> abort_transaction_async(core::cltoken token = {});
 
-        bool read_superblock();
-        bool write_superblock();
-        bool write_superblock_home();
-        bool sync();
+        bool             read_superblock();
+        core::task<bool> read_superblock_async(core::cltoken token = {});
+        bool             write_superblock();
+        bool             write_superblock_home();
+        bool             sync();
 
         void mark_superblock_dirty();
         bool superblock_dirty() const;

@@ -1019,6 +1019,202 @@ namespace astia::ext4 {
         return true;
     }
 
+    core::task<bool> mount::initialize_async() {
+        if (_source_path[0] != '/')
+            co_return false;
+
+        bool requested_writable = true;
+
+        auto opened = co_await fs::open_path(_source_path, ASTIA_AIO_O_RDWR);
+
+        if (opened && opened.value) {
+            _source = opened.value;
+        }
+        else {
+            opened = co_await fs::open_path(_source_path, ASTIA_AIO_O_RDONLY);
+
+            _source = opened && opened.value ? opened.value : mm::shptr<fs::open_file>{};
+            requested_writable = false;
+        }
+
+        if (!_source || !_source->mode().is_block_device())
+            co_return false;
+
+        const long source_size = _source->size();
+        if (source_size <= 0)
+            co_return false;
+
+        device_io io{source_read,
+                     source_write,
+                     source_service,
+                     this,
+                     static_cast<u64>(source_size),
+                     _source->block_size()};
+
+        if (!task_ok(co_await _volume.open_async(io, requested_writable)))
+            co_return false;
+
+        const bool quota_dirty = (_volume.sb().state() & 1u) == 0;
+
+        if (_volume.has_mmp()) {
+            if (_volume.writable()) {
+                // Acquire before any journal replay or superblock write: a
+                // foreign active writer must cost this mount nothing.
+                if (!_volume.acquire_mmp(&fs::realtime_now)) {
+                    logs::error("mmp block is held by an active writer or corrupt; "
+                                "refusing mount");
+
+                    co_return false;
+                }
+            }
+            else {
+                logs::warning("mmp feature present on a read-only source; "
+                              "mounting read-only without acquiring");
+            }
+        }
+
+        const bool has_journal    = _volume.has_journal();
+        const bool has_filetype   = _volume.has_filetype_feature();
+        const bool has_inline     = _volume.has_inline_data();
+        bool       journal_ready  = false;
+        bool       quota_recovery = (_volume.feature_incompat() & incompat_recover) != 0;
+
+        if (has_journal) {
+            if (task_ok(co_await _journal.open_async(_volume, _volume.journal_inum()))) {
+                journal_ready = true;
+            }
+            else if (_journal.requires_recovery()) {
+                logs::error("journal needs replay but cannot be opened");
+
+                co_return false;
+            }
+            else {
+                logs::error("journal unsupported; mounting read-only");
+            }
+        }
+
+        if (journal_ready && _journal.requires_recovery()) {
+            if (!_volume.writable()) {
+                logs::error("journal needs replay on a read-only device");
+
+                co_return false;
+            }
+
+            if (!_journal.recover(_volume)) {
+                logs::error("journal replay failed; refusing mount");
+
+                co_return false;
+            }
+
+            quota_recovery = true;
+        }
+
+        if (_volume.writable() && has_filetype && journal_ready &&
+            !_journal.requires_recovery() &&
+            (_volume.feature_incompat() & incompat_recover) != 0) {
+            _volume.sb().set_feature_incompat(_volume.feature_incompat() &
+                                              ~incompat_recover);
+            _volume.sb().set_state(1);
+
+            if (!task_ok(co_await _volume.write_superblock_home_async())) {
+                logs::error("stale recovery marker could not be cleared");
+
+                co_return false;
+            }
+        }
+
+        bool writable = false;
+
+        if (!has_filetype) {
+            logs::warning("dirent filetype feature missing; mounting read-only");
+        }
+        else if (has_inline && !_volume.has_extents_feature()) {
+            logs::warning("inline_data without extents; mounting read-only");
+        }
+        else if (_volume.writable()) {
+            if (!has_journal) {
+                writable = true;
+            }
+            else if (journal_ready) {
+                if (!_journal.enable_checksums(_volume)) {
+                    logs::error("journal cannot be upgraded; mounting read-only");
+                }
+                else {
+                    _volume.attach_journal(&_journal);
+
+                    writable = true;
+                }
+            }
+        }
+
+        if (_volume.sb().last_orphan() != 0 || _volume.orphan_present()) {
+            if (writable) {
+                if (!process_orphans()) {
+                    logs::error("orphan cleanup failed; refusing mount");
+                    _volume.attach_journal(nullptr);
+
+                    co_return false;
+                }
+            }
+            else {
+                logs::warning("orphans not processed on a read-only mount");
+            }
+        }
+
+        _writable = writable;
+
+        if (!writable && _volume.mmp_acquired()) {
+            logs::warning("mmp acquired but the mount fell back to read-only; "
+                          "releasing");
+
+            (void) _volume.release_mmp();
+        }
+
+        if (_volume.blocks_count() == 0 ||
+            _volume.blocks_count() * static_cast<u64>(_volume.block_size()) >
+                static_cast<u64>(source_size))
+            co_return false;
+
+        inode_record root;
+
+        if (!task_ok(co_await _volume.read_inode_async(2, root, true)) ||
+            !root.is_directory())
+            co_return false;
+
+        if (writable) {
+            superblock& sb = _volume.sb();
+
+            const u16 limit = sb.max_mnt_count();
+            u16       count = static_cast<u16>(sb.mnt_count() + 1u);
+
+            if (limit != 0 && count > limit)
+                count = 1;
+
+            sb.set_mnt_count(count);
+            sb.set_mtime(current_seconds());
+            sb.set_wtime(current_seconds());
+            _volume.mark_superblock_dirty();
+
+            if (!task_ok(co_await _volume.write_superblock_home_async())) {
+                logs::error("mount counters could not be written");
+
+                co_return false;
+            }
+        }
+
+        if (_writable && (quota_recovery || quota_dirty) && reconcile_quota() < 0)
+            logs::error("quota reconciliation failed; leaving the filesystem dirty");
+
+        if (writable) {
+            const u32 unenforced = _volume.feature_ro_compat() & (ro_quota | ro_verity);
+            if (unenforced != 0)
+                logs::warning("ro_compat features 0x%x not enforced (quota/verity)",
+                              unenforced);
+        }
+
+        co_return true;
+    }
+
     bool mount::cleanup_orphan_inode(inode_record& node) {
         if (node.links_count() == 0) {
             if (!extent::free_all(_volume, _space, node))
@@ -4289,6 +4485,23 @@ namespace astia::ext4 {
         }
 
         return _volume.sync();
+    }
+
+    core::task<fs::mount*> filesystem::mount_async(const char* source) const {
+        if (source == nullptr || source[0] != '/')
+            co_return nullptr;
+
+        auto* instance = new ext4::mount(source);
+        if (instance == nullptr)
+            co_return nullptr;
+
+        if (!task_ok(co_await instance->initialize_async())) {
+            delete instance;
+
+            co_return nullptr;
+        }
+
+        co_return instance;
     }
 
     fs::mount* filesystem::mount(const char* source) const {

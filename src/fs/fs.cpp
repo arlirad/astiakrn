@@ -845,6 +845,73 @@ namespace astia::fs {
         return 0;
     }
 
+    core::task<mount*> filesystem::mount_async(const char* source) const {
+        co_return mount(source);
+    }
+
+    namespace {
+        long publish_mount(type_operation& guard, mount* instance,
+                           const char* checked_target) {
+            const mount_ownership ownership = guard.instance()->owns_mount()
+                                                  ? mount_ownership::registry_owned
+                                                  : mount_ownership::static_instance;
+
+            bool published     = false;
+            long publish_error = -ENFILE;
+
+            {
+                core::spinlock_guard registry_guard(mount_registry_lock);
+
+                for (u32 i = 0; i < max_mounts; ++i) {
+                    if (mounts[i].used &&
+                        string_equal(mounts[i].target, checked_target)) {
+                        publish_error = -EEXIST;
+
+                        break;
+                    }
+                }
+
+                if (publish_error == -ENFILE) {
+                    u32 free_slot = max_mounts;
+
+                    for (u32 i = 0; i < max_mounts; ++i) {
+                        if (!mounts[i].used) {
+                            free_slot = i;
+
+                            break;
+                        }
+                    }
+
+                    if (free_slot != max_mounts &&
+                        copy_path(mounts[free_slot].target, checked_target)) {
+                        mounts[free_slot].used              = true;
+                        mounts[free_slot].instance          = instance;
+                        mounts[free_slot].ownership         = ownership;
+                        mounts[free_slot].destroy           = nullptr;
+                        mounts[free_slot].active_operations = 0;
+                        mounts[free_slot].owner             = guard.owner();
+                        mounts[free_slot].owner_generation  = guard.owner()->generation;
+
+                        ++guard.owner()->mount_count;
+                        ++mount_registry_generation;
+                        publish_mount_snapshot_locked();
+
+                        published = true;
+                    }
+                }
+            }
+
+            if (!published) {
+                if (ownership == mount_ownership::registry_owned)
+                    guard.instance()->destroy_mount(instance);
+
+                return publish_error;
+            }
+
+            return 0;
+        }
+    } // namespace
+
     long mount_type(const char* type_name, const char* target, const char* source) {
         if (!ready || type_name == nullptr || target == nullptr || target[0] != '/')
             return -EINVAL;
@@ -928,63 +995,92 @@ namespace astia::fs {
         // registry cannot destroy an initrd without first clearing the
         // filesystem's cached pointer, and the public ABI has no teardown
         // hook for doing that safely.
-        const mount_ownership ownership = type->owns_mount()
-                                              ? mount_ownership::registry_owned
-                                              : mount_ownership::static_instance;
+        return publish_mount(type_operation_guard, instance, checked_target);
+    }
 
-        bool published     = false;
-        long publish_error = -ENFILE;
+    core::task<long> mount_type_async(const char* type_name, const char* target,
+                                      const char* source) {
+        if (!ready || type_name == nullptr || target == nullptr || target[0] != '/')
+            co_return -EINVAL;
 
-        {
-            core::spinlock_guard registry_guard(mount_registry_lock);
+        char checked_target[path_max]{};
 
-            for (u32 i = 0; i < max_mounts; ++i) {
-                if (mounts[i].used && string_equal(mounts[i].target, checked_target)) {
-                    publish_error = -EEXIST;
+        if (bootstrapping ||
+            astia::atomic_ref<bool>(early_mounts).load(astia::memory_order::acquire)) {
+            auto resolved = co_await resolve_path(target, checked_target,
+                                                  sizeof checked_target, false);
 
-                    break;
-                }
-            }
+            const long resolve_rc = resolved
+                                        ? resolved.value
+                                        : static_cast<long>(error_errno(resolved.error));
 
-            if (publish_error == -ENFILE) {
-                u32 free_slot = max_mounts;
+            if (resolve_rc < 0 && !copy_path(checked_target, target))
+                co_return -ENAMETOOLONG;
+        }
+        else if (string_equal(target, "/")) {
+            checked_target[0] = '/';
+            checked_target[1] = '\0';
+        }
+        else {
+            auto resolved = co_await resolve_path(target, checked_target,
+                                                  sizeof checked_target, false);
 
-                for (u32 i = 0; i < max_mounts; ++i) {
-                    if (!mounts[i].used) {
-                        free_slot = i;
+            const long rc = resolved ? resolved.value
+                                     : static_cast<long>(error_errno(resolved.error));
+            if (rc < 0) {
+                if (!copy_path(checked_target, target))
+                    co_return rc;
 
-                        break;
+                bool known_mountpoint = false;
+
+                {
+                    core::spinlock_guard registry_guard(mount_registry_lock);
+
+                    for (u32 i = 0; i < max_mounts; ++i) {
+                        if (string_equal(mounts[i].target, checked_target))
+                            known_mountpoint = true;
                     }
                 }
 
-                if (free_slot != max_mounts &&
-                    copy_path(mounts[free_slot].target, checked_target)) {
-                    mounts[free_slot].used              = true;
-                    mounts[free_slot].instance          = instance;
-                    mounts[free_slot].ownership         = ownership;
-                    mounts[free_slot].destroy           = nullptr;
-                    mounts[free_slot].active_operations = 0;
-                    mounts[free_slot].owner             = type_operation_guard.owner();
-                    mounts[free_slot].owner_generation =
-                        type_operation_guard.owner()->generation;
+                if (!known_mountpoint)
+                    co_return rc;
+            }
+            else {
+                auto type_result = co_await node_type(checked_target);
 
-                    ++type_operation_guard.owner()->mount_count;
-                    ++mount_registry_generation;
-                    publish_mount_snapshot_locked();
+                const file_type target_type =
+                    type_result ? type_result.value : directory_unknown;
 
-                    published = true;
+                if (target_type != directory_dir) {
+                    bool known_mountpoint = false;
+
+                    {
+                        core::spinlock_guard registry_guard(mount_registry_lock);
+
+                        for (u32 i = 0; i < max_mounts; ++i) {
+                            if (string_equal(mounts[i].target, checked_target))
+                                known_mountpoint = true;
+                        }
+                    }
+
+                    if (!known_mountpoint)
+                        co_return target_type == directory_unknown ? -ENOENT : -ENOTDIR;
                 }
             }
         }
 
-        if (!published) {
-            if (ownership == mount_ownership::registry_owned)
-                type->destroy_mount(instance);
+        type_operation type_operation_guard(type_name);
 
-            return publish_error;
-        }
+        if (!type_operation_guard)
+            co_return -ENODEV;
 
-        return 0;
+        auto factory = co_await type_operation_guard.instance()->mount_async(source);
+
+        mount* instance = factory ? factory.value : nullptr;
+        if (instance == nullptr)
+            co_return -ENOMEM;
+
+        co_return publish_mount(type_operation_guard, instance, checked_target);
     }
 
     long unmount_type(const char* target) {
