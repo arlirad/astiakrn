@@ -3,12 +3,15 @@
 #include <astia/core/name.hpp>
 #include <astia/core/task.hpp>
 #include <astia/dev/blk/blkdev.hpp>
+#include <astia/dev/blk/partitions.hpp>
 #include <astia/dev/device_file.hpp>
 #include <astia/dev/driver.hpp>
 #include <astia/dev/regs.hpp>
 #include <astia/fs.hpp>
+#include <astia/fs/filesystem.hpp>
 #include <astia/hw/pci.hpp>
 #include <astia/io.hpp>
+#include <astia/log.hpp>
 #include <astia/mm/dma_buffer.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/module.hpp>
@@ -1420,6 +1423,20 @@ namespace {
         explicit virtio_block(controller& owner)
             : blkdev("vblk", owner.capacity * 512, owner.block_size), _owner(owner) {}
 
+        void bind_partitions(astia::dev::blk::partition_set* value) {
+            _partitions = value;
+        }
+
+        long ioctl(astia::u64 request, void* argp, astia::usz size) override {
+            (void) argp;
+            (void) size;
+
+            if (request == astia::dev::blk::ioctl_blk_scan)
+                return _partitions != nullptr && _partitions->rescan() ? 0 : -EIO;
+
+            return -ENOTTY;
+        }
+
         long submit(astia::io::request& request) override {
             const long valid = validate_request(request);
             if (valid != 0)
@@ -1450,7 +1467,8 @@ namespace {
         }
 
         private:
-        controller& _owner;
+        controller&                     _owner;
+        astia::dev::blk::partition_set* _partitions = nullptr;
     };
 
     class virtio_driver final : public astia::hw::driver {
@@ -1530,8 +1548,24 @@ namespace {
 
                 co_return -ENODEV;
             }
+            if (!_partitions.publish(*block, _path + 5, owner())) {
+                (void) astia::fs::unregister_device_node(_handle);
+
+                _handle = {};
+
+                file->detach();
+                device.release();
+
+                co_return -ENODEV;
+            }
+            block->bind_partitions(&_partitions);
+
             _file    = file;
             _product = block;
+
+            if (_partitions.count() != 0)
+                astia::module::log_u64("vblk", "partitions", _partitions.count());
+
             co_return 0;
         }
 
@@ -1562,6 +1596,8 @@ namespace {
                          expected, teardown_word(generation, teardown_claiming),
                          astia::memory_order::acq_rel, astia::memory_order::acquire))
                 co_return astia::error_t::enone;
+            _partitions.withdraw();
+
             if (_file) {
                 _file->detach();
                 (void) astia::fs::unregister_device_node(_handle);
@@ -1625,6 +1661,60 @@ namespace {
                 persisted[0] != 'A' || persisted[6] != 'W' || persisted[7] != 'R')
                 co_return false;
             astia::module::log("vblk", "write flush persistence ok");
+
+            if (_partitions.count() != 0) {
+                const auto mounted =
+                    co_await astia::fs::mount_type_async("ext4", "/mnt", "/dev/vblk0p1");
+
+                if (!mounted || mounted.value != 0) {
+                    astia::module::log("vblk", "partition ext4 mount failed");
+                    astia::log::flush();
+
+                    co_return false;
+                }
+
+                astia::module::log("vblk", "partition ext4 mount ok");
+
+                auto file = co_await astia::fs::open_creating(
+                    "/mnt/rw.txt", ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR,
+                    astia::fs::creation_attributes{astia::fs::default_file_permissions,
+                                                   astia::uid_t{}, astia::gid_t{}});
+
+                if (!file || !file.value) {
+                    astia::module::log("vblk", "partition ext4 create failed");
+                    astia::log::flush();
+
+                    co_return false;
+                }
+
+                const char text[] = "astia-partition-rw";
+
+                const auto written = co_await file.value->write(
+                    astia::span<const astia::u8>(reinterpret_cast<const astia::u8*>(text),
+                                                 sizeof text - 1),
+                    0);
+
+                if (!written ||
+                    written.value != static_cast<astia::i64>(sizeof text - 1)) {
+                    astia::module::log("vblk", "partition ext4 write failed");
+                    astia::log::flush();
+
+                    co_return false;
+                }
+
+                file.value = {};
+
+                astia::module::log("vblk", "partition ext4 write ok");
+                astia::log::flush();
+                (void) astia::fs::unmount_type("/mnt");
+
+                if (!_partitions.rescan())
+                    co_return false;
+
+                astia::module::log("vblk", "partition rescan ok");
+                astia::log::flush();
+            }
+
             co_return true;
         }
 
@@ -1727,6 +1817,7 @@ namespace {
         astia::mm::shptr<astia::dev::device_file> _file;
         char                                      _path[32]{};
         astia::fs::device_node_handle             _handle{};
+        astia::dev::blk::partition_set            _partitions{};
         astia::u64                                _teardown_token = 0;
     };
 
