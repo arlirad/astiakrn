@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/core/task.hpp>
 #include <astia/fs/mount.hpp>
 
 namespace astia::fs {
@@ -22,6 +23,11 @@ namespace astia::fs {
         virtual const char*       name() const                    = 0;
         virtual astia::fs::mount* mount(const char* source) const = 0;
 
+        /// Coroutine factory used by the runtime mount path.  The default
+        /// keeps memory-backed types on their synchronous factory; a storage
+        /// backend overrides it and awaits its superblock read.
+        virtual core::task<astia::fs::mount*> mount_async(const char* source) const;
+
         virtual bool owns_mount() const {
             return false;
         }
@@ -34,6 +40,8 @@ namespace astia::fs {
     long unregister_type(filesystem_registration& registration);
     long unregister_type(const filesystem* type);
     long mount_type(const char* type, const char* target, const char* source = nullptr);
+    core::task<long> mount_type_async(const char* type, const char* target,
+                                      const char* source = nullptr);
     /// Remove a non-root mount after all handles and child mounts are gone.
     long unmount_type(const char* target);
 
