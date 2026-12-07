@@ -50,8 +50,8 @@ namespace astia::ip {
         // interface does not need to own the destination address.
         const bool loopback = packet.egress->kind() == net::link_kind::loopback;
 
-        const bool owned = packet.egress->contains_address(
-            net::protocol_id::ipv4, destination);
+        const bool owned =
+            packet.egress->contains_address(net::protocol_id::ipv4, destination);
 
         // A DHCP server may answer a DISCOVER with a unicast OFFER to the
         // address it is about to assign, before that address exists on the

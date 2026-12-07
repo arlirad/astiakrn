@@ -2,7 +2,6 @@
 #include <astia/dev/driver.hpp>
 #include <astia/error.hpp>
 
-
 // Hardware-layer implementation.
 namespace astia::hw {
     namespace {

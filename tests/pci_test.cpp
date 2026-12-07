@@ -193,8 +193,7 @@ namespace {
 
     capture_driver capture;
 
-    bool map_mmio(astia::u64, astia::u64, bool,
-                  astia::arch::pci_mmio_mapping& mapping) {
+    bool map_mmio(astia::u64, astia::u64, bool, astia::arch::pci_mmio_mapping& mapping) {
         ++mmio_maps;
 
         mapping.mapped_base     = 0xffffc00000001000ull;
@@ -413,8 +412,8 @@ namespace astia::arch {
         if (fake_pci_malformed_va)
             return true;
 
-        mapping.physical        = physical;
-        mapping.mapped_base     = kernel_base + (physical & ~static_cast<u64>(mm::page_mask));
+        mapping.physical    = physical;
+        mapping.mapped_base = kernel_base + (physical & ~static_cast<u64>(mm::page_mask));
         mapping.virtual_address = kernel_base + physical;
 
         return true;
