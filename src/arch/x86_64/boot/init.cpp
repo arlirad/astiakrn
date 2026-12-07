@@ -93,16 +93,16 @@ namespace astia::arch::x86_64 {
         }
     } // namespace
 
-    static bool step_paging(init::context& ctx) {
+    static core::task<void> step_paging(init::context& ctx) {
         if (!ctx.info)
-            return false;
+            co_return astia::error_t::eio;
 
         enable_execute_disable();
 
         page_map map = page_map::create();
 
         if (!map.valid())
-            return false;
+            co_return astia::error_t::eio;
 
         constexpr u64 two_m = 2ull << 20;
 
@@ -115,7 +115,7 @@ namespace astia::arch::x86_64 {
         // this window).
         for (u64 v = 0; v < pci_identity_window_size; v += two_m) {
             if (!map.map_2m(v, v, rw))
-                return false;
+                co_return astia::error_t::eio;
         }
 
         // Direct physical map: kernel_base + p -> p for every firmware-
@@ -130,7 +130,7 @@ namespace astia::arch::x86_64 {
         u64 usable_top = 0;
 
         if (!mm::usable_top(ctx.info->memory, usable_top))
-            return false;
+            co_return astia::error_t::eio;
 
         const u64 top = align_up(usable_top, two_m);
 
@@ -141,7 +141,7 @@ namespace astia::arch::x86_64 {
             u64 end = 0;
 
             if (!mm::region_end(region, end))
-                return false;
+                co_return astia::error_t::eio;
 
             const u64 first = region.base & ~(two_m - 1);
             const u64 last  = align_up(end, two_m);
@@ -149,7 +149,7 @@ namespace astia::arch::x86_64 {
 
             for (u64 p = first; p < stop; p += two_m) {
                 if (!map.map_2m(kernel_base + p, p, rw))
-                    return false;
+                    co_return astia::error_t::eio;
             }
         }
 
@@ -158,17 +158,17 @@ namespace astia::arch::x86_64 {
                                ctx.info->framebuffer.height;
 
             if (length == 0 || length > ~u64{0} - ctx.info->framebuffer.physical_address)
-                return false;
+                co_return astia::error_t::eio;
 
             const u64 first = ctx.info->framebuffer.physical_address & ~mm::page_mask;
             const u64 end   = align_up(ctx.info->framebuffer.physical_address + length,
                                        static_cast<u64>(mm::page_size));
             if (end < first)
-                return false;
+                co_return astia::error_t::eio;
 
             for (u64 p = first; p < end; p += mm::page_size) {
                 if (!map.map_4k(kernel_base + p, p, rw | page_flags::cache_disable))
-                    return false;
+                    co_return astia::error_t::eio;
             }
         }
 
@@ -198,15 +198,15 @@ namespace astia::arch::x86_64 {
         constexpr usz segment_count = sizeof(segments) / sizeof(segments[0]);
 
         if (!map_kernel_image_segments(map, image_base, segments, segment_count))
-            return false;
+            co_return astia::error_t::eio;
 
         if (!map_kernel_image_segments(map, 0, segments, segment_count))
-            return false;
+            co_return astia::error_t::eio;
 
         // kernel_base + physical aliases the same frames; leaving it writable
         // (or executable) would make the image window's W^X cosmetic.
         if (!protect_kernel_image_direct_map(map, kernel_base, segments, segment_count))
-            return false;
+            co_return astia::error_t::eio;
 
         // Publish the heap window: it starts right after the image in the
         // image window and gets its frames + mappings in the heap step.
@@ -229,23 +229,24 @@ namespace astia::arch::x86_64 {
                                                         recursive_base, image_base));
         hw::pci_set_mmio_mapper(pci_mmio_owner_map, pci_mmio_owner_unmap);
 
-        return true;
+        co_return astia::error_t::enone;
     }
 
     /// Arm the IDT, remap the PICs and start the PIT tick. Runs after
     /// paging (the IDT and handler stubs live in the kernel image, which
     /// the paging step maps) and leaves interrupts masked — kmain opens
     /// the gate once its selftest has proven the dispatch path works.
-    static bool step_interrupts(init::context&) {
-        return init_interrupts();
+    static core::task<void> step_interrupts(init::context&) {
+        co_return (init_interrupts()) ? astia::error_t::enone : astia::error_t::eio;
     }
 
-    static bool step_gdt_tss(init::context&) {
-        return init_gdt_tss();
+    static core::task<void> step_gdt_tss(init::context&) {
+        co_return (init_gdt_tss()) ? astia::error_t::enone : astia::error_t::eio;
     }
 
-    static bool step_smp(init::context& ctx) {
-        return ctx.info != nullptr && smp::init(*ctx.info);
+    static core::task<void> step_smp(init::context& ctx) {
+        co_return (ctx.info != nullptr && smp::init(*ctx.info)) ? astia::error_t::enone
+                                                                : astia::error_t::eio;
     }
 } // namespace astia::arch::x86_64
 

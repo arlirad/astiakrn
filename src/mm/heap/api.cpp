@@ -200,8 +200,8 @@ namespace astia::mm::heap {
                    : 0;
     }
 
-    static bool step_heap(init::context&) {
-        return init();
+    static core::task<void> step_heap(init::context&) {
+        co_return (init()) ? astia::error_t::enone : astia::error_t::eio;
     }
 } // namespace astia::mm::heap
 

@@ -36,7 +36,9 @@ namespace {
 
         ctx.start_info = start_info;
 
-        const bool ok = astia::init::run(ctx);
+        const auto init_error = co_await astia::init::run(ctx);
+
+        const bool ok = init_error == astia::error_t::enone;
 
         astia::log::info("init result=%s", ok ? "ok" : "fail");
 
@@ -67,9 +69,13 @@ namespace {
         astia::log::info("pci: enumerated %u function(s)", enumerated.value);
 
         const char* path = selected.path;
-        auto        file = astia::fs::open_path_sync(path);
-        if (!file)
+
+        auto opened = co_await astia::fs::open_path(path);
+
+        if (!opened || !opened.value)
             launch_failed(path);
+
+        auto file = opened.value;
 
         const long size = file->size();
         if (size <= 0)
