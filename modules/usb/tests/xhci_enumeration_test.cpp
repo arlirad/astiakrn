@@ -38,6 +38,8 @@ namespace {
         uint8_t  active_slot     = 0;
         bool     fail_address    = false;
         bool     fail_descriptor = false;
+        uint16_t initial_ep0     = 0;
+        uint16_t required_ep0    = 0;
 
         unsigned slots_in_use() const {
             return active_slot == 0 ? 0 : 1;
@@ -72,17 +74,27 @@ namespace {
                 speed != usb_speed::full)
                 return false;
 
-            if (block_address)
-                return max_packet_size == 8;
+            if (block_address) {
+                initial_ep0 = max_packet_size;
+
+                return max_packet_size == 8 || max_packet_size == 16 ||
+                       max_packet_size == 32 || max_packet_size == 64;
+            }
 
             return max_packet_size == 64;
         }
 
-        int control_transfer(uint8_t slot, const setup_packet& setup, uint16_t,
-                             uint8_t* buffer, uint16_t capacity) override {
+        int control_transfer(uint8_t slot, const setup_packet& setup,
+                             uint16_t max_packet_size, uint8_t* buffer,
+                             uint16_t capacity) override {
             ++transfer_count;
 
             if (fail_transfer == transfer_count)
+                return -32;
+
+            if (required_ep0 != 0 && setup.request == request_get_descriptor &&
+                setup.value == static_cast<uint16_t>(descriptor_device << 8) &&
+                setup.length == 8 && max_packet_size != required_ep0)
                 return -32;
 
             if (slot != active_slot || buffer == nullptr || capacity == 0)
@@ -218,6 +230,24 @@ namespace {
         assert(model.address == 9);
     }
 
+    void test_full_speed_ep0_fallback() {
+        fake_transport     transport;
+        device_model       model{};
+        enumeration_engine engine(transport);
+
+        // A full-speed link whose endpoint zero really is 64 bytes: the
+        // default 8-byte attempt stalls, the retry with 64 must enumerate.
+        transport.required_ep0 = 64;
+
+        assert(engine.run(1, 10, model));
+        assert(transport.enable_count == 4);
+        assert(transport.disable_count == 3);
+        assert(transport.initial_ep0 == 64);
+        assert(transport.slots_in_use() == 1);
+        assert(model.present);
+        assert(model.address == 10);
+    }
+
     void test_control_ring_reset_releases_transfer() {
         trb                            ring_memory[64]{};
         control_transfer_engine<1, 64> engine;
@@ -320,6 +350,7 @@ int main() {
     test_descriptor_transfer_failure_disables_slot(3);
     test_descriptor_transfer_failure_disables_slot(4);
     test_descriptor_parse_failure_disables_slot();
+    test_full_speed_ep0_fallback();
     test_control_ring_reset_releases_transfer();
     test_control_timeout_recovers_ring();
     test_control_cancel_without_event_recovers_ring();

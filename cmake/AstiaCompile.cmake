@@ -23,9 +23,16 @@ function(astia_add_module_object)
     if(NOT M_OUTPUT OR NOT M_SOURCE)
         message(FATAL_ERROR "astia_add_module_object requires OUTPUT and SOURCE")
     endif()
+    # Loadable modules are kernel code and follow the kernel's no-XMM rule:
+    # nothing saves XMM state across a thread switch, and a compiler-chosen
+    # `movaps` spill assumes a 16-byte-aligned stack that not every kernel
+    # entry path provides.  Apply the flags here so a module cannot forget
+    # them; the per-module lists that already carry them stay harmless.
+    set(_astia_module_register_flags -mno-sse -mno-mmx -mgeneral-regs-only)
     _astia_add_compile_command(
             "${M_OUTPUT}"
             COMMAND ${CMAKE_CXX_COMPILER} ${M_COMPILE_OPTIONS}
+                    ${_astia_module_register_flags}
                     -c "${M_SOURCE}" -o "${M_OUTPUT}"
             DEPENDS "${M_SOURCE}" ${M_DEPENDS}
             COMMENT "${M_COMMENT}")

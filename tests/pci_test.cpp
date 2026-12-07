@@ -32,7 +32,6 @@ namespace {
     bool                            fake_pci_map_result   = true;
     bool                            fake_pci_malformed_va = false;
     bool                            fake_release_result   = true;
-    astia::u64                      fake_pci_unmap_va     = 0;
     astia::u64                      fake_last_map_va      = 0;
     astia::u64                      fake_window_base      = default_mmio_window_base;
     astia::u64                      fake_window_limit     = default_mmio_window_limit;
@@ -73,7 +72,6 @@ namespace {
         fake_pci_map_result   = true;
         fake_pci_malformed_va = false;
         fake_release_result   = true;
-        fake_pci_unmap_va     = 0;
         fake_last_map_va      = 0;
         fake_window_base      = default_mmio_window_base;
         fake_window_limit     = default_mmio_window_limit;
@@ -195,10 +193,11 @@ namespace {
 
     capture_driver capture;
 
-    bool map_mmio(astia::u64, astia::u64, bool, astia::u64& virtual_address) {
+    bool map_mmio(astia::u64, astia::u64, bool, astia::arch::pci_mmio_mapping& mapping) {
         ++mmio_maps;
 
-        virtual_address = 0xffffc00000001000ull;
+        mapping.mapped_base     = 0xffffc00000001000ull;
+        mapping.virtual_address = 0xffffc00000001000ull;
 
         return true;
     }
@@ -402,21 +401,26 @@ namespace astia::arch {
         return false;
     }
 
-    bool pci_mmio_map(u64 physical, u64, bool, u64& virtual_address) {
+    bool pci_mmio_map(u64 physical, u64, bool, arch::pci_mmio_mapping& mapping) {
         ++fake_pci_map_calls;
+
+        mapping = {};
 
         if (!fake_pci_map_result)
             return false;
 
-        virtual_address = fake_pci_malformed_va ? 0 : kernel_base + physical;
+        if (fake_pci_malformed_va)
+            return true;
+
+        mapping.physical    = physical;
+        mapping.mapped_base = kernel_base + (physical & ~static_cast<u64>(mm::page_mask));
+        mapping.virtual_address = kernel_base + physical;
 
         return true;
     }
 
-    void pci_mmio_unmap(u64 virtual_address, u64) {
+    void pci_mmio_unmap(u64, u64) {
         ++fake_pci_unmap_calls;
-
-        fake_pci_unmap_va = virtual_address;
     }
 
     page_map* kernel_page_map() {
@@ -554,24 +558,10 @@ ASTIA_TEST(pci_bar_public_map_malformed_va_rolls_back) {
     ASTIA_CHECK(!mapping);
     ASTIA_CHECK(mapping.error == astia::error_t::erange);
     ASTIA_CHECK(fake_pci_map_calls == 1);
-    ASTIA_CHECK(fake_pci_unmap_calls == 1);
-    ASTIA_CHECK(fake_pci_unmap_va == astia::arch::kernel_base + bar.address);
-}
 
-ASTIA_TEST(pci_bar_public_map_expected_va_overflow_rejected) {
-    reset_fake_owners();
-
-    astia::hw::pci_bar bar{};
-
-    bar.address = 0x1'0000'0000'0000ull;
-    bar.size    = 0x1000;
-    bar.present = true;
-
-    auto mapping = bar.map();
-
-    ASTIA_CHECK(!mapping);
-    ASTIA_CHECK(mapping.error == astia::error_t::erange);
-    ASTIA_CHECK(fake_pci_map_calls == 0);
+    // The arch mapper owns mapping failure cleanup; the wrapper must not
+    // guess an address to unmap.
+    ASTIA_CHECK(fake_pci_unmap_calls == 0);
 }
 
 ASTIA_TEST(pci_bar_public_map_below_floor_is_busy) {

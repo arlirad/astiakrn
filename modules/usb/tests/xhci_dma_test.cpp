@@ -7,6 +7,43 @@
 
 #include <cassert>
 
+namespace astia::core::name {
+    bool allocate(category, u8, char* buffer, usz capacity) {
+        if (buffer == nullptr || capacity < 6)
+            return false;
+
+        buffer[0] = 'r';
+        buffer[1] = 'n';
+        buffer[2] = 'd';
+        buffer[3] = 'i';
+        buffer[4] = 's';
+        buffer[5] = '0';
+
+        if (capacity > 6)
+            buffer[6] = '\0';
+
+        return true;
+    }
+} // namespace astia::core::name
+
+namespace astia::net {
+    registry& devices() {
+        static registry value;
+
+        return value;
+    }
+
+    void netdev::dispatch_rx(packet_view) {}
+
+    core::task<bool> bus::bind(netdev&) {
+        co_return false;
+    }
+
+    core::task<void> bus::unbind(netdev&) {
+        co_return error_t::enone;
+    }
+} // namespace astia::net
+
 using namespace astia::usb::xhci;
 
 namespace {
@@ -28,7 +65,7 @@ namespace {
     }
 
     void assert_low_allocations() {
-        assert(xhci_test::allocation_count == 8);
+        assert(xhci_test::allocation_count == 9);
 
         for (unsigned i = 0; i < xhci_test::allocation_count; ++i) {
             const astia::u64 physical = xhci_test::allocation_physical[i];
@@ -40,7 +77,7 @@ namespace {
     }
 
     void assert_high_allocations() {
-        assert(xhci_test::allocation_count == 8);
+        assert(xhci_test::allocation_count == 9);
 
         for (unsigned i = 0; i < xhci_test::allocation_count; ++i) {
             const astia::u64 physical = xhci_test::allocation_physical[i];
@@ -135,6 +172,45 @@ namespace {
         assert(xhci_test::dma_programming_writes != 0);
         assert(value.stop());
     }
+
+    void test_irq_event_ring_path() {
+        prepare(false);
+
+        astia::hw::pci_device device = make_device();
+        controller            value{};
+
+        assert(value.start(&device) == 0);
+
+        trb transfer{};
+
+        transfer.control = trb_type_bits(trb_type::transfer_event) | trb_cycle;
+
+        trb port_change{};
+
+        port_change.control =
+            trb_type_bits(trb_type::port_status_change_event) | trb_cycle;
+
+        value.test_inject_event(0, transfer);
+        value.test_inject_event(1, port_change);
+
+        value.test_start_irq();
+        value.test_deliver_irq();
+
+        // The handler consumes the port status change event and keeps only
+        // the notification; the transfer event stays queued for its owner.
+        assert(value.test_port_change_pending());
+        assert(value.test_event_dequeue() == 2);
+        assert((value.test_erdp() & (astia::u64{1} << 3)) != 0);
+
+        trb event{};
+
+        assert(value.test_take_event(event));
+        assert(((event.control.get() >> 10) & 0x3fu) ==
+               static_cast<unsigned>(trb_type::transfer_event));
+        assert(!value.test_take_event(event));
+
+        assert(value.stop());
+    }
 } // namespace
 
 int main() {
@@ -142,6 +218,7 @@ int main() {
     test_ac64_clear_uses_low_dma();
     test_ac64_clear_high_only_fails_without_programming();
     test_ac64_set_keeps_unlimited_dma();
+    test_irq_event_ring_path();
 
     return 0;
 }

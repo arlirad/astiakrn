@@ -1,6 +1,7 @@
 #pragma once
 
 #include <astia/arch/interrupts.hpp>
+#include <astia/arch/mmio.hpp>
 #include <astia/arch/pci_config.hpp>
 #include <astia/common.hpp>
 #include <astia/core/task.hpp>
@@ -207,7 +208,7 @@ namespace astia::hw {
     pci_interrupt_blocker    pci_interrupt_status(const pci_device& device);
 
     using pci_mmio_map_fn   = bool (*)(u64 physical, u64 size, bool prefetchable,
-                                     u64& virtual_address);
+                                     arch::pci_mmio_mapping& mapping);
     using pci_mmio_unmap_fn = void (*)(u64 virtual_address, u64 size);
 
     bool pci_set_mmio_mapper(pci_mmio_map_fn map, pci_mmio_unmap_fn unmap);

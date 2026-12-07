@@ -1,4 +1,6 @@
 #include "../hid_keyboard.hpp"
+#include "../ncm.hpp"
+#include "../rndis.hpp"
 #include "../usb_protocol.hpp"
 #include "../xhci.hpp"
 
@@ -509,4 +511,110 @@ int main() {
     assert(interrupt_engine.state(interrupt_handle) == transfer_state::pending);
     assert(interrupt_engine.complete(interrupt_handle, completion_code::success, 0));
     assert(interrupt_engine.release(interrupt_handle));
+
+    configuration_model rndis_configuration{};
+
+    rndis_configuration.interface_count               = 2;
+    rndis_configuration.interface_descriptors         = 3;
+    rndis_configuration.interfaces[0].interface_class = rndis::class_wireless_controller;
+    rndis_configuration.interfaces[0].interface_subclass = rndis::subclass_rndis;
+    rndis_configuration.interfaces[0].interface_protocol = rndis::protocol_rndis;
+    rndis_configuration.interfaces[1].interface_class    = rndis::class_data;
+    rndis_configuration.interfaces[1].number             = 0;
+    rndis_configuration.interfaces[2].interface_class    = rndis::class_data;
+    rndis_configuration.interfaces[2].number             = 1;
+    rndis_configuration.interfaces[2].endpoint_count     = 2;
+    rndis_configuration.interfaces[2].endpoints[0].in    = true;
+    rndis_configuration.interfaces[2].endpoints[0].type  = transfer_type::bulk;
+    rndis_configuration.interfaces[2].endpoints[1].in    = false;
+    rndis_configuration.interfaces[2].endpoints[1].type  = transfer_type::bulk;
+
+    rndis::interface_pair rndis_pair{};
+
+    assert(rndis::find_interface_pair(rndis_configuration, rndis_pair));
+    assert(rndis_pair.control == &rndis_configuration.interfaces[0]);
+    assert(rndis_pair.data == &rndis_configuration.interfaces[2]);
+    assert(rndis::valid_pair(rndis_pair));
+
+    uint8_t rndis_message[512]{};
+    uint8_t rndis_response[512]{};
+
+    rndis::make_initialize(rndis_message, 7);
+    assert(rndis::le32(rndis_message) == rndis::message_initialize);
+    assert(rndis::le32(rndis_message + 4) == 24);
+    assert(rndis::le32(rndis_message + 8) == 7);
+
+    rndis::store_le32(rndis_response + 0, rndis::message_initialize_done);
+    rndis::store_le32(rndis_response + 4, 52);
+    rndis::store_le32(rndis_response + 8, 7);
+    rndis::store_le32(rndis_response + 12, rndis::status_success);
+    rndis::store_le32(rndis_response + 16, 1);
+    rndis::store_le32(rndis_response + 20, 0);
+    rndis::store_le32(rndis_response + 24, 1);
+    rndis::store_le32(rndis_response + 28, rndis::medium_802_3);
+    rndis::store_le32(rndis_response + 32, 1);
+    rndis::store_le32(rndis_response + 36, 0x4000);
+
+    assert(rndis::initialize_complete(rndis_response, 52, 7));
+
+    const uint8_t frame[]       = {0, 1, 2, 3, 4, 5, 6, 7};
+    uint32_t      packet_length = 0;
+
+    assert(rndis::make_packet(rndis_message, sizeof rndis_message, frame, sizeof frame,
+                              packet_length));
+    assert(packet_length == 52);
+
+    uint32_t data_offset = 0;
+    uint32_t data_length = 0;
+
+    assert(rndis::packet_view(rndis_message, packet_length, data_offset, data_length));
+    assert(data_offset == 44 && data_length == sizeof frame);
+    assert(rndis_message[data_offset] == frame[0]);
+
+    configuration_model ncm_configuration{};
+
+    ncm_configuration.interface_count                  = 2;
+    ncm_configuration.interface_descriptors            = 3;
+    ncm_configuration.interfaces[0].interface_class    = ncm::class_communication;
+    ncm_configuration.interfaces[0].interface_subclass = ncm::subclass_ncm;
+    ncm_configuration.interfaces[1].interface_class    = ncm::class_data;
+    ncm_configuration.interfaces[2].interface_class    = ncm::class_data;
+    ncm_configuration.interfaces[2].alternate          = 1;
+    ncm_configuration.interfaces[2].endpoint_count     = 2;
+    ncm_configuration.interfaces[2].endpoints[0].in    = true;
+    ncm_configuration.interfaces[2].endpoints[0].type  = transfer_type::bulk;
+    ncm_configuration.interfaces[2].endpoints[1].in    = false;
+    ncm_configuration.interfaces[2].endpoints[1].type  = transfer_type::bulk;
+
+    ncm::interface_pair ncm_pair{};
+
+    assert(ncm::find_interface_pair(ncm_configuration, ncm_pair));
+    assert(ncm_pair.control == &ncm_configuration.interfaces[0]);
+    assert(ncm_pair.data == &ncm_configuration.interfaces[2]);
+
+    const uint8_t ethernet_frame[14] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13};
+    uint8_t       ntb[256]{};
+    uint32_t      ntb_length = 0;
+
+    assert(ncm::make_ntb16(ntb, sizeof ntb, ethernet_frame, sizeof ethernet_frame,
+                           ntb_length));
+    assert(ntb_length == 200);
+    assert(ncm::packet_view(ntb, ntb_length, data_offset, data_length));
+    assert(data_offset == 186 && data_length == sizeof ethernet_frame);
+    assert(ntb[data_offset] == ethernet_frame[0]);
+
+    // A 342-byte DHCP frame must produce the same block length and DPE
+    // offset as Linux cdc_ncm (186 + 342 = 528).
+    uint8_t  dhcp_frame[342]{};
+    uint8_t  dhcp_ntb[1024]{};
+    uint32_t dhcp_length = 0;
+
+    assert(ncm::make_ntb16(dhcp_ntb, sizeof dhcp_ntb, dhcp_frame, sizeof dhcp_frame,
+                           dhcp_length));
+    assert(dhcp_length == 528);
+    assert(ncm::le16(dhcp_ntb + 8) == 528);
+    assert(ncm::le16(dhcp_ntb + 20) == 186);
+    assert(ncm::le16(dhcp_ntb + 22) == 342);
+    assert(ncm::packet_view(dhcp_ntb, dhcp_length, data_offset, data_length));
+    assert(data_offset == 186 && data_length == sizeof dhcp_frame);
 }
