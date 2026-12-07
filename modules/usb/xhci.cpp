@@ -225,7 +225,6 @@ namespace astia::usb::xhci {
             rx_slot                   rx_slots_[rx_queue_capacity]{};
             unsigned                  rx_head_ = 0;
             unsigned                  rx_tail_ = 0;
-            astia::atomic<bool>       rx_pending_{false};
             static constexpr unsigned rndis_ring_capacity = 16;
             unsigned                  rndis_in_enqueue_  = 0;
             unsigned                  rndis_out_enqueue_ = 0;
@@ -267,8 +266,11 @@ namespace astia::usb::xhci {
             astia::atomic<bool>   hotplug_running_{false};
             astia::atomic<bool>   hotplug_exited_{false};
             astia::atomic<bool>   port_change_pending_{false};
-            astia::atomic<bool>   irq_seen_{false};
+            astia::atomic<bool>   service_pending_{false};
+            astia::atomic<bool>   service_running_{false};
+            astia::atomic<bool>   service_exited_{false};
             bool                  hotplug_started_ = false;
+            bool                  service_started_ = false;
             device_model          active_device_{};
             uint8_t               active_port_        = 0;
             active_kind           active_device_kind_ = active_kind::none;
@@ -563,12 +565,8 @@ namespace astia::usb::xhci {
                     {
                         astia::arch::interrupt_spinlock_guard guard(rndis_lock_);
 
-                        if (!rndis_ready_ || rx_tail_ == rx_head_) {
-                            rx_pending_.store(false,
-                                              astia::memory_order::release);
-
+                        if (!rndis_ready_ || rx_tail_ == rx_head_)
                             return;
-                        }
 
                         slot = &rx_slots_[rx_tail_];
                         rx_tail_ = (rx_tail_ + 1) % rx_queue_capacity;
@@ -583,6 +581,58 @@ namespace astia::usb::xhci {
                     packet.recycle     = nullptr;
                     rndis_device_.dispatch_rx(packet);
                 }
+            }
+
+            static void service_entry(void* context) {
+                auto* self = static_cast<controller*>(context);
+
+                while (self->service_running_.load(astia::memory_order::acquire)) {
+                    if (!self->service_pending_.exchange(
+                            false, astia::memory_order::acq_rel)) {
+                        astia::module::yield();
+                        continue;
+                    }
+
+                    {
+                        astia::arch::interrupt_spinlock_guard guard(self->rndis_lock_);
+
+                        if (self->started_ && !self->quarantined_ &&
+                            self->rndis_ready_)
+                            self->service_rndis_locked();
+                    }
+
+                    self->service_rx_queue();
+                }
+
+                self->service_exited_.store(true, astia::memory_order::release);
+            }
+
+            bool start_service() {
+                if (service_started_)
+                    return true;
+
+                service_exited_.store(false, astia::memory_order::release);
+                service_running_.store(true, astia::memory_order::release);
+
+                if (!astia::module::start_thread(service_entry, this)) {
+                    service_running_.store(false, astia::memory_order::release);
+                    return false;
+                }
+
+                service_started_ = true;
+                return true;
+            }
+
+            void stop_service() {
+                service_running_.store(false, astia::memory_order::release);
+
+                if (!service_started_)
+                    return;
+
+                while (!service_exited_.load(astia::memory_order::acquire))
+                    astia::module::yield();
+
+                service_started_ = false;
             }
 
             static void hotplug_entry(void* context) {
@@ -601,14 +651,11 @@ namespace astia::usb::xhci {
                                                      astia::memory_order::release);
 
                     self->service_hotplug();
-                    self->service_rx_queue();
 
                     const astia::u64 deadline = astia::arch::timer_ticks() + ticks;
 
                     while (self->hotplug_running_.load(astia::memory_order::acquire) &&
                            !self->port_change_pending_.load(
-                               astia::memory_order::acquire) &&
-                           !self->rx_pending_.load(
                                astia::memory_order::acquire) &&
                            astia::arch::timer_ticks() < deadline) {
                         astia::module::yield();
@@ -974,7 +1021,6 @@ namespace astia::usb::xhci {
                     return;
 
                 irq_depth_.fetch_add(1, astia::memory_order::acq_rel);
-                irq_seen_.store(true, astia::memory_order::release);
 
                 astia::arch::interrupt_spinlock_guard guard(event_lock_);
 
@@ -987,6 +1033,7 @@ namespace astia::usb::xhci {
                     0x00, iman | interrupter_pending | interrupter_enable);
 
                 drain_events();
+                service_pending_.store(true, astia::memory_order::release);
 
                 irq_depth_.fetch_sub(1, astia::memory_order::release);
             }
@@ -1959,8 +2006,6 @@ namespace astia::usb::xhci {
                                             rndis_rx_buffer_[data_offset + index];
 
                                     rx_head_ = next;
-                                    rx_pending_.store(
-                                        true, astia::memory_order::release);
                                 }
                             }
                         }
@@ -2009,8 +2054,17 @@ namespace astia::usb::xhci {
                     if (!self->started_ || self->quarantined_ || !self->rndis_ready_)
                         return;
 
+                    if (self->service_started_) {
+                        self->service_pending_.store(
+                            true, astia::memory_order::release);
+                        return;
+                    }
+
                     self->service_rndis_locked();
                 }
+
+                if (!self->service_started_)
+                    self->service_rx_queue();
 
                 (void) self->start_rndis_polling();
             }
@@ -2021,7 +2075,11 @@ namespace astia::usb::xhci {
                 if (hz == 0 || !rndis_ready_)
                     return false;
 
-                astia::u64 ticks = (static_cast<astia::u64>(hz) + 999u) / 1000u;
+                const astia::u64 milliseconds =
+                    irq_active_.load(astia::memory_order::acquire) ? 100u : 1u;
+
+                astia::u64 ticks =
+                    (static_cast<astia::u64>(hz) * milliseconds + 999u) / 1000u;
                 if (ticks == 0)
                     ticks = 1;
 
@@ -2048,22 +2106,7 @@ namespace astia::usb::xhci {
             static void rndis_kick_tx(void* context) {
                 auto* self = static_cast<controller*>(context);
 
-                // submit() calls the kick synchronously.  That includes sends
-                // performed by the network stack while service_rndis_locked()
-                // is delivering a received packet (ARP/ICMP replies), which
-                // already owns rndis_lock_.  Taking the same non-recursive
-                // spinlock here would freeze the CPU with interrupts disabled.
-                // If the service is already running it will dequeue the
-                // request itself; otherwise service it now.
-                astia::arch::interrupt_guard gate;
-
-                if (!self->rndis_lock_.try_lock())
-                    return;
-
-                if (self->rndis_ready_)
-                    self->service_rndis_locked();
-
-                self->rndis_lock_.unlock();
+                self->service_pending_.store(true, astia::memory_order::release);
             }
 
             static void rndis_quiesce_tx(void* context) {
@@ -2370,7 +2413,6 @@ namespace astia::usb::xhci {
                     rndis_bulk_out_          = {};
                     rx_head_                 = 0;
                     rx_tail_                 = 0;
-                    rx_pending_.store(false, astia::memory_order::release);
                 }
 
                 // reset() calls rndis_quiesce_tx(), which takes rndis_lock_:
@@ -2383,7 +2425,11 @@ namespace astia::usb::xhci {
                 if (hz == 0)
                     return false;
 
-                astia::u64 ticks = (static_cast<astia::u64>(hz) + 999u) / 1000u;
+                const astia::u64 milliseconds =
+                    irq_active_.load(astia::memory_order::acquire) ? 100u : 1u;
+
+                astia::u64 ticks =
+                    (static_cast<astia::u64>(hz) * milliseconds + 999u) / 1000u;
                 if (ticks == 0)
                     ticks = 1;
 
@@ -2984,6 +3030,7 @@ namespace astia::usb::xhci {
                 if (quarantined_)
                     return false;
 
+                stop_service();
                 stop_hotplug();
                 detach_active();
 
@@ -3052,6 +3099,9 @@ namespace astia::usb::xhci {
             bool start_hotplug() {
                 if (!started_ || quarantined_)
                     return false;
+
+                if (!start_service())
+                    astia::module::log("usb", "service thread unavailable");
 
                 // A device already present at boot is attached before the first
                 // timer tick so an early USB keyboard still works.
