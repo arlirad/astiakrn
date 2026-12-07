@@ -335,14 +335,35 @@ namespace astia::io {
         void release_for_device();
 
         void stretch(void* buffer, u32 length, u64 offset) {
-            _buffer          = buffer;
-            _length          = length;
-            _offset          = offset;
-            _device_state    = nullptr;
-            _call_context    = nullptr;
-            _complete        = false;
-            _timeout_expired = false;
-            _poll_wakeup     = false;
+            _buffer                = buffer;
+            _length                = length;
+            _offset                = offset;
+            _device_state          = nullptr;
+            _call_context          = nullptr;
+            _device_offset_applied = false;
+            _complete              = false;
+            _timeout_expired       = false;
+            _poll_wakeup           = false;
+        }
+
+        /// A device view (a partition) translates the request into its parent
+        /// address space once.  Re-drives of the same parked request must not
+        /// add the base again.
+        bool apply_device_offset(u64 base) {
+            if (_device_offset_applied)
+                return false;
+
+            if (base > ~u64{0} - _offset)
+                return false;
+
+            _offset += base;
+            _device_offset_applied = true;
+
+            return true;
+        }
+
+        bool device_offset_applied() const {
+            return _device_offset_applied;
         }
 
         bool timeout_set() const {
@@ -455,6 +476,7 @@ namespace astia::io {
         u64                  _generation              = 0;
         void*                _device_state            = nullptr;
         const void*          _call_context            = nullptr;
+        bool                 _device_offset_applied   = false;
         astia::io::direction _direction               = astia::io::direction::input;
         bool                 _nonblock                = false;
         bool                 _updates_position        = true;

@@ -2,6 +2,7 @@
 #include <astia/core/name.hpp>
 #include <astia/core/task.hpp>
 #include <astia/dev/blk/blkdev.hpp>
+#include <astia/dev/blk/partitions.hpp>
 #include <astia/dev/device_file.hpp>
 #include <astia/dev/driver.hpp>
 #include <astia/fs.hpp>
@@ -1574,6 +1575,20 @@ namespace {
             : blkdev("nvme", value.size * value.block_size, value.block_size),
               _value(value) {}
 
+        void bind_partitions(astia::dev::blk::partition_set* value) {
+            _partitions = value;
+        }
+
+        long ioctl(astia::u64 request, void* argp, astia::usz size) override {
+            (void) argp;
+            (void) size;
+
+            if (request == astia::dev::blk::ioctl_blk_scan)
+                return _partitions != nullptr && _partitions->rescan() ? 0 : -EIO;
+
+            return -ENOTTY;
+        }
+
         protected:
         long read_blocks(void* buffer, astia::u32 length, astia::u64 offset) override {
             return _value.owner->read(_value, buffer, length, offset);
@@ -1613,7 +1628,8 @@ namespace {
         }
 
         private:
-        namespace_device& _value;
+        namespace_device&               _value;
+        astia::dev::blk::partition_set* _partitions = nullptr;
     };
 
     class nvme_group final : public astia::dev::device {
@@ -1732,6 +1748,18 @@ namespace {
 
                     co_return -ENODEV;
                 }
+
+                if (!_partitions[i].publish(*block, device.namespaces[i].path + 5,
+                                            owner())) {
+                    rollback_probe();
+
+                    co_return -ENODEV;
+                }
+
+                block->bind_partitions(&_partitions[i]);
+
+                if (_partitions[i].count() != 0)
+                    astia::module::log_u64("nvme", "partitions", _partitions[i].count());
 
                 _files[i] = file;
 
@@ -1956,6 +1984,8 @@ namespace {
 
         void unregister_nodes() {
             for (astia::u32 i = 0; i < _file_count; ++i) {
+                _partitions[i].withdraw();
+
                 if (_files[i]) {
                     _files[i]->detach();
                     (void) astia::fs::unregister_device_node(_handles[i]);
@@ -1973,6 +2003,7 @@ namespace {
         astia::mm::shptr<astia::dev::device>      _product;
         astia::mm::shptr<astia::dev::device_file> _files[max_namespaces]{};
         astia::fs::device_node_handle             _handles[max_namespaces]{};
+        astia::dev::blk::partition_set            _partitions[max_namespaces]{};
         astia::u32                                _file_count     = 0;
         astia::u64                                _teardown_token = 0;
     };
