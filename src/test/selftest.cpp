@@ -723,9 +723,12 @@ namespace astia::test {
             // The first id past the syscall table's last assignment must stay
             // unassigned, so a missing handler never falls through to a
             // neighbouring one.
-            if (sys::dispatch(static_cast<sys::syscall_id>(87), 0, 0, 0, 0, 0, 0,
-                              unassigned) != -ENOSYS) {
-                logs::error("syscall id 87 is not unassigned");
+            constexpr u32 first_unassigned =
+                static_cast<u32>(sys::syscall_id::epoll_pwait) + 1;
+
+            if (sys::dispatch(static_cast<sys::syscall_id>(first_unassigned), 0, 0, 0, 0,
+                              0, 0, unassigned) != -ENOSYS) {
+                logs::error("the first unassigned syscall id is not unassigned");
 
                 return false;
             }
