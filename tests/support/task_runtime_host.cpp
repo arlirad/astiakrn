@@ -15,7 +15,7 @@ namespace astia::core {
                                              u64                     generation) {
         (void) generation;
 
-        if (continuation)
+        if (continuation && !continuation.done())
             continuation.resume();
     }
 } // namespace astia::core

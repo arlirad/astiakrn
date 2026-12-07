@@ -122,7 +122,7 @@ namespace astia::init {
             return true;
         }
 
-        bool execute(plan& p, context& ctx) {
+        core::task<void> execute(plan& p, context& ctx) {
             bool failed = false;
 
             for (usz k = 0; k < p.emitted; ++k) {
@@ -156,7 +156,13 @@ namespace astia::init {
 
                 log_line(log::level::info, "%s", s.name);
 
-                const bool ok = s.fn != nullptr && s.fn(ctx);
+                bool ok = false;
+
+                if (s.fn != nullptr) {
+                    const auto result = co_await s.fn(ctx);
+
+                    ok = result == error_t::enone;
+                }
 
                 p.status[index] = ok ? state::ok : state::failed;
 
@@ -168,19 +174,19 @@ namespace astia::init {
                 }
             }
 
-            return !failed;
+            co_return failed ? error_t::eio : error_t::enone;
         }
     } // namespace
 
-    bool run_steps(const step* first, const step* last, context& ctx) {
+    core::task<void> run_steps(const step* first, const step* last, context& ctx) {
         const usz count = static_cast<usz>(last - first);
         if (count == 0)
-            return true;
+            co_return error_t::enone;
 
         if (count > max_steps) {
             astia::log::error("init too many steps");
 
-            return false;
+            co_return error_t::eio;
         }
 
         plan p;
@@ -189,9 +195,9 @@ namespace astia::init {
         p.count = count;
 
         if (!topological(p))
-            return false;
+            co_return error_t::eio;
 
-        return execute(p, ctx);
+        co_return co_await execute(p, ctx);
     }
 
 #ifndef ASTIA_HOST_TEST
@@ -199,15 +205,15 @@ namespace astia::init {
     extern "C" const step __init_steps_start[];
     extern "C" const step __init_steps_end[];
 
-    bool run(context& ctx) {
+    core::task<void> run(context& ctx) {
         const usz count = static_cast<usz>(__init_steps_end - __init_steps_start);
         if (count == 0) {
             astia::log::error("init no steps registered");
 
-            return true;
+            co_return error_t::enone;
         }
 
-        return run_steps(__init_steps_start, __init_steps_end, ctx);
+        co_return co_await run_steps(__init_steps_start, __init_steps_end, ctx);
     }
 #endif
 } // namespace astia::init

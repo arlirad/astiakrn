@@ -1,13 +1,14 @@
 #pragma once
 #include <astia/boot/types.hpp>
 #include <astia/common.hpp>
+#include <astia/core/task.hpp>
 
 namespace astia::init {
     enum class phase : u8 { early, memory, devices, subsystems, late };
 
     struct context;
 
-    using step_fn = bool (*)(context&);
+    using step_fn = core::task<void> (*)(context&);
 
     struct step {
         const char*        name;
@@ -28,8 +29,8 @@ namespace astia::init {
         const boot::boot_info* info = nullptr;
     };
 
-    bool run_steps(const step* first, const step* last, context& ctx);
-    bool run(context& ctx);
+    core::task<void> run_steps(const step* first, const step* last, context& ctx);
+    core::task<void> run(context& ctx);
 } // namespace astia::init
 
 #define ASTIA_INIT_STEP_BASE(phase_, name, fn, needs_arr, after_arr, opt_)                        \

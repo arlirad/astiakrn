@@ -218,9 +218,9 @@ namespace astia::mod {
         }
     } // namespace
 
-    static bool step_mod(init::context& ctx) {
+    static core::task<void> step_mod(init::context& ctx) {
         if (!ctx.info)
-            return false;
+            co_return astia::error_t::eio;
 
         // Module code registers drivers through the kernel registry; resolve
         // those registrations to the module that is running, and pin the
@@ -234,7 +234,7 @@ namespace astia::mod {
             {&resolve_net_owner, &acquire_net_owner, &release_net_owner});
 
         if (!load_required_devfs())
-            return false;
+            co_return astia::error_t::eio;
 
         // This step runs before the fs mount, so it loads and publishes the
         // normalized archive first; fs/initrd_init.cpp later reuses it for
@@ -252,7 +252,7 @@ namespace astia::mod {
 
                 log::flush();
 
-                return false;
+                co_return astia::error_t::eio;
             }
         }
 
@@ -288,7 +288,7 @@ namespace astia::mod {
                           static_cast<unsigned long long>(i));
         }
 
-        return true;
+        co_return astia::error_t::enone;
     }
 } // namespace astia::mod
 

@@ -673,8 +673,9 @@ namespace astia::net {
 
         constinit netlink_socketer factory;
 
-        bool step_netlink(astia::init::context&) {
-            return astia::fs::register_socketer(factory);
+        core::task<void> step_netlink(astia::init::context&) {
+            co_return (astia::fs::register_socketer(factory)) ? astia::error_t::enone
+                                                              : astia::error_t::eio;
         }
     } // namespace
 } // namespace astia::net

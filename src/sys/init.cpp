@@ -5,7 +5,7 @@
 
 namespace astia::sys {
     namespace {
-        bool step_realtime(init::context&) {
+        core::task<void> step_realtime(init::context&) {
             u64 stamp = 0;
 
             // No RTC (AArch64, or an unreadable CMOS): keep the fallback epoch
@@ -13,7 +13,7 @@ namespace astia::sys {
             if (arch::wall_clock(stamp))
                 set_realtime_epoch(static_cast<i64>(stamp));
 
-            return true;
+            co_return astia::error_t::enone;
         }
     } // namespace
 } // namespace astia::sys

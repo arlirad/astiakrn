@@ -429,9 +429,9 @@ namespace astia::acpi {
             return false;
         }
 
-        bool step_acpi(init::context& ctx) {
+        core::task<void> step_acpi(init::context& ctx) {
             if (ctx.info == nullptr)
-                return true;
+                co_return astia::error_t::enone;
 
             detail::physical_reader reader{};
 
@@ -439,7 +439,7 @@ namespace astia::acpi {
                                                 reader)) {
                 logs::error("unavailable: malformed memory map");
 
-                return true;
+                co_return astia::error_t::enone;
             }
 
             detail::memory_reader access = detail::physical_memory_reader(reader);
@@ -453,7 +453,7 @@ namespace astia::acpi {
                 if (!load_madt_from_platform())
                     logs::info("unavailable: no RSDP");
 
-                return true;
+                co_return astia::error_t::enone;
             }
 
             if (!detail::discover(access, rsdp_address,
@@ -463,7 +463,7 @@ namespace astia::acpi {
 
                 logs::info("rejected (%s)", detail::error_text(tables.error));
 
-                return true;
+                co_return astia::error_t::enone;
             }
 
             validated_rsdp = rsdp_address;
@@ -516,7 +516,7 @@ namespace astia::acpi {
                 logs::info("AML rejected (%s)",
                            detail::aml_error_text(interpreter.error()));
 
-                return true;
+                co_return astia::error_t::enone;
             }
 
             prt_ready = true;
@@ -526,14 +526,14 @@ namespace astia::acpi {
             if (!detail::build_s5_plan(tables, interpreter, s5, error)) {
                 logs::info("S5 unavailable (%s)", detail::power_error_text(error));
 
-                return true;
+                co_return astia::error_t::enone;
             }
 
             if (!astia::shutdown::register_handler(astia::shutdown::tier::final,
                                                    "acpi-s5", platform_s5)) {
                 logs::error("shutdown handler registration failed");
 
-                return true;
+                co_return astia::error_t::enone;
             }
 
             s5_ready = true;
@@ -542,16 +542,16 @@ namespace astia::acpi {
                        static_cast<u32>(s5.slp_typa), static_cast<u32>(s5.slp_typb),
                        static_cast<unsigned long long>(s5.pm1a.gas.address));
 
-            return true;
+            co_return astia::error_t::enone;
         }
 
         /// Every table has been copied to the heap and the last physical-table
         /// consumer (the MADT read by the SMP step) has finished, so firmware
         /// ACPI reclaimable pages can go back to the frame allocator.  NVS is
         /// deliberately left alone: firmware may still use it at runtime.
-        bool step_acpi_reclaim(init::context& ctx) {
+        core::task<void> step_acpi_reclaim(init::context& ctx) {
             if (ctx.info == nullptr)
-                return true;
+                co_return astia::error_t::enone;
 
             const usz before = astia::mm::kernel_frames().available_frames();
 
@@ -568,7 +568,7 @@ namespace astia::acpi {
                            static_cast<unsigned long long>(
                                released * astia::mm::frame_allocator::frame_size / 1024));
 
-            return true;
+            co_return astia::error_t::enone;
         }
     } // namespace
 
