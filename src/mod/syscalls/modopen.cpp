@@ -37,7 +37,7 @@ namespace astia::mod::syscalls {
 
             module_name_from_path(kernel_path, options.name);
 
-            const auto opened = co_await open_path_sync(*process, kernel_path, options);
+            const auto opened = co_await open_path(*process, kernel_path, options);
             if (!opened)
                 co_return opened.error == error_t::enomem ? -ENOMEM : -EIO;
 

@@ -29,4 +29,16 @@ namespace astia::proc {
         private:
         const process& _owner;
     };
+
+    /// Coroutine policy used by the async path walkers.  Each component's
+    /// metadata is loaded through fs::node_info so a storage backend parks.
+    class process_search_permission_async final : public fs::search_permission_async {
+        public:
+        explicit process_search_permission_async(const process& owner) : _owner(owner) {}
+
+        core::task<bool> allows(const char* directory) const override;
+
+        private:
+        const process& _owner;
+    };
 } // namespace astia::proc

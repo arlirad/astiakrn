@@ -104,6 +104,13 @@ namespace astia::fs {
         virtual void            duplicate(u32 flags);
         virtual void            close(u32 flags);
 
+        /// Coroutine metadata mutators (appended after the legacy sync
+        /// slots).  A storage backend parks the inode update; the default
+        /// keeps memory-backed files on their synchronous implementation.
+        virtual core::task<long> chmod_async(file_permissions permissions);
+        virtual core::task<long> chown_async(uid_t owner, gid_t group);
+        virtual core::task<long> touch_async(const file_timestamps& times);
+
         /// Socket capabilities.  A concrete socket overrides exactly one of
         /// these, so callers substitute `dgram_sock`/`stream_sock` without
         /// RTTI or knowledge of the concrete implementation.

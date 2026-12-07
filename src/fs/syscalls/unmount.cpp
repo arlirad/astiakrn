@@ -22,9 +22,14 @@ namespace astia::fs::syscalls {
             if (!sys::copy_in_string(span<char>(path, sizeof path), target))
                 co_return -EFAULT;
 
-            char      resolved[path_max]{};
+            char resolved[path_max]{};
+
+            auto resolved_result = co_await current->resolve_path(
+                path, span<char>(resolved, sizeof resolved), false);
+
             const i64 resolve_rc =
-                current->resolve_path_sync(path, resolved, sizeof resolved, false);
+                resolved_result ? resolved_result.value
+                                : static_cast<i64>(error_errno(resolved_result.error));
             if (resolve_rc < 0)
                 co_return resolve_rc;
 

@@ -404,9 +404,12 @@ namespace astia::dl {
             if (path == nullptr)
                 co_return error_t::einval;
 
-            auto file = fs::open_path_sync(path);
-            if (!file)
+            auto opened = co_await fs::open_path(path);
+
+            if (!opened || !opened.value)
                 co_return error_t::enoent;
+
+            auto file = opened.value;
 
             if (file->size() <= 0)
                 co_return error_t::einval;

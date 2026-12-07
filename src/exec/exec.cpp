@@ -973,13 +973,22 @@ namespace astia::proc {
                 path[image.interp_size - 1] != '\0')
                 co_return false;
 
-            char      resolved[fs::path_max]{};
+            char resolved[fs::path_max]{};
+
+            auto resolved_result = co_await caller.resolve_path(
+                path, span<char>(resolved, sizeof resolved), true);
+
             const i64 resolve_rc =
-                caller.resolve_path_sync(path, resolved, sizeof resolved, true);
+                resolved_result ? resolved_result.value
+                                : static_cast<i64>(error_errno(resolved_result.error));
             if (resolve_rc < 0)
                 co_return error_from_errno(-resolve_rc);
 
-            const i64 permission_rc = exec_path_check(caller, resolved);
+            auto permission = co_await exec_path_check_async(caller, resolved);
+
+            const i64 permission_rc =
+                permission ? permission.value
+                           : static_cast<i64>(error_errno(permission.error));
             if (permission_rc < 0)
                 co_return error_from_errno(-permission_rc);
 

@@ -185,6 +185,20 @@ namespace astia::fs {
         return directory_unknown;
     }
 
+    core::task<long> resolve_path_from(const char* root, const char* path, char* buffer,
+                                       u32 capacity, bool follow_final) {
+        co_return resolve_path_from_sync(root, path, buffer, capacity, follow_final);
+    }
+
+    core::task<long> resolve_path(const char* path, char* buffer, u32 capacity,
+                                  bool follow_final) {
+        co_return resolve_path_from_sync("/", path, buffer, capacity, follow_final);
+    }
+
+    core::task<file_type> node_type(const char* path) {
+        co_return node_type_sync(path);
+    }
+
     bool directory_matches_stale = false;
 
     bool directory_matches(const char*, mount*, u64) {
@@ -225,17 +239,17 @@ namespace {
             7};
     }
 
-    class denying_search final : public astia::fs::search_permission {
+    class denying_search final : public astia::fs::search_permission_async {
         public:
-        bool allows(const char*) const override {
-            return false;
+        astia::core::task<bool> allows(const char*) const override {
+            co_return false;
         }
     };
 
-    class permitting_search final : public astia::fs::search_permission {
+    class permitting_search final : public astia::fs::search_permission_async {
         public:
-        bool allows(const char*) const override {
-            return true;
+        astia::core::task<bool> allows(const char*) const override {
+            co_return true;
         }
     };
 } // namespace
