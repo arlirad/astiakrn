@@ -279,8 +279,9 @@ namespace astia::io::aio::test_support {
 
         constexpr u32 deferred_resume_capacity = 32;
 
-        deferred_resume deferred_resumes[deferred_resume_capacity];
-        bool            defer_resumes_value = false;
+        deferred_resume         deferred_resumes[deferred_resume_capacity];
+        bool                    defer_resumes_value = false;
+        core::completion<long>* node_info_gate      = nullptr;
 
         u64 timer_hz_value        = 1000;
         u64 timer_ticks_value     = 0;
@@ -730,6 +731,14 @@ namespace astia::io::aio::test_support {
 
     void set_defer_resumes(bool defer) {
         defer_resumes_value = defer;
+    }
+
+    void set_node_info_gate(core::completion<long>* gate) {
+        detail::node_info_gate = gate;
+    }
+
+    void clear_node_info_gate() {
+        detail::node_info_gate = nullptr;
     }
 
     u32 drain_deferred_resumes() {
@@ -1690,6 +1699,17 @@ namespace astia::fs {
     }
 
     core::task<long> node_info(const char* path, node_metadata& info) {
+        if (::astia::io::aio::test_support::detail::node_info_gate != nullptr) {
+            auto* gate = ::astia::io::aio::test_support::detail::node_info_gate;
+
+            ::astia::io::aio::test_support::detail::node_info_gate = nullptr;
+
+            const auto waited = co_await *gate;
+
+            if (!waited)
+                co_return waited.error;
+        }
+
         info.mode       = node_mode(path);
         info.type       = info.mode.type();
         info.inode      = node_inode(path);

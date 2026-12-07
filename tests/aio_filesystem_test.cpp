@@ -2841,6 +2841,53 @@ ASTIA_TEST(aio_filesystem_openat_truncate_directory_is_eisdir) {
                                         ASTIA_AIO_O_DIRECTORY) == -EISDIR);
 }
 
+ASTIA_TEST(aio_filesystem_statx_parks_metadata_and_another_sqe_completes) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_node_mode(astia::fs::file_mode(astia::fs::file_type::regular));
+
+    auto* node = new aio_test::fake_file;
+
+    set_open_file(aio_test::make_open_file(node));
+
+    astia::core::completion<long> gate;
+
+    set_node_info_gate(&gate);
+
+    char path[] = "/tmp/parked-statx";
+
+    astia_stat           out{};
+    cq_capture           first;
+    aio::ring::ring_slot first_slot{};
+    astia_sqe            statx = sqe_for(OP_STATX);
+
+    statx.address = reinterpret_cast<u64>(path);
+    statx.offset  = reinterpret_cast<u64>(&out);
+    statx.length  = sizeof out;
+
+    ASTIA_CHECK(aio::registry::dispatch(first_slot, &first.ring, statx));
+    ASTIA_CHECK(first.count() == 0);
+
+    char other_path[] = "/tmp/other";
+
+    cq_capture           other;
+    aio::ring::ring_slot other_slot{};
+    astia_sqe            open = sqe_for(OP_OPENAT);
+
+    open.address = reinterpret_cast<u64>(other_path);
+
+    ASTIA_CHECK(aio::registry::dispatch(other_slot, &other.ring, open));
+    ASTIA_CHECK(other.count() == 1);
+
+    ASTIA_CHECK(gate.complete(0));
+    ASTIA_CHECK(first.count() == 1);
+    ASTIA_CHECK(first.result(0) == 0);
+
+    clear_node_info_gate();
+}
+
 ASTIA_TEST(aio_filesystem_statx_reports_directory_identity) {
     using namespace aio::test_support;
 

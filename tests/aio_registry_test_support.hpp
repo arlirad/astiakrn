@@ -2,6 +2,7 @@
 
 #include <astia/api/aio.h>
 #include <astia/common.hpp>
+#include <astia/core/task.hpp>
 #include <astia/fs.hpp>
 #include <astia/mm/shptr.hpp>
 
@@ -133,6 +134,10 @@ namespace astia::io::aio::test_support {
     void release_parked(ring::ring_slot& slot);
     void set_defer_resumes(bool defer);
     u32  drain_deferred_resumes();
+
+    /// Park the next fs::node_info() on `gate`, then run to completion.
+    void set_node_info_gate(astia::core::completion<long>* gate);
+    void clear_node_info_gate();
 
     bool                touch_called();
     const touch_record& last_touch();
