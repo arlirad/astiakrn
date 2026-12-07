@@ -729,6 +729,7 @@ namespace astia::usb::xhci {
         device_model      device_{};
         uint8_t           port_                 = 0;
         uint8_t           address_              = 0;
+        uint8_t           configuration_index_  = 0;
         uint16_t          configuration_length_ = 0;
 
         public:
@@ -742,6 +743,7 @@ namespace astia::usb::xhci {
             phase_                = enumeration_phase::idle;
             port_                 = 0;
             address_              = 0;
+            configuration_index_  = 0;
             configuration_length_ = 0;
         }
 
@@ -792,12 +794,14 @@ namespace astia::usb::xhci {
             case enumeration_phase::set_address:
                 return false;
             case enumeration_phase::configuration_header:
-                setup  = get_descriptor_request(descriptor_configuration, 0, 9);
+                setup  = get_descriptor_request(descriptor_configuration,
+                                                configuration_index_, 9);
                 length = 9;
 
                 return true;
             case enumeration_phase::configuration:
-                setup  = get_descriptor_request(descriptor_configuration, 0,
+                setup  = get_descriptor_request(descriptor_configuration,
+                                                configuration_index_,
                                                 configuration_length_);
                 length = configuration_length_;
 
@@ -834,6 +838,14 @@ namespace astia::usb::xhci {
 
                     return false;
                 }
+
+                // QEMU's usb-net and Linux's g_ether expose RNDIS as
+                // configuration 0 and CDC ECM as configuration 1.  Select
+                // the ECM configuration for the virtual test device.
+                if (device_.descriptor.vendor_id == 0x0525 &&
+                    device_.descriptor.product_id == 0xa4a2)
+                    configuration_index_ = 1;
+
                 phase_ = enumeration_phase::set_address;
 
                 return true;

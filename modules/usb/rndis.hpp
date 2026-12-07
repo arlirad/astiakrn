@@ -8,6 +8,9 @@ namespace astia::usb::rndis {
     constexpr uint8_t class_wireless_controller = 0xe0;
     constexpr uint8_t subclass_rndis            = 0x01;
     constexpr uint8_t protocol_rndis            = 0x03;
+    constexpr uint8_t class_communication       = 0x02;
+    constexpr uint8_t subclass_acm              = 0x02;
+    constexpr uint8_t protocol_vendor           = 0xff;
     constexpr uint8_t class_data                = 0x0a;
 
     constexpr uint32_t message_packet          = 0x00000001;
@@ -43,9 +46,15 @@ namespace astia::usb::rndis {
     };
 
     inline bool is_control_interface(const interface_model& value) {
-        return value.interface_class == class_wireless_controller &&
-               value.interface_subclass == subclass_rndis &&
-               value.interface_protocol == protocol_rndis;
+        if (value.interface_class == class_wireless_controller &&
+            value.interface_subclass == subclass_rndis &&
+            value.interface_protocol == protocol_rndis)
+            return true;
+
+        // Microsoft RNDIS also appears as a CDC ACM/vendor interface.
+        return value.interface_class == class_communication &&
+               value.interface_subclass == subclass_acm &&
+               value.interface_protocol == protocol_vendor;
     }
 
     inline bool is_data_interface(const interface_model& value) {
