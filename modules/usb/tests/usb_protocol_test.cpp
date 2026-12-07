@@ -597,4 +597,19 @@ int main() {
     assert(ncm::packet_view(ntb, ntb_length, data_offset, data_length));
     assert(data_offset == 186 && data_length == sizeof ethernet_frame);
     assert(ntb[data_offset] == ethernet_frame[0]);
+
+    // A 342-byte DHCP frame must produce the same block length and DPE
+    // offset as Linux cdc_ncm (186 + 342 = 528).
+    uint8_t dhcp_frame[342]{};
+    uint8_t dhcp_ntb[1024]{};
+    uint32_t dhcp_length = 0;
+
+    assert(ncm::make_ntb16(dhcp_ntb, sizeof dhcp_ntb, dhcp_frame,
+                           sizeof dhcp_frame, dhcp_length));
+    assert(dhcp_length == 528);
+    assert(ncm::le16(dhcp_ntb + 8) == 528);
+    assert(ncm::le16(dhcp_ntb + 20) == 186);
+    assert(ncm::le16(dhcp_ntb + 22) == 342);
+    assert(ncm::packet_view(dhcp_ntb, dhcp_length, data_offset, data_length));
+    assert(data_offset == 186 && data_length == sizeof dhcp_frame);
 }
