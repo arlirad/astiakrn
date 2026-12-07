@@ -1757,10 +1757,8 @@ namespace astia::usb::xhci {
                     ncm_mode_ && ncm_in_max_ != 0 ? ncm_in_max_ : astia::mm::page_size;
 
                 if (!rndis_bulk_in_.submit(rndis_rx_buffer_, rndis_rx_buffer_physical_,
-                                           receive_capacity, 0, handle)) {
-                    astia::module::log("usb", "ncm rx submit failed");
+                                           receive_capacity, 0, handle))
                     return false;
-                }
 
                 const trb* descriptor = rndis_bulk_in_.descriptor(handle);
                 auto*      ring       = reinterpret_cast<trb*>(
@@ -1829,10 +1827,8 @@ namespace astia::usb::xhci {
                 transfer_handle handle{};
 
                 if (!rndis_bulk_out_.submit(rndis_tx_buffer_, rndis_tx_buffer_physical_,
-                                            request.length, 0, handle)) {
-                    astia::module::log("usb", "ecm tx submit failed");
+                                            request.length, 0, handle))
                     return false;
-                }
 
                 const trb* descriptor = rndis_bulk_out_.descriptor(handle);
                 auto*      ring       = static_cast<trb*>(network_memory_.data());
@@ -1874,10 +1870,8 @@ namespace astia::usb::xhci {
                 transfer_handle handle{};
 
                 if (!rndis_bulk_out_.submit(rndis_tx_buffer_, rndis_tx_buffer_physical_,
-                                            block_length, 0, handle)) {
-                    astia::module::log("usb", "ncm tx submit failed");
+                                            block_length, 0, handle))
                     return false;
-                }
 
                 const trb* descriptor = rndis_bulk_out_.descriptor(handle);
                 auto*      ring       = static_cast<trb*>(network_memory_.data());
