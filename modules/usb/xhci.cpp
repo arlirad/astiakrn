@@ -235,6 +235,11 @@ namespace astia::usb::xhci {
             uint8_t                   rndis_dispatch_[rndis_dispatch_count]
                                                      [rndis_dispatch_size]{};
             unsigned                  rndis_dispatch_next_ = 0;
+            static constexpr unsigned rndis_ring_capacity = 16;
+            unsigned                  rndis_in_enqueue_  = 0;
+            unsigned                  rndis_out_enqueue_ = 0;
+            bool                      rndis_in_cycle_    = true;
+            bool                      rndis_out_cycle_   = true;
             uint8_t                   rndis_bulk_out_id_            = 0;
             uint16_t                  rndis_bulk_in_packet_         = 0;
             uint16_t                  rndis_bulk_out_packet_        = 0;
@@ -1354,10 +1359,20 @@ namespace astia::usb::xhci {
                 auto* in_ring  = reinterpret_cast<trb*>(
                     static_cast<uint8_t*>(network_memory_.data()) + astia::mm::page_size);
 
-                in_ring[0]  = {};
-                in_ring[1]  = make_link_trb(rndis_bulk_in_ring_physical_, true);
-                out_ring[0] = {};
-                out_ring[1] = make_link_trb(rndis_bulk_out_ring_physical_, true);
+                for (unsigned index = 0; index < rndis_ring_capacity; ++index) {
+                    in_ring[index]  = {};
+                    out_ring[index] = {};
+                }
+
+                in_ring[rndis_ring_capacity - 1] =
+                    make_link_trb(rndis_bulk_in_ring_physical_, true);
+                out_ring[rndis_ring_capacity - 1] =
+                    make_link_trb(rndis_bulk_out_ring_physical_, true);
+
+                rndis_in_enqueue_  = 0;
+                rndis_out_enqueue_ = 0;
+                rndis_in_cycle_    = true;
+                rndis_out_cycle_   = true;
 
                 uint64_t       command_address = 0;
                 const uint32_t command = trb_type_bits(trb_type::configure_endpoint);
@@ -1692,6 +1707,25 @@ namespace astia::usb::xhci {
                 return true;
             }
 
+            static void enqueue_bulk_trb(trb* ring, unsigned& enqueue, bool& cycle,
+                                         uint64_t physical,
+                                         const trb& descriptor) {
+                trb value = descriptor;
+
+                value.control = (value.control & ~trb_cycle) |
+                                (cycle ? trb_cycle : 0u);
+
+                ring[enqueue] = value;
+
+                ++enqueue;
+
+                if (enqueue == rndis_ring_capacity - 1) {
+                    ring[enqueue] = make_link_trb(physical, cycle);
+                    cycle         = !cycle;
+                    enqueue       = 0;
+                }
+            }
+
             bool submit_rndis_rx() {
                 if (!rndis_ready_ || rndis_bulk_in_pending_ || rndis_rx_owned_ ||
                     rndis_rx_buffer_ == nullptr)
@@ -1717,9 +1751,8 @@ namespace astia::usb::xhci {
                 if (descriptor == nullptr)
                     return false;
 
-                ring[0] = *descriptor;
-                ring[1] = make_link_trb(rndis_bulk_in_ring_physical_,
-                                        (descriptor->control.get() & trb_cycle) != 0);
+                enqueue_bulk_trb(ring, rndis_in_enqueue_, rndis_in_cycle_,
+                                 rndis_bulk_in_ring_physical_, *descriptor);
 
                 rndis_bulk_in_transfer_ = handle;
                 rndis_bulk_in_pending_  = true;
@@ -1753,9 +1786,8 @@ namespace astia::usb::xhci {
                 if (descriptor == nullptr)
                     return false;
 
-                ring[0] = *descriptor;
-                ring[1] = make_link_trb(rndis_bulk_out_ring_physical_,
-                                        (descriptor->control.get() & trb_cycle) != 0);
+                enqueue_bulk_trb(ring, rndis_out_enqueue_, rndis_out_cycle_,
+                                 rndis_bulk_out_ring_physical_, *descriptor);
 
                 rndis_active_tx_         = request;
                 rndis_bulk_out_transfer_ = handle;
@@ -1776,11 +1808,15 @@ namespace astia::usb::xhci {
                 for (uint32_t index = 0; index < request.length; ++index)
                     rndis_tx_buffer_[index] = request.data[index];
 
+                astia::module::log_u64("usb", "ecm tx submit", request.length);
+
                 transfer_handle handle{};
 
                 if (!rndis_bulk_out_.submit(rndis_tx_buffer_, rndis_tx_buffer_physical_,
-                                            request.length, 0, handle))
+                                            request.length, 0, handle)) {
+                    astia::module::log("usb", "ecm tx submit failed");
                     return false;
+                }
 
                 const trb* descriptor = rndis_bulk_out_.descriptor(handle);
                 auto*      ring       = static_cast<trb*>(network_memory_.data());
@@ -1788,9 +1824,8 @@ namespace astia::usb::xhci {
                 if (descriptor == nullptr)
                     return false;
 
-                ring[0] = *descriptor;
-                ring[1] = make_link_trb(rndis_bulk_out_ring_physical_,
-                                        (descriptor->control.get() & trb_cycle) != 0);
+                enqueue_bulk_trb(ring, rndis_out_enqueue_, rndis_out_cycle_,
+                                 rndis_bulk_out_ring_physical_, *descriptor);
 
                 rndis_active_tx_         = request;
                 rndis_bulk_out_transfer_ = handle;
@@ -1912,9 +1947,8 @@ namespace astia::usb::xhci {
                 if (descriptor == nullptr)
                     return false;
 
-                ring[0] = *descriptor;
-                ring[1] = make_link_trb(rndis_bulk_out_ring_physical_,
-                                        (descriptor->control.get() & trb_cycle) != 0);
+                enqueue_bulk_trb(ring, rndis_out_enqueue_, rndis_out_cycle_,
+                                 rndis_bulk_out_ring_physical_, *descriptor);
 
                 rndis_active_tx_         = request;
                 rndis_bulk_out_transfer_ = handle;
