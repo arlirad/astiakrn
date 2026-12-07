@@ -25,9 +25,9 @@ namespace astia::dev::blk {
     /// A thin block-device window: reads and writes are shifted by `offset`
     /// into the parent, while asynchronous requests are translated once and
     /// then forwarded through the parent's own submission path.
-    class partition_blkdev final : public blkdev {
+    class partition final : public blkdev {
         public:
-        partition_blkdev(blkdev& parent, u64 offset, u64 size)
+        partition(blkdev& parent, u64 offset, u64 size)
             : blkdev("partition", size, parent.block_size()), _parent(parent),
               _offset(offset) {}
 
@@ -102,10 +102,10 @@ namespace astia::dev::blk {
         void withdraw_nodes();
 
         struct slot {
-            mm::shptr<partition_blkdev> block;
-            mm::shptr<device_file>      file;
-            fs::device_node_handle      node{};
-            char                        name[40]{};
+            mm::shptr<partition>   block;
+            mm::shptr<device_file> file;
+            fs::device_node_handle node{};
+            char                   name[40]{};
         };
 
         slot         _slots[max_partitions]{};

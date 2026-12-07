@@ -197,7 +197,7 @@ namespace astia::dev::blk {
 
         for (u32 i = 0; i < found; ++i) {
             auto block =
-                mm::share<partition_blkdev>(*_parent, entries[i].offset, entries[i].size);
+                mm::share<partition>(*_parent, entries[i].offset, entries[i].size);
             if (!block)
                 break;
 
@@ -208,7 +208,7 @@ namespace astia::dev::blk {
 
             slot& current = _slots[_count];
 
-            current.block = static_cast<mm::shptr<partition_blkdev>&&>(block);
+            current.block = static_cast<mm::shptr<partition>&&>(block);
             current.file  = file;
 
             u32 length = 0;
