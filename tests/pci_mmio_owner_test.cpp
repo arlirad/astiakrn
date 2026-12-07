@@ -149,8 +149,8 @@ ASTIA_TEST(pci_mmio_owner_capacity_is_enforced) {
     astia::arch::pci_mmio_mapping mapping{};
 
     for (astia::u32 index = 0; index < pci_mmio_owner_capacity; ++index) {
-        ASTIA_CHECK(pci_mmio_owner_map(0x1'0000'0000ull + index * 0x2000, 0x1000,
-                                       false, mapping));
+        ASTIA_CHECK(pci_mmio_owner_map(0x1'0000'0000ull + index * 0x2000, 0x1000, false,
+                                       mapping));
     }
 
     ASTIA_CHECK(!pci_mmio_owner_map(0x1'0000'0000ull + pci_mmio_owner_capacity * 0x2000,
@@ -180,8 +180,8 @@ ASTIA_TEST(pci_mmio_owner_rejects_unencodable_physical) {
 
     astia::arch::pci_mmio_mapping mapping{};
 
-    ASTIA_CHECK(!pci_mmio_owner_map((astia::u64{1} << 52) + 0x1000, 0x1000, false,
-                                    mapping));
+    ASTIA_CHECK(
+        !pci_mmio_owner_map((astia::u64{1} << 52) + 0x1000, 0x1000, false, mapping));
     ASTIA_CHECK(fake_map_calls == 0);
 }
 
@@ -272,9 +272,10 @@ ASTIA_TEST(pci_mmio_owner_maps_bar_above_direct_map) {
     ASTIA_CHECK(fake_page_map.translate(kernel_base + physical) ==
                 astia::arch::page_map::invalid);
 
-    for (astia::u64 offset = 0; offset < size; offset += page)
+    for (astia::u64 offset = 0; offset < size; offset += page) {
         ASTIA_CHECK(fake_page_map.translate(mapping.virtual_address + offset) ==
                     physical + offset);
+    }
 
     pci_mmio_owner_unmap(mapping.virtual_address, size);
     ASTIA_CHECK(fake_page_map.translate(mapping.virtual_address) ==

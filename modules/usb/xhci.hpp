@@ -800,9 +800,9 @@ namespace astia::usb::xhci {
 
                 return true;
             case enumeration_phase::configuration:
-                setup  = get_descriptor_request(descriptor_configuration,
-                                                configuration_index_,
-                                                configuration_length_);
+                setup =
+                    get_descriptor_request(descriptor_configuration, configuration_index_,
+                                           configuration_length_);
                 length = configuration_length_;
 
                 return true;
@@ -963,8 +963,9 @@ namespace astia::usb::xhci {
         }
 
         bool run(uint8_t port, uint8_t address, device_model& result) {
-            usb_speed speed  = usb_speed::full;
-            bool      early  = false;
+            usb_speed speed = usb_speed::full;
+
+            bool early = false;
 
             if (attempt(port, address, 0, result, speed, early))
                 return true;
@@ -998,6 +999,7 @@ namespace astia::usb::xhci {
         bool attempt(uint8_t port, uint8_t address, uint16_t ep0_override,
                      device_model& result, usb_speed& speed, bool& early) {
             early = false;
+
             session_.clear();
 
             for (uint8_t& byte : descriptor_) {
@@ -1009,8 +1011,8 @@ namespace astia::usb::xhci {
             if (!transport_.reset_port(port, speed))
                 return false;
 
-            const uint16_t ep0 = ep0_override != 0 ? ep0_override
-                                                   : initial_control_packet_size(speed);
+            const uint16_t ep0 =
+                ep0_override != 0 ? ep0_override : initial_control_packet_size(speed);
 
             uint8_t slot = 0;
 
@@ -1054,14 +1056,16 @@ namespace astia::usb::xhci {
                 if (transferred < 0 || static_cast<unsigned>(transferred) > length) {
                     // Only a stall on the very first descriptor is worth
                     // retrying with another endpoint-zero size.
-                    early = session_.phase() == enumeration_phase::device_descriptor_short;
+                    early =
+                        session_.phase() == enumeration_phase::device_descriptor_short;
 
                     return false;
                 }
 
                 if (!session_.complete(length == 0 ? nullptr : descriptor_,
                                        static_cast<uint16_t>(transferred))) {
-                    early = session_.phase() == enumeration_phase::device_descriptor_short;
+                    early =
+                        session_.phase() == enumeration_phase::device_descriptor_short;
 
                     return false;
                 }
