@@ -192,6 +192,12 @@ namespace astia::hw {
         /// binding stays registered for a later retry.
         core::task<i64> unbind(device_handle value);
 
+        /// Thread-context adapters for a caller that owns a kernel thread but
+        /// not a coroutine (hotplug workers, boot scans).  They run the task
+        /// on the current thread and may park while a driver suspends.
+        i64 bind_device_sync(mm::shptr<device_info> device, device_handle& out);
+        i64 unbind_sync(device_handle value);
+
         /// Release every binding owned by `owner` in reverse bind order.
         /// A binding another caller is already detaching is skipped.  Returns
         /// the number released, -EBUSY when a selected binding was claimed

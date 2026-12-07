@@ -304,6 +304,32 @@ namespace astia::hw {
     mm::shptr<usb_device> make_usb_device(const char*, u32) {
         return {};
     }
+
+    mm::shptr<usb_function> make_usb_function(const char*, u32, usb_function_kind) {
+        return {};
+    }
+
+    const void* usb_function::tag() {
+        static const int marker = 0;
+
+        return &marker;
+    }
+
+    driver_registry& drivers() {
+        static driver_registry value;
+
+        return value;
+    }
+
+    i64 driver_registry::bind_device_sync(mm::shptr<device_info>, device_handle& out) {
+        out = {};
+
+        return -19;
+    }
+
+    i64 driver_registry::unbind_sync(device_handle) {
+        return 0;
+    }
 } // namespace astia::hw
 
 namespace astia::hw {

@@ -2,6 +2,8 @@
 #include <astia/dev/driver.hpp>
 #include <astia/error.hpp>
 
+#include "../proc/task_run.hpp"
+
 // Hardware-layer implementation.
 namespace astia::hw {
     namespace {
@@ -653,6 +655,16 @@ namespace astia::hw {
         }
 
         co_return true;
+    }
+
+    i64 driver_registry::bind_device_sync(mm::shptr<device_info> device,
+                                          device_handle&         out) {
+        return proc::run_task(
+            bind_device(static_cast<mm::shptr<device_info>&&>(device), out));
+    }
+
+    i64 driver_registry::unbind_sync(device_handle value) {
+        return proc::run_task(unbind(value));
     }
 
     driver_registry& drivers() {
