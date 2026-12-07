@@ -7,8 +7,13 @@ FRAME_LIMIT = 0x4000
 # The probe body is inlined into its operation thunk, which is the
 # callback that actually runs on the stack.  Enumeration is split between the
 # controller's PCI entry point and the controller's enumerate routine (the
-# transactional engine is inlined into it).
-TARGETS = ("xhci_driver::probe", "enumerate_pci_port", "controller::enumerate")
+# transactional engine is inlined into it).  GCC folds enumerate() into
+# attach_port(), so either symbol carries that frame.
+TARGETS = (
+    ("xhci_driver::probe",),
+    ("enumerate_pci_port",),
+    ("controller::enumerate", "controller::attach_port"),
+)
 
 
 def frames(output: str):
@@ -34,16 +39,17 @@ def main() -> int:
     )
     found = dict.fromkeys(TARGETS, False)
     for symbol, size in frames(output):
-        for target in TARGETS:
-            if target in symbol:
-                found[target] = True
+        for group in TARGETS:
+            for target in group:
+                if target in symbol:
+                    found[group] = True
         if size > FRAME_LIMIT:
             raise SystemExit(
                 f"xHCI {symbol} stack frame is too large: 0x{size:x}"
             )
-    for target, present in found.items():
+    for group, present in found.items():
         if not present:
-            raise SystemExit(f"xHCI {target} symbol was not found")
+            raise SystemExit(f"xHCI {group[0]} symbol was not found")
     return 0
 
 
