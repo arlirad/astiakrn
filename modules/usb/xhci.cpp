@@ -118,20 +118,6 @@ namespace astia::usb::xhci {
             return event.status.get() & 0x00ffffffu;
         }
 
-        uint32_t internet_checksum(const uint8_t* data, uint32_t length,
-                                   uint32_t sum = 0) {
-            for (uint32_t index = 0; index + 1 < length; index += 2)
-                sum += (static_cast<uint32_t>(data[index]) << 8) | data[index + 1];
-
-            if ((length & 1u) != 0)
-                sum += static_cast<uint32_t>(data[length - 1]) << 8;
-
-            while ((sum >> 16) != 0)
-                sum = (sum & 0xffffu) + (sum >> 16);
-
-            return sum;
-        }
-
         bool keyboard_tty_put(void*, uint8_t value) {
             return astia::dev::tty_input_write(value);
         }
@@ -230,11 +216,16 @@ namespace astia::usb::xhci {
             uint16_t                  ncm_out_alignment_            = 4;
             uint16_t                  ncm_out_datagrams_            = 40;
             uint8_t                   ncm_host_mac_[6]              = {0x02, 0, 0, 0, 0, 1};
-            static constexpr unsigned rndis_dispatch_count = 4;
-            static constexpr unsigned rndis_dispatch_size  = 2048;
-            uint8_t                   rndis_dispatch_[rndis_dispatch_count]
-                                                     [rndis_dispatch_size]{};
-            unsigned                  rndis_dispatch_next_ = 0;
+            struct rx_slot {
+                uint16_t length = 0;
+                uint8_t  data[2048]{};
+            };
+
+            static constexpr unsigned rx_queue_capacity = 16;
+            rx_slot                   rx_slots_[rx_queue_capacity]{};
+            unsigned                  rx_head_ = 0;
+            unsigned                  rx_tail_ = 0;
+            astia::atomic<bool>       rx_pending_{false};
             static constexpr unsigned rndis_ring_capacity = 16;
             unsigned                  rndis_in_enqueue_  = 0;
             unsigned                  rndis_out_enqueue_ = 0;
@@ -503,9 +494,6 @@ namespace astia::usb::xhci {
                 if (!started_ || quarantined_)
                     return;
 
-                if (irq_seen_.exchange(false, astia::memory_order::acq_rel))
-                    astia::module::log("usb", "xhci irq delivered");
-
                 // Keep the ring moving even when nobody else polls it; this
                 // is what re-arms the interrupter after an event burst.
                 service_events();
@@ -568,6 +556,35 @@ namespace astia::usb::xhci {
                 }
             }
 
+            void service_rx_queue() {
+                while (true) {
+                    rx_slot* slot = nullptr;
+
+                    {
+                        astia::arch::interrupt_spinlock_guard guard(rndis_lock_);
+
+                        if (!rndis_ready_ || rx_tail_ == rx_head_) {
+                            rx_pending_.store(false,
+                                              astia::memory_order::release);
+
+                            return;
+                        }
+
+                        slot = &rx_slots_[rx_tail_];
+                        rx_tail_ = (rx_tail_ + 1) % rx_queue_capacity;
+                    }
+
+                    astia::net::packet_view packet{};
+                    packet.first = astia::span<const astia::u8>(
+                        slot->data, slot->length);
+                    packet.length      = slot->length;
+                    packet.wire_length = slot->length;
+                    packet.owner       = nullptr;
+                    packet.recycle     = nullptr;
+                    rndis_device_.dispatch_rx(packet);
+                }
+            }
+
             static void hotplug_entry(void* context) {
                 auto* self = static_cast<controller*>(context);
 
@@ -584,11 +601,14 @@ namespace astia::usb::xhci {
                                                      astia::memory_order::release);
 
                     self->service_hotplug();
+                    self->service_rx_queue();
 
                     const astia::u64 deadline = astia::arch::timer_ticks() + ticks;
 
                     while (self->hotplug_running_.load(astia::memory_order::acquire) &&
                            !self->port_change_pending_.load(
+                               astia::memory_order::acquire) &&
+                           !self->rx_pending_.load(
                                astia::memory_order::acquire) &&
                            astia::arch::timer_ticks() < deadline) {
                         astia::module::yield();
@@ -1742,8 +1762,6 @@ namespace astia::usb::xhci {
                     return false;
                 }
 
-                astia::module::log_u64("usb", "ncm rx submit", receive_capacity);
-
                 const trb* descriptor = rndis_bulk_in_.descriptor(handle);
                 auto*      ring       = reinterpret_cast<trb*>(
                     static_cast<uint8_t*>(network_memory_.data()) + astia::mm::page_size);
@@ -1808,8 +1826,6 @@ namespace astia::usb::xhci {
                 for (uint32_t index = 0; index < request.length; ++index)
                     rndis_tx_buffer_[index] = request.data[index];
 
-                astia::module::log_u64("usb", "ecm tx submit", request.length);
-
                 transfer_handle handle{};
 
                 if (!rndis_bulk_out_.submit(rndis_tx_buffer_, rndis_tx_buffer_physical_,
@@ -1848,88 +1864,12 @@ namespace astia::usb::xhci {
 
                 uint32_t block_length = 0;
 
-                {
-                    const uint8_t* frame = request.data;
-
-                    astia::module::log_u64("usb", "ncm tx frame", request.length);
-
-                    if (request.length >= 14) {
-                        astia::module::log_u64(
-                            "usb", "ncm tx ethtype",
-                            (static_cast<uint64_t>(frame[12]) << 8) | frame[13]);
-
-                        if (request.length >= 34 && frame[12] == 0x08 &&
-                            frame[13] == 0x00) {
-                            const uint8_t* ip = frame + 14;
-                            const uint64_t source =
-                                (static_cast<uint64_t>(ip[12]) << 24) |
-                                (static_cast<uint64_t>(ip[13]) << 16) |
-                                (static_cast<uint64_t>(ip[14]) << 8) | ip[15];
-                            const uint64_t destination =
-                                (static_cast<uint64_t>(ip[16]) << 24) |
-                                (static_cast<uint64_t>(ip[17]) << 16) |
-                                (static_cast<uint64_t>(ip[18]) << 8) | ip[19];
-
-                            astia::module::log_u64("usb", "ncm tx ip proto", ip[9]);
-                            astia::module::log_u64("usb", "ncm tx ip src", source);
-                            astia::module::log_u64("usb", "ncm tx ip dst", destination);
-                            astia::module::log_u64(
-                                "usb", "ncm tx ip csum",
-                                internet_checksum(ip, 20));
-
-                            if (ip[9] == 17) {
-                                const uint8_t* udp = ip + 20;
-                                const uint32_t udp_length =
-                                    (static_cast<uint32_t>(udp[4]) << 8) | udp[5];
-
-                                uint32_t sum = internet_checksum(ip + 12, 8);
-
-                                sum += 17;
-                                sum += udp_length;
-                                sum = internet_checksum(udp, udp_length, sum);
-
-                                astia::module::log_u64(
-                                    "usb", "ncm tx udp ports",
-                                    (static_cast<uint64_t>(udp[0]) << 24) |
-                                        (static_cast<uint64_t>(udp[1]) << 16) |
-                                        (static_cast<uint64_t>(udp[2]) << 8) |
-                                        udp[3]);
-                                astia::module::log_u64("usb", "ncm tx udp csum",
-                                                       sum);
-
-                                if (ip[2] == 0x01 && ip[3] >= 0x00 &&
-                                    request.length >= 14 + 20 + 8 + 240 + 3) {
-                                    const uint8_t* dhcp = frame + 14 + 20 + 8;
-
-                                    if (dhcp[0] == 1 && dhcp[1] == 1 &&
-                                        dhcp[2] == 6)
-                                        astia::module::log_u64(
-                                            "usb", "ncm tx dhcp type",
-                                            dhcp[240 + 2]);
-                                }
-                            }
-                        }
-                    }
-                }
-
                 if (!ncm::make_ntb16(rndis_tx_buffer_, ncm_out_max_, request.data,
                                      request.length, block_length,
                                      ncm_tx_sequence_++, ncm_out_divisor_,
                                      ncm_out_remainder_, ncm_out_alignment_,
                                      ncm_out_datagrams_))
                     return false;
-
-                {
-                    const uint8_t* ntb = rndis_tx_buffer_;
-
-                    astia::module::log_u64("usb", "ncm tx ntbsig", le32(ntb));
-                    astia::module::log_u64("usb", "ncm tx ntbblock",
-                                           le16(ntb + 8));
-                    astia::module::log_u64("usb", "ncm tx ntbndp", le16(ntb + 10));
-                    astia::module::log_u64("usb", "ncm tx ndpsig", le32(ntb + 12));
-                    astia::module::log_u64("usb", "ncm tx dpeidx", le16(ntb + 20));
-                    astia::module::log_u64("usb", "ncm tx dpelen", le16(ntb + 22));
-                }
 
                 transfer_handle handle{};
 
@@ -1938,8 +1878,6 @@ namespace astia::usb::xhci {
                     astia::module::log("usb", "ncm tx submit failed");
                     return false;
                 }
-
-                astia::module::log_u64("usb", "ncm tx submit", block_length);
 
                 const trb* descriptor = rndis_bulk_out_.descriptor(handle);
                 auto*      ring       = static_cast<trb*>(network_memory_.data());
@@ -1977,15 +1915,9 @@ namespace astia::usb::xhci {
                         static_cast<uint8_t>((event.control.get() >> 16) & 0x1fu);
 
                     if (endpoint == rndis_bulk_in_id_ && rndis_bulk_in_pending_) {
-                        astia::module::log_u64(
-                            "usb", "ncm rx event",
-                            (static_cast<uint64_t>(completion(event)) << 32) |
-                                residual(event));
-
                         if (!rndis_bulk_in_.complete(rndis_bulk_in_transfer_,
                                                      completion(event),
                                                      residual(event))) {
-                            astia::module::log("usb", "ncm rx complete mismatch");
                             rndis_bulk_in_pending_ = false;
                             continue;
                         }
@@ -1994,20 +1926,6 @@ namespace astia::usb::xhci {
                             rndis_bulk_in_.result(rndis_bulk_in_transfer_);
                         const uint32_t actual =
                             rndis_bulk_in_.actual(rndis_bulk_in_transfer_);
-
-                        astia::module::log_u64(
-                            "usb", "ncm rx result",
-                            (static_cast<uint64_t>(static_cast<uint32_t>(result)) << 32) |
-                                actual);
-
-                        if (result >= 0 && actual >= 12) {
-                            const uint8_t* ntb = rndis_rx_buffer_;
-                            astia::module::log_u64(
-                                "usb", "ncm ntb header",
-                                (static_cast<uint64_t>(le32(ntb)) << 32) |
-                                    (static_cast<uint64_t>(le16(ntb + 8)) << 16) |
-                                    le16(ntb + 10));
-                        }
 
                         (void) rndis_bulk_in_.release(rndis_bulk_in_transfer_);
                         rndis_bulk_in_transfer_ = {};
@@ -2033,88 +1951,23 @@ namespace astia::usb::xhci {
                                     rndis_rx_buffer_, actual, data_offset, data_length);
                             }
 
-                            astia::module::log_u64(
-                                "usb",
-                                packet_valid ? "ncm rx frame" : "ncm rx frame invalid",
-                                (static_cast<uint64_t>(data_offset) << 16) |
-                                    data_length);
+                            if (packet_valid && data_length <= 2048) {
+                                const unsigned next =
+                                    (rx_head_ + 1) % rx_queue_capacity;
 
-                            if (packet_valid && data_length >= 14) {
-                                const uint8_t* frame = rndis_rx_buffer_ + data_offset;
+                                if (next != rx_tail_) {
+                                    rx_slots_[rx_head_].length =
+                                        static_cast<uint16_t>(data_length);
 
-                                astia::module::log_u64(
-                                    "usb", "ncm rx ethtype",
-                                    (static_cast<uint64_t>(frame[12]) << 8) |
-                                        frame[13]);
+                                    for (uint32_t index = 0;
+                                         index < data_length; ++index)
+                                        rx_slots_[rx_head_].data[index] =
+                                            rndis_rx_buffer_[data_offset + index];
 
-                                if (data_length >= 54 && frame[12] == 0x86 &&
-                                    frame[13] == 0xdd) {
-                                    astia::module::log_u64(
-                                        "usb", "ncm rx ipv6 next", frame[20]);
-                                    if (frame[20] == 58)
-                                        astia::module::log_u64(
-                                            "usb", "ncm rx icmp6 type",
-                                            frame[14 + 40]);
+                                    rx_head_ = next;
+                                    rx_pending_.store(
+                                        true, astia::memory_order::release);
                                 }
-
-                                if (data_length >= 34 && frame[12] == 0x08 &&
-                                    frame[13] == 0x00) {
-                                    const uint8_t* ip = frame + 14;
-                                    const uint64_t source =
-                                        (static_cast<uint64_t>(ip[12]) << 24) |
-                                        (static_cast<uint64_t>(ip[13]) << 16) |
-                                        (static_cast<uint64_t>(ip[14]) << 8) | ip[15];
-                                    const uint64_t destination =
-                                        (static_cast<uint64_t>(ip[16]) << 24) |
-                                        (static_cast<uint64_t>(ip[17]) << 16) |
-                                        (static_cast<uint64_t>(ip[18]) << 8) | ip[19];
-
-                                    astia::module::log_u64("usb", "ncm rx ip proto",
-                                                           ip[9]);
-                                    astia::module::log_u64("usb", "ncm rx ip src",
-                                                           source);
-                                    astia::module::log_u64("usb", "ncm rx ip dst",
-                                                           destination);
-
-                                    if (ip[9] == 17 && data_length >= 42) {
-                                        const uint8_t* udp = ip + 20;
-                                        astia::module::log_u64(
-                                            "usb", "ncm rx udp",
-                                            (static_cast<uint64_t>(udp[0]) << 24) |
-                                                (static_cast<uint64_t>(udp[1]) << 16) |
-                                                (static_cast<uint64_t>(udp[2]) << 8) |
-                                                udp[3]);
-                                    }
-                                }
-                            }
-
-                            if (packet_valid && data_length <= rndis_dispatch_size) {
-                                // The network stack may drop a packet without
-                                // recycling it (multicast, unsupported
-                                // protocol, ...).  Hand it a private copy and
-                                // immediately resubmit the DMA buffer; tying
-                                // RX progress to the stack's recycle callback
-                                // stops all further receives after the first
-                                // dropped frame.
-                                uint8_t* target =
-                                    rndis_dispatch_[rndis_dispatch_next_];
-
-                                rndis_dispatch_next_ =
-                                    (rndis_dispatch_next_ + 1) % rndis_dispatch_count;
-
-                                for (uint32_t index = 0; index < data_length;
-                                     ++index)
-                                    target[index] =
-                                        rndis_rx_buffer_[data_offset + index];
-
-                                astia::net::packet_view packet{};
-                                packet.first = astia::span<const astia::u8>(
-                                    target, data_length);
-                                packet.length      = data_length;
-                                packet.wire_length = data_length;
-                                packet.owner       = nullptr;
-                                packet.recycle     = nullptr;
-                                rndis_device_.dispatch_rx(packet);
                             }
                         }
 
@@ -2122,11 +1975,6 @@ namespace astia::usb::xhci {
                         (void) submit_rndis_rx();
                     }
                     else if (endpoint == rndis_bulk_out_id_ && rndis_bulk_out_pending_) {
-                        astia::module::log_u64(
-                            "usb", "ncm tx event",
-                            (static_cast<uint64_t>(completion(event)) << 32) |
-                                residual(event));
-
                         (void) rndis_bulk_out_.complete(
                             rndis_bulk_out_transfer_, completion(event), residual(event));
                         (void) rndis_bulk_out_.release(rndis_bulk_out_transfer_);
@@ -2526,6 +2374,9 @@ namespace astia::usb::xhci {
                     rndis_active_tx_         = {};
                     rndis_bulk_in_           = {};
                     rndis_bulk_out_          = {};
+                    rx_head_                 = 0;
+                    rx_tail_                 = 0;
+                    rx_pending_.store(false, astia::memory_order::release);
                 }
 
                 // reset() calls rndis_quiesce_tx(), which takes rndis_lock_:
@@ -3234,10 +3085,6 @@ namespace astia::usb::xhci {
                 hotplug_started_ = true;
 
                 astia::module::log("usb", "hotplug thread started");
-                astia::module::log_u64("usb", "hotplug wakeup source",
-                                       irq_active_.load(astia::memory_order::acquire)
-                                           ? 1
-                                           : 0);
 
                 return true;
             }
