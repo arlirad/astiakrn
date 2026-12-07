@@ -2,6 +2,7 @@
 #pragma once
 
 #include <astia/hw/pci.hpp>
+#include <astia/log.hpp>
 #include <astia/mm/dma_buffer.hpp>
 #include <astia/module.hpp>
 
@@ -224,6 +225,12 @@ namespace astia::mm {
         other._pages = pages;
     }
 } // namespace astia::mm
+
+namespace astia::log::detail {
+    void prefix(record_builder&, level, const char*, u32) {}
+
+    void emit(level, const char*, u32) {}
+} // namespace astia::log::detail
 
 namespace astia::core {
     bool schedule_resume(std::coroutine_handle<>, u64) {
