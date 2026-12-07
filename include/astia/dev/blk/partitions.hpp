@@ -1,0 +1,118 @@
+#pragma once
+
+#include <astia/dev/blk/blkdev.hpp>
+#include <astia/dev/device_file.hpp>
+#include <astia/fs/device_node.hpp>
+#include <astia/mm/share.hpp>
+
+namespace astia::dev::blk {
+    /// One primary or GPT partition, in bytes.
+    struct partition_entry {
+        u64 offset = 0;
+        u64 size   = 0;
+    };
+
+    inline constexpr u32 max_partitions = 16;
+
+    /// BLKSCAN: re-read the partition table and replace the published pN
+    /// nodes.  Partitions must not be mounted while this runs.
+    inline constexpr u64 ioctl_blk_scan = 0x125F;
+
+    /// Parse the partition table of `parent` (MBR, or GPT when the MBR
+    /// carries a protective entry).  Returns the number of entries stored.
+    u32 scan_partitions(blkdev& parent, partition_entry* entries, u32 capacity);
+
+    /// A thin block-device window: reads and writes are shifted by `offset`
+    /// into the parent, while asynchronous requests are translated once and
+    /// then forwarded through the parent's own submission path.
+    class partition_blkdev final : public blkdev {
+        public:
+        partition_blkdev(blkdev& parent, u64 offset, u64 size)
+            : blkdev("partition", size, parent.block_size()), _parent(parent),
+              _offset(offset) {}
+
+        u32 poll(u32 events, u32 flags) override {
+            return _parent.poll(events, flags);
+        }
+
+        long ioctl(u64 request, void* argp, usz size) override {
+            return _parent.ioctl(request, argp, size);
+        }
+
+        long submit(io::request& request) override {
+            // Only the first submission carries a partition-relative offset.
+            // A parked re-drive already holds the translated parent offset and
+            // must not be validated against the partition's own size again.
+            if (!request.device_offset_applied()) {
+                const long valid = validate_request(request);
+                if (valid != 0)
+                    return valid;
+
+                if (!request.apply_device_offset(_offset))
+                    return -EINVAL;
+            }
+
+            return _parent.submit(request);
+        }
+
+        protected:
+        long read_blocks(void* buffer, u32 length, u64 offset) override {
+            if (offset > ~u64{0} - _offset)
+                return -EINVAL;
+
+            return _parent.read(buffer, length, _offset + offset);
+        }
+
+        long write_blocks(const void* buffer, u32 length, u64 offset) override {
+            if (offset > ~u64{0} - _offset)
+                return -EINVAL;
+
+            return _parent.write(buffer, length, _offset + offset);
+        }
+
+        private:
+        blkdev& _parent;
+        u64     _offset;
+    };
+
+    /// Owns the partition devices and their /dev nodes for one whole disk.
+    /// Drivers call publish() after registering the whole-disk node and
+    /// withdraw() before tearing the disk down.
+    class partition_set {
+        public:
+        partition_set() = default;
+
+        ~partition_set() {
+            withdraw();
+        }
+
+        partition_set(const partition_set&)            = delete;
+        partition_set& operator=(const partition_set&) = delete;
+
+        bool publish(blkdev& parent, const char* base_name, hw::owner_id owner);
+        bool rescan();
+        void withdraw();
+
+        u32 count() const {
+            return _count;
+        }
+
+        private:
+        bool populate();
+        void withdraw_nodes();
+
+        struct slot {
+            mm::shptr<partition_blkdev> block;
+            mm::shptr<device_file>      file;
+            fs::device_node_handle      node{};
+            char                        name[40]{};
+        };
+
+        slot         _slots[max_partitions]{};
+        u32          _count  = 0;
+        blkdev*      _parent = nullptr;
+        hw::owner_id _owner{};
+        char         _base[40]{};
+        bool         _bound = false;
+    };
+} // namespace astia::dev::blk
