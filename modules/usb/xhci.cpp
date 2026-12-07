@@ -3694,6 +3694,18 @@ namespace astia::usb::xhci {
     }
 }
 
+namespace {
+    // Out of line so the coroutine frame in module_main() below does not hold
+    // a lambda type (GCC rejects a no-linkage subobject there).
+    astia::i64 register_class_driver(astia::hw::driver& value) {
+        astia::hw::driver_handle function_handle{};
+
+        return astia::hw::drivers().register_driver(
+            value, function_handle, astia::hw::kernel_owner,
+            astia::hw::driver_resource_dma | astia::hw::driver_resource_async);
+    }
+} // namespace
+
 astia::core::task<void> module_main() {
     astia::hw::driver_handle handle{};
 
@@ -3704,23 +3716,16 @@ astia::core::task<void> module_main() {
     if (!astia::module::make_resident())
         usb_logs::info("module residency unavailable");
 
-    astia::i64 class_error = 0;
+    astia::i64 class_error =
+        register_class_driver(astia::usb::xhci::rndis_function_driver);
+    if (class_error == 0)
+        class_error = register_class_driver(astia::usb::xhci::ncm_function_driver);
 
-    const auto register_class_driver = [&class_error](astia::hw::driver& value) {
-        astia::hw::driver_handle function_handle{};
+    if (class_error == 0)
+        class_error = register_class_driver(astia::usb::xhci::ecm_function_driver);
 
-        const astia::i64 registered = astia::hw::drivers().register_driver(
-            value, function_handle, astia::hw::kernel_owner,
-            astia::hw::driver_resource_dma | astia::hw::driver_resource_async);
-
-        if (registered != 0 && class_error == 0)
-            class_error = registered;
-    };
-
-    register_class_driver(astia::usb::xhci::rndis_function_driver);
-    register_class_driver(astia::usb::xhci::ncm_function_driver);
-    register_class_driver(astia::usb::xhci::ecm_function_driver);
-    register_class_driver(astia::usb::xhci::hid_function_driver);
+    if (class_error == 0)
+        class_error = register_class_driver(astia::usb::xhci::hid_function_driver);
 
     if (class_error != 0) {
         xhci_logs::info("class driver registration failed");
