@@ -323,7 +323,10 @@ namespace astia::usb::xhci {
             // `device_model` is ~100 KiB; a value-initialised temporary would
             // be materialised on the stack of a 64 KiB kernel thread.
             static void reset_device(device_model& device) {
-                __builtin_memset(&device, 0, sizeof(device));
+                // The model is a fixed-layout descriptor tree: zeroing it is
+                // the reset.  The cast keeps GCC's -Wclass-memaccess quiet
+                // about the non-trivial (default-member-initialised) type.
+                __builtin_memset(static_cast<void*>(&device), 0, sizeof(device));
             }
 
             bool port_tried(uint8_t port) const {
