@@ -11,7 +11,7 @@
 namespace astia::fs {
     namespace {
         /// This module's log source.
-        using logs = astia::log::context<"fs">;
+        using logs = astia::log::context<"fs">::child<"initrd">;
 
         /// /tmp is a tmpfs mounted on top of the root, not part of it.  The
         /// root archive owns the mount point; the kernel never creates it.
@@ -21,13 +21,13 @@ namespace astia::fs {
             const file_type type = node_type_sync(path);
 
             if (type == directory_unknown) {
-                logs::error("initrd: /tmp mount point is missing");
+                logs::error("/tmp mount point is missing");
 
                 co_return false;
             }
 
             if (type != directory_dir) {
-                logs::error("initrd: /tmp is not a directory");
+                logs::error("/tmp is not a directory");
 
                 co_return false;
             }
@@ -35,7 +35,7 @@ namespace astia::fs {
             auto mounted = co_await mount_type_async("tmpfs", path);
 
             if (!mounted || mounted.value != 0) {
-                logs::error("initrd: /tmp mount failed");
+                logs::error("/tmp mount failed");
 
                 co_return false;
             }
@@ -69,7 +69,7 @@ namespace astia::fs {
         const void* data = mm::kernel_frames().to_virt(ramdisk.paddr);
 
         if (!initrd::load_boot_archive(data, static_cast<usz>(ramdisk.size))) {
-            logs::error("initrd: %s container failed: %s",
+            logs::error("%s container failed: %s",
                         initrd::container_name(initrd::boot_archive_container()),
                         initrd::decode_error_name(initrd::boot_archive_error()));
 
@@ -81,13 +81,13 @@ namespace astia::fs {
         if (!initrd::open_boot_archive(archive))
             co_return astia::error_t::eio;
 
-        logs::info("initrd: %s container, %llu -> %llu bytes",
+        logs::info("%s container, %llu -> %llu bytes",
                    initrd::container_name(initrd::boot_archive_container()),
                    static_cast<unsigned long long>(initrd::boot_archive_source_size()),
                    static_cast<unsigned long long>(initrd::boot_archive_stored_size()));
 
         if (!filesystems::initrd_type().attach(archive)) {
-            logs::error("initrd: namespace attach failed (out of memory or "
+            logs::error("namespace attach failed (out of memory or "
                         "malformed entry)");
 
             co_return astia::error_t::eio;
@@ -108,7 +108,7 @@ namespace astia::fs {
         if (writable_root) {
             if (!filesystems::overlay_type().attach(
                     filesystems::initrd_type().mount(nullptr))) {
-                logs::error("initrd: overlay lower attach failed");
+                logs::error("overlay lower attach failed");
 
                 co_return astia::error_t::eio;
             }
@@ -116,12 +116,12 @@ namespace astia::fs {
             auto mounted = co_await mount_type_async("overlay", "/");
 
             if (!mounted || mounted.value != 0) {
-                logs::error("initrd: overlay mount failed");
+                logs::error("overlay mount failed");
 
                 co_return astia::error_t::eio;
             }
 
-            logs::info("initrd: writable root (overlay on tmpfs)");
+            logs::info("writable root (overlay on tmpfs)");
 
             seal_boot_mounts();
 
@@ -133,7 +133,7 @@ namespace astia::fs {
         auto root_mount = co_await mount_type_async("initrd", "/");
 
         if (!root_mount || root_mount.value != 0) {
-            logs::error("initrd: mount failed");
+            logs::error("mount failed");
 
             co_return astia::error_t::eio;
         }

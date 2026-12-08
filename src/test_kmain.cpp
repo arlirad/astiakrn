@@ -7,6 +7,8 @@
 #include <astia/hw/pci.hpp>
 #include <astia/init.hpp>
 #include <astia/log.hpp>
+
+using logs = astia::log::context<"test">::child<"lifecycle">;
 #include <astia/version.hpp>
 
 #include "debug_exit.hpp"
@@ -17,6 +19,8 @@
 #include "proc.hpp"
 #include "scheduler.hpp"
 #include "selftest.hpp"
+
+using hw_pci_logs = astia::log::context<"hw">::child<"pci">;
 
 #ifndef ASTIA_RUN_SELFTEST
 #define ASTIA_RUN_SELFTEST 1
@@ -89,30 +93,28 @@ namespace {
 
         auto file = astia::fs::open_path_sync(path);
         if (!file) {
-            astia::log::error("lifecycle: spawn failed path=%s stage=spawn", path);
+            logs::error("spawn failed path=%s stage=spawn", path);
 
             co_return astia::error_t::enoent;
         }
 
         const long size = file->size();
         if (size <= 0) {
-            astia::log::error("lifecycle: spawn failed path=%s stage=spawn error=empty",
-                              path);
+            logs::error("spawn failed path=%s stage=spawn error=empty", path);
 
             co_return astia::error_t::einval;
         }
 
         failed_stage = image_stage::exec;
 
-        astia::log::info("lifecycle: exec begin path=%s", path);
+        logs::info("exec begin path=%s", path);
 
         const astia::u64 exec_start = astia::arch::timer_ticks();
         auto             result     = co_await astia::proc::spawnve(
             parent, file, static_cast<astia::usz>(size), argv, envp);
         if (!result) {
-            astia::log::error("lifecycle: exec failed path=%s error=%d elapsed_ms=%llu",
-                              path, static_cast<int>(result.error),
-                              milliseconds_since(exec_start));
+            logs::error("exec failed path=%s error=%d elapsed_ms=%llu", path,
+                        static_cast<int>(result.error), milliseconds_since(exec_start));
 
             co_return result.error;
         }
@@ -134,7 +136,7 @@ namespace {
 
         const astia::u64 spawn_start = astia::arch::timer_ticks();
 
-        astia::log::info("lifecycle: spawn begin path=%s", path);
+        logs::info("spawn begin path=%s", path);
 
         image_stage failed_stage = image_stage::spawn;
         auto loaded = co_await spawn_image(astia::proc::current_process(), path, argv,
@@ -164,8 +166,8 @@ namespace {
         outcome.stage      = image_stage::reap;
         outcome.elapsed_ms = milliseconds_since(spawn_start);
 
-        astia::log::info("lifecycle: spawned pid=%d path=%s elapsed_ms=%llu", child_pid,
-                         path, outcome.elapsed_ms);
+        logs::info("spawned pid=%d path=%s elapsed_ms=%llu", child_pid, path,
+                   outcome.elapsed_ms);
 
         astia::i32       status = -1;
         auto             waited = co_await astia::proc::waitpid(child_pid, &status);
@@ -177,8 +179,8 @@ namespace {
         outcome.status     = status;
         outcome.elapsed_ms = milliseconds_since(reap_start);
 
-        astia::log::info("spawn reaped pid=%ld status=%d path=%s elapsed_ms=%llu",
-                         static_cast<long>(reaped), status, path, outcome.elapsed_ms);
+        logs::info("spawn reaped pid=%ld status=%d path=%s elapsed_ms=%llu",
+                   static_cast<long>(reaped), status, path, outcome.elapsed_ms);
 
         if (reaped != child_pid) {
             outcome.stage = image_stage::reap;
@@ -258,8 +260,8 @@ namespace {
     /// lifecycle.  Early init and the in-kernel selftests run synchronously
     /// before the first co_await; only the lifecycle images suspend.
     astia::core::task<void> kmain(void* start_info) {
-        astia::log::info("version=%s", ASTIA_VERSION_STRING);
-        astia::log::info("kmain seed start_info=%p", start_info);
+        logs::info("version=%s", ASTIA_VERSION_STRING);
+        logs::info("kmain seed start_info=%p", start_info);
 
         astia::dev::set_framebuffer_console(ASTIA_FRAMEBUFFER_CONSOLE != 0);
 
@@ -279,7 +281,7 @@ namespace {
 
         const bool init_ok = init_step.done() && !init_step.failed();
 
-        astia::log::info("init result=%s", init_ok ? "ok" : "fail");
+        logs::info("init result=%s", init_ok ? "ok" : "fail");
 
         if (init_ok && !astia::arch::init_scheduler())
             astia::core::kpanic("SMP scheduler initialization failed");
@@ -294,7 +296,7 @@ namespace {
             if (!enumerated)
                 astia::core::kpanic("PCI enumeration failed");
 
-            astia::log::info("pci: enumerated %u function(s)", enumerated.value);
+            hw_pci_logs::info("enumerated %u function(s)", enumerated.value);
         }
 
         if (init_ok) {
@@ -338,7 +340,7 @@ namespace {
                     stage_name(lifecycle.stage), lifecycle.pid, lifecycle.status,
                     lifecycle.path, lifecycle.elapsed_ms);
 
-            astia::log::info("init lifecycle ok");
+            logs::info("init lifecycle ok");
         }
 
         astia::arch::cpu::nointerrupts();

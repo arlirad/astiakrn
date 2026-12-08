@@ -3354,7 +3354,7 @@ if (ARCH STREQUAL "x86_64")
                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_boot_test.sh
                 ${ASTIA_QEMU} $<TARGET_FILE:astiakrn_test>
                 ${_fix_dir}/boot_initrd.cpio.gz
-                "fs: initrd: gzip container"
+                "fs::initrd: gzip container"
                 "mod: mod/hello_initrd.km rc=0"
                 "selftest: statx ok"
                 "astia: libc ok"
@@ -3373,7 +3373,7 @@ if (ARCH STREQUAL "x86_64")
                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_boot_test.sh
                 ${ASTIA_QEMU} $<TARGET_FILE:astiakrn_test>
                 ${_fix_dir}/boot_initrd.cpio.zst
-                "fs: initrd: zstd container"
+                "fs::initrd: zstd container"
                 "mod: mod/hello_initrd.km rc=0"
                 "selftest: statx ok"
                 "astia: libc ok"

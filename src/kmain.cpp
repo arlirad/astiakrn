@@ -7,6 +7,8 @@
 #include <astia/hw/pci.hpp>
 #include <astia/init.hpp>
 #include <astia/log.hpp>
+
+using logs = astia::log::context<"core">;
 #include <astia/version.hpp>
 
 #include "dev/chr/tty/uart16550.hpp"
@@ -16,10 +18,12 @@
 #include "proc/scheduler.hpp"
 #include "sys/syscall.hpp"
 
+using hw_pci_logs = astia::log::context<"hw">::child<"pci">;
+
 namespace {
     [[noreturn]] void launch_failed(const char* path) {
         astia::arch::cpu::nointerrupts();
-        astia::log::error("unable to launch init path=%s", path);
+        logs::error("unable to launch init path=%s", path);
         astia::core::kpanic("init launch failed");
     }
 
@@ -27,8 +31,8 @@ namespace {
     /// Early init runs synchronously before the first co_await; the first
     /// suspension only happens once the scheduler is up.
     astia::core::task<void> kmain(void* start_info) {
-        astia::log::info("version=%s", ASTIA_VERSION_STRING);
-        astia::log::info("kmain seed start_info=%p", start_info);
+        logs::info("version=%s", ASTIA_VERSION_STRING);
+        logs::info("kmain seed start_info=%p", start_info);
 
         astia::dev::set_framebuffer_console(true);
 
@@ -40,7 +44,7 @@ namespace {
 
         const bool ok = init_error == astia::error_t::enone;
 
-        astia::log::info("init result=%s", ok ? "ok" : "fail");
+        logs::info("init result=%s", ok ? "ok" : "fail");
 
         if (!ok)
             astia::core::kpanic("init failed");
@@ -66,7 +70,7 @@ namespace {
         if (!enumerated)
             astia::core::kpanic("PCI enumeration failed");
 
-        astia::log::info("pci: enumerated %u function(s)", enumerated.value);
+        hw_pci_logs::info("enumerated %u function(s)", enumerated.value);
 
         const char* path = selected.path;
 
@@ -97,15 +101,15 @@ namespace {
         const astia::i32 init_pid =
             static_cast<astia::i32>(static_cast<astia::u32>(init_process->pid()));
 
-        astia::log::info("init launched pid=%d", init_pid);
+        logs::info("init launched pid=%d", init_pid);
 
         astia::i32       exit_status = -1;
         auto             waited = co_await astia::proc::waitpid(init_pid, &exit_status);
         const astia::i64 reaped = waited ? waited.value : -1;
 
         astia::arch::cpu::nointerrupts();
-        astia::log::error("init exited pid=%d status=%d wait=%ld", init_pid, exit_status,
-                          static_cast<long>(reaped));
+        logs::error("init exited pid=%d status=%d wait=%ld", init_pid, exit_status,
+                    static_cast<long>(reaped));
 
         init_process = {};
 

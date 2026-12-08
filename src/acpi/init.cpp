@@ -29,8 +29,7 @@ extern "C" bool astia_acpi_test_override(const char*, astia::acpi::detail::memor
 
 namespace astia::acpi {
     namespace {
-        using logs = astia::log::context<"acpi">;
-
+        using logs                    = astia::log::context<"acpi">;
         constexpr u64 identity_window = 1ull << 30;
 
         detail::table_set   tables{};

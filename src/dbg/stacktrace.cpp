@@ -5,7 +5,7 @@
 
 namespace astia::dbg {
     void stacktrace(u64 rbp, u64 rip) {
-        using logs = astia::log::context<"dbg::stack">;
+        using logs = astia::log::context<"dbg">::child<"stack">;
 
         constexpr u32 max_trace_frames         = 24;
         constexpr u64 max_frame_distance_bytes = 1024 * 1024;
