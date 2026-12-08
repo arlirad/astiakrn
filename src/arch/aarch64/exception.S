@@ -124,7 +124,7 @@ __vector_current_el_spx_irq:
     .global __vector_lower_el_aarch64_sync
     .type __vector_lower_el_aarch64_sync, %function
 __vector_lower_el_aarch64_sync:
-    b astia_aarch64_svc_trampoline
+    b astia_aarch64_lower_sync_trampoline
     .size __vector_lower_el_aarch64_sync, . - __vector_lower_el_aarch64_sync
     .org __vector_table + 0x480
     .global __vector_lower_el_aarch64_irq
@@ -161,19 +161,19 @@ astia_aarch64_irq_trampoline:
 .size astia_aarch64_irq_trampoline, . - astia_aarch64_irq_trampoline
 
 /*
- * Lower-EL synchronous exception (SVC).  The C entry dispatches the call and
- * rewrites the frame for the return path; the epilogue restores the possibly
- * redirected user image.
+ * Lower-EL synchronous exception: SVC (dispatched as a syscall), or a
+ * fault that the C entry repairs, redirects at a signal handler, or reports.
+ * The epilogue restores the possibly redirected user image.
  */
 .balign 4
-.global astia_aarch64_svc_trampoline
-.type astia_aarch64_svc_trampoline, %function
-astia_aarch64_svc_trampoline:
+.global astia_aarch64_lower_sync_trampoline
+.type astia_aarch64_lower_sync_trampoline, %function
+astia_aarch64_lower_sync_trampoline:
     save_exception_frame
     mov x0, sp
-    bl astia_aarch64_syscall_entry
+    bl astia_aarch64_lower_sync_entry
     restore_exception_frame
-.size astia_aarch64_svc_trampoline, . - astia_aarch64_svc_trampoline
+.size astia_aarch64_lower_sync_trampoline, . - astia_aarch64_lower_sync_trampoline
 
 .balign 4
 .global astia_aarch64_brk_probe
