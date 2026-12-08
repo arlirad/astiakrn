@@ -5,6 +5,7 @@
 
 namespace astia::boot::aarch64::virt {
     inline constexpr usz console_path_capacity = 256;
+    inline constexpr usz cmdline_capacity      = 512;
     inline constexpr u32 max_cpus              = 8;
     inline constexpr u32 max_virtio_mmio       = 32;
 
@@ -72,5 +73,8 @@ namespace astia::boot::aarch64::virt {
         virtio_mmio_info virtio_mmio[max_virtio_mmio]; ///< /virtio_mmio windows.
         u32              virtio_mmio_count = 0;
         pci_ecam_info    pci; ///< /pcie ecam-generic config window.
+        char             cmdline[cmdline_capacity]{}; ///< /chosen/bootargs.
+        u64              initrd_start = 0;            ///< /chosen/linux,initrd-start.
+        u64              initrd_end   = 0;            ///< /chosen/linux,initrd-end.
     };
 } // namespace astia::boot::aarch64::virt
