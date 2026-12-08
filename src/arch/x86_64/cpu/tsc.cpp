@@ -7,6 +7,8 @@
 // the TSC; when the LAPIC is unavailable, calibrate_pit() uses a PIT
 // one-shot.  Reads are a single RDTSC, so log/clock paths avoid MMIO.
 
+using logs = astia::log::context<"arch">::child<"tsc">;
+
 namespace astia::arch::x86_64::tsc {
     namespace {
         u64 frequency = 0;
@@ -51,7 +53,7 @@ namespace astia::arch::x86_64::tsc {
 
     void calibrate(u64 elapsed_ns, u64 start, u64 end) {
         if (!invariant_tsc()) {
-            astia::log::warning("tsc: invariant bit absent; using HPET/tick");
+            logs::warning("invariant bit absent; using HPET/tick");
 
             return;
         }
@@ -68,7 +70,7 @@ namespace astia::arch::x86_64::tsc {
         frequency = hz;
         epoch     = start;
 
-        astia::log::info("tsc: hz=%llu", static_cast<unsigned long long>(frequency));
+        logs::info("hz=%llu", static_cast<unsigned long long>(frequency));
     }
 
     bool calibrate_pit() {

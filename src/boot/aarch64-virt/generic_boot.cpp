@@ -4,6 +4,8 @@
 #include <astia/common.hpp>
 #include <astia/log.hpp>
 
+using logs = astia::log::context<"boot">::child<"aarch64">;
+
 #include "early_boot.hpp"
 #include "gic.hpp"
 #include "irq.hpp"
@@ -40,11 +42,11 @@ extern "C" [[noreturn]] void astia_aarch64_context_returned() {
 extern "C" void
 astia_aarch64_exception_entry(const astia::arch::aarch64::exception_frame* frame,
                               astia::u64                                   kind) {
-    astia::log::error("aarch64 fault kind=%llu elr=%llx esr=%llx far=%llx",
-                      static_cast<unsigned long long>(kind),
-                      static_cast<unsigned long long>(frame->elr_el1),
-                      static_cast<unsigned long long>(frame->esr_el1),
-                      static_cast<unsigned long long>(frame->far_el1));
+    logs::error("aarch64 fault kind=%llu elr=%llx esr=%llx far=%llx",
+                static_cast<unsigned long long>(kind),
+                static_cast<unsigned long long>(frame->elr_el1),
+                static_cast<unsigned long long>(frame->esr_el1),
+                static_cast<unsigned long long>(frame->far_el1));
     astia::log::flush();
 
     astia::arch::platform::debug_exit(1);
@@ -63,8 +65,8 @@ extern "C" void astia_aarch64_irq_entry(const astia::arch::aarch64::exception_fr
         aarch64::gicv3::acknowledge_and_complete();
 
     if (result.action == aarch64::irq::dispatch_action::fatal) {
-        astia::log::error("aarch64 irq: no route for intid=%u",
-                          static_cast<unsigned>(result.intid));
+        logs::error("aarch64 irq: no route for intid=%u",
+                    static_cast<unsigned>(result.intid));
         astia::log::flush();
 
         astia::arch::platform::debug_exit(1);

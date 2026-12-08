@@ -38,16 +38,16 @@ def main() -> int:
         forbid(kmain, forbidden, kmain_source, errors)
     if kmain.count("astia::proc::waitpid(") != 1:
         errors.append(f"{kmain_source}: expected exactly one astia::proc::waitpid call")
-    require(kmain, 'astia::log::info("init launched pid=%d"', kmain_source, errors)
+    require(kmain, '"init launched pid=%d"', kmain_source, errors)
     require(
         kmain,
-        'astia::log::error("unable to launch init path=%s"',
+        '"unable to launch init path=%s"',
         kmain_source,
         errors,
     )
     require(
         kmain,
-        'astia::log::error("init exited pid=%d status=%d wait=%ld"',
+        '"init exited pid=%d status=%d wait=%ld"',
         kmain_source,
         errors,
     )

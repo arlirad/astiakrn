@@ -1,5 +1,7 @@
 #include <astia/init.hpp>
 #include <astia/log.hpp>
+
+using logs = astia::log::context<"proc">;
 #include <astia/shutdown.hpp>
 
 #include "proc.hpp"
@@ -11,28 +13,28 @@ namespace astia::proc {
 
     static core::task<void> step_proc(init::context&) {
         if (!proc::init()) {
-            astia::log::error("proc: process registry init failed");
+            logs::error("process registry init failed");
             astia::log::flush();
 
             co_return astia::error_t::eio;
         }
 
         if (!scheduler::init()) {
-            astia::log::error("proc: scheduler init failed");
+            logs::error("scheduler init failed");
             astia::log::flush();
 
             co_return astia::error_t::eio;
         }
 
         if (!shutdown::detail::set_dispatch_executor(&shutdown_executor)) {
-            astia::log::error("proc: shutdown executor rejected");
+            logs::error("shutdown executor rejected");
             astia::log::flush();
 
             co_return astia::error_t::eio;
         }
 
         if (!register_proc_hooks()) {
-            astia::log::error("proc: hook registration failed");
+            logs::error("hook registration failed");
             astia::log::flush();
 
             co_return astia::error_t::eio;

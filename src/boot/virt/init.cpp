@@ -5,6 +5,8 @@
 #include <astia/init.hpp>
 #include <astia/log.hpp>
 
+using logs = astia::log::context<"boot">::child<"virt">;
+
 namespace astia::boot::virt {
     namespace {
         constexpr u64 identity_map_limit = 1ull << 30;
@@ -42,12 +44,12 @@ namespace astia::boot::virt {
         }
 
         if (info.framebuffer.valid())
-            astia::log::info("boot framebuffer: paddr=%llx %ux%u pitch=%u format=%u",
-                             info.framebuffer.physical_address, info.framebuffer.width,
-                             info.framebuffer.height, info.framebuffer.pitch,
-                             static_cast<u32>(info.framebuffer.pixel_format));
+            logs::info("framebuffer: paddr=%llx %ux%u pitch=%u format=%u",
+                       info.framebuffer.physical_address, info.framebuffer.width,
+                       info.framebuffer.height, info.framebuffer.pitch,
+                       static_cast<u32>(info.framebuffer.pixel_format));
         else
-            astia::log::info("boot framebuffer: absent");
+            logs::info("framebuffer: absent");
 
         ctx.info = &info;
 

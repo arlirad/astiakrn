@@ -8,6 +8,8 @@
 // for the LAPIC timer and as a high-resolution clock read; it does not
 // replace the per-CPU tick.
 
+using logs = astia::log::context<"arch">::child<"hpet">;
+
 namespace astia::arch::hpet {
     namespace {
         constexpr u64 reg_capabilities = 0x000 / 8;
@@ -70,11 +72,11 @@ namespace astia::arch::hpet {
         regs          = block;
         start_counter = read_counter();
 
-        astia::log::info("hpet: base=%llx hz=%llu period=%llu comps=%u wide=%u",
-                         static_cast<unsigned long long>(physical_base),
-                         static_cast<unsigned long long>(hz),
-                         static_cast<unsigned long long>(period_fs), comparator_count,
-                         wide_counter ? 1u : 0u);
+        logs::info("base=%llx hz=%llu period=%llu comps=%u wide=%u",
+                   static_cast<unsigned long long>(physical_base),
+                   static_cast<unsigned long long>(hz),
+                   static_cast<unsigned long long>(period_fs), comparator_count,
+                   wide_counter ? 1u : 0u);
 
         return true;
     }

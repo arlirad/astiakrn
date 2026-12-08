@@ -13,8 +13,7 @@
 
 namespace astia::test {
     namespace {
-        using logs = astia::log::context<"selftest">;
-
+        using logs             = astia::log::context<"selftest">;
         u32 ap_work_seen       = 0;
         u32 ap_stress_done     = 0;
         u32 ap_stress_cpu_mask = 0;
