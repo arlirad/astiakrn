@@ -295,8 +295,8 @@ namespace astia::hw {
         return registry;
     }
 
-    bus& usb_bus() {
-        static bus value{"usb", bus_kind::usb};
+    bus& core_bus() {
+        static bus value{"core", bus_kind::core};
 
         return value;
     }
