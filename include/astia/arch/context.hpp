@@ -45,6 +45,10 @@ namespace astia::arch {
     user_context caller_image(const syscall_return& image, u64 rdi, u64 rsi, u64 rdx,
                               u64 r10, u64 r8, u64 r9, u64 fs_base);
 
+    /// Control flags a syscall-resumed user image starts with (x86 RFLAGS,
+    /// AArch64 SPSR).  Exec's resume point uses the port's value.
+    u64 user_resume_flags();
+
     context* context_create();
     bool     context_prepare_kernel(context*, u64 stack_top, u64 entry);
     bool     context_prepare_user(context*, u64 kernel_stack_top, u64 user_stack_top,
