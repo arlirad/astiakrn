@@ -556,6 +556,42 @@ namespace astia::fs {
         return 0;
     }
 
+    long enumerate_device_nodes(u64 index, device_node_info& info) {
+        info = {};
+
+        if (!device_namespace_ready())
+            return -ENODEV;
+
+        core::spinlock_guard guard(registry_lock);
+
+        u64 ordinal = 0;
+
+        for (u32 i = 0; i < max_device_names; ++i) {
+            if (!names[i].used)
+                continue;
+
+            node_entry* entry =
+                find_node_locked(names[i].slot, names[i].generation);
+
+            if (entry == nullptr || entry->state != device_node_state::active)
+                continue;
+
+            if (ordinal++ != index)
+                continue;
+
+            fill_info_locked(*entry, names[i].slot, names[i].generation, info);
+
+            // fill_info_locked() records the canonical node name; an alias
+            // has to be listed under the name the caller can open.
+            if (!copy_name(info.name, names[i].name))
+                return -EINVAL;
+
+            return 1;
+        }
+
+        return 0;
+    }
+
     long open_device_node(const char* canonical, mm::shptr<file>& node,
                           mm::shptr<device_node_lease>& lease, device_node_info* info) {
         return open_resolved_device_node(canonical, nullptr, node, lease, info);
