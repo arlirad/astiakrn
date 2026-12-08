@@ -160,7 +160,7 @@ namespace astia::fs::filesystems {
         const uid_t uid = attributes != nullptr ? attributes->uid : uid_t{};
         const gid_t gid = attributes != nullptr ? attributes->gid : gid_t{};
 
-        auto file = mm::shptr<tmpfs_file>(new tmpfs_file{tmpfs_max_pages, mode});
+        auto file = mm::shptr<tmpfs_file>(new tmpfs_file{tmpfs_initial_pages, mode});
 
         if (!file || file->memory_region() == nullptr) {
             set_error(error, -ENOMEM);

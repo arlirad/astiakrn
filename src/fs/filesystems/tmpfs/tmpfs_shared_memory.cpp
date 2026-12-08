@@ -64,7 +64,7 @@ namespace astia::fs::filesystems {
             if (entry_table()[i].used)
                 continue;
 
-            auto file = mm::shptr<tmpfs_file>(new tmpfs_file{tmpfs_max_pages, mode});
+            auto file = mm::shptr<tmpfs_file>(new tmpfs_file{tmpfs_initial_pages, mode});
             if (!file)
                 return -ENOMEM;
 

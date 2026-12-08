@@ -88,14 +88,21 @@ namespace astia::fs::filesystems {
         if (_storage == nullptr)
             return -EIO;
 
-        const u64 capacity = tmpfs_max_pages * mm::phys_region::frame_size;
+        const u64 page_bytes = mm::phys_region::frame_size;
+        const u64 capacity   = tmpfs_max_pages * page_bytes;
 
         if (offset >= capacity || static_cast<u64>(length) > capacity - offset)
             return -ENOSPC;
 
-        const auto* source = static_cast<const u8*>(buffer);
+        const u64 end = offset + length;
+        const usz needed =
+            static_cast<usz>((end + page_bytes - 1) / page_bytes);
 
-        const u64 page_bytes = mm::phys_region::frame_size;
+        const long grown = grow_locked(needed);
+        if (grown != 0)
+            return grown;
+
+        const auto* source = static_cast<const u8*>(buffer);
 
         // A seek past the end leaves a hole; materialise and zero it so a
         // later read cannot observe stale frames.
@@ -232,12 +239,18 @@ namespace astia::fs::filesystems {
         if (_storage == nullptr)
             return -EIO;
 
-        const u64 capacity = tmpfs_max_pages * mm::phys_region::frame_size;
+        const u64 page_bytes = mm::phys_region::frame_size;
+        const u64 capacity   = tmpfs_max_pages * page_bytes;
 
         if (length > capacity)
             return -ENOSPC;
 
-        const u64 page_bytes = mm::phys_region::frame_size;
+        const usz needed =
+            static_cast<usz>((length + page_bytes - 1) / page_bytes);
+
+        const long grown = grow_locked(needed);
+        if (grown != 0)
+            return grown;
 
         // Zero the bytes the size change exposes or hides.  Unmaterialised
         // pages already read as zero, so only materialised frames need work.
@@ -266,6 +279,71 @@ namespace astia::fs::filesystems {
         _size = length;
 
         advance_times(false, true, true);
+
+        return 0;
+    }
+
+    long tmpfs_file::grow_locked(usz needed) {
+        if (_storage == nullptr)
+            return -EIO;
+
+        if (needed <= _storage->pages())
+            return 0;
+
+        if (needed > tmpfs_max_pages)
+            return -ENOSPC;
+
+        // Moving the lazy region would leave every existing mapping pointing
+        // at the old frames.  A mapped file keeps the fixed ceiling instead.
+        if (_storage->references() != 1)
+            return -ENOSPC;
+
+        usz capacity = _storage->pages();
+
+        while (capacity < needed) {
+            const usz next = capacity > tmpfs_max_pages / 2
+                                 ? tmpfs_max_pages
+                                 : capacity * 2;
+
+            if (next <= capacity)
+                return -ENOSPC;
+
+            capacity = next;
+        }
+
+        auto* grown = mm::phys_region::create_lazy(capacity);
+        if (grown == nullptr)
+            return -ENOMEM;
+
+        const usz page_bytes = mm::phys_region::frame_size;
+
+        for (usz page = 0; page < _storage->pages(); ++page) {
+            const auto* source =
+                static_cast<const u8*>(_storage->page_direct(page));
+
+            if (source == nullptr)
+                continue;
+
+            if (!grown->ensure_page(page, false)) {
+                grown->release();
+
+                return -ENOMEM;
+            }
+
+            auto* target = static_cast<u8*>(grown->page_direct(page));
+            if (target == nullptr) {
+                grown->release();
+
+                return -EIO;
+            }
+
+            for (usz i = 0; i < page_bytes; ++i) {
+                target[i] = source[i];
+            }
+        }
+
+        _storage->release();
+        _storage = grown;
 
         return 0;
     }
