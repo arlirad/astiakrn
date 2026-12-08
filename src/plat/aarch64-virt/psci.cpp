@@ -3,13 +3,12 @@
 namespace astia::plat::aarch64_virt::psci {
     namespace {
         constexpr u64 function_cpu_on     = 0x84000003ULL;
-        constexpr u64 function_cpu_on_64  = 0xC4000003ULL;
         constexpr u64 function_system_off = 0x84000008ULL;
         constexpr u64 function_system_rst = 0x84000009ULL;
-        constexpr u32 version_1_0         = 0x00010000U;
 
         bool use_smc      = false;
         u32  psci_version = 0;
+        u64  cpu_on_call  = function_cpu_on;
 
         u64 invoke(u64 function, u64 arg1, u64 arg2, u64 arg3) {
             register u64 x0 asm("x0") = function;
@@ -34,9 +33,10 @@ namespace astia::plat::aarch64_virt::psci {
         }
     } // namespace
 
-    void configure(bool smc, u32 version) {
+    void configure(bool smc, u32 version, u64 cpu_on_function) {
         use_smc      = smc;
         psci_version = version;
+        cpu_on_call  = cpu_on_function == 0 ? function_cpu_on : cpu_on_function;
     }
 
     bool configured_smc() {
@@ -64,9 +64,6 @@ namespace astia::plat::aarch64_virt::psci {
     }
 
     i64 cpu_on(u64 target_cpu, u64 entry, u64 context) {
-        const u64 function =
-            psci_version >= version_1_0 ? function_cpu_on_64 : function_cpu_on;
-
-        return static_cast<i64>(invoke(function, target_cpu, entry, context));
+        return static_cast<i64>(invoke(cpu_on_call, target_cpu, entry, context));
     }
 } // namespace astia::plat::aarch64_virt::psci

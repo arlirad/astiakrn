@@ -10,6 +10,7 @@
 #include "port.hpp"
 #include "psci.hpp"
 #include "scheduler.hpp"
+#include "smp.hpp"
 #include "timer.hpp"
 
 extern "C" char              __image_start[];
@@ -183,6 +184,7 @@ namespace {
     }
 
     namespace sched = astia::boot::aarch64::virt::sched;
+    namespace smp   = astia::boot::aarch64::virt::smp;
 
     constexpr astia::u32 scheduler_sleep_ms = 20;
 
@@ -487,7 +489,8 @@ extern "C" [[noreturn]] void astia_aarch64_early_main(astia::u64 entry_x0) {
         fail(early, "device tree validation failed");
     }
 
-    astia::plat::aarch64_virt::psci::configure(info.psci.smc, info.psci.version);
+    astia::plat::aarch64_virt::psci::configure(info.psci.smc, info.psci.version,
+                                               info.psci.cpu_on_function);
 
     if (info.console.source == console_source::platform_default) {
         info.console.base = pl011_base;
@@ -745,6 +748,30 @@ extern "C" [[noreturn]] void astia_aarch64_early_main(astia::u64 entry_x0) {
     console.write_line("");
     write_line_field(console, "gic: self-sgi=", gicv3::self_sgi_id, 8);
     console.write_line("ASTIA AARCH64 VIRT BOOT: GIC READY");
+
+    smp::cpu_result  smp_results[virt::max_cpus]{};
+    astia::u32       smp_online     = 1;
+    const astia::u32 smp_discovered = info.cpu_count == 0 ? 1 : info.cpu_count;
+
+    if (!smp::start(info, gic.redistributor_base, smp_results, virt::max_cpus,
+                    smp_online))
+        fail(console, "secondary CPU bring-up failed");
+
+    write_line_field(console, "smp: discovered=", smp_discovered, 8);
+    write_line_field(console, "smp: online=", smp_online, 8);
+
+    for (astia::u32 index = 0; index < smp_discovered; ++index) {
+        write_field(console, "smp: cpu=", index, 8);
+        write_field(console, " mpidr=", smp_results[index].mpidr, 16);
+        write_field(console, " affinity=", smp_results[index].affinity, 8);
+        write_field(console, " gicr=", smp_results[index].redistributor, 16);
+        console.write_line("");
+    }
+
+    if (smp_online != smp_discovered)
+        fail(console, "not every secondary CPU came online");
+
+    console.write_line("ASTIA AARCH64 VIRT BOOT: SMP OK");
 
     local_irq_state        local_irqs{};
     const irq::route_error self_sgi_registration =
