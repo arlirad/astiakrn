@@ -10,6 +10,7 @@ if (ARCH STREQUAL "aarch64")
             timer.cpp
             port.cpp
             pci_config.cpp
+            generic_support.cpp
     )
     target_include_directories(arch_aarch64 PUBLIC
             ${ASTIA_KERNEL_SOURCE_DIR}/include)
