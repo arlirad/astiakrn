@@ -146,6 +146,15 @@ namespace astia::mod {
             const span<const u8> image(static_cast<const u8*>(astia_devfs_module_image),
                                        static_cast<usz>(astia_devfs_module_image_len));
 
+            // A standalone kernel checkout has no modules/ tree, so the
+            // embedded image is empty.  Treat that as an absent optional
+            // resident rather than failing the whole init graph.
+            if (image.empty()) {
+                logs::info("devfs module absent; skipping resident module");
+
+                return true;
+            }
+
             if (load_image(image, options, id) != module_error::ok) {
                 logs::error("required devfs module failed to load");
 
@@ -295,5 +304,14 @@ namespace astia::mod {
 static const char* const astia_init_needs_mod[] = {"boot_info", "frames", "interrupts",
                                                    "fs",        "initrd", nullptr};
 
+// The AArch64 module loader does not handle R_AARCH64_* relocations yet, so a
+// missing resident devfs must not abort the bring-up boot.  x86 keeps the
+// required semantics.
+#if defined(__aarch64__)
+constexpr bool astia_mod_step_optional = true;
+#else
+constexpr bool astia_mod_step_optional = false;
+#endif
+
 ASTIA_INIT_STEP_BASE(devices, mod, astia::mod::step_mod, astia_init_needs_mod, nullptr,
-                     false)
+                     astia_mod_step_optional)

@@ -1,14 +1,18 @@
 #include <astia/arch/exception_frame.hpp>
 #include <astia/arch/platform.hpp>
 #include <astia/common.hpp>
+#include <astia/log.hpp>
+
+#include "early_boot.hpp"
 
 extern "C" void kmain_entry(void* start_info);
 
 // AArch64 early entry from arch/aarch64/start.S.  The bring-up stage owns its
-// own entry; the production image enters the generic kernel here.  The FDT ->
-// astia::boot::boot_info handoff and the arch init steps are the next step.
+// own entry; the production image prepares the identity map and boot info,
+// then enters the generic kernel.
 extern "C" [[noreturn]] void astia_aarch64_early_main(astia::u64) {
-    kmain_entry(nullptr);
+    if (astia::boot::aarch64::virt::early::prepare())
+        kmain_entry(nullptr);
 
     while (true) {
         __asm__ volatile("wfi");
@@ -31,7 +35,15 @@ extern "C" [[noreturn]] void astia_aarch64_context_returned() {
 // continuations.  The generic AArch64 fault/IRQ router is the next step; the
 // bring-up stage has its own richer implementation.
 extern "C" void
-astia_aarch64_exception_entry(const astia::arch::aarch64::exception_frame*, astia::u64) {
+astia_aarch64_exception_entry(const astia::arch::aarch64::exception_frame* frame,
+                              astia::u64                                   kind) {
+    astia::log::error("aarch64 fault kind=%llu elr=%llx esr=%llx far=%llx",
+                      static_cast<unsigned long long>(kind),
+                      static_cast<unsigned long long>(frame->elr_el1),
+                      static_cast<unsigned long long>(frame->esr_el1),
+                      static_cast<unsigned long long>(frame->far_el1));
+    astia::log::flush();
+
     astia::arch::platform::debug_exit(1);
 
     while (true) {
