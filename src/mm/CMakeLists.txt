@@ -1,4 +1,5 @@
 add_library(mm STATIC
+        address_space.cpp
         frame_allocator.cpp
         heap/api.cpp
         heap/large.cpp

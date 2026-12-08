@@ -13,6 +13,7 @@ SECTIONS
 {
     . = 0x40400000;
     __image_start = .;
+    __kernel_start = .;
 
     .text : ALIGN(16)
     {
@@ -25,6 +26,13 @@ SECTIONS
     .rodata : ALIGN(16)
     {
         *(.rodata .rodata.*)
+    } :rodata
+
+    .initcall : ALIGN(8)
+    {
+        __init_steps_start = .;
+        KEEP(*(.initcall))
+        __init_steps_end = .;
     } :rodata
 
     .data : ALIGN(16)
@@ -47,6 +55,7 @@ SECTIONS
     } :data
 
     __image_end = .;
+    __kernel_end = .;
 
     /DISCARD/ :
     {
@@ -61,7 +70,5 @@ SECTIONS
         *(.dynstr)
         *(.hash)
         *(.gnu.hash)
-        *(.rela .rela.*)
-        *(.got .got.*)
     }
 }

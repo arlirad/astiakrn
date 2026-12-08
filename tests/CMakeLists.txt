@@ -615,7 +615,7 @@ astia_add_arena_test(astia_sigaltstack_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
         ${ASTIA_HEAP_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/address_space.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/address_space.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/page_map.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp
 )
@@ -689,7 +689,7 @@ astia_add_arena_test(astia_unix_stat_binding_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/address_space.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/address_space.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/page_map.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp
         support/device_ready_host.cpp
@@ -1625,7 +1625,7 @@ astia_add_arena_test(astia_exec_rollback_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/elf.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/loader/exec.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/loader/reloc.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/address_space.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/address_space.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/page_map.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp
 )
@@ -1671,7 +1671,7 @@ astia_add_arena_test(astia_image_map_test
 )
 astia_add_arena_test(astia_address_space_test
         address_space_test.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/address_space.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/address_space.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/page_map.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
@@ -1692,7 +1692,7 @@ astia_add_arena_test(astia_process_mmap_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
         ${ASTIA_HEAP_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/address_space.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/address_space.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/page_map.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp
 )
@@ -1724,7 +1724,7 @@ astia_add_arena_test(astia_process_credentials_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
         ${ASTIA_HEAP_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/address_space.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/address_space.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/page_map.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp
 )
@@ -1744,7 +1744,7 @@ astia_add_arena_test(astia_process_rlimit_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
         ${ASTIA_HEAP_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/address_space.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/address_space.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/page_map.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp
 )

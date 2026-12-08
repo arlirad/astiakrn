@@ -1,5 +1,6 @@
 #include "framebuffer_renderer.hpp"
 
+#include <astia/arch/cpu.hpp>
 #include <astia/memory.hpp>
 
 namespace astia::dev {
@@ -86,8 +87,7 @@ namespace astia::dev {
 
             // Write-combining stores must reach memory before the display
             // scans the freshly mapped ring.
-            asm volatile("sfence" ::: "memory");
-            asm volatile("wbinvd" ::: "memory");
+            astia::arch::cpu::flush_write_combining();
 
             if (_pan != nullptr)
                 _pan(_pan_context, 0);
