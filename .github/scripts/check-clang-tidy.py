@@ -19,6 +19,7 @@ UNSUPPORTED_PREFIXES = (
     "src/plat/aarch64-virt/",
 )
 UNSUPPORTED_FILES = {
+    "src/gfx/aarch64_stub.cpp",
     "src/test/selftest_aarch64.cpp",
     "tests/public_header_alone.cpp",
     "tests/pipe_api_test.cpp",
