@@ -973,7 +973,7 @@ namespace astia::fs::filesystems {
         // The upper layer is where a development session creates and copies
         // up files, so give it the full node budget instead of the small
         // production /tmp default.
-        auto* upper = new tmpfs_mount(tmpfs_max_entries);
+        auto* upper = new tmpfs_mount();
         if (upper == nullptr)
             return nullptr;
 

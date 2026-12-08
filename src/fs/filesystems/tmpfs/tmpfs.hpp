@@ -16,8 +16,9 @@ namespace astia::fs::filesystems {
     /// Initial capacity of a tmpfs regular file, as a page count.  Pages are
     /// demand materialised, so this is only the starting address-space
     /// ceiling: a file costs the frames it actually touches plus its
-    /// bookkeeping tables.
-    inline constexpr usz tmpfs_initial_pages = 2048;
+    /// bookkeeping tables.  Start at one page so a package with a thousand
+    /// small files does not reserve an 8 MiB table per file.
+    inline constexpr usz tmpfs_initial_pages = 1;
     /// Hard ceiling a tmpfs regular file may grow to.  A file starts at
     /// #tmpfs_initial_pages and doubles its lazy region when a write or a
     /// truncate needs more, so small files keep their small bookkeeping
@@ -311,6 +312,14 @@ namespace astia::fs::filesystems {
         // image and must still work.
         entry* _entries  = nullptr;
         u32    _capacity = 0;
+        /// An explicit "nodes=<count>" budget is fixed; a mount that keeps
+        /// the default inline table grows it on demand.
+        bool _growable = true;
+
+        /// First free entry, growing the table when the current one is full.
+        /// Callers hold _namespace_lock; returns nullptr when the table is at
+        /// its ceiling or the growing allocation failed.
+        entry* allocate_entry_locked();
 
         entry* entry_table() {
             return _entries != nullptr ? _entries : _inline_entries;
