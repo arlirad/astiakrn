@@ -1067,9 +1067,7 @@ namespace astia::boot::aarch64::fdt {
                 info_.console.size   = 0;
                 info_.console.source = virt::console_source::platform_default;
 
-                for (usz index = 0; index < virt::console_path_capacity; ++index) {
-                    info_.console.path[index] = '\0';
-                }
+                __builtin_memset(info_.console.path, 0, sizeof info_.console.path);
 
                 if (!has_stdout_)
                     return;

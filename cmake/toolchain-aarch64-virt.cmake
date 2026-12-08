@@ -48,9 +48,9 @@ set(CMAKE_C_COMPILER "${ASTIA_AARCH64_VIRT_C_COMPILER}" CACHE FILEPATH "" FORCE)
 set(CMAKE_CXX_COMPILER "${ASTIA_AARCH64_VIRT_CXX_COMPILER}" CACHE FILEPATH "" FORCE)
 set(CMAKE_ASM_COMPILER "${ASTIA_AARCH64_VIRT_C_COMPILER}" CACHE FILEPATH "" FORCE)
 
-set(CMAKE_C_FLAGS_INIT "-ffreestanding -fno-builtin -fno-pie -fno-pic -fno-stack-protector -mno-outline-atomics")
-set(CMAKE_CXX_FLAGS_INIT "-ffreestanding -fno-builtin -fno-pie -fno-pic -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-threadsafe-statics -fno-use-cxa-atexit -mno-outline-atomics")
-set(CMAKE_ASM_FLAGS_INIT "-ffreestanding -fno-pie -fno-pic")
+set(CMAKE_C_FLAGS_INIT "-ffreestanding -fno-builtin -fno-pie -fno-pic -fno-stack-protector -mno-outline-atomics -mstrict-align")
+set(CMAKE_CXX_FLAGS_INIT "-ffreestanding -fno-builtin -fno-pie -fno-pic -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-threadsafe-statics -fno-use-cxa-atexit -mno-outline-atomics -mstrict-align")
+set(CMAKE_ASM_FLAGS_INIT "-ffreestanding -fno-pie -fno-pic -mstrict-align")
 
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
