@@ -16,6 +16,10 @@ target_include_directories(boot_aarch64_virt PUBLIC
         ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/aarch64-virt
 )
 
+target_include_directories(boot_aarch64_virt PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64
+)
+
 target_link_libraries(boot_aarch64_virt PUBLIC libcore)
 
 # Bring-up self-test image: exception/FDT/GIC/timer/SMP/virtio self-checks.

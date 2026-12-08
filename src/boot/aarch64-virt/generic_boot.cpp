@@ -1,9 +1,12 @@
+#include <astia/arch/cpu.hpp>
 #include <astia/arch/exception_frame.hpp>
 #include <astia/arch/platform.hpp>
 #include <astia/common.hpp>
 #include <astia/log.hpp>
 
 #include "early_boot.hpp"
+#include "gic.hpp"
+#include "irq.hpp"
 
 extern "C" void kmain_entry(void* start_info);
 
@@ -52,9 +55,22 @@ astia_aarch64_exception_entry(const astia::arch::aarch64::exception_frame* frame
 }
 
 extern "C" void astia_aarch64_irq_entry(const astia::arch::aarch64::exception_frame*) {
-    astia::arch::platform::debug_exit(1);
+    namespace aarch64 = astia::arch::aarch64;
 
-    while (true) {
-        __asm__ volatile("wfi");
+    astia::arch::cpu::interrupt_enter();
+
+    const aarch64::irq::dispatch_result result =
+        aarch64::gicv3::acknowledge_and_complete();
+
+    if (result.action == aarch64::irq::dispatch_action::fatal) {
+        astia::log::error("aarch64 irq: no route for intid=%u",
+                          static_cast<unsigned>(result.intid));
+        astia::log::flush();
+
+        astia::arch::platform::debug_exit(1);
     }
+
+    astia::arch::cpu::interrupt_exit();
+
+    (void) aarch64::irq::run_handoff();
 }
