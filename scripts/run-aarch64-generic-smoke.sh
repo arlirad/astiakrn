@@ -45,13 +45,19 @@ kernel="$build/src/astiakrn"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-# A minimal static init: getpid (10), then exit (8) with status 7.  It is
-# linked above the user image base so the loader maps it as a user segment.
+# A minimal static init: touch a stack page below the argv frame (a lazy
+# stack fault the kernel must repair), getpid (10), then exit (8) with status
+# 7.  It is linked above the user image base so the loader maps it as a user
+# segment.
 mkdir -p "$work/root/sbin" "$work/root/dev" "$work/root/tmp"
 cat >"$work/init.S" <<'EOF'
     .text
     .global _start
 _start:
+    sub sp, sp, #65536
+    mov x0, #0x5a
+    str x0, [sp]
+    add sp, sp, #65536
     mov x8, #10
     svc #0
     mov x0, #7
