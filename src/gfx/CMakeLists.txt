@@ -1,8 +1,14 @@
-add_library(gfx STATIC
+set(_gfx_sources
         device.cpp
-        i915_cmd.cpp
-        i915.cpp
 )
+
+if (ARCH STREQUAL "x86_64")
+    list(APPEND _gfx_sources
+            i915_cmd.cpp
+            i915.cpp)
+endif ()
+
+add_library(gfx STATIC ${_gfx_sources})
 
 target_include_directories(gfx PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}

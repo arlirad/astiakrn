@@ -28,9 +28,9 @@ done
     -DBOOT=virt \
     -DASTIA_BUILD_TESTS=OFF \
     -DCMAKE_BUILD_TYPE=Debug
-"$cmake_bin" --build "$build" --target astiakrn --parallel
+"$cmake_bin" --build "$build" --target astia_aarch64_bringup --parallel
 
-image="${build}/src/astiakrn"
+image="${build}/src/astia_aarch64_bringup"
 [[ -f "$image" ]] || die "build did not produce $image"
 
 header="$("$readelf" -h "$image")"

@@ -27,6 +27,13 @@ SECTIONS
         *(.rodata .rodata.*)
     } :rodata
 
+    .initcall : ALIGN(8)
+    {
+        __init_steps_start = .;
+        KEEP(*(.initcall))
+        __init_steps_end = .;
+    } :rodata
+
     .data : ALIGN(16)
     {
         *(.data .data.*)

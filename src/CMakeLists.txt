@@ -6,17 +6,100 @@
 set(CMAKE_C_IMPLICIT_LINK_LIBRARIES "")
 set(CMAKE_CXX_IMPLICIT_LINK_LIBRARIES "")
 
+function(astia_configure_kernel target)
+    target_include_directories(${target} PRIVATE
+            ${ASTIA_KERNEL_SOURCE_DIR}/include
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/test
+    )
+    target_link_libraries(${target} PRIVATE ${_astia_kernel_libs})
+    target_link_options(${target} PRIVATE
+            -T ${ASTIA_LINKER_SCRIPT}
+    )
+endfunction()
+
+function(astia_generate_module_symbols target)
+    set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS
+            ${ASTIA_LINKER_SCRIPT}
+            ${ASTIA_KERNEL_SOURCE_DIR}/scripts/generate_module_symbols.py)
+    add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${Python3_EXECUTABLE}
+                    ${ASTIA_KERNEL_SOURCE_DIR}/scripts/generate_module_symbols.py
+                    $<TARGET_FILE:${target}>
+            VERBATIM)
+endfunction()
+
 # Core source directories
 if (ARCH STREQUAL "aarch64")
-    # The generic full kernel graph (paging, IRQ, devices, scheduler) has no
-    # AArch64 production implementation yet.  This stage owns its complete
-    # source composition so x86 keeps the existing target graph unchanged.
     add_subdirectory(lib)
     add_subdirectory(arch)
     add_subdirectory(dbg)
     add_subdirectory(plat/aarch64-virt)
     add_subdirectory(boot/aarch64-virt)
+
+    option(ASTIA_AARCH64_GENERIC
+            "Build the generic kernel graph for AArch64 (link work in progress)" OFF)
+    if (NOT ASTIA_AARCH64_GENERIC)
+        return()
+    endif ()
+
+    # Generic kernel graph.  The sources compile for AArch64; the remaining
+    # arch-contract link gaps (address_space, EL0 signal context, platform/gfx
+    # stubs) are the next step.
+    add_subdirectory(net)
+    add_subdirectory(io)
+    add_subdirectory(ipc)
+    add_subdirectory(core)
+    add_subdirectory(crypto)
+    add_subdirectory(mm)
+    add_subdirectory(fs)
+    add_subdirectory(proc)
+    add_subdirectory(exec)
+    add_subdirectory(dl)
+    add_subdirectory(sys)
+    add_subdirectory(util)
+    add_subdirectory(hw)
+    add_subdirectory(gfx)
+    add_subdirectory(dev)
+    add_subdirectory(log)
+    add_subdirectory(initrd)
+    add_subdirectory(mod)
+    add_subdirectory(init)
     add_subdirectory(acpi)
+
+    set(_astia_kernel_libs
+            -Wl,--whole-archive
+            init
+            net
+            io
+            fs
+            core
+            crypto
+            proc
+            dl
+            sys
+            arch_${ARCH}
+            mm
+            hw
+            gfx
+            dev
+            log
+            elf
+            initrd
+            mod
+            boot_aarch64_virt
+            acpi
+            plat_aarch64_virt
+            util
+            libcore
+            libcore_freestanding
+            dbg
+            -Wl,--no-whole-archive
+    )
+
+    add_executable(astiakrn kmain.cpp)
+    astia_configure_kernel(astiakrn)
+    astia_generate_module_symbols(astiakrn)
+
     return()
 endif ()
 
@@ -77,32 +160,10 @@ set(_astia_kernel_libs
         -Wl,--no-whole-archive
 )
 
-function(astia_configure_kernel target)
-    target_include_directories(${target} PRIVATE
-            ${ASTIA_KERNEL_SOURCE_DIR}/include
-            ${ASTIA_KERNEL_SOURCE_DIR}/src/test
-    )
-    target_link_libraries(${target} PRIVATE ${_astia_kernel_libs})
-    target_link_options(${target} PRIVATE
-            -T ${ASTIA_LINKER_SCRIPT}
-    )
-endfunction()
-
 # Production kernel entrypoint: initialization only. Hardware assertions
 # live in astiakrn_test, which is what the QEMU CTests boot.
 add_executable(astiakrn kmain.cpp)
 astia_configure_kernel(astiakrn)
-
-function(astia_generate_module_symbols target)
-    set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS
-            ${ASTIA_LINKER_SCRIPT}
-            ${ASTIA_KERNEL_SOURCE_DIR}/scripts/generate_module_symbols.py)
-    add_custom_command(TARGET ${target} POST_BUILD
-            COMMAND ${Python3_EXECUTABLE}
-                    ${ASTIA_KERNEL_SOURCE_DIR}/scripts/generate_module_symbols.py
-                    $<TARGET_FILE:${target}>
-            VERBATIM)
-endfunction()
 astia_generate_module_symbols(astiakrn)
 
 if (ARCH STREQUAL "x86_64")

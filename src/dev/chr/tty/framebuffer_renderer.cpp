@@ -86,8 +86,12 @@ namespace astia::dev {
 
             // Write-combining stores must reach memory before the display
             // scans the freshly mapped ring.
+#if defined(__x86_64__)
             asm volatile("sfence" ::: "memory");
             asm volatile("wbinvd" ::: "memory");
+#else
+            __asm__ volatile("dsb sy" ::: "memory");
+#endif
 
             if (_pan != nullptr)
                 _pan(_pan_context, 0);

@@ -2,6 +2,11 @@ file(GLOB_RECURSE ASTIA_MOD_SYSCALL_SOURCES CONFIGURE_DEPENDS syscalls/*.cpp)
 
 find_program(ASTIA_MOD_XXD xxd REQUIRED)
 
+set(_astia_mod_arch_flags)
+if (ARCH STREQUAL "x86_64")
+    set(_astia_mod_arch_flags -mno-red-zone -mcmodel=large)
+endif ()
+
 set(ASTIA_DEVFS_MODULE_BLOB ${CMAKE_CURRENT_BINARY_DIR}/devfs_resident_blob.cpp)
 
 # The resident devfs is a module from the integration tree.  A bare kernel
@@ -15,8 +20,9 @@ if(EXISTS "${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp")
             COMMAND ${CMAKE_CXX_COMPILER}
                     -std=c++20 -ffreestanding -fno-builtin -fno-pic -fno-pie
                     -fno-exceptions -fno-rtti -fno-threadsafe-statics
-                    -fno-stack-protector -fno-omit-frame-pointer -mno-red-zone
-                    -mcmodel=large -fno-asynchronous-unwind-tables -fno-use-cxa-atexit
+                    -fno-stack-protector -fno-omit-frame-pointer
+                    ${_astia_mod_arch_flags}
+                    -fno-asynchronous-unwind-tables -fno-use-cxa-atexit
                     -Wall -Wextra -Werror -pedantic
                     -I${ASTIA_KERNEL_SOURCE_DIR}/include
                     -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
