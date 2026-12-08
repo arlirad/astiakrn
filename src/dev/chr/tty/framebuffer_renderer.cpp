@@ -166,7 +166,7 @@ namespace astia::dev {
 
         const bool packed = _canvas.format == boot::framebuffer_pixel_format::rgb888 ||
                             _canvas.format == boot::framebuffer_pixel_format::bgr888;
-        const u32  bytes_per_pixel = packed ? 3 : 4;
+        const u32 bytes_per_pixel = packed ? 3 : 4;
 
         volatile u8* destination = _pixels + static_cast<usz>(y) * _canvas.pitch +
                                    static_cast<usz>(x) * bytes_per_pixel;
