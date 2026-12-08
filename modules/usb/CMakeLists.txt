@@ -28,6 +28,7 @@ astia_add_module_object(
                 ${CMAKE_CURRENT_SOURCE_DIR}/ncm.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/xhci.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/mmio_width.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/usb_bus.hpp
                 ${ASTIA_USB_ABI_HEADERS}
         COMMENT "Compiling USB xHCI foundation loadable module")
 
@@ -54,6 +55,7 @@ astia_add_module_object(
                 ${CMAKE_CURRENT_SOURCE_DIR}/ncm.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/xhci.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/mmio_width.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/usb_bus.hpp
                 ${ASTIA_USB_ABI_HEADERS}
         COMMENT "Compiling USB xHCI rollback test module")
 add_custom_target(usb_failure_module DEPENDS ${ASTIA_USB_FAILURE_OBJECT})
