@@ -60,34 +60,33 @@ namespace astia::fs::filesystems {
         if ((flags & oflag_creat) == 0)
             return -ENOENT;
 
-        for (u32 i = 0; i < node_capacity(); ++i) {
-            if (entry_table()[i].used)
-                continue;
+        entry* slot = allocate_entry_locked();
+        if (slot == nullptr)
+            return -ENOSPC;
 
-            auto file = mm::shptr<tmpfs_file>(new tmpfs_file{tmpfs_initial_pages, mode});
-            if (!file)
-                return -ENOMEM;
+        auto file = mm::shptr<tmpfs_file>(new tmpfs_file{tmpfs_initial_pages, mode});
+        if (!file)
+            return -ENOMEM;
 
-            file->chown(euid, egid);
+        file->chown(euid, egid);
 
-            if (!copy_path(entry_table()[i].path, path))
-                return -ENAMETOOLONG;
+        if (!copy_path(slot->path, path))
+            return -ENAMETOOLONG;
 
-            entry_table()[i].used      = true;
-            entry_table()[i].directory = false;
-            entry_table()[i].mode      = mode;
-            entry_table()[i].target    = file;
-            result                     = mm::share<open_file>(file, flags);
-            if (!result) {
-                entry_table()[i] = entry{};
+        slot->used      = true;
+        slot->directory = false;
+        slot->mode      = mode;
+        slot->target    = file;
+        result          = mm::share<open_file>(file, flags);
+        if (!result) {
+            *slot = entry{};
 
-                return -ENOMEM;
-            }
-
-            result->set_path(path);
-
-            return 0;
+            return -ENOMEM;
         }
+
+        result->set_path(path);
+
+        return 0;
 
         return -ENOSPC;
     }
