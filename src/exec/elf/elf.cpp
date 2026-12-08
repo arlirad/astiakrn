@@ -327,9 +327,22 @@ namespace astia::elf::loader {
                 case r_x86_64_64:
                 case r_x86_64_pc32:
                 case r_x86_64_plt32:
+                case r_aarch64_none:
+                case r_aarch64_abs64:
+                case r_aarch64_prel64:
+                case r_aarch64_prel32:
+                case r_aarch64_adr_prel_pg_hi21:
+                case r_aarch64_add_abs_lo12_nc:
+                case r_aarch64_ldst8_abs_lo12_nc:
+                case r_aarch64_ldst16_abs_lo12_nc:
+                case r_aarch64_ldst32_abs_lo12_nc:
+                case r_aarch64_ldst64_abs_lo12_nc:
+                case r_aarch64_call26:
+                case r_aarch64_jump26:
                     break;
                 case r_x86_64_32:
                 case r_x86_64_32s:
+                case r_aarch64_abs32:
                     return detail::note(diagnostic,
                                         relocatable_problem::incompatible_code_model);
                 default:
