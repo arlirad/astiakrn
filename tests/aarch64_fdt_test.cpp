@@ -1,6 +1,7 @@
 #include <astia/boot/aarch64/fdt.hpp>
 #include <astia/core/endian.hpp>
 
+#include "boot_handoff.hpp"
 #include "support/test.hpp"
 
 namespace {
@@ -1142,5 +1143,55 @@ namespace {
                     fdt::error::none);
         ASTIA_CHECK(info.cpu_count == 1);
         ASTIA_CHECK(info.cpus[0].mpidr == 0);
+    }
+
+    ASTIA_TEST(aarch64_fdt_handoff_chosen) {
+        alignas(8) u8 blob[blob_capacity]{};
+        dtb_builder   builder;
+
+        builder.begin_node("");
+        builder.property_u32("#address-cells", 2);
+        builder.property_u32("#size-cells", 2);
+
+        builder.begin_node("memory@40000000");
+        builder.property_string("device_type", "memory");
+        builder.property_cells("reg", 2, 2, 0x40000000ULL, 0x10000000ULL);
+        builder.end_node();
+
+        builder.begin_node("chosen");
+        builder.property_string("bootargs", "console=ttyAMA0 root=/dev/vda");
+
+        u8 initrd_start[8]{};
+
+        store_be32(initrd_start + 0, 0);
+        store_be32(initrd_start + 4, 0x42000000);
+        builder.property("linux,initrd-start", initrd_start, sizeof(initrd_start));
+
+        u8 initrd_end[8]{};
+
+        store_be32(initrd_end + 0, 0);
+        store_be32(initrd_end + 4, 0x42100000);
+        builder.property("linux,initrd-end", initrd_end, sizeof(initrd_end));
+        builder.end_node();
+
+        builder.end_node();
+        builder.end_structure();
+        (void) builder.build(blob);
+
+        virt::boot_info info{};
+
+        ASTIA_CHECK(fdt::parse(blob, blob_capacity, trusted_console, info) ==
+                    fdt::error::none);
+        ASTIA_CHECK(info.cmdline[0] == 'c');
+        ASTIA_CHECK(info.initrd_start == 0x42000000ULL);
+        ASTIA_CHECK(info.initrd_end == 0x42100000ULL);
+
+        astia::boot::boot_info generic{};
+
+        ASTIA_CHECK(virt::fill_boot_info(info, generic));
+        ASTIA_CHECK(generic.memory.count() >= 1);
+        ASTIA_CHECK(generic.cmdline != nullptr);
+        ASTIA_CHECK(generic.initrd.paddr == 0x42000000ULL);
+        ASTIA_CHECK(generic.initrd.size == 0x100000ULL);
     }
 } // namespace

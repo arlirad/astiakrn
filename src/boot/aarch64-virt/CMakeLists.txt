@@ -3,6 +3,7 @@
 # next step.
 add_library(boot_aarch64_virt STATIC
         generic_boot.cpp
+        boot_handoff.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../init.cpp
 )
 

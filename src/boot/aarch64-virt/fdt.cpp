@@ -149,6 +149,23 @@ namespace astia::boot::aarch64::fdt {
             return true;
         }
 
+        [[nodiscard]] bool read_integer(const u8* bytes, u32 length, u64& value) {
+            if (length == 4) {
+                value = core::be<u32>::load(bytes);
+
+                return true;
+            }
+
+            if (length == 8) {
+                value = (static_cast<u64>(core::be<u32>::load(bytes)) << 32) |
+                        core::be<u32>::load(bytes + 4);
+
+                return true;
+            }
+
+            return false;
+        }
+
         [[nodiscard]] bool list_contains_text(const u8* value, u32 length,
                                               const char* expected) {
             u32 index = 0;
@@ -710,17 +727,43 @@ namespace astia::boot::aarch64::fdt {
                                 "#size-cells"))
                     return parse_cells_property(value, length, frame.size_cells);
 
-                if (path_is("/chosen") &&
-                    (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
-                                 "stdout-path") ||
-                     equal_bytes(reinterpret_cast<const u8*>(name), name_length,
-                                 "linux,stdout-path"))) {
-                    if (!read_string(value, length, stdout_path_, console_path_size))
-                        return error::bad_string;
+                if (path_is("/chosen")) {
+                    if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
+                                    "stdout-path") ||
+                        equal_bytes(reinterpret_cast<const u8*>(name), name_length,
+                                    "linux,stdout-path")) {
+                        if (!read_string(value, length, stdout_path_, console_path_size))
+                            return error::bad_string;
 
-                    has_stdout_ = true;
+                        has_stdout_ = true;
 
-                    return error::none;
+                        return error::none;
+                    }
+
+                    if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
+                                    "bootargs")) {
+                        if (!read_string(value, length, info_.cmdline,
+                                         sizeof info_.cmdline))
+                            return error::bad_string;
+
+                        return error::none;
+                    }
+
+                    if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
+                                    "linux,initrd-start")) {
+                        if (!read_integer(value, length, info_.initrd_start))
+                            return error::bad_cells;
+
+                        return error::none;
+                    }
+
+                    if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
+                                    "linux,initrd-end")) {
+                        if (!read_integer(value, length, info_.initrd_end))
+                            return error::bad_cells;
+
+                        return error::none;
+                    }
                 }
 
                 if (path_is("/psci")) {
