@@ -16,9 +16,10 @@ namespace astia::mm::heap {
     /// boot-time physical cost.  It has to hold what used to live in BSS:
     /// sixteen AIO ring slots (~14.8 MiB), the RCU domain (~1.5 MiB) and the
     /// per-CPU resume queues, plus ordinary allocations.  The writable
-    /// overlay's node table grows with package installs and can reach
-    /// 16 MiB, so leave room for it and the rest of the metadata.
-    inline constexpr bytes_t region_bytes = 64_mib;
+    /// overlay's node table grows with package installs; it reaches 8 MiB
+    /// for the gcc package, so 40 MiB covers that and the file metadata
+    /// without taking memory the SMP boot tests need.
+    inline constexpr bytes_t region_bytes = 40_mib;
 
     /// Backing-page size used while wiring up the region.
     inline constexpr usz page_bytes = page_size;
