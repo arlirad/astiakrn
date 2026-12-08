@@ -138,7 +138,7 @@ namespace astia::arch {
         user_fault_signal_handler page_fault_signal_handler = nullptr;
 
         /// This module's log source.
-        using logs = astia::log::context<"arch">;
+        using logs = astia::log::context<"arch">::child<"irq">;
 
         [[noreturn]] void fatal_exception(const interrupt_frame& frame) {
             static const char* const names[32] = {

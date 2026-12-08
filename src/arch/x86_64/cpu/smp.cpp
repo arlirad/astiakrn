@@ -28,8 +28,7 @@ extern void                astia_ap_trampoline_end();
 
 namespace astia::arch::x86_64::smp {
     namespace {
-        using logs = astia::log::context<"smp">;
-
+        using logs                   = astia::log::context<"arch">::child<"smp">;
         constexpr u32 max_cpus       = platform::max_cpu_count;
         constexpr u32 tlb_mask_words = (max_cpus + 63) / 64;
 
@@ -322,7 +321,7 @@ namespace astia::arch::x86_64::smp {
         logs::info("online=%u", cpu_online);
 
         if (cpu_online == cpu_total)
-            logs::info("smp: verified online=%u", cpu_online);
+            logs::info("verified online=%u", cpu_online);
 
         logs::info("reschedule IPI armed");
         request_reschedule();

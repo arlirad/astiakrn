@@ -4,6 +4,8 @@
 #include <astia/hw/pci.hpp>
 #include <astia/init.hpp>
 #include <astia/log.hpp>
+
+using logs = astia::log::context<"gfx">::child<"i915">;
 #include <astia/mm/frame_allocator.hpp>
 
 #include "internal.hpp"
@@ -118,10 +120,10 @@ namespace astia::gfx {
 
                 (void) probe_blt();
 
-                astia::log::info("gfx: i915 gtt=%llx aperture=%llx surf=%llx ring-ready",
-                                 static_cast<unsigned long long>(_gttmmio),
-                                 static_cast<unsigned long long>(_aperture),
-                                 static_cast<unsigned long long>(_scanout_base));
+                logs::info("gtt=%llx aperture=%llx surf=%llx ring-ready",
+                           static_cast<unsigned long long>(_gttmmio),
+                           static_cast<unsigned long long>(_aperture),
+                           static_cast<unsigned long long>(_scanout_base));
 
                 return true;
             }
@@ -297,8 +299,8 @@ namespace astia::gfx {
                 view.pitch  = desc.pitch;
                 view.format = desc.format;
 
-                astia::log::info("gfx: i915 scanout %ux%u ring=%u", desc.width,
-                                 static_cast<u32>(height), desc.ring_rows);
+                logs::info("scanout %ux%u ring=%u", desc.width, static_cast<u32>(height),
+                           desc.ring_rows);
 
                 return make_scanout(static_cast<surface&&>(target), view, desc.ring_rows,
                                     row_bytes);
@@ -362,7 +364,7 @@ namespace astia::gfx {
                 auto gt_ack     = hw::mmio_mapping::map(_gttmmio + 0x130000, 0x1000);
 
                 if (!gt || !render_ack || !gt_ack) {
-                    astia::log::warning("gfx: i915 blt registers unavailable");
+                    logs::warning("blt registers unavailable");
 
                     return false;
                 }
@@ -432,8 +434,7 @@ namespace astia::gfx {
                 render  = *render_ack_value;
                 blitter = *gt_ack_value;
 
-                astia::log::info("gfx: i915 blt forcewake render=%x gt=%x", render,
-                                 blitter);
+                logs::info("blt forcewake render=%x gt=%x", render, blitter);
 
                 if ((render & 1) == 0 || (blitter & 1) == 0) {
                     *render_request = 0;
@@ -446,7 +447,7 @@ namespace astia::gfx {
 
                 auto blt = hw::mmio_mapping::map(_gttmmio + 0x22000, 0x1000);
                 if (!blt) {
-                    astia::log::warning("gfx: i915 blt ring unavailable");
+                    logs::warning("blt ring unavailable");
 
                     *render_request = 0;
                     *gt_request     = 0;
@@ -460,8 +461,8 @@ namespace astia::gfx {
                 auto* ring_start =
                     static_cast<volatile u32*>(blt.value.base()) + 0x38 / 4;
 
-                astia::log::info("gfx: i915 blt ctl=%x head=%x tail=%x start=%x",
-                                 *ring_ctl, *ring_head, *ring_tail, *ring_start);
+                logs::info("blt ctl=%x head=%x tail=%x start=%x", *ring_ctl, *ring_head,
+                           *ring_tail, *ring_start);
 
                 _gt_registers  = static_cast<hw::mmio_mapping&&>(gt.value);
                 _render_ack    = static_cast<hw::mmio_mapping&&>(render_ack.value);
@@ -476,7 +477,7 @@ namespace astia::gfx {
                 auto regs = hw::mmio_mapping::map(_gttmmio + plane_window_base,
                                                   plane_window_bytes);
                 if (!regs) {
-                    astia::log::warning("gfx: plane registers unavailable");
+                    logs::warning("plane registers unavailable");
 
                     return false;
                 }
@@ -520,9 +521,8 @@ namespace astia::gfx {
                         _scanout_base    = physical;
                         _scanout_mapping = static_cast<hw::mmio_mapping&&>(regs.value);
 
-                        astia::log::info("gfx: i915 scanout pipe=%x plane=%u surf=%llx",
-                                         pipe, plane + 1,
-                                         static_cast<unsigned long long>(physical));
+                        logs::info("scanout pipe=%x plane=%u surf=%llx", pipe, plane + 1,
+                                   static_cast<unsigned long long>(physical));
 
                         return true;
                     }
@@ -539,13 +539,13 @@ namespace astia::gfx {
                     _scanout_base    = _aperture;
                     _scanout_mapping = static_cast<hw::mmio_mapping&&>(regs.value);
 
-                    astia::log::info("gfx: i915 scanout adopted ctl=%x stride=%u",
-                                     candidate_ctl, expected_stride);
+                    logs::info("scanout adopted ctl=%x stride=%u", candidate_ctl,
+                               expected_stride);
 
                     return true;
                 }
 
-                astia::log::warning("gfx: no enabled linear plane in aperture");
+                logs::warning("no enabled linear plane in aperture");
 
                 return false;
             }

@@ -8,8 +8,7 @@
 
 namespace astia::arch::x86_64 {
     namespace {
-        using logs = astia::log::context<"arch">;
-
+        using logs = astia::log::context<"arch">::child<"pci">;
         u64                pci_mmio_alias_floor = pci_identity_window_size;
         pci_mmio_va_limits pci_mmio_limits{};
 

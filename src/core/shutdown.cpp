@@ -5,8 +5,7 @@
 
 namespace astia::shutdown {
     namespace {
-        using logs = astia::log::context<"shutdown">;
-
+        using logs                 = astia::log::context<"core">::child<"shutdown">;
         constexpr usz max_handlers = detail::handler_capacity;
 
         struct registration {
