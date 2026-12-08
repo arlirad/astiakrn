@@ -14,6 +14,11 @@ namespace astia::arch {
         asm volatile("pause" ::: "memory");
     }
 
+    void cpu::flush_write_combining() noexcept {
+        asm volatile("sfence" ::: "memory");
+        asm volatile("wbinvd" ::: "memory");
+    }
+
     void cpu::interrupts() {
         // "memory" so surrounding loads/stores cannot be hoisted across the
         // point interrupts become visible again.

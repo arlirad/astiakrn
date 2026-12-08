@@ -1,5 +1,6 @@
 #include "framebuffer_renderer.hpp"
 
+#include <astia/arch/cpu.hpp>
 #include <astia/memory.hpp>
 
 namespace astia::dev {
@@ -86,12 +87,7 @@ namespace astia::dev {
 
             // Write-combining stores must reach memory before the display
             // scans the freshly mapped ring.
-#if defined(__x86_64__)
-            asm volatile("sfence" ::: "memory");
-            asm volatile("wbinvd" ::: "memory");
-#else
-            __asm__ volatile("dsb sy" ::: "memory");
-#endif
+            astia::arch::cpu::flush_write_combining();
 
             if (_pan != nullptr)
                 _pan(_pan_context, 0);
@@ -170,7 +166,7 @@ namespace astia::dev {
 
         const bool packed = _canvas.format == boot::framebuffer_pixel_format::rgb888 ||
                             _canvas.format == boot::framebuffer_pixel_format::bgr888;
-        const u32 bytes_per_pixel = packed ? 3 : 4;
+        const u32  bytes_per_pixel = packed ? 3 : 4;
 
         volatile u8* destination = _pixels + static_cast<usz>(y) * _canvas.pitch +
                                    static_cast<usz>(x) * bytes_per_pixel;

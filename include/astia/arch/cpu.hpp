@@ -33,6 +33,11 @@ namespace astia::arch {
         /// instruction itself.
         static void relax() noexcept;
 
+        /// Make outstanding write-combining stores visible to a device that
+        /// reads the same memory (the display scanning a framebuffer).
+        /// x86: store fence + cache write-back/invalidate; AArch64: DSB SY.
+        static void flush_write_combining() noexcept;
+
         /// Whether the maskable-interrupt gate is currently open
         /// (RFLAGS.IF / DAIF.I): the state to save before nointerrupts() and
         /// restore with interrupts().

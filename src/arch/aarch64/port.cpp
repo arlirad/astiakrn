@@ -182,6 +182,10 @@ namespace astia::arch {
         __asm__ volatile("yield");
     }
 
+    void cpu::flush_write_combining() noexcept {
+        __asm__ volatile("dsb sy" ::: "memory");
+    }
+
     bool cpu::check_interrupts() {
         u64 daif;
 
