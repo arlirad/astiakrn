@@ -34,8 +34,4 @@ namespace astia::hw {
     /// children (directly or through a controller device).
     bus& core_bus();
 
-    /// One USB bus for every controller and device; segments share it, just
-    /// like the single PCI bus.  Out of line so loadable modules and the
-    /// kernel refer to the same node.
-    bus& usb_bus();
 } // namespace astia::hw

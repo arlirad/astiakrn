@@ -92,26 +92,6 @@ ASTIA_TEST(hw_node_detach_unlinks_both_directions) {
     ASTIA_CHECK(core.child_count() == 0);
 }
 
-ASTIA_TEST(hw_usb_bus_is_the_shared_usb_node) {
-    ASTIA_CHECK(std::strcmp(astia::hw::usb_bus().name(), "usb") == 0);
-    ASTIA_CHECK(astia::hw::usb_bus().kind() == astia::hw::bus_kind::usb);
-    ASTIA_CHECK(astia::hw::usb_bus().parent() == &astia::hw::core_bus());
-}
-
-ASTIA_TEST(hw_usb_device_attaches_to_the_usb_bus) {
-    astia::hw::usb_device keyboard{"usb:keyboard", 7};
-
-    ASTIA_CHECK(keyboard.bus() == astia::hw::bus_kind::usb);
-    ASTIA_CHECK(keyboard.identity() == 7);
-    ASTIA_CHECK(astia::hw::usb_bus().add_child(keyboard));
-    ASTIA_CHECK(keyboard.parent() == &astia::hw::usb_bus());
-    ASTIA_CHECK(astia::hw::usb_bus().child_count() != 0);
-
-    keyboard.detach();
-
-    ASTIA_CHECK(keyboard.parent() == nullptr);
-}
-
 ASTIA_TEST(hw_core_bus_is_the_named_root) {
     ASTIA_CHECK(std::strcmp(astia::hw::core_bus().name(), "core") == 0);
     ASTIA_CHECK(astia::hw::core_bus().kind() == astia::hw::bus_kind::core);

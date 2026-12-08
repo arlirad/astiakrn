@@ -22,8 +22,20 @@
 #include "mmio_width.hpp"
 #include "ncm.hpp"
 #include "rndis.hpp"
+#include "usb_bus.hpp"
 
 #include <new>
+
+namespace astia::usb {
+    hw::bus& usb_bus() {
+        static hw::bus value{"usb", hw::bus_kind::usb};
+
+        if (value.parent() == nullptr)
+            (void) hw::core_bus().add_child(value);
+
+        return value;
+    }
+} // namespace astia::usb
 
 namespace {
     // The module names itself; it is not part of the core context.  Protocol
@@ -2677,7 +2689,7 @@ namespace astia::usb::xhci {
 
                 usb_node_ = astia::hw::make_usb_device(name, identity);
 
-                if (!usb_node_ || !astia::hw::usb_bus().add_child(usb_node_)) {
+                if (!usb_node_ || !usb_bus().add_child(usb_node_)) {
                     usb_node_ = {};
 
                     return false;
