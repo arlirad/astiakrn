@@ -6,6 +6,7 @@
 namespace astia::boot::aarch64::virt {
     inline constexpr usz console_path_capacity = 256;
     inline constexpr u32 max_cpus              = 8;
+    inline constexpr u32 max_virtio_mmio       = 32;
 
     enum class console_source : u8 {
         device_tree,
@@ -32,6 +33,11 @@ namespace astia::boot::aarch64::virt {
         u64 mpidr = 0;
     };
 
+    struct virtio_mmio_info {
+        u64 base = 0;
+        u32 size = 0;
+    };
+
     struct psci_info {
         bool present = false;
         bool smc     = false; ///< true for the SMC conduit, false for HVC.
@@ -55,5 +61,7 @@ namespace astia::boot::aarch64::virt {
         psci_info    psci;    ///< /psci conduit and version.
         cpu_info     cpus[max_cpus]; ///< CPUs whose enable-method is psci.
         u32          cpu_count = 0;
+        virtio_mmio_info virtio_mmio[max_virtio_mmio]; ///< /virtio_mmio windows.
+        u32              virtio_mmio_count = 0;
     };
 } // namespace astia::boot::aarch64::virt
