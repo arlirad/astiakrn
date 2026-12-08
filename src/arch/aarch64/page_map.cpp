@@ -46,6 +46,7 @@ namespace astia::arch {
         }
 
         paddr_t alloc_table() {
+#if !defined(ASTIA_HOST_TEST)
             // The static arena only serves early boot, before the generic
             // frame allocator exists.  Process address spaces are created and
             // torn down for the whole lifetime of the system, so they must
@@ -57,6 +58,7 @@ namespace astia::arch {
 
                 return frame == mm::frame_allocator::invalid_frame ? 0 : frame;
             }
+#endif
 
             usz index = 0;
 
@@ -86,8 +88,10 @@ namespace astia::arch {
                 return;
             }
 
+#if !defined(ASTIA_HOST_TEST)
             if (mm::kernel_frames().initialized())
                 mm::kernel_frames().release(frame);
+#endif
         }
 
         u64* table_pointer(paddr_t phys) {

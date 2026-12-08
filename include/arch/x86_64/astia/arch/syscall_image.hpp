@@ -55,6 +55,7 @@ namespace astia::arch {
         void enter_signal(u64 handler, u64 stack, u64 signo, u64 info, u64 context,
                           u64 restorer) noexcept {
             (void) restorer; // the restorer is the return address at [rsp]
+
             raw_.mode = static_cast<u64>(return_mode::signal);
             raw_.rdi  = signo;
             raw_.rsi  = info;
