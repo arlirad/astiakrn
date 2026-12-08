@@ -6,7 +6,7 @@
 
 #include "../../proc.hpp"
 #include "argv.hpp"
-#include "exec/exec_permission.hpp"
+#include "exec/permission.hpp"
 #include "path_staging.hpp"
 #include "syscall.hpp"
 #include "user_mem.hpp"
@@ -50,7 +50,8 @@ namespace astia::proc::syscalls {
             if (resolve_rc < 0)
                 co_return resolve_rc;
 
-            auto permission = co_await exec_path_check_async(*owner, resolved);
+            auto permission =
+                co_await astia::exec::exec_path_check_async(*owner, resolved);
 
             const i64 permission_rc =
                 permission ? permission.value

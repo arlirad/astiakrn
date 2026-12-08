@@ -8,7 +8,7 @@
 
 #include "dl_address_space.hpp"
 #include "dl_registry.hpp"
-#include "exec/exec_hooks.hpp"
+#include "exec/hooks.hpp"
 #include "proc/events.hpp"
 #include "proc/process.hpp"
 
@@ -399,7 +399,7 @@ namespace astia::dl {
     } // namespace
 
     namespace {
-        core::task<proc::interpreter_info> load_for_exec(process&    target,
+        core::task<exec::interpreter_info> load_for_exec(process&    target,
                                                          const char* path) {
             if (path == nullptr)
                 co_return error_t::einval;
@@ -418,7 +418,7 @@ namespace astia::dl {
             if (!mapped)
                 co_return mapped.error;
 
-            co_return proc::interpreter_info{mapped.value.base, mapped.value.entry};
+            co_return exec::interpreter_info{mapped.value.base, mapped.value.entry};
         }
 
         void release_bindings(process& target) {
@@ -434,8 +434,7 @@ namespace astia::dl {
         if (g_rows == nullptr)
             g_rows = ::new (g_rows_storage) row_registry;
 
-        if (!proc::register_exec_hooks(
-                {&load_for_exec, &release_bindings, &adopt_bindings}))
+        if (!exec::register_hooks({&load_for_exec, &release_bindings, &adopt_bindings}))
             return false;
 
         proc::events::teardown::add("dl", core::hook::priority::late,

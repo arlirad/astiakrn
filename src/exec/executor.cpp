@@ -1,4 +1,4 @@
-#include "exec/exec_executor.hpp"
+#include "exec/executor.hpp"
 
 #include <astia/atomic.hpp>
 #include <astia/core/spinlock.hpp>
@@ -10,7 +10,7 @@
 
 #include <new>
 
-namespace astia::proc::exec {
+namespace astia::exec {
     namespace {
         const executor*               builtins[max_executors]{};
         u32                           builtin_count = 0;

@@ -5,7 +5,7 @@
 #include <astia/mm/heap.hpp>
 
 #include "../src/dl/dl_registry.hpp"
-#include "../src/exec/exec_rollback.hpp"
+#include "../src/exec/rollback.hpp"
 #include "../src/proc/process.hpp"
 #include "support/arena.hpp"
 #include "support/test.hpp"
@@ -220,10 +220,10 @@ ASTIA_TEST(exec_rollback_sync_path_clears_real_page_table_before_release) {
     bool mapped = true;
     bool used   = true;
 
-    astia::proc::detail::rollback_mapping_entry entry{0x400000, 2,     frames, nullptr,
+    astia::exec::detail::rollback_mapping_entry entry{0x400000, 2,     frames, nullptr,
                                                       &mapped,  &used, true};
 
-    astia::proc::detail::rollback_image_transaction(
+    astia::exec::detail::rollback_image_transaction(
         &value, &entry, 1, unmap, release_frames, release_region, cleanup, discard);
     ASTIA_CHECK(value.space.translate(0x400000) == astia::mm::address_space::invalid);
     ASTIA_CHECK(value.space.translate(0x401000) == astia::mm::address_space::invalid);
@@ -249,10 +249,10 @@ ASTIA_TEST(exec_rollback_stream_path_clears_real_page_table_before_region_releas
     bool mapped = true;
     bool used   = false;
 
-    astia::proc::detail::rollback_mapping_entry entry{0x500000, 2,     0,   &value,
+    astia::exec::detail::rollback_mapping_entry entry{0x500000, 2,     0,   &value,
                                                       &mapped,  &used, true};
 
-    astia::proc::detail::rollback_image_transaction(
+    astia::exec::detail::rollback_image_transaction(
         &value, &entry, 1, unmap, release_frames, release_region, cleanup, discard);
     ASTIA_CHECK(value.space.translate(0x500000) == astia::mm::address_space::invalid);
     ASTIA_CHECK(value.space.translate(0x501000) == astia::mm::address_space::invalid);
@@ -283,14 +283,14 @@ ASTIA_TEST(exec_rollback_multi_entry_is_idempotent) {
     bool mapped[2] = {true, true};
     bool used[2]   = {false, true};
 
-    astia::proc::detail::rollback_mapping_entry entries[2]{
+    astia::exec::detail::rollback_mapping_entry entries[2]{
         {0x600000, 2, first, &value, &mapped[0], &used[0], true},
         {0x700000, 2, second, nullptr, &mapped[1], &used[1], true},
     };
 
-    astia::proc::detail::rollback_image_transaction(
+    astia::exec::detail::rollback_image_transaction(
         &value, entries, 2, unmap, release_frames, release_region, cleanup, discard);
-    astia::proc::detail::rollback_registered_mappings(&value, entries, 2, unmap,
+    astia::exec::detail::rollback_registered_mappings(&value, entries, 2, unmap,
                                                       release_frames, release_region);
     ASTIA_CHECK(value.unmaps == 4);
     ASTIA_CHECK(value.frame_releases == 1);
