@@ -47,7 +47,9 @@ namespace astia::arch {
     }
 
     void interrupt_enter_signal(interrupt_frame* frame, u64 handler, u64 stack, u64 signo,
-                                u64 info, u64 context) {
+                                u64 info, u64 context, u64 restorer) {
+        (void) restorer; // the restorer is the return address at [rsp]
+
         if (frame == nullptr)
             return;
 

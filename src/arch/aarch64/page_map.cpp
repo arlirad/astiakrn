@@ -1,4 +1,5 @@
 #include <astia/arch/page_map.hpp>
+#include <astia/mm/frame_allocator.hpp>
 
 #include "page_map_policy.hpp"
 
@@ -45,6 +46,18 @@ namespace astia::arch {
         }
 
         paddr_t alloc_table() {
+            // The static arena only serves early boot, before the generic
+            // frame allocator exists.  Process address spaces are created and
+            // torn down for the whole lifetime of the system, so they must
+            // come from the real allocator; the arena would run out after a
+            // handful of forks.
+            if (mm::kernel_frames().initialized()) {
+                const paddr_t frame =
+                    mm::kernel_frames().alloc(1, mm::frame_flags::zeroed);
+
+                return frame == mm::frame_allocator::invalid_frame ? 0 : frame;
+            }
+
             usz index = 0;
 
             if (arena.free_count != 0)
@@ -66,11 +79,15 @@ namespace astia::arch {
         void release_table(paddr_t frame) {
             const usz index = table_index(frame);
 
-            if (index >= policy::table_capacity ||
-                arena.free_count >= policy::table_capacity)
-                return;
+            if (index < policy::table_capacity) {
+                if (arena.free_count < policy::table_capacity)
+                    arena.free[arena.free_count++] = index;
 
-            arena.free[arena.free_count++] = index;
+                return;
+            }
+
+            if (mm::kernel_frames().initialized())
+                mm::kernel_frames().release(frame);
         }
 
         u64* table_pointer(paddr_t phys) {

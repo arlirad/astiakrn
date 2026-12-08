@@ -52,8 +52,9 @@ namespace astia::arch {
 
         /// Redirect the exit path at `handler` on `stack` with the signal
         /// handler's arguments, discarding the interrupted callee-saved image.
-        void enter_signal(u64 handler, u64 stack, u64 signo, u64 info,
-                          u64 context) noexcept {
+        void enter_signal(u64 handler, u64 stack, u64 signo, u64 info, u64 context,
+                          u64 restorer) noexcept {
+            (void) restorer; // the restorer is the return address at [rsp]
             raw_.mode = static_cast<u64>(return_mode::signal);
             raw_.rdi  = signo;
             raw_.rsi  = info;
@@ -109,7 +110,7 @@ namespace astia::arch {
         { image.mode() } -> std::same_as<return_mode>;
         { image.stack_pointer() } -> std::convertible_to<u64>;
         { image.set_resume_point(u64{}, u64{}, u64{}) };
-        { image.enter_signal(u64{}, u64{}, u64{}, u64{}, u64{}) };
+        { image.enter_signal(u64{}, u64{}, u64{}, u64{}, u64{}, u64{}) };
         { image.restore_signal(static_cast<const void*>(nullptr)) } -> std::same_as<i64>;
     };
 
