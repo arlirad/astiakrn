@@ -395,11 +395,12 @@ ASTIA_TEST(devfs_readdir_lists_special_and_registered_names) {
 
     for (astia::u64 index = 0;; ++index) {
         char name[64]{};
-        astia::fs::file_type type = astia::fs::directory_unknown;
-        astia::u64 inode = 0;
 
-        const long rc = astia::fs::read_directory_sync(
-            "/dev", index, name, sizeof name, &type, &inode);
+        astia::fs::file_type type  = astia::fs::directory_unknown;
+        astia::u64           inode = 0;
+
+        const long rc = astia::fs::read_directory_sync("/dev", index, name, sizeof name,
+                                                       &type, &inode);
 
         ASTIA_CHECK(rc >= 0);
 
@@ -408,23 +409,28 @@ ASTIA_TEST(devfs_readdir_lists_special_and_registered_names) {
 
         if (astia::string_equal(name, "tty")) {
             saw_tty = true;
+
             ASTIA_CHECK(type == astia::fs::directory_chr);
         }
         else if (astia::string_equal(name, "ptmx")) {
             saw_ptmx = true;
+
             ASTIA_CHECK(type == astia::fs::directory_chr);
         }
         else if (astia::string_equal(name, "pts")) {
             saw_pts = true;
+
             ASTIA_CHECK(type == astia::fs::directory_dir);
         }
         else if (astia::string_equal(name, "testblk")) {
             saw_blk = true;
+
             ASTIA_CHECK(type == astia::fs::file_type::block);
             ASTIA_CHECK(inode != 0);
         }
         else if (astia::string_equal(name, "testblk-explicit")) {
             saw_ex = true;
+
             ASTIA_CHECK(type == astia::fs::file_type::block);
             ASTIA_CHECK(inode != 0);
         }
@@ -437,9 +443,10 @@ ASTIA_TEST(devfs_readdir_lists_special_and_registered_names) {
     ASTIA_CHECK(saw_ex);
 
     char child[16]{};
-    astia::fs::file_type type = astia::fs::directory_unknown;
-    astia::u64 inode = 0;
 
-    ASTIA_CHECK(astia::fs::read_directory_sync("/dev/pts", 0, child, sizeof child,
-                                               &type, &inode) == 0);
+    astia::fs::file_type type  = astia::fs::directory_unknown;
+    astia::u64           inode = 0;
+
+    ASTIA_CHECK(astia::fs::read_directory_sync("/dev/pts", 0, child, sizeof child, &type,
+                                               &inode) == 0);
 }

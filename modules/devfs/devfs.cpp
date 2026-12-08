@@ -61,18 +61,19 @@ namespace astia::fs::filesystems {
         }
 
         long copy_directory_entry(const char* text, file_type entry_type, u64 entry_inode,
-                                  char* name, u32 capacity, file_type* type,
-                                  u64* inode) {
+                                  char* name, u32 capacity, file_type* type, u64* inode) {
             u32 length = 0;
 
-            while (text[length] != '\0')
+            while (text[length] != '\0') {
                 ++length;
+            }
 
             if (length + 1 > capacity)
                 return -ENAMETOOLONG;
 
-            for (u32 i = 0; i <= length; ++i)
+            for (u32 i = 0; i <= length; ++i) {
                 name[i] = text[i];
+            }
 
             *type = entry_type;
 
@@ -229,21 +230,21 @@ namespace astia::fs::filesystems {
 
         if (dir[0] == '\0') {
             if (index == 0)
-                return copy_directory_entry("tty", directory_chr, 0, name, capacity,
-                                            type, inode);
+                return copy_directory_entry("tty", directory_chr, 0, name, capacity, type,
+                                            inode);
 
             if (index == 1)
                 return copy_directory_entry("ptmx", directory_chr, 0, name, capacity,
                                             type, inode);
 
             if (index == 2)
-                return copy_directory_entry("pts", directory_dir, 0, name, capacity,
-                                            type, inode);
+                return copy_directory_entry("pts", directory_dir, 0, name, capacity, type,
+                                            inode);
 
             u64 ordinal        = 0;
             u64 registry_index = 0;
 
-            for (;;) {
+            while (true) {
                 device_node_info info{};
 
                 const long rc = fs::enumerate_device_nodes(registry_index++, info);
@@ -272,8 +273,8 @@ namespace astia::fs::filesystems {
                 if (ordinal != index)
                     continue;
 
-                return copy_directory_entry(child, directory_chr, 0, name, capacity,
-                                            type, inode);
+                return copy_directory_entry(child, directory_chr, 0, name, capacity, type,
+                                            inode);
             }
         }
 

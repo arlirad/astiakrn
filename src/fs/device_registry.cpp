@@ -570,8 +570,7 @@ namespace astia::fs {
             if (!names[i].used)
                 continue;
 
-            node_entry* entry =
-                find_node_locked(names[i].slot, names[i].generation);
+            node_entry* entry = find_node_locked(names[i].slot, names[i].generation);
 
             if (entry == nullptr || entry->state != device_node_state::active)
                 continue;
