@@ -185,7 +185,7 @@ namespace astia::init {
             co_return error_t::enone;
 
         if (count > max_steps) {
-            astia::log::error("init too many steps");
+            logs::error("init too many steps");
 
             co_return error_t::eio;
         }
@@ -209,7 +209,7 @@ namespace astia::init {
     core::task<void> run(context& ctx) {
         const usz count = static_cast<usz>(__init_steps_end - __init_steps_start);
         if (count == 0) {
-            astia::log::error("init no steps registered");
+            logs::error("init no steps registered");
 
             co_return error_t::enone;
         }

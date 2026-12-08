@@ -70,8 +70,7 @@ namespace astia::hw {
         constexpr u32 resource_limit        = resource_limits::policy::pci_resources;
         constexpr u32 restore_attempts      = 2;
 
-        using logs = log::context<"hw::pci">;
-
+        using logs = astia::log::context<"hw">::child<"pci">;
         pci_config_backend backend{};
         pci_mmio_map_fn    mmio_map   = nullptr;
         pci_mmio_unmap_fn  mmio_unmap = nullptr;

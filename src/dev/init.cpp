@@ -2,6 +2,8 @@
 #include <astia/init.hpp>
 #include <astia/log.hpp>
 
+using logs = astia::log::context<"dev">::child<"framebuffer">;
+
 #include "chr/pseudo.hpp"
 #include "chr/tty/framebuffer_console.hpp"
 #include "chr/tty/uart16550.hpp"
@@ -33,14 +35,14 @@ namespace astia::dev {
 
     static core::task<void> step_framebuffer(init::context& ctx) {
         if (ctx.info == nullptr || !ctx.info->framebuffer.valid()) {
-            astia::log::info("framebuffer: unavailable");
+            logs::info("framebuffer: unavailable");
 
             co_return astia::error_t::enone;
         }
 
         const bool ready = framebuffer_console_init(ctx.info);
 
-        astia::log::info("framebuffer: %s", ready ? "ready" : "failed");
+        logs::info("framebuffer: %s", ready ? "ready" : "failed");
 
         if (!ready)
             co_return astia::error_t::eio;

@@ -29,7 +29,6 @@ namespace astia::test {
     namespace {
         /// This suite's log source.
         using logs = astia::log::context<"selftest">;
-
         u32 scheduler_counts[2]{};
         u32 scheduler_gate_result = 0;
         u32 scheduler_wake_phase  = 0;

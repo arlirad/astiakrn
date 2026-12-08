@@ -1,6 +1,8 @@
 #include <astia/api/errno.h>
 #include <astia/log.hpp>
 
+using logs = astia::log::context<"proc">;
+
 #include "../../proc.hpp"
 
 #include <syscall.hpp>
@@ -13,10 +15,10 @@ namespace astia::proc::syscalls {
             if (thread == nullptr)
                 return -ESRCH;
 
-            astia::log::context<"proc">::info(
-                "user thread exit pid=%d tid=%d status=%ld",
-                thread->owner() ? static_cast<int>(raw_id(thread->owner()->pid())) : -1,
-                static_cast<int>(thread->tid()), status);
+            logs::info("user thread exit pid=%d tid=%d status=%ld",
+                       thread->owner() ? static_cast<int>(raw_id(thread->owner()->pid()))
+                                       : -1,
+                       static_cast<int>(thread->tid()), status);
 
             if (thread->owner() != nullptr)
                 thread->owner()->request_exit(thread, static_cast<i32>(status));
