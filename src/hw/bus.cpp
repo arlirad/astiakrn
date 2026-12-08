@@ -6,13 +6,4 @@ namespace astia::hw {
 
         return value;
     }
-
-    bus& usb_bus() {
-        static bus value{"usb", bus_kind::usb};
-
-        if (value.parent() == nullptr)
-            (void) core_bus().add_child(value);
-
-        return value;
-    }
 } // namespace astia::hw
