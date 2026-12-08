@@ -6,6 +6,7 @@
 // scheduler polls.
 #include "port.hpp"
 
+#include <astia/arch/context.hpp>
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/layout.hpp>
 #include <astia/arch/mmio.hpp>
@@ -94,8 +95,34 @@ namespace astia::arch {
         return context_prepare_kernel_entry(value, stack_top, entry, 0);
     }
 
-    bool context_prepare_user(context*, u64, u64, u64, u64) {
-        return false;
+    bool context_prepare_user(context* value, u64 kernel_stack_top, u64 user_stack_top,
+                              u64 entry, u64 fs_base) {
+        return context_prepare_user_start(value, kernel_stack_top, user_stack_top, entry,
+                                          fs_base, 0, 0);
+    }
+
+    extern "C" void astia_aarch64_user_bootstrap();
+
+    bool context_prepare_user_start(context* value, u64 kernel_stack_top,
+                                    u64 user_stack_top, u64 entry, u64 fs_base,
+                                    u64 argument0, u64 argument1) {
+        if (value == nullptr || kernel_stack_top == 0 || user_stack_top == 0 ||
+            entry == 0 || (kernel_stack_top & 15u) != 0 || (user_stack_top & 15u) != 0)
+            return false;
+
+        *value = context{};
+
+        value->x19   = entry;
+        value->x20   = user_stack_top;
+        value->x21   = argument0;
+        value->x22   = argument1;
+        value->fp    = 0;
+        value->lr    = reinterpret_cast<u64>(&astia_aarch64_user_bootstrap);
+        value->sp    = kernel_stack_top;
+        value->daif  = pstate_daif_masked;
+        value->tpidr = fs_base;
+
+        return true;
     }
 
     void context_destroy(context* value) {

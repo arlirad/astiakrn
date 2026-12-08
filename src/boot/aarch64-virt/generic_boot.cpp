@@ -13,8 +13,8 @@ extern "C" void kmain_entry(void* start_info);
 // AArch64 early entry from arch/aarch64/start.S.  The bring-up stage owns its
 // own entry; the production image prepares the identity map and boot info,
 // then enters the generic kernel.
-extern "C" [[noreturn]] void astia_aarch64_early_main(astia::u64) {
-    if (astia::boot::aarch64::virt::early::prepare())
+extern "C" [[noreturn]] void astia_aarch64_early_main(astia::u64 dtb_hint) {
+    if (astia::boot::aarch64::virt::early::prepare(dtb_hint))
         kmain_entry(nullptr);
 
     while (true) {
