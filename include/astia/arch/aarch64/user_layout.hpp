@@ -9,7 +9,9 @@ namespace astia::arch::aarch64 {
     struct user_layout_policy {
         inline static constexpr u32 virtual_address_bits = 48;
 
-        inline static constexpr u64 image_base         = 0x0000000040000000ull;
+        // Above the identity-mapped kernel image (0x4040_0000 on virt) so a
+        // static userspace BSS cannot land on kernel pages.
+        inline static constexpr u64 image_base         = 0x0000000050000000ull;
         inline static constexpr u64 address_limit      = 0x0000800000000000ull;
         inline static constexpr u64 mmap_top           = 0x00007fffe0000000ull;
         inline static constexpr u64 stack_top          = 0x00007ffffff000ull;
