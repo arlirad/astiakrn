@@ -1,10 +1,13 @@
+#include <astia/api/signal.h>
 #include <astia/arch/context.hpp>
+#include <astia/arch/interrupt_frame.hpp>
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/mmio.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/platform.hpp>
 #include <astia/arch/signal.hpp>
 #include <astia/arch/syscall_image.hpp>
+#include <astia/arch/user_layout.hpp>
 #include <astia/dbg/panic_report.hpp>
 
 #include "context.hpp"
@@ -206,6 +209,35 @@ namespace astia::arch {
         extern "C" void astia_reschedule_if_needed() __attribute__((weak));
 
         extern "C" void astia_aarch64_user_fork_bootstrap();
+
+        /// Saved signal context handed to a handler and back through
+        /// sigreturn.  `image` is the syscall_return prefix the entry restores;
+        /// the trailing fields describe what restoring it implies.
+        struct signal_context {
+            user_image image;
+            u64        blocked;
+            u64        flags; // bit 0: alt stack, bit 1: fault
+            u64        fault_elr;
+        };
+
+        static_assert(sizeof(signal_context) <= max_signal_context_bytes);
+        static_assert(sizeof(signal_context) == sizeof(astia_aarch64_signal_context_t));
+        static_assert(__builtin_offsetof(signal_context, blocked) ==
+                      __builtin_offsetof(astia_aarch64_signal_context_t, blocked));
+        static_assert(__builtin_offsetof(signal_context, fault_elr) ==
+                      __builtin_offsetof(astia_aarch64_signal_context_t, fault_elr));
+
+        constexpr u64 signal_context_alt_stack = 1u << 0;
+        constexpr u64 signal_context_fault     = 1u << 1;
+
+        user_fault_handler        user_fault_hook        = nullptr;
+        user_fault_signal_handler user_fault_signal_hook = nullptr;
+
+        [[nodiscard]] constexpr u64 exception_class(u64 esr) {
+            return (esr >> 26) & 0x3f;
+        }
+
+        constexpr u64 ec_svc64 = 0x15;
     } // namespace
 
     void syscall_entry_capture(syscall_return& image, const u64* args, u64 elr, u64 spsr,
@@ -324,34 +356,133 @@ namespace astia::arch {
         return true;
     }
 
-    void capture_signal_context(void*, const syscall_return&, i64, u32, bool) {}
+    void capture_signal_context(void* storage, const syscall_return& image, i64 result,
+                                u32 blocked, bool alt_stack) {
+        if (storage == nullptr)
+            return;
 
-    u64 interrupt_stack_pointer(const interrupt_frame*) {
-        return 0;
+        auto& out = *static_cast<signal_context*>(storage);
+
+        out            = signal_context{};
+        out.image.mode = static_cast<u64>(return_mode::ordinary);
+
+        for (u32 i = 0; i < 6; ++i) {
+            out.image.x[i] = image.raw_.x[i];
+        }
+
+        out.image.x[0] = static_cast<u64>(result);
+        out.image.elr  = image.raw_.elr;
+        out.image.spsr = image.raw_.spsr;
+        out.image.sp   = image.raw_.sp;
+
+        for (u32 i = 0; i < 10; ++i) {
+            out.image.callee[i] = image.raw_.callee[i];
+        }
+
+        out.image.x29 = image.raw_.x29;
+        out.image.x30 = image.raw_.x30;
+        out.blocked   = blocked;
+        out.flags     = alt_stack ? signal_context_alt_stack : 0;
+        out.fault_elr = 0;
     }
 
-    void interrupt_enter_signal(interrupt_frame*, u64, u64, u64, u64, u64) {}
+    u64 interrupt_stack_pointer(const interrupt_frame* frame) {
+        return frame == nullptr ? 0 : frame->sp_el0;
+    }
+
+    void interrupt_enter_signal(interrupt_frame* frame, u64 handler, u64 stack, u64 signo,
+                                u64 info, u64 context) {
+        if (frame == nullptr)
+            return;
+
+        frame->elr_el1  = handler;
+        frame->sp_el0   = stack;
+        frame->spsr_el1 = 0; // EL0t, all interrupts open.
+
+        frame->x[0] = signo;
+        frame->x[1] = info;
+        frame->x[2] = context;
+        frame->x[3] = 0;
+        frame->x[4] = 0;
+        frame->x[5] = 0;
+
+        for (u32 i = 19; i <= 30; ++i) {
+            frame->x[i] = 0;
+        }
+    }
 
     bool register_user_fault_handler(user_fault_handler handler) {
-        (void) handler;
+        if (handler == nullptr)
+            return false;
+
+        user_fault_hook = handler;
 
         return true;
     }
 
     bool register_user_fault_signal_handler(user_fault_signal_handler handler) {
-        (void) handler;
+        if (handler == nullptr)
+            return false;
+
+        user_fault_signal_hook = handler;
 
         return true;
     }
 
     usz signal_context_bytes() {
-        return 0;
+        return sizeof(signal_context);
     }
 
-    void capture_fault_signal_context(void*, const interrupt_frame&, u32, bool) {}
+    void capture_fault_signal_context(void* storage, const interrupt_frame& frame,
+                                      u32 blocked, bool alt_stack) {
+        if (storage == nullptr)
+            return;
 
-    signal_restore_state validate_signal_context(const void*) {
-        return {};
+        auto& out = *static_cast<signal_context*>(storage);
+
+        out            = signal_context{};
+        out.image.mode = static_cast<u64>(return_mode::ordinary);
+
+        for (u32 i = 0; i < 6; ++i) {
+            out.image.x[i] = frame.x[i];
+        }
+
+        out.image.elr  = frame.elr_el1;
+        out.image.spsr = frame.spsr_el1;
+        out.image.sp   = frame.sp_el0;
+
+        for (u32 i = 0; i < 10; ++i) {
+            out.image.callee[i] = frame.x[19 + i];
+        }
+
+        out.image.x29 = frame.x[29];
+        out.image.x30 = frame.x[30];
+        out.blocked   = blocked;
+        out.flags     = (alt_stack ? signal_context_alt_stack : 0) | signal_context_fault;
+        out.fault_elr = frame.elr_el1;
+    }
+
+    signal_restore_state validate_signal_context(const void* storage) {
+        signal_restore_state state{};
+
+        if (storage == nullptr)
+            return state;
+
+        const auto& in = *static_cast<const signal_context*>(storage);
+
+        // A resumed image must return to EL0t at a canonical user address.
+        state.valid = in.image.elr != 0 && in.image.sp != 0 &&
+                      (in.image.spsr & 0x1ful) == 0 &&
+                      in.image.elr < user_layout_policy::address_limit &&
+                      in.image.sp < user_layout_policy::address_limit &&
+                      user_layout_policy::is_canonical(in.image.elr) &&
+                      user_layout_policy::is_canonical(in.image.sp);
+        state.faults = state.valid && (in.flags & signal_context_fault) != 0 &&
+                       in.image.elr == in.fault_elr;
+        state.blocked   = static_cast<u32>(in.blocked);
+        state.alt_stack = (in.flags & signal_context_alt_stack) != 0;
+
+        return state;
     }
 
     void context_set_fs_base(context* value, u64 fs_base) {
@@ -361,11 +492,38 @@ namespace astia::arch {
         __asm__ volatile("msr tpidr_el0, %0" : : "r"(fs_base) : "memory");
     }
 
-    /// SVC from EL0.  The trampoline in exception.S saved the interrupted
-    /// frame and calls this with the frame pointer; the exit path rewrites the
-    /// frame in place.
-    extern "C" void astia_aarch64_syscall_entry(aarch64::exception_frame* frame) {
-        if (frame == nullptr || astia_syscall_dispatch == nullptr)
+    /// A lower-EL fault the syscall path did not take.  Give the process
+    /// layer a chance to repair it (lazy stack, CoW) and then to turn it into
+    /// a signal; an unhandled fault is fatal for the kernel only because the
+    /// boot stage has no process to kill.
+    void handle_lower_fault(interrupt_frame* frame) {
+        const u64  far   = frame->far_el1;
+        const bool write = ((frame->esr_el1 >> 6) & 1u) != 0;
+
+        if (user_fault_hook != nullptr && user_fault_hook(far, write))
+            return;
+
+        if (user_fault_signal_hook != nullptr &&
+            user_fault_signal_hook(frame, far, frame->esr_el1))
+            return;
+
+        astia::arch::platform::debug_exit(1);
+    }
+
+    /// Lower-EL synchronous exception: SVC or fault.  The trampoline in
+    /// exception.S saved the frame and calls this with the frame pointer; the
+    /// exit path rewrites the frame in place.
+    extern "C" void astia_aarch64_lower_sync_entry(interrupt_frame* frame) {
+        if (frame == nullptr)
+            return;
+
+        if (exception_class(frame->esr_el1) != ec_svc64) {
+            handle_lower_fault(frame);
+
+            return;
+        }
+
+        if (astia_syscall_dispatch == nullptr)
             return;
 
         u64 args[6] = {frame->x[0], frame->x[1], frame->x[2],
@@ -379,7 +537,7 @@ namespace astia::arch {
         u64 lr   = frame->x[30];
         u64 elr  = frame->elr_el1;
         u64 spsr = frame->spsr_el1;
-        u64 sp   = frame->reserved;
+        u64 sp   = frame->sp_el0;
 
         syscall_return image{};
 
@@ -408,6 +566,6 @@ namespace astia::arch {
         frame->x[30]    = lr;
         frame->elr_el1  = elr;
         frame->spsr_el1 = spsr;
-        frame->reserved = sp;
+        frame->sp_el0   = sp;
     }
 } // namespace astia::arch
