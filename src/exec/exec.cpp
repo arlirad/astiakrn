@@ -4,9 +4,9 @@
 #include <astia/mapping.hpp>
 #include <astia/mm/frame_allocator.hpp>
 
-#include "exec/exec_hooks.hpp"
-#include "exec/exec_permission.hpp"
-#include "exec/exec_rollback.hpp"
+#include "exec/hooks.hpp"
+#include "exec/permission.hpp"
+#include "exec/rollback.hpp"
 #include "proc/proc.hpp"
 #include "proc/process.hpp"
 #include "proc/tls_arena.hpp"
@@ -217,8 +217,9 @@ namespace astia::proc {
 
         void rollback_mapping_failure(mm::address_space& map, u64 address, usz pages,
                                       u64 frames, mm::phys_region* region) {
-            detail::rollback_mapping(&map, address, pages, frames, region, rollback_unmap,
-                                     rollback_release_frames, rollback_release_region);
+            astia::exec::detail::rollback_mapping(&map, address, pages, frames, region,
+                                                  rollback_unmap, rollback_release_frames,
+                                                  rollback_release_region);
         }
 
         // The ELF loader maps one writable, non-executable span for the whole
@@ -531,7 +532,7 @@ namespace astia::proc {
             mm::address_space* map;
         } transaction{this, &image, &map};
 
-        detail::rollback_mapping_entry entries[elf::loader::max_segments]{};
+        astia::exec::detail::rollback_mapping_entry entries[elf::loader::max_segments]{};
 
         for (u32 i = 0; i < image.count; ++i) {
             auto& segment = image.segs[i];
@@ -551,7 +552,7 @@ namespace astia::proc {
             static_cast<transaction_context*>(value)->owner->discard_image();
         };
 
-        detail::rollback_image_transaction(
+        astia::exec::detail::rollback_image_transaction(
             &transaction, entries, image.count,
             [](void* value, u64 address, usz pages) {
                 auto& transaction = *static_cast<transaction_context*>(value);
@@ -984,7 +985,7 @@ namespace astia::proc {
             if (resolve_rc < 0)
                 co_return error_from_errno(-resolve_rc);
 
-            auto permission = co_await exec_path_check_async(caller, resolved);
+            auto permission = co_await exec::exec_path_check_async(caller, resolved);
 
             const i64 permission_rc =
                 permission ? permission.value
@@ -992,7 +993,7 @@ namespace astia::proc {
             if (permission_rc < 0)
                 co_return error_from_errno(-permission_rc);
 
-            auto interp = co_await load_interpreter(*this, resolved);
+            auto interp = co_await exec::load_interpreter(*this, resolved);
             if (!interp)
                 co_return false;
 
