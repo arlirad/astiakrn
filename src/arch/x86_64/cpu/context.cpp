@@ -79,6 +79,10 @@ namespace astia::arch {
         asm volatile("wrmsr" : : "c"(ia32_fs_base), "a"(low), "d"(high) : "memory");
     }
 
+    u64 user_resume_flags() {
+        return 0x202; // IF | reserved bit 1
+    }
+
     bool context_prepare_kernel(context* value, u64 stack_top, u64 entry) {
         if (value == nullptr || stack_top < sizeof(u64))
             return false;
