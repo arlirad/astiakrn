@@ -7,6 +7,7 @@
 #include <astia/arch/syscall_image.hpp>
 #include <astia/dbg/panic_report.hpp>
 
+#include "context.hpp"
 #include "page_map_policy.hpp"
 #include "panic_format.hpp"
 
@@ -182,16 +183,145 @@ namespace astia::arch {
         return false;
     }
 
-    bool context_prepare_user_start(context*, u64, u64, u64, u64, u64, u64) {
-        return false;
+    namespace {
+        /// The user image a forked child resumes from.  Mirrors
+        /// syscall_return::layout exactly so the two can be copied opaquely.
+        struct user_image {
+            u64 mode;
+            u64 x[6];
+            u64 elr;
+            u64 spsr;
+            u64 sp;
+            u64 callee[10];
+            u64 x29;
+            u64 x30;
+            u64 tpidr;
+        };
+
+        static_assert(sizeof(user_image) <= max_user_context_bytes);
+
+        extern "C" i64 astia_syscall_dispatch(u64 nr, u64 a0, u64 a1, u64 a2, u64 a3,
+                                              u64 a4, u64 a5, syscall_return* image)
+            __attribute__((weak));
+        extern "C" void astia_reschedule_if_needed() __attribute__((weak));
+
+        extern "C" void astia_aarch64_user_fork_bootstrap();
+    } // namespace
+
+    void syscall_entry_capture(syscall_return& image, const u64* args, u64 elr, u64 spsr,
+                               u64 sp, const u64* callee, u64 fp, u64 lr) {
+        auto& out = image.raw_;
+
+        out.mode = static_cast<u64>(return_mode::ordinary);
+
+        for (u32 i = 0; i < 6; ++i) {
+            out.x[i] = args[i];
+        }
+
+        out.elr  = elr;
+        out.spsr = spsr;
+        out.sp   = sp;
+
+        for (u32 i = 0; i < 10; ++i) {
+            out.callee[i] = callee[i];
+        }
+
+        out.x29 = fp;
+        out.x30 = lr;
     }
 
-    bool context_prepare_fork(context*, u64, const user_context*) {
-        return false;
+    void syscall_entry_return(syscall_return& image, u64* args, u64& elr, u64& spsr,
+                              u64& sp, u64* callee, u64& fp, u64& lr, i64 result) {
+        const return_mode mode = image.mode();
+
+        if (mode == return_mode::ordinary) {
+            args[0] = static_cast<u64>(result);
+
+            return;
+        }
+
+        // signal and sigreturn both replace the interrupted image: the entry
+        // resumes at the handler (or the saved frame) with the caller-saved
+        // arguments from the image.  A signal handler starts with x0 = signo;
+        // sigreturn restores the interrupted return value.
+        for (u32 i = 1; i < 6; ++i) {
+            args[i] = image.raw_.x[i];
+        }
+
+        args[0] =
+            mode == return_mode::signal ? image.raw_.x[0] : static_cast<u64>(result);
+
+        for (u32 i = 0; i < 10; ++i) {
+            callee[i] = image.raw_.callee[i];
+        }
+
+        elr  = image.raw_.elr;
+        spsr = image.raw_.spsr;
+        sp   = image.raw_.sp;
+        fp   = image.raw_.x29;
+        lr   = image.raw_.x30;
     }
 
-    user_context caller_image(const syscall_return&, u64, u64, u64, u64, u64, u64, u64) {
-        return user_context{};
+    usz user_context_bytes() {
+        return sizeof(user_image);
+    }
+
+    u64 user_context::stack_pointer() const noexcept {
+        return static_cast<const user_image*>(data())->sp;
+    }
+
+    user_context caller_image(const syscall_return& image, u64 x0, u64 x1, u64 x2, u64 x3,
+                              u64 x4, u64 x5, u64 fs_base) {
+        user_context result;
+
+        auto& out = *static_cast<user_image*>(result.data());
+
+        out.mode = static_cast<u64>(return_mode::ordinary);
+        out.x[0] = x0;
+        out.x[1] = x1;
+        out.x[2] = x2;
+        out.x[3] = x3;
+        out.x[4] = x4;
+        out.x[5] = x5;
+        out.elr  = image.raw_.elr;
+        out.spsr = image.raw_.spsr;
+        out.sp   = image.raw_.sp;
+
+        for (u32 i = 0; i < 10; ++i) {
+            out.callee[i] = image.raw_.callee[i];
+        }
+
+        out.x29   = image.raw_.x29;
+        out.x30   = image.raw_.x30;
+        out.tpidr = fs_base;
+
+        return result;
+    }
+
+    bool context_prepare_fork(context* value, u64 kernel_stack_top,
+                              const user_context* image) {
+        if (value == nullptr || image == nullptr || kernel_stack_top < sizeof(user_image))
+            return false;
+
+        constexpr usz slot_bytes = (sizeof(user_image) + 15) & ~usz{15};
+
+        auto* slot = reinterpret_cast<user_image*>(kernel_stack_top - slot_bytes);
+
+        *slot = *static_cast<const user_image*>(image->data());
+
+        // The child returns 0 from fork() and resumes at the parent's ELR.
+        slot->mode = static_cast<u64>(return_mode::ordinary);
+        slot->x[0] = 0;
+
+        *value = context{};
+
+        value->x19   = reinterpret_cast<u64>(slot);
+        value->lr    = reinterpret_cast<u64>(&astia_aarch64_user_fork_bootstrap);
+        value->sp    = reinterpret_cast<u64>(slot);
+        value->daif  = 0x3c0; // D, A, I, F masked until the user trampoline.
+        value->tpidr = slot->tpidr;
+
+        return true;
     }
 
     void capture_signal_context(void*, const syscall_return&, i64, u32, bool) {}
@@ -224,9 +354,60 @@ namespace astia::arch {
         return {};
     }
 
-    u64 user_context::stack_pointer() const noexcept {
-        return 0;
+    void context_set_fs_base(context* value, u64 fs_base) {
+        if (value != nullptr)
+            value->tpidr = fs_base;
+
+        __asm__ volatile("msr tpidr_el0, %0" : : "r"(fs_base) : "memory");
     }
 
-    void context_set_fs_base(context*, u64) {}
+    /// SVC from EL0.  The trampoline in exception.S saved the interrupted
+    /// frame and calls this with the frame pointer; the exit path rewrites the
+    /// frame in place.
+    extern "C" void astia_aarch64_syscall_entry(aarch64::exception_frame* frame) {
+        if (frame == nullptr || astia_syscall_dispatch == nullptr)
+            return;
+
+        u64 args[6] = {frame->x[0], frame->x[1], frame->x[2],
+                       frame->x[3], frame->x[4], frame->x[5]};
+
+        u64 callee[10] = {frame->x[19], frame->x[20], frame->x[21], frame->x[22],
+                          frame->x[23], frame->x[24], frame->x[25], frame->x[26],
+                          frame->x[27], frame->x[28]};
+
+        u64 fp   = frame->x[29];
+        u64 lr   = frame->x[30];
+        u64 elr  = frame->elr_el1;
+        u64 spsr = frame->spsr_el1;
+        u64 sp   = frame->reserved;
+
+        syscall_return image{};
+
+        syscall_entry_capture(image, args, elr, spsr, sp, callee, fp, lr);
+
+        const u64 number = frame->x[8];
+        const i64 result = astia_syscall_dispatch(number, args[0], args[1], args[2],
+                                                  args[3], args[4], args[5], &image);
+
+        // A blocking syscall may have asked for a reschedule while it ran.
+        // Switch only at this boundary, never inside interrupt dispatch.
+        if (astia_reschedule_if_needed != nullptr)
+            astia_reschedule_if_needed();
+
+        syscall_entry_return(image, args, elr, spsr, sp, callee, fp, lr, result);
+
+        for (u32 i = 0; i < 6; ++i) {
+            frame->x[i] = args[i];
+        }
+
+        for (u32 i = 0; i < 10; ++i) {
+            frame->x[19 + i] = callee[i];
+        }
+
+        frame->x[29]    = fp;
+        frame->x[30]    = lr;
+        frame->elr_el1  = elr;
+        frame->spsr_el1 = spsr;
+        frame->reserved = sp;
+    }
 } // namespace astia::arch

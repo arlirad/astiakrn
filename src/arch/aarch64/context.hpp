@@ -28,13 +28,17 @@ namespace astia::arch {
         u64 lr;
         u64 sp;
         u64 daif;
+        /// Thread pointer (TPIDR_EL0).  The kernel does not use it; it belongs
+        /// to the user thread and must follow the context across a switch.
+        u64 tpidr;
     };
 
-    static_assert(sizeof(context) == 112);
+    static_assert(sizeof(context) == 120);
     static_assert(__builtin_offsetof(context, fp) == 80);
     static_assert(__builtin_offsetof(context, lr) == 88);
     static_assert(__builtin_offsetof(context, sp) == 96);
     static_assert(__builtin_offsetof(context, daif) == 104);
+    static_assert(__builtin_offsetof(context, tpidr) == 112);
 
     /// Switch from `old_context` to `next_context`.  Declared here instead
     /// of pulling in <astia/arch/context.hpp>: the generic header adds the
