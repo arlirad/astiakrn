@@ -43,6 +43,33 @@ namespace astia::dev {
         return !framebuffer_console_enabled() || select_console_path(virtual_tty_path);
     }
 
+    bool serial_console_init(console_backend* backend) {
+        if (backend == nullptr)
+            return false;
+
+        ttv0.bind_backend(backend);
+
+        fs::device_node_descriptor descriptor{};
+
+        descriptor.name         = "console";
+        descriptor.node         = mm::shptr<fs::file>::borrowed(&ttv0_file);
+        descriptor.type         = fs::file_type::character;
+        descriptor.permissions  = fs::default_character_device_permissions;
+        descriptor.capabilities = static_cast<u32>(fs::device_node_capability::readable) |
+                                  static_cast<u32>(fs::device_node_capability::writable) |
+                                  static_cast<u32>(fs::device_node_capability::pollable) |
+                                  static_cast<u32>(fs::device_node_capability::ioctlable);
+
+        fs::device_node_handle handle{};
+
+        if (fs::register_device_node(descriptor, handle) < 0)
+            return false;
+
+        ttv0.bind_ready_file(&ttv0_file);
+
+        return select_console_path("/dev/console");
+    }
+
     bool virtual_tty_forward_input(u8 byte) {
         return framebuffer_console_backend() != nullptr && ttv0.inject_input(byte);
     }
