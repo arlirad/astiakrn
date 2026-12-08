@@ -15,11 +15,11 @@ namespace astia::fs::filesystems {
                                                 long* error = nullptr) override;
         long read_directory_sync(const char* path, u64 index, char* name, u32 capacity,
                                  file_type* type, u64* inode) override;
-        file_type            node_type_sync(const char* path) const override;
-        file_mode            node_mode(const char* path) const override;
-        u64                  node_inode(const char* path) const override;
-        uid_t                node_uid(const char* path) const override;
-        gid_t                node_gid(const char* path) const override;
+        file_type node_type_sync(const char* path) const override;
+        file_mode node_mode(const char* path) const override;
+        u64       node_inode(const char* path) const override;
+        uid_t     node_uid(const char* path) const override;
+        gid_t     node_gid(const char* path) const override;
 
         private:
         mm::shptr<open_file> open_node(const char* path, u32 flags, u64 inode,

@@ -341,8 +341,9 @@ namespace astia::dev {
         if (count + 1 > capacity)
             return false;
 
-        for (u32 i = 0; i < count; ++i)
+        for (u32 i = 0; i < count; ++i) {
             name[i] = digits[count - 1 - i];
+        }
 
         name[count] = '\0';
 
