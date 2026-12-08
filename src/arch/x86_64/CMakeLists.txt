@@ -21,7 +21,6 @@ add_library(arch_x86_64 STATIC
         irq/hpet.cpp
         ${CMAKE_CURRENT_BINARY_DIR}/isrs_gen.S
 
-        mm/address_space.cpp
         mm/page_map.cpp
         mm/layout.cpp
 

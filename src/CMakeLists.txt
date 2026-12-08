@@ -98,7 +98,6 @@ if (ARCH STREQUAL "aarch64")
 
     add_executable(astiakrn kmain.cpp)
     astia_configure_kernel(astiakrn)
-    astia_generate_module_symbols(astiakrn)
 
     return()
 endif ()

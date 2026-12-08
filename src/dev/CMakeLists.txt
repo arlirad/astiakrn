@@ -21,11 +21,20 @@ add_library(dev STATIC
 
 find_program(ASTIA_TTV0_OBJCOPY NAMES llvm-objcopy objcopy REQUIRED)
 
+if (ARCH STREQUAL "aarch64")
+    set(ASTIA_TTV0_FONT_ARCH aarch64)
+    set(ASTIA_TTV0_FONT_FORMAT elf64-littleaarch64)
+else ()
+    set(ASTIA_TTV0_FONT_ARCH i386:x86-64)
+    set(ASTIA_TTV0_FONT_FORMAT elf64-x86-64)
+endif ()
+
 set(ASTIA_TTV0_FONT_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/aex2_font.psf.o)
 add_custom_command(
         OUTPUT ${ASTIA_TTV0_FONT_OBJECT}
         COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_SOURCE_DIR}/chr/tty
-                ${ASTIA_TTV0_OBJCOPY} -B i386:x86-64 -O elf64-x86-64 -I binary
+                ${ASTIA_TTV0_OBJCOPY} -B ${ASTIA_TTV0_FONT_ARCH}
+                -O ${ASTIA_TTV0_FONT_FORMAT} -I binary
                 aex2_font.psf ${ASTIA_TTV0_FONT_OBJECT}
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/chr/tty/aex2_font.psf
         VERBATIM

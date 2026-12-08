@@ -10,25 +10,39 @@ extern "C" void kmain_entry(void* start_info);
 extern "C" [[noreturn]] void astia_aarch64_early_main(astia::u64) {
     kmain_entry(nullptr);
 
-    for (;;)
+    while (true) {
         __asm__ volatile("wfi");
+    }
+}
+
+// First entry of a fresh kernel context (arch/aarch64/context.S calls these).
+extern "C" void astia_aarch64_context_start(void (*function)(void*), void* argument) {
+    if (function != nullptr)
+        function(argument);
+}
+
+extern "C" [[noreturn]] void astia_aarch64_context_returned() {
+    while (true) {
+        __asm__ volatile("wfi");
+    }
 }
 
 // arch/aarch64/exception.S installs the vector table and calls these C
 // continuations.  The generic AArch64 fault/IRQ router is the next step; the
 // bring-up stage has its own richer implementation.
-extern "C" void astia_aarch64_exception_entry(
-        const astia::arch::aarch64::exception_frame*, astia::u64) {
+extern "C" void
+astia_aarch64_exception_entry(const astia::arch::aarch64::exception_frame*, astia::u64) {
     astia::arch::platform::debug_exit(1);
 
-    for (;;)
+    while (true) {
         __asm__ volatile("wfi");
+    }
 }
 
-extern "C" void astia_aarch64_irq_entry(
-        const astia::arch::aarch64::exception_frame*) {
+extern "C" void astia_aarch64_irq_entry(const astia::arch::aarch64::exception_frame*) {
     astia::arch::platform::debug_exit(1);
 
-    for (;;)
+    while (true) {
         __asm__ volatile("wfi");
+    }
 }
