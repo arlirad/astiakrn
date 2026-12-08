@@ -27,6 +27,16 @@ _start:
     adrp x1, __stack_top
     add x1, x1, :lo12:__stack_top
     mov sp, x1
+
+    /* C code may emit unaligned wide stores (a packed field or a struct
+       split across a 4-byte boundary).  AArch64 permits them on normal
+       memory unless SCTLR_EL1.A is set, which some entry states do; clear
+       the alignment check before handing control to C. */
+    mrs x3, sctlr_el1
+    bic x3, x3, #(1 << 1)
+    msr sctlr_el1, x3
+    isb
+
     mov x0, x19
     bl astia_aarch64_early_main
 3:
