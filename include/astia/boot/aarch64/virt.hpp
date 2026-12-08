@@ -38,6 +38,14 @@ namespace astia::boot::aarch64::virt {
         u32 size = 0;
     };
 
+    struct pci_ecam_info {
+        u64  base      = 0;
+        u64  size      = 0;
+        u8   bus_start = 0;
+        u8   bus_end   = 0;
+        bool present   = false;
+    };
+
     struct psci_info {
         bool present = false;
         bool smc     = false; ///< true for the SMC conduit, false for HVC.
@@ -63,5 +71,6 @@ namespace astia::boot::aarch64::virt {
         u32          cpu_count = 0;
         virtio_mmio_info virtio_mmio[max_virtio_mmio]; ///< /virtio_mmio windows.
         u32              virtio_mmio_count = 0;
+        pci_ecam_info    pci; ///< /pcie ecam-generic config window.
     };
 } // namespace astia::boot::aarch64::virt

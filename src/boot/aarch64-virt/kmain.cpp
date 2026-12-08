@@ -1,4 +1,5 @@
 #include <astia/arch/page_map.hpp>
+#include <astia/arch/pci_config.hpp>
 #include <astia/arch/timer.hpp>
 #include <astia/boot/aarch64/fdt.hpp>
 #include <astia/boot/aarch64/virt.hpp>
@@ -6,6 +7,7 @@
 #include "board.hpp"
 #include "gic.hpp"
 #include "page_map_policy.hpp"
+#include "pci_config.hpp"
 #include "pl011.hpp"
 #include "port.hpp"
 #include "psci.hpp"
@@ -380,6 +382,40 @@ namespace {
         return true;
     }
 
+    [[nodiscard]] bool map_identity_device(page_map& map, astia::u64 base,
+                                           astia::u64 size, page_flags flags) {
+        astia::u64 start = align_down(base, policy::page_size);
+        astia::u64 end   = 0;
+
+        if (!align_up(base + size, policy::page_size, end) || end <= start)
+            return false;
+
+        astia::u64 address = start;
+
+        while (address < end && (address & (policy::block_size_2m - 1)) != 0) {
+            if (!map.map_4k(address, address, flags))
+                return false;
+
+            address += policy::page_size;
+        }
+
+        while (end - address >= policy::block_size_2m) {
+            if (!map.map_2m(address, address, flags))
+                return false;
+
+            address += policy::block_size_2m;
+        }
+
+        while (address < end) {
+            if (!map.map_4k(address, address, flags))
+                return false;
+
+            address += policy::page_size;
+        }
+
+        return true;
+    }
+
     [[nodiscard]] bool range_within(const astia::mm::memory_map& regions, astia::u64 base,
                                     astia::u64 size) {
         astia::u64 end = 0;
@@ -701,6 +737,40 @@ extern "C" [[noreturn]] void astia_aarch64_early_main(astia::u64 entry_x0) {
         if (map.translate(device.base) != device.base || !map.writable(start) ||
             map.executable(start))
             fail(console, "virtio-mmio map verification failed");
+    }
+
+    if (info.pci.present) {
+        const astia::u64 pci_start = align_down(info.pci.base, policy::page_size);
+        astia::u64       pci_end   = 0;
+
+        if (!align_up(info.pci.base + info.pci.size, policy::page_size, pci_end) ||
+            pci_end <= pci_start)
+            fail(console, "PCI ECAM region size is invalid");
+
+        const astia::u64 pci_size = pci_end - pci_start;
+
+        if (!identity_range_supported(pci_start, pci_size))
+            fail(console, "PCI ECAM region exceeds the address policy");
+
+        if (gic_conflicts_with_ram(usable, pci_start, pci_size))
+            fail(console, "PCI ECAM region overlaps usable RAM");
+
+        if (ranges_overlap(pci_start, pci_size, image_start, image_size) ||
+            ranges_overlap(pci_start, pci_size, dtb_address, dtb_size) ||
+            ranges_overlap(pci_start, pci_size, stack_start, stack_size) ||
+            ranges_overlap(pci_start, pci_size, info.console.base, pl011_size) ||
+            ranges_overlap(pci_start, pci_size, info.gic.distributor_base,
+                           info.gic.distributor_size) ||
+            ranges_overlap(pci_start, pci_size, info.gic.redistributor_base,
+                           info.gic.redistributor_size))
+            fail(console, "PCI ECAM region overlaps a trusted boot range");
+
+        if (!map_identity_device(map, pci_start, pci_size, device_flags))
+            fail(console, "PCI ECAM identity mapping failed");
+
+        if (map.translate(info.pci.base) != info.pci.base || !map.writable(pci_start) ||
+            map.executable(pci_start))
+            fail(console, "PCI ECAM map verification failed");
     }
 
     if (map.translate(dtb_address) != dtb_address ||
@@ -1123,6 +1193,54 @@ extern "C" [[noreturn]] void astia_aarch64_early_main(astia::u64 entry_x0) {
     }
 
     console.write_line("ASTIA AARCH64 VIRT BOOT: VIRTIO PROBE OK");
+
+    if (info.pci.present) {
+        astia::arch::aarch64::set_pci_ecam(info.pci.base, info.pci.size,
+                                           info.pci.bus_start, info.pci.bus_end);
+
+        write_field(console, "pci: ecam=", info.pci.base, 16);
+        write_field(console, " size=", info.pci.size, 8);
+        console.write_line("");
+
+        astia::u32 devices        = 0;
+        astia::u32 virtio_devices = 0;
+
+        for (astia::u32 bus = info.pci.bus_start; bus <= info.pci.bus_end; ++bus) {
+            for (astia::u32 device = 0; device < 32; ++device) {
+                for (astia::u32 function = 0; function < 8; ++function) {
+                    const astia::arch::pci_bdf bdf{static_cast<astia::u8>(bus),
+                                                   static_cast<astia::u8>(device),
+                                                   static_cast<astia::u8>(function)};
+                    const astia::u32 id = astia::arch::pci_config_read32(bdf, 0);
+
+                    if ((id & 0xffffu) == 0xffffu)
+                        continue;
+
+                    const astia::u16 vendor  = static_cast<astia::u16>(id & 0xffffu);
+                    const astia::u16 product = static_cast<astia::u16>(id >> 16);
+
+                    ++devices;
+
+                    if (vendor == 0x1af4u)
+                        ++virtio_devices;
+
+                    write_field(console, "pci: bus=", bus, 2);
+                    write_field(console, " device=", device, 2);
+                    write_field(console, " function=", function, 1);
+                    write_field(console, " vendor=", vendor, 4);
+                    write_line_field(console, " product=", product, 4);
+                }
+            }
+        }
+
+        write_line_field(console, "pci: devices=", devices, 8);
+        write_line_field(console, "pci: virtio=", virtio_devices, 8);
+    }
+    else {
+        console.write_line("pci: none");
+    }
+
+    console.write_line("ASTIA AARCH64 VIRT BOOT: PCI ECAM OK");
 
     constexpr astia::u64 brk_far_sentinel = 0x5a5a5a5a5a5a5a5aULL;
 

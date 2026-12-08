@@ -202,6 +202,10 @@ namespace astia::boot::aarch64::fdt {
             bool          is_cpu                  = false;
             bool          enable_psci             = false;
             bool          is_virtio_mmio          = false;
+            bool          is_pci_ecam             = false;
+            bool          has_pci_bus_range       = false;
+            u32           pci_bus_start           = 0;
+            u32           pci_bus_end             = 0;
             u32           interrupt_cells         = 0;
             u32           redistributor_regions   = gic_redistributor_regions;
             address_range memory_ranges[max_memory_ranges_per_node]{};
@@ -472,6 +476,10 @@ namespace astia::boot::aarch64::fdt {
                 frame.is_cpu                  = false;
                 frame.enable_psci             = false;
                 frame.is_virtio_mmio          = false;
+                frame.is_pci_ecam             = false;
+                frame.has_pci_bus_range       = false;
+                frame.pci_bus_start           = 0;
+                frame.pci_bus_end             = 0;
                 frame.interrupt_cells         = 0;
                 frame.redistributor_regions   = gic_redistributor_regions;
                 frame.memory_range_count      = 0;
@@ -575,6 +583,22 @@ namespace astia::boot::aarch64::fdt {
 
                     info_.virtio_mmio[info_.virtio_mmio_count++] = {
                         frame.register_base, static_cast<u32>(frame.register_size)};
+                }
+
+                if (frame.is_pci_ecam && frame.has_register && frame.register_size != 0) {
+                    const u32 bus_start =
+                        frame.has_pci_bus_range ? frame.pci_bus_start : 0;
+                    const u32 bus_end =
+                        frame.has_pci_bus_range ? frame.pci_bus_end : 0xff;
+
+                    if (bus_start > 0xff || bus_end > 0xff || bus_start > bus_end)
+                        return error::bad_cells;
+
+                    info_.pci.base      = frame.register_base;
+                    info_.pci.size      = frame.register_size;
+                    info_.pci.bus_start = static_cast<u8>(bus_start);
+                    info_.pci.bus_end   = static_cast<u8>(bus_end);
+                    info_.pci.present   = true;
                 }
 
                 if (path_is_memory() && frame.device_type_memory) {
@@ -758,6 +782,18 @@ namespace astia::boot::aarch64::fdt {
                     return parse_cpu_reg(value, length, frame);
 
                 if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
+                                "bus-range")) {
+                    if (length != 8)
+                        return error::bad_cells;
+
+                    frame.pci_bus_start     = core::be<u32>::load(value);
+                    frame.pci_bus_end       = core::be<u32>::load(value + 4);
+                    frame.has_pci_bus_range = true;
+
+                    return error::none;
+                }
+
+                if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
                                 "compatible")) {
                     frame.is_pl011 = list_contains_text(value, length, "arm,pl011");
                     frame.is_gic   = list_contains_text(value, length, "arm,gic-v3");
@@ -767,6 +803,8 @@ namespace astia::boot::aarch64::fdt {
                         list_contains_text(value, length, "arm,gic-v2");
                     frame.is_virtio_mmio =
                         list_contains_text(value, length, "virtio,mmio");
+                    frame.is_pci_ecam =
+                        list_contains_text(value, length, "pci-host-ecam-generic");
 
                     return error::none;
                 }

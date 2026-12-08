@@ -121,6 +121,7 @@ timeout "$timeout_seconds" "$qemu" \
     -monitor none \
     -serial stdio \
     -no-reboot \
+    -nic none \
     -kernel "$image" >"$log" 2>&1
 qemu_status=$?
 set -e
@@ -462,12 +463,24 @@ grep -Fxq 'virtio: blk=none' "$log" ||
     die "virtio probe should report no block device without a disk"
 grep -Fxq 'ASTIA AARCH64 VIRT BOOT: VIRTIO PROBE OK' "$log" ||
     die "virtio probe did not complete"
+grep -Fxq 'pci: ecam=0x0000004010000000 size=0x10000000' "$log" ||
+    die "PCI ECAM window is missing or unexpected"
+grep -Fxq 'pci: devices=0x00000001' "$log" ||
+    die "PCI enumeration should find only the host bridge"
+grep -Fxq 'pci: virtio=0x00000000' "$log" ||
+    die "PCI enumeration unexpectedly found a virtio device"
+grep -Fxq 'ASTIA AARCH64 VIRT BOOT: PCI ECAM OK' "$log" ||
+    die "PCI ECAM enumeration did not complete"
 awk '
     /ASTIA AARCH64 VIRT BOOT: IRQ ROUTING OK/ { routing = NR }
     /ASTIA AARCH64 VIRT BOOT: VIRTIO PROBE OK/ { virtio = NR }
+    /ASTIA AARCH64 VIRT BOOT: PCI ECAM OK/ { pci = NR }
     /ASTIA AARCH64 VIRT BOOT: EXCEPTION SYNC/ { brk = NR }
-    END { exit !(routing && virtio && brk && routing < virtio && virtio < brk) }
-' "$log" || die "virtio probe is not ordered before the exception probe"
+    END {
+        exit !(routing && virtio && pci && brk && routing < virtio &&
+               virtio < pci && pci < brk)
+    }
+' "$log" || die "probe markers are out of order"
 awk '
     /ASTIA AARCH64 VIRT BOOT: SCHEDULER ARMED/ { armed = NR }
     /sched: A start/ { a_start = NR }
@@ -534,6 +547,7 @@ timeout "$timeout_seconds" "$qemu" \
     -monitor none \
     -serial stdio \
     -no-reboot \
+    -nic none \
     -drive if=none,file="$virtio_disk",format=raw,id=d0 \
     -device virtio-blk-device,drive=d0 \
     -kernel "$image" >"$virtio_log" 2>&1
@@ -551,5 +565,35 @@ grep -Fxq 'virtio: magic=ok' "$virtio_log" ||
     die "virtio block magic check failed"
 grep -Fxq 'ASTIA AARCH64 VIRT BOOT: VIRTIO PROBE OK' "$virtio_log" ||
     die "virtio block probe did not complete"
+
+pci_log="${build}/qemu-pci-smoke.log"
+
+set +e
+timeout "$timeout_seconds" "$qemu" \
+    -machine virt,secure=off,virtualization=off,gic-version=3 \
+    -cpu cortex-a57 \
+    -m 256M \
+    -smp 4 \
+    -display none \
+    -monitor none \
+    -serial stdio \
+    -no-reboot \
+    -nic none \
+    -drive if=none,file="$virtio_disk",format=raw,id=d0 \
+    -device virtio-blk-pci,drive=d0 \
+    -kernel "$image" >"$pci_log" 2>&1
+pci_status=$?
+set -e
+
+[[ "$pci_status" -eq 0 ]] ||
+    die "PCI QEMU run exited with status $pci_status"
+
+grep -Eq \
+    '^pci: bus=0x[0-9a-f]{2} device=0x[0-9a-f]{2} function=0x[0-9a-f] vendor=0x1af4 product=0x1001$' \
+    "$pci_log" || die "PCI virtio-blk device was not enumerated"
+grep -Fxq 'pci: virtio=0x00000001' "$pci_log" ||
+    die "PCI virtio device count is missing or unexpected"
+grep -Fxq 'ASTIA AARCH64 VIRT BOOT: PCI ECAM OK' "$pci_log" ||
+    die "PCI ECAM enumeration did not complete"
 
 printf '%s\n' 'aarch64 virt kernel smoke: PASS'
