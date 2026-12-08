@@ -1,3 +1,4 @@
+#include <astia/dev/uart_platform.hpp>
 #include <astia/init.hpp>
 #include <astia/log.hpp>
 
@@ -11,10 +12,18 @@ namespace astia::dev {
     // heap or interrupts exist.  The ring/IRQ half is a separate step
     // because it needs the PIC remap and IDT that `interrupts` arms.
     static core::task<void> step_uart16550(init::context&) {
+        // Platforms without the legacy 16550 (AArch64 uses the PL011 for the
+        // diagnostic console) leave the byte-PIO bus invalid.
+        if (!uart16550_platform_pio.valid())
+            co_return astia::error_t::enone;
+
         co_return (uart16550_init()) ? astia::error_t::enone : astia::error_t::eio;
     }
 
     static core::task<void> step_uart16550_irq(init::context&) {
+        if (!uart16550_platform_pio.valid() || !uart16550_platform_irq.valid())
+            co_return astia::error_t::enone;
+
         co_return (uart16550_init_irq()) ? astia::error_t::enone : astia::error_t::eio;
     }
 

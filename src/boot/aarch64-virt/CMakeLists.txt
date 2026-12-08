@@ -4,11 +4,16 @@
 add_library(boot_aarch64_virt STATIC
         generic_boot.cpp
         boot_handoff.cpp
+        early_boot.cpp
+        fdt.cpp
+        init_steps.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/../init.cpp
 )
 
 target_include_directories(boot_aarch64_virt PUBLIC
         ${ASTIA_KERNEL_SOURCE_DIR}/include
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/aarch64-virt
 )
 
 target_link_libraries(boot_aarch64_virt PUBLIC libcore)
