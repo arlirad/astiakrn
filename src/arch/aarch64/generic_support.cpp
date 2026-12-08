@@ -267,7 +267,24 @@ namespace astia::arch {
         const return_mode mode = image.mode();
 
         if (mode == return_mode::ordinary) {
+            // The image is normally identical to the saved frame, but execve
+            // rewrites its resume point; apply it instead of assuming the
+            // syscall returns to the instruction after the SVC.
             args[0] = static_cast<u64>(result);
+
+            for (u32 i = 1; i < 6; ++i) {
+                args[i] = image.raw_.x[i];
+            }
+
+            for (u32 i = 0; i < 10; ++i) {
+                callee[i] = image.raw_.callee[i];
+            }
+
+            elr  = image.raw_.elr;
+            spsr = image.raw_.spsr;
+            sp   = image.raw_.sp;
+            fp   = image.raw_.x29;
+            lr   = image.raw_.x30;
 
             return;
         }
@@ -292,6 +309,10 @@ namespace astia::arch {
         sp   = image.raw_.sp;
         fp   = image.raw_.x29;
         lr   = image.raw_.x30;
+    }
+
+    u64 user_resume_flags() {
+        return 0; // EL0t, all interrupts open
     }
 
     usz user_context_bytes() {

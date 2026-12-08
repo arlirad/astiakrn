@@ -51,7 +51,7 @@ namespace astia::boot::aarch64::virt::early {
     /// the heap window so the generic heap step can map its frames.
     core::task<void> step_paging(init::context&) {
         constexpr astia::u64 heap_base  = 0x20000000ULL;
-        constexpr astia::usz heap_bytes = 8ull * 1024 * 1024;
+        constexpr astia::usz heap_bytes = 32ull * 1024 * 1024;
 
         astia::mm::heap::configure(reinterpret_cast<void*>(heap_base), heap_bytes,
                                    heap_map);
