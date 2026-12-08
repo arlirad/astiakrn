@@ -2,6 +2,8 @@
 
 #include "tmpfs_internal.hpp"
 
+#include <new>
+
 namespace astia::fs::filesystems {
     using tmpfs_detail::copy_parent;
     using tmpfs_detail::copy_path;
@@ -39,7 +41,7 @@ namespace astia::fs::filesystems {
 
     tmpfs_mount::tmpfs_mount() = default;
 
-    tmpfs_mount::tmpfs_mount(u32 capacity) {
+    tmpfs_mount::tmpfs_mount(u32 capacity) : _growable(false) {
         if (capacity > tmpfs_max_entries)
             capacity = tmpfs_max_entries;
 
@@ -60,6 +62,40 @@ namespace astia::fs::filesystems {
     tmpfs_mount::~tmpfs_mount() {
         if (_entries != nullptr)
             delete[] _entries;
+    }
+
+    tmpfs_mount::entry* tmpfs_mount::allocate_entry_locked() {
+        const u32 capacity = node_capacity();
+
+        for (u32 i = 0; i < capacity; ++i) {
+            if (!entry_table()[i].used)
+                return &entry_table()[i];
+        }
+
+        if (!_growable || capacity >= tmpfs_max_entries)
+            return nullptr;
+
+        const u32 next =
+            capacity > tmpfs_max_entries / 2 ? tmpfs_max_entries : capacity * 2;
+
+        if (next <= capacity)
+            return nullptr;
+
+        entry* grown = new (std::nothrow) entry[next];
+        if (grown == nullptr)
+            return nullptr;
+
+        for (u32 i = 0; i < capacity; ++i) {
+            grown[i] = entry_table()[i];
+        }
+
+        if (_entries != nullptr)
+            delete[] _entries;
+
+        _entries  = grown;
+        _capacity = next;
+
+        return &_entries[capacity];
     }
 
     mm::shptr<open_file> tmpfs_mount::open_sync(const char* path, u32 flags,
@@ -160,7 +196,7 @@ namespace astia::fs::filesystems {
         const uid_t uid = attributes != nullptr ? attributes->uid : uid_t{};
         const gid_t gid = attributes != nullptr ? attributes->gid : gid_t{};
 
-        auto file = mm::shptr<tmpfs_file>(new tmpfs_file{tmpfs_max_pages, mode});
+        auto file = mm::shptr<tmpfs_file>(new tmpfs_file{tmpfs_initial_pages, mode});
 
         if (!file || file->memory_region() == nullptr) {
             set_error(error, -ENOMEM);
@@ -203,24 +239,25 @@ namespace astia::fs::filesystems {
                     return {};
                 }
 
-                for (u32 i = 0; i < node_capacity(); ++i) {
-                    if (entry_table()[i].used)
-                        continue;
+                entry* slot = allocate_entry_locked();
 
-                    if (!copy_path(entry_table()[i].path, path)) {
-                        set_error(error, -ENAMETOOLONG);
+                if (slot == nullptr) {
+                    set_error(error, -ENOSPC);
 
-                        return {};
-                    }
-
-                    entry_table()[i].mode      = mode;
-                    entry_table()[i].target    = file;
-                    entry_table()[i].directory = false;
-                    entry_table()[i].used      = true;
-                    published                  = true;
-
-                    break;
+                    return {};
                 }
+
+                if (!copy_path(slot->path, path)) {
+                    set_error(error, -ENAMETOOLONG);
+
+                    return {};
+                }
+
+                slot->mode      = mode;
+                slot->target    = file;
+                slot->directory = false;
+                slot->used      = true;
+                published       = true;
             }
         }
 
@@ -304,22 +341,20 @@ namespace astia::fs::filesystems {
             if (node_type_unlocked(parent) != directory_dir)
                 return -ENOENT;
 
-            for (u32 i = 0; i < node_capacity(); ++i) {
-                if (!entry_table()[i].used) {
-                    if (!copy_path(entry_table()[i].path, path))
-                        return -ENAMETOOLONG;
+            entry* slot = allocate_entry_locked();
+            if (slot == nullptr)
+                return -ENOSPC;
 
-                    entry_table()[i].used      = true;
-                    entry_table()[i].directory = true;
-                    entry_table()[i].mode      = node_mode;
-                    entry_table()[i].target    = file;
+            if (!copy_path(slot->path, path))
+                return -ENAMETOOLONG;
 
-                    return 0;
-                }
-            }
+            slot->used      = true;
+            slot->directory = true;
+            slot->mode      = node_mode;
+            slot->target    = file;
+
+            return 0;
         }
-
-        return -ENOSPC;
     }
 
     long tmpfs_mount::mkfifo_sync(const char*                path,
@@ -357,22 +392,20 @@ namespace astia::fs::filesystems {
             if (node_type_unlocked(parent) != directory_dir)
                 return -ENOENT;
 
-            for (u32 i = 0; i < node_capacity(); ++i) {
-                if (!entry_table()[i].used) {
-                    if (!copy_path(entry_table()[i].path, path))
-                        return -ENAMETOOLONG;
+            entry* slot = allocate_entry_locked();
+            if (slot == nullptr)
+                return -ENOSPC;
 
-                    entry_table()[i].used      = true;
-                    entry_table()[i].directory = false;
-                    entry_table()[i].mode      = node_mode;
-                    entry_table()[i].target    = file;
+            if (!copy_path(slot->path, path))
+                return -ENAMETOOLONG;
 
-                    return 0;
-                }
-            }
+            slot->used      = true;
+            slot->directory = false;
+            slot->mode      = node_mode;
+            slot->target    = file;
+
+            return 0;
         }
-
-        return -ENOSPC;
     }
 
     long tmpfs_mount::symlink_sync(const char* target, const char* path,
@@ -418,22 +451,20 @@ namespace astia::fs::filesystems {
             if (node_type_unlocked(parent) != directory_dir)
                 return -ENOENT;
 
-            for (u32 i = 0; i < node_capacity(); ++i) {
-                if (!entry_table()[i].used) {
-                    if (!copy_path(entry_table()[i].path, path))
-                        return -ENAMETOOLONG;
+            entry* slot = allocate_entry_locked();
+            if (slot == nullptr)
+                return -ENOSPC;
 
-                    entry_table()[i].used      = true;
-                    entry_table()[i].directory = false;
-                    entry_table()[i].mode      = node_mode;
-                    entry_table()[i].target    = file;
+            if (!copy_path(slot->path, path))
+                return -ENAMETOOLONG;
 
-                    return 0;
-                }
-            }
+            slot->used      = true;
+            slot->directory = false;
+            slot->mode      = node_mode;
+            slot->target    = file;
+
+            return 0;
         }
-
-        return -ENOSPC;
     }
 
     long tmpfs_mount::readlink_sync(const char* path, char* buffer, u32 capacity) const {
@@ -913,29 +944,27 @@ namespace astia::fs::filesystems {
             if (source == node_capacity())
                 return -ENOENT;
 
-            for (u32 i = 0; i < node_capacity(); ++i) {
-                if (!entry_table()[i].used) {
-                    entry_table()[i].used      = true;
-                    entry_table()[i].directory = false;
-                    entry_table()[i].mode      = entry_table()[source].mode;
-                    entry_table()[i].target    = entry_table()[source].target;
+            entry* slot = allocate_entry_locked();
+            if (slot == nullptr)
+                return -ENOSPC;
 
-                    if (!copy_path(entry_table()[i].path, new_path)) {
-                        entry_table()[i].used    = false;
-                        entry_table()[i].path[0] = '\0';
-                        entry_table()[i].target  = {};
+            slot->used      = true;
+            slot->directory = false;
+            slot->mode      = entry_table()[source].mode;
+            slot->target    = entry_table()[source].target;
 
-                        return -ENAMETOOLONG;
-                    }
+            if (!copy_path(slot->path, new_path)) {
+                slot->used    = false;
+                slot->path[0] = '\0';
+                slot->target  = {};
 
-                    entry_table()[source].target->add_link();
-
-                    return 0;
-                }
+                return -ENAMETOOLONG;
             }
-        }
 
-        return -ENOSPC;
+            entry_table()[source].target->add_link();
+
+            return 0;
+        }
     }
 
     fs::mount* tmpfs::mount(const char* source) const {

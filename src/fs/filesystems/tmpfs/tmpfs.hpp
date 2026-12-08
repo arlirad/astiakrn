@@ -13,12 +13,18 @@ namespace astia::fs::filesystems {
     /// Largest entry table a mount may ask for.  The table is only heap
     /// allocated above the default budget.
     inline constexpr u32 tmpfs_max_entries = max_nodes_limit;
-    /// Largest regular file a tmpfs may hold, as a page count.  Pages are
-    /// demand materialised, so this is only an address-space ceiling: a file
-    /// costs the frames it actually touches plus its bookkeeping tables.
-    /// 8 MiB is enough for the development initrd's writable overlay and for
-    /// packages installed into it.
-    inline constexpr usz tmpfs_max_pages = 2048;
+    /// Initial capacity of a tmpfs regular file, as a page count.  Pages are
+    /// demand materialised, so this is only the starting address-space
+    /// ceiling: a file costs the frames it actually touches plus its
+    /// bookkeeping tables.  Start at one page so a package with a thousand
+    /// small files does not reserve an 8 MiB table per file.
+    inline constexpr usz tmpfs_initial_pages = 1;
+    /// Hard ceiling a tmpfs regular file may grow to.  A file starts at
+    /// #tmpfs_initial_pages and doubles its lazy region when a write or a
+    /// truncate needs more, so small files keep their small bookkeeping
+    /// tables while a package archive or a compiler helper can still be
+    /// stored.  256 MiB matches the package download limit.
+    inline constexpr usz tmpfs_max_pages = 65536;
 
     class tmpfs_fifo;
 
@@ -29,7 +35,7 @@ namespace astia::fs::filesystems {
                        public truncatable,
                        public syncable {
         public:
-        explicit tmpfs_file(usz       pages = tmpfs_max_pages,
+        explicit tmpfs_file(usz       pages = tmpfs_initial_pages,
                             file_mode mode  = file_mode(file_type::regular,
                                                         default_file_permissions));
         ~tmpfs_file();
@@ -161,6 +167,10 @@ namespace astia::fs::filesystems {
         long read_ready(void* buffer, u32 length, u64 offset) override;
         long write_ready(const void* buffer, u32 length, u64 offset) override;
         long truncate_ready(u64 length);
+        /// Grow the lazy backing region to at least `needed` pages.  Only a
+        /// file with no active mapping can move its storage; a mapped file
+        /// that hits the ceiling keeps the old ENOSPC behaviour.
+        long grow_locked(usz needed);
         void advance_times(bool atime, bool mtime, bool ctime);
 
         mm::phys_region* _storage = nullptr;
@@ -302,6 +312,14 @@ namespace astia::fs::filesystems {
         // image and must still work.
         entry* _entries  = nullptr;
         u32    _capacity = 0;
+        /// An explicit "nodes=<count>" budget is fixed; a mount that keeps
+        /// the default inline table grows it on demand.
+        bool _growable = true;
+
+        /// First free entry, growing the table when the current one is full.
+        /// Callers hold _namespace_lock; returns nullptr when the table is at
+        /// its ceiling or the growing allocation failed.
+        entry* allocate_entry_locked();
 
         entry* entry_table() {
             return _entries != nullptr ? _entries : _inline_entries;
