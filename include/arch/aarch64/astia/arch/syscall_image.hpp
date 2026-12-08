@@ -50,6 +50,7 @@ namespace astia::arch {
             raw_.x[5] = 0;
             raw_.elr  = handler;
             raw_.sp   = stack;
+            raw_.spsr = 0; // EL0t, interrupts open for the handler.
 
             for (u64& value : raw_.callee) {
                 value = 0;
@@ -89,6 +90,12 @@ namespace astia::arch {
                                          u64, u64, u64);
         friend void capture_signal_context(void* storage, const syscall_return& image,
                                            i64 result, u32 blocked, bool alt_stack);
+        friend void syscall_entry_capture(syscall_return& image, const u64* args, u64 elr,
+                                          u64 spsr, u64 sp, const u64* callee, u64 fp,
+                                          u64 lr);
+        friend void syscall_entry_return(syscall_return& image, u64* args, u64& elr,
+                                         u64& spsr, u64& sp, u64* callee, u64& fp,
+                                         u64& lr, i64 result);
     };
 
     static_assert(sizeof(syscall_return) == syscall_return::bytes);

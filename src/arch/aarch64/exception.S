@@ -49,7 +49,11 @@
     mrs x1, far_el1
     stp x0, x1, [sp, #FRAME_ESR]
 
-    str xzr, [sp, #FRAME_RESERVED]
+    /* The reserved slot carries the interrupted SP_EL0 so a lower-EL return
+       can restore the user stack.  Reading it at EL1 is harmless for an
+       exception taken in the kernel: it still holds the last user value. */
+    mrs x0, sp_el0
+    str x0, [sp, #FRAME_RESERVED]
 .endm
 
 .macro vector_entry name, kind
@@ -85,6 +89,9 @@
     ldp x28, x29, [sp, #0x0e0]
     ldr x30, [sp, #0x0f0]
     ldp x0, x1, [sp, #0x000]
+    ldr x9, [sp, #FRAME_RESERVED]
+    msr sp_el0, x9
+    ldr x9, [sp, #0x048]
     add sp, sp, #FRAME_SIZE
     eret
 .endm
@@ -114,9 +121,17 @@ __vector_current_el_spx_irq:
     .org __vector_table + 0x380
     vector_entry __vector_current_el_spx_serror, 7
     .org __vector_table + 0x400
-    vector_entry __vector_lower_el_aarch64_sync, 8
+    .global __vector_lower_el_aarch64_sync
+    .type __vector_lower_el_aarch64_sync, %function
+__vector_lower_el_aarch64_sync:
+    b astia_aarch64_svc_trampoline
+    .size __vector_lower_el_aarch64_sync, . - __vector_lower_el_aarch64_sync
     .org __vector_table + 0x480
-    vector_entry __vector_lower_el_aarch64_irq, 9
+    .global __vector_lower_el_aarch64_irq
+    .type __vector_lower_el_aarch64_irq, %function
+__vector_lower_el_aarch64_irq:
+    b astia_aarch64_irq_trampoline
+    .size __vector_lower_el_aarch64_irq, . - __vector_lower_el_aarch64_irq
     .org __vector_table + 0x500
     vector_entry __vector_lower_el_aarch64_fiq, 10
     .org __vector_table + 0x580
@@ -144,6 +159,21 @@ astia_aarch64_irq_trampoline:
     bl astia_aarch64_irq_entry
     restore_exception_frame
 .size astia_aarch64_irq_trampoline, . - astia_aarch64_irq_trampoline
+
+/*
+ * Lower-EL synchronous exception (SVC).  The C entry dispatches the call and
+ * rewrites the frame for the return path; the epilogue restores the possibly
+ * redirected user image.
+ */
+.balign 4
+.global astia_aarch64_svc_trampoline
+.type astia_aarch64_svc_trampoline, %function
+astia_aarch64_svc_trampoline:
+    save_exception_frame
+    mov x0, sp
+    bl astia_aarch64_syscall_entry
+    restore_exception_frame
+.size astia_aarch64_svc_trampoline, . - astia_aarch64_svc_trampoline
 
 .balign 4
 .global astia_aarch64_brk_probe
