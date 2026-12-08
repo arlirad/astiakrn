@@ -76,7 +76,7 @@ endif ()
 
 execute_process(
         COMMAND "${CMAKE_COMMAND}" --build "${test_root}/aarch64"
-        --target astiakrn --verbose
+        --target astia_aarch64_bringup --verbose
         RESULT_VARIABLE aarch64_build_result
         OUTPUT_VARIABLE aarch64_build_output
         ERROR_VARIABLE aarch64_build_error)

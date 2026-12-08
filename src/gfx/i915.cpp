@@ -1,3 +1,4 @@
+#include <astia/arch/cpu.hpp>
 #include <astia/hw/driver.hpp>
 #include <astia/hw/mmio.hpp>
 #include <astia/hw/pci.hpp>
@@ -214,7 +215,7 @@ namespace astia::gfx {
                 if (frame == mm::frame_allocator::invalid_frame)
                     return error_t::enomem;
 
-                asm volatile("wbinvd" ::: "memory");
+                astia::arch::cpu::flush_write_combining();
 
                 auto wc = hw::mmio_mapping::map_write_combining(frame, ring_bytes);
                 if (!wc) {
@@ -240,7 +241,7 @@ namespace astia::gfx {
                 for (; offset < ring_bytes; ++offset)
                     bytes[offset] = 0;
 
-                asm volatile("sfence" ::: "memory");
+                astia::arch::cpu::store_fence();
 
                 auto* ptes = static_cast<volatile u64*>(gtt.value.base());
 
@@ -253,7 +254,7 @@ namespace astia::gfx {
                         pte_present;
                 }
 
-                asm volatile("mfence" ::: "memory");
+                astia::arch::cpu::full_fence();
 
                 auto flush = hw::mmio_mapping::map(_gttmmio + 0x101008, 4);
 
@@ -262,7 +263,7 @@ namespace astia::gfx {
 
                     *control = 1;
 
-                    asm volatile("mfence" ::: "memory");
+                    astia::arch::cpu::full_fence();
                 }
 
                 const u64 height = static_cast<u64>(desc.ring_rows) * desc.row_height;
@@ -311,13 +312,13 @@ namespace astia::gfx {
 
                 *_offset_register = source_y << 16;
 
-                asm volatile("mfence" ::: "memory");
+                astia::arch::cpu::full_fence();
 
                 return true;
             }
 
             bool flush() override {
-                asm volatile("sfence" ::: "memory");
+                astia::arch::cpu::store_fence();
 
                 return true;
             }
@@ -378,7 +379,7 @@ namespace astia::gfx {
                 *render_request = 1;
                 *gt_request     = 1;
 
-                asm volatile("mfence" ::: "memory");
+                astia::arch::cpu::full_fence();
 
                 u32 render  = 0;
                 u32 blitter = 0;
@@ -390,7 +391,7 @@ namespace astia::gfx {
                     if ((render & 1) != 0 && (blitter & 1) != 0)
                         break;
 
-                    asm volatile("pause" ::: "memory");
+                    astia::arch::cpu::relax();
                 }
 
                 // Gen9 needs the documented fallback toggle when the normal
@@ -404,14 +405,14 @@ namespace astia::gfx {
                         if ((render & 0x8000) == 0 && (blitter & 0x8000) == 0)
                             break;
 
-                        asm volatile("pause" ::: "memory");
+                        astia::arch::cpu::relax();
                     }
 
                     *render_request |= 0x8000;
                     *gt_request |= 0x8000;
 
                     for (u32 spin = 0; spin < 200000; ++spin) {
-                        asm volatile("pause" ::: "memory");
+                        astia::arch::cpu::relax();
                     }
 
                     for (u32 spin = 0; spin < 200000; ++spin) {
@@ -421,7 +422,7 @@ namespace astia::gfx {
                         if ((render & 0x8000) != 0 && (blitter & 0x8000) != 0)
                             break;
 
-                        asm volatile("pause" ::: "memory");
+                        astia::arch::cpu::relax();
                     }
 
                     *render_request &= ~0x8000u;
@@ -438,7 +439,7 @@ namespace astia::gfx {
                     *render_request = 0;
                     *gt_request     = 0;
 
-                    asm volatile("mfence" ::: "memory");
+                    astia::arch::cpu::full_fence();
 
                     return false;
                 }
@@ -652,7 +653,7 @@ namespace astia::gfx {
             }
 
             bool flush() override {
-                asm volatile("sfence" ::: "memory");
+                astia::arch::cpu::store_fence();
 
                 return true;
             }

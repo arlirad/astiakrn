@@ -1,5 +1,5 @@
 if (ARCH STREQUAL "aarch64")
-    add_library(arch_aarch64 OBJECT
+    add_library(arch_aarch64 STATIC
             exception.S
             start.S
             context.S

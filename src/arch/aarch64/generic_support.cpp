@@ -3,6 +3,7 @@
 #include <astia/arch/mmio.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/platform.hpp>
+#include <astia/arch/signal.hpp>
 #include <astia/arch/syscall_image.hpp>
 #include <astia/dbg/panic_report.hpp>
 
@@ -194,4 +195,38 @@ namespace astia::arch {
     }
 
     void capture_signal_context(void*, const syscall_return&, i64, u32, bool) {}
+
+    u64 interrupt_stack_pointer(const interrupt_frame*) {
+        return 0;
+    }
+
+    void interrupt_enter_signal(interrupt_frame*, u64, u64, u64, u64, u64) {}
+
+    bool register_user_fault_handler(user_fault_handler handler) {
+        (void) handler;
+
+        return true;
+    }
+
+    bool register_user_fault_signal_handler(user_fault_signal_handler handler) {
+        (void) handler;
+
+        return true;
+    }
+
+    usz signal_context_bytes() {
+        return 0;
+    }
+
+    void capture_fault_signal_context(void*, const interrupt_frame&, u32, bool) {}
+
+    signal_restore_state validate_signal_context(const void*) {
+        return {};
+    }
+
+    u64 user_context::stack_pointer() const noexcept {
+        return 0;
+    }
+
+    void context_set_fs_base(context*, u64) {}
 } // namespace astia::arch

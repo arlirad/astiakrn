@@ -295,7 +295,7 @@ namespace astia::dev {
                     astia_cq_consume(ring, 1);
                 }
 
-                __builtin_ia32_pause();
+                astia::arch::cpu::relax();
             }
 
             if (first_write_count != static_cast<long>(ring_payload_len) ||
@@ -406,7 +406,7 @@ namespace astia::dev {
                     astia_cq_consume(ring, 1);
                 }
 
-                __builtin_ia32_pause();
+                astia::arch::cpu::relax();
             }
 
             if (canonical_cqes != 2 ||
@@ -461,7 +461,7 @@ namespace astia::dev {
                     if (c != nullptr)
                         break;
 
-                    __builtin_ia32_pause();
+                    astia::arch::cpu::relax();
                 }
 
                 if (c == nullptr || c->user_data != ring_tag_repeated_read + round ||

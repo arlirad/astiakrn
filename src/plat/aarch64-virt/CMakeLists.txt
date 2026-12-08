@@ -1,6 +1,7 @@
 add_library(plat_aarch64_virt STATIC
         pl011.cpp
         psci.cpp
+        platform.cpp
 )
 
 target_include_directories(plat_aarch64_virt PUBLIC

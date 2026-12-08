@@ -1,4 +1,19 @@
-add_executable(astiakrn
+# Production AArch64 boot handoff.  For now it only enters the generic kernel;
+# the FDT -> astia::boot::boot_info translation and the arch init steps are the
+# next step.
+add_library(boot_aarch64_virt STATIC
+        generic_boot.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../init.cpp
+)
+
+target_include_directories(boot_aarch64_virt PUBLIC
+        ${ASTIA_KERNEL_SOURCE_DIR}/include
+)
+
+target_link_libraries(boot_aarch64_virt PUBLIC libcore)
+
+# Bring-up self-test image: exception/FDT/GIC/timer/SMP/virtio self-checks.
+add_executable(astia_aarch64_bringup
         exception.cpp
         fdt.cpp
         kmain.cpp
@@ -8,25 +23,26 @@ add_executable(astiakrn
         virtio_mmio.cpp
 )
 
-target_include_directories(astiakrn PRIVATE
+target_include_directories(astia_aarch64_bringup PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/include
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64
 )
 
-target_link_libraries(astiakrn PRIVATE arch_aarch64 libcore dbg plat_aarch64_virt)
+target_link_libraries(astia_aarch64_bringup PRIVATE arch_aarch64 libcore dbg
+        plat_aarch64_virt)
 
-target_compile_options(astiakrn PRIVATE
+target_compile_options(astia_aarch64_bringup PRIVATE
         $<$<COMPILE_LANGUAGE:CXX>:-ffunction-sections>
         $<$<COMPILE_LANGUAGE:CXX>:-fdata-sections>
 )
 
-target_link_options(astiakrn PRIVATE
+target_link_options(astia_aarch64_bringup PRIVATE
         "-T${ASTIA_LINKER_SCRIPT}"
         "-Wl,--gc-sections"
         "-Wl,-z,max-page-size=4096"
 )
 
-set_target_properties(astiakrn PROPERTIES
+set_target_properties(astia_aarch64_bringup PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/src"
         LINK_DEPENDS "${ASTIA_LINKER_SCRIPT}"
 )
