@@ -6,8 +6,8 @@
 #include "proc/process.hpp"
 #include "proc/search_permission.hpp"
 
-namespace astia::proc {
-    inline bool exec_permission_denied(const process& owner, const char* path) {
+namespace astia::exec {
+    inline bool exec_permission_denied(const proc::process& owner, const char* path) {
         const fs::file_mode mode = fs::node_mode(path);
 
         return mode.exists() &&
@@ -15,19 +15,19 @@ namespace astia::proc {
                                  fs::permission_bits::execute);
     }
 
-    inline i64 exec_search_permission(const process& owner, const char* path) {
+    inline i64 exec_search_permission(const proc::process& owner, const char* path) {
         char root[fs::path_max]{};
 
         const i64 root_rc = owner.copy_root(root, sizeof root);
         if (root_rc < 0)
             return root_rc;
 
-        const process_search_permission search(owner);
+        const proc::process_search_permission search(owner);
 
         return fs::check_search(root, path, &search, false);
     }
 
-    inline i64 exec_path_check(const process& owner, const char* path) {
+    inline i64 exec_path_check(const proc::process& owner, const char* path) {
         const i64 search_rc = exec_search_permission(owner, path);
         if (search_rc < 0)
             return search_rc;
@@ -35,8 +35,8 @@ namespace astia::proc {
         return exec_permission_denied(owner, path) ? -EACCES : 0;
     }
 
-    inline core::task<bool> exec_permission_denied_async(const process& owner,
-                                                         const char*    path) {
+    inline core::task<bool> exec_permission_denied_async(const proc::process& owner,
+                                                         const char*          path) {
         fs::node_metadata info{};
 
         auto result = co_await fs::node_info(path, info);
@@ -48,22 +48,23 @@ namespace astia::proc {
                                     fs::permission_bits::execute);
     }
 
-    inline core::task<i64> exec_search_permission_async(const process& owner,
-                                                        const char*    path) {
+    inline core::task<i64> exec_search_permission_async(const proc::process& owner,
+                                                        const char*          path) {
         char root[fs::path_max]{};
 
         const i64 root_rc = owner.copy_root(root, sizeof root);
         if (root_rc < 0)
             co_return root_rc;
 
-        const process_search_permission_async search(owner);
+        const proc::process_search_permission_async search(owner);
 
         auto result = co_await fs::check_search_async(root, path, &search, false);
 
         co_return result ? result.value : static_cast<i64>(error_errno(result.error));
     }
 
-    inline core::task<i64> exec_path_check_async(const process& owner, const char* path) {
+    inline core::task<i64> exec_path_check_async(const proc::process& owner,
+                                                 const char*          path) {
         auto search = co_await exec_search_permission_async(owner, path);
 
         const i64 search_rc =

@@ -16,8 +16,8 @@
 #include "../ipc/futex.hpp"
 #include "../sys/aio.hpp"
 #include "events.hpp"
-#include "exec/exec_executor.hpp"
-#include "exec/exec_hooks.hpp"
+#include "exec/executor.hpp"
+#include "exec/hooks.hpp"
 #include "proc.hpp"
 #include "rlimit_policy.hpp"
 #include "scheduler.hpp"
@@ -1834,7 +1834,7 @@ namespace astia::proc {
         // bindings are released with `staging` if any of it fails.  The
         // handoff replaces the old bindings only once it cannot fail, so a
         // rejected exec leaves the running image and its resources intact.
-        if (!adopt_exec_bindings(*this, staging))
+        if (!exec::adopt_bindings(*this, staging))
             return false;
 
         replace_image(staging);
@@ -1935,7 +1935,7 @@ namespace astia::proc {
         // old bindings only once it cannot fail; until then the running
         // image, descriptors, and I/O epoch stay untouched so a rejected
         // exec leaves the process exactly as it was.
-        if (!adopt_exec_bindings(*this, staging))
+        if (!exec::adopt_bindings(*this, staging))
             co_return error_t::enospc;
 
         close_on_exec_descriptors();

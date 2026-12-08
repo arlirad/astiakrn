@@ -1614,7 +1614,7 @@ astia_add_arena_test(astia_exec_rollback_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/locks.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/mmap.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/exec.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/exec_hooks.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/hooks.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/tls_arena.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/fd_table.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
