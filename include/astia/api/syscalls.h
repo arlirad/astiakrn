@@ -39,8 +39,8 @@
 
 #include <stdint.h>
 
-#if !defined(__x86_64__) || UINTPTR_MAX != UINT64_MAX
-#error "Astia userspace ABI requires the x86_64 target"
+#if (!defined(__x86_64__) && !defined(__aarch64__)) || UINTPTR_MAX != UINT64_MAX
+#error "Astia userspace ABI requires a 64-bit x86_64 or aarch64 target"
 #endif
 
 #if defined(__cplusplus)

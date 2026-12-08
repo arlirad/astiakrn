@@ -36,14 +36,8 @@ INCLUDE_ALLOWLIST = {
         "user_layout dispatches to the AArch64 policy",
 }
 
-# AArch64 userspace is intentionally not implemented yet, so these headers
-# exercise their diagnostic instead of compiling successfully.
-INTENTIONAL_COMPILE_FAILURES = {
-    ("include/astia/arch/user_layout.hpp", "aarch64"):
-        "Unsupported AArch64 user-layout policy",
-    ("include/astia/arch/aarch64/user_layout.hpp", "aarch64"):
-        "Unsupported AArch64 user-layout policy",
-}
+# Headers that intentionally fail to compile for a given architecture.
+INTENTIONAL_COMPILE_FAILURES = {}
 
 
 @dataclass(frozen=True)
