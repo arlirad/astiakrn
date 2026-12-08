@@ -31,4 +31,10 @@ namespace astia::dev {
     /// its own backend uses this so graphical output stays visible on serial.
     bool                     console_mirror_putc(u8 byte);
     mm::shptr<fs::open_file> open_console(u32 flags);
+
+    /// Register a `/dev/console` tty node backed by `backend` and make it the
+    /// process console.  Platforms whose serial console is not a 16550 tty
+    /// driver (the AArch64 PL011) use this so process standard streams have a
+    /// real character device.
+    bool serial_console_init(console_backend* backend);
 } // namespace astia::dev

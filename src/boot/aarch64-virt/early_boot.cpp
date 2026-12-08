@@ -255,4 +255,12 @@ namespace astia::boot::aarch64::virt::early {
     const astia::boot::boot_info& info() {
         return boot_state().generic;
     }
+
+    const astia::boot::aarch64::virt::boot_info& platform_info() {
+        return boot_state().parsed;
+    }
+
+    astia::dev::console_backend* serial_console_backend() {
+        return &console_backend;
+    }
 } // namespace astia::boot::aarch64::virt::early
