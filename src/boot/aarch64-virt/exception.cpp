@@ -8,6 +8,7 @@
 #include "panic_format.hpp"
 #include "pl011.hpp"
 #include "psci.hpp"
+#include "smp.hpp"
 #include "timer.hpp"
 
 extern "C" char __vector_table[];
@@ -114,6 +115,12 @@ extern "C" void astia_aarch64_irq_entry(const exception_frame* frame) {
     namespace gicv3 = astia::arch::aarch64::gicv3;
     namespace irq   = astia::arch::aarch64::irq;
     namespace timer = astia::arch::aarch64::timer;
+
+    if (!astia::boot::aarch64::virt::smp::is_boot_cpu()) {
+        astia::boot::aarch64::virt::smp::handle_secondary_irq();
+
+        return;
+    }
 
     astia::arch::cpu::interrupt_enter();
 
