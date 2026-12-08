@@ -373,9 +373,25 @@ namespace astia::mm {
         usz  run   = 0;
         bool have  = false;
 
-        for (usz index = 0; index < _frame_count; ++index) {
+        // First-fit scan with a full-word skip: a bitmap word of all-used
+        // frames costs one load instead of 64 bit tests.  The order is still
+        // strictly first-fit, which the allocator contract and tests assert.
+        for (usz index = 0; index < _frame_count;) {
+            if ((index & 63u) == 0) {
+                const u64 word = _bitmap[index >> 6];
+
+                if (word == ~u64{0}) {
+                    index += 64;
+                    run = 0;
+
+                    continue;
+                }
+            }
+
             if (is_used(index)) {
                 run = 0;
+
+                ++index;
 
                 continue;
             }
@@ -393,6 +409,8 @@ namespace astia::mm {
 
                 run = 0;
             }
+
+            ++index;
         }
 
         if (!have)
