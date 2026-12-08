@@ -20,4 +20,8 @@ namespace astia::dev {
         return path != nullptr && path[0] == 'p' && path[1] == 't' && path[2] == 's' &&
                path[3] == '\0';
     }
+
+    bool pty_node_at(u64, char*, u32) {
+        return false;
+    }
 }

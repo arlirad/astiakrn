@@ -140,6 +140,12 @@ namespace astia::fs {
     /// device namespace is not active and -EBUSY for a stopping node.
     long lookup_device_node(const char* canonical, device_node_info& info);
 
+    /// Enumerate the active published names (canonical names and aliases) in
+    /// registry order.  `index` is a dense ordinal over active entries.
+    /// Returns 1 and fills `info` for an entry, 0 when the index is past the
+    /// last name, and -ENODEV while the device namespace is not active.
+    long enumerate_device_nodes(u64 index, device_node_info& info);
+
     /// Open a published node.  The returned lease is attached to open_file by
     /// the consuming filesystem so the registry can account for open handles.
     /// When `info` is given it describes the entry whose node is bound, so the
