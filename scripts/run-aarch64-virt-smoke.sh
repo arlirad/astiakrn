@@ -456,6 +456,18 @@ awk '
         exit !(sched_ok && routing && brk && sched_ok < routing && routing < brk)
     }
 ' "$log" || die "generic IRQ routing markers are out of order"
+grep -Fxq 'virtio: mmio=0x00000020' "$log" ||
+    die "virtio-mmio slot count is missing or unexpected"
+grep -Fxq 'virtio: blk=none' "$log" ||
+    die "virtio probe should report no block device without a disk"
+grep -Fxq 'ASTIA AARCH64 VIRT BOOT: VIRTIO PROBE OK' "$log" ||
+    die "virtio probe did not complete"
+awk '
+    /ASTIA AARCH64 VIRT BOOT: IRQ ROUTING OK/ { routing = NR }
+    /ASTIA AARCH64 VIRT BOOT: VIRTIO PROBE OK/ { virtio = NR }
+    /ASTIA AARCH64 VIRT BOOT: EXCEPTION SYNC/ { brk = NR }
+    END { exit !(routing && virtio && brk && routing < virtio && virtio < brk) }
+' "$log" || die "virtio probe is not ordered before the exception probe"
 awk '
     /ASTIA AARCH64 VIRT BOOT: SCHEDULER ARMED/ { armed = NR }
     /sched: A start/ { a_start = NR }
@@ -505,5 +517,39 @@ grep -Fq '[PANIC] stack trace:' "$log" ||
     die "panic report did not include a stack trace"
 grep -Fxq 'ASTIA AARCH64 VIRT BOOT: EXCEPTION HALT' "$log" ||
     die "synchronous exception did not halt cleanly"
+
+virtio_disk="${build}/virtio-disk.raw"
+virtio_log="${build}/qemu-virtio-smoke.log"
+
+dd if=/dev/zero of="$virtio_disk" bs=512 count=8 status=none
+printf 'ASTIAVIR' | dd of="$virtio_disk" bs=1 seek=0 conv=notrunc status=none
+
+set +e
+timeout "$timeout_seconds" "$qemu" \
+    -machine virt,secure=off,virtualization=off,gic-version=3 \
+    -cpu cortex-a57 \
+    -m 256M \
+    -smp 4 \
+    -display none \
+    -monitor none \
+    -serial stdio \
+    -no-reboot \
+    -drive if=none,file="$virtio_disk",format=raw,id=d0 \
+    -device virtio-blk-device,drive=d0 \
+    -kernel "$image" >"$virtio_log" 2>&1
+virtio_status=$?
+set -e
+
+[[ "$virtio_status" -eq 0 ]] ||
+    die "virtio QEMU run exited with status $virtio_status"
+
+grep -Eq '^virtio: blk=0x[0-9a-f]{16} capacity=0x0000000000000008$' \
+    "$virtio_log" || die "virtio block device was not found"
+grep -Fxq 'virtio: sector0=0x4153544941564952' "$virtio_log" ||
+    die "virtio block sector 0 did not match the fixture"
+grep -Fxq 'virtio: magic=ok' "$virtio_log" ||
+    die "virtio block magic check failed"
+grep -Fxq 'ASTIA AARCH64 VIRT BOOT: VIRTIO PROBE OK' "$virtio_log" ||
+    die "virtio block probe did not complete"
 
 printf '%s\n' 'aarch64 virt kernel smoke: PASS'

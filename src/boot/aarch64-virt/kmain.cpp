@@ -12,6 +12,7 @@
 #include "scheduler.hpp"
 #include "smp.hpp"
 #include "timer.hpp"
+#include "virtio_mmio.hpp"
 
 extern "C" char              __image_start[];
 extern "C" char              __image_end[];
@@ -183,8 +184,9 @@ namespace {
         console.write_line("");
     }
 
-    namespace sched = astia::boot::aarch64::virt::sched;
-    namespace smp   = astia::boot::aarch64::virt::smp;
+    namespace sched  = astia::boot::aarch64::virt::sched;
+    namespace smp    = astia::boot::aarch64::virt::smp;
+    namespace virtio = astia::boot::aarch64::virt::virtio;
 
     constexpr astia::u32 scheduler_sleep_ms = 20;
 
@@ -666,6 +668,41 @@ extern "C" [[noreturn]] void astia_aarch64_early_main(astia::u64 entry_x0) {
                             device_flags))
         fail(console, "GICv3 identity mapping failed");
 
+    for (astia::u32 index = 0; index < info.virtio_mmio_count; ++index) {
+        const virt::virtio_mmio_info& device = info.virtio_mmio[index];
+
+        const astia::u64 start = align_down(device.base, policy::page_size);
+        astia::u64       end   = 0;
+
+        if (!align_up(device.base + device.size, policy::page_size, end) || end <= start)
+            fail(console, "virtio-mmio region size is invalid");
+
+        const astia::u64 size = end - start;
+
+        if (!identity_range_supported(start, size))
+            fail(console, "virtio-mmio region exceeds the address policy");
+
+        if (gic_conflicts_with_ram(usable, start, size))
+            fail(console, "virtio-mmio region overlaps usable RAM");
+
+        if (ranges_overlap(start, size, image_start, image_size) ||
+            ranges_overlap(start, size, dtb_address, dtb_size) ||
+            ranges_overlap(start, size, stack_start, stack_size) ||
+            ranges_overlap(start, size, info.console.base, pl011_size) ||
+            ranges_overlap(start, size, info.gic.distributor_base,
+                           info.gic.distributor_size) ||
+            ranges_overlap(start, size, info.gic.redistributor_base,
+                           info.gic.redistributor_size))
+            fail(console, "virtio-mmio region overlaps a trusted boot range");
+
+        if (!map_identity_pages(map, start, size, device_flags))
+            fail(console, "virtio-mmio identity mapping failed");
+
+        if (map.translate(device.base) != device.base || !map.writable(start) ||
+            map.executable(start))
+            fail(console, "virtio-mmio map verification failed");
+    }
+
     if (map.translate(dtb_address) != dtb_address ||
         map.translate(image_start) != image_start ||
         map.translate(vector_start) != vector_start ||
@@ -1054,6 +1091,38 @@ extern "C" [[noreturn]] void astia_aarch64_early_main(astia::u64 entry_x0) {
         fail(console, "generic IRQ routing proof failed");
 
     console.write_line("ASTIA AARCH64 VIRT BOOT: IRQ ROUTING OK");
+
+    write_line_field(console, "virtio: mmio=", info.virtio_mmio_count, 8);
+
+    virtio::block_info virtio_block{};
+
+    if (virtio::init_block(info.virtio_mmio, info.virtio_mmio_count, virtio_block)) {
+        write_field(console, "virtio: blk=", virtio_block.base, 16);
+        write_field(console, " capacity=", virtio_block.capacity_sectors, 16);
+        console.write_line("");
+
+        astia::u8 sector[512]{};
+
+        if (!virtio::read_sector(virtio_block, 0, sector))
+            fail(console, "virtio block sector read failed");
+
+        astia::u64 magic = 0;
+
+        for (astia::u32 index = 0; index < 8; ++index) {
+            magic = (magic << 8) | sector[index];
+        }
+
+        constexpr astia::u64 expected_magic = 0x4153544941564952ULL; // "ASTIAVIR"
+
+        write_line_field(console, "virtio: sector0=", magic, 16);
+        console.write_line(magic == expected_magic ? "virtio: magic=ok"
+                                                   : "virtio: magic=no");
+    }
+    else {
+        console.write_line("virtio: blk=none");
+    }
+
+    console.write_line("ASTIA AARCH64 VIRT BOOT: VIRTIO PROBE OK");
 
     constexpr astia::u64 brk_far_sentinel = 0x5a5a5a5a5a5a5a5aULL;
 
