@@ -19,6 +19,14 @@ namespace astia::arch {
         asm volatile("wbinvd" ::: "memory");
     }
 
+    void cpu::store_fence() noexcept {
+        asm volatile("sfence" ::: "memory");
+    }
+
+    void cpu::full_fence() noexcept {
+        asm volatile("mfence" ::: "memory");
+    }
+
     void cpu::interrupts() {
         // "memory" so surrounding loads/stores cannot be hoisted across the
         // point interrupts become visible again.
