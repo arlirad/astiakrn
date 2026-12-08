@@ -1,8 +1,8 @@
 #include <astia/mm/share.hpp>
 
-#include <new>
-
 #include "tmpfs_internal.hpp"
+
+#include <new>
 
 namespace astia::fs::filesystems {
     using tmpfs_detail::copy_parent;
@@ -75,9 +75,8 @@ namespace astia::fs::filesystems {
         if (!_growable || capacity >= tmpfs_max_entries)
             return nullptr;
 
-        const u32 next = capacity > tmpfs_max_entries / 2
-                             ? tmpfs_max_entries
-                             : capacity * 2;
+        const u32 next =
+            capacity > tmpfs_max_entries / 2 ? tmpfs_max_entries : capacity * 2;
 
         if (next <= capacity)
             return nullptr;
@@ -86,8 +85,9 @@ namespace astia::fs::filesystems {
         if (grown == nullptr)
             return nullptr;
 
-        for (u32 i = 0; i < capacity; ++i)
+        for (u32 i = 0; i < capacity; ++i) {
             grown[i] = entry_table()[i];
+        }
 
         if (_entries != nullptr)
             delete[] _entries;
