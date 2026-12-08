@@ -80,23 +80,23 @@ run_case() {
     cat "$case_log"
     test "$status" -eq 1
     sh "$root/modules/assert-module-load.sh" "$case_log" mod/nvme.km
-    grep -qF 'nvme: namespace count=2' "$case_log"
-    grep -qF 'nvme: namespace 1 ok' "$case_log"
-    grep -qF 'nvme: namespace 2 ok' "$case_log"
-    grep -qF 'nvme: known sector ok' "$case_log"
-    grep -qF 'nvme: write flush reopen ok' "$case_log"
-    grep -qF 'nvme: controller reset' "$case_log"
-    grep -qF 'nvme: controller recovery ok' "$case_log"
-    grep -qF 'nvme: reset recovery persistence ok' "$case_log"
-    grep -qF 'nvme: reset recovery error path' "$case_log"
+    grep -qF 'nvme::namespace: count=2' "$case_log"
+    grep -qF 'nvme::selftest: namespace 1 ok' "$case_log"
+    grep -qF 'nvme::selftest: namespace 2 ok' "$case_log"
+    grep -qF 'nvme::selftest: known sector ok' "$case_log"
+    grep -qF 'nvme::selftest: write flush reopen ok' "$case_log"
+    grep -qF 'nvme::controller: reset' "$case_log"
+    grep -qF 'nvme::controller: recovery ok' "$case_log"
+    grep -qF 'nvme::selftest: reset recovery persistence ok' "$case_log"
+    grep -qF 'nvme::selftest: reset recovery error path' "$case_log"
     if test "$force_polling" = OFF; then
-        grep -qF 'nvme: msix enabled' "$case_log"
-        grep -qF 'nvme: msix interrupt path' "$case_log"
-        grep -qF 'nvme: async completion' "$case_log"
+        grep -qF 'nvme::controller: msix enabled' "$case_log"
+        grep -qF 'nvme::selftest: msix interrupt path' "$case_log"
+        grep -qF 'nvme::selftest: async completion' "$case_log"
     else
-        grep -qF 'nvme: polling fallback' "$case_log"
-        ! grep -qF 'nvme: msix enabled' "$case_log"
-        grep -qF 'nvme: async polling fallback' "$case_log"
+        grep -qF 'nvme::controller: polling fallback' "$case_log"
+        ! grep -qF 'nvme::controller: msix enabled' "$case_log"
+        grep -qF 'nvme::selftest: async polling fallback' "$case_log"
     fi
 }
 

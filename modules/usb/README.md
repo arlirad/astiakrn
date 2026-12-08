@@ -36,7 +36,7 @@ synthetic xHCI register image and exercises setup, TRB, ring, cancellation,
 descriptor, keyboard lifecycle, report, keymap, modifier, and rollover paths.
 `usb_keyboard_qemu` builds a GRUB Multiboot2 ISO containing the module and a
 `/dev/ttv0` reader, boots it with `qemu-system-x86_64`, waits for
-`usb: keyboard ready` and `USB_READY`, injects `a`, `b`, `c`, Enter through
+`usb::hid: ready` and `USB_READY`, injects `a`, `b`, `c`, Enter through
 QMP, and requires `USB_KEYS:abc` from the reader. It attaches a QEMU
 `qemu-xhci` controller and `usb-kbd` device, so it exercises the complete
 enumeration → HID boot protocol → interrupt polling → tty path. The
