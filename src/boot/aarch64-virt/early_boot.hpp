@@ -11,8 +11,9 @@ namespace astia::dev {
 namespace astia::boot::aarch64::virt::early {
     /// Parse the DTB at the trusted RAM base, build and activate the identity
     /// kernel page map, register the PL011 diagnostic console, and fill the
-    /// bootloader-agnostic boot info.
-    bool prepare();
+    /// bootloader-agnostic boot info.  `dtb_hint` is the pointer a boot
+    /// protocol handed over in x0; it is used when it holds a valid FDT.
+    bool prepare(astia::u64 dtb_hint = 0);
 
     /// Boot info produced by prepare(); valid for the life of the kernel.
     const astia::boot::boot_info& info();

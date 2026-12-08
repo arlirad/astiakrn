@@ -130,13 +130,35 @@ namespace astia::boot::aarch64::virt::early {
 
             return true;
         }
+
+        constexpr u64 dtb_magic = 0xd00dfeedull;
+
+        /// A boot protocol may hand over the FDT pointer in x0; trust it only
+        /// when the magic says it really is an FDT.
+        auto fdt_at = [](u64 address) {
+            // Only RAM can hold the blob; a stale or non-RAM pointer must not
+            // be dereferenced before the MMU is up.
+            if (address == 0 || (address & 7u) != 0 || address < ram_base ||
+                address >= ram_base + 0x80000000ull)
+                return false;
+
+            const auto* bytes = reinterpret_cast<const u8*>(address);
+
+            const u64 magic = (static_cast<u64>(bytes[0]) << 24) |
+                              (static_cast<u64>(bytes[1]) << 16) |
+                              (static_cast<u64>(bytes[2]) << 8) | bytes[3];
+
+            return magic == dtb_magic;
+        };
     } // namespace
 
-    bool prepare() {
+    bool prepare(u64 dtb_hint) {
         state& st = boot_state();
 
+        const u64 dtb_base = fdt_at(dtb_hint) ? dtb_hint : dtb_address;
+
         const fdt::error parse_error =
-            fdt::parse(reinterpret_cast<const u8*>(dtb_address), dtb_window_size,
+            fdt::parse(reinterpret_cast<const u8*>(dtb_base), dtb_window_size,
                        fdt::console_policy{pl011_base, pl011_size}, st.parsed);
 
         if (parse_error != fdt::error::none)
@@ -186,7 +208,7 @@ namespace astia::boot::aarch64::virt::early {
         if (!align_up(st.parsed.dtb_size, page_size, dtb_size) || dtb_size == 0)
             return false;
 
-        if (!map_region(st.map, dtb_address, dtb_size, read_only_flags))
+        if (!map_region(st.map, dtb_base, dtb_size, read_only_flags))
             return false;
 
         if (!map_region(st.map, st.parsed.console.base, pl011_size, device_flags))
@@ -221,8 +243,7 @@ namespace astia::boot::aarch64::virt::early {
 
         (void) st.generic.memory.try_add(image_start, image_size,
                                          mm::memory_type::reserved);
-        (void) st.generic.memory.try_add(dtb_address, dtb_size,
-                                         mm::memory_type::reserved);
+        (void) st.generic.memory.try_add(dtb_base, dtb_size, mm::memory_type::reserved);
 
         // The frame allocator reserves `boot_data` plus the kernel image; mark
         // the DTB there so the heap's backing frames never zero a read-only
