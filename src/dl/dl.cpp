@@ -421,10 +421,6 @@ namespace astia::dl {
             co_return exec::interpreter_info{mapped.value.base, mapped.value.entry};
         }
 
-        void release_bindings(process& target) {
-            release(target);
-        }
-
         bool adopt_bindings(process& target, process& staging) {
             return adopt(target, staging);
         }
@@ -434,7 +430,7 @@ namespace astia::dl {
         if (g_rows == nullptr)
             g_rows = ::new (g_rows_storage) row_registry;
 
-        if (!exec::register_hooks({&load_for_exec, &release_bindings, &adopt_bindings}))
+        if (!exec::register_hooks({&load_for_exec, &adopt_bindings}))
             return false;
 
         proc::events::teardown::add("dl", core::hook::priority::late,

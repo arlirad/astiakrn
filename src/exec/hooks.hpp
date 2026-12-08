@@ -22,9 +22,6 @@ namespace astia::exec {
         /// Resolve `path` and map it into `target` as its interpreter.
         core::task<interpreter_info> (*interpreter)(proc::process& target,
                                                     const char*    path) = nullptr;
-        /// Drop the target's old library bindings when it is torn down
-        /// without being replaced.
-        void (*release_bindings)(proc::process& target) = nullptr;
         /// Move the staging process's bindings onto the process that
         /// replaces it.  The target's old bindings are released only as
         /// part of a successful handoff; on false the target is unchanged
@@ -36,6 +33,5 @@ namespace astia::exec {
 
     core::task<interpreter_info> load_interpreter(proc::process& target,
                                                   const char*    path);
-    void                         release_bindings(proc::process& target);
     bool adopt_bindings(proc::process& target, proc::process& staging);
 } // namespace astia::exec
