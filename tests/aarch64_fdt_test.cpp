@@ -234,9 +234,28 @@ namespace {
         builder.property_string("stdout-path", "serial0");
         builder.end_node();
 
+        builder.begin_node("cpus");
+        builder.property_u32("#address-cells", 1);
+        builder.property_u32("#size-cells", 0);
+
+        builder.begin_node("cpu@0");
+        builder.property_string("device_type", "cpu");
+        builder.property_u32("reg", 0);
+        builder.property_string("enable-method", "psci");
+        builder.end_node();
+
+        builder.begin_node("cpu@1");
+        builder.property_string("device_type", "cpu");
+        builder.property_u32("reg", 1);
+        builder.property_string("enable-method", "psci");
+        builder.end_node();
+
+        builder.end_node();
+
         builder.begin_node("psci");
         builder.property_string("method", "smc");
         builder.property_u32("psci_version", 0x00010001);
+        builder.property_u32("cpu_on", 0xc4000003);
         builder.end_node();
 
         builder.end_node();
@@ -267,6 +286,10 @@ namespace {
         ASTIA_CHECK(info.psci.present);
         ASTIA_CHECK(info.psci.smc);
         ASTIA_CHECK(info.psci.version == 0x00010001);
+        ASTIA_CHECK(info.psci.cpu_on_function == 0xc4000003);
+        ASTIA_CHECK(info.cpu_count == 2);
+        ASTIA_CHECK(info.cpus[0].mpidr == 0);
+        ASTIA_CHECK(info.cpus[1].mpidr == 1);
     }
 
     ASTIA_TEST(aarch64_fdt_parses_unaligned_blob) {
@@ -994,5 +1017,52 @@ namespace {
 
         ASTIA_CHECK(fdt::parse(blob, blob_capacity, trusted_console, info) ==
                     fdt::error::bad_gic);
+    }
+
+    ASTIA_TEST(aarch64_fdt_counts_only_psci_cpus) {
+        alignas(8) u8 blob[blob_capacity]{};
+        dtb_builder   builder;
+
+        builder.begin_node("");
+        builder.property_u32("#address-cells", 2);
+        builder.property_u32("#size-cells", 2);
+
+        builder.begin_node("memory@40000000");
+        builder.property_string("device_type", "memory");
+        builder.property_cells("reg", 2, 2, 0x40000000ULL, 0x10000000ULL);
+        builder.end_node();
+
+        builder.begin_node("cpus");
+        builder.property_u32("#address-cells", 1);
+        builder.property_u32("#size-cells", 0);
+
+        builder.begin_node("cpu@0");
+        builder.property_string("device_type", "cpu");
+        builder.property_u32("reg", 0);
+        builder.property_string("enable-method", "psci");
+        builder.end_node();
+
+        builder.begin_node("cpu@1");
+        builder.property_string("device_type", "cpu");
+        builder.property_u32("reg", 1);
+        builder.property_string("enable-method", "spin-table");
+        builder.end_node();
+
+        builder.begin_node("cpu@2");
+        builder.property_string("device_type", "cpu");
+        builder.property_u32("reg", 2);
+        builder.end_node();
+
+        builder.end_node();
+        builder.end_node();
+        builder.end_structure();
+        (void) builder.build(blob);
+
+        virt::boot_info info{};
+
+        ASTIA_CHECK(fdt::parse(blob, blob_capacity, trusted_console, info) ==
+                    fdt::error::none);
+        ASTIA_CHECK(info.cpu_count == 1);
+        ASTIA_CHECK(info.cpus[0].mpidr == 0);
     }
 } // namespace

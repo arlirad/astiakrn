@@ -125,7 +125,11 @@ namespace astia::arch::aarch64::gicv3 {
                (u64{(affinity >> 24) & 0xff} << 48) | rs;
     }
 
-    error                initialize(const boot_config& config, init_result& result);
+    error initialize(const boot_config& config, init_result& result);
+    /// Configure the calling CPU's redistributor and CPU interface.  The
+    /// distributor must already be enabled by the boot CPU, so a secondary
+    /// only touches its own redistributor and the ICC_* system registers.
+    error                initialize_cpu(const region& redistributor, init_result& result);
     void                 trigger_self_sgi();
     irq::dispatch_result acknowledge_and_complete();
 } // namespace astia::arch::aarch64::gicv3

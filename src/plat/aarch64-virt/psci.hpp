@@ -5,7 +5,7 @@
 namespace astia::plat::aarch64_virt::psci {
     /// Select the conduit and version parsed from the device tree.  The
     /// default is HVC, matching the QEMU virt firmware contract.
-    void configure(bool smc, u32 version);
+    void configure(bool smc, u32 version, u64 cpu_on_function);
 
     bool configured_smc();
     u32  version();

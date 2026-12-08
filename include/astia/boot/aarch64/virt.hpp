@@ -5,6 +5,7 @@
 
 namespace astia::boot::aarch64::virt {
     inline constexpr usz console_path_capacity = 256;
+    inline constexpr u32 max_cpus              = 8;
 
     enum class console_source : u8 {
         device_tree,
@@ -27,10 +28,17 @@ namespace astia::boot::aarch64::virt {
         bool present               = false;
     };
 
+    struct cpu_info {
+        u64 mpidr = 0;
+    };
+
     struct psci_info {
         bool present = false;
         bool smc     = false; ///< true for the SMC conduit, false for HVC.
         u32  version = 0;
+        /// Function ID from the /psci `cpu_on` property, defaulting to the
+        /// PSCI 0.1 32-bit call when the firmware omits it.
+        u64 cpu_on_function = 0x84000003ULL;
     };
 
     /// Typed boundary between the flattened device tree and the AArch64 early
@@ -45,5 +53,7 @@ namespace astia::boot::aarch64::virt {
         console_info console; ///< Boot console selected from /chosen or platform default.
         gic_info     gic;     ///< Validated GICv3 distributor/redistributor windows.
         psci_info    psci;    ///< /psci conduit and version.
+        cpu_info     cpus[max_cpus]; ///< CPUs whose enable-method is psci.
+        u32          cpu_count = 0;
     };
 } // namespace astia::boot::aarch64::virt

@@ -116,7 +116,7 @@ timeout "$timeout_seconds" "$qemu" \
     -machine virt,secure=off,virtualization=off,gic-version=3 \
     -cpu cortex-a57 \
     -m 256M \
-    -smp 1 \
+    -smp 4 \
     -display none \
     -monitor none \
     -serial stdio \
@@ -193,6 +193,30 @@ grep -Fxq 'gic: self-sgi=0x0000000f' "$log" ||
     die "reserved self-SGI ID is missing or unexpected"
 grep -Fxq 'ASTIA AARCH64 VIRT BOOT: GIC READY' "$log" ||
     die "GICv3 initialization did not complete"
+grep -Fxq 'smp: discovered=0x00000004' "$log" ||
+    die "SMP did not discover four CPUs"
+grep -Fxq 'smp: online=0x00000004' "$log" ||
+    die "SMP did not bring every CPU online"
+grep -Fxq \
+    'smp: cpu=0x00000000 mpidr=0x0000000000000000 affinity=0x00000000 gicr=0x00000000080a0000' \
+    "$log" || die "boot CPU SMP row is missing or unexpected"
+grep -Fxq \
+    'smp: cpu=0x00000001 mpidr=0x0000000080000001 affinity=0x00000001 gicr=0x00000000080c0000' \
+    "$log" || die "CPU 1 SMP row is missing or unexpected"
+grep -Fxq \
+    'smp: cpu=0x00000002 mpidr=0x0000000080000002 affinity=0x00000002 gicr=0x00000000080e0000' \
+    "$log" || die "CPU 2 SMP row is missing or unexpected"
+grep -Fxq \
+    'smp: cpu=0x00000003 mpidr=0x0000000080000003 affinity=0x00000003 gicr=0x0000000008100000' \
+    "$log" || die "CPU 3 SMP row is missing or unexpected"
+grep -Fxq 'ASTIA AARCH64 VIRT BOOT: SMP OK' "$log" ||
+    die "secondary CPU bring-up did not complete"
+awk '
+    /ASTIA AARCH64 VIRT BOOT: GIC READY/ { ready = NR }
+    /ASTIA AARCH64 VIRT BOOT: SMP OK/ { smp = NR }
+    /ASTIA AARCH64 VIRT BOOT: LOCAL IRQ REGISTERED/ { registered = NR }
+    END { exit !(ready && smp && registered && ready < smp && smp < registered) }
+' "$log" || die "SMP bring-up is not ordered between GIC and local IRQ setup"
 grep -Fxq 'gic: local-sgi=0x0000000f' "$log" ||
     die "local self-SGI registration ID is missing or unexpected"
 grep -Fxq 'gic: local-timer=0x0000001e' "$log" ||
