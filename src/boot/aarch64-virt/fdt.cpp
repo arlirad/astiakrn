@@ -201,6 +201,7 @@ namespace astia::boot::aarch64::fdt {
             bool          device_type_memory      = false;
             bool          is_cpu                  = false;
             bool          enable_psci             = false;
+            bool          is_virtio_mmio          = false;
             u32           interrupt_cells         = 0;
             u32           redistributor_regions   = gic_redistributor_regions;
             address_range memory_ranges[max_memory_ranges_per_node]{};
@@ -470,6 +471,7 @@ namespace astia::boot::aarch64::fdt {
                 frame.device_type_memory      = false;
                 frame.is_cpu                  = false;
                 frame.enable_psci             = false;
+                frame.is_virtio_mmio          = false;
                 frame.interrupt_cells         = 0;
                 frame.redistributor_regions   = gic_redistributor_regions;
                 frame.memory_range_count      = 0;
@@ -564,6 +566,15 @@ namespace astia::boot::aarch64::fdt {
                         return error::too_many_regions;
 
                     info_.cpus[info_.cpu_count++] = {frame.register_base};
+                }
+
+                if (frame.is_virtio_mmio && frame.has_register &&
+                    frame.register_size != 0 && frame.register_size <= 0xffffffffULL) {
+                    if (info_.virtio_mmio_count >= virt::max_virtio_mmio)
+                        return error::too_many_regions;
+
+                    info_.virtio_mmio[info_.virtio_mmio_count++] = {
+                        frame.register_base, static_cast<u32>(frame.register_size)};
                 }
 
                 if (path_is_memory() && frame.device_type_memory) {
@@ -754,6 +765,8 @@ namespace astia::boot::aarch64::fdt {
                         list_contains_text(value, length, "arm,cortex-a15-gic") ||
                         list_contains_text(value, length, "arm,gic-400") ||
                         list_contains_text(value, length, "arm,gic-v2");
+                    frame.is_virtio_mmio =
+                        list_contains_text(value, length, "virtio,mmio");
 
                     return error::none;
                 }

@@ -5,6 +5,7 @@ add_executable(astiakrn
         scheduler.cpp
         smp.cpp
         smp_entry.S
+        virtio_mmio.cpp
 )
 
 target_include_directories(astiakrn PRIVATE

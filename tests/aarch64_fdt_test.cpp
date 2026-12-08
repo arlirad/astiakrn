@@ -1019,6 +1019,44 @@ namespace {
                     fdt::error::bad_gic);
     }
 
+    ASTIA_TEST(aarch64_fdt_collects_virtio_mmio) {
+        alignas(8) u8 blob[blob_capacity]{};
+        dtb_builder   builder;
+
+        builder.begin_node("");
+        builder.property_u32("#address-cells", 2);
+        builder.property_u32("#size-cells", 2);
+
+        builder.begin_node("memory@40000000");
+        builder.property_string("device_type", "memory");
+        builder.property_cells("reg", 2, 2, 0x40000000ULL, 0x10000000ULL);
+        builder.end_node();
+
+        builder.begin_node("virtio_mmio@a000000");
+        builder.property_string("compatible", "virtio,mmio");
+        builder.property_cells("reg", 2, 2, 0x0a000000ULL, 0x200ULL);
+        builder.end_node();
+
+        builder.begin_node("virtio_mmio@a000200");
+        builder.property_string("compatible", "virtio,mmio");
+        builder.property_cells("reg", 2, 2, 0x0a000200ULL, 0x200ULL);
+        builder.end_node();
+
+        builder.end_node();
+        builder.end_structure();
+        (void) builder.build(blob);
+
+        virt::boot_info info{};
+
+        ASTIA_CHECK(fdt::parse(blob, blob_capacity, trusted_console, info) ==
+                    fdt::error::none);
+        ASTIA_CHECK(info.virtio_mmio_count == 2);
+        ASTIA_CHECK(info.virtio_mmio[0].base == 0x0a000000ULL);
+        ASTIA_CHECK(info.virtio_mmio[0].size == 0x200U);
+        ASTIA_CHECK(info.virtio_mmio[1].base == 0x0a000200ULL);
+        ASTIA_CHECK(info.virtio_mmio[1].size == 0x200U);
+    }
+
     ASTIA_TEST(aarch64_fdt_counts_only_psci_cpus) {
         alignas(8) u8 blob[blob_capacity]{};
         dtb_builder   builder;
