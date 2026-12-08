@@ -1,0 +1,241 @@
+#include "early_boot.hpp"
+
+#include <astia/arch/page_map.hpp>
+#include <astia/boot/aarch64/fdt.hpp>
+
+#include "board.hpp"
+#include "boot_handoff.hpp"
+#include "console.hpp"
+
+extern "C" char __image_start[];
+extern "C" char __image_end[];
+extern "C" char __stack_bottom[];
+extern "C" char __stack_top[];
+
+namespace astia::boot::aarch64::virt::early {
+    namespace {
+        using namespace astia::plat::aarch64_virt;
+
+        using astia::arch::page_flags;
+        using astia::arch::page_map;
+
+        constexpr u64 page_size       = 4096;
+        constexpr u64 block_2m        = 2ull * 1024 * 1024;
+        constexpr u32 pl011_tx_full   = 1u << 5;
+        constexpr u32 pl011_fr_offset = 0x18;
+
+        constexpr page_flags ram_flags =
+            page_flags::present | page_flags::writable | page_flags::no_execute;
+        constexpr page_flags image_flags = page_flags::present | page_flags::writable;
+        constexpr page_flags stack_flags =
+            page_flags::present | page_flags::writable | page_flags::no_execute;
+        constexpr page_flags read_only_flags =
+            page_flags::present | page_flags::no_execute;
+        constexpr page_flags device_flags =
+            page_flags::present | page_flags::writable | page_flags::device;
+
+        struct state {
+            page_map               map;
+            boot_info              parsed;
+            astia::boot::boot_info generic;
+        };
+
+        state& boot_state() {
+            static state value{};
+
+            return value;
+        }
+
+        class pl011_console_backend final : public astia::dev::console_backend {
+            public:
+            void set_base(u64 base) {
+                base_ = base;
+            }
+
+            bool write_byte(astia::u8 byte) override {
+                if (base_ == 0)
+                    return false;
+
+                auto* data = reinterpret_cast<volatile astia::u32*>(base_);
+                auto* status =
+                    reinterpret_cast<volatile astia::u32*>(base_ + pl011_fr_offset);
+
+                for (astia::u32 spin = 0; spin < 1000000; ++spin) {
+                    if ((*status & pl011_tx_full) == 0)
+                        break;
+                }
+
+                *data = byte;
+
+                return true;
+            }
+
+            private:
+            u64 base_ = 0;
+        };
+
+        pl011_console_backend console_backend{};
+
+        [[nodiscard]] bool align_up(u64 value, u64 alignment, u64& result) {
+            const u64 mask = alignment - 1;
+
+            if (value > ~u64{0} - mask)
+                return false;
+
+            result = (value + mask) & ~mask;
+
+            return true;
+        }
+
+        [[nodiscard]] u64 align_down(u64 value, u64 alignment) {
+            return value & ~(alignment - 1);
+        }
+
+        /// Identity-map [base, base+size) with 2 MiB blocks where possible and
+        /// 4 KiB pages at the edges.  `flags` selects RAM versus device policy.
+        [[nodiscard]] bool map_region(page_map& map, u64 base, u64 size,
+                                      page_flags flags) {
+            if (size == 0)
+                return true;
+
+            const u64 start = align_down(base, page_size);
+            u64       end   = 0;
+
+            if (!align_up(base + size, page_size, end) || end <= start)
+                return false;
+
+            u64 address = start;
+
+            while (address < end && (address & (block_2m - 1)) != 0) {
+                if (!map.map_4k(address, address, flags))
+                    return false;
+
+                address += page_size;
+            }
+
+            while (end - address >= block_2m) {
+                if (!map.map_2m(address, address, flags))
+                    return false;
+
+                address += block_2m;
+            }
+
+            while (address < end) {
+                if (!map.map_4k(address, address, flags))
+                    return false;
+
+                address += page_size;
+            }
+
+            return true;
+        }
+    } // namespace
+
+    bool prepare() {
+        state& st = boot_state();
+
+        const fdt::error parse_error =
+            fdt::parse(reinterpret_cast<const u8*>(dtb_address), dtb_window_size,
+                       fdt::console_policy{pl011_base, pl011_size}, st.parsed);
+
+        if (parse_error != fdt::error::none)
+            return false;
+
+        st.map = page_map::create();
+
+        if (!st.map.valid())
+            return false;
+
+        for (usz index = 0; index < st.parsed.memory.count(); ++index) {
+            const mm::memory_region& region = st.parsed.memory[index];
+
+            if (region.type != mm::memory_type::usable)
+                continue;
+
+            if (!map_region(st.map, region.base, region.size, ram_flags))
+                return false;
+        }
+
+        const u64 image_start =
+            align_down(reinterpret_cast<u64>(__image_start), page_size);
+        u64 image_end = 0;
+
+        if (!align_up(reinterpret_cast<u64>(__image_end), page_size, image_end) ||
+            image_end <= image_start)
+            return false;
+
+        const u64 image_size = image_end - image_start;
+
+        if (!map_region(st.map, image_start, image_size, image_flags))
+            return false;
+
+        const u64 stack_start =
+            align_down(reinterpret_cast<u64>(__stack_bottom), page_size);
+        u64 stack_end = 0;
+
+        if (!align_up(reinterpret_cast<u64>(__stack_top), page_size, stack_end) ||
+            stack_end <= stack_start)
+            return false;
+
+        if (!map_region(st.map, stack_start, stack_end - stack_start, stack_flags))
+            return false;
+
+        u64 dtb_size = 0;
+
+        if (!align_up(st.parsed.dtb_size, page_size, dtb_size) || dtb_size == 0)
+            return false;
+
+        if (!map_region(st.map, dtb_address, dtb_size, read_only_flags))
+            return false;
+
+        if (!map_region(st.map, st.parsed.console.base, pl011_size, device_flags))
+            return false;
+
+        if (st.parsed.gic.present) {
+            if (!map_region(st.map, st.parsed.gic.distributor_base,
+                            st.parsed.gic.distributor_size, device_flags) ||
+                !map_region(st.map, st.parsed.gic.redistributor_base,
+                            st.parsed.gic.redistributor_size, device_flags))
+                return false;
+        }
+
+        for (u32 index = 0; index < st.parsed.virtio_mmio_count; ++index) {
+            const virtio_mmio_info& device = st.parsed.virtio_mmio[index];
+
+            if (!map_region(st.map, device.base, device.size, device_flags))
+                return false;
+        }
+
+        if (st.parsed.pci.present) {
+            if (!map_region(st.map, st.parsed.pci.base, st.parsed.pci.size, device_flags))
+                return false;
+        }
+
+        *astia::arch::kernel_page_map() = static_cast<page_map&&>(st.map);
+
+        astia::arch::kernel_page_map()->activate();
+
+        if (!fill_boot_info(st.parsed, st.generic))
+            return false;
+
+        (void) st.generic.memory.try_add(image_start, image_size,
+                                         mm::memory_type::reserved);
+        (void) st.generic.memory.try_add(dtb_address, dtb_size,
+                                         mm::memory_type::reserved);
+
+        // The frame allocator reserves `boot_data` plus the kernel image; mark
+        // the DTB there so the heap's backing frames never zero a read-only
+        // DTB page.
+        st.generic.boot_data.paddr = dtb_address;
+        st.generic.boot_data.size  = dtb_size;
+
+        console_backend.set_base(st.parsed.console.base);
+        (void) astia::dev::register_console("/dev/ttyS0", &console_backend);
+
+        return true;
+    }
+
+    const astia::boot::boot_info& info() {
+        return boot_state().generic;
+    }
+} // namespace astia::boot::aarch64::virt::early
