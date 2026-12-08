@@ -3,6 +3,7 @@
 #include <astia/api/syscalls.h>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/arch/timer.hpp>
+#include <astia/atomic.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/fs/contracts.hpp>
 #include <astia/fs/open_file.hpp>
@@ -203,8 +204,22 @@ namespace astia::fs {
             u64          _next_ticket = 0;
         };
 
-        core::spinlock  g_waiter_lock;
-        waiter_registry g_waiters;
+        core::spinlock     g_waiter_lock;
+        waiter_registry    g_waiters;
+        astia::atomic<u32> g_active_waits{0};
+
+        /// The readiness and tick hooks run for every device event and every
+        /// timer tick; with no epoll wait in flight they must stay a single
+        /// atomic load, not a lock and a stack array.
+        struct active_wait_guard {
+            active_wait_guard() {
+                g_active_waits.fetch_add(1, astia::memory_order::acq_rel);
+            }
+
+            ~active_wait_guard() {
+                g_active_waits.fetch_sub(1, astia::memory_order::acq_rel);
+            }
+        };
     } // namespace
 
     class epoll_file final : public file, public pollable {
@@ -466,10 +481,16 @@ namespace astia::fs {
 } // namespace astia::fs
 
 extern "C" void astia_readiness_notify() {
+    if (astia::fs::g_active_waits.load(astia::memory_order::acquire) == 0)
+        return;
+
     astia::fs::wake_waiters();
 }
 
 extern "C" void astia_epoll_expire_waiters(astia::u64 now_ticks) {
+    if (astia::fs::g_active_waits.load(astia::memory_order::acquire) == 0)
+        return;
+
     astia::fs::waiter_wake entries[astia::fs::epoll_waiter_slots];
     astia::u32             count;
 
@@ -591,6 +612,8 @@ namespace astia::fs::syscalls {
 
             if (owner == nullptr || self == nullptr)
                 co_return -ESRCH;
+
+            const active_wait_guard active;
 
             if (raw_maxevents <= 0)
                 co_return -EINVAL;
