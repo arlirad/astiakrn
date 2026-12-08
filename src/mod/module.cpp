@@ -9,6 +9,7 @@
 #include <astia/api/aio.h>
 #include <astia/api/errno.h>
 #include <astia/arch/cpu.hpp>
+#include <astia/arch/page_map.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
 #include <astia/core/completion.hpp>
@@ -601,6 +602,21 @@ namespace astia::mod {
 
             if (phys == fa::invalid_frame)
                 return nullptr;
+
+            // The early RAM mapping is non-executable; module text must be
+            // executable (and data writable) for the entry call and code.
+            constexpr u64 image_page = 4096;
+
+            for (u64 offset = 0; offset < frames * fa::frame_size; offset += image_page) {
+                if (!astia::arch::kernel_page_map()->map_4k(
+                        phys + offset, phys + offset,
+                        astia::arch::page_flags::present |
+                            astia::arch::page_flags::writable)) {
+                    mm::kernel_frames().release(phys, frames);
+
+                    return nullptr;
+                }
+            }
 
             void* image = mm::kernel_frames().to_virt(phys);
             if (image == nullptr) {

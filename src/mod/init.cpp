@@ -155,8 +155,11 @@ namespace astia::mod {
                 return true;
             }
 
-            if (load_image(image, options, id) != module_error::ok) {
-                logs::error("required devfs module failed to load");
+            const module_error load_error = load_image(image, options, id);
+
+            if (load_error != module_error::ok) {
+                logs::error("required devfs module failed to load: error=%d",
+                            static_cast<int>(load_error));
 
                 log::flush();
 

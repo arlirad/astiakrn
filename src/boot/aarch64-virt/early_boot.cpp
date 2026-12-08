@@ -11,6 +11,7 @@ extern "C" char __image_start[];
 extern "C" char __image_end[];
 extern "C" char __stack_bottom[];
 extern "C" char __stack_top[];
+extern "C" char __vector_table[];
 
 namespace astia::boot::aarch64::virt::early {
     namespace {
@@ -231,6 +232,22 @@ namespace astia::boot::aarch64::virt::early {
 
         console_backend.set_base(st.parsed.console.base);
         (void) astia::dev::register_console("/dev/ttyS0", &console_backend);
+
+        // Enable FP/SIMD at EL1 and EL0.  The compiler may emit NEON for
+        // library code (memset/memcpy and struct copies) even with no float
+        // in the source; leaving CPACR_EL1.FPEN clear traps those
+        // instructions as undefined.
+        u64 cpacr = 0;
+
+        __asm__ volatile("mrs %0, cpacr_el1" : "=r"(cpacr));
+
+        cpacr |= 3ull << 20;
+
+        __asm__ volatile("msr cpacr_el1, %0" : : "r"(cpacr) : "memory");
+        __asm__ volatile("isb" : : : "memory");
+
+        __asm__ volatile("msr vbar_el1, %0" : : "r"(__vector_table) : "memory");
+        __asm__ volatile("isb" : : : "memory");
 
         return true;
     }

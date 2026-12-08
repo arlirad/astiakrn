@@ -313,12 +313,17 @@ namespace astia::elf::loader {
                 const elf64_rela& r = rela[k];
 
                 u32 type = r_type(r.r_info);
-                if (type == r_x86_64_none)
+
+                if (type == r_x86_64_none || type == r_aarch64_none)
                     continue;
 
                 // The widest store below is 8 bytes; make sure the slot lies
                 // inside the section it patches.
-                u64 wsize = (type == r_x86_64_64) ? 8 : 4;
+                u64 wsize = 4;
+
+                if (type == r_x86_64_64 || type == r_aarch64_abs64 ||
+                    type == r_aarch64_prel64)
+                    wsize = 8;
 
                 if (r.r_offset > target_size || wsize > target_size - r.r_offset)
                     return false;
@@ -364,8 +369,101 @@ namespace astia::elf::loader {
                     write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(val));
                     break;
                 }
+                case r_aarch64_abs64:
+                    write_u64(reinterpret_cast<u8*>(p), s + static_cast<u64>(a));
+                    break;
+                case r_aarch64_abs32: {
+                    const u64 val = s + static_cast<u64>(a);
+                    if (val > 0xffffffffull)
+                        return false;
+
+                    write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(val));
+                    break;
+                }
+                case r_aarch64_prel64:
+                    write_u64(reinterpret_cast<u8*>(p), s + static_cast<u64>(a) - p);
+                    break;
+                case r_aarch64_prel32: {
+                    const i64 rel = static_cast<i64>(s) + a - static_cast<i64>(p);
+
+                    if (rel < -2147483648LL || rel > 2147483647LL)
+                        return false;
+
+                    write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(rel));
+                    break;
+                }
+                case r_aarch64_adr_prel_pg_hi21: {
+                    const u64 sa = s + static_cast<u64>(a);
+
+                    const i64 page_delta =
+                        static_cast<i64>(sa >> 12) - static_cast<i64>(p >> 12);
+
+                    if (page_delta < -(1LL << 20) || page_delta >= (1LL << 20))
+                        return false;
+
+                    const u32 imm = static_cast<u32>(page_delta) & 0x1fffffu;
+
+                    u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
+
+                    instr &= ~((0x3u << 29) | (0x7ffffu << 5));
+                    instr |= ((imm & 0x3u) << 29) | (((imm >> 2) & 0x7ffffu) << 5);
+
+                    write_u32(reinterpret_cast<u8*>(p), instr);
+                    break;
+                }
+                case r_aarch64_add_abs_lo12_nc:
+                case r_aarch64_ldst8_abs_lo12_nc: {
+                    const u32 imm = static_cast<u32>(s + static_cast<u64>(a)) & 0xfffu;
+
+                    u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
+
+                    instr &= ~(0xfffu << 10);
+                    instr |= imm << 10;
+
+                    write_u32(reinterpret_cast<u8*>(p), instr);
+                    break;
+                }
+                case r_aarch64_ldst16_abs_lo12_nc:
+                case r_aarch64_ldst32_abs_lo12_nc:
+                case r_aarch64_ldst64_abs_lo12_nc: {
+                    const u32 shift = type == r_aarch64_ldst16_abs_lo12_nc   ? 1
+                                      : type == r_aarch64_ldst32_abs_lo12_nc ? 2
+                                                                             : 3;
+
+                    const u32 imm =
+                        (static_cast<u32>(s + static_cast<u64>(a)) & 0xfffu) >> shift;
+
+                    u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
+
+                    instr &= ~(0xfffu << 10);
+                    instr |= imm << 10;
+
+                    write_u32(reinterpret_cast<u8*>(p), instr);
+                    break;
+                }
+                case r_aarch64_call26:
+                case r_aarch64_jump26: {
+                    const i64 delta =
+                        static_cast<i64>(s + static_cast<u64>(a)) - static_cast<i64>(p);
+
+                    if ((delta & 3) != 0)
+                        return false;
+
+                    const i64 words = delta >> 2;
+
+                    if (words < -(1LL << 25) || words >= (1LL << 25))
+                        return false;
+
+                    u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
+
+                    instr &= ~0x03ffffffu;
+                    instr |= static_cast<u32>(words) & 0x03ffffffu;
+
+                    write_u32(reinterpret_cast<u8*>(p), instr);
+                    break;
+                }
                 default:
-                    return false; // unsupported relocation type
+                    return false;
                 }
             }
         }
