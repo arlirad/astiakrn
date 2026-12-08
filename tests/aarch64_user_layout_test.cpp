@@ -8,7 +8,7 @@ namespace {
 
     ASTIA_TEST(aarch64_user_layout_matches_the_shared_window) {
         ASTIA_CHECK(policy::virtual_address_bits == 48);
-        ASTIA_CHECK(policy::image_base == 0x0000000040000000ULL);
+        ASTIA_CHECK(policy::image_base == 0x0000000050000000ULL);
         ASTIA_CHECK(policy::address_limit == (u64{1} << 47));
         ASTIA_CHECK(policy::image_base < policy::mmap_top);
         ASTIA_CHECK(policy::mmap_top < policy::address_limit);

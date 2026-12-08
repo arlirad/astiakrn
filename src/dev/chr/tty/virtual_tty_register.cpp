@@ -49,21 +49,29 @@ namespace astia::dev {
 
         ttv0.bind_backend(backend);
 
-        fs::device_node_descriptor descriptor{};
+        // The tty object names itself "ttv0", so ttyname_r() reports
+        // /dev/ttv0; programs reopen that path.  Publish both names: the
+        // console path used for stdio and the name the tty reports.
+        const char* const names[] = {"console", "ttv0"};
 
-        descriptor.name         = "console";
-        descriptor.node         = mm::shptr<fs::file>::borrowed(&ttv0_file);
-        descriptor.type         = fs::file_type::character;
-        descriptor.permissions  = fs::default_character_device_permissions;
-        descriptor.capabilities = static_cast<u32>(fs::device_node_capability::readable) |
-                                  static_cast<u32>(fs::device_node_capability::writable) |
-                                  static_cast<u32>(fs::device_node_capability::pollable) |
-                                  static_cast<u32>(fs::device_node_capability::ioctlable);
+        for (const char* name : names) {
+            fs::device_node_descriptor descriptor{};
 
-        fs::device_node_handle handle{};
+            descriptor.name        = name;
+            descriptor.node        = mm::shptr<fs::file>::borrowed(&ttv0_file);
+            descriptor.type        = fs::file_type::character;
+            descriptor.permissions = fs::default_character_device_permissions;
+            descriptor.capabilities =
+                static_cast<u32>(fs::device_node_capability::readable) |
+                static_cast<u32>(fs::device_node_capability::writable) |
+                static_cast<u32>(fs::device_node_capability::pollable) |
+                static_cast<u32>(fs::device_node_capability::ioctlable);
 
-        if (fs::register_device_node(descriptor, handle) < 0)
-            return false;
+            fs::device_node_handle handle{};
+
+            if (fs::register_device_node(descriptor, handle) < 0)
+                return false;
+        }
 
         ttv0.bind_ready_file(&ttv0_file);
 

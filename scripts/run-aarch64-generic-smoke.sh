@@ -46,11 +46,17 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 # A minimal static init: touch a stack page below the argv frame (a lazy
-# stack fault the kernel must repair), getpid (10), then exit (8) with status
-# 7.  It is linked above the user image base so the loader maps it as a user
-# segment.
+# stack fault the kernel must repair), read a thread-local (variant-I TLS at
+# TP + 16), and exit (8) with that value (42).  It is linked above the user
+# image base so the loader maps it as a user segment.
 mkdir -p "$work/root/sbin" "$work/root/dev" "$work/root/tmp"
 cat >"$work/init.S" <<'EOF'
+    .section .tdata, "awT", %progbits
+    .globl tls_value
+    .balign 4
+tls_value:
+    .word 42
+
     .text
     .global _start
 _start:
@@ -58,14 +64,13 @@ _start:
     mov x0, #0x5a
     str x0, [sp]
     add sp, sp, #65536
-    mov x8, #10
-    svc #0
-    mov x0, #7
+    mrs x0, tpidr_el0
+    ldr w0, [x0, #16]
     mov x8, #8
     svc #0
 1:  b 1b
 EOF
-"$cross_cc" -nostdlib -static -Wl,-Ttext-segment=0x40000000 \
+"$cross_cc" -nostdlib -static -Wl,-Ttext-segment=0x50000000 \
     -o "$work/root/sbin/init" "$work/init.S"
 
 (
@@ -115,9 +120,9 @@ grep -q 'init launched pid=1' "$work/serial.log" || {
     tail -40 "$work/serial.log" >&2
     die "init was not launched"
 }
-grep -q 'init exited pid=1 status=1792' "$work/serial.log" || {
+grep -q 'init exited pid=1 status=10752' "$work/serial.log" || {
     tail -40 "$work/serial.log" >&2
-    die "init did not exit with status 7"
+    die "init did not exit with TLS value 42"
 }
 
 printf 'aarch64 generic userspace smoke: ok\n'
