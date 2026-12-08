@@ -19,6 +19,7 @@ namespace astia::boot::aarch64::fdt {
         too_many_regions,
         no_memory,
         bad_gic,
+        bad_psci,
     };
 
     const char* describe(error value);

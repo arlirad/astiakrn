@@ -13,7 +13,11 @@ import tempfile
 
 SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp"}
 COMPILE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx"}
-UNSUPPORTED_PREFIXES = ("src/arch/aarch64/",)
+UNSUPPORTED_PREFIXES = (
+    "src/arch/aarch64/",
+    "src/boot/aarch64-virt/",
+    "src/plat/aarch64-virt/",
+)
 UNSUPPORTED_FILES = {
     "src/test/selftest_aarch64.cpp",
     "tests/public_header_alone.cpp",

@@ -244,6 +244,11 @@ namespace astia::boot::aarch64::fdt {
                 if (!has_memory_)
                     return error::no_memory;
 
+                status = finalize_psci();
+
+                if (status != error::none)
+                    return status;
+
                 resolve_console();
 
                 info_.dtb      = blob_;
@@ -671,6 +676,30 @@ namespace astia::boot::aarch64::fdt {
                     return error::none;
                 }
 
+                if (path_is("/psci")) {
+                    if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
+                                    "method")) {
+                        if (!read_string(value, length, psci_method_,
+                                         sizeof psci_method_))
+                            return error::bad_string;
+
+                        has_psci_method_ = true;
+
+                        return error::none;
+                    }
+
+                    if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
+                                    "psci_version")) {
+                        if (length != 4)
+                            return error::bad_cells;
+
+                        psci_version_     = core::be<u32>::load(value);
+                        has_psci_version_ = true;
+
+                        return error::none;
+                    }
+                }
+
                 if (path_is("/aliases")) {
                     add_alias(name, name_length, value, length);
 
@@ -850,6 +879,26 @@ namespace astia::boot::aarch64::fdt {
                        equal_bytes(reinterpret_cast<const u8*>(path_), size, prefix);
             }
 
+            [[nodiscard]] error finalize_psci() {
+                if (!has_psci_method_ && !has_psci_version_)
+                    return error::none;
+
+                if (!has_psci_method_)
+                    return error::bad_psci;
+
+                if (equal_text(psci_method_, "hvc"))
+                    info_.psci.smc = false;
+                else if (equal_text(psci_method_, "smc"))
+                    info_.psci.smc = true;
+                else
+                    return error::bad_psci;
+
+                info_.psci.present = true;
+                info_.psci.version = psci_version_;
+
+                return error::none;
+            }
+
             void resolve_console() {
                 info_.console.base   = 0;
                 info_.console.size   = 0;
@@ -935,6 +984,10 @@ namespace astia::boot::aarch64::fdt {
             console_candidate consoles_[max_console_nodes]{};
             usz               console_count_ = 0;
             char              stdout_path_[console_path_size]{};
+            char              psci_method_[8]{};
+            bool              has_psci_method_   = false;
+            bool              has_psci_version_  = false;
+            u32               psci_version_      = 0;
             bool              has_stdout_        = false;
             bool              root_seen_         = false;
             bool              has_memory_        = false;
@@ -974,6 +1027,8 @@ namespace astia::boot::aarch64::fdt {
             return "no-memory";
         case error::bad_gic:
             return "bad-gic";
+        case error::bad_psci:
+            return "bad-psci";
         }
 
         return "unknown";

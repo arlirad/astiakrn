@@ -234,6 +234,11 @@ namespace {
         builder.property_string("stdout-path", "serial0");
         builder.end_node();
 
+        builder.begin_node("psci");
+        builder.property_string("method", "smc");
+        builder.property_u32("psci_version", 0x00010001);
+        builder.end_node();
+
         builder.end_node();
         builder.end_structure();
 
@@ -259,6 +264,9 @@ namespace {
         ASTIA_CHECK(info.console.size == 0x1000U);
         ASTIA_CHECK(info.console.source == virt::console_source::device_tree);
         ASTIA_CHECK(info.console.path[0] == '/');
+        ASTIA_CHECK(info.psci.present);
+        ASTIA_CHECK(info.psci.smc);
+        ASTIA_CHECK(info.psci.version == 0x00010001);
     }
 
     ASTIA_TEST(aarch64_fdt_parses_unaligned_blob) {

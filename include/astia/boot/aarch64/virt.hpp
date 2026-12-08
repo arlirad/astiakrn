@@ -27,6 +27,12 @@ namespace astia::boot::aarch64::virt {
         bool present               = false;
     };
 
+    struct psci_info {
+        bool present = false;
+        bool smc     = false; ///< true for the SMC conduit, false for HVC.
+        u32  version = 0;
+    };
+
     /// Typed boundary between the flattened device tree and the AArch64 early
     /// boot stage.  Only fields this stage consumes are represented; later
     /// boot stages grow this type instead of exposing parser internals.
@@ -38,5 +44,6 @@ namespace astia::boot::aarch64::virt {
                      reserved; ///< Memory reservation block plus static /reserved-memory.
         console_info console; ///< Boot console selected from /chosen or platform default.
         gic_info     gic;     ///< Validated GICv3 distributor/redistributor windows.
+        psci_info    psci;    ///< /psci conduit and version.
     };
 } // namespace astia::boot::aarch64::virt

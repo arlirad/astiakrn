@@ -487,6 +487,8 @@ extern "C" [[noreturn]] void astia_aarch64_early_main(astia::u64 entry_x0) {
         fail(early, "device tree validation failed");
     }
 
+    astia::plat::aarch64_virt::psci::configure(info.psci.smc, info.psci.version);
+
     if (info.console.source == console_source::platform_default) {
         info.console.base = pl011_base;
         info.console.size = pl011_size;
