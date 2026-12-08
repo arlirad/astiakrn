@@ -58,10 +58,10 @@ cat "$log"
 test "$status" -eq 1
 sh "$root/modules/assert-module-load.sh" "$log" mod/virtio_blk.km
 grep -qF 'vblk: sectors=' "$log"
-grep -qF 'vblk: known sector ok' "$log"
-grep -qF 'vblk: invalid geometry rejected' "$log"
+grep -qF 'vblk::selftest: known sector ok' "$log"
+grep -qF 'vblk::selftest: invalid geometry rejected' "$log"
 if test "$readonly" = 1; then
-    grep -qF 'vblk: write rejected: read-only or no flush' "$log"
+    grep -qF 'vblk::selftest: write rejected: read-only or no flush' "$log"
 else
-    grep -qF 'vblk: write flush persistence ok' "$log"
+    grep -qF 'vblk::selftest: write flush persistence ok' "$log"
 fi

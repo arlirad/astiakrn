@@ -68,17 +68,17 @@ set -e
 cat "$log"
 test "$status" -eq 1
 if test "${ASTIA_USB_ROLLBACK_TEST:-0}" = 1; then
-    grep -qF 'usb-test: rollback-ok' "$log"
+    grep -qF 'usb::test: rollback-ok' "$log"
     printf '%s\n' 'QEMU xHCI PCI rollback smoke passed'
     exit 0
 fi
 sh "$root/modules/assert-module-load.sh" "$log" mod/usb.km
-grep -qF 'usb: xhci started' "$log"
-cmd_ring=$(sed -n 's/.*usb: xhci cmd ring=\([0-9][0-9]*\).*/\1/p' "$log" | head -n 1)
-crcr=$(sed -n 's/.*usb: xhci crcr=\([0-9][0-9]*\).*/\1/p' "$log" | head -n 1)
-slot_trb=$(sed -n 's/.*usb: xhci enable slot trb=\([0-9][0-9]*\).*/\1/p' "$log" |
+grep -qF 'usb::xhci: started' "$log"
+cmd_ring=$(sed -n 's/.*usb::xhci: cmd ring=\([0-9][0-9]*\).*/\1/p' "$log" | head -n 1)
+crcr=$(sed -n 's/.*usb::xhci: crcr=\([0-9][0-9]*\).*/\1/p' "$log" | head -n 1)
+slot_trb=$(sed -n 's/.*usb::xhci: enable slot trb=\([0-9][0-9]*\).*/\1/p' "$log" |
     head -n 1)
-slot=$(sed -n 's/.*usb: xhci enable slot=\([0-9][0-9]*\).*/\1/p' "$log" | head -n 1)
+slot=$(sed -n 's/.*usb::xhci: enable slot=\([0-9][0-9]*\).*/\1/p' "$log" | head -n 1)
 test -n "$cmd_ring" -a -n "$crcr" -a -n "$slot_trb" -a -n "$slot"
 test "$crcr" -eq $((cmd_ring + 1))
 test "$slot_trb" -eq "$cmd_ring"
@@ -101,12 +101,12 @@ complete_line=$(awk -v n="$enable_line" -v p="$slot_trb_hex" \
     "$trace")
 test -n "$complete_line"
 
-if grep -qF 'usb: xhci enumeration failed' "$log"; then
+if grep -qF 'usb::xhci: enumeration failed' "$log"; then
     printf '%s\n' 'QEMU xHCI module reported an enumeration failure' >&2
     exit 1
 fi
-grep -qF 'usb: xhci address device=' "$log"
-grep -qF 'usb: xhci port enumerated=' "$log"
+grep -qF 'usb::xhci: address device=' "$log"
+grep -qF 'usb::xhci: enumeration ok=' "$log"
 
 address_line=$(awk -v n="$crcr_line" 'NR > n && /CR_ADDRESS_DEVICE/ {print NR; exit}' \
     "$trace")

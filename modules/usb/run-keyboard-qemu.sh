@@ -89,8 +89,8 @@ def qmp(connection, payload):
 
 
 try:
-    wait_serial(b"usb: keyboard ready", "the USB keyboard ready marker")
-    wait_serial(b"usb: device attached to usb bus", "the USB topology marker")
+    wait_serial(b"usb::hid: ready", "the USB keyboard ready marker")
+    wait_serial(b"usb: device attached", "the USB topology marker")
     wait_serial(b"USB_READY", "the ttv0 probe readiness marker")
     wait_serial(b"framebuffer: ready", "the GRUB framebuffer marker")
 

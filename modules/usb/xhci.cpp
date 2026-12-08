@@ -2683,6 +2683,8 @@ namespace astia::usb::xhci {
                     return false;
                 }
 
+                usb_logs::info("device attached");
+
                 char     function_name[astia::hw::node::max_name];
                 unsigned length = 0;
 
