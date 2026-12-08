@@ -773,6 +773,42 @@ extern "C" [[noreturn]] void astia_aarch64_early_main(astia::u64 entry_x0) {
 
     console.write_line("ASTIA AARCH64 VIRT BOOT: SMP OK");
 
+    if (smp_online > 1) {
+        const astia::u32     ipi_sent       = smp::broadcast_ipi();
+        constexpr astia::u32 ipi_spin_limit = 200000000;
+
+        astia::u32 ipi_pending = 1;
+        astia::u32 ipi_spin    = 0;
+
+        while (ipi_pending != 0 && ipi_spin < ipi_spin_limit) {
+            ipi_pending = 0;
+
+            for (astia::u32 index = 0; index < smp_discovered; ++index) {
+                if (smp_results[index].affinity != gic.affinity &&
+                    smp::ipi_count(smp_results[index].affinity) == 0)
+                    ++ipi_pending;
+            }
+
+            __asm__ volatile("yield" : : : "memory");
+            ++ipi_spin;
+        }
+
+        astia::u32 ipi_received = 0;
+
+        for (astia::u32 index = 0; index < smp_discovered; ++index) {
+            if (smp_results[index].affinity != gic.affinity)
+                ipi_received += smp::ipi_count(smp_results[index].affinity);
+        }
+
+        write_line_field(console, "smp: ipi-sent=", ipi_sent, 8);
+        write_line_field(console, "smp: ipi-received=", ipi_received, 8);
+
+        if (ipi_sent != smp_discovered - 1 || ipi_received != ipi_sent)
+            fail(console, "SMP IPI round-trip failed");
+
+        console.write_line("ASTIA AARCH64 VIRT BOOT: SMP IPI OK");
+    }
+
     local_irq_state        local_irqs{};
     const irq::route_error self_sgi_registration =
         irq::register_route(gicv3::self_sgi_id, handle_self_sgi, &local_irqs);

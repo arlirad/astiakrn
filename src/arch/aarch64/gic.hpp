@@ -25,6 +25,8 @@
 // nested-dispatch support.
 namespace astia::arch::aarch64::gicv3 {
     inline constexpr u32 self_sgi_id = 15;
+    /// SGI used by the boot CPU to poke a secondary (IPI).
+    inline constexpr u32 ipi_sgi_id = 1;
 
     inline constexpr u64 redistributor_stride       = 0x00020000;
     inline constexpr u64 sgi_base_offset            = 0x00010000;
@@ -129,7 +131,13 @@ namespace astia::arch::aarch64::gicv3 {
     /// Configure the calling CPU's redistributor and CPU interface.  The
     /// distributor must already be enabled by the boot CPU, so a secondary
     /// only touches its own redistributor and the ICC_* system registers.
-    error                initialize_cpu(const region& redistributor, init_result& result);
-    void                 trigger_self_sgi();
+    error initialize_cpu(const region& redistributor, init_result& result);
+    void  trigger_self_sgi();
+    /// Send SGI `intid` to the CPU with the given affinity value.
+    void send_sgi(u32 target_affinity, u32 intid);
+    /// Read ICC_IAR1_EL1 without dispatching.  Pair with complete().
+    u32 acknowledge();
+    /// Priority drop and deactivate a previously acknowledged interrupt.
+    void                 complete(u32 iar);
     irq::dispatch_result acknowledge_and_complete();
 } // namespace astia::arch::aarch64::gicv3

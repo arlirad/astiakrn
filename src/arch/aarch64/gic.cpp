@@ -163,7 +163,7 @@ namespace astia::arch::aarch64::gicv3 {
 
             write32(sgi, gicr_icfgr1_offset, 0);
             write32(sgi, gicr_isenabler0_offset,
-                    (1u << self_sgi_id) | (1u << timer::ppi_id));
+                    (1u << self_sgi_id) | (1u << ipi_sgi_id) | (1u << timer::ppi_id));
             dsb_sy();
         }
     } // namespace
@@ -356,18 +356,32 @@ namespace astia::arch::aarch64::gicv3 {
         isb();
     }
 
+    void send_sgi(u32 target_affinity, u32 intid) {
+        write_icc_sgi1r_el1(self_sgi1r_value(target_affinity, intid));
+        isb();
+        dsb_sy();
+        isb();
+    }
+
+    u32 acknowledge() {
+        return static_cast<u32>(read_icc_iar1_el1());
+    }
+
+    void complete(u32 iar) {
+        write_icc_eoir1_el1(iar);
+        write_icc_dir_el1(iar & irq::intid_mask);
+        isb();
+        dsb_sy();
+        isb();
+    }
+
     irq::dispatch_result acknowledge_and_complete() {
-        const u32 iar = static_cast<u32>(read_icc_iar1_el1());
+        const u32 iar = acknowledge();
 
         const irq::dispatch_result result = irq::dispatch(iar);
 
-        if (result.action == irq::dispatch_action::handled) {
-            write_icc_eoir1_el1(iar);
-            write_icc_dir_el1(result.intid);
-            isb();
-            dsb_sy();
-            isb();
-        }
+        if (result.action == irq::dispatch_action::handled)
+            complete(iar);
 
         return result;
     }

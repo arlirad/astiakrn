@@ -1,6 +1,7 @@
 #include "smp.hpp"
 
 #include <astia/arch/platform.hpp>
+#include <astia/atomic.hpp>
 
 #include "gic.hpp"
 #include "port.hpp"
@@ -42,6 +43,11 @@ namespace astia::boot::aarch64::virt::smp {
         secondary_context contexts[max_secondaries];
         cpu_result*       result_table    = nullptr;
         u32               result_capacity = 0;
+
+        u32                boot_affinity_value = 0;
+        u32                secondary_affinity[max_secondaries]{};
+        u32                secondary_total = 0;
+        astia::atomic<u32> ipi_received[max_cpus];
 
         [[nodiscard]] u64 read_mpidr() {
             u64 value = 0;
@@ -140,6 +146,44 @@ namespace astia::boot::aarch64::virt::smp {
         }
     } // namespace
 
+    bool is_boot_cpu() {
+        return gicv3::affinity_from_mpidr(read_mpidr()) == boot_affinity_value;
+    }
+
+    void handle_secondary_irq() {
+        namespace irq = astia::arch::aarch64::irq;
+
+        const u32 iar   = gicv3::acknowledge();
+        const u32 intid = iar & irq::intid_mask;
+
+        if (intid == irq::spurious_intid)
+            return;
+
+        if (intid == gicv3::ipi_sgi_id) {
+            const u32 affinity = gicv3::affinity_from_mpidr(read_mpidr());
+            if (affinity < max_cpus)
+                (void) ipi_received[affinity].add_fetch(1, memory_order::acq_rel);
+        }
+
+        gicv3::complete(iar);
+    }
+
+    u32 broadcast_ipi() {
+        u32 sent = 0;
+
+        for (u32 index = 0; index < secondary_total; ++index) {
+            gicv3::send_sgi(secondary_affinity[index], gicv3::ipi_sgi_id);
+            ++sent;
+        }
+
+        return sent;
+    }
+
+    u32 ipi_count(u32 affinity) {
+        return affinity < max_cpus ? ipi_received[affinity].load(memory_order::acquire)
+                                   : 0;
+    }
+
     extern "C" [[noreturn]] void astia_aarch64_secondary_main(u64 context_address) {
         secondary_context& context =
             *reinterpret_cast<secondary_context*>(context_address);
@@ -177,6 +221,11 @@ namespace astia::boot::aarch64::virt::smp {
             result.online        = gic_error == gicv3::error::none;
         }
 
+        if (gic_error == gicv3::error::none) {
+            __asm__ volatile("msr daifclr, #2" : : : "memory");
+            __asm__ volatile("isb" : : : "memory");
+        }
+
         (void) astia::arch::aarch64::note_cpu_online();
 
         while (true) {
@@ -196,6 +245,8 @@ namespace astia::boot::aarch64::virt::smp {
             results[index].mpidr = info.cpus[index].mpidr;
         }
 
+        boot_affinity_value = static_cast<u32>(gicv3::affinity_from_mpidr(read_mpidr()));
+
         if (info.cpu_count <= 1)
             return true;
 
@@ -204,7 +255,13 @@ namespace astia::boot::aarch64::virt::smp {
 
         astia::arch::aarch64::reset_online_cpu_count();
 
-        const u64 boot_affinity = gicv3::affinity_from_mpidr(read_mpidr());
+        secondary_total = 0;
+
+        for (u32 index = 0; index < max_cpus; ++index) {
+            ipi_received[index].store(0, memory_order::release);
+        }
+
+        const u64 boot_affinity = boot_affinity_value;
         const u64 ttbr0         = read_ttbr0();
         const u64 tcr           = read_tcr();
         const u64 mair          = read_mair();
@@ -250,6 +307,9 @@ namespace astia::boot::aarch64::virt::smp {
                 reinterpret_cast<u64>(&context));
             if (status != 0)
                 return false;
+
+            secondary_affinity[secondary_total++] =
+                static_cast<u32>(gicv3::affinity_from_mpidr(info.cpus[index].mpidr));
 
             ++secondary;
         }

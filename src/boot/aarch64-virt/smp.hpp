@@ -27,4 +27,17 @@ namespace astia::boot::aarch64::virt::smp {
     /// report.
     bool start(const boot_info& info, u64 boot_redistributor, cpu_result* results,
                u32 capacity, u32& online);
+
+    /// True when the calling CPU is the boot CPU (affinity match).
+    bool is_boot_cpu();
+
+    /// Minimal secondary IRQ path: acknowledge, count an IPI SGI, complete.
+    /// It never runs the boot CPU's generic router or scheduler handoff.
+    void handle_secondary_irq();
+
+    /// Send the IPI SGI to every secondary and return how many were sent.
+    u32 broadcast_ipi();
+
+    /// Number of IPIs observed by the CPU with `affinity`.
+    u32 ipi_count(u32 affinity);
 } // namespace astia::boot::aarch64::virt::smp

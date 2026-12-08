@@ -211,11 +211,19 @@ grep -Fxq \
     "$log" || die "CPU 3 SMP row is missing or unexpected"
 grep -Fxq 'ASTIA AARCH64 VIRT BOOT: SMP OK' "$log" ||
     die "secondary CPU bring-up did not complete"
+grep -Fxq 'smp: ipi-sent=0x00000003' "$log" ||
+    die "SMP IPI send count is missing or unexpected"
+grep -Fxq 'smp: ipi-received=0x00000003' "$log" ||
+    die "SMP IPI receive count is missing or unexpected"
+grep -Fxq 'ASTIA AARCH64 VIRT BOOT: SMP IPI OK' "$log" ||
+    die "SMP IPI round-trip did not complete"
 awk '
     /ASTIA AARCH64 VIRT BOOT: GIC READY/ { ready = NR }
     /ASTIA AARCH64 VIRT BOOT: SMP OK/ { smp = NR }
+    /ASTIA AARCH64 VIRT BOOT: SMP IPI OK/ { ipi = NR }
     /ASTIA AARCH64 VIRT BOOT: LOCAL IRQ REGISTERED/ { registered = NR }
-    END { exit !(ready && smp && registered && ready < smp && smp < registered) }
+    END { exit !(ready && smp && ipi && registered && ready < smp &&
+                 smp < ipi && ipi < registered) }
 ' "$log" || die "SMP bring-up is not ordered between GIC and local IRQ setup"
 grep -Fxq 'gic: local-sgi=0x0000000f' "$log" ||
     die "local self-SGI registration ID is missing or unexpected"
