@@ -39,8 +39,8 @@ namespace astia::arch {
             raw_.spsr = spsr;
         }
 
-        void enter_signal(u64 handler, u64 stack, u64 signo, u64 info,
-                          u64 context) noexcept {
+        void enter_signal(u64 handler, u64 stack, u64 signo, u64 info, u64 context,
+                          u64 restorer) noexcept {
             raw_.mode = static_cast<u64>(return_mode::signal);
             raw_.x[0] = signo;
             raw_.x[1] = info;
@@ -57,7 +57,9 @@ namespace astia::arch {
             }
 
             raw_.x29 = 0;
-            raw_.x30 = 0;
+            // The handler returns with `ret`, which branches through LR: the
+            // restorer trampoline must be there, not the usual stack slot.
+            raw_.x30 = restorer;
         }
 
         i64 restore_signal(const void* storage) noexcept {
@@ -106,7 +108,7 @@ namespace astia::arch {
         { image.mode() } -> std::same_as<return_mode>;
         { image.stack_pointer() } -> std::convertible_to<u64>;
         { image.set_resume_point(u64{}, u64{}, u64{}) };
-        { image.enter_signal(u64{}, u64{}, u64{}, u64{}, u64{}) };
+        { image.enter_signal(u64{}, u64{}, u64{}, u64{}, u64{}, u64{}) };
         { image.restore_signal(static_cast<const void*>(nullptr)) } -> std::same_as<i64>;
     };
 
