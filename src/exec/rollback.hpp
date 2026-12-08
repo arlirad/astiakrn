@@ -2,7 +2,7 @@
 
 #include <astia/common.hpp>
 
-namespace astia::proc::detail {
+namespace astia::exec::detail {
     using rollback_unmap_fn          = void (*)(void*, u64, usz);
     using rollback_release_frames_fn = void (*)(void*, u64, u64);
     using rollback_release_region_fn = void (*)(void*);
