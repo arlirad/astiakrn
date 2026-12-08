@@ -120,8 +120,7 @@ ASTIA_TEST(tmpfs_file_grows_past_its_initial_region) {
 
     ASTIA_CHECK(static_cast<bool>(file));
 
-    auto handle =
-        astia::mm::share<astia::fs::open_file>(file, ASTIA_AIO_O_RDWR);
+    auto handle = astia::mm::share<astia::fs::open_file>(file, ASTIA_AIO_O_RDWR);
 
     ASTIA_CHECK(static_cast<bool>(handle));
 
@@ -129,8 +128,9 @@ ASTIA_TEST(tmpfs_file_grows_past_its_initial_region) {
 
     std::vector<astia::u8> data(3 * page);
 
-    for (astia::usz i = 0; i < data.size(); ++i)
+    for (astia::usz i = 0; i < data.size(); ++i) {
         data[i] = static_cast<astia::u8>(i);
+    }
 
     ASTIA_CHECK(handle->write(data.data(), static_cast<astia::u32>(data.size()), 0) ==
                 static_cast<long>(data.size()));
@@ -148,7 +148,7 @@ ASTIA_TEST(tmpfs_file_grows_past_its_initial_region) {
     std::vector<astia::u8> extended(4 * page, 0xff);
 
     ASTIA_CHECK(handle->read(extended.data(), static_cast<astia::u32>(extended.size()),
-                           0) == static_cast<long>(extended.size()));
+                             0) == static_cast<long>(extended.size()));
     ASTIA_CHECK(extended[3 * page - 1] == data.back());
     ASTIA_CHECK(all_zero(extended, 3 * page, extended.size()));
 }

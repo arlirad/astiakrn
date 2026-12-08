@@ -94,9 +94,8 @@ namespace astia::fs::filesystems {
         if (offset >= capacity || static_cast<u64>(length) > capacity - offset)
             return -ENOSPC;
 
-        const u64 end = offset + length;
-        const usz needed =
-            static_cast<usz>((end + page_bytes - 1) / page_bytes);
+        const u64 end    = offset + length;
+        const usz needed = static_cast<usz>((end + page_bytes - 1) / page_bytes);
 
         const long grown = grow_locked(needed);
         if (grown != 0)
@@ -245,8 +244,7 @@ namespace astia::fs::filesystems {
         if (length > capacity)
             return -ENOSPC;
 
-        const usz needed =
-            static_cast<usz>((length + page_bytes - 1) / page_bytes);
+        const usz needed = static_cast<usz>((length + page_bytes - 1) / page_bytes);
 
         const long grown = grow_locked(needed);
         if (grown != 0)
@@ -301,9 +299,8 @@ namespace astia::fs::filesystems {
         usz capacity = _storage->pages();
 
         while (capacity < needed) {
-            const usz next = capacity > tmpfs_max_pages / 2
-                                 ? tmpfs_max_pages
-                                 : capacity * 2;
+            const usz next =
+                capacity > tmpfs_max_pages / 2 ? tmpfs_max_pages : capacity * 2;
 
             if (next <= capacity)
                 return -ENOSPC;
@@ -318,8 +315,7 @@ namespace astia::fs::filesystems {
         const usz page_bytes = mm::phys_region::frame_size;
 
         for (usz page = 0; page < _storage->pages(); ++page) {
-            const auto* source =
-                static_cast<const u8*>(_storage->page_direct(page));
+            const auto* source = static_cast<const u8*>(_storage->page_direct(page));
 
             if (source == nullptr)
                 continue;
@@ -343,6 +339,7 @@ namespace astia::fs::filesystems {
         }
 
         _storage->release();
+
         _storage = grown;
 
         return 0;
