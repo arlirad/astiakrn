@@ -211,6 +211,12 @@ namespace astia::proc::scheduler {
         if (!initialized || !arch::register_timer_hook(tick))
             return false;
 
+        // The RCU domain is 1.5 MiB.  Allocate it while the heap still has
+        // room for a contiguous block: the first context switch would
+        // otherwise allocate it lazily, and a teardown path after an exec can
+        // no longer find one.
+        (void) core::system_rcu_domain();
+
         if (!init_cpu(arch::cpu::current_index()))
             return false;
 
