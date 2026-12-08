@@ -284,10 +284,10 @@ namespace astia::elf::loader {
 
                 const u64 r_info = read_u64_bytes(entry + 8);
                 const u32 type   = r_type(r_info);
-                if (type == r_x86_64_none)
+                if (type == r_native_none)
                     continue;
 
-                if (type != r_x86_64_relative) {
+                if (type != r_native_relative) {
                     if (has_interp)
                         continue; // the interpreter resolves it
 
@@ -875,10 +875,10 @@ namespace astia::elf::loader {
 
                     const u64 r_info          = read_u64_bytes(entry + 8);
                     const u32 relocation_type = r_type(r_info);
-                    if (relocation_type == r_x86_64_none)
+                    if (relocation_type == r_native_none)
                         continue;
 
-                    if (relocation_type != r_x86_64_relative) {
+                    if (relocation_type != r_native_relative) {
                         if (defer_symbols)
                             continue;
 

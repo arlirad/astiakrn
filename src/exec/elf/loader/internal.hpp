@@ -22,9 +22,13 @@ namespace astia::elf::loader::detail {
     inline constexpr u16 em_aarch64 = 183;
 
 #if defined(__aarch64__)
-    inline constexpr u16 em_native = em_aarch64;
+    inline constexpr u16 em_native         = em_aarch64;
+    inline constexpr u32 r_native_none     = 0;    // R_AARCH64_NONE
+    inline constexpr u32 r_native_relative = 1027; // R_AARCH64_RELATIVE
 #else
-    inline constexpr u16 em_native = em_x86_64;
+    inline constexpr u16 em_native         = em_x86_64;
+    inline constexpr u32 r_native_none     = 0;
+    inline constexpr u32 r_native_relative = 8;
 #endif
 
     inline constexpr u32 sht_symtab     = 2;
