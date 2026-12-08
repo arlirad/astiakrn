@@ -12,4 +12,9 @@ namespace astia::dev {
 
     bool pty_node_exists(const char* path);
     bool pty_node_is_directory(const char* path);
+
+    /// Child name ("0", "1", ...) of the active pseudo-terminal at `index`
+    /// under the "pts" directory, or false when the index is past the last
+    /// active one.  The name fits in `capacity` bytes including its NUL.
+    bool pty_node_at(u64 index, char* name, u32 capacity);
 } // namespace astia::dev

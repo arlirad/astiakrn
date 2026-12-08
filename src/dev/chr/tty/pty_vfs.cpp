@@ -302,4 +302,51 @@ namespace astia::dev {
         return path != nullptr && path[0] == 'p' && path[1] == 't' && path[2] == 's' &&
                path[3] == '\0';
     }
+
+    bool pty_node_at(u64 index, char* name, u32 capacity) {
+        if (name == nullptr || capacity < 2)
+            return false;
+
+        u32 selected = max_ptys;
+        u64 ordinal  = 0;
+
+        {
+            core::spinlock_guard guard(slots_lock);
+
+            for (u32 i = 0; i < max_ptys; ++i) {
+                if (!slots[i].instance)
+                    continue;
+
+                if (ordinal++ != index)
+                    continue;
+
+                selected = i;
+
+                break;
+            }
+        }
+
+        if (selected == max_ptys)
+            return false;
+
+        char digits[10]{};
+        u32  count = 0;
+        u32  value = selected;
+
+        do {
+            digits[count++] = static_cast<char>('0' + value % 10);
+            value /= 10;
+        } while (value != 0);
+
+        if (count + 1 > capacity)
+            return false;
+
+        for (u32 i = 0; i < count; ++i) {
+            name[i] = digits[count - 1 - i];
+        }
+
+        name[count] = '\0';
+
+        return true;
+    }
 } // namespace astia::dev
