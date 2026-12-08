@@ -11,6 +11,7 @@
 #include <astia/arch/mmio.hpp>
 #include <astia/arch/platform.hpp>
 #include <astia/arch/timer.hpp>
+#include <astia/atomic.hpp>
 
 #include "context.hpp"
 #include "timer.hpp"
@@ -20,9 +21,13 @@ namespace astia::arch {
         return "aarch64";
     }
 
+    namespace {
+        astia::atomic<u32> online_cpu_total{1};
+    } // namespace
+
     namespace platform {
         u32 online_cpu_count() {
-            return 1;
+            return online_cpu_total.load(memory_order::acquire);
         }
     } // namespace platform
 
@@ -264,6 +269,14 @@ namespace astia::arch {
 } // namespace astia::arch
 
 namespace astia::arch::aarch64 {
+    u32 note_cpu_online() {
+        return online_cpu_total.add_fetch(1, memory_order::acq_rel);
+    }
+
+    void reset_online_cpu_count() {
+        online_cpu_total.store(1, memory_order::release);
+    }
+
     void notify_timer_tick() {
         if (tick_hook != nullptr)
             tick_hook(false);

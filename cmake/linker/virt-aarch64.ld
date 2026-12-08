@@ -39,7 +39,9 @@ SECTIONS
         *(COMMON)
         . = ALIGN(16);
         __stack_bottom = .;
-        . += 0x8000;
+        /* The flattened-device-tree parser keeps node frames for 64 levels on
+           the stack; leave room for it plus the boot self-test frames. */
+        . += 0x20000;
         __stack_top = .;
         __bss_end = .;
     } :data

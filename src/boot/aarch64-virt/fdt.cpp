@@ -199,6 +199,8 @@ namespace astia::boot::aarch64::fdt {
             bool          is_interrupt_controller = false;
             bool          is_memory               = false;
             bool          device_type_memory      = false;
+            bool          is_cpu                  = false;
+            bool          enable_psci             = false;
             u32           interrupt_cells         = 0;
             u32           redistributor_regions   = gic_redistributor_regions;
             address_range memory_ranges[max_memory_ranges_per_node]{};
@@ -466,6 +468,8 @@ namespace astia::boot::aarch64::fdt {
                 frame.is_legacy_gic           = false;
                 frame.is_interrupt_controller = false;
                 frame.device_type_memory      = false;
+                frame.is_cpu                  = false;
+                frame.enable_psci             = false;
                 frame.interrupt_cells         = 0;
                 frame.redistributor_regions   = gic_redistributor_regions;
                 frame.memory_range_count      = 0;
@@ -503,6 +507,7 @@ namespace astia::boot::aarch64::fdt {
 
                 cursor          = padded;
                 frame.is_memory = depth_ != 0 && path_is_memory();
+                frame.is_cpu    = depth_ != 0 && path_is_cpu();
 
                 ++depth_;
 
@@ -552,6 +557,13 @@ namespace astia::boot::aarch64::fdt {
 
                     if (status != error::none)
                         return status;
+                }
+
+                if (frame.is_cpu && frame.enable_psci && frame.has_register) {
+                    if (info_.cpu_count >= virt::max_cpus)
+                        return error::too_many_regions;
+
+                    info_.cpus[info_.cpu_count++] = {frame.register_base};
                 }
 
                 if (path_is_memory() && frame.device_type_memory) {
@@ -698,6 +710,16 @@ namespace astia::boot::aarch64::fdt {
 
                         return error::none;
                     }
+
+                    if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
+                                    "cpu_on")) {
+                        if (length != 4)
+                            return error::bad_cells;
+
+                        info_.psci.cpu_on_function = core::be<u32>::load(value);
+
+                        return error::none;
+                    }
                 }
 
                 if (path_is("/aliases")) {
@@ -712,6 +734,17 @@ namespace astia::boot::aarch64::fdt {
 
                     return error::none;
                 }
+
+                if (frame.is_cpu && equal_bytes(reinterpret_cast<const u8*>(name),
+                                                name_length, "enable-method")) {
+                    frame.enable_psci = value_equals_text(value, length, "psci");
+
+                    return error::none;
+                }
+
+                if (frame.is_cpu &&
+                    equal_bytes(reinterpret_cast<const u8*>(name), name_length, "reg"))
+                    return parse_cpu_reg(value, length, frame);
 
                 if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
                                 "compatible")) {
@@ -782,6 +815,33 @@ namespace astia::boot::aarch64::fdt {
                     return;
 
                 ++alias_count_;
+            }
+
+            /// CPU nodes carry a `reg` that is only an affinity value: the
+            /// parent `/cpus` declares `#size-cells = 0`, so the generic
+            /// register parser (which requires a size) does not apply.
+            [[nodiscard]] error parse_cpu_reg(const u8* value, u32 length,
+                                              node_frame& frame) {
+                if (depth_ < 2)
+                    return error::none;
+
+                const node_frame& parent = frames_[depth_ - 2];
+
+                const u32 address_cells = parent.address_cells;
+
+                if (address_cells == 0 || address_cells > max_decode_cells ||
+                    length != address_cells * 4)
+                    return error::bad_cells;
+
+                u64 base = 0;
+
+                if (!decode_cells(value, address_cells, base))
+                    return error::bad_cells;
+
+                frame.register_base = base;
+                frame.has_register  = true;
+
+                return error::none;
             }
 
             [[nodiscard]] error parse_register(const u8* value, u32 length,
@@ -856,6 +916,15 @@ namespace astia::boot::aarch64::fdt {
             [[nodiscard]] bool path_is(const char* text) const {
                 return equal_bytes(reinterpret_cast<const u8*>(path_), path_length_,
                                    text);
+            }
+
+            [[nodiscard]] bool path_is_cpu() const {
+                constexpr const char* prefix = "/cpus/cpu@";
+
+                constexpr u32 size = 10;
+
+                return path_length_ > size &&
+                       equal_bytes(reinterpret_cast<const u8*>(path_), size, prefix);
             }
 
             [[nodiscard]] bool path_is_memory() const {

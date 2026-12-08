@@ -3,6 +3,8 @@ add_executable(astiakrn
         fdt.cpp
         kmain.cpp
         scheduler.cpp
+        smp.cpp
+        smp_entry.S
 )
 
 target_include_directories(astiakrn PRIVATE
@@ -25,4 +27,5 @@ target_link_options(astiakrn PRIVATE
 
 set_target_properties(astiakrn PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/src"
+        LINK_DEPENDS "${ASTIA_LINKER_SCRIPT}"
 )

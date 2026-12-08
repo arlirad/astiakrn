@@ -255,28 +255,38 @@ namespace astia::arch::aarch64::gicv3 {
         if ((ctlr & gicd_ctlr_enable_grp1ns) == 0)
             return error::distributor_group1_not_enabled;
 
-        const u32 affinity      = affinity_from_mpidr(read_mpidr_el1());
-        const u64 redistributor = find_redistributor(config.redistributor, affinity);
-        if (redistributor == 0)
+        result.distributor_ctlr = ctlr;
+
+        return initialize_cpu(config.redistributor, result);
+    }
+
+    error initialize_cpu(const region& redistributor, init_result& result) {
+        if (!valid_region(redistributor) ||
+            redistributor.size < minimum_redistributor_size)
+            return error::bad_region;
+
+        const u32 affinity            = affinity_from_mpidr(read_mpidr_el1());
+        const u64 redistributor_frame = find_redistributor(redistributor, affinity);
+        if (redistributor_frame == 0)
             return error::no_redistributor;
 
-        u32 waker = read32(redistributor, gicr_waker_offset);
+        u32 waker = read32(redistributor_frame, gicr_waker_offset);
 
         waker &= ~gicr_waker_processor_sleep;
 
-        write32(redistributor, gicr_waker_offset, waker);
+        write32(redistributor_frame, gicr_waker_offset, waker);
         dsb_sy();
 
-        if (!wait_for_children_asleep(redistributor))
+        if (!wait_for_children_asleep(redistributor_frame))
             return error::redistributor_wake_timeout;
 
         isb();
 
         timer::disable_and_clear();
-        configure_redistributor(redistributor);
+        configure_redistributor(redistributor_frame);
 
         const u32 enabled =
-            read32(redistributor + sgi_base_offset, gicr_isenabler0_offset);
+            read32(redistributor_frame + sgi_base_offset, gicr_isenabler0_offset);
 
         if ((enabled & (1u << self_sgi_id)) == 0)
             return error::sgi_not_enabled;
@@ -326,9 +336,8 @@ namespace astia::arch::aarch64::gicv3 {
         if ((igrpen1 & icc_igrpen1_enable) == 0)
             return error::group1_not_enabled;
 
-        result.redistributor_base = redistributor;
+        result.redistributor_base = redistributor_frame;
         result.affinity           = affinity;
-        result.distributor_ctlr   = ctlr;
         result.sre                = static_cast<u32>(sre);
         result.pmr                = static_cast<u32>(read_icc_pmr_el1());
         result.bpr1               = static_cast<u32>(read_icc_bpr1_el1());
