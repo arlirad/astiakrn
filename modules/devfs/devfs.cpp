@@ -60,6 +60,44 @@ namespace astia::fs::filesystems {
             return true;
         }
 
+        long copy_directory_entry(const char* text, file_type entry_type, u64 entry_inode,
+                                  char* name, u32 capacity, file_type* type, u64* inode) {
+            u32 length = 0;
+
+            while (text[length] != '\0') {
+                ++length;
+            }
+
+            if (length + 1 > capacity)
+                return -ENAMETOOLONG;
+
+            for (u32 i = 0; i <= length; ++i) {
+                name[i] = text[i];
+            }
+
+            *type = entry_type;
+
+            if (inode != nullptr)
+                *inode = entry_inode;
+
+            return 1;
+        }
+
+        bool reserved_name(const char* name) {
+            if (string_equal(name, "tty") || string_equal(name, "ptmx") ||
+                string_equal(name, "pts"))
+                return true;
+
+            // devfs has no nested directory objects; a registration whose
+            // canonical name contains a slash is not a direct /dev entry.
+            for (const char* cursor = name; *cursor != '\0'; ++cursor) {
+                if (*cursor == '/')
+                    return true;
+            }
+
+            return false;
+        }
+
         bool access_allowed(const device_node_info& info, u32 flags) {
             const file_mode mode = file_mode(info.type, info.permissions);
 
@@ -179,6 +217,68 @@ namespace astia::fs::filesystems {
         result->attach_node_lease(static_cast<mm::shptr<device_node_lease>&&>(lease));
 
         return result;
+    }
+
+    long devfs_mount::read_directory_sync(const char* path, u64 index, char* name,
+                                          u32 capacity, file_type* type, u64* inode) {
+        if (name == nullptr || type == nullptr || capacity == 0)
+            return -EINVAL;
+
+        const char* dir = node_name(path);
+        if (dir == nullptr)
+            return -EINVAL;
+
+        if (dir[0] == '\0') {
+            if (index == 0)
+                return copy_directory_entry("tty", directory_chr, 0, name, capacity, type,
+                                            inode);
+
+            if (index == 1)
+                return copy_directory_entry("ptmx", directory_chr, 0, name, capacity,
+                                            type, inode);
+
+            if (index == 2)
+                return copy_directory_entry("pts", directory_dir, 0, name, capacity, type,
+                                            inode);
+
+            u64 ordinal        = 0;
+            u64 registry_index = 0;
+
+            while (true) {
+                device_node_info info{};
+
+                const long rc = fs::enumerate_device_nodes(registry_index++, info);
+                if (rc <= 0)
+                    return rc;
+
+                if (reserved_name(info.name))
+                    continue;
+
+                if (ordinal++ != index - 3)
+                    continue;
+
+                return copy_directory_entry(info.name, info.type,
+                                            device_inode(info.handle), name, capacity,
+                                            type, inode);
+            }
+        }
+
+        if (string_equal(dir, "pts")) {
+            for (u64 ordinal = 0;; ++ordinal) {
+                char child[16]{};
+
+                if (!dev::pty_node_at(ordinal, child, sizeof child))
+                    return 0;
+
+                if (ordinal != index)
+                    continue;
+
+                return copy_directory_entry(child, directory_chr, 0, name, capacity, type,
+                                            inode);
+            }
+        }
+
+        return -ENOTDIR;
     }
 
     file_type devfs_mount::node_type_sync(const char* path) const {
