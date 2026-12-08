@@ -1057,6 +1057,46 @@ namespace {
         ASTIA_CHECK(info.virtio_mmio[1].size == 0x200U);
     }
 
+    ASTIA_TEST(aarch64_fdt_collects_pci_ecam) {
+        alignas(8) u8 blob[blob_capacity]{};
+        dtb_builder   builder;
+
+        builder.begin_node("");
+        builder.property_u32("#address-cells", 2);
+        builder.property_u32("#size-cells", 2);
+
+        builder.begin_node("memory@40000000");
+        builder.property_string("device_type", "memory");
+        builder.property_cells("reg", 2, 2, 0x40000000ULL, 0x10000000ULL);
+        builder.end_node();
+
+        builder.begin_node("pcie@10000000");
+        builder.property_string("device_type", "pci");
+        builder.property_string("compatible", "pci-host-ecam-generic");
+        builder.property_cells("reg", 2, 2, 0x4010000000ULL, 0x10000000ULL);
+
+        u8 bus_range[8]{};
+
+        store_be32(bus_range + 0, 0);
+        store_be32(bus_range + 4, 0xff);
+        builder.property("bus-range", bus_range, sizeof(bus_range));
+        builder.end_node();
+
+        builder.end_node();
+        builder.end_structure();
+        (void) builder.build(blob);
+
+        virt::boot_info info{};
+
+        ASTIA_CHECK(fdt::parse(blob, blob_capacity, trusted_console, info) ==
+                    fdt::error::none);
+        ASTIA_CHECK(info.pci.present);
+        ASTIA_CHECK(info.pci.base == 0x4010000000ULL);
+        ASTIA_CHECK(info.pci.size == 0x10000000ULL);
+        ASTIA_CHECK(info.pci.bus_start == 0);
+        ASTIA_CHECK(info.pci.bus_end == 0xff);
+    }
+
     ASTIA_TEST(aarch64_fdt_counts_only_psci_cpus) {
         alignas(8) u8 blob[blob_capacity]{};
         dtb_builder   builder;
