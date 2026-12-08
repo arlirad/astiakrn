@@ -28,12 +28,20 @@
 
 namespace astia::usb {
     hw::bus& usb_bus() {
-        static hw::bus value{"usb", hw::bus_kind::usb};
+        // A module-local static with a non-trivial destructor would register
+        // atexit() and the loader rejects the unresolved symbol.  Keep the
+        // node in module BSS and construct it once with placement new.
+        alignas(hw::bus) static unsigned char storage[sizeof(hw::bus)];
+        static hw::bus*                       value = nullptr;
 
-        if (value.parent() == nullptr)
-            (void) hw::core_bus().add_child(value);
+        if (value == nullptr) {
+            value = new (storage) hw::bus{"usb", hw::bus_kind::usb};
 
-        return value;
+            if (value->parent() == nullptr)
+                (void) hw::core_bus().add_child(*value);
+        }
+
+        return *value;
     }
 } // namespace astia::usb
 
