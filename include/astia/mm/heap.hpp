@@ -19,7 +19,7 @@ namespace astia::mm::heap {
     /// overlay's node table grows with package installs; it reaches 8 MiB
     /// for the gcc package, so 40 MiB covers that and the file metadata
     /// without taking memory the SMP boot tests need.
-    inline constexpr bytes_t region_bytes = 40_mib;
+    inline constexpr bytes_t region_bytes = 32_mib;
 
     /// Backing-page size used while wiring up the region.
     inline constexpr usz page_bytes = page_size;
