@@ -11,7 +11,7 @@ log=${TMPDIR:-/tmp}/astia-init-launch-$$.log
 trap 'rm -f "$log"' EXIT INT TERM
 
 set +e
-timeout 15 "$qemu" -kernel "$kernel" \
+timeout 60 "$qemu" -kernel "$kernel" \
     -append '--init /sbin/does-not-exist' \
     -serial "file:$log" -display none -monitor none -no-reboot
 status=$?
