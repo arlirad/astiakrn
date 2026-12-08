@@ -1,5 +1,6 @@
 #include <astia/arch/layout.hpp>
 #include <astia/arch/mmio.hpp>
+#include <astia/arch/tls.hpp>
 
 namespace astia::arch {
     // x86_64 layout (4-level paging):
@@ -30,5 +31,11 @@ namespace astia::arch {
     // window (slot 510).  The base is derived from `mmio_window()`'s limit.
     mmio_window_bounds pci_high_window() {
         return {0xFFFFF00000000000ull, 0xFFFFFF0000000000ull};
+    }
+
+    // x86_64 uses TLS variant II: the static image ends at %fs, the TCB
+    // follows it.
+    u64 tls_thread_pointer_offset() {
+        return 0;
     }
 } // namespace astia::arch

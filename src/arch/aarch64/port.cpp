@@ -12,6 +12,7 @@
 #include <astia/arch/mmio.hpp>
 #include <astia/arch/platform.hpp>
 #include <astia/arch/timer.hpp>
+#include <astia/arch/tls.hpp>
 #include <astia/atomic.hpp>
 
 #include "context.hpp"
@@ -21,6 +22,12 @@
 namespace astia::arch {
     const char* machine_name() {
         return "aarch64";
+    }
+
+    // AArch64 uses TLS variant I: the TCB sits at TPIDR_EL0 and the static
+    // image follows it.  The linker bakes TP + 0x10 as the first variable.
+    u64 tls_thread_pointer_offset() {
+        return 16;
     }
 
     namespace {

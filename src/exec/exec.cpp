@@ -1,4 +1,5 @@
 #include <astia/api/syscalls.h>
+#include <astia/arch/tls.hpp>
 #include <astia/elf.hpp>
 #include <astia/fs.hpp>
 #include <astia/mapping.hpp>
@@ -351,15 +352,19 @@ namespace astia::proc {
                         tls_arena& arena) {
             const u64 align = image.tls_align == 0 ? 1 : image.tls_align;
 
+            const u64 lead = arch::tls_thread_pointer_offset();
+
             if (image.tls_filesz > image.tls_memsz || !is_power_of_two(align) ||
                 !checked_align_up(image.tls_memsz, align, tls_span) ||
-                tls_span > user_address_limit - user_tls_base ||
+                lead > user_address_limit - user_tls_base ||
+                tls_span > user_address_limit - user_tls_base - lead ||
                 tls_span > ~u64{0} - user_tls_tcb_headroom ||
-                tls_span + user_tls_tcb_headroom > ~u64{0} - (elf::loader::page_size - 1))
+                lead + tls_span + user_tls_tcb_headroom >
+                    ~u64{0} - (elf::loader::page_size - 1))
                 return false;
 
             const u64 payload_bytes =
-                tls_span + user_tls_tcb_headroom + elf::loader::page_size - 1;
+                lead + tls_span + user_tls_tcb_headroom + elf::loader::page_size - 1;
 
             return measure_tls_arena(
                 static_cast<usz>(payload_bytes / elf::loader::page_size), arena);
@@ -406,15 +411,18 @@ namespace astia::proc {
                 ++mapped;
             }
 
+            const u64 lead      = arch::tls_thread_pointer_offset();
+            const u64 tp_offset = lead == 0 ? tls_span : 0;
+
             if (!write_tls_payload(
-                    *region, arena, 0,
+                    *region, arena, lead,
                     astia::span<const u8>(source.data(),
                                           static_cast<usz>(image.tls_filesz))))
                 return fail();
 
-            tp_out = user_tls_base + tls_span;
+            tp_out = user_tls_base + tp_offset;
 
-            if (!write_tls_word(*region, arena, tls_span, tp_out))
+            if (!write_tls_word(*region, arena, tp_offset, tp_out))
                 return fail();
 
             region_out = region;
@@ -809,8 +817,11 @@ namespace astia::proc {
             // one page-sized window at a time instead of one contiguous span.
             u64 done = 0;
 
+            const u64 lead      = arch::tls_thread_pointer_offset();
+            const u64 tp_offset = lead == 0 ? tls_span : 0;
+
             while (done < image.tls_filesz) {
-                const u64 within = arena.payload_offset + done;
+                const u64 within = arena.payload_offset + lead + done;
                 const usz page   = static_cast<usz>(within / elf::loader::page_size);
                 const usz offset = static_cast<usz>(within % elf::loader::page_size);
                 usz       chunk  = elf::loader::page_size - offset;
@@ -837,9 +848,9 @@ namespace astia::proc {
                 done += chunk;
             }
 
-            tp_out = user_tls_base + tls_span;
+            tp_out = user_tls_base + tp_offset;
 
-            if (!write_tls_word(*region, arena, tls_span, tp_out)) {
+            if (!write_tls_word(*region, arena, tp_offset, tp_out)) {
                 cleanup();
 
                 co_return false;
