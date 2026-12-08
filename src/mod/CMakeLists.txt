@@ -5,6 +5,8 @@ find_program(ASTIA_MOD_XXD xxd REQUIRED)
 set(_astia_mod_arch_flags)
 if (ARCH STREQUAL "x86_64")
     set(_astia_mod_arch_flags -mno-red-zone -mcmodel=large)
+elseif (ARCH STREQUAL "aarch64")
+    set(_astia_mod_arch_flags -mno-outline-atomics)
 endif ()
 
 set(ASTIA_DEVFS_MODULE_BLOB ${CMAKE_CURRENT_BINARY_DIR}/devfs_resident_blob.cpp)

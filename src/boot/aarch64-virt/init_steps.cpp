@@ -1,11 +1,36 @@
+#include <astia/arch/cpu.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/init.hpp>
 #include <astia/mm/heap.hpp>
 
+#include "../../dev/console.hpp"
 #include "early_boot.hpp"
+#include "gic.hpp"
+#include "irq.hpp"
+#include "port.hpp"
+#include "timer.hpp"
 
 namespace astia::boot::aarch64::virt::early {
     namespace {
+        /// Ticks per CNTP_TVAL reload, captured when the periodic service
+        /// starts.  The PPI is level-triggered, so the handler must rearm the
+        /// comparator before returning or the source stays asserted.
+        astia::u32 timer_interval_ticks = 0;
+
+        void timer_ppi(void*) {
+            using namespace astia::arch::aarch64;
+
+            const astia::u64 now = timer::now_ms();
+
+            (void) timer::account_tick(now);
+            (void) timer::dispatch_due(now);
+            notify_timer_tick();
+
+            astia::u32 control = 0;
+
+            (void) timer::arm_interval(timer_interval_ticks, control);
+        }
+
         /// Heap backing pages are freshly allocated frames mapped into the
         /// identity page map at their physical address.
         bool heap_map(astia::u64 virt, astia::u64 phys) {
@@ -34,10 +59,47 @@ namespace astia::boot::aarch64::virt::early {
         co_return astia::error_t::enone;
     }
 
-    /// GIC/timer bring-up lands with the interrupt router; the graph only
-    /// needs the step to exist for `initrd`/`proc`/`smp` ordering.
+    /// Bring up GICv3, route the EL1 physical timer PPI, and start the
+    /// periodic tick service the scheduler's timer hook consumes.
     core::task<void> step_interrupts(init::context&) {
+        using namespace astia::arch::aarch64;
+
+        const astia::boot::aarch64::virt::boot_info& platform = platform_info();
+
+        if (!platform.gic.present)
+            co_return astia::error_t::eio;
+
+        const gicv3::boot_config config{
+            {platform.gic.distributor_base, platform.gic.distributor_size},
+            {platform.gic.redistributor_base, platform.gic.redistributor_size}};
+
+        gicv3::init_result gic{};
+
+        if (gicv3::initialize(config, gic) != gicv3::error::none)
+            co_return astia::error_t::eio;
+
+        if (irq::register_route(timer::ppi_id, timer_ppi, nullptr) !=
+            irq::route_error::none)
+            co_return astia::error_t::eio;
+
+        timer::periodic_result armed{};
+
+        if (timer::start_periodic(armed) != timer::error::none)
+            co_return astia::error_t::eio;
+
+        timer_interval_ticks = armed.ticks;
+
+        astia::arch::cpu::interrupts();
+
         co_return astia::error_t::enone;
+    }
+
+    /// Expose the PL011 diagnostic console as `/dev/console` so process
+    /// standard streams have a character device (there is no 16550 tty).
+    core::task<void> step_console(init::context&) {
+        co_return (astia::dev::serial_console_init(serial_console_backend()))
+            ? astia::error_t::enone
+            : astia::error_t::eio;
     }
 
     /// Secondary-CPU bring-up is the SMP milestone; single-CPU bring-up keeps
@@ -51,5 +113,7 @@ ASTIA_INIT_STEP(early, boot_info, astia::boot::aarch64::virt::early::step_boot)
 ASTIA_INIT_STEP(memory, paging, astia::boot::aarch64::virt::early::step_paging, "frames")
 ASTIA_INIT_STEP(devices, interrupts, astia::boot::aarch64::virt::early::step_interrupts,
                 "paging")
+ASTIA_INIT_STEP(devices, console_tty, astia::boot::aarch64::virt::early::step_console,
+                "fs")
 ASTIA_INIT_STEP(devices, smp, astia::boot::aarch64::virt::early::step_smp, "boot_info",
                 "interrupts")
