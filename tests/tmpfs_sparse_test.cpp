@@ -111,6 +111,48 @@ ASTIA_TEST(tmpfs_truncate_shrink_then_extend_reads_as_zeros) {
                 extended[9] == 0);
 }
 
+ASTIA_TEST(tmpfs_file_grows_past_its_initial_region) {
+    initialize_runtime();
+
+    using astia::fs::filesystems::tmpfs_file;
+
+    auto file = astia::mm::shptr<tmpfs_file>(new tmpfs_file{1});
+
+    ASTIA_CHECK(static_cast<bool>(file));
+
+    auto handle =
+        astia::mm::share<astia::fs::open_file>(file, ASTIA_AIO_O_RDWR);
+
+    ASTIA_CHECK(static_cast<bool>(handle));
+
+    const astia::usz page = astia::mm::phys_region::frame_size;
+
+    std::vector<astia::u8> data(3 * page);
+
+    for (astia::usz i = 0; i < data.size(); ++i)
+        data[i] = static_cast<astia::u8>(i);
+
+    ASTIA_CHECK(handle->write(data.data(), static_cast<astia::u32>(data.size()), 0) ==
+                static_cast<long>(data.size()));
+    ASTIA_CHECK(file->size() == static_cast<long>(data.size()));
+
+    std::vector<astia::u8> read(data.size(), 0);
+
+    ASTIA_CHECK(handle->read(read.data(), static_cast<astia::u32>(read.size()), 0) ==
+                static_cast<long>(read.size()));
+    ASTIA_CHECK(read == data);
+
+    ASTIA_CHECK(handle->truncate_sync(4 * page) == 0);
+    ASTIA_CHECK(file->size() == static_cast<long>(4 * page));
+
+    std::vector<astia::u8> extended(4 * page, 0xff);
+
+    ASTIA_CHECK(handle->read(extended.data(), static_cast<astia::u32>(extended.size()),
+                           0) == static_cast<long>(extended.size()));
+    ASTIA_CHECK(extended[3 * page - 1] == data.back());
+    ASTIA_CHECK(all_zero(extended, 3 * page, extended.size()));
+}
+
 ASTIA_TEST(tmpfs_truncate_then_sparse_write_hides_previous_pages) {
     initialize_runtime();
 
