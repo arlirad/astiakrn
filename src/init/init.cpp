@@ -155,6 +155,7 @@ namespace astia::init {
                 }
 
                 log_line(log::level::info, "%s", s.name);
+                astia::log::flush();
 
                 bool ok = false;
 

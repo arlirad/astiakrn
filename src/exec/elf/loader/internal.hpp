@@ -15,10 +15,17 @@ namespace astia::elf::loader::detail {
     inline constexpr u8  elfclass64   = 2;
     inline constexpr u8  elfdatal2lsb = 1;
 
-    inline constexpr u16 et_rel    = 1;
-    inline constexpr u16 et_exec   = 2;
-    inline constexpr u16 et_dyn    = 3;
-    inline constexpr u16 em_x86_64 = 62;
+    inline constexpr u16 et_rel     = 1;
+    inline constexpr u16 et_exec    = 2;
+    inline constexpr u16 et_dyn     = 3;
+    inline constexpr u16 em_x86_64  = 62;
+    inline constexpr u16 em_aarch64 = 183;
+
+#if defined(__aarch64__)
+    inline constexpr u16 em_native = em_aarch64;
+#else
+    inline constexpr u16 em_native = em_x86_64;
+#endif
 
     inline constexpr u32 sht_symtab     = 2;
     inline constexpr u32 sht_strtab     = 3;
@@ -53,6 +60,21 @@ namespace astia::elf::loader::detail {
     inline constexpr u32 r_x86_64_relative = 8;
     inline constexpr u32 r_x86_64_32       = 10;
     inline constexpr u32 r_x86_64_32s      = 11;
+
+    // AArch64 ELF relocation types (ELF for the Arm 64-bit Architecture).
+    inline constexpr u32 r_aarch64_none               = 256;
+    inline constexpr u32 r_aarch64_abs64              = 257;
+    inline constexpr u32 r_aarch64_abs32              = 258;
+    inline constexpr u32 r_aarch64_prel64             = 260;
+    inline constexpr u32 r_aarch64_prel32             = 261;
+    inline constexpr u32 r_aarch64_adr_prel_pg_hi21   = 275;
+    inline constexpr u32 r_aarch64_add_abs_lo12_nc    = 277;
+    inline constexpr u32 r_aarch64_ldst8_abs_lo12_nc  = 278;
+    inline constexpr u32 r_aarch64_jump26             = 282;
+    inline constexpr u32 r_aarch64_call26             = 283;
+    inline constexpr u32 r_aarch64_ldst16_abs_lo12_nc = 284;
+    inline constexpr u32 r_aarch64_ldst32_abs_lo12_nc = 285;
+    inline constexpr u32 r_aarch64_ldst64_abs_lo12_nc = 286;
 
     struct elf64_ehdr {
         u8  e_ident[ei_nident];
@@ -240,6 +262,16 @@ namespace astia::elf::loader::detail {
         return value;
     }
 
+    inline u32 read_u32_bytes(const u8* source) {
+        u32 value = 0;
+
+        for (usz i = 0; i < 4; ++i) {
+            value |= static_cast<u32>(source[i]) << (i * 8);
+        }
+
+        return value;
+    }
+
     constexpr u64 align_down(u64 value) {
         return value & ~(page_size - 1);
     }
@@ -259,7 +291,7 @@ namespace astia::elf::loader::detail {
             return false;
 
         if (eh->e_ident[ei_class] != elfclass64 || eh->e_ident[ei_data] != elfdatal2lsb ||
-            eh->e_machine != em_x86_64)
+            eh->e_machine != em_native)
             return false;
 
         type_out = eh->e_type;

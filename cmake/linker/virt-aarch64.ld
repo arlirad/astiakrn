@@ -28,6 +28,17 @@ SECTIONS
         *(.rodata .rodata.*)
     } :rodata
 
+    /* Fixed module-symbol table, filled by generate_module_symbols.py after
+       the link.  The module loader reads it through the start/end symbols. */
+    . = ALIGN(8);
+    .kernel_symbols : {
+        __kernel_symbol_table_start = .;
+        FILL(0)
+        BYTE(0)
+        . += 1048575;
+        __kernel_symbol_table_end = .;
+    } :rodata
+
     .initcall : ALIGN(8)
     {
         __init_steps_start = .;
