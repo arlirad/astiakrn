@@ -70,7 +70,7 @@ _start:
     svc #0
 1:  b 1b
 EOF
-"$cross_cc" -nostdlib -static -Wl,-Ttext-segment=0x40000000 \
+"$cross_cc" -nostdlib -static -Wl,-Ttext-segment=0x50000000 \
     -o "$work/root/sbin/init" "$work/init.S"
 
 (
