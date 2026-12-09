@@ -447,10 +447,12 @@ namespace astia::module {
     void log(const char*, const char*) {}
 
     void log_u64(const char*, const char*, u64) {}
+} // namespace astia::module
 
-    bool start_thread(void (*)(void*), void*) {
+namespace astia::proc {
+    bool spawn_thread(void (*)(void*), void*) {
         return false;
     }
 
     void yield() {}
-} // namespace astia::module
+} // namespace astia::proc

@@ -2,7 +2,7 @@
 #include <astia/hw/pci.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/dma_buffer.hpp>
-#include <astia/module.hpp>
+#include <astia/net/netdev.hpp>
 
 #include "../rtl8139_protocol.hpp"
 
