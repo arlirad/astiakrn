@@ -14,6 +14,7 @@
 #include <astia/arch/timer.hpp>
 #include <astia/arch/tls.hpp>
 #include <astia/atomic.hpp>
+#include <astia/mm/heap.hpp>
 
 #include "context.hpp"
 #include "page_map_policy.hpp"
@@ -69,6 +70,17 @@ namespace astia::arch {
     extern "C" void astia_aarch64_context_bootstrap();
 
     context* context_create() {
+        // The static pool serves early boot, before the heap exists.  Runtime
+        // threads (services, forks) come from the heap: a fixed pool of eight
+        // runs out as soon as a few processes are alive and makes fork fail
+        // with EAGAIN.
+#if defined(ASTIA_AARCH64_GENERIC)
+        if (mm::heap::ready()) {
+            if (context* value = new context{})
+                return value;
+        }
+#endif
+
         for (u32 index = 0; index < context_pool_size; ++index) {
             if (!context_pool_used[index]) {
                 context_pool_used[index] = true;
@@ -141,6 +153,10 @@ namespace astia::arch {
                 return;
             }
         }
+
+#if defined(ASTIA_AARCH64_GENERIC)
+        delete value;
+#endif
     }
 
     // aarch64 (48-bit translation, TTBR1): the high half covers
