@@ -17,6 +17,7 @@ add_library(dev STATIC
         chr/tty/uart16550.cpp
         debug_exit.cpp
         init.cpp
+        pci_irq.cpp
 )
 
 find_program(ASTIA_TTV0_OBJCOPY NAMES llvm-objcopy objcopy REQUIRED)
@@ -47,3 +48,4 @@ target_include_directories(dev PUBLIC
 )
 
 target_link_libraries(dev PUBLIC libcore crypto arch_${ARCH} sys hw)
+target_link_libraries(dev PRIVATE acpi)
