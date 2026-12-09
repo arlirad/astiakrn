@@ -12,13 +12,14 @@
 // scheduler tick source; no unbounded timer queue, timer wheel, or generic
 // timer abstraction exists.
 namespace astia::arch::aarch64::timer {
-    inline constexpr u32 ppi_id               = 30;
-    inline constexpr u32 ctl_enable           = 1u << 0;
-    inline constexpr u32 ctl_imask            = 1u << 1;
-    inline constexpr u32 ctl_istatus          = 1u << 2;
-    inline constexpr u32 ctl_disabled_masked  = ctl_imask;
-    inline constexpr u32 tick_interval_ms     = 10;
-    inline constexpr u32 tick_hz              = 1000 / tick_interval_ms;
+    inline constexpr u32 ppi_id              = 30;
+    inline constexpr u32 ctl_enable          = 1u << 0;
+    inline constexpr u32 ctl_imask           = 1u << 1;
+    inline constexpr u32 ctl_istatus         = 1u << 2;
+    inline constexpr u32 ctl_disabled_masked = ctl_imask;
+    inline constexpr u32 tick_interval_ms    = 10;
+    inline constexpr u32 tick_hz =
+        static_cast<u32>(milliseconds_per_second / tick_interval_ms);
     inline constexpr u32 tval_max_positive    = 0x7fffffffu;
     inline constexpr u32 periodic_tick_budget = 5;
     inline constexpr u32 deadline_capacity    = 8;
@@ -56,10 +57,11 @@ namespace astia::arch::aarch64::timer {
 
         const u64 scaled = frequency * interval;
 
-        if (scaled > ~u64{0} - 999)
+        if (scaled > ~u64{0} - (milliseconds_per_second - 1))
             return false;
 
-        const u64 rounded = (scaled + 999) / 1000;
+        const u64 rounded =
+            (scaled + milliseconds_per_second - 1) / milliseconds_per_second;
 
         if (rounded == 0 || rounded > tval_max_positive)
             return false;
@@ -210,11 +212,11 @@ namespace astia::arch::aarch64::timer {
         const u64 frequency = frequency_hz;
         const u64 whole     = count / frequency;
 
-        if (whole > ~u64{0} / 1000)
+        if (whole > ~u64{0} / milliseconds_per_second)
             return false;
 
-        const u64 whole_ms = whole * 1000;
-        const u64 part_ms  = ((count % frequency) * 1000) / frequency;
+        const u64 whole_ms = whole * milliseconds_per_second;
+        const u64 part_ms  = ((count % frequency) * milliseconds_per_second) / frequency;
 
         if (whole_ms > ~u64{0} - part_ms)
             return false;

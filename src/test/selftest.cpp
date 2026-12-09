@@ -758,7 +758,7 @@ namespace astia::test {
             astia_timespec wall{};
 
             if (read(CLOCK_MONOTONIC, &first) != 0 || first.tv_nsec < 0 ||
-                first.tv_nsec >= 1000000000) {
+                first.tv_nsec >= static_cast<i64>(nanoseconds_per_second)) {
                 logs::error("clock fail (monotonic)");
 
                 return false;

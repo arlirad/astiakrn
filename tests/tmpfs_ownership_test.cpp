@@ -13,6 +13,7 @@
 #include <astia/mm/heap.hpp>
 
 #include "../src/fs/filesystems/tmpfs/tmpfs.hpp"
+using astia::operator""_kib;
 
 namespace astia::proc {
     mm::shptr<fs::open_file> controlling_terminal() {
@@ -21,7 +22,7 @@ namespace astia::proc {
 } // namespace astia::proc
 
 namespace {
-    alignas(16) astia::u8 tmpfs_test_heap_storage[256 * 1024];
+    alignas(16) astia::u8 tmpfs_test_heap_storage[256_kib];
 
     bool no_mapping(astia::u64, astia::u64) {
         return true;

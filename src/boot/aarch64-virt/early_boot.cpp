@@ -22,7 +22,7 @@ namespace astia::boot::aarch64::virt::early {
         using astia::arch::page_map;
 
         constexpr u64 page_size       = 4096;
-        constexpr u64 block_2m        = 2ull * 1024 * 1024;
+        constexpr u64 block_2m        = 2_mib;
         constexpr u32 pl011_tx_full   = 1u << 5;
         constexpr u32 pl011_fr_offset = 0x18;
 

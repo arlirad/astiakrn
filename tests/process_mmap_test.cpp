@@ -13,6 +13,7 @@
 
 #include <atomic>
 #include <thread>
+using astia::operator""_mib;
 
 namespace astia::arch {
     struct context {};
@@ -67,7 +68,7 @@ namespace {
                 astia::mm::memory_type::usable);
         astia::mm::kernel_frames().init(map);
 
-        static astia::u8 region[1024 * 1024];
+        static astia::u8 region[1_mib];
 
         astia::mm::heap::configure(region, sizeof(region), fake_map);
         astia::mm::heap::init();

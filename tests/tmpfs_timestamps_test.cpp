@@ -15,6 +15,7 @@
 #include "../src/fs/filesystems/tmpfs/tmpfs.hpp"
 
 #include <cstring>
+using astia::operator""_kib;
 
 namespace astia::proc {
     mm::shptr<fs::open_file> controlling_terminal() {
@@ -23,7 +24,7 @@ namespace astia::proc {
 } // namespace astia::proc
 
 namespace {
-    alignas(16) astia::u8 tmpfs_test_heap_storage[256 * 1024];
+    alignas(16) astia::u8 tmpfs_test_heap_storage[256_kib];
 
     astia::u64 clock_sec  = 0;
     astia::u64 clock_nsec = 0;

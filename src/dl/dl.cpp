@@ -24,7 +24,7 @@ namespace astia::dl {
 
         /// Every image is placed on this boundary, so any PT_LOAD `p_align`
         /// up to it keeps its congruence.
-        constexpr u64 alignment = 2ull * 1024 * 1024;
+        constexpr u64 alignment = 2_mib;
 
         mm::shptr<image> g_images[max_images]{};
         u32              g_image_count = 0;

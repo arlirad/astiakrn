@@ -30,7 +30,7 @@ extern "C" bool astia_acpi_test_override(const char*, astia::acpi::detail::memor
 namespace astia::acpi {
     namespace {
         using logs                    = astia::log::context<"acpi">;
-        constexpr u64 identity_window = 1ull << 30;
+        constexpr u64 identity_window = 1_gib;
 
         detail::table_set   tables{};
         detail::interpreter interpreter{};
@@ -124,7 +124,7 @@ namespace astia::acpi {
         bool load_madt_from_platform() {
             u32 size = 0;
 
-            if (!plat::acpi_tables_size(size) || size > (1u << 20))
+            if (!plat::acpi_tables_size(size) || size > 1_mib)
                 return false;
 
             auto allocation = mm::heap::alloc(size);

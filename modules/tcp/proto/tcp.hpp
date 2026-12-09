@@ -57,7 +57,7 @@ namespace astia::tcp {
     /// One TCB.  The fixed receive buffer keeps RX context allocation-free;
     /// a full buffer drops the segment and advertises a zero window.
     struct connection {
-        static constexpr u32 rx_capacity = 128 * 1024;
+        static constexpr u32 rx_capacity = 128_kib;
 
         /// Our window-scale shift: the 16-bit field is multiplied by 2 when
         /// the peer negotiates scaling.

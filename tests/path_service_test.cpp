@@ -17,6 +17,7 @@
 #include "../src/fs/path_service.hpp"
 
 #include <cstring>
+using astia::operator""_kib;
 
 namespace {
     bool same(const char* lhs, const char* rhs) {
@@ -64,7 +65,7 @@ namespace {
         return nullptr;
     }
 
-    alignas(16) astia::u8 path_service_heap_storage[64 * 1024];
+    alignas(16) astia::u8 path_service_heap_storage[64_kib];
 
     bool no_mapping(astia::u64, astia::u64) {
         return true;

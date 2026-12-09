@@ -8,7 +8,7 @@ namespace astia::acpi::detail {
     constexpr usz max_aml_name_refs               = 1024;
     constexpr usz max_aml_name_segments           = 16;
     constexpr usz max_aml_package_items           = 256;
-    constexpr u32 max_aml_buffer_bytes            = 32 * 1024;
+    constexpr u32 max_aml_buffer_bytes            = 32_kib;
     constexpr u32 max_aml_persistent_buffer_bytes = 4096;
     constexpr u32 max_aml_eval_steps              = 100000;
     constexpr u32 max_aml_call_depth              = 8;

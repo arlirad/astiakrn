@@ -16,8 +16,9 @@
 #include "../../modules/devfs/devfs.hpp"
 
 #include <cstring>
+using astia::operator""_kib;
 
-alignas(16) unsigned char device_registry_heap_storage[256 * 1024];
+alignas(16) unsigned char device_registry_heap_storage[256_kib];
 
 namespace astia::proc {
     mm::shptr<fs::open_file> controlling_terminal() {

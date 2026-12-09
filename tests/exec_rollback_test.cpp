@@ -9,6 +9,7 @@
 #include "../src/proc/process.hpp"
 #include "support/arena.hpp"
 #include "support/test.hpp"
+using astia::operator""_mib;
 
 extern unsigned char fixture_plain_blob[];
 extern unsigned int  fixture_plain_blob_len;
@@ -51,7 +52,7 @@ namespace {
                     astia::mm::memory_type::usable);
             astia::mm::kernel_frames().init(map);
 
-            static astia::u8 heap_region[1024 * 1024];
+            static astia::u8 heap_region[1_mib];
 
             astia::mm::heap::configure(heap_region, sizeof heap_region, map_any);
             astia::mm::heap::init();

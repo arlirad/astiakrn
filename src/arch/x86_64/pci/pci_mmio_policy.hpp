@@ -7,7 +7,7 @@
 namespace astia::arch::x86_64 {
     /// The boot identity window [0, pci_identity_window_size) is mapped
     /// write-back and aliases the same physical pages as the direct map.
-    inline constexpr u64 pci_identity_window_size = 1ull << 30;
+    inline constexpr u64 pci_identity_window_size = 1_gib;
 
     struct pci_mmio_va_limits {
         u64 kernel_base      = 0;

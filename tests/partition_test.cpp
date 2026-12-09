@@ -5,6 +5,7 @@
 #include <cstring>
 
 namespace {
+    using astia::operator""_kib;
     constexpr astia::u32 sector = 512;
 
     class fake_disk final : public astia::dev::blk::blkdev {
@@ -74,7 +75,7 @@ namespace {
 } // namespace
 
 ASTIA_TEST(partition_scan_mbr_primary_entries) {
-    astia::u8                        image[64 * 1024]{};
+    astia::u8                        image[64_kib]{};
     astia::dev::blk::partition_entry entries[4]{};
 
     mbr_entry(image, 0, 0x83, 8, 16);
@@ -91,7 +92,7 @@ ASTIA_TEST(partition_scan_mbr_primary_entries) {
 }
 
 ASTIA_TEST(partition_scan_gpt_after_protective_mbr) {
-    astia::u8                        image[64 * 1024]{};
+    astia::u8                        image[64_kib]{};
     astia::dev::blk::partition_entry entries[4]{};
 
     mbr_entry(image, 0, 0xEE, 1, 63);
@@ -123,7 +124,7 @@ ASTIA_TEST(partition_scan_gpt_after_protective_mbr) {
 }
 
 ASTIA_TEST(partition_scan_rejects_missing_signature) {
-    astia::u8                        image[64 * 1024]{};
+    astia::u8                        image[64_kib]{};
     astia::dev::blk::partition_entry entries[4]{};
 
     fake_disk disk(image, sizeof image);
@@ -132,7 +133,7 @@ ASTIA_TEST(partition_scan_rejects_missing_signature) {
 }
 
 ASTIA_TEST(partition_window_offsets_reads_and_writes) {
-    astia::u8 image[16 * 1024]{};
+    astia::u8 image[16_kib]{};
 
     for (astia::u32 i = 0; i < sizeof image; ++i) {
         image[i] = static_cast<astia::u8>(i);
@@ -157,7 +158,7 @@ ASTIA_TEST(partition_window_offsets_reads_and_writes) {
 }
 
 ASTIA_TEST(partition_window_translates_async_offset_once) {
-    astia::u8                  image[16 * 1024]{};
+    astia::u8                  image[16_kib]{};
     fake_disk                  disk(image, sizeof image);
     astia::dev::blk::partition part(disk, 4 * sector, 4 * sector);
 
