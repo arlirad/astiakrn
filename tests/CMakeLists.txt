@@ -1894,6 +1894,32 @@ target_include_directories(astia_ext4_vfs_test PRIVATE
 astia_remove_test_label(astia_ext4_vfs_test "sanitizer-host")
 astia_add_test_label(astia_ext4_vfs_test "sanitizer-host-partial")
 
+astia_add_arena_test(astia_fat_vfs_test
+        ${ASTIA_MODULES_SOURCE_DIR}/fat32/tests/vfs_test.cpp
+        ${ASTIA_MODULES_SOURCE_DIR}/fat32/mount.cpp
+        ${ASTIA_MODULES_SOURCE_DIR}/fat32/volume.cpp
+        ${ASTIA_MODULES_SOURCE_DIR}/fat32/directory.cpp
+        ${ASTIA_MODULES_SOURCE_DIR}/fat32/file.cpp
+        ${ASTIA_MODULES_SOURCE_DIR}/fat32/module_main.cpp
+        ${ASTIA_MODULES_SOURCE_DIR}/devfs/devfs.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
+        support/device_ready_host.cpp
+        support/pty_vfs_host.cpp
+        support/interrupts_host.cpp
+)
+target_link_libraries(astia_fat_vfs_test PRIVATE fs)
+target_compile_options(astia_fat_vfs_test PRIVATE -fno-rtti)
+target_compile_definitions(astia_fat_vfs_test PRIVATE ASTIA_DEVFS_HOST_TEST=1)
+target_include_directories(astia_fat_vfs_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev
+        ${ASTIA_MODULES_SOURCE_DIR}/devfs
+        ${ASTIA_MODULES_SOURCE_DIR}/fat32)
+astia_remove_test_label(astia_fat_vfs_test "sanitizer-host")
+astia_add_test_label(astia_fat_vfs_test "sanitizer-host-partial")
+
 # The read-write VFS test is a tool: it needs an mke2fs image and writes one
 # back, so its CTest entry runs the e2fsck/debugfs script rather than the
 # binary directly.  Build configuration still matches an arena test.
