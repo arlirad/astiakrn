@@ -1,3 +1,5 @@
+#include "rtl8139.hpp"
+
 #include <astia/acpi.hpp>
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/spinlock_guard.hpp>
@@ -7,6 +9,8 @@
 #include <astia/core/spinlock.hpp>
 #include <astia/core/task.hpp>
 #include <astia/core/timer.hpp>
+#include <astia/dev/irq.hpp>
+#include <astia/dev/pci_irq.hpp>
 #include <astia/hw/pci.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/dma_buffer.hpp>
@@ -24,11 +28,8 @@ namespace {
 
 namespace {
     using astia::mm::dma_buffer;
-    using net_device = astia::net::netdev;
     using astia::rtl8139::bounded_spsc_queue;
     using astia::rtl8139::device_state;
-    using astia::rtl8139::intx_claim;
-    using astia::rtl8139::intx_ops;
     using astia::rtl8139::packet_view;
     using astia::rtl8139::pci_match;
     using astia::rtl8139::register_file;
@@ -49,7 +50,11 @@ namespace {
     struct rtl8139_test_access;
 #endif
 
-    class rtl8139_controller final {
+    class rtl8139 final : public astia::net::netdev, public astia::dev::irqable {
+        public:
+        rtl8139() : astia::net::netdev("rtl8139", this) {}
+
+        private:
 #if defined(ASTIA_RTL8139_TEARDOWN_TEST) || defined(ASTIA_RTL8139_START_TEST)
         friend struct rtl8139_test_access;
 #endif
@@ -61,29 +66,20 @@ namespace {
         dma_buffer                  _rx_ring_dma;
         rx_ring                     _rx_ring;
         tx_ring                     _tx_ring;
-        astia::hw::pci_msix_route   _irq_route{};
-        net_device                  _net_device{"rtl8139", this};
+        astia::dev::irq*            _irq = nullptr;
         astia::atomic<device_state> _state{device_state::detached};
-        static constexpr unsigned   poll_interval_ms = 1;
 #ifdef ASTIA_RTL8139_START_TEST
         static inline bool (*_reset_hook)() = nullptr;
 #endif
-#ifdef ASTIA_RTL8139_TEARDOWN_TEST
-        static inline void (*_poll_hook)() = nullptr;
-#endif
 
-        bool                              _irq_active = false;
-        intx_claim                        _intx;
-        static inline rtl8139_controller* _intx_owner = nullptr;
-        astia::atomic<bool>               _polling{false};
-        uint64_t                          _generation = 1;
-        astia::core::spinlock             _process{};
-        unsigned                          _tx_selftest_reclaimed = 0;
-        uint32_t                          _tx_next               = 0;
-        uint32_t                          _rx_dropped            = 0;
+        uint64_t              _generation = 1;
+        astia::core::spinlock _process{};
+        unsigned              _tx_selftest_reclaimed = 0;
+        uint32_t              _tx_next               = 0;
+        uint32_t              _rx_dropped            = 0;
 
         static void tx_selftest_reclaim(void* context, const tx_request*, int status) {
-            auto* controller = static_cast<rtl8139_controller*>(context);
+            auto* controller = static_cast<rtl8139*>(context);
 
             if (controller != nullptr && status == 0)
                 ++controller->_tx_selftest_reclaimed;
@@ -95,16 +91,6 @@ namespace {
 
         void set_state(device_state value) {
             _state.store(value, astia::memory_order::release);
-        }
-
-        /// True while polled service may touch the device.  Takes `_process`
-        /// so the answer cannot change until the caller releases the lock; the
-        /// teardown path publishes `stopping` under the same lock before it
-        /// quiesces the timer.
-        bool polling_allowed() {
-            astia::arch::interrupt_spinlock_guard guard(_process);
-
-            return state() == device_state::probed_no_irq;
         }
 
         uint8_t* rx_buffer() const {
@@ -153,202 +139,15 @@ namespace {
             return true;
         }
 
-        bool request_intx() {
-            if (_pci == nullptr || _pci->interrupt_pin == 0)
-                return false;
-
-            astia::u8 line = _pci->interrupt_line;
-            astia::u8 gsi  = 0;
-
-            if (line == 0 || line == 0xff) {
-                astia::acpi::pci_route route{};
-
-                if (!astia::acpi::resolve_pci_route(_pci->bus, _pci->device,
-                                                    _pci->function, _pci->interrupt_pin,
-                                                    route))
-                    return false;
-
-                line = route.irq;
-                gsi  = route.gsi;
-            }
-            else {
-                if (line > 15)
-                    return false;
-
-                gsi = astia::acpi::gsi_for_irq(line);
-            }
-
-            if (line > 15)
-                return false;
-
-            if (!astia::arch::register_irq_handler(line, &rtl8139_controller::intx_entry,
-                                                   &rtl8139_controller::intx_enter,
-                                                   &rtl8139_controller::intx_leave, this))
-                return false;
-
-            if (!_intx.claim(line))
-                return false;
-
-            const uint16_t command = astia::hw::pci_read16(*_pci, 0x04);
-
-            (void) astia::hw::pci_write16(*_pci, 0x04,
-                                          static_cast<uint16_t>(command & ~(1u << 10)));
-
-            const astia::u64 base = astia::acpi::ioapic_base();
-
-            if (!astia::arch::route_gsi(line, base, gsi) ||
-                !astia::arch::unmask_irq_handler(line)) {
-                if (!_intx.release(intx_operations()))
-                    return false;
-
-                return false;
-            }
-
-            _intx_owner = this;
-
-            return true;
-        }
-
-        static bool intx_enter(void* context) {
-            const auto* self = static_cast<const rtl8139_controller*>(context);
-
-            return self != nullptr && self->state() != device_state::detached;
-        }
-
-        static void intx_leave(void*) {}
-
-        static void report_intx_deferred(astia::u8 line) {
-            rtl8139_irq::info("%s=%llu", "intx unregister deferred",
-                              static_cast<unsigned long long>(line));
-        }
-
-        static const intx_ops& intx_operations() {
-            static constexpr intx_ops ops{&astia::arch::unregister_irq_handler,
-                                          &astia::arch::mask_irq_handler,
-                                          &rtl8139_controller::report_intx_deferred};
-
-            return ops;
-        }
-
-        static void intx_entry() {
-            if (_intx_owner != nullptr)
-                _intx_owner->interrupt();
-        }
-
         bool request_irq() {
-            // Without a loader-provided RSDP there is no validated PCI
-            // interrupt routing; route_gsi would only guess the QEMU fallback
-            // address.  Keep the polling path in that case instead of
-            // claiming an interrupt that never arrives.
-            if (astia::acpi::rsdp() == 0)
-                return request_msix();
-
-            if (request_intx())
-                return true;
-
-            return request_msix();
-        }
-
-        bool request_msix() {
-            if (_pci == nullptr || !_pci->interrupt.msix)
-                return false;
-
-            if (!astia::hw::pci_msix_request(_pci, irq_entry, this, &_irq_route))
-                return false;
-
-            if (!astia::hw::pci_msix_program(&_irq_route) ||
-                !astia::hw::pci_msix_enable(&_irq_route) ||
-                !astia::hw::pci_msix_unmask(&_irq_route)) {
-                astia::hw::pci_msix_release(&_irq_route);
-
-                _irq_route = {};
-
-                return false;
-            }
-
-            _irq_active = true;
-
-            return true;
-        }
-
-        void stop_polling() {
-            _polling.store(false, astia::memory_order::release);
-
-            // Ordering guarantee: quiesce_timer removes this controller's
-            // queued entry and waits until a callback the timer core already
-            // dequeued has returned.  Callers release the BAR and RX DMA (and
-            // the module may unload) only after this returns, so the callback
-            // never runs module code against unmapped state.
-            (void) astia::core::detail::quiesce_timer(this);
-
-            // A callback that raced with the stop may have re-armed before it
-            // observed `stopping`; quiesce_timer removed that entry too.
-            _polling.store(false, astia::memory_order::release);
-        }
-
-        void start_polling() {
-            if (_polling.load(astia::memory_order::acquire) ||
-                state() == device_state::detached || state() == device_state::stopping)
-                return;
-
-            const astia::u32 hz = astia::arch::timer_hz();
-            if (hz == 0)
-                return;
-
-            astia::u64 ticks =
-                (static_cast<astia::u64>(poll_interval_ms) * hz + 999) / 1000;
-            if (ticks == 0)
-                ticks = 1;
-
-            if (astia::core::detail::arm_timer_callback(
-                    this, &rtl8139_controller::poll_entry, ticks))
-                _polling.store(true, astia::memory_order::release);
-        }
-
-        static void poll_entry(void* context) {
-            auto* self = static_cast<rtl8139_controller*>(context);
-
-            self->_polling.store(false, astia::memory_order::release);
-
-            // Teardown publishes `stopping` under `_process` before it
-            // quiesces the timer.  Observing it under the same lock means a
-            // concurrent detach either waits for this callback (when it passed
-            // the check first) or the callback returns without touching the
-            // device (when teardown won).
-            if (!self->polling_allowed())
-                return;
-
-#ifdef ASTIA_RTL8139_TEARDOWN_TEST
-            if (_poll_hook != nullptr)
-                _poll_hook();
-#endif
-
-            self->service_polled();
-
-            if (self->polling_allowed())
-                self->start_polling();
+            return _irq != nullptr && _irq->attach(*this);
         }
 
         bool release_irq() {
-            stop_polling();
-
-            if (_intx.active()) {
-                if (!_intx.release(intx_operations()))
-                    return false;
-
-                _intx_owner = nullptr;
-            }
-
-            if (!_irq_active)
+            if (_irq == nullptr)
                 return true;
 
-            astia::hw::pci_msix_disable(&_irq_route);
-            astia::hw::pci_msix_release(&_irq_route);
-
-            _irq_route  = {};
-            _irq_active = false;
-
-            return true;
+            return _irq->detach(*this);
         }
 
         void dispatch_rx(const rx_packet& packet) {
@@ -359,7 +158,7 @@ namespace {
             view.length      = packet.view.length;
             view.wire_length = packet.view.wire_length;
 
-            _net_device.dispatch_rx(view);
+            astia::net::netdev::dispatch_rx(view);
         }
 
         void publish_cursor(uint16_t cursor, bool dropped) {
@@ -404,7 +203,7 @@ namespace {
 
                 const int result = (status & astia::rtl8139::tx_status_ok) != 0 ? 0 : -5;
 
-                if (_net_device.tx().complete(completed, result))
+                if (tx().complete(completed, result))
                     _tx_ring.release(index);
                 else
                     _tx_ring.restore(index);
@@ -425,14 +224,14 @@ namespace {
                     continue;
 
                 if (_tx_ring.state(index) == tx_slot_state::device)
-                    _net_device.tx().abort_inflight(*request, -125);
+                    tx().abort_inflight(*request, -125);
 
                 _tx_ring.release(index);
             }
         }
 
         static void quiesce_tx(void* context) {
-            auto* self = static_cast<rtl8139_controller*>(context);
+            auto* self = static_cast<rtl8139*>(context);
 
             astia::arch::interrupt_spinlock_guard guard(self->_process);
 
@@ -481,14 +280,17 @@ namespace {
 
             _registers = {};
             _pci       = nullptr;
+            _irq       = nullptr;
             _tx_next   = 0;
 
             set_state(device_state::detached);
         }
 
-        int attach(astia::hw::pci_device* device) {
+        int attach(astia::hw::pci_device* device, astia::dev::irq* irq) {
             if (!pci_match(device) || state() != device_state::detached)
                 return -19;
+
+            _irq = irq;
 
             uint8_t bar = 0xff;
 
@@ -512,8 +314,8 @@ namespace {
             }
 
             struct attach_rollback {
-                rtl8139_controller& owner;
-                bool                committed = false;
+                rtl8139& owner;
+                bool     committed = false;
 
                 ~attach_rollback() {
                     if (!committed)
@@ -541,21 +343,20 @@ namespace {
                 mac[i] = _registers.read8(offset_for(i));
             }
 
-            _net_device.set_kind(astia::net::link_kind::ethernet);
-            _net_device.set_mac(mac);
-            _net_device.set_mtu(1500);
-            _net_device.add_link_flags(astia::net::link_up);
-            _net_device.set_generation(_generation);
-            _net_device.tx().set_quiesce(&rtl8139_controller::quiesce_tx, this);
-            _net_device.tx().set_kick(&rtl8139_controller::kick_tx, this);
+            set_kind(astia::net::link_kind::ethernet);
+            set_mac(mac);
+            set_mtu(1500);
+            add_link_flags(astia::net::link_up);
+            set_generation(_generation);
+            tx().set_quiesce(&rtl8139::quiesce_tx, this);
+            tx().set_kick(&rtl8139::kick_tx, this);
 
             set_state(request_irq() ? device_state::running
                                     : device_state::probed_no_irq);
 
             if (state() == device_state::probed_no_irq) {
                 _registers.write16(register_offset::interrupt_mask, 0);
-                rtl8139_irq::info("polling rx fallback");
-                start_polling();
+                rtl8139_irq::info("no irq source");
             }
 
             guard.committed = true;
@@ -566,16 +367,16 @@ namespace {
         }
 
         public:
-        static void irq_entry(void* context) {
-            static_cast<rtl8139_controller*>(context)->interrupt();
+        void irq() override {
+            interrupt();
         }
 
         static void kick_tx(void* context) {
-            (void) static_cast<rtl8139_controller*>(context)->service_tx();
+            (void) static_cast<rtl8139*>(context)->service_tx();
         }
 
-        int probe(astia::hw::pci_device* device) {
-            return attach(device);
+        int probe(const astia::hw::pci_device_info& info) {
+            return attach(&info.mutable_device(), info.irq_handle());
         }
 
         int submit(const tx_request& request) {
@@ -586,7 +387,7 @@ namespace {
                 request.reclaim == nullptr)
                 return -22;
 
-            return _net_device.tx().submit(request);
+            return tx().submit(request);
         }
 
         unsigned service_tx() {
@@ -599,7 +400,7 @@ namespace {
             // The device starts the descriptor at its own cursor and advances
             // on success; writing descriptors out of order stalls the queue.
             while (_tx_ring.state(_tx_next) == tx_slot_state::free &&
-                   _net_device.tx().dequeue(request)) {
+                   tx().dequeue(request)) {
                 const unsigned slot_index = _tx_next;
 
                 if (!_tx_ring.claim(slot_index, request))
@@ -625,19 +426,7 @@ namespace {
         unsigned poll_completions() {
             astia::arch::interrupt_spinlock_guard guard(_process);
 
-            return _net_device.tx().poll();
-        }
-
-        /// Legacy/no-MSI path: the chip raises no usable ISR bits, so service
-        /// RX and TX from the poll tick directly.
-        void service_polled() {
-            if (state() != device_state::probed_no_irq)
-                return;
-
-            drain_rx_irq();
-            drain_tx_irq();
-            (void) service_tx();
-            (void) poll_completions();
+            return tx().poll();
         }
 
         void interrupt() {
@@ -666,8 +455,8 @@ namespace {
             if (!release_irq())
                 return -16;
 
-            _net_device.tx().set_kick(nullptr, nullptr);
-            _net_device.tx().reset();
+            tx().set_kick(nullptr, nullptr);
+            tx().reset();
 
             {
                 astia::arch::interrupt_spinlock_guard guard(_process);
@@ -680,7 +469,7 @@ namespace {
                 if (_generation == 0)
                     _generation = 1;
 
-                _net_device.set_generation(_generation);
+                set_generation(_generation);
 
                 if (!reset_hardware() || !configure_hardware()) {
                     set_state(device_state::reset);
@@ -693,11 +482,11 @@ namespace {
 
                 if (state() == device_state::probed_no_irq) {
                     _registers.write16(register_offset::interrupt_mask, 0);
-                    start_polling();
+                    rtl8139_irq::info("no irq source");
                 }
 
-                _net_device.tx().set_quiesce(&rtl8139_controller::quiesce_tx, this);
-                _net_device.tx().set_kick(&rtl8139_controller::kick_tx, this);
+                tx().set_quiesce(&rtl8139::quiesce_tx, this);
+                tx().set_kick(&rtl8139::kick_tx, this);
             }
 
             return 0;
@@ -712,8 +501,8 @@ namespace {
                     astia::arch::interrupt_spinlock_guard guard(_process);
 
                     // Publish the teardown state before stopping the device so
-                    // a poll callback that starts now returns without touching
-                    // either the controller or the queue.
+                    // an interrupt callback that starts now returns without
+                    // touching either the controller or the queue.
                     set_state(device_state::stopping);
 
                     stop_device();
@@ -725,8 +514,8 @@ namespace {
                 if (!release_irq())
                     return -16;
 
-                _net_device.tx().set_kick(nullptr, nullptr);
-                _net_device.tx().reset();
+                tx().set_kick(nullptr, nullptr);
+                tx().reset();
             }
 
             if (!_bar.release())
@@ -738,6 +527,7 @@ namespace {
                 _rx_ring_dma.release();
 
                 _pci       = nullptr;
+                _irq       = nullptr;
                 _registers = {};
                 _tx_next   = 0;
 
@@ -748,32 +538,33 @@ namespace {
         }
 
         int selftest() {
-            // The polling fallback services TX from its timer; pause it so the
-            // selftest owns the queue it is inspecting.
-            struct poll_guard {
-                rtl8139_controller* self;
+            // The interrupt source services TX asynchronously; detach this
+            // controller so the selftest owns the queue it is inspecting.
+            struct irq_guard {
+                rtl8139* self;
+                bool     detached;
 
-                explicit poll_guard(rtl8139_controller* value) : self(value) {
-                    self->stop_polling();
-                }
+                explicit irq_guard(rtl8139* value)
+                    : self(value),
+                      detached(value->_irq != nullptr && value->_irq->detach(*value)) {}
 
-                ~poll_guard() {
-                    if (self->state() == device_state::probed_no_irq)
-                        self->start_polling();
+                ~irq_guard() {
+                    if (detached)
+                        (void) self->_irq->attach(*self);
                 }
-            } poll{this};
+            } irq_guard_scope{this};
 
             // The selftest drives the public queue by hand; the production
             // kick would dequeue and program the device behind its back.
             struct kick_guard {
-                rtl8139_controller* self;
+                rtl8139* self;
 
                 ~kick_guard() {
-                    self->_net_device.tx().set_kick(&rtl8139_controller::kick_tx, self);
+                    self->tx().set_kick(&rtl8139::kick_tx, self);
                 }
             } guard{this};
 
-            _net_device.tx().set_kick(nullptr, nullptr);
+            tx().set_kick(nullptr, nullptr);
 
             uint8_t    byte = 0;
             tx_request request{};
@@ -782,7 +573,7 @@ namespace {
             request.length  = 1;
             request.reclaim = tx_selftest_reclaim;
 
-            const int submitted = _net_device.tx().submit(request);
+            const int submitted = tx().submit(request);
             if (submitted != 0) {
                 rtl8139_selftest::info("%s=%llu", "tx submit failed",
                                        static_cast<unsigned long long>(submitted));
@@ -792,19 +583,19 @@ namespace {
 
             tx_request active{};
 
-            if (!_net_device.tx().dequeue(active)) {
+            if (!tx().dequeue(active)) {
                 rtl8139_selftest::info("tx dequeue failed");
 
                 return 0;
             }
 
-            if (!_net_device.tx().complete(active, 0)) {
+            if (!tx().complete(active, 0)) {
                 rtl8139_selftest::info("tx complete failed");
 
                 return 0;
             }
 
-            if (_net_device.tx().poll() != 1 || _tx_selftest_reclaimed != 1) {
+            if (tx().poll() != 1 || _tx_selftest_reclaimed != 1) {
                 rtl8139_selftest::info("tx reclaim failed");
 
                 return 0;
@@ -816,104 +607,100 @@ namespace {
         }
 
         void initialize() {
-            _net_device.initialize("rtl8139", this);
             _rx_ring.initialize();
             _tx_ring.initialize();
 
             _tx_next = 0;
         }
 
-        net_device* device() {
-            return &_net_device;
+        astia::net::netdev* device() {
+            return this;
         }
     };
 
-    rtl8139_controller controller;
+    constexpr astia::u32 max_controllers = 8;
+
+    // One slot per bound PCI function.  A detached controller stays in its
+    // slot and is reused, so the pool is bounded and never freed.
+    struct controller_slot {
+        rtl8139*               controller = nullptr;
+        astia::hw::pci_device* device     = nullptr;
+    };
+
+    controller_slot controller_slots[max_controllers];
+
+    controller_slot* find_controller(astia::hw::pci_device* device) {
+        for (controller_slot& slot : controller_slots) {
+            if (slot.device == device)
+                return &slot;
+        }
+
+        return nullptr;
+    }
+
+    controller_slot* free_controller_slot() {
+        for (controller_slot& slot : controller_slots) {
+            if (slot.device == nullptr)
+                return &slot;
+        }
+
+        return nullptr;
+    }
 } // namespace
 
-class rtl8139_driver final : public astia::hw::driver {
-    public:
-    const char* name() const override {
-        return "rtl8139";
-    }
+namespace astia::rtl8139 {
+    int probe(const astia::hw::pci_device_info& info) {
+        astia::hw::pci_device* device = &info.mutable_device();
 
-    bool match(const astia::hw::device_info& info) const override {
-        const auto* pci = astia::hw::pci_device_info::get(info);
-        return pci != nullptr && astia::rtl8139::pci_match(&pci->device());
-    }
+        if (find_controller(device) != nullptr)
+            return 0;
 
-    astia::core::task<astia::i64> probe(const astia::hw::device_info& info) override {
-        const auto* pci = astia::hw::pci_device_info::get(info);
-        if (pci == nullptr)
-            co_return -ENODEV;
-        auto* stable = astia::hw::pci_devices().find(pci->device().bdf);
-        if (stable == nullptr || controller.probe(stable) != 0)
-            co_return -ENODEV;
+        controller_slot* slot = free_controller_slot();
 
-        const auto generated =
-            astia::core::name::get_network<astia::core::name::network::ethernet>();
+        if (slot == nullptr)
+            return -12;
 
-        if (!generated) {
-            if (controller.detach_process() != 0)
-                co_return -EBUSY;
+        if (slot->controller == nullptr) {
+            slot->controller = new ::rtl8139;
 
-            co_return -ENOMEM;
+            if (slot->controller == nullptr)
+                return -12;
         }
 
-        controller.device()->set_name(generated.c_str());
+        if (slot->controller->probe(info) != 0)
+            return -19;
 
-        if (!astia::net::devices().register_device(*controller.device())) {
-            if (controller.detach_process() != 0)
-                co_return -EBUSY;
+        slot->device = device;
 
-            co_return -ENODEV;
+        return 0;
+    }
+
+    int detach(const astia::hw::pci_device_info& info) {
+        controller_slot* slot = find_controller(&info.mutable_device());
+
+        if (slot == nullptr)
+            return 0;
+
+        if (slot->controller->detach_process() != 0)
+            return -16;
+
+        slot->device = nullptr;
+
+        return 0;
+    }
+
+    int selftest() {
+        for (controller_slot& slot : controller_slots) {
+            if (slot.controller != nullptr && slot.device != nullptr)
+                return slot.controller->selftest();
         }
 
-        (void) co_await astia::net::bus::bind(*controller.device());
-
-        co_return 0;
+        return 0;
     }
 
-    astia::core::task<astia::i64> start(const astia::hw::device_info&) override {
-        co_return 0;
+    astia::net::netdev* netdev(const astia::hw::pci_device_info& info) {
+        controller_slot* slot = find_controller(&info.mutable_device());
+
+        return slot == nullptr ? nullptr : slot->controller->device();
     }
-
-    astia::core::task<void> stop(const astia::hw::device_info&) override {
-        co_return astia::error_t::enone;
-    }
-
-    astia::hw::product_handle publish(const astia::hw::device_info&) override {
-        return {};
-    }
-
-    astia::core::task<void> remove(const astia::hw::device_info&) override {
-        if (controller.detach_process() != 0) {
-            rtl8139_logs::info("detach deferred: irq dispatch in flight");
-
-            co_return astia::error_t::ebusy;
-        }
-
-        (void) co_await astia::net::bus::unbind(*controller.device());
-        astia::net::devices().unregister_device(*controller.device());
-        co_return astia::error_t::enone;
-    }
-
-    astia::core::task<bool> selftest() override {
-        co_return controller.selftest() != 0;
-    }
-};
-
-#if !defined(ASTIA_RTL8139_TEARDOWN_TEST) && !defined(ASTIA_RTL8139_START_TEST)
-rtl8139_driver driver;
-
-astia::core::task<void> module_main() {
-    astia::hw::driver_handle handle{};
-
-    co_return astia::hw::drivers().register_driver(
-        driver, handle, astia::hw::kernel_owner,
-        astia::hw::driver_resource_mmio | astia::hw::driver_resource_dma |
-            astia::hw::driver_resource_msix | astia::hw::driver_resource_async) == 0
-        ? astia::error_t::enone
-        : astia::error_t::eio;
-}
-#endif
+} // namespace astia::rtl8139
