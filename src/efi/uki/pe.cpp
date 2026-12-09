@@ -37,7 +37,8 @@ namespace astia::uki {
                     return true;
             }
 
-            return false;
+            /* A name that fills all eight bytes has no NUL inside the field. */
+            return expected[section_name_size] == '\0';
         }
 
         pe_size section_extent(const pe_byte* header) {

@@ -189,6 +189,22 @@ ASTIA_TEST(uki_pe_valid_image_loads_sections) {
     ASTIA_CHECK(!astia::uki::find_pe_section(parsed, ".absent", kernel));
 }
 
+ASTIA_TEST(uki_pe_matches_eight_byte_section_name) {
+    build_options options;
+
+    options.section_count = 1;
+
+    const auto image = build_image(options, {{".cmdline", 0x20, 0x200, 0x20}});
+
+    astia::uki::pe_image   parsed;
+    astia::uki::pe_section cmdline;
+
+    ASTIA_CHECK(astia::uki::validate_pe_image(image.data(), image.size(), parsed));
+    ASTIA_CHECK(astia::uki::find_pe_section(parsed, ".cmdline", cmdline));
+    ASTIA_CHECK(cmdline.data == image.data() + 0x200);
+    ASTIA_CHECK(cmdline.size == 0x20);
+}
+
 ASTIA_TEST(uki_pe_uses_virtual_size_for_payload) {
     build_options options;
 
