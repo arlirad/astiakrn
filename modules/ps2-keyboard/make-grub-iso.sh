@@ -7,6 +7,7 @@ kernel=${KERNEL:?}
 module=${MODULE:?}
 source_dir=${SOURCE_DIR:?}
 include_dir=${INCLUDE_DIR:?}
+arch_include_dir=${ARCH_INCLUDE_DIR:-}
 cc=${CC:?}
 cpio=${CPIO:-cpio}
 grub_file=${GRUB_FILE:-grub-file}
@@ -19,7 +20,8 @@ mkdir -p "$work/sbin" "$work/bin" "$work/mod" "$work/tmp" "$work/dev" "$stage/bo
 
 compile_flags="-std=c11 -O2 -ffreestanding -fno-builtin -fno-pic -fno-pie
     -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone
-    -fno-builtin -Wall -Wextra -Werror -pedantic -I$include_dir"
+    -fno-builtin -Wall -Wextra -Werror -pedantic -I$include_dir
+    ${arch_include_dir:+-I$arch_include_dir}"
 link_flags="-nostdlib -static -Wl,-no-pie -Wl,-e,_start -Wl,-Ttext-segment=0x40000000"
 
 # shellcheck disable=SC2086
