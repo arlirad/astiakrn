@@ -44,7 +44,10 @@ function(astia_add_host_unit)
     if(NOT U_OUTPUT OR NOT U_SOURCES)
         message(FATAL_ERROR "astia_add_host_unit requires OUTPUT and SOURCES")
     endif()
+    # Host units compile kernel sources, so they see the same port-selected
+    # header overlay as the kernel build (astia/api headers include it).
     set(_compile_options
+            -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
             ${ASTIA_HOST_SANITIZER_COMPILE_OPTIONS} ${U_COMPILE_OPTIONS})
     set(_link_options
             ${ASTIA_HOST_SANITIZER_LINK_OPTIONS} ${U_LINK_OPTIONS})

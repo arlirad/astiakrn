@@ -48,8 +48,8 @@ foreach(_astia_eth_source IN LISTS ASTIA_ETH_SOURCES)
                     -mcmodel=large -fno-asynchronous-unwind-tables
                     -fno-use-cxa-atexit -DASTIA_MODULE_ET_REL=1
                     -Wall -Wextra -Werror -pedantic
-                    -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                    -I${ASTIA_ARCH_INCLUDE_DIR}
+                    -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                    
                     -I${CMAKE_CURRENT_SOURCE_DIR}
                     -I${CMAKE_CURRENT_SOURCE_DIR}/link
             DEPENDS ${ASTIA_ETH_ABI_HEADERS}
@@ -76,8 +76,8 @@ astia_add_host_unit(
                 -std=c++20 -DASTIA_HOST_TEST=1
                 -Wall -Wextra -Werror -pedantic
                 -pthread
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                
                 -I${ASTIA_KERNEL_SOURCE_DIR}/tests
                 -I${CMAKE_CURRENT_SOURCE_DIR}/link
                 -I${CMAKE_CURRENT_SOURCE_DIR}

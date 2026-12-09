@@ -52,7 +52,7 @@ foreach(ASTIA_PUBLIC_HEADER IN LISTS ASTIA_PUBLIC_HEADERS)
     set(ASTIA_OUTPUT "${ASTIA_PUBLIC_HEADER_TEST_BINARY_DIR}/${ASTIA_PUBLIC_HEADER_NAME}.o")
     execute_process(
             COMMAND "${ASTIA_CXX_COMPILER}" -std=c++20 -Wall -Wextra -Werror -pedantic
-                    -I${ASTIA_KERNEL_SOURCE_DIR}/include
+                    -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                     -include ${ASTIA_KERNEL_SOURCE_DIR}/include/${ASTIA_PUBLIC_HEADER}
                     -x c++ -c ${ASTIA_PUBLIC_HEADER_TEST_SOURCE} -o ${ASTIA_OUTPUT}
             RESULT_VARIABLE ASTIA_RESULT
