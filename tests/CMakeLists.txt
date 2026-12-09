@@ -2643,7 +2643,7 @@ if (ARCH STREQUAL "x86_64")
                 -c -fPIC -fno-stack-protector -fno-plt -ffreestanding
                 -mno-red-zone -fno-builtin -fno-asynchronous-unwind-tables
                 -Wall -Wextra
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 -I ${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
                 -I ${ASTIA_KERNEL_SOURCE_DIR}/../dl/arch/x86_64)
         astia_add_boot_fixture(${_fix_dir}/ld.astia-start.o
@@ -2699,7 +2699,7 @@ if (ARCH STREQUAL "x86_64")
                 -Wl,-Ttext-segment=0x40000000
                 -Wl,-rpath-link,${_fix_dir}
                 -Wl,--dynamic-linker=/lib/ld.astia.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 LIBS ${_fix_dir}/libcopyfixture.so
                 COMMENT "Compiling interp_copy")
         astia_add_boot_fixture(${_fix_dir}/libfixture.so
@@ -2729,7 +2729,7 @@ if (ARCH STREQUAL "x86_64")
                 -Wl,--hash-style=sysv -Wl,-z,now
                 -Wl,-rpath-link,${_fix_dir}
                 -Wl,--dynamic-linker=/lib/ld.astia.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 LIBS ${_fix_dir}/libfixture_ifunc.so
                 COMMENT "Compiling interp_ifunc")
         astia_add_boot_fixture(${_fix_dir}/interp_ver
@@ -2738,7 +2738,7 @@ if (ARCH STREQUAL "x86_64")
                 -Wl,--hash-style=sysv -Wl,-z,now
                 -Wl,-rpath-link,${_fix_dir}
                 -Wl,--dynamic-linker=/lib/ld.astia.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 LIBS ${_fix_dir}/libfixture_versions.so
                 COMMENT "Compiling interp_ver")
         astia_add_boot_fixture(${_fix_dir}/libverstub_v1.so
@@ -2761,7 +2761,7 @@ if (ARCH STREQUAL "x86_64")
                 -Wl,--hash-style=sysv -Wl,-z,now
                 -Wl,-rpath-link,${_fix_dir}
                 -Wl,--dynamic-linker=/lib/ld.astia.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 LIBS ${_fix_dir}/libverstub_v1.so
                 COMMENT "Compiling interp_badver")
         astia_add_boot_fixture(${_fix_dir}/interp_link
@@ -2770,7 +2770,7 @@ if (ARCH STREQUAL "x86_64")
                 -Wl,--hash-style=sysv -Wl,-z,lazy
                 -Wl,-rpath-link,${_fix_dir}
                 -Wl,--dynamic-linker=/lib/ld.astia.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 LIBS ${_fix_dir}/libfixture.so
                 COMMENT "Compiling interp_link")
         astia_add_boot_fixture(${_fix_dir}/libdlfixture.so
@@ -2822,7 +2822,7 @@ if (ARCH STREQUAL "x86_64")
                 FLAGS -nostdlib -shared -fPIC -fno-stack-protector
                 -Wl,--hash-style=sysv -Wl,-z,now
                 -Wl,-soname,libdlctor.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 -I ${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
                 COMMENT "Compiling libdlctor.so")
         astia_add_boot_fixture(${_fix_dir}/libdl_dep_base.so
@@ -2860,7 +2860,7 @@ if (ARCH STREQUAL "x86_64")
                 FLAGS -nostdlib -pie -fPIC -fno-stack-protector
                 -Wl,--hash-style=sysv -Wl,-z,now
                 -Wl,--dynamic-linker=/lib/ld.astia.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 -I ${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
                 COMMENT "Compiling interp_dlopen")
         astia_add_boot_fixture(${_fix_dir}/interp_now
@@ -2869,7 +2869,7 @@ if (ARCH STREQUAL "x86_64")
                 -Wl,--hash-style=sysv -Wl,-z,now -DEXPECT_EAGER
                 -Wl,-rpath-link,${_fix_dir}
                 -Wl,--dynamic-linker=/lib/ld.astia.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 LIBS ${_fix_dir}/libfixture.so
                 COMMENT "Compiling interp_now")
 
@@ -2897,7 +2897,7 @@ if (ARCH STREQUAL "x86_64")
                 -Wl,--hash-style=gnu
                 -Wl,-rpath-link,${_fix_dir}
                 -Wl,--dynamic-linker=/lib/ld.astia.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 LIBS ${_fix_dir}/libfixture_gnu.so
                 ${_fix_dir}/libfixture_semihash.so
                 COMMENT "Compiling interp_gnu")
@@ -2922,18 +2922,18 @@ if (ARCH STREQUAL "x86_64")
                 -Wl,--hash-style=sysv
                 -Wl,-rpath-link,${_fix_dir}
                 -Wl,--dynamic-linker=/lib/ld.astia.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 LIBS ${_fix_dir}/libfixture_tpoff32.so
                 COMMENT "Compiling interp_tpoff32")
         astia_add_boot_fixture(${_fix_dir}/interp_relative_ro-c.o
                 ${CMAKE_CURRENT_SOURCE_DIR}/interp_relative_ro.c
                 FLAGS -c -fPIC -fno-stack-protector
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 COMMENT "Compiling interp_relative_ro.c")
         astia_add_boot_fixture(${_fix_dir}/interp_relative_ro-S.o
                 ${CMAKE_CURRENT_SOURCE_DIR}/interp_relative_ro.S
                 FLAGS -c -fPIC -fno-stack-protector
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 COMMENT "Compiling interp_relative_ro.S")
         astia_add_boot_link(${_fix_dir}/interp_relative_ro
                 OBJECTS ${_fix_dir}/interp_relative_ro-c.o
@@ -2947,14 +2947,14 @@ if (ARCH STREQUAL "x86_64")
                 FLAGS -nostdlib -pie -fPIC
                 -Wl,-z,relro -Wl,-z,now -Wl,--hash-style=sysv
                 -Wl,--dynamic-linker=/lib/ld.astia.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 COMMENT "Compiling interp_relro")
         astia_add_boot_fixture(${_fix_dir}/interp_relro_ok
                 ${CMAKE_CURRENT_SOURCE_DIR}/interp_relro.c
                 FLAGS -nostdlib -pie -fPIC -DRELRO_CONTROL
                 -Wl,-z,relro -Wl,-z,now -Wl,--hash-style=sysv
                 -Wl,--dynamic-linker=/lib/ld.astia.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 COMMENT "Compiling interp_relro_ok")
         astia_add_boot_fixture(${_fix_dir}/libfixture_dynamic_tls.so
                 ${CMAKE_CURRENT_SOURCE_DIR}/fixture_dynamic_tls.c
@@ -2968,7 +2968,7 @@ if (ARCH STREQUAL "x86_64")
                 -Wl,--hash-style=sysv -Wl,-z,now
                 -Wl,-rpath-link,${_fix_dir} -Wl,--allow-shlib-undefined
                 -Wl,--dynamic-linker=/lib/ld.astia.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 LIBS ${_fix_dir}/libfixture_dynamic_tls.so
                 COMMENT "Compiling interp_dyntls")
         astia_add_boot_fixture(${_fix_dir}/dyn_libc_main.o
@@ -2976,7 +2976,7 @@ if (ARCH STREQUAL "x86_64")
                 FLAGS -c -fPIE -ffreestanding -fno-stack-protector
                 -mno-red-zone
                 -I ${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 COMMENT "Compiling dyn_libc")
         astia_add_boot_link(${_fix_dir}/dyn_libc
                 OBJECTS ${_fix_dir}/crt0.o ${_fix_dir}/dyn_libc_main.o
