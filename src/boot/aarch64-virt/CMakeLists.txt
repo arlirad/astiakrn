@@ -7,6 +7,8 @@ add_library(boot_aarch64_virt STATIC
         early_boot.cpp
         fdt.cpp
         init_steps.cpp
+        smp.cpp
+        smp_entry.S
         ${CMAKE_CURRENT_SOURCE_DIR}/../init.cpp
 )
 
@@ -21,6 +23,13 @@ target_include_directories(boot_aarch64_virt PRIVATE
 )
 
 target_link_libraries(boot_aarch64_virt PUBLIC libcore)
+
+# The generic kernel links the scheduler into this image; the bring-up
+# self-test image does not, so the secondary entry only enters the scheduler
+# when the generic graph is being built.
+if (ASTIA_AARCH64_GENERIC)
+    target_compile_definitions(boot_aarch64_virt PRIVATE ASTIA_AARCH64_GENERIC=1)
+endif()
 
 # Bring-up self-test image: exception/FDT/GIC/timer/SMP/virtio self-checks.
 add_executable(astia_aarch64_bringup

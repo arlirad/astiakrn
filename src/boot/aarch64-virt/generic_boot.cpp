@@ -12,6 +12,10 @@ using logs = astia::log::context<"boot">::child<"aarch64">;
 
 extern "C" void kmain_entry(void* start_info);
 
+// Provided when the scheduler is linked in; the IRQ boundary asks it whether
+// dispatch left a reschedule pending.
+extern "C" void astia_reschedule_if_needed() __attribute__((weak));
+
 // AArch64 early entry from arch/aarch64/start.S.  The bring-up stage owns its
 // own entry; the production image prepares the identity map and boot info,
 // then enters the generic kernel.
@@ -75,4 +79,9 @@ extern "C" void astia_aarch64_irq_entry(const astia::arch::aarch64::exception_fr
     astia::arch::cpu::interrupt_exit();
 
     (void) aarch64::irq::run_handoff();
+
+    // The ISR boundary is the only place a reschedule requested during
+    // dispatch (timer tick, IPI, wake) may switch stacks.
+    if (astia_reschedule_if_needed != nullptr)
+        astia_reschedule_if_needed();
 }

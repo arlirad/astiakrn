@@ -1,11 +1,16 @@
 #include "smp.hpp"
 
+#include <astia/arch/cpu.hpp>
 #include <astia/arch/platform.hpp>
 #include <astia/atomic.hpp>
 
 #include "gic.hpp"
 #include "port.hpp"
 #include "psci.hpp"
+
+#if defined(ASTIA_AARCH64_GENERIC)
+#include "../../proc/scheduler.hpp"
+#endif
 
 extern "C" char              __vector_table[];
 extern "C" void              astia_aarch64_secondary_entry(astia::u64 context);
@@ -188,6 +193,7 @@ namespace astia::boot::aarch64::virt::smp {
         secondary_context& context =
             *reinterpret_cast<secondary_context*>(context_address);
 
+        astia::arch::aarch64::set_cpu_index(context.cpu_index);
         write_mair(context.mair);
         write_tcr(context.tcr);
         write_ttbr0(context.ttbr0);
@@ -222,11 +228,32 @@ namespace astia::boot::aarch64::virt::smp {
         }
 
         if (gic_error == gicv3::error::none) {
+            astia::arch::aarch64::register_cpu(context.cpu_index, gic.affinity);
+            astia::arch::cpu::note_online(context.cpu_index);
+
             __asm__ volatile("msr daifclr, #2" : : : "memory");
             __asm__ volatile("isb" : : : "memory");
         }
 
         (void) astia::arch::aarch64::note_cpu_online();
+
+#if defined(ASTIA_AARCH64_GENERIC)
+        // The boot CPU publishes this CPU's scheduler state from the
+        // scheduler init step; until then there is nothing to run.
+        while (!astia::arch::aarch64::scheduler_ready()) {
+            astia::arch::cpu::halt();
+        }
+
+        if (astia::proc::scheduler::start_cpu(context.cpu_index)) {
+            while (true) {
+                astia::arch::cpu::halt();
+
+                if (astia::arch::cpu::consume_reschedule() ||
+                    astia::arch::cpu::consume_should_yield())
+                    astia::proc::scheduler::yield();
+            }
+        }
+#endif
 
         while (true) {
             __asm__ volatile("wfe" : : : "memory");
@@ -246,6 +273,10 @@ namespace astia::boot::aarch64::virt::smp {
         }
 
         boot_affinity_value = static_cast<u32>(gicv3::affinity_from_mpidr(read_mpidr()));
+
+        // The boot CPU is scheduler CPU 0 (TPIDR_EL1 keeps that index), so
+        // IPIs from the secondaries can target it.
+        astia::arch::aarch64::register_cpu(0, boot_affinity_value);
 
         if (info.cpu_count <= 1)
             return true;

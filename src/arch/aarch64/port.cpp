@@ -8,6 +8,7 @@
 
 #include <astia/arch/context.hpp>
 #include <astia/arch/cpu.hpp>
+#include <astia/arch/cpu_mask.hpp>
 #include <astia/arch/layout.hpp>
 #include <astia/arch/mmio.hpp>
 #include <astia/arch/platform.hpp>
@@ -17,6 +18,16 @@
 #include <astia/mm/heap.hpp>
 
 #include "context.hpp"
+#include "gic.hpp"
+
+#if defined(ASTIA_AARCH64_GENERIC)
+// Declared here instead of including the proc header: the bring-up self-test
+// image links this port without the scheduler, and only the generic kernel
+// reaches the per-CPU publish below.
+namespace astia::proc::scheduler {
+    bool init_cpu(u32 cpu_index);
+}
+#endif
 #include "page_map_policy.hpp"
 #include "timer.hpp"
 
@@ -44,25 +55,67 @@ namespace astia::arch {
     namespace {
         constexpr u64 pstate_daif_masked = 0x3c0; // D, A, I, F set
         constexpr u32 context_pool_size  = 8;
+        constexpr u32 max_cpus           = platform::max_cpu_count;
 
         context context_pool[context_pool_size]{};
         bool    context_pool_used[context_pool_size]{};
 
-        volatile u32         interrupt_depth    = 0;
-        volatile bool        reschedule_pending = false;
-        volatile bool        should_yield       = false;
-        [[maybe_unused]] u64 kernel_stack_top   = 0;
-        timer_hook           tick_hook          = nullptr;
+        /// Per-CPU state the scheduler contract reads.  The CPU index lives in
+        /// TPIDR_EL1: EL0 cannot touch it and it survives every context switch.
+        struct per_cpu {
+            volatile u32       interrupt_depth = 0;
+            astia::atomic<u32> reschedule_pending{0};
+            volatile bool      should_yield     = false;
+            u64                kernel_stack_top = 0;
+            u32                affinity         = 0;
+        };
+
+        per_cpu            cpus[max_cpus]{};
+        ipi_targets        online_targets;
+        astia::atomic<u32> scheduler_online{0};
+        timer_hook         tick_hook = nullptr;
+
+        u32 cpu_index() {
+            u64 value = 0;
+
+            __asm__ volatile("mrs %0, tpidr_el1" : "=r"(value));
+
+            return value < max_cpus ? static_cast<u32>(value) : 0;
+        }
+
+        per_cpu& local() {
+            return cpus[cpu_index()];
+        }
     } // namespace
 
     bool init_scheduler() {
-        // The boot CPU is the only CPU and already owns its per-CPU state.
-        // Reset the interrupt-depth and reschedule handshake so a caller
-        // that runs before the boot stage's timer setup starts clean.
-        interrupt_depth    = 0;
-        reschedule_pending = false;
-        should_yield       = false;
-        kernel_stack_top   = 0;
+        // Reset the boot CPU's interrupt-depth and reschedule handshake so a
+        // caller that runs before the boot stage's timer setup starts clean.
+        per_cpu& self = local();
+
+        self.interrupt_depth = 0;
+
+        self.reschedule_pending.store(0, memory_order::release);
+
+        self.should_yield     = false;
+        self.kernel_stack_top = 0;
+
+#if defined(ASTIA_AARCH64_GENERIC)
+        // APs parked after their architectural bring-up; publish each one's
+        // scheduler state, then release them into their idle loops.
+        const u32 self_index = cpu_index();
+
+        for (u32 index = 0; index < max_cpus; ++index) {
+            if (index == self_index || !online_targets.is_online(index))
+                continue;
+
+            if (!proc::scheduler::init_cpu(index))
+                return false;
+        }
+
+        scheduler_online.store(1, memory_order::release);
+        cpu::request_reschedule();
+#endif
 
         return true;
     }
@@ -253,61 +306,69 @@ namespace astia::arch {
     }
 
     void cpu::set_kernel_stack(u64 stack_top) {
-        kernel_stack_top = stack_top;
+        local().kernel_stack_top = stack_top;
     }
 
     void cpu::interrupt_enter() {
-        interrupt_depth = interrupt_depth + 1;
+        per_cpu& state = local();
+
+        state.interrupt_depth = state.interrupt_depth + 1;
     }
 
     void cpu::interrupt_exit() {
-        if (interrupt_depth != 0)
-            interrupt_depth = interrupt_depth - 1;
+        per_cpu& state = local();
 
-        if (interrupt_depth == 0 && reschedule_pending) {
-            reschedule_pending = false;
-            should_yield       = true;
-        }
+        if (state.interrupt_depth != 0)
+            state.interrupt_depth = state.interrupt_depth - 1;
+
+        if (state.interrupt_depth == 0 &&
+            state.reschedule_pending.exchange(0, memory_order::acq_rel) != 0)
+            state.should_yield = true;
     }
 
     bool cpu::in_interrupt() {
-        return interrupt_depth != 0;
+        return local().interrupt_depth != 0;
     }
 
     bool cpu::consume_should_yield() {
-        const bool value = should_yield;
+        per_cpu& state = local();
 
-        should_yield = false;
+        const bool value = state.should_yield;
+
+        state.should_yield = false;
 
         return value;
     }
 
     void cpu::request_reschedule() {
-        reschedule_pending = true;
+        request_local_reschedule();
+
+        const u32 self = current_index();
+
+        online_targets.broadcast(self, [](u32 index) {
+            cpus[index].reschedule_pending.store(1, memory_order::release);
+            aarch64::gicv3::send_sgi(cpus[index].affinity, aarch64::gicv3::ipi_sgi_id);
+        });
     }
 
     void cpu::note_online(u32 cpu_index) {
-        (void) cpu_index;
+        online_targets.mark_online(cpu_index);
     }
 
     void cpu::note_offline(u32 cpu_index) {
-        (void) cpu_index;
+        online_targets.mark_offline(cpu_index);
     }
 
     void cpu::request_local_reschedule() {
-        reschedule_pending = true;
+        local().reschedule_pending.store(1, memory_order::release);
     }
 
     bool cpu::consume_reschedule() {
-        const bool value = reschedule_pending;
-
-        reschedule_pending = false;
-
-        return value;
+        return local().reschedule_pending.exchange(0, memory_order::acq_rel) != 0;
     }
 
     u32 cpu::current_index() {
-        return 0;
+        return cpu_index();
     }
 
     // The stage owns GICv3, PPI 30, and the boot-CPU local IRQ router; the
@@ -358,6 +419,24 @@ namespace astia::arch {
 } // namespace astia::arch
 
 namespace astia::arch::aarch64 {
+    void set_cpu_index(u32 index) {
+        if (index >= max_cpus)
+            return;
+
+        const u64 value = index;
+
+        __asm__ volatile("msr tpidr_el1, %0" : : "r"(value) : "memory");
+    }
+
+    void register_cpu(u32 index, u32 affinity) {
+        if (index < max_cpus)
+            cpus[index].affinity = affinity;
+    }
+
+    bool scheduler_ready() {
+        return scheduler_online.load(memory_order::acquire) != 0;
+    }
+
     u32 note_cpu_online() {
         return online_cpu_total.add_fetch(1, memory_order::acq_rel);
     }
