@@ -143,6 +143,16 @@ namespace astia::hw {
             return value_;
         }
 
+        /// Opaque per-driver state for this function.  The driver owns what
+        /// it stores here and clears it when the device is released.
+        void* driver_data() const {
+            return _driver_data;
+        }
+
+        void set_driver_data(void* value) const {
+            _driver_data = value;
+        }
+
         static const pci_device_info* get(const hw::device_info& value);
 
         static const void* tag() {
@@ -153,6 +163,7 @@ namespace astia::hw {
 
         private:
         mutable pci_device value_;
+        mutable void*      _driver_data = nullptr;
     };
 
     class pci_registry {
