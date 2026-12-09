@@ -100,8 +100,19 @@ void c_main(const long* frame) {
 
     clear_bytes(&id, sizeof id);
 
-    if (astia_modopen("/mod/hello.km", 1, &id) != -EINVAL)
+    if (astia_modopen("/mod/hello.km", 2, &id) != -EINVAL)
         astia_exit(16);
+
+    clear_bytes(&id, sizeof id);
+
+    if (astia_modopen("/mod/hello.km", ASTIA_MODULE_OPEN_NO_START, &id) != 0)
+        astia_exit(25);
+
+    if (astia_modstat(&id, &stat) != 0 || stat.state != ASTIA_MODULE_STATE_LOADED)
+        astia_exit(25);
+
+    if (astia_modclose(&id) != 0)
+        astia_exit(26);
 
     if (astia_modopen("/mod/hello.km", ASTIA_MODULE_OPEN_NONE, &id) != 0)
         astia_exit(17);
@@ -129,7 +140,7 @@ void c_main(const long* frame) {
     if (!streq(stat.name, "hello.km"))
         astia_exit(19);
 
-    if (stat.state != ASTIA_MODULE_STATE_LOADED || stat.image_size == 0)
+    if (stat.state != ASTIA_MODULE_STATE_RUNNING || stat.image_size == 0)
         astia_exit(19);
 
     {

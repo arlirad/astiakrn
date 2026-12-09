@@ -523,11 +523,17 @@ namespace astia::mod {
             if (slot.module.resident)
                 return module_error::resident;
 
-            if (slot.state == module_state::running ||
-                slot.state == module_state::exiting)
+            // A module whose entrypoint has completed stays in the running
+            // state; it is idle and may be closed.  A suspended entrypoint
+            // still runs module code, so unmapping the image under it is not
+            // allowed.
+            if (slot.state == module_state::running && slot.module.entry_active)
                 return module_error::running;
 
-            if (slot.state != module_state::loaded)
+            if (slot.state == module_state::exiting)
+                return module_error::running;
+
+            if (slot.state != module_state::loaded && slot.state != module_state::running)
                 return module_error::busy;
 
             return module_error::ok;
