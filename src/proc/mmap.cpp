@@ -140,8 +140,10 @@ namespace astia::proc {
         /// wins (a busy hint is ignored, Linux-style); otherwise the
         /// highest hole that fits below the ceiling — first-fit from
         /// the top keeps MORECORE-style growth monotonic.  0 = no
-        /// room.
-        u64 place(mmap_region* list, u64 hint, u64 want, bool stack = false) {
+        /// room.  Thread stacks are ordinary mmap regions too: the area
+        /// above user_mmap_top holds the process TLS blocks, so a stack
+        /// placed there would overwrite them.
+        u64 place(mmap_region* list, u64 hint, u64 want) {
             const u64 page_bytes = mm::phys_region::frame_size;
 
             auto overlaps = [&](u64 at) -> bool {
@@ -152,7 +154,7 @@ namespace astia::proc {
                 return false;
             };
 
-            const u64 ceiling = stack ? user_address_limit : user_mmap_top;
+            const u64 ceiling = user_mmap_top;
 
             if (hint != 0 && (hint % page_bytes) == 0 && hint + want >= hint &&
                 hint + want <= ceiling && !overlaps(hint))
@@ -414,7 +416,7 @@ namespace astia::proc {
                 }
             }
             else {
-                base = place(_mmap_regions, hint, want, stack);
+                base = place(_mmap_regions, hint, want);
             }
 
             astia_rlimit address_limit{};
