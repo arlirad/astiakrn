@@ -99,7 +99,7 @@ namespace astia::boot::virt {
         return magic == efi_handoff_magic;
     }
 
-    bool parse_efi_handoff(span<const u8> memory, boot_info& out) {
+    bool parse_efi_handoff(span<const u8> memory, span<const u8> mapped, boot_info& out) {
         if (memory.size() < sizeof(efi_handoff))
             return false;
 
@@ -129,7 +129,7 @@ namespace astia::boot::virt {
         out.initrd = {handoff.initrd_base, handoff.initrd_size};
 
         copy_framebuffer(handoff, out);
-        copy_cmdline(memory, handoff.cmdline, out);
+        copy_cmdline(mapped, handoff.cmdline, out);
 
         return true;
     }
