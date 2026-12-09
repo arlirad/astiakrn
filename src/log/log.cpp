@@ -130,7 +130,10 @@ namespace astia::log::detail {
 
         /// The stream a record is filed under, or null when the process
         /// redirected it away from the diagnostics (or there is no process
-        /// yet) and the record has to be buffered instead.
+        /// yet) and the record has to be buffered instead.  Only a terminal
+        /// device is a safe destination: a pipe or a regular file is some
+        /// program's payload, and injecting kernel diagnostics there corrupts
+        /// it (a git pack stream, for one).
         mm::shptr<fs::open_file> stream_for(level severity) {
             proc::process* current = proc::current_process();
             auto           stream  = current == nullptr
@@ -138,13 +141,9 @@ namespace astia::log::detail {
                                          : current->descriptor(
                                     fd_t{severity == level::info ? STDOUT : STDERR});
 
-            if (!stream || (severity == level::info && stream->parent() &&
-                            stream->parent()->mode().is_regular())) {
-                // A process can redirect stdout to a regular file (tests and
-                // pipelines).  Kernel diagnostics must not be injected into that
-                // payload; fall back to the serial log instead.
+            if (!stream || !stream->parent() ||
+                !stream->parent()->mode().is_character_device())
                 return {};
-            }
 
             return stream;
         }
