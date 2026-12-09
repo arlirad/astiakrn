@@ -343,9 +343,13 @@ enum {
     ASTIA_MODULE_STAT_VERSION = 1,
 };
 
-/* Open flags (reserved; must be 0 for now).  Creating a resident module is
- * boot policy, not a userspace request. */
-enum { ASTIA_MODULE_OPEN_NONE = 0 };
+/* Open flags.  By default the entrypoint runs before modopen returns.
+ * ASTIA_MODULE_OPEN_NO_START only loads and publishes the image.
+ * Creating a resident module is boot policy, not a userspace request. */
+enum {
+    ASTIA_MODULE_OPEN_NONE     = 0,
+    ASTIA_MODULE_OPEN_NO_START = 1,
+};
 
 /* Published module lifecycle state.  Loading/unloading slots are not
  * published and therefore never appear in a list or stat result. */
