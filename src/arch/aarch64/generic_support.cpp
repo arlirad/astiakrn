@@ -152,7 +152,6 @@ namespace astia::arch {
             return false;
 
         irq_callback*& head = irq_routes[irq].callbacks;
-
         if (head == nullptr) {
             head = &callback;
 
