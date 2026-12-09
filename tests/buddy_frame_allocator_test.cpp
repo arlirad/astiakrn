@@ -1,7 +1,7 @@
-#include <astia/mm/buddy_frame_allocator.hpp>
 #include <astia/mm/memory_map.hpp>
 
 #include "arena.hpp"
+#include "frame/buddy_frame_allocator.hpp"
 #include "test.hpp"
 
 #include <atomic>

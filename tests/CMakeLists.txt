@@ -1661,7 +1661,7 @@ astia_add_arena_test(astia_frame_allocator_test
 )
 astia_add_arena_test(astia_buddy_frame_allocator_test
         buddy_frame_allocator_test.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/buddy_frame_allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/buddy_frame_allocator.cpp
 )
 target_link_libraries(astia_buddy_frame_allocator_test PRIVATE Threads::Threads)
 astia_add_test_label(astia_buddy_frame_allocator_test "deterministic;mm")
@@ -1825,7 +1825,7 @@ set_tests_properties(astia_frame_allocator_bench PROPERTIES
 # The same workloads against the lock-free buddy prototype.
 astia_add_arena_test(astia_buddy_frame_bench
         frame_allocator_bench.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/buddy_frame_allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/buddy_frame_allocator.cpp
         ARENA_BASE ${ASTIA_FRAME_BENCH_ARENA_BASE})
 target_compile_definitions(astia_buddy_frame_bench PRIVATE
         ASTIA_BENCH_ARENA_BASE=${ASTIA_FRAME_BENCH_ARENA_BASE}
