@@ -262,6 +262,14 @@ namespace astia::boot::aarch64::virt::early {
         if (!map_region(st.map, st.parsed.console.base, pl011_size, device_flags))
             return false;
 
+        if (st.parsed.rtc.present) {
+            if (st.parsed.rtc.size == 0 ||
+                !map_region(st.map, st.parsed.rtc.base, st.parsed.rtc.size, device_flags))
+                return false;
+
+            astia::arch::aarch64::install_wall_clock(st.parsed.rtc.base);
+        }
+
         if (st.parsed.gic.present) {
             if (!map_region(st.map, st.parsed.gic.distributor_base,
                             st.parsed.gic.distributor_size, device_flags) ||
