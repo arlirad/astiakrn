@@ -1,4 +1,4 @@
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 #include <astia/mm/phys_region.hpp>
 #include <astia/mm/pinned_buffer.hpp>
@@ -29,7 +29,7 @@
 // return code.
 
 namespace {
-    using astia::mm::frame_allocator;
+    using astia::mm::allocator;
     using astia::mm::phys_region;
     using astia::mm::pinned_buffer;
     using astia_test::init_mm_world;
@@ -110,7 +110,7 @@ ASTIA_TEST(pinned_buffer_refuses_a_zero_length_pin) {
     ASTIA_CHECK(!pin.valid());
     ASTIA_CHECK(pin.pages() == 0);
     ASTIA_CHECK(pin.direct(0) == nullptr);
-    ASTIA_CHECK(pin.phys(0) == frame_allocator::invalid_frame);
+    ASTIA_CHECK(pin.phys(0) == allocator::invalid_frame);
 
     // The refused pins took nothing, in the region or in the allocator.
     ASTIA_CHECK(region->references() == 1);
@@ -273,7 +273,7 @@ ASTIA_TEST(pinned_buffer_release_without_acquire_is_a_noop) {
         ASTIA_CHECK(!pin.valid());
         ASTIA_CHECK(pin.pages() == 0);
         ASTIA_CHECK(pin.direct(0) == nullptr);
-        ASTIA_CHECK(pin.phys(0) == frame_allocator::invalid_frame);
+        ASTIA_CHECK(pin.phys(0) == allocator::invalid_frame);
     }
 
     // A release on an empty buffer must not touch a region it never pinned.
@@ -394,13 +394,13 @@ ASTIA_TEST(pinned_buffer_names_exactly_its_pages) {
 
     // One past the pin is rejected, not resolved to the region's next frame;
     // invalid_frame is all bits set, which no page-aligned frame can be.
-    ASTIA_CHECK(pin.phys(2) == frame_allocator::invalid_frame);
+    ASTIA_CHECK(pin.phys(2) == allocator::invalid_frame);
     ASTIA_CHECK(pin.phys(2) != region->page_base(3));
     ASTIA_CHECK(pin.direct(2) == nullptr);
 
     // A huge index is rejected before _first + index can wrap back into the
     // pin.
-    ASTIA_CHECK(pin.phys(~astia::usz{0}) == frame_allocator::invalid_frame);
+    ASTIA_CHECK(pin.phys(~astia::usz{0}) == allocator::invalid_frame);
     ASTIA_CHECK(pin.direct(~astia::usz{0}) == nullptr);
 
     // Bounds checks allocate nothing and take nothing.

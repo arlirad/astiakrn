@@ -1,5 +1,6 @@
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 #include <astia/mm/phys_region.hpp>
 
@@ -64,7 +65,7 @@ namespace astia::mm {
             _dest_refs[i] = 0;
 
             if (_page_bases != nullptr)
-                _page_bases[i] = frame_allocator::invalid_frame;
+                _page_bases[i] = allocator::invalid_frame;
         }
 
         return true;
@@ -77,7 +78,7 @@ namespace astia::mm {
         const u64 base = kernel_frames().alloc(page_count, zero ? frame_flags::zeroed
                                                                 : frame_flags::none);
 
-        if (base == frame_allocator::invalid_frame)
+        if (base == allocator::invalid_frame)
             return nullptr;
 
         auto* region = new phys_region{};
@@ -190,10 +191,10 @@ namespace astia::mm {
                     if (old == 1) {
                         const u64 frame = page_base(first + i);
 
-                        if (frame != frame_allocator::invalid_frame) {
+                        if (frame != allocator::invalid_frame) {
                             if (_page_bases != nullptr)
                                 astia::atomic_ref<u64>(_page_bases[first + i])
-                                    .store(frame_allocator::invalid_frame,
+                                    .store(allocator::invalid_frame,
                                            astia::memory_order::release);
 
                             kernel_frames().release(frame);
@@ -247,13 +248,13 @@ namespace astia::mm {
     void* phys_region::page_direct(usz index) {
         const u64 frame = page_base(index);
 
-        return frame == frame_allocator::invalid_frame ? nullptr
-                                                       : kernel_frames().to_virt(frame);
+        return frame == allocator::invalid_frame ? nullptr
+                                                 : kernel_frames().to_virt(frame);
     }
 
     u64 phys_region::page_base(usz index) const {
         if (index >= _pages || !extent_fits(_base, index))
-            return frame_allocator::invalid_frame;
+            return allocator::invalid_frame;
 
         if (_page_bases != nullptr)
             return astia::atomic_ref<u64>(_page_bases[index])
@@ -270,17 +271,17 @@ namespace astia::mm {
             return false;
 
         if (_page_bases == nullptr)
-            return page_base(index) != frame_allocator::invalid_frame;
+            return page_base(index) != allocator::invalid_frame;
 
         arch::interrupt_spinlock_guard guard(_lock);
 
-        if (_page_bases[index] != frame_allocator::invalid_frame)
+        if (_page_bases[index] != allocator::invalid_frame)
             return true;
 
         const u64 frame =
             kernel_frames().alloc(1, zero ? frame_flags::zeroed : frame_flags::none);
 
-        if (frame == frame_allocator::invalid_frame)
+        if (frame == allocator::invalid_frame)
             return false;
 
         _page_bases[index] = frame;
@@ -335,10 +336,10 @@ namespace astia::mm {
             if (old != 0) {
                 const u64 frame = page_base(i);
 
-                if (frame != frame_allocator::invalid_frame) {
+                if (frame != allocator::invalid_frame) {
                     if (_page_bases != nullptr)
                         astia::atomic_ref<u64>(_page_bases[i])
-                            .store(frame_allocator::invalid_frame,
+                            .store(allocator::invalid_frame,
                                    astia::memory_order::release);
 
                     kernel_frames().release(frame);

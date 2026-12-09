@@ -2,7 +2,7 @@
 
 #include <astia/common.hpp>
 #include <astia/io.hpp>
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/iovec.hpp>
 #include <astia/mm/shptr.hpp>
 
@@ -34,7 +34,7 @@ namespace astia::proc {
         /// program DMA with invalid_frame: it must bounce through a DMA
         /// buffer or fail the operation.
         u64 physical() {
-            return _value ? _value->physical() : mm::frame_allocator::invalid_frame;
+            return _value ? _value->physical() : mm::allocator::invalid_frame;
         }
 
         private:

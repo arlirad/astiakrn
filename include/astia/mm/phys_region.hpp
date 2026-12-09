@@ -2,7 +2,6 @@
 
 #include <astia/common.hpp>
 #include <astia/core/spinlock.hpp>
-#include <astia/mm/frame_allocator.hpp>
 #include <astia/mm/shptr.hpp>
 
 namespace astia::mm {
@@ -21,7 +20,7 @@ namespace astia::mm {
     /// they are no longer used as a substitute for page coverage.
     class phys_region {
         public:
-        static constexpr usz frame_size = frame_allocator::frame_size;
+        static constexpr usz frame_size = page_size;
 
         /// Allocate `page_count` frames (zeroed when `zero`) and adopt
         /// them.  Returns nullptr — frames released again — on

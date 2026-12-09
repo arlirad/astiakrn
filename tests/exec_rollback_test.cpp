@@ -1,7 +1,7 @@
 #include <astia/arch/page_map.hpp>
 #include <astia/elf.hpp>
 #include <astia/mm/address_space.hpp>
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 
 #include "../src/dl/dl_registry.hpp"
@@ -215,7 +215,7 @@ ASTIA_TEST(exec_rollback_sync_path_clears_real_page_table_before_release) {
 
     const astia::u64 frames = astia::mm::kernel_frames().alloc(2);
 
-    ASTIA_CHECK(frames != astia::mm::frame_allocator::invalid_frame);
+    ASTIA_CHECK(frames != astia::mm::allocator::invalid_frame);
     map_two_pages(value, 0x400000, frames);
 
     bool mapped = true;
@@ -244,7 +244,7 @@ ASTIA_TEST(exec_rollback_stream_path_clears_real_page_table_before_region_releas
 
     value.region_frames = astia::mm::kernel_frames().alloc(2);
 
-    ASTIA_CHECK(value.region_frames != astia::mm::frame_allocator::invalid_frame);
+    ASTIA_CHECK(value.region_frames != astia::mm::allocator::invalid_frame);
     map_two_pages(value, 0x500000, value.region_frames);
 
     bool mapped = true;
@@ -274,8 +274,8 @@ ASTIA_TEST(exec_rollback_multi_entry_is_idempotent) {
     const astia::u64 first  = astia::mm::kernel_frames().alloc(2);
     const astia::u64 second = astia::mm::kernel_frames().alloc(2);
 
-    ASTIA_CHECK(first != astia::mm::frame_allocator::invalid_frame);
-    ASTIA_CHECK(second != astia::mm::frame_allocator::invalid_frame);
+    ASTIA_CHECK(first != astia::mm::allocator::invalid_frame);
+    ASTIA_CHECK(second != astia::mm::allocator::invalid_frame);
     map_two_pages(value, 0x600000, first);
     map_two_pages(value, 0x700000, second);
 

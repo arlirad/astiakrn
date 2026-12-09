@@ -1,7 +1,7 @@
 #pragma once
 
 #include <astia/common.hpp>
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 
 #include "arena.hpp"

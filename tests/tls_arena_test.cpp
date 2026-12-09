@@ -1,4 +1,4 @@
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 #include <astia/mm/phys_region.hpp>
 #include <astia/proc/user_layout.hpp>
@@ -62,7 +62,7 @@ ASTIA_TEST(tls_arena_reserve_costs_no_frames_until_touched) {
     ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == before - 1);
 
     for (astia::usz page = 0; page < layout.reserve_pages; ++page) {
-        ASTIA_CHECK(region->page_base(page) == astia::mm::frame_allocator::invalid_frame);
+        ASTIA_CHECK(region->page_base(page) == astia::mm::allocator::invalid_frame);
         ASTIA_CHECK(region->page_direct(page) == nullptr);
     }
 

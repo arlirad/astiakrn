@@ -1,5 +1,5 @@
 #include <astia/arch/page_map.hpp>
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 
 #include "page_map_policy.hpp"
 
@@ -56,7 +56,7 @@ namespace astia::arch {
                 const paddr_t frame =
                     mm::kernel_frames().alloc(1, mm::frame_flags::zeroed);
 
-                return frame == mm::frame_allocator::invalid_frame ? 0 : frame;
+                return frame == mm::allocator::invalid_frame ? 0 : frame;
             }
 #endif
 

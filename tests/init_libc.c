@@ -4485,6 +4485,16 @@ int main(int argc, char** argv) {
         _Exit(0);
     }
 
+    /* The kernel mounts only the root archive.  This image has no mountd,
+       so give the tests their writable /tmp here; exec'd children share the
+       namespace and see EEXIST. */
+    const long mounted = astia_mount("tmpfs", "/tmp", NULL);
+
+    if (mounted < 0 && mounted != -EEXIST && mounted != -EBUSY) {
+        fprintf(stderr, "init_libc: cannot mount /tmp: error=%ld\n", mounted);
+        _Exit(119);
+    }
+
     {
         struct timeval zero = {0, 0};
         struct pollfd  fd;
