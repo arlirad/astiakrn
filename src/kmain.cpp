@@ -1,5 +1,4 @@
 #include <astia/arch/cpu.hpp>
-#include <astia/arch/platform.hpp>
 #include <astia/boot.hpp>
 #include <astia/boot/init.hpp>
 #include <astia/common.hpp>
@@ -54,9 +53,6 @@ namespace {
 
         if (selected.error != astia::boot::init_option_error::none)
             astia::core::kpanic("invalid --init command-line option");
-
-        if (!astia::arch::init_scheduler())
-            astia::core::kpanic("SMP scheduler initialization failed");
 
         astia::arch::cpu::interrupts();
 
