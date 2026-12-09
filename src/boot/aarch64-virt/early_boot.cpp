@@ -3,6 +3,7 @@
 #include <astia/arch/page_map.hpp>
 #include <astia/boot/aarch64/fdt.hpp>
 
+#include "../../arch/aarch64/entropy.hpp"
 #include "board.hpp"
 #include "boot_handoff.hpp"
 #include "console.hpp"
@@ -168,6 +169,9 @@ namespace astia::boot::aarch64::virt::early {
 
         if (!st.map.valid())
             return false;
+
+        astia::arch::aarch64::install_boot_random_seed(st.parsed.rng_seed,
+                                                       st.parsed.rng_seed_length);
 
         for (usz index = 0; index < st.parsed.memory.count(); ++index) {
             const mm::memory_region& region = st.parsed.memory[index];
