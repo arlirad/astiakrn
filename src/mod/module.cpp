@@ -879,11 +879,17 @@ namespace astia::mod {
             info.initialized      = slot.module.initialized;
             info.resident         = slot.module.resident;
             info.quiescing        = slot.module.quiescing;
-            info.unloadable       = slot.state == module_state::loaded &&
-                              !slot.module.resident && slot.module.active_refs == 0 &&
-                              slot.module.dependent_count == 0 &&
-                              slot.module.callback_inflight == 0 && !slot.close_owner &&
-                              slot.close_wait == nullptr && !slot.module.quiescing;
+
+            // An idle started module is closable too: close() runs its exit
+            // path first and then unloads it.
+            const bool idle =
+                slot.state == module_state::loaded ||
+                (slot.state == module_state::running && !slot.module.entry_active);
+
+            info.unloadable =
+                idle && !slot.module.resident && slot.module.active_refs == 0 &&
+                slot.module.dependent_count == 0 && slot.module.callback_inflight == 0 &&
+                !slot.close_owner && slot.close_wait == nullptr && !slot.module.quiescing;
         }
 
         /// Snapshot of caller options at call time. `core::task` starts
@@ -1235,6 +1241,35 @@ namespace astia::mod {
 
             if (find_slot_locked(id, error) == nullptr)
                 co_return error;
+        }
+
+        // A started module keeps its finalizers and registered exit handlers
+        // until exit() runs them.  Do that before tearing the image down, so
+        // driver remove code still runs against mapped module code.  Resident
+        // modules and modules with a suspended entrypoint are left to
+        // closable_error() below: the former can never unload, the latter
+        // still has module code on the stack.
+        bool needs_exit = false;
+
+        {
+            arch::interrupt_spinlock_guard guard(registry_lock);
+            module_error                   error = module_error::ok;
+            registry_slot*                 slot  = find_slot_locked(id, error);
+
+            if (slot != nullptr && slot->state == module_state::running &&
+                !slot->module.resident && !slot->module.entry_active)
+                needs_exit = true;
+        }
+
+        if (needs_exit) {
+            auto exited = co_await exit(id);
+
+            if (!exited)
+                co_return exited.error == error_t::enomem ? module_error::no_memory
+                                                          : module_error::load_failed;
+
+            if (exited.value != module_error::ok)
+                co_return exited.value;
         }
 
         // A module owns every driver it registered.  Stop and remove those
