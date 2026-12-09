@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 namespace {
+    using astia::operator""_kib;
     using astia::error_t;
     using astia::mm::heap::alloc;
     using astia::mm::heap::alloc_zeroed;
@@ -39,7 +40,7 @@ namespace {
         }
     }
 
-    alignas(64) astia::u8 region[64 * 1024];
+    alignas(64) astia::u8 region[64_kib];
 
     struct alignas(64) over_aligned_probe {
         astia::u32 value = 0;

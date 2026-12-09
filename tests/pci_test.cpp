@@ -15,6 +15,7 @@
 #include "test.hpp"
 
 #include <cstdio>
+using astia::operator""_mib;
 
 namespace {
     constexpr astia::u64 default_mmio_window_base  = 0xFFFFC00000000000ull;
@@ -206,7 +207,7 @@ namespace {
         ++mmio_unmaps;
     }
 
-    alignas(astia::mm::page_size) astia::u8 ecam_memory[2 * 1024 * 1024]{};
+    alignas(astia::mm::page_size) astia::u8 ecam_memory[2_mib]{};
     astia::u32 ecam_map_calls       = 0;
     astia::u32 ecam_unmap_calls     = 0;
     astia::u32 ecam_map_fail_at     = 0;

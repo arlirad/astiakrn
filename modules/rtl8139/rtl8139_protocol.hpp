@@ -13,7 +13,7 @@ namespace astia::rtl8139 {
     constexpr uint8_t  pci_subclass_ethernet     = 0x00;
     constexpr uint8_t  pci_programming_interface = 0x00;
 
-    constexpr uint32_t rx_ring_size       = 8u * 1024u;
+    constexpr uint32_t rx_ring_size       = 8_kib;
     constexpr uint32_t rx_ring_allocation = rx_ring_size + 16u;
     constexpr uint32_t rx_ring_pages =
         (rx_ring_allocation + astia::mm::page_size - 1u) / astia::mm::page_size;

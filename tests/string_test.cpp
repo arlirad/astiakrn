@@ -7,6 +7,7 @@
 #include "test.hpp"
 
 namespace {
+    using astia::operator""_kib;
     using astia::error_t;
 
     // The heap backs its window through map_fn; on the host the window is
@@ -15,7 +16,7 @@ namespace {
         return true;
     }
 
-    alignas(16) astia::u8 region[64 * 1024];
+    alignas(16) astia::u8 region[64_kib];
 
     // Configure the heap once, backed by the fixed arena like the other
     // substrate-bound tests.

@@ -11,9 +11,10 @@
 #include "../../modules/devfs/devfs.hpp"
 #include "arena.hpp"
 #include "test.hpp"
+using astia::operator""_kib;
 
 namespace {
-    alignas(16) astia::u8 devfs_permissions_heap_storage[256 * 1024];
+    alignas(16) astia::u8 devfs_permissions_heap_storage[256_kib];
 
     astia::u32 caller_euid = 0;
     astia::u32 caller_egid = 0;

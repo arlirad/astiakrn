@@ -6,6 +6,7 @@
 #include <astia/log.hpp>
 #include <astia/mm/frame_allocator.hpp>
 #include <astia/mm/heap.hpp>
+using astia::operator""_mib;
 
 #include "arena.hpp"
 #include "devfs.hpp"
@@ -20,7 +21,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
-alignas(16) unsigned char ext4_sparse_heap_storage[1024 * 1024];
+alignas(16) unsigned char ext4_sparse_heap_storage[1_mib];
 
 namespace astia::proc {
     mm::shptr<fs::open_file> controlling_terminal() {

@@ -7,6 +7,7 @@
 #include "test.hpp"
 
 namespace {
+    using astia::operator""_kib;
     using astia::mm::phys_region;
 
     constexpr astia::usz page_bytes = phys_region::frame_size;
@@ -26,7 +27,7 @@ namespace {
                     astia::mm::memory_type::usable);
             astia::mm::kernel_frames().init(map);
 
-            static astia::u8 region[64 * 1024];
+            static astia::u8 region[64_kib];
 
             astia::mm::heap::configure(region, sizeof(region), fake_map);
             astia::mm::heap::init();

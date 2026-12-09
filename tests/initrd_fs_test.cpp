@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <vector>
+using astia::operator""_kib;
 
 static_assert(astia::fs::path_max == 4096, "kernel path_max must match libc PATH_MAX");
 
@@ -29,7 +30,7 @@ namespace astia::proc {
 } // namespace astia::proc
 
 namespace {
-    alignas(16) astia::u8 initrd_heap_storage[256 * 1024];
+    alignas(16) astia::u8 initrd_heap_storage[256_kib];
 
     bool no_mapping(astia::u64, astia::u64) {
         return true;

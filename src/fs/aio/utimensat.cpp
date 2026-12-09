@@ -3,8 +3,6 @@
 
 namespace astia::io::aio::operations {
     namespace {
-        constexpr long nanoseconds_per_second = 1000000000L;
-
         struct requested_times {
             bool                set_atime  = false;
             bool                set_mtime  = false;
@@ -15,7 +13,7 @@ namespace astia::io::aio::operations {
 
         bool is_valid_nanoseconds(i64 nsec) {
             return nsec == ASTIA_UTIME_NOW || nsec == ASTIA_UTIME_OMIT ||
-                   (nsec >= 0 && nsec < nanoseconds_per_second);
+                   (nsec >= 0 && nsec < static_cast<i64>(nanoseconds_per_second));
         }
 
         long add_time(const astia_timespec& source, bool atime, requested_times& times) {

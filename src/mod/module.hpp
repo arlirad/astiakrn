@@ -148,7 +148,7 @@ namespace astia::mod {
     inline constexpr usz max_module_name = 64;
 
     /// Upper bound on a userspace module image accepted by open_path().
-    inline constexpr usz max_module_image_bytes = 1u << 20;
+    inline constexpr usz max_module_image_bytes = 1_mib;
 
     /// Options for a transactional load.
     struct module_load_options {

@@ -2,12 +2,13 @@
 #include "support/test.hpp"
 
 namespace {
+    using astia::operator""_mib;
     using astia::u32;
     using astia::u64;
     using astia::dl::detail::address_extent;
     using astia::dl::detail::address_range_allocator;
 
-    constexpr u64 alignment = 2ull * 1024 * 1024;
+    constexpr u64 alignment = 2_mib;
     constexpr u64 low       = 0x00007f0000000000ull;
     constexpr u64 high      = low + alignment * 64;
     constexpr u32 max_live  = 8;

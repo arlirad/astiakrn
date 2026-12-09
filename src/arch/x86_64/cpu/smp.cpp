@@ -278,7 +278,7 @@ namespace astia::arch::x86_64::smp {
             if ((!broadcast && apic_ids[n] == bsp) || (broadcast && n != 0))
                 continue;
 
-            constexpr usz ap_stack_bytes = 16 * 1024;
+            constexpr usz ap_stack_bytes = 16_kib;
 
             auto stack = mm::heap::alloc(ap_stack_bytes);
             if (!stack) {
