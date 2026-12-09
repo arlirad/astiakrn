@@ -10,6 +10,7 @@
 #include <astia/core/spinlock.hpp>
 #include <astia/core/timer.hpp>
 #include <astia/mm/share.hpp>
+#include <astia/proc/thread.hpp>
 
 #include "../ipc/futex.hpp"
 #include "../sys/aio.hpp"
@@ -617,3 +618,13 @@ namespace astia::proc::scheduler {
         yield();
     }
 } // namespace astia::proc::scheduler
+
+namespace astia::proc {
+    bool spawn_thread(void (*entry)(void*), void* argument) {
+        return entry != nullptr && scheduler::spawn_kernel(entry, argument);
+    }
+
+    void yield() {
+        scheduler::yield();
+    }
+} // namespace astia::proc

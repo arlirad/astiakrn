@@ -6,7 +6,7 @@ set(ASTIA_RTL8139_ABI_HEADERS
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/arch/interrupts.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/arch/timer.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/core/timer.hpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/mm/dma_buffer.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/bus.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/netdev.hpp
@@ -45,7 +45,6 @@ astia_add_host_unit(
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/rtl8139_protocol_test.cpp
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139_protocol.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139_teardown.hpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/bus.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/netdev.hpp
@@ -72,7 +71,7 @@ astia_add_host_unit(
                 ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139_protocol.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139_teardown.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/core/timer.hpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/netdev.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/mm/dma_buffer.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/core/timer.cpp)
 add_custom_target(rtl8139_teardown_target ALL DEPENDS ${ASTIA_RTL8139_TEARDOWN_UNIT})
@@ -91,7 +90,7 @@ astia_add_host_unit(
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139_protocol.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139_teardown.hpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/netdev.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/mm/dma_buffer.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/hw/pci.hpp)
 add_custom_target(rtl8139_start_target ALL DEPENDS ${ASTIA_RTL8139_START_UNIT})

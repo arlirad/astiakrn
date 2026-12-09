@@ -9,7 +9,7 @@
 #include <astia/core/timer.hpp>
 #include <astia/hw/pci.hpp>
 #include <astia/log.hpp>
-#include <astia/module.hpp>
+#include <astia/mm/dma_buffer.hpp>
 #include <astia/net/bus.hpp>
 #include <astia/net/registry.hpp>
 
@@ -24,7 +24,7 @@ namespace {
 
 namespace {
     using astia::mm::dma_buffer;
-    using astia::module::net_device;
+    using net_device = astia::net::netdev;
     using astia::rtl8139::bounded_spsc_queue;
     using astia::rtl8139::device_state;
     using astia::rtl8139::intx_claim;

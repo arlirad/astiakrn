@@ -3,17 +3,10 @@
 #include <astia/common.hpp>
 #include <astia/core/task.hpp>
 #include <astia/io.hpp>
-#include <astia/mm/dma_buffer.hpp>
 #include <astia/mm/iovec.hpp>
 #include <astia/mm/shptr.hpp>
-#include <astia/net.hpp>
-#include <astia/net/netdev.hpp>
 
 namespace astia::module {
-    using net_device     = net::netdev;
-    using netdev         = net::netdev;
-    using net_tx_request = net::tx_request;
-
     class user_pin final {
         public:
         user_pin() = default;
@@ -59,11 +52,4 @@ namespace astia::module {
     /// Permanently mark the calling module non-unloadable. Only valid while
     /// the module owns its entrypoint context.
     bool make_resident();
-
-    /// Spawns a detached kernel thread running `entry(argument)`.  The module
-    /// must stay resident for as long as the thread can run.
-    bool start_thread(void (*entry)(void*), void* argument);
-
-    /// Yields the current kernel thread to the scheduler.
-    void yield();
 } // namespace astia::module
