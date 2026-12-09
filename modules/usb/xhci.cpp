@@ -16,6 +16,7 @@
 #include <astia/module.hpp>
 #include <astia/net/bus.hpp>
 #include <astia/net/registry.hpp>
+#include <astia/proc/thread.hpp>
 
 #include "ecm.hpp"
 #include "hid_keyboard.hpp"
@@ -257,17 +258,17 @@ namespace astia::usb::xhci {
             astia::mm::shptr<astia::hw::usb_function> function_node_{};
             astia::hw::device_handle                  active_function_{};
 
-            astia::core::spinlock     rndis_lock_{};
-            astia::module::net_device rndis_device_{"rndis", this};
-            const interface_model*    rndis_control_interface_ = nullptr;
-            const interface_model*    rndis_data_interface_    = nullptr;
-            uint8_t                   rndis_bulk_in_id_        = 0;
-            uint16_t                  ncm_tx_sequence_         = 0;
-            uint16_t                  ncm_out_divisor_         = 4;
-            uint16_t                  ncm_out_remainder_       = 0;
-            uint16_t                  ncm_out_alignment_       = 4;
-            uint16_t                  ncm_out_datagrams_       = 40;
-            uint8_t                   ncm_host_mac_[6]         = {0x02, 0, 0, 0, 0, 1};
+            astia::core::spinlock  rndis_lock_{};
+            astia::net::netdev     rndis_device_{"rndis", this};
+            const interface_model* rndis_control_interface_ = nullptr;
+            const interface_model* rndis_data_interface_    = nullptr;
+            uint8_t                rndis_bulk_in_id_        = 0;
+            uint16_t               ncm_tx_sequence_         = 0;
+            uint16_t               ncm_out_divisor_         = 4;
+            uint16_t               ncm_out_remainder_       = 0;
+            uint16_t               ncm_out_alignment_       = 4;
+            uint16_t               ncm_out_datagrams_       = 40;
+            uint8_t                ncm_host_mac_[6]         = {0x02, 0, 0, 0, 0, 1};
 
             struct rx_slot {
                 uint16_t length = 0;
@@ -746,7 +747,7 @@ namespace astia::usb::xhci {
                 service_kick();
 
                 while (!service_exited_.load(astia::memory_order::acquire)) {
-                    astia::module::yield();
+                    astia::proc::yield();
                 }
 
                 service_task_.reset();
@@ -776,7 +777,7 @@ namespace astia::usb::xhci {
                         self->hotplug_running_.load(astia::memory_order::acquire) &&
                         !self->port_change_pending_.load(astia::memory_order::acquire) &&
                         astia::arch::timer_ticks() < deadline) {
-                        astia::module::yield();
+                        astia::proc::yield();
                     }
                 }
 
@@ -790,7 +791,7 @@ namespace astia::usb::xhci {
                     return;
 
                 while (!hotplug_exited_.load(astia::memory_order::acquire)) {
-                    astia::module::yield();
+                    astia::proc::yield();
                 }
 
                 hotplug_started_ = false;
@@ -3450,7 +3451,7 @@ namespace astia::usb::xhci {
                     hotplug_running_.store(true, astia::memory_order::release);
                 }
 
-                if (!astia::module::start_thread(hotplug_entry, this)) {
+                if (!astia::proc::spawn_thread(hotplug_entry, this)) {
                     hotplug_running_.store(false, astia::memory_order::release);
                     hotplug_exited_.store(true, astia::memory_order::release);
 
@@ -3501,7 +3502,7 @@ namespace astia::usb::xhci {
                 return capabilities_.max_ports;
             }
 
-            astia::module::net_device& rndis_device() {
+            astia::net::netdev& rndis_device() {
                 return rndis_device_;
             }
 
