@@ -53,14 +53,6 @@ namespace astia::fat {
             return result && result.value != T{};
         }
 
-        inline bool task_ok(optional<bool> result) {
-            return result && result.value;
-        }
-
-        inline long task_code(optional<long> result) {
-            return result ? result.value : error_errno(result.error);
-        }
-
         /// Releases the mount mutation lock when the coroutine leaves scope.
         struct mutation_guard {
             core::mutex& mutex;
