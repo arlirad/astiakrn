@@ -12,6 +12,7 @@ add_library(proc STATIC
         mmap.cpp
         signal_delivery.cpp
         thread.cpp
+        user_mem.cpp
         fd_table.cpp
         scheduler.cpp
         shutdown_executor.cpp
