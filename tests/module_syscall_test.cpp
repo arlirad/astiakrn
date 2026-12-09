@@ -296,9 +296,25 @@ ASTIA_TEST(module_syscall_modopen_copies_out_stable_id_and_rejects_malformed) {
     ASTIA_CHECK(call(astia::sys::syscall_id::modstat, reinterpret_cast<astia::u64>(&id),
                      reinterpret_cast<astia::u64>(&stat)) == 0);
     ASTIA_CHECK(std::strcmp(stat.name, "sample") == 0);
+    ASTIA_CHECK(stat.state == ASTIA_MODULE_STATE_RUNNING);
+
+    ASTIA_CHECK(
+        call(astia::sys::syscall_id::modclose, reinterpret_cast<astia::u64>(&id)) == 0);
 
     ASTIA_CHECK(call(astia::sys::syscall_id::modopen, reinterpret_cast<astia::u64>(path),
-                     1, reinterpret_cast<astia::u64>(&id)) == -EINVAL);
+                     ASTIA_MODULE_OPEN_NO_START, reinterpret_cast<astia::u64>(&id)) == 0);
+
+    std::memset(&stat, 0, sizeof stat);
+
+    ASTIA_CHECK(call(astia::sys::syscall_id::modstat, reinterpret_cast<astia::u64>(&id),
+                     reinterpret_cast<astia::u64>(&stat)) == 0);
+    ASTIA_CHECK(stat.state == ASTIA_MODULE_STATE_LOADED);
+
+    ASTIA_CHECK(
+        call(astia::sys::syscall_id::modclose, reinterpret_cast<astia::u64>(&id)) == 0);
+
+    ASTIA_CHECK(call(astia::sys::syscall_id::modopen, reinterpret_cast<astia::u64>(path),
+                     2, reinterpret_cast<astia::u64>(&id)) == -EINVAL);
     ASTIA_CHECK(call(astia::sys::syscall_id::modopen, 0, 0,
                      reinterpret_cast<astia::u64>(&id)) == -EFAULT);
     ASTIA_CHECK(call(astia::sys::syscall_id::modopen, reinterpret_cast<astia::u64>(path),
@@ -420,7 +436,7 @@ ASTIA_TEST(module_syscall_modstat_exposes_state_dependencies_and_residency) {
     reset_registry();
 }
 
-ASTIA_TEST(module_syscall_modclose_rejects_running_resident_and_waits_drain) {
+ASTIA_TEST(module_syscall_modclose_unloads_idle_started_module_and_rejects_resident) {
     reset_registry();
     set_root(true);
 
@@ -428,7 +444,12 @@ ASTIA_TEST(module_syscall_modclose_rejects_running_resident_and_waits_drain) {
 
     ASTIA_CHECK(load_test_module(running, named("running")) == module_error::ok);
     ASTIA_CHECK(run_task_sync(astia::mod::run(running)) == module_error::ok);
-    ASTIA_CHECK(call_with_id(astia::sys::syscall_id::modclose, running) == -EBUSY);
+    // The entrypoint completed, so the module is idle: close may unload it.
+    ASTIA_CHECK(call_with_id(astia::sys::syscall_id::modclose, running) == 0);
+
+    module_info gone{};
+
+    ASTIA_CHECK(astia::mod::lookup(running, gone) == module_error::stale_id);
 
     module_load_options resident = named("resident-close");
 
