@@ -17,7 +17,7 @@
 #include <astia/dev/device_file.hpp>
 #include <astia/elf.hpp>
 #include <astia/log.hpp>
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/module.hpp>
 #include <astia/span.hpp>
 
@@ -592,7 +592,7 @@ namespace astia::mod {
         /// active. Never return the low identity alias: only [0, 1 GiB) is
         /// identity-mapped in the kernel map and none of it is shared.
         void* image_map(void* context, u64 /*hint*/, usz size, usz align, bool fixed) {
-            using fa = mm::frame_allocator;
+            using fa = mm::allocator;
 
             if (fixed || size == 0 || align > fa::frame_size) {
                 return nullptr; // the frame allocator cannot honor a fixed address
@@ -633,7 +633,7 @@ namespace astia::mod {
         }
 
         void image_unmap(void*, void* address, usz size) {
-            using fa = mm::frame_allocator;
+            using fa = mm::allocator;
 
             usz frames = (size + fa::frame_size - 1) / fa::frame_size;
             u64 phys   = mm::kernel_frames().to_phys(address);
@@ -1258,7 +1258,6 @@ namespace astia::mod {
 
         if (needs_exit) {
             auto exited = co_await exit(id);
-
             if (!exited)
                 co_return exited.error == error_t::enomem ? module_error::no_memory
                                                           : module_error::load_failed;

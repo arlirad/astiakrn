@@ -1,7 +1,7 @@
 #include <astia/boot.hpp>
 #include <astia/init.hpp>
 #include <astia/log.hpp>
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/strings.hpp>
 
 #include "arena.hpp"
@@ -9,7 +9,7 @@
 #include "test.hpp"
 
 namespace {
-    using astia::mm::frame_allocator;
+    using astia::mm::allocator;
     using astia::mm::memory_map;
     using astia::mm::memory_type;
 
@@ -92,13 +92,12 @@ ASTIA_TEST(frames_step_fails_with_allocator_reason_on_empty_map) {
     ASTIA_CHECK(capture_contains("range=[0,0)"));
 }
 
-ASTIA_TEST(frames_step_fails_when_no_span_holds_the_bitmap) {
+ASTIA_TEST(frames_step_fails_when_no_span_holds_the_metadata) {
     astia::boot::boot_info info{};
 
-    // A single frame at the top of the physical range makes the bitmap for
-    // the whole extent far larger than the only span that could hold it.
-    info.memory.add(0xffffffffffffe000ull, frame_allocator::frame_size,
-                    memory_type::usable);
+    // A single frame at the top of the physical range makes the metadata
+    // for the whole extent far larger than the only span that could hold it.
+    info.memory.add(0xffffffffffffe000ull, allocator::frame_size, memory_type::usable);
 
     auto ctx = context_for(info);
 
@@ -107,8 +106,8 @@ ASTIA_TEST(frames_step_fails_when_no_span_holds_the_bitmap) {
     ASTIA_CHECK(!run_step(astia::mm::step_frames(ctx)));
     ASTIA_CHECK(!astia::mm::kernel_frames().initialized());
     ASTIA_CHECK(capture_contains("frame allocator"));
-    ASTIA_CHECK(capture_contains("no span can hold the bitmap"));
-    ASTIA_CHECK(capture_contains("bitmap="));
+    ASTIA_CHECK(capture_contains("no span can hold the metadata"));
+    ASTIA_CHECK(capture_contains("metadata="));
 }
 
 ASTIA_TEST(frames_step_boots_with_usable_memory) {
@@ -134,7 +133,7 @@ ASTIA_TEST(frames_step_reports_dropped_regions_and_boots) {
     astia::boot::boot_info info{};
 
     info.memory.add(astia_test::arena_base, astia_test::arena_size, memory_type::usable);
-    info.memory.add(astia_test::arena_end + frame_allocator::frame_size + 0x100, 0x100,
+    info.memory.add(astia_test::arena_end + allocator::frame_size + 0x100, 0x100,
                     memory_type::usable);
 
     auto ctx = context_for(info);

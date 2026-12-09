@@ -11,7 +11,7 @@
 #include <astia/fs.hpp>
 #include <astia/fs/filesystem.hpp>
 #include <astia/log.hpp>
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/phys_region.hpp>
 
 #include "../dev/chr/tty/uart16550.hpp"
@@ -2179,8 +2179,8 @@ namespace astia::test {
             bool      reserve_lazy = true;
 
             for (usz page = 0; page < layout.reserve_pages; ++page) {
-                reserve_lazy = reserve_lazy && region->page_base(page) ==
-                                                   mm::frame_allocator::invalid_frame;
+                reserve_lazy = reserve_lazy &&
+                               region->page_base(page) == mm::allocator::invalid_frame;
             }
 
             region->release();

@@ -3,7 +3,7 @@
 #include <astia/core/task.hpp>
 #include <astia/error.hpp>
 #include <astia/mm/address_space.hpp>
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 
 #include "../src/mod/module.hpp"
 #include "../src/proc/process.hpp"
@@ -94,8 +94,8 @@ namespace astia::mm {
         return invalid;
     }
 
-    frame_allocator& kernel_frames() {
-        static frame_allocator allocator;
+    allocator& kernel_frames() {
+        static allocator allocator;
 
         return allocator;
     }
