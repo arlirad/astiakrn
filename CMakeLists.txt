@@ -134,6 +134,11 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # a port means adding that directory, not editing generic headers.
 include_directories(BEFORE ${CMAKE_CURRENT_SOURCE_DIR}/include/arch/${ARCH})
 
+# Modules and helper scripts outside this directory tree still need the port
+# overlay on their include path, so publish it as a build-wide variable.
+set(ASTIA_ARCH_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/include/arch/${ARCH}
+        CACHE INTERNAL "Architecture port header overlay")
+
 # Compiler-specific settings
 include(cmake/Compilers.cmake)
 

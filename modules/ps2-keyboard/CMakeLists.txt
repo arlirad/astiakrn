@@ -116,6 +116,7 @@ if(ASTIA_PS2_CPIO AND ASTIA_PS2_GRUB_FILE AND ASTIA_PS2_GRUB_MKRESCUE
                     MODULE=${ASTIA_PS2_OBJECT}
                     SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
                     INCLUDE_DIR=${ASTIA_KERNEL_SOURCE_DIR}/include
+                    ARCH_INCLUDE_DIR=${ASTIA_ARCH_INCLUDE_DIR}
                     CC=${CMAKE_C_COMPILER}
                     CPIO=${ASTIA_PS2_CPIO}
                     GRUB_FILE=${ASTIA_PS2_GRUB_FILE}
