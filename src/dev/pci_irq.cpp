@@ -31,21 +31,18 @@ namespace astia::dev {
 
     void pci_irq::legacy_entry(void* context) {
         auto* self = static_cast<pci_irq*>(context);
-
         if (self != nullptr)
             self->dispatch();
     }
 
     void pci_irq::vector_entry(void* context) {
         auto* self = static_cast<pci_irq*>(context);
-
         if (self != nullptr)
             self->dispatch();
     }
 
     void pci_irq::poll_entry(void* context) {
         auto* self = static_cast<pci_irq*>(context);
-
         if (self != nullptr)
             self->dispatch();
     }
@@ -83,8 +80,9 @@ namespace astia::dev {
     bool pci_irq::detach(irqable& listener) {
         u32 index = 0;
 
-        while (index < _listener_count && _listeners[index] != &listener)
+        while (index < _listener_count && _listeners[index] != &listener) {
             ++index;
+        }
 
         if (index == _listener_count)
             return false;
@@ -94,8 +92,9 @@ namespace astia::dev {
         if (_listener_count == 1 && !release_source())
             return false;
 
-        for (u32 next = index + 1; next < _listener_count; ++next)
+        for (u32 next = index + 1; next < _listener_count; ++next) {
             _listeners[next - 1] = _listeners[next];
+        }
 
         _listeners[--_listener_count] = nullptr;
 
@@ -114,6 +113,7 @@ namespace astia::dev {
         // No hardware source: the platform (not the device) is at fault, so
         // fall back to the timer-backed source and keep the listener list.
         _polled.configure(&pci_irq::poll_entry, this);
+
         _polled_mode = true;
         _active      = true;
 
@@ -251,6 +251,7 @@ namespace astia::dev {
 
             if (!slots[index].used) {
                 slots[index].value.reset(device);
+
                 slots[index].used = true;
             }
 

@@ -301,7 +301,6 @@ namespace astia::arch {
 
             if (callbacks != nullptr || handler != nullptr) {
                 const bool entered = enter == nullptr || enter(context);
-
                 if (entered) {
                     if (callbacks != nullptr) {
                         // The list belongs to the line: every registered

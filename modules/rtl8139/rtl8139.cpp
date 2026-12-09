@@ -605,7 +605,6 @@ namespace {
             return this;
         }
     };
-
 } // namespace
 
 namespace astia::rtl8139 {
@@ -620,7 +619,6 @@ namespace astia::rtl8139 {
             return 0;
 
         auto* controller = new ::rtl8139;
-
         if (controller == nullptr)
             return -12;
 
@@ -637,7 +635,6 @@ namespace astia::rtl8139 {
 
     int detach(const astia::hw::pci_device_info& info) {
         ::rtl8139* controller = controller_of(info);
-
         if (controller == nullptr)
             return 0;
 
@@ -654,8 +651,9 @@ namespace astia::rtl8139 {
 
     int selftest() {
         for (u32 index = 0; index < astia::hw::pci_devices().count(); ++index) {
-            const auto* info       = astia::hw::pci_devices().at_info(index);
-            ::rtl8139*  controller = info == nullptr ? nullptr : controller_of(*info);
+            const auto* info = astia::hw::pci_devices().at_info(index);
+
+            ::rtl8139* controller = info == nullptr ? nullptr : controller_of(*info);
 
             if (controller != nullptr)
                 return controller->selftest();

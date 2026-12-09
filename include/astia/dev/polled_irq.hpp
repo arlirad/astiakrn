@@ -29,6 +29,7 @@ namespace astia::dev {
                 return true;
 
             _interval_ms = interval_ms == 0 ? 1 : interval_ms;
+
             const u32 hz = astia::arch::timer_hz();
             const u64 ticks =
                 hz == 0 ? 0 : (static_cast<astia::u64>(_interval_ms) * hz + 999) / 1000;
@@ -69,7 +70,6 @@ namespace astia::dev {
                 return;
 
             const astia::u32 hz = astia::arch::timer_hz();
-
             if (hz == 0)
                 return;
 
