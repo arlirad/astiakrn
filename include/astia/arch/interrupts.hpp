@@ -129,7 +129,7 @@ namespace astia::arch {
         }
     };
 
-    using interrupt_vector_handler = void (*)(void* context);
+    using interrupt_vector_handler = irq_context_handler;
 
     bool register_interrupt_vector(interrupt_vector_handler handler, void* context,
                                    interrupt_vector& route);
