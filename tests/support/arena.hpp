@@ -12,8 +12,9 @@
 // allocator parks its bitmap directly past __kernel_end, so the window has to
 // cover it.
 namespace astia_test {
+    using astia::operator""_mib;
     constexpr astia::u64 arena_base = 0x08000000ull; // 128 MiB
-    constexpr astia::u64 arena_size = 8ull * 1024 * 1024;
+    constexpr astia::u64 arena_size = 8_mib;
     constexpr astia::u64 arena_end  = arena_base + arena_size;
 
     /// Size of the fake "kernel image"; the allocator reserves it and parks the

@@ -6,8 +6,8 @@
 namespace astia::acpi::detail {
     constexpr usz max_tables            = 64;
     constexpr usz max_ssdts             = max_tables;
-    constexpr usz max_table_bytes       = 2 * 1024 * 1024;
-    constexpr usz max_total_table_bytes = 8 * 1024 * 1024;
+    constexpr usz max_table_bytes       = 2_mib;
+    constexpr usz max_total_table_bytes = 8_mib;
 
     constexpr u32 rsdp_v1_size    = 20;
     constexpr u32 rsdp_v2_size    = 36;

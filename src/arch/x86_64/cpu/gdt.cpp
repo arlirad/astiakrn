@@ -80,7 +80,7 @@ namespace astia::arch::x86_64 {
     } // namespace
 
     bool init_gdt_tss_cpu(u32 cpu_index) {
-        constexpr usz kernel_stack_bytes = 16 * 1024;
+        constexpr usz kernel_stack_bytes = 16_kib;
 
         if (cpu_index >= max_cpus)
             return false;

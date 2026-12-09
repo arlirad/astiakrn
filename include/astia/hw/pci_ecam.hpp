@@ -7,7 +7,7 @@
 namespace astia::hw {
     using pci_bdf = arch::pci_bdf;
 
-    inline constexpr u64 pci_ecam_bus_bytes      = 1ull << 20;
+    inline constexpr u64 pci_ecam_bus_bytes      = 1_mib;
     inline constexpr u64 pci_ecam_device_bytes   = 1ull << 15;
     inline constexpr u64 pci_ecam_function_bytes = 1ull << 12;
     inline constexpr u16 pci_ecam_function_size  = 0x1000;

@@ -56,8 +56,10 @@ namespace astia::arch::x86_64 {
 
         const i64 days = detail::days_from_civil(value.year, value.month, value.day);
 
-        seconds = static_cast<u64>(days * 86400 + value.hour * 3600 + value.minute * 60 +
-                                   value.second);
+        seconds = static_cast<u64>(days) * hours_per_day * minutes_per_hour *
+                      seconds_per_minute +
+                  value.hour * minutes_per_hour * seconds_per_minute +
+                  value.minute * seconds_per_minute + value.second;
 
         return true;
     }

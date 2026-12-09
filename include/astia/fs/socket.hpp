@@ -174,12 +174,14 @@ namespace astia::fs {
                 const u64 seconds = load_option_bytes(value, 0, sizeof(u64));
                 const u64 micros  = load_option_bytes(value, sizeof(u64), sizeof(u64));
 
-                if (micros >= 1000000)
+                if (micros >= microseconds_per_second)
                     return -EINVAL;
 
-                const u64 nanoseconds = seconds > (~u64{0} / 1000000000ull) / 1000ull
+                const u64 nanoseconds = seconds > (~u64{0} / nanoseconds_per_second) /
+                                                      nanoseconds_per_microsecond
                                             ? ~u64{0}
-                                            : seconds * 1000000000ull + micros * 1000ull;
+                                            : seconds * nanoseconds_per_second +
+                                                  micros * nanoseconds_per_microsecond;
 
                 if (name == SO_RCVTIMEO) {
                     _rcvtimeo_sec  = seconds;

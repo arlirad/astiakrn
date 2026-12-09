@@ -33,21 +33,21 @@ namespace astia::initrd {
     };
 
     /// Compressed boot input may not exceed this many bytes.
-    inline constexpr usz max_compressed_bytes = 32 * 1024 * 1024;
+    inline constexpr usz max_compressed_bytes = 32_mib;
 
     /// Normalized archive may not exceed this many bytes.  The development
     /// image (toolchain, USB/NVMe modules and mountd) is just over 64 MiB,
     /// so keep a bounded ceiling with room for further growth.
-    inline constexpr usz max_decompressed_bytes = 96 * 1024 * 1024;
+    inline constexpr usz max_decompressed_bytes = 96_mib;
 
     /// Maximum expansion ratio applied above `expansion_ratio_floor`.
     inline constexpr usz max_expansion_ratio = 128;
 
     /// Outputs at or below this size bypass the ratio policy.
-    inline constexpr usz expansion_ratio_floor = 1024 * 1024;
+    inline constexpr usz expansion_ratio_floor = 1_mib;
 
     /// Largest zstd window the kernel is willing to replay.
-    inline constexpr usz max_zstd_window = 16 * 1024 * 1024;
+    inline constexpr usz max_zstd_window = 16_mib;
 
     struct decode_limits {
         usz max_input   = max_compressed_bytes;

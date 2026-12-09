@@ -9,6 +9,7 @@
 #include <astia/core/mpmc_queue.hpp>
 #include <astia/mapping.hpp>
 #include <astia/resource_limits.hpp>
+using astia::operator""_kib;
 
 ASTIA_TEST(resource_limits_publish_fixed_contracts) {
     ASTIA_CHECK(astia::resource_limits::abi::aio_ring_slots == 16);
@@ -32,7 +33,7 @@ ASTIA_TEST(resource_limits_exec_arguments_match_arg_max) {
     ASTIA_CHECK(astia::resource_limits::policy::argv_entries >= 200);
     ASTIA_CHECK(astia::resource_limits::policy::env_entries >= 200);
     // Linux MAX_ARG_STRLEN; the total is bounded by spawn_argument_bytes.
-    ASTIA_CHECK(astia::resource_limits::policy::spawn_string_bytes == 128 * 1024);
+    ASTIA_CHECK(astia::resource_limits::policy::spawn_string_bytes == 128_kib);
     ASTIA_CHECK(astia::resource_limits::policy::spawn_argument_bytes == 131072);
 }
 

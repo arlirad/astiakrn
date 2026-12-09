@@ -5,10 +5,11 @@
 #include "test.hpp"
 
 namespace {
+    using astia::operator""_mib;
     using astia::mm::heap::alloc;
     using astia::mm::heap::free;
 
-    constexpr astia::usz region_bytes = 1024 * 1024;
+    constexpr astia::usz region_bytes = 1_mib;
     alignas(64) astia::u8 region[region_bytes];
 
     bool fake_map(astia::u64, astia::u64) {
