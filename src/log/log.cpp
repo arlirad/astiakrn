@@ -142,9 +142,8 @@ namespace astia::log::detail {
                                     fd_t{severity == level::info ? STDOUT : STDERR});
 
             if (!stream || !stream->parent() ||
-                !stream->parent()->mode().is_character_device()) {
+                !stream->parent()->mode().is_character_device())
                 return {};
-            }
 
             return stream;
         }
