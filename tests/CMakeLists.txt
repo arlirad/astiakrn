@@ -2353,11 +2353,11 @@ if (ARCH STREQUAL "x86_64")
     if (ASTIA_QEMU)
         astia_add_qemu_boot_test(astia_kernel_boot
                 TIMEOUT 300
-                ENVIRONMENT "ASTIA_EXPECT_ONCE_PATTERN=core: version=${ASTIA_VERSION_version}"
+                ENVIRONMENT "ASTIA_EXPECT_ONCE_PATTERN=test::lifecycle: version=${ASTIA_VERSION_version}"
                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_boot_test.sh
                 ${ASTIA_QEMU} $<TARGET_FILE:astiakrn_test>
                 ASTIA_NO_INITRD
-                "core: version=${ASTIA_VERSION_version}"
+                "test::lifecycle: version=${ASTIA_VERSION_version}"
                 "devfs: mounted /dev"
                 "mod: devfs resident rc=0"
                 "pci: enumerated"
