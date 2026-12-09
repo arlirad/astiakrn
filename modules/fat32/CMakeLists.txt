@@ -104,7 +104,59 @@ astia_add_host_unit(
 
 add_custom_target(fat_unit_target ALL DEPENDS ${ASTIA_FAT_UNIT})
 
+set(ASTIA_FAT_IMAGE_TOOL ${CMAKE_CURRENT_BINARY_DIR}/fat_image_tool)
+
+astia_add_host_unit(
+        OUTPUT ${ASTIA_FAT_IMAGE_TOOL}
+        COMPILE_OPTIONS
+                -std=c++20 -DASTIA_HOST_TEST=1
+                -Wall -Wextra -Werror -pedantic
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${ASTIA_KERNEL_SOURCE_DIR}/tests/support
+                -I${CMAKE_CURRENT_SOURCE_DIR}
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/image_tool.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/volume.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/directory.cpp
+                ${ASTIA_FAT_TASK_RUNTIME}
+        DEPENDS ${ASTIA_FAT_LOCAL_HEADERS}
+                ${ASTIA_FAT_ABI_HEADERS})
+
+add_custom_target(fat_image_tool_target ALL DEPENDS ${ASTIA_FAT_IMAGE_TOOL})
+
 if(ASTIA_BUILD_TESTS)
     add_test(NAME fat_unit COMMAND ${ASTIA_FAT_UNIT})
     astia_add_test_label(fat_unit "sanitizer-host")
+
+    # A real dosfstools image is the compatibility fixture: mount it, verify a
+    # file copied by mtools, write through the module, and let fsck.fat judge
+    # the result.
+    find_program(ASTIA_MKFS_FAT mkfs.fat)
+    find_program(ASTIA_MCOPY mcopy)
+    find_program(ASTIA_MMD mmd)
+    find_program(ASTIA_FSCK_FAT fsck.fat)
+
+    if(ASTIA_MKFS_FAT AND ASTIA_MCOPY AND ASTIA_MMD AND ASTIA_FSCK_FAT)
+        add_test(NAME fat_mkfs_test
+                COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_mkfs_test.sh
+                        ${ASTIA_FAT_IMAGE_TOOL}
+                        ${CMAKE_CURRENT_BINARY_DIR}/fat-mkfs-test)
+        astia_add_test_label(fat_mkfs_test "fat;filesystem;host")
+    endif()
+endif()
+
+add_custom_target(fat_qemu_probe_smoke
+        COMMAND ${CMAKE_COMMAND} -E env
+                ASTIA_TEST_ARTIFACTS=${CMAKE_CURRENT_BINARY_DIR}/fat-artifacts
+                ${CMAKE_CURRENT_SOURCE_DIR}/run-qemu-load.sh
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+        VERBATIM)
+
+if(ASTIA_BUILD_TESTS AND ASTIA_MODULE_QEMU)
+    add_test(NAME fat_qemu_module_load
+             COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/run-qemu-load.sh)
+    set_tests_properties(fat_qemu_module_load
+                         PROPERTIES LABELS "module;fat;qemu;deterministic"
+                         ENVIRONMENT "ASTIA_TEST_BUILD=${CMAKE_BINARY_DIR};ASTIA_TEST_ARTIFACTS=${CMAKE_CURRENT_BINARY_DIR}/fat-artifacts"
+                         FIXTURES_REQUIRED astia-qemu-artifacts
+                         RESOURCE_LOCK astia-qemu)
 endif()
