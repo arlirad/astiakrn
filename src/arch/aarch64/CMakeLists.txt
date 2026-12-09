@@ -14,6 +14,12 @@ if (ARCH STREQUAL "aarch64")
     )
     target_include_directories(arch_aarch64 PUBLIC
             ${ASTIA_KERNEL_SOURCE_DIR}/include)
+
+    # The bring-up self-test keeps the static page-table arena and context
+    # pool; the generic kernel has the full memory subsystem and must use it.
+    if (ASTIA_AARCH64_GENERIC)
+        target_compile_definitions(arch_aarch64 PUBLIC ASTIA_AARCH64_GENERIC=1)
+    endif ()
 endif ()
 
 if (ASTIA_EXPERIMENTAL_AARCH64)
