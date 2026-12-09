@@ -764,6 +764,21 @@ namespace astia::boot::aarch64::fdt {
 
                         return error::none;
                     }
+
+                    if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
+                                    "rng-seed")) {
+                        const usz count = length < sizeof info_.rng_seed
+                                              ? length
+                                              : sizeof info_.rng_seed;
+
+                        for (usz index = 0; index < count; ++index) {
+                            info_.rng_seed[index] = static_cast<const u8*>(value)[index];
+                        }
+
+                        info_.rng_seed_length = static_cast<u32>(count);
+
+                        return error::none;
+                    }
                 }
 
                 if (path_is("/psci")) {
