@@ -117,6 +117,37 @@ namespace astia {
     inline constexpr u64 nanoseconds_per_hour = minutes_per_hour * nanoseconds_per_minute;
     inline constexpr u64 nanoseconds_per_day  = hours_per_day * nanoseconds_per_hour;
 
+    /// Duration literals in nanoseconds, the kernel's raw time unit: `500_ms`
+    /// is the same count `timeout_ns()` and the timer deadlines take.  `_min`
+    /// and `_day` avoid the names chrono spells differently.
+    consteval u64 operator""_ns(unsigned long long value) {
+        return value;
+    }
+
+    consteval u64 operator""_us(unsigned long long value) {
+        return value * nanoseconds_per_microsecond;
+    }
+
+    consteval u64 operator""_ms(unsigned long long value) {
+        return value * nanoseconds_per_millisecond;
+    }
+
+    consteval u64 operator""_s(unsigned long long value) {
+        return value * nanoseconds_per_second;
+    }
+
+    consteval u64 operator""_min(unsigned long long value) {
+        return value * nanoseconds_per_minute;
+    }
+
+    consteval u64 operator""_h(unsigned long long value) {
+        return value * nanoseconds_per_hour;
+    }
+
+    consteval u64 operator""_day(unsigned long long value) {
+        return value * nanoseconds_per_day;
+    }
+
     /// Binary byte-size units.  `wide_bytes_t` carries the units that do not
     /// fit a 64-bit address space (ZiB, YiB) without wrapping silently.
     __extension__ using wide_bytes_t = unsigned __int128;

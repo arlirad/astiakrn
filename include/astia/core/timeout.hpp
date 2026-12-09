@@ -21,7 +21,7 @@ namespace astia::core {
             if (nanoseconds == 0 || hz == 0)
                 return;
 
-            u64 ticks = nanoseconds / (1000000000ull / hz);
+            u64 ticks = nanoseconds / (nanoseconds_per_second / hz);
             if (ticks == 0)
                 ticks = 1;
 
