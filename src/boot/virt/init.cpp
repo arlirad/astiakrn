@@ -35,7 +35,7 @@ namespace astia::boot::virt {
         const span<const u8> pvh_start(start_info.data(), 56);
 
         if (is_efi_handoff(start_info)) {
-            if (!parse_efi_handoff(start_info, info))
+            if (!parse_efi_handoff(start_info, physical_memory, info))
                 co_return astia::error_t::eio;
         }
         else if (!parse_start_info(pvh_start, physical_memory, info) &&
