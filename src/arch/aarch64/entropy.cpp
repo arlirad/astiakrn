@@ -8,6 +8,9 @@ namespace astia::arch {
 
         u64 boot_seed[boot_seed_words]{};
         u32 boot_seed_count = 0;
+
+        // PL031 data register, installed once the FDT has been parsed.
+        u64 wall_clock_base = 0;
     } // namespace
 
     // ARMv8.5 RNDR is optional and this port does not probe or use it.  CNTPCT
@@ -38,12 +41,24 @@ namespace astia::arch {
         return value;
     }
 
-    bool wall_clock(u64&) {
-        return false;
+    bool wall_clock(u64& stamp) {
+        if (wall_clock_base == 0)
+            return false;
+
+        // PL031DR: seconds since the Unix epoch, 32 bits wide.
+        const auto* data = reinterpret_cast<volatile const u32*>(wall_clock_base);
+
+        stamp = *data;
+
+        return true;
     }
 } // namespace astia::arch
 
 namespace astia::arch::aarch64 {
+    void install_wall_clock(u64 base) {
+        wall_clock_base = base;
+    }
+
     void install_boot_random_seed(const u8* bytes, usz length) {
         if (bytes == nullptr || length == 0)
             return;

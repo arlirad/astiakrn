@@ -221,6 +221,7 @@ namespace astia::boot::aarch64::fdt {
             bool          enable_psci             = false;
             bool          is_virtio_mmio          = false;
             bool          is_pci_ecam             = false;
+            bool          is_pl031                = false;
             bool          has_pci_bus_range       = false;
             u32           pci_bus_start           = 0;
             u32           pci_bus_end             = 0;
@@ -488,6 +489,7 @@ namespace astia::boot::aarch64::fdt {
                 frame.register_size           = 0;
                 frame.has_register            = false;
                 frame.is_pl011                = false;
+                frame.is_pl031                = false;
                 frame.clock_hz                = 0;
                 frame.is_gic                  = false;
                 frame.is_legacy_gic           = false;
@@ -632,6 +634,12 @@ namespace astia::boot::aarch64::fdt {
 
                         has_memory_ = true;
                     }
+                }
+
+                if (frame.is_pl031 && frame.has_register) {
+                    info_.rtc.base    = frame.register_base;
+                    info_.rtc.size    = static_cast<u32>(frame.register_size);
+                    info_.rtc.present = true;
                 }
 
                 if (frame.is_pl011 && frame.has_register) {
@@ -868,6 +876,7 @@ namespace astia::boot::aarch64::fdt {
                 if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
                                 "compatible")) {
                     frame.is_pl011 = list_contains_text(value, length, "arm,pl011");
+                    frame.is_pl031 = list_contains_text(value, length, "arm,pl031");
                     frame.is_gic   = list_contains_text(value, length, "arm,gic-v3");
                     frame.is_legacy_gic =
                         list_contains_text(value, length, "arm,cortex-a15-gic") ||
