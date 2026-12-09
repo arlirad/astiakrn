@@ -101,8 +101,9 @@ namespace astia::arch {
         /// a later install_leaf() only touches a leaf entry.  The tables are
         /// pinned: unmap() refuses addresses inside the window and the map's
         /// destructor still releases them with everything else.  One window
-        /// per map; thread context only (it allocates tables and may publish
-        /// kernel-half slots).
+        /// per map; it may grow from its base, and the new end is published
+        /// only after the tables behind it exist.  Thread context only (it
+        /// allocates tables and may publish kernel-half slots).
         bool prepare_window(vaddr_t base, usz pages);
 
         /// Install a leaf mapping inside a prepared window with a single
@@ -157,8 +158,9 @@ namespace astia::arch {
         u32                      _pid   = 0;
         [[maybe_unused]] paddr_t _table = 0;
 
-        bool in_window(vaddr_t virt) const {
-            return virt >= _window_base && virt < _window_end;
+        bool in_window(vaddr_t virt) {
+            return virt >= _window_base &&
+                   virt < atomic_ref<vaddr_t>(_window_end).load(memory_order::acquire);
         }
 
         vaddr_t         _window_base  = 0;

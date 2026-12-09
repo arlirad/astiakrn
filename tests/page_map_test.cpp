@@ -739,3 +739,33 @@ ASTIA_TEST(page_map_window_installs_are_thread_safe) {
         ASTIA_CHECK(map.translate(base + index * 4096) == phys);
     }
 }
+
+ASTIA_TEST(page_map_prepared_window_grows) {
+    cpu_model_guard model;
+    auto            map = make_map();
+
+    constexpr astia::vaddr_t base = 0x40000000;
+
+    ASTIA_CHECK(map.prepare_window(base, 512)); // 2 MiB
+
+    ASTIA_CHECK(map.install_leaf(base, astia_test::arena_base, rw) ==
+                page_map::leaf_install::installed);
+
+    const astia::usz before = astia::mm::kernel_frames().available_frames();
+
+    ASTIA_CHECK(map.prepare_window(base, 1024)); // grow to 4 MiB
+
+    // The new chunk needed one more PT.
+    ASTIA_CHECK(astia::mm::kernel_frames().available_frames() < before);
+
+    const astia::u64 phys = astia_test::arena_base + 4096;
+
+    ASTIA_CHECK(map.install_leaf(base + 512 * 4096, phys, rw) ==
+                page_map::leaf_install::installed);
+    ASTIA_CHECK(map.translate(base) == astia_test::arena_base);
+    ASTIA_CHECK(map.translate(base + 512 * 4096) == phys);
+    ASTIA_CHECK(!map.unmap(base + 512 * 4096));
+
+    // A window can grow from its base, not move away from it.
+    ASTIA_CHECK(!map.prepare_window(base + 4096, 1024));
+}

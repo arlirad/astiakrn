@@ -876,13 +876,24 @@ namespace astia::arch {
         if (!is_canonical(base) || !is_canonical(end - 1))
             return false;
 
-        // One window per map: a repeat request must stay inside it.
-        if (_window_end != _window_base)
-            return base >= _window_base && end <= _window_end;
-
         constexpr u64 block = 2ull << 20;
 
-        const vaddr_t first = base & ~(block - 1);
+        // One window per map.  A repeat request must stay inside it, except
+        // that the window may grow from its base: the new chunks are
+        // prepared before the end is published.
+        vaddr_t from = base;
+
+        if (_window_end != _window_base) {
+            if (base >= _window_base && end <= _window_end)
+                return true;
+
+            if (base != _window_base || end < _window_end)
+                return false;
+
+            from = _window_end;
+        }
+
+        const vaddr_t first = from & ~(block - 1);
         const vaddr_t last  = (end + block - 1) & ~(block - 1);
 
         constexpr page_flags table_flags = page_flags::present | page_flags::writable;
@@ -935,7 +946,8 @@ namespace astia::arch {
         }
 
         _window_base = base;
-        _window_end  = end;
+
+        atomic_ref<vaddr_t>(_window_end).store(end, memory_order::release);
 
         return true;
     }
