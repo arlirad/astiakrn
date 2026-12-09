@@ -71,7 +71,7 @@ compile=(--target=aarch64-unknown-elf -ffreestanding -fno-builtin -fno-pic
          -I"$libc/include" -I"$libc/src")
 
 clang "${compile[@]}" -O2 -c "$work/hello.c" -o "$work/hello.o"
-clang "${compile[@]}" -c "$libc/crt0_aarch64.S" -o "$work/crt0.o"
+clang "${compile[@]}" -c "$libc/src/arch/aarch64/crt0.S" -o "$work/crt0.o"
 "$cross_cc" -nostdlib -static -Wl,-Ttext-segment=0x50000000 \
     -o "$work/root/sbin/init" "$work/crt0.o" "$work/hello.o" "$archive" -lgcc
 
