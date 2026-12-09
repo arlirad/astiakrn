@@ -1770,6 +1770,16 @@ namespace astia::test {
         // OP_STATX on a ring: the success path (both address forms) and the
         // errors the VFS can actually produce for them.
         bool statx_checks() {
+            // The fixtures below live under /tmp, which userspace now owns
+            // (mountd).  The kernel self-test runs before that, so give it a
+            // scratch tmpfs; a no-initrd boot already has one.
+            if (fs::mount_type("tmpfs", "/tmp") != 0 &&
+                fs::node_type_sync("/tmp") != fs::directory_dir) {
+                logs::error("statx fail (tmp mount)");
+
+                return false;
+            }
+
             static const char probe_path[]   = "/dev/statx_probe";
             static const char missing_path[] = "/dev/astia_no_such_node";
             constexpr u64     statx_tag      = 0xC0DE57;

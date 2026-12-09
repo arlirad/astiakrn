@@ -13,35 +13,6 @@ namespace astia::fs {
         /// This module's log source.
         using logs = astia::log::context<"fs">::child<"initrd">;
 
-        /// /tmp is a tmpfs mounted on top of the root, not part of it.  The
-        /// root archive owns the mount point; the kernel never creates it.
-        core::task<bool> mount_boot_tmpfs() {
-            constexpr char path[] = "/tmp";
-
-            const file_type type = node_type_sync(path);
-
-            if (type == directory_unknown) {
-                logs::error("/tmp mount point is missing");
-
-                co_return false;
-            }
-
-            if (type != directory_dir) {
-                logs::error("/tmp is not a directory");
-
-                co_return false;
-            }
-
-            auto mounted = co_await mount_type_async("tmpfs", path);
-
-            if (!mounted || mounted.value != 0) {
-                logs::error("/tmp mount failed");
-
-                co_return false;
-            }
-
-            co_return true;
-        }
     } // namespace
 
     static core::task<void> step_initrd(init::context& context) {
@@ -125,9 +96,7 @@ namespace astia::fs {
 
             seal_boot_mounts();
 
-            auto tmpfs = co_await mount_boot_tmpfs();
-
-            co_return tmpfs&& tmpfs.value ? astia::error_t::enone : astia::error_t::eio;
+            co_return astia::error_t::enone;
         }
 
         auto root_mount = co_await mount_type_async("initrd", "/");
@@ -140,9 +109,7 @@ namespace astia::fs {
 
         seal_boot_mounts();
 
-        auto tmpfs = co_await mount_boot_tmpfs();
-
-        co_return tmpfs&& tmpfs.value ? astia::error_t::enone : astia::error_t::eio;
+        co_return astia::error_t::enone;
     }
 } // namespace astia::fs
 
