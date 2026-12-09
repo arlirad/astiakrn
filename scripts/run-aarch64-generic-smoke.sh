@@ -85,7 +85,7 @@ initrd_end="$(printf '0x%x' $((initrd_address + initrd_size)))"
 # configuration, then declare the initrd the loader device places.
 "$qemu" \
     -machine "virt,secure=off,virtualization=off,gic-version=3,dumpdtb=$work/base.dtb" \
-    -cpu cortex-a57 -m 256M -smp 1 -display none -monitor none -nic none
+    -cpu cortex-a57 -m 256M -smp 4 -display none -monitor none -nic none
 "$dtc_bin" -I dtb -O dts -o "$work/base.dts" "$work/base.dtb" 2>/dev/null
 
 python3 - "$work/base.dts" "$initrd_address" "$initrd_end" <<'PY'
@@ -108,7 +108,7 @@ PY
 
 timeout "$timeout_seconds" "$qemu" \
     -machine virt,secure=off,virtualization=off,gic-version=3 \
-    -cpu cortex-a57 -m 256M -smp 1 \
+    -cpu cortex-a57 -m 256M -smp 4 \
     -display none -monitor none -serial "file:$work/serial.log" \
     -no-reboot -nic none \
     -kernel "$kernel" \
