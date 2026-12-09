@@ -500,7 +500,12 @@ namespace {
 
         inode_record fresh;
 
-        const bool inode_refused = !allocator.alloc_inode(node_type_sync::regular, fresh);
+        // A fresh allocator starts its rotor at group 0, where the corrupted
+        // bitmap is, so the refusal is what this checks - not where the
+        // long-lived allocator happens to point after the churn above.
+        space      fresh_allocator(volume);
+        const bool inode_refused =
+            !fresh_allocator.alloc_inode(node_type_sync::regular, fresh);
 
         if (!check(inode_refused, "inode allocation refused a bad bitmap") ||
             !check(volume.sb().free_inodes_count() == inodes_before,
