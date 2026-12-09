@@ -3,7 +3,7 @@
 #include <astia/elf.hpp>
 #include <astia/fs.hpp>
 #include <astia/mapping.hpp>
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 
 #include "exec/hooks.hpp"
 #include "exec/permission.hpp"
@@ -114,7 +114,7 @@ namespace astia::proc {
                 (size + elf::loader::page_size - 1) / elf::loader::page_size;
             const u64 frames = mm::kernel_frames().alloc(pages, mm::frame_flags::zeroed);
 
-            if (frames == mm::frame_allocator::invalid_frame)
+            if (frames == mm::allocator::invalid_frame)
                 return nullptr;
 
             for (u64 page = 0; page < pages; ++page) {
@@ -446,7 +446,7 @@ namespace astia::proc {
                                          u64& frames, u64& pages) {
         const u64 page = elf::loader::page_size;
 
-        if (frames == mm::frame_allocator::invalid_frame || pages == 0 ||
+        if (frames == mm::allocator::invalid_frame || pages == 0 ||
             (base & (page - 1)) != 0 || pages > (~u64{0} - base) / page)
             return false;
 

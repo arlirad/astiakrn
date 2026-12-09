@@ -2,7 +2,7 @@
 #include <astia/arch/page_map.hpp>
 #include <astia/fs.hpp>
 #include <astia/mm/address_space.hpp>
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 #include <astia/mm/memory_map.hpp>
 #include <astia/mm/share.hpp>

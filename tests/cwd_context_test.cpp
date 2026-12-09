@@ -1,6 +1,6 @@
 #include <astia/api/errno.h>
 #include <astia/arch/cpu.hpp>
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 
 #include "../src/proc/cwd_context.hpp"

@@ -8,7 +8,7 @@
 #include <astia/hw/mmio.hpp>
 #include <astia/hw/pci.hpp>
 #include <astia/memory.hpp>
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 
 // Hardware-layer implementation.
 namespace astia::hw {
@@ -96,7 +96,7 @@ namespace astia::hw {
     optional<mmio_mapping> mmio_mapping::map_with_flags(u64 physical, usz length,
                                                         arch::page_flags leaf_flags,
                                                         bool             allow_borrow) {
-        if (length == 0 || physical == mm::frame_allocator::invalid_frame ||
+        if (length == 0 || physical == mm::allocator::invalid_frame ||
             physical > ~u64{0} - static_cast<u64>(length))
             return error_t::einval;
 
@@ -192,7 +192,7 @@ namespace astia::hw {
 
     optional<mmio_mapping> mmio_mapping::map_pci(u64 physical, usz length,
                                                  bool prefetchable) {
-        if (length == 0 || physical == mm::frame_allocator::invalid_frame ||
+        if (length == 0 || physical == mm::allocator::invalid_frame ||
             physical > ~u64{0} - static_cast<u64>(length))
             return error_t::einval;
 

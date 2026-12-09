@@ -7,7 +7,7 @@
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
 #include <astia/core/spinlock.hpp>
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 #include <astia/mm/share.hpp>
 
@@ -372,7 +372,7 @@ namespace astia::proc {
                     return false;
 
                 const usz within = static_cast<usz>(vaddr - page);
-                usz       chunk  = mm::frame_allocator::frame_size - within;
+                usz       chunk  = mm::allocator::frame_size - within;
                 if (chunk > length)
                     chunk = length;
 

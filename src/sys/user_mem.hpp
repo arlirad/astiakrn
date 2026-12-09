@@ -5,6 +5,7 @@
 #include <astia/common.hpp>
 #include <astia/io.hpp>
 #include <astia/mm/address_space.hpp>
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/iovec.hpp>
 #include <astia/optional.hpp>
 #include <astia/span.hpp>

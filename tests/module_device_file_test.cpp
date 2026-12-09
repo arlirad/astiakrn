@@ -4,7 +4,7 @@
 #include <astia/dev/blk/blkdev.hpp>
 #include <astia/dev/device_file.hpp>
 #include <astia/fs.hpp>
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/module.hpp>

@@ -1,7 +1,7 @@
 #include "dl.hpp"
 
 #include <astia/memory.hpp>
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/rcu/tree.hpp>
 #include <astia/rcu/vector.hpp>
@@ -155,7 +155,7 @@ namespace astia::dl {
             core::cltoken               token;
             detail::address_reservation reservation{};
             u64                         base   = 0;
-            u64                         frames = mm::frame_allocator::invalid_frame;
+            u64                         frames = mm::allocator::invalid_frame;
             usz                         pages  = 0;
             u64                         mapped = 0;
             usz                         span   = 0;
@@ -164,7 +164,7 @@ namespace astia::dl {
         void* map_span(void* opaque, u64 hint, usz size, usz align, bool fixed) {
             auto& context = *static_cast<load_context*>(opaque);
 
-            if (context.frames != mm::frame_allocator::invalid_frame || size == 0 ||
+            if (context.frames != mm::allocator::invalid_frame || size == 0 ||
                 align == 0 || (align & (align - 1)) != 0 || fixed || align > alignment ||
                 hint > ~u64{0} - static_cast<u64>(size))
                 return nullptr;
@@ -184,7 +184,7 @@ namespace astia::dl {
                               mm::phys_region::frame_size;
             const u64 frames = mm::kernel_frames().alloc(pages, mm::frame_flags::zeroed);
 
-            if (frames == mm::frame_allocator::invalid_frame) {
+            if (frames == mm::allocator::invalid_frame) {
                 core::spinlock_guard guard(g_lock);
 
                 (void) g_address_space.release(reservation);
@@ -221,10 +221,10 @@ namespace astia::dl {
         void unmap_span(void* opaque, void*, usz) {
             auto& context = *static_cast<load_context*>(opaque);
 
-            if (context.frames != mm::frame_allocator::invalid_frame) {
+            if (context.frames != mm::allocator::invalid_frame) {
                 mm::kernel_frames().release(context.frames, context.pages);
 
-                context.frames = mm::frame_allocator::invalid_frame;
+                context.frames = mm::allocator::invalid_frame;
             }
 
             if (context.reservation.valid()) {
@@ -302,7 +302,7 @@ namespace astia::dl {
                 co_return error_t::enomem;
             }
 
-            context.frames = mm::frame_allocator::invalid_frame;
+            context.frames = mm::allocator::invalid_frame;
 
             const u64 span_start = reinterpret_cast<u64>(result.base) - result.load_bias;
             const u64 page_bytes = mm::phys_region::frame_size;

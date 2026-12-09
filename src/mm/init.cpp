@@ -1,7 +1,7 @@
 #include <astia/boot.hpp>
 #include <astia/init.hpp>
 #include <astia/log.hpp>
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 
 #include "init_internal.hpp"
 
@@ -48,10 +48,10 @@ namespace astia::mm {
             kernel_frames().init(ctx.info->memory, boot_reservations(*ctx.info));
 
         if (!result.ok()) {
-            logs::error("frame allocator: %s (range=[0,%llu) bitmap=%llu bytes)",
-                        frame_allocator::init_error_text(result.error),
+            logs::error("frame allocator: %s (range=[0,%llu) metadata=%llu bytes)",
+                        allocator::init_error_text(result.error),
                         static_cast<unsigned long long>(result.usable_end),
-                        static_cast<unsigned long long>(result.bitmap_bytes));
+                        static_cast<unsigned long long>(result.metadata_bytes));
 
             astia::log::flush();
 

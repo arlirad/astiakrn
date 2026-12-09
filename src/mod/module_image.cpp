@@ -2,7 +2,7 @@
 #include <astia/api/errno.h>
 #include <astia/error.hpp>
 #include <astia/fs.hpp>
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 
 #include "../io/aio/dispatch.hpp"
 #include "module.hpp"
@@ -27,12 +27,12 @@ namespace astia::mod {
                 if (bytes == 0)
                     return false;
 
-                const usz frames = (bytes + mm::frame_allocator::frame_size - 1) /
-                                   mm::frame_allocator::frame_size;
+                const usz frames =
+                    (bytes + mm::allocator::frame_size - 1) / mm::allocator::frame_size;
                 const u64 physical =
                     mm::kernel_frames().alloc(frames, mm::frame_flags::contiguous);
 
-                if (physical == mm::frame_allocator::invalid_frame)
+                if (physical == mm::allocator::invalid_frame)
                     return false;
 
                 _physical = physical;
@@ -50,15 +50,15 @@ namespace astia::mod {
 
             private:
             void release() {
-                if (_physical != mm::frame_allocator::invalid_frame)
+                if (_physical != mm::allocator::invalid_frame)
                     mm::kernel_frames().release(_physical, _frames);
 
-                _physical = mm::frame_allocator::invalid_frame;
+                _physical = mm::allocator::invalid_frame;
                 _frames   = 0;
                 _bytes    = 0;
             }
 
-            u64 _physical = mm::frame_allocator::invalid_frame;
+            u64 _physical = mm::allocator::invalid_frame;
             usz _frames   = 0;
             usz _bytes    = 0;
         };
