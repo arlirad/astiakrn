@@ -227,6 +227,11 @@ namespace {
         builder.property_cells("reg", 2, 2, 0x09000000ULL, 0x1000ULL);
         builder.end_node();
 
+        builder.begin_node("pl031@9010000");
+        builder.property_string("compatible", "arm,pl031");
+        builder.property_cells("reg", 2, 2, 0x09010000ULL, 0x1000ULL);
+        builder.end_node();
+
         builder.begin_node("aliases");
         builder.property_string("serial0", "/pl011@9000000");
         builder.end_node();
@@ -284,6 +289,9 @@ namespace {
         ASTIA_CHECK(info.console.size == 0x1000U);
         ASTIA_CHECK(info.console.source == virt::console_source::device_tree);
         ASTIA_CHECK(info.console.path[0] == '/');
+        ASTIA_CHECK(info.rtc.present);
+        ASTIA_CHECK(info.rtc.base == 0x09010000ULL);
+        ASTIA_CHECK(info.rtc.size == 0x1000U);
         ASTIA_CHECK(info.psci.present);
         ASTIA_CHECK(info.psci.smc);
         ASTIA_CHECK(info.psci.version == 0x00010001);
