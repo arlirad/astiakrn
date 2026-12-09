@@ -66,7 +66,7 @@ foreach (_source IN LISTS _astia_aarch64_experimental_sources)
                     -fno-pic
                     -fno-stack-protector
                     -mno-outline-atomics
-                    -I${ASTIA_KERNEL_SOURCE_DIR}/include
+                    -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                     -I${ASTIA_KERNEL_SOURCE_DIR}/src/arch
                     -c "${CMAKE_CURRENT_SOURCE_DIR}/${_source}"
                     -o "${_object}"
