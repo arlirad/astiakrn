@@ -1,5 +1,4 @@
 #include <astia/arch/cpu.hpp>
-#include <astia/arch/platform.hpp>
 #include <astia/arch/timer.hpp>
 #include <astia/boot.hpp>
 #include <astia/common.hpp>
@@ -279,9 +278,6 @@ namespace {
         const bool init_ok = init_step.done() && !init_step.failed();
 
         logs::info("init result=%s", init_ok ? "ok" : "fail");
-
-        if (init_ok && !astia::arch::init_scheduler())
-            astia::core::kpanic("SMP scheduler initialization failed");
 
         if (init_ok) {
             astia::arch::cpu::interrupts();

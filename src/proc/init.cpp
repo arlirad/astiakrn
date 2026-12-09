@@ -1,3 +1,4 @@
+#include <astia/arch/platform.hpp>
 #include <astia/init.hpp>
 #include <astia/log.hpp>
 
@@ -42,7 +43,23 @@ namespace astia::proc {
 
         co_return astia::error_t::enone;
     }
+
+    /// Publish the scheduler state of every online CPU.  This stays in the
+    /// normal phase: it must run before interrupts are enabled, and it needs
+    /// both the scheduler (proc) and the APs (smp) to be up.
+    static core::task<void> step_scheduler_arch(init::context&) {
+        if (!astia::arch::init_scheduler()) {
+            logs::error("SMP scheduler initialization failed");
+            astia::log::flush();
+
+            co_return astia::error_t::eio;
+        }
+
+        co_return astia::error_t::enone;
+    }
 } // namespace astia::proc
 
 ASTIA_INIT_STEP(subsystems, proc, astia::proc::step_proc, "uart16550_irq", "core",
                 "virtual_tty")
+ASTIA_INIT_STEP(subsystems, scheduler_arch, astia::proc::step_scheduler_arch, "proc",
+                "smp")
