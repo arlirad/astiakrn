@@ -2416,6 +2416,7 @@ astia_add_arena_test(astia_i686_page_map_test
 )
 # The fork-based death tests must fail, not hang, if a child deadlocks.
 set_tests_properties(astia_i686_page_map_test PROPERTIES TIMEOUT 120)
+target_link_libraries(astia_page_map_test PRIVATE Threads::Threads)
 # Manual page-map benchmark; disabled in CTest, run directly with setarch -R.
 astia_add_arena_test(astia_page_map_bench
         page_map_bench.cpp

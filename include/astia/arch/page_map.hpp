@@ -89,6 +89,30 @@ namespace astia::arch {
 
         bool protect_4k(vaddr_t virt, page_flags flags);
 
+        /// Outcome of install_leaf().
+        enum class leaf_install : u8 {
+            installed,
+            already_present,
+            no_table,
+            bad_address,
+        };
+
+        /// Build every intermediate table for [base, base + pages * frame) so
+        /// a later install_leaf() only touches a leaf entry.  The tables are
+        /// pinned: unmap() refuses addresses inside the window and the map's
+        /// destructor still releases them with everything else.  One window
+        /// per map; thread context only (it allocates tables and may publish
+        /// kernel-half slots).
+        bool prepare_window(vaddr_t base, usz pages);
+
+        /// Install a leaf mapping inside a prepared window with a single
+        /// atomic compare-exchange on the PTE.  Never allocates a table and
+        /// never needs a TLB shootdown (the entry was not present), so it is
+        /// safe from interrupt context.  `no_table` means the hierarchy or
+        /// the window is missing; `already_present` means someone else owns
+        /// the entry and the caller should free the frame it brought.
+        leaf_install install_leaf(vaddr_t virt, paddr_t phys, page_flags flags);
+
         /// Virtual to physical, or invalid. Consults the parent when this
         /// map has no entry of its own.
         paddr_t translate(vaddr_t virt) const;
@@ -132,6 +156,13 @@ namespace astia::arch {
         /// ppc-only state in this shared contract, hence maybe_unused.
         u32                      _pid   = 0;
         [[maybe_unused]] paddr_t _table = 0;
+
+        bool in_window(vaddr_t virt) const {
+            return virt >= _window_base && virt < _window_end;
+        }
+
+        vaddr_t         _window_base  = 0;
+        vaddr_t         _window_end   = 0;
     };
 
     /// The kernel's own address space, installed by the arch paging init

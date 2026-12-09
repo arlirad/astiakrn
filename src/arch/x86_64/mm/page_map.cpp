@@ -410,13 +410,16 @@ namespace astia::arch {
 
     page_map::page_map(page_map&& other) noexcept
         : _root(other._root), _parent(other._parent), _first_child(other._first_child),
-          _next_sibling(other._next_sibling) {
+          _next_sibling(other._next_sibling), _window_base(other._window_base),
+          _window_end(other._window_end) {
         migrate_registry(other);
 
         other._root         = 0;
         other._parent       = nullptr;
         other._first_child  = nullptr;
         other._next_sibling = nullptr;
+        other._window_base  = 0;
+        other._window_end   = 0;
     }
 
     page_map::~page_map() {
@@ -450,6 +453,8 @@ namespace astia::arch {
             _parent       = other._parent;
             _first_child  = other._first_child;
             _next_sibling = other._next_sibling;
+            _window_base  = other._window_base;
+            _window_end   = other._window_end;
 
             migrate_registry(other);
 
@@ -457,6 +462,8 @@ namespace astia::arch {
             other._parent       = nullptr;
             other._first_child  = nullptr;
             other._next_sibling = nullptr;
+            other._window_base  = 0;
+            other._window_end   = 0;
         }
 
         return *this;
@@ -735,6 +742,10 @@ namespace astia::arch {
             return false; // reserved for the map's self-reference
         }
 
+        // A prepared window's tables are pinned for the map's lifetime.
+        if (in_window(virt))
+            return false;
+
         const usz slot = pml4_index(virt);
 
         {
@@ -848,6 +859,125 @@ namespace astia::arch {
         commit_leaf_change(*this, virt, cached);
 
         return true;
+    }
+
+    bool page_map::prepare_window(vaddr_t base, usz pages) {
+        if (!valid() || pages == 0)
+            return false;
+
+        if (pages > (~vaddr_t{0} - base) / mm::page_size)
+            return false;
+
+        const vaddr_t end = base + pages * mm::page_size;
+
+        if ((base & mm::page_mask) != 0 || (end & mm::page_mask) != 0)
+            return false;
+
+        if (!is_canonical(base) || !is_canonical(end - 1))
+            return false;
+
+        // One window per map: a repeat request must stay inside it.
+        if (_window_end != _window_base)
+            return base >= _window_base && end <= _window_end;
+
+        constexpr u64 block = 2ull << 20;
+
+        const vaddr_t first = base & ~(block - 1);
+        const vaddr_t last  = (end + block - 1) & ~(block - 1);
+
+        constexpr page_flags table_flags = page_flags::present | page_flags::writable;
+
+        for (vaddr_t virt = first; virt < last; virt += block) {
+            const usz slot = pml4_index(virt);
+            if (slot == recursive_slot)
+                return false;
+
+            bool cached = false;
+
+            {
+                interrupt_spinlock_guard guard(table_lock(slot));
+
+                u64* const pml4 = root_table(*this);
+
+                const bool new_kernel_slot =
+                    slot >= kernel_slot && (pml4[slot] & entry_present) == 0;
+
+                u64* const pdpt =
+                    ensure_table(*this, virt, table_level::pdpt, pml4[slot], table_flags);
+                if (pdpt == nullptr)
+                    return false;
+
+                if (new_kernel_slot)
+                    publish_kernel_entry_locked(slot, pml4[slot]);
+
+                u64* const pd = ensure_table(*this, virt, table_level::pd,
+                                             pdpt[pdpt_index(virt)], table_flags);
+                if (pd == nullptr)
+                    return false;
+
+                u64& pde = pd[pd_index(virt)];
+
+                if ((pde & (entry_present | entry_huge)) ==
+                    (entry_present | entry_huge)) {
+                    if (!split_2m(*this, virt, pde))
+                        return false;
+
+                    cached = true;
+                }
+
+                if (ensure_table(*this, virt, table_level::pt, pde, table_flags) ==
+                    nullptr)
+                    return false;
+            }
+
+            if (cached)
+                commit_leaf_change(*this, virt, true);
+        }
+
+        _window_base = base;
+        _window_end  = end;
+
+        return true;
+    }
+
+    page_map::leaf_install page_map::install_leaf(vaddr_t virt, paddr_t phys,
+                                                  page_flags flags) {
+        if (!valid() || !is_canonical(virt) || (virt & mm::page_mask) != 0 ||
+            (phys & mm::page_mask) != 0 || !physical_encodable(phys))
+            return leaf_install::bad_address;
+
+        if (!in_window(virt))
+            return leaf_install::no_table;
+
+        const u64 pml4e = root_table(*this)[pml4_index(virt)];
+
+        if ((pml4e & entry_present) == 0)
+            return leaf_install::no_table;
+
+        const u64 pdpe =
+            next_table(*this, virt, table_level::pdpt, pml4e)[pdpt_index(virt)];
+
+        if ((pdpe & (entry_present | entry_huge)) != entry_present)
+            return leaf_install::no_table;
+
+        const u64 pde = next_table(*this, virt, table_level::pd, pdpe)[pd_index(virt)];
+
+        if ((pde & (entry_present | entry_huge)) != entry_present)
+            return leaf_install::no_table;
+
+        u64& pte = next_table(*this, virt, table_level::pt, pde)[pt_index(virt)];
+
+        const u64 leaf = (phys & address_mask) | to_leaf(flags);
+
+        u64 expected = 0;
+
+        // The entry was not present, so no CPU can hold a translation for it:
+        // the CAS is the whole update, no shootdown needed.
+        if (atomic_ref<u64>(pte).compare_exchange_strong(
+                expected, leaf, memory_order::acq_rel, memory_order::acquire))
+            return leaf_install::installed;
+
+        return leaf_install::already_present;
     }
 
     paddr_t page_map::translate(vaddr_t virt) const {
