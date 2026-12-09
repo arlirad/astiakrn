@@ -10,9 +10,6 @@ namespace astia::fs::filesystems {
     /// Entry table a tmpfs mount starts with, matching the production node
     /// budget.  A mount may ask for more through its "nodes=<count>" source.
     inline constexpr u32 tmpfs_default_entries = max_nodes;
-    /// Largest entry table a mount may ask for.  The table is only heap
-    /// allocated above the default budget.
-    inline constexpr u32 tmpfs_max_entries = max_nodes_limit;
     /// Initial capacity of a tmpfs regular file, as a page count.  Pages are
     /// demand materialised, so this is only the starting address-space
     /// ceiling: a file costs the frames it actually touches plus its
@@ -238,6 +235,13 @@ namespace astia::fs::filesystems {
         explicit tmpfs_mount(u32 capacity);
         ~tmpfs_mount() override;
 
+        /// Whether the mount can hold `requested` nodes.  The inline table
+        /// covers the default budget; a larger request needed the heap table,
+        /// so a failed allocation is visible to the filesystem factory.
+        bool has_capacity(u32 requested) const {
+            return requested <= tmpfs_default_entries || _entries != nullptr;
+        }
+
         mm::shptr<open_file> open_sync(const char* path, u32 flags,
                                        long* error = nullptr) override;
         mm::shptr<open_file> open_verified_sync(const char* path, u32 flags, u64 inode,
@@ -313,12 +317,13 @@ namespace astia::fs::filesystems {
         entry* _entries  = nullptr;
         u32    _capacity = 0;
         /// An explicit "nodes=<count>" budget is fixed; a mount that keeps
-        /// the default inline table grows it on demand.
+        /// the default inline table grows it on demand.  Growth is bounded
+        /// only by allocatable memory.
         bool _growable = true;
 
         /// First free entry, growing the table when the current one is full.
-        /// Callers hold _namespace_lock; returns nullptr when the table is at
-        /// its ceiling or the growing allocation failed.
+        /// Callers hold _namespace_lock; returns nullptr when the table is
+        /// fixed or the growing allocation failed.
         entry* allocate_entry_locked();
 
         entry* entry_table() {

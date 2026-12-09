@@ -21,8 +21,9 @@ namespace astia::fs::filesystems::tmpfs_detail {
     }
 
     /// Parse a tmpfs mount source.  An empty source keeps the default node
-    /// budget; "nodes=<count>" requests another, clamped to the table
-    /// maximum.  Any other source is rejected so a typo cannot silently
+    /// budget; "nodes=<count>" requests another.  A count that overflows u32
+    /// saturates: the mount then simply fails when the table cannot be
+    /// allocated.  Any other source is rejected so a typo cannot silently
     /// mount with the wrong budget.
     inline bool source_capacity(const char* source, u32& capacity) {
         constexpr const char* prefix = "nodes=";
@@ -46,15 +47,18 @@ namespace astia::fs::filesystems::tmpfs_detail {
             if (source[at] < '0' || source[at] > '9')
                 return false;
 
-            value = value * 10 + static_cast<u32>(source[at] - '0');
-            if (value > tmpfs_max_entries)
-                break;
+            const u32 digit = static_cast<u32>(source[at] - '0');
+
+            if (value > ((~u32{0}) - digit) / 10)
+                value = ~u32{0};
+            else
+                value = value * 10 + digit;
         }
 
         if (value == 0)
             return false;
 
-        capacity = value > tmpfs_max_entries ? tmpfs_max_entries : value;
+        capacity = value;
 
         return true;
     }
