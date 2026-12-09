@@ -206,15 +206,41 @@ namespace astia::init {
     extern "C" const step __init_steps_start[];
     extern "C" const step __init_steps_end[];
 
+    namespace {
+        /// Run either everything but the late phase (the normal boot) or only
+        /// the late phase (after the scheduler and interrupts are up).  The
+        /// two calls are sequential, so one static copy of the filtered range
+        /// keeps run_steps' contiguous span without using the kernel stack.
+        core::task<void> run_phase(context& ctx, bool late) {
+            const usz count = static_cast<usz>(__init_steps_end - __init_steps_start);
+            if (count > max_steps)
+                co_return error_t::eio;
+
+            static step selected[max_steps];
+
+            usz selected_count = 0;
+
+            for (usz index = 0; index < count; ++index) {
+                if ((__init_steps_start[index].level == phase::late) == late)
+                    selected[selected_count++] = __init_steps_start[index];
+            }
+
+            co_return co_await run_steps(selected, selected + selected_count, ctx);
+        }
+    } // namespace
+
     core::task<void> run(context& ctx) {
-        const usz count = static_cast<usz>(__init_steps_end - __init_steps_start);
-        if (count == 0) {
+        if (__init_steps_end - __init_steps_start == 0) {
             logs::error("init no steps registered");
 
             co_return error_t::enone;
         }
 
-        co_return co_await run_steps(__init_steps_start, __init_steps_end, ctx);
+        co_return co_await run_phase(ctx, false);
+    }
+
+    core::task<void> run_late(context& ctx) {
+        co_return co_await run_phase(ctx, true);
     }
 #endif
 } // namespace astia::init

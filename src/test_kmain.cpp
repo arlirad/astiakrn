@@ -4,7 +4,6 @@
 #include <astia/boot.hpp>
 #include <astia/common.hpp>
 #include <astia/fs.hpp>
-#include <astia/hw/pci.hpp>
 #include <astia/init.hpp>
 #include <astia/log.hpp>
 
@@ -19,8 +18,6 @@ using logs = astia::log::context<"test">::child<"lifecycle">;
 #include "proc.hpp"
 #include "scheduler.hpp"
 #include "selftest.hpp"
-
-using hw_pci_logs = astia::log::context<"hw">::child<"pci">;
 
 #ifndef ASTIA_RUN_SELFTEST
 #define ASTIA_RUN_SELFTEST 1
@@ -289,14 +286,14 @@ namespace {
         if (init_ok) {
             astia::arch::cpu::interrupts();
 
-            auto enumerated = co_await astia::hw::pci_enumerate();
+            auto late_step = astia::init::run_late(ctx);
+
+            late_step.resume();
 
             astia::arch::cpu::nointerrupts();
 
-            if (!enumerated)
-                astia::core::kpanic("PCI enumeration failed");
-
-            hw_pci_logs::info("enumerated %u function(s)", enumerated.value);
+            if (!late_step.done() || late_step.failed())
+                astia::core::kpanic("late init failed");
         }
 
         if (init_ok) {
