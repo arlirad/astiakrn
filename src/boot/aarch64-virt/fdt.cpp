@@ -211,6 +211,7 @@ namespace astia::boot::aarch64::fdt {
             u64           register_size           = 0;
             bool          has_register            = false;
             bool          is_pl011                = false;
+            u32           clock_hz                = 0;
             bool          is_gic                  = false;
             bool          is_legacy_gic           = false;
             bool          is_interrupt_controller = false;
@@ -239,8 +240,9 @@ namespace astia::boot::aarch64::fdt {
 
         struct console_candidate {
             char path[console_path_size]{};
-            u64  base = 0;
-            u32  size = 0;
+            u64  base     = 0;
+            u32  size     = 0;
+            u32  clock_hz = 0;
         };
 
         class parser {
@@ -486,6 +488,7 @@ namespace astia::boot::aarch64::fdt {
                 frame.register_size           = 0;
                 frame.has_register            = false;
                 frame.is_pl011                = false;
+                frame.clock_hz                = 0;
                 frame.is_gic                  = false;
                 frame.is_legacy_gic           = false;
                 frame.is_interrupt_controller = false;
@@ -642,8 +645,9 @@ namespace astia::boot::aarch64::fdt {
                         candidate.path[index] = path_[index];
                     }
 
-                    candidate.base = frame.register_base;
-                    candidate.size = static_cast<u32>(frame.register_size);
+                    candidate.base     = frame.register_base;
+                    candidate.size     = static_cast<u32>(frame.register_size);
+                    candidate.clock_hz = frame.clock_hz;
                 }
 
                 path_length_ = frame.path_length;
@@ -847,6 +851,16 @@ namespace astia::boot::aarch64::fdt {
                     frame.pci_bus_start     = core::be<u32>::load(value);
                     frame.pci_bus_end       = core::be<u32>::load(value + 4);
                     frame.has_pci_bus_range = true;
+
+                    return error::none;
+                }
+
+                if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
+                                "clock-frequency")) {
+                    if (length != 4)
+                        return error::bad_cells;
+
+                    frame.clock_hz = core::be<u32>::load(value);
 
                     return error::none;
                 }
@@ -1131,9 +1145,10 @@ namespace astia::boot::aarch64::fdt {
                         candidate.size < console_.minimum_size)
                         continue;
 
-                    info_.console.base   = candidate.base;
-                    info_.console.size   = candidate.size;
-                    info_.console.source = virt::console_source::device_tree;
+                    info_.console.base     = candidate.base;
+                    info_.console.size     = candidate.size;
+                    info_.console.clock_hz = candidate.clock_hz;
+                    info_.console.source   = virt::console_source::device_tree;
 
                     for (u32 character = 0; character < console_path_size; ++character) {
                         info_.console.path[character] = candidate.path[character];

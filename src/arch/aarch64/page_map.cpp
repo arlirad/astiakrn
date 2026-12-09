@@ -523,8 +523,7 @@ namespace astia::arch {
 
         bool root_absent = false;
 
-        if (!find_leaf(*this, virt, leaf, level, root_absent) ||
-            level != leaf_level::level3_page)
+        if (!find_leaf(*this, virt, leaf, level, root_absent))
             return false;
 
         u64* level0 = table_pointer(_root);
@@ -535,9 +534,56 @@ namespace astia::arch {
 
         const usz index1 = level1_index(virt);
 
+        if (level == leaf_level::level1_block) {
+            if (block_offset(virt, level) != 0)
+                return false;
+
+            level1[index1] = 0;
+
+            const bool release1 = table_empty(level1);
+            if (release1)
+                level0[index0] = 0;
+
+            invalidate(virt);
+
+            if (release1)
+                release_table(reinterpret_cast<paddr_t>(level1));
+
+            return true;
+        }
+
         u64* level2 = table_pointer(descriptor_address(level1[index1]));
 
         const usz index2 = level2_index(virt);
+
+        if (level == leaf_level::level2_block) {
+            if (block_offset(virt, level) == 0) {
+                level2[index2] = 0;
+
+                const bool release2 = table_empty(level2);
+                if (release2)
+                    level1[index1] = 0;
+
+                const bool release1 = release2 && table_empty(level1);
+                if (release1)
+                    level0[index0] = 0;
+
+                invalidate(virt);
+
+                if (release2)
+                    release_table(reinterpret_cast<paddr_t>(level2));
+
+                if (release1)
+                    release_table(reinterpret_cast<paddr_t>(level1));
+
+                return true;
+            }
+
+            // A block cannot disappear partially: split it so only the
+            // requested 4 KiB page is removed.
+            if (!split_2m(level2[index2]))
+                return false;
+        }
 
         u64* level3 = table_pointer(descriptor_address(level2[index2]));
 

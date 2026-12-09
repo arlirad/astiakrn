@@ -15,16 +15,21 @@ SECTIONS
     __image_start = .;
     __kernel_start = .;
 
-    .text : ALIGN(16)
+    /* Each permission group starts on its own page so the boot map can give
+       text, rodata, and data different protections. */
+    .text : ALIGN(4096)
     {
+        __text_start = .;
         KEEP(*(.text.boot))
         . = ALIGN(2048);
         KEEP(*(.vectors))
         *(.text .text.*)
+        __text_end = .;
     } :text
 
-    .rodata : ALIGN(16)
+    .rodata : ALIGN(4096)
     {
+        __rodata_start = .;
         *(.rodata .rodata.*)
     } :rodata
 
@@ -46,8 +51,11 @@ SECTIONS
         __init_steps_end = .;
     } :rodata
 
-    .data : ALIGN(16)
+    __rodata_end = .;
+
+    .data : ALIGN(4096)
     {
+        __data_start = .;
         *(.data .data.*)
     } :data
 
