@@ -3,6 +3,7 @@ set -eu
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../../.." && pwd)
 out=${NVME_HOST_TEST_BUILD:-${TMPDIR:-/tmp}/astia-nvme-host-test}
+arch=${ASTIA_ARCH:-x86_64}
 rm -rf "$out"
 mkdir -p "$out"
 
@@ -12,7 +13,8 @@ run_test() {
     "${ASTIA_HOST_CXX_COMPILER:-${CXX:-c++}}" -std=c++20 -Wall -Wextra -Werror -pedantic \
         -ffunction-sections -fdata-sections \
         ${ASTIA_HOST_SANITIZER_FLAGS:-} \
-        -I"$root/include" "$root/modules/nvme/tests/$name.cpp" \
+        -I"$root/include" -I"$root/include/arch/$arch" \
+        "$root/modules/nvme/tests/$name.cpp" \
         -Wl,--gc-sections \
         ${ASTIA_HOST_SANITIZER_FLAGS:-} \
         -o "$out/$name"

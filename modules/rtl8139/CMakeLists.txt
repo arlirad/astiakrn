@@ -25,8 +25,8 @@ astia_add_module_object(
                 -mcmodel=large -fno-asynchronous-unwind-tables -fno-use-cxa-atexit
                 -DASTIA_MODULE_ET_REL=1
                 -Wall -Wextra -Werror -pedantic
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                
                 -I${CMAKE_CURRENT_SOURCE_DIR}
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139_protocol.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139_teardown.hpp
@@ -39,8 +39,8 @@ astia_add_host_unit(
         OUTPUT ${ASTIA_RTL8139_UNIT}
         COMPILE_OPTIONS
                 -std=c++20 -Wall -Wextra -Werror -pedantic
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                
                 -I${CMAKE_CURRENT_SOURCE_DIR}
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/rtl8139_protocol_test.cpp
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139_protocol.hpp
@@ -62,8 +62,8 @@ astia_add_host_unit(
         COMPILE_OPTIONS
                 -std=c++20 -Wall -Wextra -Werror -pedantic -pthread
                 -ffunction-sections -fdata-sections
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                
                 -I${CMAKE_CURRENT_SOURCE_DIR}
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/rtl8139_teardown_test.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/core/timer.cpp
@@ -83,8 +83,8 @@ astia_add_host_unit(
         COMPILE_OPTIONS
                 -std=c++20 -Wall -Wextra -Werror -pedantic
                 -ffunction-sections -fdata-sections
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                
                 -I${CMAKE_CURRENT_SOURCE_DIR}
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/rtl8139_start_test.cpp
         LINK_OPTIONS -Wl,--gc-sections

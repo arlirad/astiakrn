@@ -20,8 +20,8 @@ astia_add_module_object(
                 -fno-asynchronous-unwind-tables -fno-use-cxa-atexit
                 -DASTIA_MODULE_ET_REL=1
                 -Wall -Wextra -Werror -pedantic
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                
                 -I${CMAKE_CURRENT_SOURCE_DIR}
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/usb_protocol.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/rndis.hpp
@@ -47,8 +47,8 @@ astia_add_module_object(
                 -fno-asynchronous-unwind-tables
                 -DASTIA_MODULE_ET_REL=1
                 -Wall -Wextra -Werror -pedantic
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                
                 -I${CMAKE_CURRENT_SOURCE_DIR}
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/usb_protocol.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/rndis.hpp
@@ -65,8 +65,8 @@ astia_add_host_unit(
         COMPILE_OPTIONS
                 -std=c++20 -Wall -Wextra -Werror -pedantic
                 -I${CMAKE_CURRENT_SOURCE_DIR}
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/usb_protocol_test.cpp
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/usb_protocol.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/rndis.hpp
@@ -80,8 +80,8 @@ astia_add_host_unit(
         COMPILE_OPTIONS
                 -std=c++20 -Wall -Wextra -Werror -pedantic
                 -I${CMAKE_CURRENT_SOURCE_DIR}
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/xhci_enumeration_test.cpp
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/usb_protocol.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/xhci.hpp)
@@ -94,8 +94,8 @@ astia_add_host_unit(
                 -std=c++20 -Wall -Wextra -Werror -pedantic
                 -fno-rtti -ffunction-sections -fdata-sections
                 -I${CMAKE_CURRENT_SOURCE_DIR}
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/xhci_dma_test.cpp
         LINK_OPTIONS -Wl,--gc-sections
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/xhci_test_support.hpp
@@ -118,7 +118,7 @@ astia_add_host_unit(
         COMPILE_OPTIONS
                 -std=c++20 -Wall -Wextra -Werror -pedantic
                 -I${CMAKE_CURRENT_SOURCE_DIR}
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/mmio_width_test.cpp
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/mmio_width.hpp)
 

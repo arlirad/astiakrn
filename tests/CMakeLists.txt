@@ -953,6 +953,7 @@ add_test(NAME astia_platform_api_regression
         -P ${CMAKE_CURRENT_SOURCE_DIR}/platform_api_regression_test.cmake)
 add_test(NAME astia_public_header_alone
         COMMAND ${CMAKE_COMMAND}
+        -DARCH=${ARCH}
         -DASTIA_KERNEL_SOURCE_DIR=${ASTIA_KERNEL_SOURCE_DIR}
         -DASTIA_CXX_COMPILER=${CMAKE_CXX_COMPILER}
         -DASTIA_PUBLIC_HEADER_TEST_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}/public-header-alone
@@ -1021,6 +1022,7 @@ add_test(NAME astia_nvme_warning_flags
         -DASTIA_OUTPUT=${CMAKE_CURRENT_BINARY_DIR}/warning-regression/nvme.o
         -DASTIA_CXX_COMPILER=${CMAKE_CXX_COMPILER}
         -DASTIA_KERNEL_INCLUDE=${ASTIA_KERNEL_SOURCE_DIR}/include
+        -DASTIA_ARCH=${ARCH}
         -DASTIA_SOURCE=${ASTIA_KERNEL_SOURCE_DIR}/modules/nvme/nvme.cpp
         -P ${CMAKE_CURRENT_SOURCE_DIR}/production_warning_flags_test.cmake)
 add_test(NAME astia_virtio_blk_warning_flags
@@ -1029,6 +1031,7 @@ add_test(NAME astia_virtio_blk_warning_flags
         -DASTIA_OUTPUT=${CMAKE_CURRENT_BINARY_DIR}/warning-regression/virtio_blk.o
         -DASTIA_CXX_COMPILER=${CMAKE_CXX_COMPILER}
         -DASTIA_KERNEL_INCLUDE=${ASTIA_KERNEL_SOURCE_DIR}/include
+        -DASTIA_ARCH=${ARCH}
         -DASTIA_SOURCE=${ASTIA_KERNEL_SOURCE_DIR}/modules/virtio-blk/virtio_blk.cpp
         -P ${CMAKE_CURRENT_SOURCE_DIR}/production_warning_flags_test.cmake)
 
@@ -1066,7 +1069,7 @@ set(ASTIA_ET_REL_FIXTURE_FLAGS
         -fno-exceptions -fno-rtti -fno-use-cxa-atexit -fno-stack-protector
         -fno-asynchronous-unwind-tables -fno-unwind-tables
         -DASTIA_MODULE_ET_REL=1
-        -I${ASTIA_KERNEL_SOURCE_DIR}/include)
+        -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH})
 
 function(astia_add_et_rel_fixture name source)
     set(_obj ${_fix_dir}/${name}.o)
@@ -1111,7 +1114,7 @@ astia_add_compile_command(${_fix_dir}/module_lifecycle_no_fini.km
         COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -c -ffreestanding -fno-pic -fno-pie
         -mcmodel=large -fno-exceptions -fno-rtti -fno-use-cxa-atexit
         -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables
-        -DASTIA_MODULE_ET_REL=1 -I${ASTIA_KERNEL_SOURCE_DIR}/include
+        -DASTIA_MODULE_ET_REL=1 -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
         -o ${_fix_dir}/module_lifecycle_no_fini.km
         ${CMAKE_CURRENT_SOURCE_DIR}/module_lifecycle_no_fini_fixture.cpp
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/module_lifecycle_no_fini_fixture.cpp
@@ -1123,7 +1126,7 @@ astia_add_compile_command(${_fix_dir}/module_lifecycle_reloc32.o
         COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -c -ffreestanding -fno-pic -fno-pie
         -mcmodel=small -fno-exceptions -fno-rtti -fno-use-cxa-atexit
         -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables
-        -DASTIA_MODULE_ET_REL=1 -I${ASTIA_KERNEL_SOURCE_DIR}/include
+        -DASTIA_MODULE_ET_REL=1 -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
         -o ${_fix_dir}/module_lifecycle_reloc32.o
         ${CMAKE_CURRENT_SOURCE_DIR}/module_lifecycle_reloc32_fixture.cpp
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/module_lifecycle_reloc32_fixture.cpp
@@ -1135,7 +1138,7 @@ astia_add_compile_command(${_fix_dir}/module_lifecycle_module_api.km
         COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -c -ffreestanding -fno-pic -fno-pie
         -mcmodel=large -fno-exceptions -fno-rtti -fno-use-cxa-atexit
         -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables
-        -DASTIA_MODULE_ET_REL=1 -I${ASTIA_KERNEL_SOURCE_DIR}/include
+        -DASTIA_MODULE_ET_REL=1 -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
         -o ${_fix_dir}/module_lifecycle_module_api.km
         ${CMAKE_CURRENT_SOURCE_DIR}/module_lifecycle_module_api_fixture.cpp
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/module_lifecycle_module_api_fixture.cpp
@@ -1147,7 +1150,7 @@ astia_add_compile_command(${_fix_dir}/module_lifecycle_priority.km
         COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -c -ffreestanding -fno-pic -fno-pie
         -mcmodel=large -fno-exceptions -fno-rtti -fno-use-cxa-atexit
         -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables
-        -DASTIA_MODULE_ET_REL=1 -I${ASTIA_KERNEL_SOURCE_DIR}/include
+        -DASTIA_MODULE_ET_REL=1 -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
         -o ${_fix_dir}/module_lifecycle_priority.km
         ${CMAKE_CURRENT_SOURCE_DIR}/module_lifecycle_priority_fixture.cpp
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/module_lifecycle_priority_fixture.cpp
@@ -1159,7 +1162,7 @@ astia_add_compile_command(${_fix_dir}/module_lifecycle_wait.km
         COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -c -ffreestanding -fno-pic -fno-pie
         -mcmodel=large -fno-exceptions -fno-rtti -fno-use-cxa-atexit
         -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables
-        -DASTIA_MODULE_ET_REL=1 -I${ASTIA_KERNEL_SOURCE_DIR}/include
+        -DASTIA_MODULE_ET_REL=1 -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
         -o ${_fix_dir}/module_lifecycle_wait.km
         ${CMAKE_CURRENT_SOURCE_DIR}/module_lifecycle_wait_fixture.cpp
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/module_lifecycle_wait_fixture.cpp
@@ -1171,7 +1174,7 @@ astia_add_compile_command(${_fix_dir}/module_lifecycle_reentrant.km
         COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -c -ffreestanding -fno-pic -fno-pie
         -mcmodel=large -fno-exceptions -fno-rtti -fno-use-cxa-atexit
         -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables
-        -DASTIA_MODULE_ET_REL=1 -I${ASTIA_KERNEL_SOURCE_DIR}/include
+        -DASTIA_MODULE_ET_REL=1 -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
         -o ${_fix_dir}/module_lifecycle_reentrant.km
         ${CMAKE_CURRENT_SOURCE_DIR}/module_lifecycle_reentrant_fixture.cpp
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/module_lifecycle_reentrant_fixture.cpp
@@ -1195,7 +1198,7 @@ target_compile_options(astia_module_lifecycle_fixture_compile_db PRIVATE
         -ffreestanding -fno-pic -fno-pie -mcmodel=large
         -fno-exceptions -fno-rtti -fno-use-cxa-atexit
         -DASTIA_MODULE_ET_REL=1
-        -I${ASTIA_KERNEL_SOURCE_DIR}/include)
+        -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH})
 
 # Compile-only target: the dl boot fixtures are built by custom commands in
 # the QEMU initrd rule, which do not appear in compile_commands.json.  Keep
@@ -2421,7 +2424,7 @@ if (ARCH STREQUAL "x86_64")
                 COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -c -ffreestanding -fno-pic -fno-pie
                 -mcmodel=large -fno-stack-protector -fno-asynchronous-unwind-tables
                 -fno-exceptions -fno-rtti -fno-use-cxa-atexit -fno-unwind-tables
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 -o ${_fix_dir}/hello_initrd.km ${ASTIA_MODULES_SOURCE_DIR}/tests/hello_initrd.cpp
                 DEPENDS ${ASTIA_MODULES_SOURCE_DIR}/tests/hello_initrd.cpp
                 COMMENT "Compiling ET_REL fixture hello_initrd.km")
@@ -2524,7 +2527,7 @@ if (ARCH STREQUAL "x86_64")
             astia_add_compile_command(${_fix_dir}/init_libc_main.o
                     COMMAND ${CMAKE_C_COMPILER} -c -fPIE -ffreestanding
                     -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone
-                    -fno-builtin -I${ASTIA_KERNEL_SOURCE_DIR}/include
+                    -fno-builtin -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                     -I${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
                     -o ${_fix_dir}/init_libc_main.o
                     ${CMAKE_CURRENT_SOURCE_DIR}/init_libc.c
@@ -2590,7 +2593,7 @@ if (ARCH STREQUAL "x86_64")
                 ${CMAKE_CURRENT_SOURCE_DIR}/init_user.c
                 FLAGS -c -ffreestanding -fno-pic -fno-pie -fno-builtin
                 -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 COMMENT "Compiling init_user")
         astia_add_boot_link(${_fix_dir}/init_user
                 OBJECTS ${_fix_dir}/init_user.o
@@ -2601,7 +2604,7 @@ if (ARCH STREQUAL "x86_64")
                 ${CMAKE_CURRENT_SOURCE_DIR}/exec_argv_probe.c
                 FLAGS -c -ffreestanding -fno-pic -fno-pie -fno-builtin
                 -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 COMMENT "Compiling exec_argv_probe")
         astia_add_boot_link(${_fix_dir}/exec_argv_probe
                 OBJECTS ${_fix_dir}/exec_argv_probe.o
@@ -2640,7 +2643,7 @@ if (ARCH STREQUAL "x86_64")
                 -c -fPIC -fno-stack-protector -fno-plt -ffreestanding
                 -mno-red-zone -fno-builtin -fno-asynchronous-unwind-tables
                 -Wall -Wextra
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 -I ${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
                 -I ${ASTIA_KERNEL_SOURCE_DIR}/../dl/arch/x86_64)
         astia_add_boot_fixture(${_fix_dir}/ld.astia-start.o
@@ -2696,7 +2699,7 @@ if (ARCH STREQUAL "x86_64")
                 -Wl,-Ttext-segment=0x40000000
                 -Wl,-rpath-link,${_fix_dir}
                 -Wl,--dynamic-linker=/lib/ld.astia.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 LIBS ${_fix_dir}/libcopyfixture.so
                 COMMENT "Compiling interp_copy")
         astia_add_boot_fixture(${_fix_dir}/libfixture.so
@@ -2726,7 +2729,7 @@ if (ARCH STREQUAL "x86_64")
                 -Wl,--hash-style=sysv -Wl,-z,now
                 -Wl,-rpath-link,${_fix_dir}
                 -Wl,--dynamic-linker=/lib/ld.astia.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 LIBS ${_fix_dir}/libfixture_ifunc.so
                 COMMENT "Compiling interp_ifunc")
         astia_add_boot_fixture(${_fix_dir}/interp_ver
@@ -2735,7 +2738,7 @@ if (ARCH STREQUAL "x86_64")
                 -Wl,--hash-style=sysv -Wl,-z,now
                 -Wl,-rpath-link,${_fix_dir}
                 -Wl,--dynamic-linker=/lib/ld.astia.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 LIBS ${_fix_dir}/libfixture_versions.so
                 COMMENT "Compiling interp_ver")
         astia_add_boot_fixture(${_fix_dir}/libverstub_v1.so
@@ -2758,7 +2761,7 @@ if (ARCH STREQUAL "x86_64")
                 -Wl,--hash-style=sysv -Wl,-z,now
                 -Wl,-rpath-link,${_fix_dir}
                 -Wl,--dynamic-linker=/lib/ld.astia.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 LIBS ${_fix_dir}/libverstub_v1.so
                 COMMENT "Compiling interp_badver")
         astia_add_boot_fixture(${_fix_dir}/interp_link
@@ -2767,7 +2770,7 @@ if (ARCH STREQUAL "x86_64")
                 -Wl,--hash-style=sysv -Wl,-z,lazy
                 -Wl,-rpath-link,${_fix_dir}
                 -Wl,--dynamic-linker=/lib/ld.astia.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 LIBS ${_fix_dir}/libfixture.so
                 COMMENT "Compiling interp_link")
         astia_add_boot_fixture(${_fix_dir}/libdlfixture.so
@@ -2819,7 +2822,7 @@ if (ARCH STREQUAL "x86_64")
                 FLAGS -nostdlib -shared -fPIC -fno-stack-protector
                 -Wl,--hash-style=sysv -Wl,-z,now
                 -Wl,-soname,libdlctor.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 -I ${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
                 COMMENT "Compiling libdlctor.so")
         astia_add_boot_fixture(${_fix_dir}/libdl_dep_base.so
@@ -2857,7 +2860,7 @@ if (ARCH STREQUAL "x86_64")
                 FLAGS -nostdlib -pie -fPIC -fno-stack-protector
                 -Wl,--hash-style=sysv -Wl,-z,now
                 -Wl,--dynamic-linker=/lib/ld.astia.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 -I ${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
                 COMMENT "Compiling interp_dlopen")
         astia_add_boot_fixture(${_fix_dir}/interp_now
@@ -2866,7 +2869,7 @@ if (ARCH STREQUAL "x86_64")
                 -Wl,--hash-style=sysv -Wl,-z,now -DEXPECT_EAGER
                 -Wl,-rpath-link,${_fix_dir}
                 -Wl,--dynamic-linker=/lib/ld.astia.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 LIBS ${_fix_dir}/libfixture.so
                 COMMENT "Compiling interp_now")
 
@@ -2894,7 +2897,7 @@ if (ARCH STREQUAL "x86_64")
                 -Wl,--hash-style=gnu
                 -Wl,-rpath-link,${_fix_dir}
                 -Wl,--dynamic-linker=/lib/ld.astia.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 LIBS ${_fix_dir}/libfixture_gnu.so
                 ${_fix_dir}/libfixture_semihash.so
                 COMMENT "Compiling interp_gnu")
@@ -2919,18 +2922,18 @@ if (ARCH STREQUAL "x86_64")
                 -Wl,--hash-style=sysv
                 -Wl,-rpath-link,${_fix_dir}
                 -Wl,--dynamic-linker=/lib/ld.astia.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 LIBS ${_fix_dir}/libfixture_tpoff32.so
                 COMMENT "Compiling interp_tpoff32")
         astia_add_boot_fixture(${_fix_dir}/interp_relative_ro-c.o
                 ${CMAKE_CURRENT_SOURCE_DIR}/interp_relative_ro.c
                 FLAGS -c -fPIC -fno-stack-protector
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 COMMENT "Compiling interp_relative_ro.c")
         astia_add_boot_fixture(${_fix_dir}/interp_relative_ro-S.o
                 ${CMAKE_CURRENT_SOURCE_DIR}/interp_relative_ro.S
                 FLAGS -c -fPIC -fno-stack-protector
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 COMMENT "Compiling interp_relative_ro.S")
         astia_add_boot_link(${_fix_dir}/interp_relative_ro
                 OBJECTS ${_fix_dir}/interp_relative_ro-c.o
@@ -2944,14 +2947,14 @@ if (ARCH STREQUAL "x86_64")
                 FLAGS -nostdlib -pie -fPIC
                 -Wl,-z,relro -Wl,-z,now -Wl,--hash-style=sysv
                 -Wl,--dynamic-linker=/lib/ld.astia.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 COMMENT "Compiling interp_relro")
         astia_add_boot_fixture(${_fix_dir}/interp_relro_ok
                 ${CMAKE_CURRENT_SOURCE_DIR}/interp_relro.c
                 FLAGS -nostdlib -pie -fPIC -DRELRO_CONTROL
                 -Wl,-z,relro -Wl,-z,now -Wl,--hash-style=sysv
                 -Wl,--dynamic-linker=/lib/ld.astia.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 COMMENT "Compiling interp_relro_ok")
         astia_add_boot_fixture(${_fix_dir}/libfixture_dynamic_tls.so
                 ${CMAKE_CURRENT_SOURCE_DIR}/fixture_dynamic_tls.c
@@ -2965,7 +2968,7 @@ if (ARCH STREQUAL "x86_64")
                 -Wl,--hash-style=sysv -Wl,-z,now
                 -Wl,-rpath-link,${_fix_dir} -Wl,--allow-shlib-undefined
                 -Wl,--dynamic-linker=/lib/ld.astia.so
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 LIBS ${_fix_dir}/libfixture_dynamic_tls.so
                 COMMENT "Compiling interp_dyntls")
         astia_add_boot_fixture(${_fix_dir}/dyn_libc_main.o
@@ -2973,7 +2976,7 @@ if (ARCH STREQUAL "x86_64")
                 FLAGS -c -fPIE -ffreestanding -fno-stack-protector
                 -mno-red-zone
                 -I ${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
-                -I ${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I ${ASTIA_KERNEL_SOURCE_DIR}/include -I ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                 COMMENT "Compiling dyn_libc")
         astia_add_boot_link(${_fix_dir}/dyn_libc
                 OBJECTS ${_fix_dir}/crt0.o ${_fix_dir}/dyn_libc_main.o
@@ -3417,7 +3420,7 @@ if (ARCH STREQUAL "x86_64")
                         COMMAND ${CMAKE_C_COMPILER} -c -fPIE -ffreestanding
                         -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone
                         -fno-builtin -I${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
-                        -I${ASTIA_KERNEL_SOURCE_DIR}/include ${_native_extra_include}
+                        -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH} ${_native_extra_include}
                         -o ${_extra_object} ${_extra_source}
                         DEPENDS ${_extra_source}
                         COMMENT "Building native ${name} ${_extra_name} object")
@@ -3429,7 +3432,7 @@ if (ARCH STREQUAL "x86_64")
                     COMMAND ${CMAKE_C_COMPILER} -c -fPIE -ffreestanding
                     -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone
                     -fno-builtin -I${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
-                    -I${ASTIA_KERNEL_SOURCE_DIR}/include ${_native_extra_include}
+                    -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH} ${_native_extra_include}
                     -o ${_native_object} ${source}
                     DEPENDS ${source}
                     COMMENT "Building native ${name} object")
@@ -3815,7 +3818,7 @@ if (ARCH STREQUAL "x86_64")
             astia_add_compile_command(${_fix_dir}/${name}.o
                     COMMAND ${CMAKE_C_COMPILER} -c -ffreestanding -fno-pic -fno-pie
                     -fno-builtin -fno-stack-protector -fno-asynchronous-unwind-tables
-                    -mno-red-zone -I${ASTIA_KERNEL_SOURCE_DIR}/include
+                    -mno-red-zone -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                     -DASTIA_POWER_FIXTURE_OPERATION=${operation}
                     -o ${_fix_dir}/${name}.o
                     ${CMAKE_CURRENT_SOURCE_DIR}/power_syscall_qemu_fixture.c
