@@ -3,6 +3,7 @@
 #include <astia/hw/driver.hpp>
 #include <astia/hw/pci.hpp>
 #include <astia/hw/pci_ecam.hpp>
+#include <astia/init.hpp>
 #include <astia/log.hpp>
 
 // Hardware-layer implementation.
@@ -890,4 +891,22 @@ namespace astia::hw {
 
         return true;
     }
+
+    /// Late-phase step: enumerate the bus and bind drivers.  It runs after the
+    /// scheduler and interrupts are up because a driver probe may wait on a
+    /// completion.
+    core::task<void> step_pci(init::context&) {
+        auto enumerated = co_await pci_enumerate();
+        if (!enumerated) {
+            logs::error("PCI enumeration failed");
+
+            co_return error_t::eio;
+        }
+
+        logs::info("enumerated %u function(s)", enumerated.value);
+
+        co_return error_t::enone;
+    }
+
+    ASTIA_INIT_STEP(late, pci, astia::hw::step_pci)
 } // namespace astia::hw
