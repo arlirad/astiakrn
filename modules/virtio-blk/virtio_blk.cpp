@@ -19,6 +19,8 @@
 #include "virtio_blk_protocol.hpp"
 
 namespace {
+    using astia::operator""_ms;
+    using astia::operator""_s;
     using vblk_logs     = astia::log::context<"vblk">;
     using vblk_selftest = vblk_logs::child<"selftest">;
 } // namespace
@@ -1216,8 +1218,8 @@ namespace {
                 return -5;
             }
 
-            io.timeout_ns(2 * astia::nanoseconds_per_second);
-            io.poll_interval_ns(astia::nanoseconds_per_millisecond);
+            io.timeout_ns(2_s);
+            io.poll_interval_ns(1_ms);
 
             return 0;
         }
