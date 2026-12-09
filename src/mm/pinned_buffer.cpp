@@ -1,3 +1,4 @@
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/pinned_buffer.hpp>
 
 namespace astia::mm {
@@ -110,7 +111,7 @@ namespace astia::mm {
 
     u64 pinned_buffer::phys(usz index) {
         if (!has_page(index))
-            return frame_allocator::invalid_frame;
+            return allocator::invalid_frame;
 
         const usz page = _first + index;
 
@@ -121,14 +122,14 @@ namespace astia::mm {
 
         u64 frame = _region->page_base(page);
 
-        if (frame != frame_allocator::invalid_frame)
+        if (frame != allocator::invalid_frame)
             return frame;
 
         // Materialize zero-filled, like the demand-zero fault that would
         // otherwise have produced this page: the caller may be about to read
         // it before the first user touch ever happens.
         if (!_region->ensure_page(page, true))
-            return frame_allocator::invalid_frame;
+            return allocator::invalid_frame;
 
         return _region->page_base(page);
     }

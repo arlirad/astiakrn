@@ -1,7 +1,6 @@
-#include "buddy_frame_allocator.hpp"
-
 #include <astia/bit.hpp>
 #include <astia/memory.hpp>
+#include <astia/mm/frame/allocator.hpp>
 
 // Provided by the linker script (cmake/linker/virt-x86_64.ld).
 extern "C" char __kernel_start[];
@@ -18,12 +17,11 @@ namespace astia::mm {
         }
 
         constexpr u64 frame_floor(u64 address) {
-            return address / buddy_frame_allocator::frame_size;
+            return address / allocator::frame_size;
         }
 
         constexpr u64 frame_ceil(u64 address) {
-            return frame_floor(address) +
-                   (address % buddy_frame_allocator::frame_size != 0);
+            return frame_floor(address) + (address % allocator::frame_size != 0);
         }
 
         /// A half-open physical span that the metadata must not touch.
@@ -75,7 +73,7 @@ namespace astia::mm {
                     continue;
 
                 const u64 start = align_up(region.base < from ? from : region.base,
-                                           buddy_frame_allocator::frame_size);
+                                           allocator::frame_size);
                 if (start >= stop)
                     continue;
 
@@ -91,7 +89,7 @@ namespace astia::mm {
 
         u64 locate_free_span(const memory_map& map, const occupied_ranges& occupied,
                              u64 size, u64 from) {
-            constexpr u64 frame = buddy_frame_allocator::frame_size;
+            constexpr u64 frame = allocator::frame_size;
 
             u64 cursor = align_up(from, frame);
 
@@ -100,7 +98,7 @@ namespace astia::mm {
                 u64 end  = 0;
 
                 if (!next_usable_span(map, cursor, base, end))
-                    return buddy_frame_allocator::invalid_frame;
+                    return allocator::invalid_frame;
 
                 cursor = base;
 
@@ -134,12 +132,12 @@ namespace astia::mm {
                     return cursor;
 
                 if (cursor < base)
-                    return buddy_frame_allocator::invalid_frame;
+                    return allocator::invalid_frame;
             }
         }
     } // namespace
 
-    const char* buddy_frame_allocator::init_error_text(init_error error) {
+    const char* allocator::init_error_text(init_error error) {
         switch (error) {
         case init_error::none:
             return "ok";
@@ -152,15 +150,14 @@ namespace astia::mm {
         return "unknown";
     }
 
-    buddy_frame_allocator::init_result
-    buddy_frame_allocator::init(const memory_map& map) {
+    allocator::init_result allocator::init(const memory_map& map) {
         memory_map none;
 
         return init(map, none);
     }
 
-    buddy_frame_allocator::init_result
-    buddy_frame_allocator::init(const memory_map& map, const memory_map& reserved) {
+    allocator::init_result allocator::init(const memory_map& map,
+                                           const memory_map& reserved) {
         init_result result;
 
         // Track everything up to the highest usable byte.
@@ -200,8 +197,9 @@ namespace astia::mm {
 
         unsigned max_order = 0;
 
-        while (max_order < zone_order && (usz{1} << max_order) < frame_count)
+        while (max_order < zone_order && (usz{1} << max_order) < frame_count) {
             ++max_order;
+        }
 
         usz words[max_orders]{};
         usz bitmap_bytes = 0;
@@ -225,8 +223,9 @@ namespace astia::mm {
                      reinterpret_cast<u64>(__kernel_end) -
                          reinterpret_cast<u64>(__kernel_start));
 
-        for (const auto& region : reserved)
+        for (const auto& region : reserved) {
             occupied.add(region.base, region.size);
+        }
 
         // Place the metadata in memory the map says is usable and that no boot
         // range claims, preferring right past the kernel image.
@@ -267,8 +266,9 @@ namespace astia::mm {
             offset += words[order] * sizeof(u64);
         }
 
-        for (usz i = 0; i < metadata_bytes / sizeof(u64); ++i)
+        for (usz i = 0; i < metadata_bytes / sizeof(u64); ++i) {
             _metadata[i] = 0;
+        }
 
         _free_count.store(0, memory_order::relaxed);
 
@@ -305,7 +305,6 @@ namespace astia::mm {
                 }
 
                 const u64 gap_end = hit->base < stop ? hit->base : stop;
-
                 if (gap_end > cursor)
                     free_frames(cursor / frame_size, (gap_end - cursor) / frame_size);
 
@@ -320,8 +319,7 @@ namespace astia::mm {
         return result;
     }
 
-    void buddy_frame_allocator::configure_access(frame_access_fn   access,
-                                                 frame_physical_fn physical) {
+    void allocator::configure_access(frame_access_fn access, frame_physical_fn physical) {
         _access   = access == nullptr ? identity_access : access;
         _physical = physical == nullptr ? identity_physical : physical;
 
@@ -340,28 +338,29 @@ namespace astia::mm {
         }
     }
 
-    usz buddy_frame_allocator::available_frames() const {
+    usz allocator::available_frames() const {
         return static_cast<usz>(_free_count.load(memory_order::relaxed));
     }
 
-    usz buddy_frame_allocator::block_count(unsigned order) const {
+    usz allocator::block_count(unsigned order) const {
         return (_frame_count + (usz{1} << order) - 1) >> order;
     }
 
-    u64& buddy_frame_allocator::hint_cell(usz zone, unsigned order) const {
+    u64& allocator::hint_cell(usz zone, unsigned order) const {
         return _hints[zone * (_max_order + 1) + order];
     }
 
-    u64& buddy_frame_allocator::bit_word(unsigned order, u64 block_index) const {
+    u64& allocator::bit_word(unsigned order, u64 block_index) const {
         return _bits[order][block_index / 64];
     }
 
-    u64 buddy_frame_allocator::bit_mask(u64 block_index) const {
+    u64 allocator::bit_mask(u64 block_index) const {
         return u64{1} << (block_index % 64);
     }
 
-    bool buddy_frame_allocator::claim_block(unsigned order, u64 block) {
-        u64&      word = bit_word(order, block);
+    bool allocator::claim_block(unsigned order, u64 block) {
+        u64& word = bit_word(order, block);
+
         const u64 mask = bit_mask(block);
         const u64 old  = atomic_ref<u64>(word).fetch_and(~mask, memory_order::acq_rel);
 
@@ -373,13 +372,13 @@ namespace astia::mm {
         return true;
     }
 
-    void buddy_frame_allocator::publish_block(unsigned order, u64 block) {
+    void allocator::publish_block(unsigned order, u64 block) {
         atomic_ref<u64>(bit_word(order, block))
             .fetch_or(bit_mask(block), memory_order::release);
         _free_count.fetch_add(u64{1} << order, memory_order::relaxed);
     }
 
-    u64 buddy_frame_allocator::scan_claim(unsigned order, usz zone, u64 frame_limit) {
+    u64 allocator::scan_claim(unsigned order, usz zone, u64 frame_limit) {
         const u64 blocks = block_count(order);
         const u64 span   = u64{1} << (zone_order - order);
         const u64 first  = static_cast<u64>(zone) * span;
@@ -397,7 +396,8 @@ namespace astia::mm {
         if (first >= last)
             return invalid_frame;
 
-        u64&      hint       = hint_cell(zone, order);
+        u64& hint = hint_cell(zone, order);
+
         const u64 hint_value = atomic_ref<u64>(hint).load(memory_order::relaxed);
         const u64 start = hint_value >= first && hint_value < last ? hint_value : first;
 
@@ -411,6 +411,7 @@ namespace astia::mm {
                 const u64 word_index = index / 64;
 
                 u64 word = atomic_ref<u64>(words[word_index]).load(memory_order::relaxed);
+
                 word &= ~u64{0} << (index % 64);
 
                 if (word == 0) {
@@ -420,12 +421,8 @@ namespace astia::mm {
                 }
 
                 const u64 candidate = word_index * 64 + astia::bit::countr_zero(word);
-
-                if (candidate >= last) {
-                    index = last;
-
+                if (candidate >= last)
                     break;
-                }
 
                 if (claim_block(order, candidate)) {
                     // Leave the hint on the block just taken: after it is
@@ -443,9 +440,8 @@ namespace astia::mm {
         return invalid_frame;
     }
 
-    u64 buddy_frame_allocator::alloc_order(unsigned order, usz zone, u64 frame_limit) {
+    u64 allocator::alloc_order(unsigned order, usz zone, u64 frame_limit) {
         const u64 frame = scan_claim(order, zone, frame_limit);
-
         if (frame != invalid_frame)
             return frame;
 
@@ -453,7 +449,6 @@ namespace astia::mm {
             return invalid_frame;
 
         const u64 big = alloc_order(order + 1, zone, frame_limit);
-
         if (big == invalid_frame)
             return invalid_frame;
 
@@ -465,7 +460,7 @@ namespace astia::mm {
         return big;
     }
 
-    u64 buddy_frame_allocator::trim_tail(u64 frame, unsigned order, usz count) {
+    u64 allocator::trim_tail(u64 frame, unsigned order, usz count) {
         u64 tail      = frame + count;
         usz remaining = (usz{1} << order) - count;
 
@@ -473,8 +468,9 @@ namespace astia::mm {
             unsigned tail_order = 0;
 
             while (tail_order < order && (u64{1} << (tail_order + 1)) <= remaining &&
-                   (tail & ((u64{1} << (tail_order + 1)) - 1)) == 0)
+                   (tail & ((u64{1} << (tail_order + 1)) - 1)) == 0) {
                 ++tail_order;
+            }
 
             publish(tail_order, tail);
 
@@ -485,7 +481,7 @@ namespace astia::mm {
         return frame;
     }
 
-    bool buddy_frame_allocator::coalesce(unsigned order, usz zone, u64 frame_limit) {
+    bool allocator::coalesce(unsigned order, usz zone, u64 frame_limit) {
         const u64 blocks = block_count(order);
         const u64 span   = u64{1} << (zone_order - order);
         const u64 first  = static_cast<u64>(zone) * span;
@@ -540,18 +536,28 @@ namespace astia::mm {
         return merged;
     }
 
-    bool buddy_frame_allocator::compact(usz zone, u64 frame_limit) {
+    bool allocator::compact(usz zone, u64 frame_limit) {
         bool merged = false;
 
         // Bottom-up: a parent created at `order` is seen when the pass
         // reaches `order + 1`.
-        for (unsigned order = 0; order < _max_order; ++order)
+        for (unsigned order = 0; order < _max_order; ++order) {
             merged = coalesce(order, zone, frame_limit) || merged;
+        }
 
         return merged;
     }
 
-    void buddy_frame_allocator::free_frames(u64 frame, usz count) {
+    void allocator::free_frames(u64 frame, usz count) {
+        // Frames outside the managed extent are not ours: the old allocator
+        // ignored them (e.g. a region adopted at the top of the address
+        // space), and callers rely on release being a no-op there.
+        if (frame >= _frame_count)
+            return;
+
+        if (count > _frame_count - frame)
+            count = _frame_count - frame;
+
         u64 cursor    = frame;
         usz remaining = count;
 
@@ -559,8 +565,9 @@ namespace astia::mm {
             unsigned order = 0;
 
             while (order < _max_order && (u64{1} << (order + 1)) <= remaining &&
-                   (cursor & ((u64{1} << (order + 1)) - 1)) == 0)
+                   (cursor & ((u64{1} << (order + 1)) - 1)) == 0) {
                 ++order;
+            }
 
             publish(order, cursor);
 
@@ -569,7 +576,7 @@ namespace astia::mm {
         }
     }
 
-    u64 buddy_frame_allocator::alloc(usz count, frame_flags flags, u64 physical_limit) {
+    u64 allocator::alloc(usz count, frame_flags flags, u64 physical_limit) {
         if (count == 0 || !_ready)
             return invalid_frame;
 
@@ -590,16 +597,18 @@ namespace astia::mm {
         // Two rounds: the first tries the current free set, the second one
         // after a bottom-up compact has rebuilt bigger blocks from pairs.
         for (unsigned attempt = 0; attempt < 2 && frame == invalid_frame; ++attempt) {
-            for (usz zone = 0; zone < _zone_count && frame == invalid_frame; ++zone)
+            for (usz zone = 0; zone < _zone_count && frame == invalid_frame; ++zone) {
                 frame = alloc_order(order, zone, frame_limit);
+            }
 
             if (frame != invalid_frame)
                 break;
 
             bool merged = false;
 
-            for (usz zone = 0; zone < _zone_count; ++zone)
+            for (usz zone = 0; zone < _zone_count; ++zone) {
                 merged = compact(zone, frame_limit) || merged;
+            }
 
             if (!merged)
                 break;
@@ -617,14 +626,14 @@ namespace astia::mm {
         return frame * frame_size;
     }
 
-    void buddy_frame_allocator::release(u64 frame, usz count) {
+    void allocator::release(u64 frame, usz count) {
         if (!_ready || count == 0)
             return;
 
         free_frames(frame / frame_size, count);
     }
 
-    void buddy_frame_allocator::release_range(u64 base, u64 size) {
+    void allocator::release_range(u64 base, u64 size) {
         if (!_ready || size == 0)
             return;
 
@@ -640,7 +649,7 @@ namespace astia::mm {
             free_frames(first, static_cast<usz>(last - first));
     }
 
-    void buddy_frame_allocator::carve(u64 block, unsigned order, u64 first, u64 last) {
+    void allocator::carve(u64 block, unsigned order, u64 first, u64 last) {
         const u64 span = u64{1} << order;
         const u64 end  = block + span;
 
@@ -662,7 +671,7 @@ namespace astia::mm {
         carve(block + half, order - 1, first, last);
     }
 
-    void buddy_frame_allocator::reserve(u64 physical, u64 size) {
+    void allocator::reserve(u64 physical, u64 size) {
         // Boot-time only: this carves the range out of the free bitmaps but
         // does not participate in concurrent allocation protocols cleanly
         // (a thread may split a block while it is being carved).
@@ -672,7 +681,13 @@ namespace astia::mm {
             return;
 
         const u64 first = frame_floor(physical);
-        const u64 last  = frame_ceil(end);
+        u64       last  = frame_ceil(end);
+
+        if (first >= _frame_count)
+            return;
+
+        if (last > _frame_count)
+            last = _frame_count;
 
         for (unsigned order = _max_order + 1; order-- > 0;) {
             const u64 span  = u64{1} << order;
@@ -688,5 +703,11 @@ namespace astia::mm {
                 carve(block, order, first, last);
             }
         }
+    }
+
+    allocator& kernel_frames() {
+        static allocator instance;
+
+        return instance;
     }
 } // namespace astia::mm

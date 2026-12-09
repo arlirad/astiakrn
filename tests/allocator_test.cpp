@@ -1,7 +1,7 @@
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/memory_map.hpp>
 
 #include "arena.hpp"
-#include "frame/buddy_frame_allocator.hpp"
 #include "test.hpp"
 
 #include <atomic>
@@ -10,14 +10,14 @@
 #include <vector>
 
 namespace {
-    using astia::mm::buddy_frame_allocator;
+    using astia::mm::allocator;
     using astia::mm::frame_flags;
     using astia::mm::memory_map;
     using astia::mm::memory_type;
 
-    constexpr astia::u64 frame_size = buddy_frame_allocator::frame_size;
+    constexpr astia::u64 frame_size = allocator::frame_size;
 
-    void init_with_arena(buddy_frame_allocator& alloc) {
+    void init_with_arena(allocator& alloc) {
         astia_test::map_arena();
 
         memory_map map;
@@ -27,7 +27,7 @@ namespace {
         alloc.init(map);
     }
 
-    astia::usz metadata_frames(const buddy_frame_allocator& alloc) {
+    astia::usz metadata_frames(const allocator& alloc) {
         return (alloc.metadata_size() + frame_size - 1) / frame_size;
     }
 
@@ -38,7 +38,7 @@ namespace {
 } // namespace
 
 ASTIA_TEST(buddy_tracks_usable_extent) {
-    buddy_frame_allocator alloc;
+    allocator alloc;
 
     init_with_arena(alloc);
 
@@ -49,17 +49,17 @@ ASTIA_TEST(buddy_tracks_usable_extent) {
     ASTIA_CHECK(alloc.available_frames() ==
                 astia_test::arena_size / frame_size -
                     astia_test::kernel_image_size / frame_size - metadata_frames(alloc));
-    ASTIA_CHECK(!buddy_frame_allocator().initialized());
+    ASTIA_CHECK(!allocator().initialized());
 }
 
 ASTIA_TEST(buddy_never_returns_reserved_frames) {
-    buddy_frame_allocator alloc;
+    allocator alloc;
 
     init_with_arena(alloc);
 
     const astia::u64 frame = alloc.alloc(1);
 
-    ASTIA_CHECK(frame != buddy_frame_allocator::invalid_frame);
+    ASTIA_CHECK(frame != allocator::invalid_frame);
     ASTIA_CHECK((frame % frame_size) == 0);
     ASTIA_CHECK(frame >= astia_test::arena_base + astia_test::kernel_image_size);
     ASTIA_CHECK(frame < astia_test::arena_end);
@@ -71,31 +71,32 @@ ASTIA_TEST(buddy_never_returns_reserved_frames) {
 }
 
 ASTIA_TEST(buddy_allocates_contiguous_aligned_run) {
-    buddy_frame_allocator alloc;
+    allocator alloc;
 
     init_with_arena(alloc);
 
     const astia::u64 first = alloc.alloc(4);
 
-    ASTIA_CHECK(first != buddy_frame_allocator::invalid_frame);
+    ASTIA_CHECK(first != allocator::invalid_frame);
     // An order-2 block is 4-frame aligned.
     ASTIA_CHECK(first % (4 * frame_size) == 0);
 
-    for (astia::usz i = 0; i < 4; ++i)
+    for (astia::usz i = 0; i < 4; ++i) {
         *reinterpret_cast<volatile astia::u64*>(first + i * frame_size) = i;
+    }
 
     alloc.release(first, 4);
 }
 
 ASTIA_TEST(buddy_tracks_free_count) {
-    buddy_frame_allocator alloc;
+    allocator alloc;
 
     init_with_arena(alloc);
 
     const astia::usz before = alloc.available_frames();
     const astia::u64 frame  = alloc.alloc(3);
 
-    ASTIA_CHECK(frame != buddy_frame_allocator::invalid_frame);
+    ASTIA_CHECK(frame != allocator::invalid_frame);
     ASTIA_CHECK(alloc.available_frames() == before - 3);
 
     alloc.release(frame, 3);
@@ -103,14 +104,14 @@ ASTIA_TEST(buddy_tracks_free_count) {
 }
 
 ASTIA_TEST(buddy_release_range_rounds_inward) {
-    buddy_frame_allocator alloc;
+    allocator alloc;
 
     init_with_arena(alloc);
 
     const astia::usz before = alloc.available_frames();
     const astia::u64 first  = alloc.alloc(8);
 
-    ASTIA_CHECK(first != buddy_frame_allocator::invalid_frame);
+    ASTIA_CHECK(first != allocator::invalid_frame);
     ASTIA_CHECK(alloc.available_frames() == before - 8);
 
     // The span covers the middle six frames plus a byte at each end.
@@ -118,41 +119,43 @@ ASTIA_TEST(buddy_release_range_rounds_inward) {
 
     ASTIA_CHECK(alloc.available_frames() == before - 2);
 
-    ASTIA_CHECK(alloc.alloc(1) != buddy_frame_allocator::invalid_frame);
+    ASTIA_CHECK(alloc.alloc(1) != allocator::invalid_frame);
 }
 
 ASTIA_TEST(buddy_zeroes_on_request) {
-    buddy_frame_allocator alloc;
+    allocator alloc;
 
     init_with_arena(alloc);
 
     const astia::u64 frame = alloc.alloc(1);
 
-    ASTIA_CHECK(frame != buddy_frame_allocator::invalid_frame);
+    ASTIA_CHECK(frame != allocator::invalid_frame);
 
     auto* words = reinterpret_cast<astia::u64*>(frame);
 
-    for (astia::usz i = 0; i < frame_size / sizeof(astia::u64); ++i)
+    for (astia::usz i = 0; i < frame_size / sizeof(astia::u64); ++i) {
         words[i] = 0xdeadbeefcafef00dull;
+    }
 
     alloc.release(frame, 1);
 
     const astia::u64 again = alloc.alloc(1, frame_flags::zeroed);
 
-    ASTIA_CHECK(again != buddy_frame_allocator::invalid_frame);
+    ASTIA_CHECK(again != allocator::invalid_frame);
 
     const auto* fresh = reinterpret_cast<const astia::u64*>(again);
 
     bool zeroed = true;
 
-    for (astia::usz i = 0; i < frame_size / sizeof(astia::u64); ++i)
+    for (astia::usz i = 0; i < frame_size / sizeof(astia::u64); ++i) {
         zeroed = zeroed && fresh[i] == 0;
+    }
 
     ASTIA_CHECK(zeroed);
 }
 
 ASTIA_TEST(buddy_respects_physical_limit) {
-    buddy_frame_allocator alloc;
+    allocator alloc;
 
     init_with_arena(alloc);
 
@@ -161,27 +164,26 @@ ASTIA_TEST(buddy_respects_physical_limit) {
     for (int i = 0; i < 16; ++i) {
         const astia::u64 frame = alloc.alloc(4, frame_flags::none, limit);
 
-        ASTIA_CHECK(frame != buddy_frame_allocator::invalid_frame);
+        ASTIA_CHECK(frame != allocator::invalid_frame);
         ASTIA_CHECK(frame + 4 * frame_size <= limit);
     }
 
     // Nothing can live below the arena's own base.
     ASTIA_CHECK(alloc.alloc(1, frame_flags::none, astia_test::arena_base) ==
-                buddy_frame_allocator::invalid_frame);
+                allocator::invalid_frame);
 }
 
 ASTIA_TEST(buddy_rejects_impossible_requests) {
-    buddy_frame_allocator alloc;
+    allocator alloc;
 
     init_with_arena(alloc);
 
-    ASTIA_CHECK(alloc.alloc(0) == buddy_frame_allocator::invalid_frame);
-    ASTIA_CHECK(alloc.alloc(alloc.available_frames() + 1) ==
-                buddy_frame_allocator::invalid_frame);
+    ASTIA_CHECK(alloc.alloc(0) == allocator::invalid_frame);
+    ASTIA_CHECK(alloc.alloc(alloc.available_frames() + 1) == allocator::invalid_frame);
 }
 
 ASTIA_TEST(buddy_parks_metadata_after_kernel_without_boot_ranges) {
-    buddy_frame_allocator alloc;
+    allocator alloc;
 
     init_with_arena(alloc);
 
@@ -190,7 +192,7 @@ ASTIA_TEST(buddy_parks_metadata_after_kernel_without_boot_ranges) {
 }
 
 ASTIA_TEST(buddy_metadata_avoids_boot_ranges) {
-    buddy_frame_allocator alloc;
+    allocator alloc;
 
     astia_test::map_arena();
 
@@ -221,7 +223,7 @@ ASTIA_TEST(buddy_metadata_avoids_boot_ranges) {
     for (astia::usz i = 0; i < 256; ++i) {
         const astia::u64 frame = alloc.alloc(1);
 
-        ASTIA_CHECK(frame != buddy_frame_allocator::invalid_frame);
+        ASTIA_CHECK(frame != allocator::invalid_frame);
         ASTIA_CHECK(frame >= astia_test::arena_base);
         ASTIA_CHECK(frame < astia_test::arena_end);
         ASTIA_CHECK(!intersects(frame, frame_size, initrd_base, initrd_size));
@@ -231,7 +233,7 @@ ASTIA_TEST(buddy_metadata_avoids_boot_ranges) {
 }
 
 ASTIA_TEST(buddy_ignores_wrapping_usable_region) {
-    buddy_frame_allocator alloc;
+    allocator alloc;
 
     astia_test::map_arena();
 
@@ -250,14 +252,14 @@ ASTIA_TEST(buddy_ignores_wrapping_usable_region) {
 }
 
 ASTIA_TEST(buddy_reports_no_usable_memory) {
-    buddy_frame_allocator alloc;
+    allocator alloc;
 
     memory_map map;
 
     const auto result = alloc.init(map);
 
     ASTIA_CHECK(!result.ok());
-    ASTIA_CHECK(result.error == buddy_frame_allocator::init_error::no_usable_memory);
+    ASTIA_CHECK(result.error == allocator::init_error::no_usable_memory);
     ASTIA_CHECK(!alloc.initialized());
     ASTIA_CHECK(alloc.total_frames() == 0);
     ASTIA_CHECK(result.usable_end == 0);
@@ -265,7 +267,7 @@ ASTIA_TEST(buddy_reports_no_usable_memory) {
 }
 
 ASTIA_TEST(buddy_reports_no_metadata_span) {
-    buddy_frame_allocator alloc;
+    allocator alloc;
 
     memory_map map;
 
@@ -276,7 +278,7 @@ ASTIA_TEST(buddy_reports_no_metadata_span) {
     const auto result = alloc.init(map);
 
     ASTIA_CHECK(!result.ok());
-    ASTIA_CHECK(result.error == buddy_frame_allocator::init_error::no_metadata_span);
+    ASTIA_CHECK(result.error == allocator::init_error::no_metadata_span);
     ASTIA_CHECK(!alloc.initialized());
     ASTIA_CHECK(result.usable_end == 0xfffffffffffff000ull);
     ASTIA_CHECK(result.metadata_bytes > frame_size);
@@ -284,7 +286,7 @@ ASTIA_TEST(buddy_reports_no_metadata_span) {
 }
 
 ASTIA_TEST(buddy_failed_reinit_keeps_previous_state) {
-    buddy_frame_allocator alloc;
+    allocator alloc;
 
     init_with_arena(alloc);
 
@@ -298,13 +300,13 @@ ASTIA_TEST(buddy_failed_reinit_keeps_previous_state) {
 }
 
 ASTIA_TEST(buddy_reserve_removes_frames) {
-    buddy_frame_allocator alloc;
+    allocator alloc;
 
     init_with_arena(alloc);
 
     const astia::u64 frame = alloc.alloc(1);
 
-    ASTIA_CHECK(frame != buddy_frame_allocator::invalid_frame);
+    ASTIA_CHECK(frame != allocator::invalid_frame);
 
     alloc.release(frame, 1);
 
@@ -317,13 +319,13 @@ ASTIA_TEST(buddy_reserve_removes_frames) {
     for (astia::usz i = 0; i < 16; ++i) {
         const astia::u64 taken = alloc.alloc(1);
 
-        ASTIA_CHECK(taken != buddy_frame_allocator::invalid_frame);
+        ASTIA_CHECK(taken != allocator::invalid_frame);
         ASTIA_CHECK(!intersects(taken, frame_size, frame, 3 * frame_size));
     }
 }
 
 ASTIA_TEST(buddy_concurrent_churn) {
-    buddy_frame_allocator alloc;
+    allocator alloc;
 
     init_with_arena(alloc);
 
@@ -346,12 +348,12 @@ ASTIA_TEST(buddy_concurrent_churn) {
 
                 astia::u64 frame = alloc.alloc(count);
 
-                for (unsigned retry = 0;
-                     frame == buddy_frame_allocator::invalid_frame && retry < 100;
-                     ++retry)
+                for (unsigned retry = 0; frame == allocator::invalid_frame && retry < 100;
+                     ++retry) {
                     frame = alloc.alloc(count);
+                }
 
-                if (frame == buddy_frame_allocator::invalid_frame) {
+                if (frame == allocator::invalid_frame) {
                     ++failures;
 
                     continue;
@@ -382,8 +384,9 @@ ASTIA_TEST(buddy_concurrent_churn) {
         });
     }
 
-    for (auto& worker : workers)
+    for (auto& worker : workers) {
         worker.join();
+    }
 
     ASTIA_CHECK(failures.load() == 0);
     ASTIA_CHECK(corruption.load() == 0);

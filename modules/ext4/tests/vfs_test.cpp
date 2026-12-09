@@ -12,7 +12,7 @@
 #include <astia/fs/device_node.hpp>
 #include <astia/fs/filesystem.hpp>
 #include <astia/log.hpp>
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 using astia::operator""_kib;
 

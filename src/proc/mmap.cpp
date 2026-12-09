@@ -3,6 +3,7 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/core/spinlock.hpp>
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 
 #include "mmap_chunk.hpp"
@@ -490,7 +491,7 @@ namespace astia::proc {
             // have every page, so this changes nothing for them.
             const u64 frame = region->page_base(region_page + page);
 
-            if (frame == mm::frame_allocator::invalid_frame) {
+            if (frame == mm::allocator::invalid_frame) {
                 if (!transaction.skip_4k(base + page * page_bytes)) {
                     transaction.rollback();
 
@@ -1694,7 +1695,7 @@ namespace astia::proc {
                         const u64 virt = it->base + page * page_bytes;
                         const u64 phys = it->backing->page_base(it->region_page + page);
 
-                        if (phys != mm::frame_allocator::invalid_frame &&
+                        if (phys != mm::allocator::invalid_frame &&
                             _address_space.translate(virt) == phys)
                             (void) _address_space.map_4k(virt, phys, pte_flags(it->prot));
                     }
@@ -1854,7 +1855,7 @@ namespace astia::proc {
                         const u64 virt = it->base + page * page_bytes;
                         const u64 phys = it->backing->page_base(it->region_page + page);
 
-                        if (phys == mm::frame_allocator::invalid_frame) {
+                        if (phys == mm::allocator::invalid_frame) {
                             if (cow)
                                 saved_writable[saved_count++] = 0;
 

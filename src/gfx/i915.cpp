@@ -6,7 +6,7 @@
 #include <astia/log.hpp>
 
 using logs = astia::log::context<"gfx">::child<"i915">;
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 
 #include "internal.hpp"
 
@@ -150,7 +150,7 @@ namespace astia::gfx {
 
                 const u64 frame = mm::kernel_frames().alloc(pages);
 
-                if (frame == mm::frame_allocator::invalid_frame)
+                if (frame == mm::allocator::invalid_frame)
                     return error_t::enomem;
 
                 auto wc = hw::mmio_mapping::map_write_combining(frame, bytes);
@@ -214,7 +214,7 @@ namespace astia::gfx {
 
                 const u64 frame = mm::kernel_frames().alloc(ring_pages);
 
-                if (frame == mm::frame_allocator::invalid_frame)
+                if (frame == mm::allocator::invalid_frame)
                     return error_t::enomem;
 
                 astia::arch::cpu::flush_write_combining();

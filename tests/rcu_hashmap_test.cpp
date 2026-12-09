@@ -1,6 +1,6 @@
 #include <astia/core/rcu_grace.hpp>
 #include <astia/core/rcu_hashmap.hpp>
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 #include <astia/rcu/vector.hpp>
 

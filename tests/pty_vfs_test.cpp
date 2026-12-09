@@ -9,7 +9,7 @@
 #endif
 
 #include <astia/api/termios.h>
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 
 #include "chr/tty/pty.hpp"

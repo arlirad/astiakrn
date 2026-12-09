@@ -74,8 +74,8 @@ namespace astia::proc {
             const vma_page_index     page    = {index};
             const backing_page_index backing = backing_page_of(source, page);
 
-            const bool materialized = source.backing->page_base(backing.value) !=
-                                      mm::frame_allocator::invalid_frame;
+            const bool materialized =
+                source.backing->page_base(backing.value) != mm::allocator::invalid_frame;
 
             if (!materialized && index != tp.page.value)
                 continue;
