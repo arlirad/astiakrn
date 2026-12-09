@@ -38,7 +38,10 @@ namespace astia::resource_limits {
         inline constexpr u32 pci_resources            = 256;
         inline constexpr u32 registered_drivers       = 32;
         inline constexpr u32 bound_devices            = 64;
-        inline constexpr u32 init_steps               = 128;
+        /// Tracked resources (IRQ, MSI-X, MMIO, DMA, device file, async) one
+        /// driver binding can own at a time.
+        inline constexpr u32 resources_per_binding = 16;
+        inline constexpr u32 init_steps            = 128;
     }
 
     namespace queue {

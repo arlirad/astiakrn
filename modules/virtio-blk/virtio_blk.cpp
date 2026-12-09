@@ -1506,7 +1506,8 @@ namespace {
             return pci != nullptr && match_pci(pci->device());
         }
 
-        astia::core::task<astia::i64> probe(const astia::hw::device_info& info) override {
+        astia::core::task<astia::i64> probe(const astia::hw::device_info& info,
+                                            astia::hw::resource_scope& scope) override {
             astia::u64 token = astia::atomic_ref<astia::u64>(_teardown_token)
                                    .load(astia::memory_order::acquire);
             const astia::u64 state = teardown_state(token);
@@ -1571,6 +1572,27 @@ namespace {
             _file    = file;
             _product = block;
 
+            const auto tracked = scope.acquire(astia::hw::driver_resource_device_file,
+                                               {&virtio_driver::release_file, this});
+
+            if (!tracked) {
+                _partitions.withdraw();
+                (void) astia::fs::unregister_device_node(_handle);
+
+                _handle = {};
+
+                _file->detach();
+
+                _file    = {};
+                _product = {};
+
+                device.release();
+
+                co_return -ENOSPC;
+            }
+
+            _file_resource = tracked.value;
+
             if (_partitions.count() != 0)
                 vblk_logs::info("%s=%llu", "partitions",
                                 static_cast<unsigned long long>(_partitions.count()));
@@ -1590,7 +1612,8 @@ namespace {
             return _product;
         }
 
-        astia::core::task<void> remove(const astia::hw::device_info&) override {
+        astia::core::task<void> remove(const astia::hw::device_info&,
+                                       astia::hw::resource_scope& scope) override {
             astia::u64 expected = astia::atomic_ref<astia::u64>(_teardown_token)
                                       .load(astia::memory_order::acquire);
             const astia::u64 generation =
@@ -1608,7 +1631,11 @@ namespace {
             _partitions.withdraw();
 
             if (_file) {
-                _file->detach();
+                if (_file_resource.valid() && scope.release(_file_resource))
+                    _file_resource = {};
+                else
+                    _file->detach();
+
                 (void) astia::fs::unregister_device_node(_handle);
 
                 _handle = {};
@@ -1751,6 +1778,16 @@ namespace {
             static_cast<virtio_driver*>(context)->finish_remove(generation);
         }
 
+        /// Ledger hook: the binding owns the device file until remove() hands
+        /// the resource back.  detach() is idempotent, so a rollback after a
+        /// failed probe or a destroyed bind task also lands here.
+        static void release_file(void* context) {
+            auto* self = static_cast<virtio_driver*>(context);
+
+            if (self->_file)
+                self->_file->detach();
+        }
+
         void finish_remove(astia::u64 generation) {
             astia::u64 expected = astia::atomic_ref<astia::u64>(_teardown_token)
                                       .load(astia::memory_order::acquire);
@@ -1824,6 +1861,7 @@ namespace {
         controller                                device;
         astia::mm::shptr<astia::dev::device>      _product;
         astia::mm::shptr<astia::dev::device_file> _file;
+        astia::hw::resource_handle                _file_resource{};
         char                                      _path[32]{};
         astia::fs::device_node_handle             _handle{};
         astia::dev::blk::partition_set            _partitions{};

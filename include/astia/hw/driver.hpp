@@ -3,6 +3,7 @@
 #include <astia/common.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/core/task.hpp>
+#include <astia/error.hpp>
 #include <astia/hw/device.hpp>
 #include <astia/mm/shptr.hpp>
 #include <astia/resource_limits.hpp>
@@ -19,9 +20,9 @@ namespace astia::hw {
 
     using product_handle = mm::shptr<product>;
 
-    /// Resource classes a driver may claim through the registry.  The classes
-    /// are recorded per registration; the concrete handles land in the staged
-    /// migration.
+    /// Resource classes a driver may claim through the registry.  A
+    /// registration declares the classes its driver can acquire; every
+    /// tracked resource is tagged with one class so teardown can order them.
     enum driver_resource : u32 {
         driver_resource_irq         = 1u << 0,
         driver_resource_msix        = 1u << 1,
@@ -98,14 +99,90 @@ namespace astia::hw {
         friend constexpr bool operator==(device_handle, device_handle) = default;
     };
 
+    class driver_registry;
+
+    /// Release hook for one tracked resource.  The registry runs it exactly
+    /// once: when the driver releases the handle, or during binding teardown
+    /// after remove() returned.  It must not block, await, take the registry
+    /// lock, or touch the coroutine frame of probe()/start()/stop()/remove():
+    /// a destroyed bind task can run it after that frame is gone.  `context`
+    /// must outlive the binding, so point it at driver-owned state, not at a
+    /// local of the lifecycle coroutine.
+    struct resource_release {
+        void (*release)(void* context) = nullptr;
+        void* context                  = nullptr;
+    };
+
+    /// Token for one tracked resource of a binding.  It carries the binding
+    /// slot, the ledger index and the entry generation, so a handle left over
+    /// from an already released resource never aliases a later one.
+    struct resource_handle {
+        u32 binding    = 0;
+        u32 index      = 0;
+        u32 generation = 0;
+
+        constexpr bool valid() const {
+            return binding != 0;
+        }
+
+        friend constexpr bool operator==(resource_handle, resource_handle) = default;
+    };
+
+    /// Acquisition view handed to one driver lifecycle call.  It stays valid
+    /// only for the duration of that call.  Resources acquired through it are
+    /// owned by the binding: the registry rolls them back when the lifecycle
+    /// step fails and releases whatever the driver left behind after remove()
+    /// returned.  A driver may also release a handle early, for example in
+    /// remove() once the hardware is quiesced.
+    class resource_scope {
+        public:
+        resource_scope()                                 = default;
+        resource_scope(const resource_scope&)            = delete;
+        resource_scope& operator=(const resource_scope&) = delete;
+
+        /// Track `release` as a resource of `kind`.  Fails with -EINVAL for a
+        /// null hook or an unknown class, -EPERM when the registration did not
+        /// declare the class, -ENOENT when the binding is already tearing
+        /// down, and -ENOSPC when the ledger is full.
+        optional<resource_handle> acquire(driver_resource kind, resource_release release);
+
+        /// Release one tracked resource early.  Returns false for a stale,
+        /// foreign or already released handle.
+        bool release(resource_handle handle);
+
+        /// Whether `handle` is still tracked by this scope's binding.
+        bool owns(resource_handle handle) const;
+
+        /// Number of resources currently tracked by this scope's binding.
+        u32 count() const;
+
+        private:
+        friend class driver_registry;
+
+        resource_scope(driver_registry& registry, device_handle binding)
+            : _registry(&registry), _binding(binding) {}
+
+        driver_registry* _registry = nullptr;
+        device_handle    _binding{};
+    };
+
     /// Device driver.  match is a cheap synchronous predicate.  The lifecycle
     /// methods are task-shaped: probe and start may await hardware readiness,
     /// stop and remove may await quiescence.
     ///
-    /// probe() owns rollback: on failure it must release everything it
-    /// acquired, because the registry tries the next candidate without calling
-    /// remove().  A failed start() is rolled back by the registry with
-    /// stop() followed by remove().
+    /// The registry always calls the resource_scope overloads.  The scope
+    /// overloads default to forwarding to the legacy methods, so an existing
+    /// driver keeps working unchanged; a driver migrating its resource
+    /// ownership overrides the scope overloads instead and acquires IRQ,
+    /// MSI-X, MMIO, DMA, device-file and async resources through the scope.
+    ///
+    /// Rollback: on probe() failure the registry releases every resource the
+    /// driver acquired through the scope, because it tries the next candidate
+    /// without calling remove(); anything else the driver acquired is its own
+    /// to release.  A failed start() is rolled back by the registry with
+    /// stop() followed by remove(), and then the same tracked-resource
+    /// rollback.  After a successful remove() the registry releases whatever
+    /// the driver did not release itself.
     ///
     /// Boot-time PCI binding cannot suspend yet (no scheduler), so the
     /// registry's `*_sync` adapters reject a lifecycle method that needs a
@@ -117,10 +194,47 @@ namespace astia::hw {
         virtual const char* name() const                           = 0;
         virtual bool        match(const device_info& device) const = 0;
 
-        virtual core::task<i64>  probe(const device_info& device)  = 0;
-        virtual core::task<i64>  start(const device_info& device)  = 0;
-        virtual core::task<void> stop(const device_info& device)   = 0;
-        virtual core::task<void> remove(const device_info& device) = 0;
+        /// Legacy lifecycle entry points.  They remain virtual so existing
+        /// drivers keep compiling and running; the registry reaches them
+        /// through the scope overloads below.  The defaults are ordinary
+        /// (non-coroutine) functions on purpose: a coroutine body in this
+        /// header would make every including translation unit depend on the
+        /// task runtime.
+        virtual core::task<i64> probe(const device_info&) {
+            return core::task<i64>(error_t::enosys);
+        }
+
+        virtual core::task<i64> start(const device_info&) {
+            return core::task<i64>(error_t::enosys);
+        }
+
+        virtual core::task<void> stop(const device_info&) {
+            return core::task<void>(error_t::enone);
+        }
+
+        virtual core::task<void> remove(const device_info&) {
+            return core::task<void>(error_t::enone);
+        }
+
+        /// Scope-aware entry points, called by the registry.  The forwarding
+        /// bodies are deliberately not coroutines: a driver that has not
+        /// migrated keeps running through the legacy methods without pulling
+        /// the task runtime into every unit that includes this header.
+        virtual core::task<i64> probe(const device_info& device, resource_scope&) {
+            return probe(device);
+        }
+
+        virtual core::task<i64> start(const device_info& device, resource_scope&) {
+            return start(device);
+        }
+
+        virtual core::task<void> stop(const device_info& device, resource_scope&) {
+            return stop(device);
+        }
+
+        virtual core::task<void> remove(const device_info& device, resource_scope&) {
+            return remove(device);
+        }
 
         virtual product_handle publish(const device_info&) {
             return {};
@@ -147,6 +261,8 @@ namespace astia::hw {
         public:
         static constexpr u32 max_drivers = resource_limits::policy::registered_drivers;
         static constexpr u32 max_devices = resource_limits::policy::bound_devices;
+        static constexpr u32 max_resources_per_binding =
+            resource_limits::policy::resources_per_binding;
 
         /// Register a driver.  `kernel_owner` means "the current owner": the
         /// active module for module code, the kernel otherwise.  Returns 0,
@@ -209,6 +325,21 @@ namespace astia::hw {
         /// concurrent caller is already detaching; returns the number
         /// released, or a negative error after the first refused remove.
         core::task<i64> unbind_all();
+
+        /// Acquire a tracked resource for `binding` (claiming or bound).
+        /// The registration must have declared the resource class.  The
+        /// handle is released exactly once, either by release_resource() or
+        /// by the registry during teardown.
+        optional<resource_handle> acquire_resource(device_handle    binding,
+                                                   driver_resource  kind,
+                                                   resource_release release);
+
+        /// Release one tracked resource early.  Returns false for a stale,
+        /// foreign or already released handle.
+        bool release_resource(resource_handle handle);
+
+        /// Number of resources currently tracked for `binding`.
+        u32 resources_held(device_handle value) const;
 
         bool     valid(driver_handle value) const;
         bool     valid(device_handle value) const;
@@ -279,6 +410,18 @@ namespace astia::hw {
             void*            _token    = nullptr;
         };
 
+        /// One tracked resource of a binding.  `order` is the acquisition
+        /// sequence used to release same-class resources newest first;
+        /// `generation` invalidates handles left over from an earlier use of
+        /// the slot.
+        struct resource_entry {
+            resource_release release{};
+            driver_resource  kind       = driver_resource_irq;
+            u32              order      = 0;
+            u32              generation = 0;
+            bool             used       = false;
+        };
+
         struct binding {
             driver_handle          driver{};
             device_handle          handle{};
@@ -286,6 +429,10 @@ namespace astia::hw {
             product_handle         product;
             owner_id               owner{};
             binding_state          state = binding_state::free;
+            resource_entry         resources[max_resources_per_binding]{};
+            u32                    resource_count         = 0;
+            u32                    next_resource_order    = 0;
+            bool                   resources_tearing_down = false;
         };
 
         /// One device id reserved across the suspending probe/start pair.
@@ -321,10 +468,32 @@ namespace astia::hw {
 
             void release();
 
+            /// The reserved binding, or an invalid handle once committed.
+            device_handle handle() const {
+                return _item != nullptr ? _item->handle : device_handle{};
+            }
+
+            /// The reserved binding, for the registry's own rollback.
+            binding* item() const {
+                return _item;
+            }
+
             private:
             driver_registry* _registry = nullptr;
             binding*         _item     = nullptr;
         };
+
+        friend class resource_scope;
+
+        static u32 resource_teardown_rank(driver_resource kind);
+
+        /// Copy every tracked resource out of `value`, clear the ledger and
+        /// run the release hooks after dropping the registry lock.  Ordered
+        /// by class (device file, async, IRQ, MSI-X, DMA, MMIO) and newest
+        /// first within a class.  Rejects re-acquisition while the hooks run.
+        void release_resources(binding& value);
+
+        bool resource_valid(resource_handle handle) const;
 
         u32                 take_driver_slot();
         u32                 take_device_slot();

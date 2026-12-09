@@ -63,6 +63,225 @@ namespace astia::hw {
         release_owner_token(token);
     }
 
+    optional<resource_handle> resource_scope::acquire(driver_resource  kind,
+                                                      resource_release release) {
+        if (_registry == nullptr)
+            return error_t::enoent;
+
+        return _registry->acquire_resource(_binding, kind, release);
+    }
+
+    bool resource_scope::release(resource_handle handle) {
+        if (_registry == nullptr || handle.binding != _binding.slot)
+            return false;
+
+        return _registry->release_resource(handle);
+    }
+
+    bool resource_scope::owns(resource_handle handle) const {
+        return _registry != nullptr && handle.binding == _binding.slot &&
+               _registry->resource_valid(handle);
+    }
+
+    u32 resource_scope::count() const {
+        return _registry != nullptr ? _registry->resources_held(_binding) : 0;
+    }
+
+    u32 driver_registry::resource_teardown_rank(driver_resource kind) {
+        // Stop taking new work first, drain outstanding operations while the
+        // IRQ can still complete them, then quiesce the interrupt, then give
+        // back memory the device could still reach.
+        switch (kind) {
+        case driver_resource_device_file:
+            return 0;
+        case driver_resource_async:
+            return 1;
+        case driver_resource_irq:
+            return 2;
+        case driver_resource_msix:
+            return 3;
+        case driver_resource_dma:
+            return 4;
+        case driver_resource_mmio:
+            return 5;
+        }
+
+        return 6;
+    }
+
+    optional<resource_handle>
+    driver_registry::acquire_resource(device_handle binding_value, driver_resource kind,
+                                      resource_release release) {
+        const u32 kind_bit = static_cast<u32>(kind);
+
+        if (release.release == nullptr || kind_bit == 0 ||
+            (kind_bit & (kind_bit - 1)) != 0 ||
+            (kind_bit & ~driver_resource_supported) != 0)
+            return error_t::einval;
+
+        core::spinlock_guard guard(_lock);
+
+        binding* item = binding_for(binding_value);
+
+        if (item == nullptr || item->resources_tearing_down)
+            return error_t::enoent;
+
+        if (item->state != binding_state::claiming && item->state != binding_state::bound)
+            return error_t::enoent;
+
+        registration* owner = registration_for(item->driver);
+        if (owner == nullptr)
+            return error_t::enoent;
+
+        if ((owner->resources & kind_bit) == 0)
+            return error_t::eperm;
+
+        for (u32 i = 0; i < max_resources_per_binding; ++i) {
+            resource_entry& entry = item->resources[i];
+
+            if (entry.used)
+                continue;
+
+            ++entry.generation;
+
+            entry.kind    = kind;
+            entry.release = release;
+            entry.order   = ++item->next_resource_order;
+            entry.used    = true;
+
+            ++item->resource_count;
+
+            return resource_handle{binding_value.slot, i, entry.generation};
+        }
+
+        return error_t::enospc;
+    }
+
+    bool driver_registry::release_resource(resource_handle handle) {
+        resource_release release{};
+
+        {
+            core::spinlock_guard guard(_lock);
+
+            binding* item = binding_for(device_handle{handle.binding});
+
+            if (item == nullptr || handle.index >= max_resources_per_binding)
+                return false;
+
+            resource_entry& entry = item->resources[handle.index];
+
+            if (!entry.used || entry.generation != handle.generation)
+                return false;
+
+            release = entry.release;
+
+            entry.release = {};
+            entry.used    = false;
+
+            ++entry.generation;
+
+            --item->resource_count;
+        }
+
+        if (release.release != nullptr)
+            release.release(release.context);
+
+        return true;
+    }
+
+    bool driver_registry::resource_valid(resource_handle handle) const {
+        core::spinlock_guard guard(_lock);
+
+        const binding* item = binding_for(device_handle{handle.binding});
+
+        if (item == nullptr || handle.index >= max_resources_per_binding)
+            return false;
+
+        const resource_entry& entry = item->resources[handle.index];
+
+        return entry.used && entry.generation == handle.generation;
+    }
+
+    u32 driver_registry::resources_held(device_handle value) const {
+        core::spinlock_guard guard(_lock);
+
+        const binding* item = binding_for(value);
+
+        return item != nullptr ? item->resource_count : 0;
+    }
+
+    void driver_registry::release_resources(binding& value) {
+        struct pending_release {
+            resource_release release{};
+            driver_resource  kind  = driver_resource_irq;
+            u32              order = 0;
+        };
+
+        pending_release items[max_resources_per_binding];
+
+        u32 count = 0;
+
+        {
+            core::spinlock_guard guard(_lock);
+
+            if (value.resources_tearing_down)
+                return;
+
+            value.resources_tearing_down = true;
+
+            for (resource_entry& entry : value.resources) {
+                if (!entry.used)
+                    continue;
+
+                items[count].release = entry.release;
+                items[count].kind    = entry.kind;
+                items[count].order   = entry.order;
+
+                ++count;
+
+                entry.release = {};
+                entry.used    = false;
+
+                ++entry.generation;
+            }
+
+            value.resource_count = 0;
+        }
+
+        // Selection sort: class rank ascending, acquisition order descending
+        // within a class.
+        for (u32 i = 0; i < count; ++i) {
+            u32 best = i;
+
+            for (u32 j = i + 1; j < count; ++j) {
+                const u32 best_rank = resource_teardown_rank(items[best].kind);
+                const u32 j_rank    = resource_teardown_rank(items[j].kind);
+
+                if (j_rank < best_rank ||
+                    (j_rank == best_rank && items[j].order > items[best].order))
+                    best = j;
+            }
+
+            if (best != i) {
+                const pending_release swap = items[i];
+
+                items[i]    = items[best];
+                items[best] = swap;
+            }
+        }
+
+        for (u32 i = 0; i < count; ++i) {
+            if (items[i].release.release != nullptr)
+                items[i].release.release(items[i].release.context);
+        }
+
+        // The binding may be reused (a failed probe tries the next candidate),
+        // so accept acquisitions again once the hooks have run.
+        core::spinlock_guard guard(_lock);
+
+        value.resources_tearing_down = false;
+    }
+
     driver_registry::registration_reference::~registration_reference() {
         release();
     }
@@ -214,12 +433,15 @@ namespace astia::hw {
 
         binding& item = registry._bindings[slot];
 
-        item.driver  = {};
-        item.handle  = device_handle{slot + 1};
-        item.owner   = kernel_owner;
-        item.device  = device;
-        item.product = {};
-        item.state   = binding_state::claiming;
+        item.driver                 = {};
+        item.handle                 = device_handle{slot + 1};
+        item.owner                  = kernel_owner;
+        item.device                 = device;
+        item.product                = {};
+        item.state                  = binding_state::claiming;
+        item.resource_count         = 0;
+        item.next_resource_order    = 0;
+        item.resources_tearing_down = false;
 
         ++registry._device_count;
 
@@ -283,16 +505,24 @@ namespace astia::hw {
         if (_item == nullptr)
             return;
 
+        // A destroyed bind task can drop the claim while the driver's probe
+        // frame is already gone; tracked resources are released through
+        // driver-owned hooks only.
+        _registry->release_resources(*_item);
+
         {
             core::spinlock_guard guard(_registry->_lock);
 
             if (_item->state == binding_state::claiming) {
-                _item->driver  = {};
-                _item->handle  = {};
-                _item->owner   = {};
-                _item->device  = {};
-                _item->product = {};
-                _item->state   = binding_state::free;
+                _item->driver                 = {};
+                _item->handle                 = {};
+                _item->owner                  = {};
+                _item->device                 = {};
+                _item->product                = {};
+                _item->state                  = binding_state::free;
+                _item->resource_count         = 0;
+                _item->next_resource_order    = 0;
+                _item->resources_tearing_down = false;
 
                 --_registry->_device_count;
             }
@@ -309,10 +539,13 @@ namespace astia::hw {
         product = static_cast<product_handle&&>(value.product);
         device  = static_cast<mm::shptr<device_info>&&>(value.device);
 
-        value.driver = {};
-        value.handle = {};
-        value.owner  = {};
-        value.state  = binding_state::free;
+        value.driver                 = {};
+        value.handle                 = {};
+        value.owner                  = {};
+        value.state                  = binding_state::free;
+        value.resource_count         = 0;
+        value.next_resource_order    = 0;
+        value.resources_tearing_down = false;
 
         --_device_count;
     }
@@ -456,6 +689,8 @@ namespace astia::hw {
         if (claimed < 0)
             co_return claimed;
 
+        resource_scope scope(*this, claim.handle());
+
         i64 last_error = -ENODEV;
 
         for (u32 i = 0; i < max_drivers; ++i) {
@@ -479,8 +714,11 @@ namespace astia::hw {
 
             claim.select(driver_handle{i + 1}, lease.owner());
 
-            const i64 probed = task_error(co_await value.probe(*device));
+            const i64 probed = task_error(co_await value.probe(*device, scope));
             if (probed < 0) {
+                if (claim.item() != nullptr)
+                    release_resources(*claim.item());
+
                 claim.deselect();
 
                 last_error = probed;
@@ -488,10 +726,13 @@ namespace astia::hw {
                 continue;
             }
 
-            const i64 started = task_error(co_await value.start(*device));
+            const i64 started = task_error(co_await value.start(*device, scope));
             if (started < 0) {
-                (void) co_await value.stop(*device);
-                (void) co_await value.remove(*device);
+                (void) co_await value.stop(*device, scope);
+                (void) co_await value.remove(*device, scope);
+
+                if (claim.item() != nullptr)
+                    release_resources(*claim.item());
 
                 co_return started;
             }
@@ -499,8 +740,11 @@ namespace astia::hw {
             product_handle product = value.publish(*device);
 
             if (!claim.commit(driver_handle{i + 1}, lease.owner(), product, out)) {
-                (void) co_await value.stop(*device);
-                (void) co_await value.remove(*device);
+                (void) co_await value.stop(*device, scope);
+                (void) co_await value.remove(*device, scope);
+
+                if (claim.item() != nullptr)
+                    release_resources(*claim.item());
 
                 co_return -ENOSPC;
             }
@@ -528,11 +772,13 @@ namespace astia::hw {
         if (claim_error < 0)
             co_return claim_error;
 
+        resource_scope scope(*this, value.handle);
+
         registration* item = registration_for(value.driver);
         if (item != nullptr) {
-            (void) co_await item->value->stop(*value.device);
+            (void) co_await item->value->stop(*value.device, scope);
 
-            const error_t removed = co_await item->value->remove(*value.device);
+            const error_t removed = co_await item->value->remove(*value.device, scope);
 
             if (removed != error_t::enone) {
                 restore_binding(value);
@@ -540,6 +786,8 @@ namespace astia::hw {
                 co_return error_errno(removed);
             }
         }
+
+        release_resources(value);
 
         product_handle         product;
         mm::shptr<device_info> device;
