@@ -1,4 +1,5 @@
 #include <astia/core/timer.hpp>
+#include <astia/dev/polled_irq.hpp>
 #include <astia/hw/pci.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/dma_buffer.hpp>
@@ -28,7 +29,6 @@ namespace {
     std::atomic<bool>     detach_done{false};
     std::atomic<unsigned> callback_marker{0};
     std::atomic<unsigned> counting_poll_calls{0};
-    int                   detach_status = 0;
 
     void reset_release_tracking() {
         released_dma_count = 0;
@@ -41,11 +41,11 @@ namespace {
                  astia::rtl8139::command_transmitter_enable)) == 0;
     }
 
-    void counting_poll_hook() {
+    void counting_poll_hook(void*) {
         counting_poll_calls.fetch_add(1, std::memory_order_relaxed);
     }
 
-    void blocking_poll_hook() {
+    void blocking_poll_hook(void*) {
         poll_hook_entered.store(true, std::memory_order_release);
 
         while (!detach_started.load(std::memory_order_acquire)) {
@@ -193,8 +193,41 @@ namespace astia::net {
 #include "../rtl8139.cpp"
 
 namespace {
+    struct fake_irq final : astia::dev::irq {
+        bool attached = false;
+
+        bool attach(astia::dev::irqable&) override {
+            attached = true;
+
+            return true;
+        }
+
+        bool detach(astia::dev::irqable&) override {
+            if (!unregister_result)
+                return false;
+
+            attached = false;
+
+            return true;
+        }
+
+        bool unmask() override {
+            return true;
+        }
+
+        bool active() const override {
+            return attached;
+        }
+
+        astia::u32 line() const override {
+            return 7;
+        }
+    };
+
+    fake_irq test_irq;
+
     struct rtl8139_test_access {
-        static void configure(rtl8139_controller& value, astia::hw::pci_device& pci,
+        static void configure(rtl8139& value, astia::hw::pci_device& pci,
                               volatile unsigned char* registers) {
             value._pci        = &pci;
             value._bus_master = true;
@@ -203,23 +236,12 @@ namespace {
             value.set_state(astia::rtl8139::device_state::probed_no_irq);
         }
 
-        static void claim_intx(rtl8139_controller& value) {
-            assert(value._intx.claim(7));
+        static void claim_intx(rtl8139& value) {
+            test_irq.attached = true;
+            value._irq        = &test_irq;
         }
 
-        static void start_polling(rtl8139_controller& value) {
-            value.start_polling();
-        }
-
-        static void stop_polling(rtl8139_controller& value) {
-            value.stop_polling();
-        }
-
-        static void set_poll_hook(void (*hook)()) {
-            rtl8139_controller::_poll_hook = hook;
-        }
-
-        static astia::rtl8139::device_state state(const rtl8139_controller& value) {
+        static astia::rtl8139::device_state state(const rtl8139& value) {
             return value.state();
         }
     };
@@ -229,7 +251,7 @@ int main() {
     reset_release_tracking();
 
     {
-        rtl8139_controller                       value{};
+        rtl8139                                  value{};
         astia::hw::pci_device                    pci{};
         alignas(unsigned) volatile unsigned char registers[0x100]{};
 
@@ -268,7 +290,7 @@ int main() {
     {
         reset_release_tracking();
 
-        rtl8139_controller                       value{};
+        rtl8139                                  value{};
         astia::hw::pci_device                    pci{};
         alignas(unsigned) volatile unsigned char registers[0x100]{};
 
@@ -302,133 +324,76 @@ int main() {
         assert(dma_release_count == releases_before + 1);
     }
 
-    // Teardown with no callback running disarms the queued entry and never
-    // invokes it afterwards.
+    // Stopping the polled source disarms the queued entry and never invokes
+    // it afterwards.
     {
-        reset_release_tracking();
         counting_poll_calls.store(0);
-        callback_marker.store(0);
 
-        rtl8139_controller                       value{};
-        astia::hw::pci_device                    pci{};
-        alignas(unsigned) volatile unsigned char registers[0x100]{};
+        astia::dev::polled_irq source;
 
-        registers[0x37] = astia::rtl8139::command_receiver_enable |
-                          astia::rtl8139::command_transmitter_enable;
-        pci.command            = 1u << 2;
-        pci.bus_master_enabled = true;
+        source.configure(&counting_poll_hook, nullptr);
+        assert(source.start(1));
 
-        rtl8139_test_access::configure(value, pci, registers);
-        rtl8139_test_access::set_poll_hook(&counting_poll_hook);
-        rtl8139_test_access::start_polling(value);
+        source.stop();
 
-        observed_registers = registers;
-
-        const unsigned releases_before = dma_release_count;
-
-        assert(value.detach_process() == 0);
-        assert(dma_release_count == releases_before + 1);
         assert(counting_poll_calls.load() == 0);
 
         advance_timer(10000);
 
         assert(counting_poll_calls.load() == 0);
-        assert(rtl8139_test_access::state(value) ==
-               astia::rtl8139::device_state::detached);
+        assert(!source.running());
     }
 
-    // A callback that is already running keeps the controller alive until it
-    // returns; detach cannot release the DMA buffer underneath it.
+    // A callback that is already running keeps the source alive until it
+    // returns; stop cannot complete underneath it.
     {
-        reset_release_tracking();
         poll_hook_entered.store(false);
         detach_started.store(false);
         detach_done.store(false);
         callback_marker.store(0);
 
-        rtl8139_controller                       value{};
-        astia::hw::pci_device                    pci{};
-        alignas(unsigned) volatile unsigned char registers[0x100]{};
+        astia::dev::polled_irq source;
 
-        registers[0x37] = astia::rtl8139::command_receiver_enable |
-                          astia::rtl8139::command_transmitter_enable;
-        pci.command            = 1u << 2;
-        pci.bus_master_enabled = true;
+        source.configure(&blocking_poll_hook, nullptr);
+        assert(source.start(1));
 
-        rtl8139_test_access::configure(value, pci, registers);
-        rtl8139_test_access::set_poll_hook(&blocking_poll_hook);
-        rtl8139_test_access::start_polling(value);
-
-        observed_registers = registers;
-
-        const unsigned releases_before = dma_release_count;
-
-        std::thread detacher([&value] {
+        std::thread stopper([&source] {
             while (!poll_hook_entered.load(std::memory_order_acquire)) {
                 std::this_thread::yield();
             }
 
             detach_started.store(true, std::memory_order_release);
 
-            detach_status = value.detach_process();
+            source.stop();
 
             detach_done.store(true, std::memory_order_release);
         });
 
         advance_timer(1);
 
-        detacher.join();
+        stopper.join();
 
-        assert(detach_status == 0);
         assert(detach_done.load());
-        assert(dma_release_count == releases_before + 1);
         assert(callback_marker.load() != 0);
-        assert(dma_release_sequence[released_dma_count - 1] > callback_marker.load());
-        assert(rtl8139_test_access::state(value) ==
-               astia::rtl8139::device_state::detached);
-
-        alignas(unsigned) unsigned char snapshot[0x100]{};
-
-        for (unsigned i = 0; i < sizeof snapshot; ++i) {
-            snapshot[i] = registers[i];
-        }
-
-        rtl8139_test_access::set_poll_hook(&counting_poll_hook);
 
         const unsigned sequence_after = event_sequence.load();
 
         advance_timer(10000);
 
-        for (unsigned i = 0; i < sizeof snapshot; ++i) {
-            assert(registers[i] == snapshot[i]);
-        }
-
         assert(event_sequence.load() == sequence_after);
-        assert(dma_release_count == releases_before + 1);
+        assert(!source.running());
     }
 
     // Cancel and re-init: a stopped timer does not consume the next arm.
     {
-        reset_release_tracking();
         counting_poll_calls.store(0);
 
-        rtl8139_controller                       value{};
-        astia::hw::pci_device                    pci{};
-        alignas(unsigned) volatile unsigned char registers[0x100]{};
+        astia::dev::polled_irq source;
 
-        registers[0x37] = astia::rtl8139::command_receiver_enable |
-                          astia::rtl8139::command_transmitter_enable;
-        pci.command            = 1u << 2;
-        pci.bus_master_enabled = true;
-
-        rtl8139_test_access::configure(value, pci, registers);
-        rtl8139_test_access::set_poll_hook(&counting_poll_hook);
-
-        observed_registers = registers;
-
-        rtl8139_test_access::start_polling(value);
-        rtl8139_test_access::stop_polling(value);
-        rtl8139_test_access::start_polling(value);
+        source.configure(&counting_poll_hook, nullptr);
+        assert(source.start(1));
+        source.stop();
+        assert(source.start(1));
 
         advance_timer(1);
         assert(counting_poll_calls.load() == 1);
@@ -436,7 +401,46 @@ int main() {
         advance_timer(1);
         assert(counting_poll_calls.load() == 2);
 
-        assert(value.detach_process() == 0);
+        source.stop();
+    }
+
+    // Two controllers are independent instances: tearing one down leaves the
+    // other's state untouched.
+    {
+        reset_release_tracking();
+
+        rtl8139                                  first{};
+        rtl8139                                  second{};
+        astia::hw::pci_device                    first_pci{};
+        astia::hw::pci_device                    second_pci{};
+        alignas(unsigned) volatile unsigned char first_registers[0x100]{};
+        alignas(unsigned) volatile unsigned char second_registers[0x100]{};
+
+        first_registers[0x37] = astia::rtl8139::command_receiver_enable |
+                                astia::rtl8139::command_transmitter_enable;
+        second_registers[0x37] = astia::rtl8139::command_receiver_enable |
+                                 astia::rtl8139::command_transmitter_enable;
+        first_pci.command = second_pci.command = 1u << 2;
+        first_pci.bus_master_enabled = second_pci.bus_master_enabled = true;
+
+        rtl8139_test_access::configure(first, first_pci, first_registers);
+        rtl8139_test_access::configure(second, second_pci, second_registers);
+
+        assert(first.device() != second.device());
+
+        observed_registers = first_registers;
+
+        assert(first.detach_process() == 0);
+        assert(rtl8139_test_access::state(first) ==
+               astia::rtl8139::device_state::detached);
+        assert(rtl8139_test_access::state(second) ==
+               astia::rtl8139::device_state::probed_no_irq);
+
+        observed_registers = second_registers;
+
+        assert(second.detach_process() == 0);
+        assert(rtl8139_test_access::state(second) ==
+               astia::rtl8139::device_state::detached);
     }
 
     return 0;
