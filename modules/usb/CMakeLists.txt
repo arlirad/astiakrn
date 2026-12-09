@@ -7,7 +7,8 @@ set(ASTIA_USB_MMIO_WIDTH_UNIT ${CMAKE_CURRENT_BINARY_DIR}/usb_mmio_width_unit)
 
 set(ASTIA_USB_ABI_HEADERS
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/dev/tty_input.hpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp)
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/proc/thread.hpp)
 
 astia_add_module_object(
         OUTPUT ${ASTIA_USB_OBJECT}
@@ -107,6 +108,7 @@ astia_add_host_unit(
                 ${CMAKE_CURRENT_SOURCE_DIR}/mmio_width.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/core/task.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/proc/thread.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/mm/dma_buffer.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/hw/pci.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/dev/tty_input.hpp)
