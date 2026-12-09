@@ -1,6 +1,6 @@
 #include "boot.hpp"
 
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 
 namespace astia::initrd {
     namespace {
@@ -55,12 +55,12 @@ namespace astia::initrd {
                 return false;
             }
 
-            constexpr usz frame_size = mm::frame_allocator::frame_size;
+            constexpr usz frame_size = mm::allocator::frame_size;
             const usz     frames     = (size + frame_size - 1) / frame_size;
             const u64     physical =
                 mm::kernel_frames().alloc(frames, mm::frame_flags::contiguous);
 
-            if (physical == mm::frame_allocator::invalid_frame) {
+            if (physical == mm::allocator::invalid_frame) {
                 boot.error = decode_error::allocation;
 
                 return false;

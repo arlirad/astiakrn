@@ -141,8 +141,8 @@ namespace astia::mm {
     /// says are usable.
     ///
     /// The allocator owns the frame-granularity decision; ingestion owns
-    /// nothing. A frame is freed only after `frame_allocator::mark_range`
-    /// narrows a span to the whole frames inside it, never because a boot-time
+    /// nothing. A frame is freed only after the allocator rounds a span
+    /// inward to the whole frames inside it, never because a boot-time
     /// helper widened a partially described range.
     ///
     /// The result is the usable set a boot loader hands to the frame

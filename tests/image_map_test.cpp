@@ -1,6 +1,6 @@
 #include <astia/arch/layout.hpp>
 #include <astia/arch/page_map.hpp>
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 
 #include "arena.hpp"
 #include "test.hpp"

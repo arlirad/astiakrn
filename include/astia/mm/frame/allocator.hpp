@@ -2,11 +2,35 @@
 
 #include <astia/atomic.hpp>
 #include <astia/common.hpp>
-#include <astia/mm/frame_allocator.hpp>
 #include <astia/mm/memory_map.hpp>
 
 namespace astia::mm {
-    /// Lock-free buddy physical frame allocator (prototype).
+    using frame_access_fn   = void* (*) (u64 physical);
+    using frame_physical_fn = u64 (*)(const void* virtual_address);
+
+    /// Modifiers for allocator::alloc().
+    enum class frame_flags : u32 {
+        none = 0,
+
+        /// Require the frames to be physically contiguous. Multi-frame
+        /// allocations are always contiguous (there is no way to describe a
+        /// scattered result), so this is mostly for the single-frame case.
+        contiguous = 1u << 0,
+
+        /// Zero the returned frames before handing them back. Requires the
+        /// frames to be reachable through the kernel's current page map.
+        zeroed = 1u << 1,
+    };
+
+    constexpr frame_flags operator|(frame_flags a, frame_flags b) {
+        return static_cast<frame_flags>(static_cast<u32>(a) | static_cast<u32>(b));
+    }
+
+    constexpr bool has_flag(frame_flags value, frame_flags bit) {
+        return (static_cast<u32>(value) & static_cast<u32>(bit)) != 0;
+    }
+
+    /// Lock-free buddy physical frame allocator.
     ///
     /// Free blocks are power-of-two aligned frame runs, tracked by one bitmap
     /// per order.  A block's bit is the merge authority: a thread claims a
@@ -28,7 +52,7 @@ namespace astia::mm {
     /// alloc() and release() take no lock and mask no interrupts, so they are
     /// safe from IRQ context.  init(), reserve() and configure_access() must
     /// not run concurrently with them.
-    class buddy_frame_allocator {
+    class allocator {
         public:
         static constexpr usz frame_size        = page_size;
         static constexpr u64 invalid_frame     = ~u64{0};
@@ -40,7 +64,7 @@ namespace astia::mm {
             no_metadata_span,
         };
 
-        /// Same contract as frame_allocator::init_result, except that
+        /// Same contract as the previous bitmap allocator's init_result, except that
         /// `metadata_bytes` describes the per-order bitmaps plus the rover
         /// hints instead of one bitmap.
         struct init_result {
@@ -158,4 +182,7 @@ namespace astia::mm {
         atomic<u64>       _free_count{0};
         bool              _ready = false;
     };
+
+    /// The kernel's single physical frame allocator.
+    allocator& kernel_frames();
 } // namespace astia::mm

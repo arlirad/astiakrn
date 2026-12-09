@@ -2,7 +2,7 @@
 
 #include <astia/common.hpp>
 
-// Host-side unit tests run in user mode, but frame_allocator and page_map
+// Host-side unit tests run in user mode, but allocator and page_map
 // treat physical addresses as plain pointers. To test them unchanged we back a
 // low "RAM" window with real, mmap'd memory and point the kernel's physical
 // addresses into it.

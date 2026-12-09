@@ -1,27 +1,17 @@
-// Manual host benchmark for the physical frame allocators.  Not part of
-// CTest: the build keeps the targets, but the tests are disabled so CI does
-// not spend minutes on them.  The same source builds twice:
-//
-//   astia_frame_allocator_bench  the shipping bitmap allocator
-//   astia_buddy_frame_bench      the lock-free buddy prototype
+// Manual host benchmark for the physical frame allocator.  Not part of
+// CTest: the build keeps the target, but the test is disabled so CI does not
+// spend minutes on it.
 //
 // The benchmark maps the shared host arena at a low address (ARENA_BASE in
 // tests/CMakeLists.txt), then exercises a fresh allocator directly.  It
-// prints CSV on stdout, with the allocator name as the workload prefix:
+// prints CSV on stdout:
 //
 //   workload,size,threads,ops,total_ns,ns_per_op,ops_per_sec
 //
-// Every row is the median of several repeats.  Run them directly:
-//   setarch -R build-buddy/tests/astia_frame_allocator_bench
-//   setarch -R build-buddy/tests/astia_buddy_frame_bench
+// Every row is the median of several repeats.  Run it directly:
+//   setarch -R build-buddy/tests/astia_allocator_bench
 
-#if defined(ASTIA_BENCH_BUDDY)
-#include "frame/buddy_frame_allocator.hpp"
-#define ASTIA_BENCH_NAME "buddy"
-#else
-#include <astia/mm/frame_allocator.hpp>
-#define ASTIA_BENCH_NAME "bitmap"
-#endif
+#include <astia/mm/frame/allocator.hpp>
 
 #include "arena.hpp"
 #include "test.hpp"
@@ -36,11 +26,7 @@
 namespace {
     using clock_type = std::chrono::steady_clock;
 
-#if defined(ASTIA_BENCH_BUDDY)
-    using allocator_type = astia::mm::buddy_frame_allocator;
-#else
-    using allocator_type = astia::mm::frame_allocator;
-#endif
+    using allocator_type = astia::mm::allocator;
     using astia::mm::frame_flags;
     using astia::mm::memory_map;
     using astia::mm::memory_type;
@@ -51,13 +37,13 @@ namespace {
     astia::usz     initial_free;
 
     [[noreturn]] void fail(const char* what) {
-        std::fprintf(stderr, "frame_allocator_bench: %s\n", what);
+        std::fprintf(stderr, "allocator_bench: %s\n", what);
         std::abort();
     }
 
     void initialize_allocator() {
-        // The linker window follows ASTIA_BENCH_ARENA_BASE: the bitmap parks
-        // right past __kernel_end.
+        // The linker window follows ASTIA_BENCH_ARENA_BASE: the metadata
+        // parks right past __kernel_end.
         astia_test::map_arena_at(ASTIA_BENCH_ARENA_BASE, astia_test::arena_size);
 
         memory_map map;
@@ -67,13 +53,12 @@ namespace {
         const auto result = allocator.init(map);
 
         if (!result.ok()) {
-            std::printf("frame_allocator_bench: init failed: %s\n",
+            std::printf("allocator_bench: init failed: %s\n",
                         allocator_type::init_error_text(result.error));
             std::abort();
         }
 
         initial_free = allocator.available_frames();
-
         if (initial_free == 0)
             fail("arena has no free frames");
     }
@@ -99,8 +84,8 @@ namespace {
         const double per_op  = ops == 0 ? 0.0 : total_ns / static_cast<double>(ops);
         const double ops_sec = total_ns == 0 ? 0.0 : ops * 1e9 / total_ns;
 
-        std::printf("%s/%s,%zu,%u,%zu,%.0f,%.2f,%.0f\n", ASTIA_BENCH_NAME, workload, size,
-                    threads, ops, total_ns, per_op, ops_sec);
+        std::printf("%s,%zu,%u,%zu,%.0f,%.2f,%.0f\n", workload, size, threads, ops,
+                    total_ns, per_op, ops_sec);
     }
 
     template <typename Body>
@@ -138,7 +123,7 @@ namespace {
 
         frames.reserve(allocator.total_frames());
 
-        for (;;) {
+        while (true) {
             const astia::u64 frame = allocator.alloc(count);
 
             if (frame == allocator_type::invalid_frame)
@@ -151,8 +136,9 @@ namespace {
     }
 
     void release_all(const std::vector<astia::u64>& frames, astia::usz count = 1) {
-        for (const astia::u64 frame : frames)
+        for (const astia::u64 frame : frames) {
             allocator.release(frame, count);
+        }
     }
 
     // alloc(count) + release(count), back to back.
@@ -234,6 +220,7 @@ namespace {
             const auto end = clock_type::now();
 
             chunks = frames.size();
+
             chunk_samples.push_back(elapsed_ns(begin, end));
 
             release_all(frames, chunk);
@@ -286,8 +273,9 @@ namespace {
         for (unsigned repeat = 0; repeat < repeats; ++repeat) {
             const std::vector<astia::u64> frames = fill_all();
 
-            for (astia::usz i = 0; i < frames.size(); i += 2)
+            for (astia::usz i = 0; i < frames.size(); i += 2) {
                 allocator.release(frames[i]);
+            }
 
             freed = (frames.size() + 1) / 2;
 
@@ -357,11 +345,13 @@ namespace {
 
                     workers.reserve(threads);
 
-                    for (unsigned i = 0; i < threads; ++i)
+                    for (unsigned i = 0; i < threads; ++i) {
                         workers.emplace_back([] { churn(1, per_thread); });
+                    }
 
-                    for (auto& worker : workers)
+                    for (auto& worker : workers) {
                         worker.join();
+                    }
                 },
                 3);
 
@@ -372,7 +362,7 @@ namespace {
     }
 } // namespace
 
-ASTIA_TEST(frame_allocator_bench) {
+ASTIA_TEST(allocator_bench) {
     initialize_allocator();
 
     std::printf("workload,size,threads,ops,total_ns,ns_per_op,ops_per_sec\n");

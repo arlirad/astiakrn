@@ -8,7 +8,7 @@
 
 #include "smp.hpp"
 #endif
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 
 extern "C" char boot_stack[];
 extern "C" char boot_stack_top[];
@@ -335,7 +335,7 @@ namespace astia::arch {
 
             const u64 frame = mm::kernel_frames().alloc(1, mm::frame_flags::zeroed);
 
-            if (frame == mm::frame_allocator::invalid_frame)
+            if (frame == mm::allocator::invalid_frame)
                 return nullptr;
 
             entry = (frame & address_mask) | entry_present | entry_writable |
@@ -353,7 +353,7 @@ namespace astia::arch {
 
             const u64 frame = mm::kernel_frames().alloc(1, mm::frame_flags::zeroed);
 
-            if (frame == mm::frame_allocator::invalid_frame)
+            if (frame == mm::allocator::invalid_frame)
                 return false;
 
             // Publish the entry first so the new table is reachable through
@@ -536,7 +536,7 @@ namespace astia::arch {
     page_map page_map::create(const page_map* parent) {
         const u64 frame = mm::kernel_frames().alloc(1, mm::frame_flags::zeroed);
 
-        if (frame == mm::frame_allocator::invalid_frame)
+        if (frame == mm::allocator::invalid_frame)
             return page_map{};
 
         page_map map(frame, parent);

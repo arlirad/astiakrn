@@ -624,7 +624,7 @@ astia_add_arena_test(astia_sigaltstack_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
         ${ASTIA_HEAP_SOURCES}
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/address_space.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/page_map.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp
@@ -753,7 +753,7 @@ astia_add_arena_test(astia_cwd_context_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/cwd_context.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/path_service.cpp
         ${ASTIA_HEAP_SOURCES}
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/placement_new.cpp
         support/arena.cpp
         support/resume_queue_host.cpp)
@@ -1605,7 +1605,7 @@ endif ()
 astia_add_arena_test(astia_terminal_name_test
         terminal_name_test.cpp
         ${ASTIA_HEAP_SOURCES}
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/open_file.cpp
         support/interrupts_host.cpp
 )
@@ -1614,7 +1614,7 @@ astia_add_host_test(astia_memory_test memory_test.cpp ${ASTIA_KERNEL_SOURCE_DIR}
 set_source_files_properties(${ASTIA_KERNEL_SOURCE_DIR}/src/lib/memory.cpp
         PROPERTIES COMPILE_OPTIONS "-fno-builtin")
 
-# Substrate-bound logic: frame_allocator and page_map treat physical addresses
+# Substrate-bound logic: allocator and page_map treat physical addresses
 # as pointers. Back a fixed mmap'd window with real memory (support/arena.cpp)
 # and inject symbols the allocator reserves. The addresses must match
 # astia_test::arena_base / kernel_image_size in support/arena.hpp.
@@ -1634,7 +1634,7 @@ astia_add_arena_test(astia_exec_rollback_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
         ${ASTIA_HEAP_SOURCES}
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/elf.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/loader/exec.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/loader/reloc.cpp
@@ -1650,50 +1650,45 @@ target_link_libraries(astia_exec_rollback_test PRIVATE Threads::Threads)
 astia_add_arena_test(astia_rcu_hashmap_test
         rcu_hashmap_test.cpp
         ${ASTIA_HEAP_SOURCES}
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
         support/interrupts_host.cpp)
 target_link_libraries(astia_rcu_hashmap_test PRIVATE Threads::Threads)
 
-astia_add_arena_test(astia_frame_allocator_test
-        frame_allocator_test.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/virt/pvh.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+astia_add_arena_test(astia_allocator_test
+        allocator_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
 )
-astia_add_arena_test(astia_buddy_frame_allocator_test
-        buddy_frame_allocator_test.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/buddy_frame_allocator.cpp
-)
-target_link_libraries(astia_buddy_frame_allocator_test PRIVATE Threads::Threads)
-astia_add_test_label(astia_buddy_frame_allocator_test "deterministic;mm")
+target_link_libraries(astia_allocator_test PRIVATE Threads::Threads)
+astia_add_test_label(astia_allocator_test "deterministic;mm")
 astia_add_arena_test(astia_mm_init_test
         mm_init_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/init.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
 )
 astia_add_arena_test(astia_aarch64_boot_memory_test
         aarch64_boot_memory_test.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
 )
 astia_add_test_label(astia_aarch64_boot_memory_test "aarch64;host;deterministic")
 astia_add_arena_test(astia_page_map_test
         page_map_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/page_map.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
 )
 astia_add_arena_test(astia_image_map_test
         image_map_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/boot/image_map.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/page_map.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
 )
 astia_add_arena_test(astia_address_space_test
         address_space_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/address_space.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/page_map.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
 )
 
 # The real mmap.cpp/process.cpp drive a process VMA list against the arena page
@@ -1710,7 +1705,7 @@ astia_add_arena_test(astia_process_mmap_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
         ${ASTIA_HEAP_SOURCES}
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/address_space.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/page_map.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp
@@ -1742,7 +1737,7 @@ astia_add_arena_test(astia_process_credentials_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
         ${ASTIA_HEAP_SOURCES}
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/address_space.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/page_map.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp
@@ -1762,7 +1757,7 @@ astia_add_arena_test(astia_process_rlimit_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
         ${ASTIA_HEAP_SOURCES}
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/address_space.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/page_map.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp
@@ -1777,7 +1772,7 @@ astia_add_test_label(astia_process_rlimit_test "deterministic;proc")
 astia_add_arena_test(astia_heap_test
         heap_test.cpp
         ${ASTIA_HEAP_SOURCES}
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
         support/interrupts_host.cpp
 )
 
@@ -1785,7 +1780,7 @@ astia_add_arena_test(astia_heap_test
 astia_add_arena_test(astia_heap_slab_test
         heap_slab_test.cpp
         ${ASTIA_HEAP_SOURCES}
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
         support/interrupts_host.cpp
 )
 astia_add_test_label(astia_heap_slab_test "deterministic;mm")
@@ -1797,7 +1792,7 @@ astia_add_test_label(astia_bit_test "deterministic;core")
 astia_add_arena_test(astia_heap_bench
         heap_bench.cpp
         ${ASTIA_HEAP_SOURCES}
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
         support/interrupts_host.cpp
 )
 target_link_libraries(astia_heap_bench PRIVATE Threads::Threads)
@@ -1810,28 +1805,14 @@ set_tests_properties(astia_heap_bench PROPERTIES
 # The low window keeps the allocator's first-fit scan realistic: the default
 # 128 MiB arena would make every scan cross 32K reserved frames.
 set(ASTIA_FRAME_BENCH_ARENA_BASE 0x00800000)
-astia_add_arena_test(astia_frame_allocator_bench
-        frame_allocator_bench.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+astia_add_arena_test(astia_allocator_bench
+        allocator_bench.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
         ARENA_BASE ${ASTIA_FRAME_BENCH_ARENA_BASE})
-target_compile_definitions(astia_frame_allocator_bench PRIVATE
+target_compile_definitions(astia_allocator_bench PRIVATE
         ASTIA_BENCH_ARENA_BASE=${ASTIA_FRAME_BENCH_ARENA_BASE})
-target_link_libraries(astia_frame_allocator_bench PRIVATE Threads::Threads)
-set_tests_properties(astia_frame_allocator_bench PROPERTIES
-        DISABLED TRUE
-        LABELS "bench;manual"
-)
-
-# The same workloads against the lock-free buddy prototype.
-astia_add_arena_test(astia_buddy_frame_bench
-        frame_allocator_bench.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/buddy_frame_allocator.cpp
-        ARENA_BASE ${ASTIA_FRAME_BENCH_ARENA_BASE})
-target_compile_definitions(astia_buddy_frame_bench PRIVATE
-        ASTIA_BENCH_ARENA_BASE=${ASTIA_FRAME_BENCH_ARENA_BASE}
-        ASTIA_BENCH_BUDDY=1)
-target_link_libraries(astia_buddy_frame_bench PRIVATE Threads::Threads)
-set_tests_properties(astia_buddy_frame_bench PROPERTIES
+target_link_libraries(astia_allocator_bench PRIVATE Threads::Threads)
+set_tests_properties(astia_allocator_bench PROPERTIES
         DISABLED TRUE
         LABELS "bench;manual"
 )
@@ -1841,7 +1822,7 @@ astia_add_arena_test(astia_string_test
         string_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/lib/string.cpp
         ${ASTIA_HEAP_SOURCES}
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
         support/interrupts_host.cpp
 )
 
@@ -1852,7 +1833,7 @@ astia_add_arena_test(astia_path_service_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/path_service.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
         ${ASTIA_HEAP_SOURCES}
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/placement_new.cpp
         support/arena.cpp
         support/interrupts_host.cpp
@@ -1866,7 +1847,7 @@ astia_add_arena_test(astia_phys_region_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/iovec.cpp
         ${ASTIA_HEAP_SOURCES}
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
         support/interrupts_host.cpp
 )
 
@@ -1878,7 +1859,7 @@ astia_add_arena_test(astia_pinned_buffer_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/pinned_buffer.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
         ${ASTIA_HEAP_SOURCES}
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
         support/interrupts_host.cpp
 )
 astia_add_test_label(astia_pinned_buffer_test "mm;host;deterministic")
@@ -1889,7 +1870,7 @@ astia_add_arena_test(astia_tls_arena_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/tls_arena.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
         ${ASTIA_HEAP_SOURCES}
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
         support/interrupts_host.cpp
 )
 
@@ -1899,7 +1880,7 @@ astia_add_arena_test(astia_tls_clone_test
         tls_clone_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/phys_region.cpp
         ${ASTIA_HEAP_SOURCES}
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
         support/interrupts_host.cpp
 )
 astia_add_test_label(astia_tls_clone_test "proc;host;deterministic")
@@ -2203,7 +2184,7 @@ astia_add_arena_test(astia_pty_vfs_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
         ${ASTIA_HEAP_SOURCES}
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
         support/arena.cpp
         support/interrupts_host.cpp)
 target_link_libraries(astia_pty_vfs_test PRIVATE fs)

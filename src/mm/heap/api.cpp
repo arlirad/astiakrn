@@ -3,7 +3,7 @@
 #include <astia/core/spinlock.hpp>
 #include <astia/init.hpp>
 #include <astia/memory.hpp>
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 
 #include "large.hpp"
@@ -37,7 +37,7 @@ namespace astia::mm::heap {
             for (usz off = 0; off < bytes; off += page_bytes) {
                 const u64 frame = kernel_frames().alloc(1, frame_flags::zeroed);
 
-                if (frame == frame_allocator::invalid_frame)
+                if (frame == allocator::invalid_frame)
                     return false;
 
                 if (!mapper(reinterpret_cast<u64>(base) + off, frame))

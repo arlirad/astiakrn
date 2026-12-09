@@ -1,4 +1,4 @@
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 #include <astia/mm/iovec.hpp>
 #include <astia/mm/phys_region.hpp>
@@ -58,9 +58,8 @@ ASTIA_TEST(phys_region_adopt_accepts_the_last_representable_page) {
     ASTIA_CHECK(region->page_base(0) == base);
 
     // One past the run is still refused, not wrapped to a low frame.
-    ASTIA_CHECK(region->page_base(1) == astia::mm::frame_allocator::invalid_frame);
-    ASTIA_CHECK(region->page_base(~astia::usz{0}) ==
-                astia::mm::frame_allocator::invalid_frame);
+    ASTIA_CHECK(region->page_base(1) == astia::mm::allocator::invalid_frame);
+    ASTIA_CHECK(region->page_base(~astia::usz{0}) == astia::mm::allocator::invalid_frame);
 
     region->release();
     ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == before);
@@ -118,7 +117,7 @@ ASTIA_TEST(phys_region_lazy_allocates_pages_on_demand) {
 
     ASTIA_CHECK(region != nullptr);
     ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == before);
-    ASTIA_CHECK(region->page_base(0) == astia::mm::frame_allocator::invalid_frame);
+    ASTIA_CHECK(region->page_base(0) == astia::mm::allocator::invalid_frame);
     ASTIA_CHECK(region->page_direct(0) == nullptr);
 
     bool created = false;
@@ -391,18 +390,18 @@ ASTIA_TEST(pinned_buffer_page_accessors_bound_the_index) {
 
     // One past the pin is rejected, not resolved to the region's next frame:
     // invalid_frame is all bits set, which no page-aligned frame can be.
-    ASTIA_CHECK(pin.phys(pin.pages()) == astia::mm::frame_allocator::invalid_frame);
+    ASTIA_CHECK(pin.phys(pin.pages()) == astia::mm::allocator::invalid_frame);
     ASTIA_CHECK(pin.phys(pin.pages()) != region->page_base(3));
     ASTIA_CHECK(pin.direct(pin.pages()) == nullptr);
 
     // A huge index must be rejected before _first + index can wrap back
     // into the pin.
-    ASTIA_CHECK(pin.phys(~astia::usz{0}) == astia::mm::frame_allocator::invalid_frame);
+    ASTIA_CHECK(pin.phys(~astia::usz{0}) == astia::mm::allocator::invalid_frame);
     ASTIA_CHECK(pin.direct(~astia::usz{0}) == nullptr);
 
     // An empty pin has no page 0 at all.
     pin.release();
-    ASTIA_CHECK(pin.phys(0) == astia::mm::frame_allocator::invalid_frame);
+    ASTIA_CHECK(pin.phys(0) == astia::mm::allocator::invalid_frame);
     ASTIA_CHECK(pin.direct(0) == nullptr);
 
     region->release();
@@ -424,7 +423,7 @@ ASTIA_TEST(pinned_buffer_lazy_phys_materializes_the_backing_frame) {
     // memory.  The accessor must materialize the frame instead.
     const astia::u64 first = pin.phys(0);
 
-    ASTIA_CHECK(first != astia::mm::frame_allocator::invalid_frame);
+    ASTIA_CHECK(first != astia::mm::allocator::invalid_frame);
     ASTIA_CHECK(first == region->page_base(1));
     ASTIA_CHECK(first != static_cast<astia::u64>(1) * phys_region::frame_size);
     ASTIA_CHECK(astia::mm::kernel_frames().to_phys(pin.direct(0)) == first);
@@ -451,7 +450,7 @@ ASTIA_TEST(pinned_buffer_lazy_phys_materializes_the_backing_frame) {
 
     ASTIA_CHECK(second == region->page_base(2));
     ASTIA_CHECK(second != first);
-    ASTIA_CHECK(region->page_base(0) == astia::mm::frame_allocator::invalid_frame);
+    ASTIA_CHECK(region->page_base(0) == astia::mm::allocator::invalid_frame);
     ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == before - 2);
 
     pin.release();
@@ -475,7 +474,7 @@ ASTIA_TEST(pinned_buffer_lazy_phys_reports_materialization_failure) {
     while (held_count < sizeof held / sizeof held[0]) {
         const astia::u64 frame = astia::mm::kernel_frames().alloc();
 
-        if (frame == astia::mm::frame_allocator::invalid_frame)
+        if (frame == astia::mm::allocator::invalid_frame)
             break;
 
         held[held_count++] = frame;
@@ -486,17 +485,17 @@ ASTIA_TEST(pinned_buffer_lazy_phys_reports_materialization_failure) {
 
     // No frame can be allocated, so there is no address to report.  The
     // accessor must say so instead of falling back to the lazy base.
-    ASTIA_CHECK(pin.phys(0) == astia::mm::frame_allocator::invalid_frame);
-    ASTIA_CHECK(pin.phys(0) == astia::mm::frame_allocator::invalid_frame);
+    ASTIA_CHECK(pin.phys(0) == astia::mm::allocator::invalid_frame);
+    ASTIA_CHECK(pin.phys(0) == astia::mm::allocator::invalid_frame);
     ASTIA_CHECK(pin.direct(0) == nullptr);
-    ASTIA_CHECK(region->page_base(0) == astia::mm::frame_allocator::invalid_frame);
+    ASTIA_CHECK(region->page_base(0) == astia::mm::allocator::invalid_frame);
 
     // iovec::physical() must not turn the sentinel into a small bogus address
     // by adding its in-page offset to it.
     astia::mm::iovec list;
 
     ASTIA_CHECK(list.append(region, 0, 1, 8, 16, false));
-    ASTIA_CHECK(list.physical() == astia::mm::frame_allocator::invalid_frame);
+    ASTIA_CHECK(list.physical() == astia::mm::allocator::invalid_frame);
     list.release();
 
     for (astia::usz i = 0; i < held_count; ++i) {
@@ -874,7 +873,7 @@ ASTIA_TEST(iovec_walks_a_kernel_entry_like_any_other) {
     // A kernel entry was never pinned, so it has no DMA address at all.
     // Drivers take their bounce path on this sentinel instead of treating
     // it as a pin failure.
-    ASTIA_CHECK(list.physical() == astia::mm::frame_allocator::invalid_frame);
+    ASTIA_CHECK(list.physical() == astia::mm::allocator::invalid_frame);
     ASTIA_CHECK(list.advance(sizeof local) == sizeof local);
     ASTIA_CHECK(list.done());
 

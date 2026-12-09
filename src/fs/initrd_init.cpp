@@ -2,7 +2,7 @@
 #include <astia/fs/filesystem.hpp>
 #include <astia/init.hpp>
 #include <astia/log.hpp>
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 
 #include "boot.hpp"
 #include "filesystems/initrd/initrd.hpp"
