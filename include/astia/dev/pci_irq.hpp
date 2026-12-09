@@ -14,6 +14,7 @@ namespace astia::dev {
         static constexpr u32 max_listeners = 4;
 
         pci_irq() = default;
+
         explicit pci_irq(astia::hw::pci_device& device) : _device(&device) {}
 
         ~pci_irq() override;
