@@ -31,6 +31,10 @@ namespace astia::init {
 
     core::task<void> run_steps(const step* first, const step* last, context& ctx);
     core::task<void> run(context& ctx);
+
+    /// Run only the `late` phase.  The boot flow calls it once the scheduler
+    /// and interrupts are up, for steps (PCI enumeration) that bind drivers.
+    core::task<void> run_late(context& ctx);
 } // namespace astia::init
 
 #define ASTIA_INIT_STEP_BASE(phase_, name, fn, needs_arr, after_arr, opt_)                        \
