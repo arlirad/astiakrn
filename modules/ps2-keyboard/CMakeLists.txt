@@ -37,8 +37,8 @@ foreach(_astia_ps2_source IN LISTS ASTIA_PS2_SOURCES)
                     -mcmodel=large -fno-asynchronous-unwind-tables
                     -fno-use-cxa-atexit -DASTIA_MODULE_ET_REL=1
                     -Wall -Wextra -Werror -pedantic
-                    -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                    -I${ASTIA_ARCH_INCLUDE_DIR}
+                    -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                    
                     -I${CMAKE_CURRENT_SOURCE_DIR}
             DEPENDS ${ASTIA_PS2_ABI_HEADERS}
                     ${ASTIA_PS2_LOCAL_HEADERS}
@@ -65,8 +65,8 @@ function(astia_ps2_add_unit name)
             COMPILE_OPTIONS
                     -std=c++20 -Wall -Wextra -Werror -pedantic
                     -fno-exceptions -fno-rtti
-                    -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                    -I${ASTIA_ARCH_INCLUDE_DIR}
+                    -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                    
                     -I${CMAKE_CURRENT_SOURCE_DIR}
                     -I${ASTIA_KERNEL_SOURCE_DIR}/tests
                     -I${ASTIA_KERNEL_SOURCE_DIR}/tests/support

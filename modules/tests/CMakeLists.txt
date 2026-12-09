@@ -2,7 +2,8 @@ add_library(astia_module_fixtures INTERFACE)
 include(${ASTIA_KERNEL_SOURCE_DIR}/cmake/AstiaCTest.cmake)
 
 target_include_directories(astia_module_fixtures INTERFACE
-        ${ASTIA_KERNEL_SOURCE_DIR}/include)
+        ${ASTIA_KERNEL_SOURCE_DIR}/include
+        ${ASTIA_ARCH_INCLUDE_DIR})
 
 set(ASTIA_TYPED_HEADERS
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp
@@ -23,7 +24,7 @@ foreach(ASTIA_TYPED_HEADER IN LISTS ASTIA_TYPED_HEADERS)
             SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/typed_header_alone.cpp
             COMPILE_OPTIONS
                     -std=c++20 -Wall -Wextra -Werror -pedantic
-                    -I${ASTIA_KERNEL_SOURCE_DIR}/include
+                    -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
                     -include ${ASTIA_TYPED_HEADER}
             DEPENDS ${ASTIA_TYPED_HEADER})
     list(APPEND ASTIA_TYPED_HEADER_OBJECTS ${ASTIA_TYPED_HEADER_OBJECT})
@@ -40,7 +41,7 @@ astia_add_module_object(
                 -fno-threadsafe-statics -fno-stack-protector -fno-omit-frame-pointer
                 -mcmodel=large -fno-asynchronous-unwind-tables
                 -DASTIA_MODULE_ET_REL=1
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
         DEPENDS ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/core/task.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/core/resume_queue.hpp
                 ${ASTIA_TYPED_HEADERS})
@@ -60,8 +61,8 @@ astia_add_module_object(
                 -fno-threadsafe-statics -fno-stack-protector -fno-omit-frame-pointer
                 -mcmodel=large -fno-asynchronous-unwind-tables
                 -DASTIA_MODULE_ET_REL=1
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                
         DEPENDS ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/arch/context.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/arch/interrupts.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/arch/signal.hpp
@@ -90,7 +91,7 @@ astia_add_host_unit(
         OUTPUT ${ASTIA_TYPED_LAYOUT}
         COMPILE_OPTIONS
                 -std=c++20 -Wall -Wextra -Werror -pedantic
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/typed_contract_layout.cpp
         DEPENDS ${ASTIA_TYPED_HEADERS})
 add_custom_target(astia_typed_contract_layout_target ALL DEPENDS ${ASTIA_TYPED_LAYOUT})
@@ -105,7 +106,7 @@ astia_add_host_unit(
         OUTPUT ${ASTIA_PCI_BAR_CONFORMANCE}
         COMPILE_OPTIONS
                 -std=c++20 -Wall -Wextra -Werror -pedantic
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/pci_bar_ownership_conformance_test.cpp
         DEPENDS ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp)
 add_custom_target(pci_bar_ownership_conformance_target ALL

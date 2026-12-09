@@ -11,8 +11,8 @@ astia_add_module_object(
                 -fno-stack-protector -fno-omit-frame-pointer -mno-red-zone
                 -mcmodel=large -fno-asynchronous-unwind-tables -fno-use-cxa-atexit
                 -Wall -Wextra -Werror -pedantic
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/devfs.hpp
         COMMENT "Compiling devfs resident boot module")
 add_custom_target(devfs_module ALL DEPENDS ${ASTIA_DEVFS_OBJECT})
