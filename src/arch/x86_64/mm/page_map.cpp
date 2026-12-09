@@ -500,6 +500,13 @@ namespace astia::arch {
     /// Caller holds kernel_slot_lock. A kernel-half top-level entry is shared
     /// with the parent and children by create()/publish_kernel_entry(), so the
     /// table frame it points at must survive while any of them still use it.
+    core::spinlock& page_map::table_lock(usz slot) {
+        // Kernel-half tables are shared between maps through the registry,
+        // so their mutations need the global lock.  User-half tables belong
+        // to this map alone.
+        return slot >= kernel_slot ? kernel_slot_lock : _lock;
+    }
+
     bool page_map::slot_is_shared(usz slot) const {
         const u64 entry = phys_ptr(_root)[slot];
 
@@ -591,7 +598,7 @@ namespace astia::arch {
         bool cached = false;
 
         {
-            interrupt_spinlock_guard guard(kernel_slot_lock);
+            interrupt_spinlock_guard guard(table_lock(slot));
 
             u64* pml4 = root_table(*this);
 
@@ -657,7 +664,7 @@ namespace astia::arch {
         bool cached = false;
 
         {
-            interrupt_spinlock_guard guard(kernel_slot_lock);
+            interrupt_spinlock_guard guard(table_lock(slot));
 
             u64* pml4 = root_table(*this);
 
@@ -711,7 +718,7 @@ namespace astia::arch {
         const usz slot = pml4_index(virt);
 
         {
-            interrupt_spinlock_guard guard(kernel_slot_lock);
+            interrupt_spinlock_guard guard(table_lock(slot));
 
             u64& pml4e = root_table(*this)[slot];
 
@@ -757,7 +764,8 @@ namespace astia::arch {
 
                     mm::kernel_frames().release(pd_frame);
 
-                    if (table_empty(pdpt) && !slot_is_shared(slot)) {
+                    if (table_empty(pdpt) &&
+                        (slot < kernel_slot || !slot_is_shared(slot))) {
                         pml4e = 0;
 
                         mm::kernel_frames().release(pdpt_frame);
@@ -778,34 +786,45 @@ namespace astia::arch {
         if (pml4_index(virt) == recursive_slot)
             return false;
 
-        const u64 pml4e = root_table(*this)[pml4_index(virt)];
+        const usz slot = pml4_index(virt);
 
-        if ((pml4e & entry_present) == 0)
-            return false;
+        bool cached = false;
 
-        const u64 pdpe =
-            next_table(*this, virt, table_level::pdpt, pml4e)[pdpt_index(virt)];
+        {
+            interrupt_spinlock_guard guard(table_lock(slot));
 
-        if ((pdpe & (entry_present | entry_huge)) != entry_present)
-            return false;
+            const u64 pml4e = root_table(*this)[slot];
 
-        const u64 pde = next_table(*this, virt, table_level::pd, pdpe)[pd_index(virt)];
+            if ((pml4e & entry_present) == 0)
+                return false;
 
-        if ((pde & (entry_present | entry_huge)) != entry_present)
-            return false;
+            const u64 pdpe =
+                next_table(*this, virt, table_level::pdpt, pml4e)[pdpt_index(virt)];
 
-        u64& pte = next_table(*this, virt, table_level::pt, pde)[pt_index(virt)];
+            if ((pdpe & (entry_present | entry_huge)) != entry_present)
+                return false;
 
-        const u64 previous = pte;
+            const u64 pde =
+                next_table(*this, virt, table_level::pd, pdpe)[pd_index(virt)];
 
-        if ((previous & entry_present) == 0)
-            return false;
+            if ((pde & (entry_present | entry_huge)) != entry_present)
+                return false;
 
-        const u64 leaf = (previous & address_mask) | to_leaf(flags);
+            u64& pte = next_table(*this, virt, table_level::pt, pde)[pt_index(virt)];
 
-        pte = leaf;
+            const u64 previous = pte;
 
-        commit_leaf_change(*this, virt, previous != leaf);
+            if ((previous & entry_present) == 0)
+                return false;
+
+            const u64 leaf = (previous & address_mask) | to_leaf(flags);
+
+            pte = leaf;
+
+            cached = previous != leaf;
+        }
+
+        commit_leaf_change(*this, virt, cached);
 
         return true;
     }
