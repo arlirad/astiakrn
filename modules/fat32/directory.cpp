@@ -1286,6 +1286,12 @@ namespace astia::fat::directory {
         if (!co_await checked(source.zero_cluster_async(cluster, token)))
             co_return -EIO;
 
+        // The ".." record of a directory directly below the root holds zero,
+        // even on FAT32 where the root itself has a cluster.  mtools and
+        // dosfsck agree on that convention.
+        if (parent == source.root_cluster())
+            parent = 0;
+
         u16 fat_date   = 0;
         u16 fat_time   = 0;
         u8  fat_tenths = 0;
