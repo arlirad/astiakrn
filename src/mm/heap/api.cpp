@@ -18,10 +18,11 @@ namespace astia::mm::heap {
     namespace {
         core::spinlock _lock{};
 
-        u8*      _base     = nullptr;
-        usz      _bytes    = 0;
-        map_fn   _mapper   = nullptr;
-        unmap_fn _unmapper = nullptr;
+        u8*        _base     = nullptr;
+        usz        _bytes    = 0;
+        map_fn     _mapper   = nullptr;
+        unmap_fn   _unmapper = nullptr;
+        prepare_fn _prepare  = nullptr;
 
         // Published to interrupt context: acquire on the reader side pairs
         // with the release stores below, so an IRQ never sees a partially
@@ -69,7 +70,7 @@ namespace astia::mm::heap {
         }
     } // namespace
 
-    void configure(void* base, usz bytes, map_fn map, unmap_fn unmap) {
+    void configure(void* base, usz bytes, map_fn map, unmap_fn unmap, prepare_fn prepare) {
         arch::interrupt_spinlock_guard guard(_lock);
 
         if (_initializing.load(astia::memory_order::acquire))
@@ -83,6 +84,7 @@ namespace astia::mm::heap {
         _bytes    = bytes;
         _mapper   = map;
         _unmapper = unmap;
+        _prepare = prepare;
 
         _large.reset();
         _slabs.reset();
@@ -113,22 +115,14 @@ namespace astia::mm::heap {
 
         const usz bytes = _bytes;
 
-        const map_fn   mapper   = _mapper;
-        const unmap_fn unmapper = _unmapper;
+        const map_fn     mapper   = _mapper;
+        const unmap_fn   unmapper = _unmapper;
+        const prepare_fn prepare = _prepare;
 
         guard.unlock();
 
-        const bool mapped = map_backing(base, bytes, mapper, unmapper);
-
-        arch::interrupt_spinlock_guard publish(_lock);
-
-        _initializing.store(false, astia::memory_order::relaxed);
-
-        if (!mapped)
-            return false;
-
-        // Tiny heaps (several host tests) get the whole window back for large
-        // blocks; the slab arena only pays off once there is room for it.
+        // The VA split is pure arithmetic; compute it before mapping so the
+        // lazy path knows which leaves it still has to back.
         usz arena_bytes = 0;
 
         if (bytes >= 512_kib) {
@@ -145,16 +139,44 @@ namespace astia::mm::heap {
 
         u8* large_start = base;
 
+        bool have_arena = false;
+
         if (arena_bytes >= detail::slab_bytes &&
             reinterpret_cast<usz>(slab_base) + arena_bytes <=
                 reinterpret_cast<usz>(base) + bytes) {
-            _slabs.initialize(slab_base, arena_bytes);
-
+            have_arena  = true;
             large_start = slab_base + arena_bytes;
         }
-        else {
-            _slabs.initialize(nullptr, 0);
+
+        bool mapped = true;
+
+        if (prepare != nullptr) {
+            // Tables for the whole window once.  Slabs take their frames
+            // when carved (leaf installs only); the large region takes its
+            // now because its free list lives in the blocks themselves.
+            mapped = prepare(reinterpret_cast<u64>(base), bytes / page_bytes);
+            if (mapped)
+                mapped = map_backing(large_start,
+                                     reinterpret_cast<usz>(base) + bytes -
+                                         reinterpret_cast<usz>(large_start),
+                                     mapper, unmapper);
         }
+        else {
+            mapped = map_backing(base, bytes, mapper, unmapper);
+        }
+
+        arch::interrupt_spinlock_guard publish(_lock);
+
+        _initializing.store(false, astia::memory_order::relaxed);
+
+        if (!mapped)
+            return false;
+
+        if (have_arena)
+            _slabs.initialize(slab_base, arena_bytes,
+                              prepare != nullptr ? mapper : nullptr);
+        else
+            _slabs.initialize(nullptr, 0);
 
         _large.initialize(large_start, reinterpret_cast<usz>(base) + bytes -
                                            reinterpret_cast<usz>(large_start));
