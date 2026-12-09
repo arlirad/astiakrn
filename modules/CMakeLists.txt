@@ -65,6 +65,7 @@ if(ASTIA_BUILD_TESTS)
             ext4_dir_unit_target
             ext4_journal_unit_target
             fat_unit_target
+            fat_image_tool_target
             eth_unit_target)
 
     astia_count_registered_tests(ASTIA_MODULES_TEST_COUNT
