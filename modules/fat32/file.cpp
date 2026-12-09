@@ -3,11 +3,23 @@
 #include "fat32.hpp"
 
 namespace astia::fat {
+    file::~file() {
+        if (_owner != nullptr)
+            _owner->release_cluster(_node.start_cluster);
+    }
+
     mm::shptr<file> file::create(mount* owner, const node_record& node) {
         if (owner == nullptr || !node.valid)
             return {};
 
-        return mm::share<file>(owner, node);
+        if (!owner->acquire_cluster(node.start_cluster, node.size))
+            return {};
+
+        auto handle = mm::share<file>(owner, node);
+        if (!handle)
+            owner->release_cluster(node.start_cluster);
+
+        return handle;
     }
 
     optional<fs::readable&> file::as_readable() {
@@ -196,6 +208,20 @@ namespace astia::fat {
 
     fs::file_mode file::mode() const {
         return mount::vfs_mode(_node);
+    }
+
+    long file::touch(const fs::file_timestamps& times) {
+        if (_owner == nullptr)
+            return -EBADF;
+
+        return _owner->touch_node(_node, times);
+    }
+
+    core::task<long> file::touch_async(const fs::file_timestamps& times) {
+        if (_owner == nullptr)
+            co_return -EBADF;
+
+        co_return co_await checked(_owner->touch_node_async(_node, times));
     }
 
     fs::file_timestamps file::timestamps() const {

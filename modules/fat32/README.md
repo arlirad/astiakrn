@@ -16,11 +16,19 @@ the kernel filesystem registry from `module_main.cpp`.
   root directory. A source that cannot be opened read-write still mounts
   read-only instead of failing.
 - Unloading unregisters the type; a live mount keeps the module resident.
-- The BPB must be the FAT32 shape: zero fixed root entries, a zero 16-bit FAT
-  size and a 32-bit FAT size. FAT12/FAT16 volumes are rejected (an ESP
-  smaller than ~33 MiB formatted as FAT16 is not mounted). Bytes per sector
-  512..4096, a power-of-two cluster size up to 64 KiB, 1..4 FATs and the
-  volume size fitting the device are validated before any I/O.
+- The BPB shape selects the family: a zero fixed root entry count, a zero
+  16-bit FAT size and a nonzero 32-bit FAT size is FAT32; a nonzero 16-bit
+  FAT size is FAT12 or FAT16, distinguished by the cluster count exactly as
+  the Microsoft specification defines it. All three mount, so a small ESP
+  formatted as FAT16 works. Bytes per sector 512..4096, a power-of-two
+  cluster size up to 64 KiB, 1..4 FATs and the volume size fitting the
+  device are validated before any I/O.
+- When the primary boot sector is unusable the geometry is recovered from
+  the backup boot sector (its BPB pointer, or sector 6), so a damaged sector
+  zero does not lose the ESP.
+- The FAT12/16 root directory is the fixed area between the FATs and the
+  data region; it is enumerated normally but cannot grow. New entries there
+  fail with `-ENOSPC` once it is full.
 
 ## Operations
 
@@ -42,7 +50,9 @@ rename, through the kernel VFS `fs::mount` interface.
   replaces an existing target of the same kind, refusing a non-empty
   directory, a root target, and moving a directory into its own subtree.
 - Timestamps are FAT local-time fields interpreted as UTC, with the
-  documented 2-second write granularity.
+  documented 2-second write granularity. `touch`/`utimensat` set the write
+  time from mtime, the access date from atime, and the creation fields from
+  ctime (FAT has no separate change time).
 
 ## Async model
 
@@ -64,21 +74,33 @@ only when that completion fires.
   `symlink`/`link`/`mkfifo` report `-ENOSYS`; `chown` succeeds as a no-op.
 - `chmod` maps the owner-write bit onto the FAT read-only attribute; other
   permission bits have no on-disk representation.
-- There is no journal. A crash between a directory update and a chain update
-  can need `fsck.fat`; the module writes the entry before freeing data and the
-  new entry before removing the old one on rename.
-- `unlink` frees the chain immediately. An open descriptor to the removed file
-  must not be used afterwards; POSIX deferred-free needs an orphan table the
-  FAT format does not provide (documented limitation, not a crash).
-- The FAT entry high nibble is preserved on write. Cluster chains are walked
-  with a cycle guard and a count bound.
+- There is no journal. Rename publishes the new entry before removing the
+  old one, so a crash can leave a duplicate name for `fsck.fat` to settle.
+- `unlink` defers the chain free while a descriptor still holds it: the
+  directory entry is removed, the chain stays allocated, reads keep working
+  through the open handle, and the last close queues it for release at the
+  next mount operation or unmount. The table is bounded to 64 open chains.
+- Shrinking a file publishes the new size before cutting the FAT, and
+  unlinking removes the entry before freeing, so a crash leaves reclaimable
+  clusters rather than a directory entry pointing at freed blocks. There is
+  still no journal: a crash can require `fsck.fat`, which the test suite
+  runs on the written images.
+- The FAT entry neighbours and the FAT32 high nibble are preserved on write.
+  Cluster chains are walked with a cycle guard and a count bound.
 
 ## Tests
 
-- `fat_unit` (host) formats an in-memory FAT32 image, then exercises BPB
-  validation (including FAT16-shaped and undersized images), FAT reads,
-  cluster allocation/free, short and long-name lookup, enumeration with and
-  without LFN records, directory growth, `"."`/`".."` initialization and
-  removal, timestamp round-trips, and a parking device: a request suspends the
-  coroutine and is resumed only from `service()`, proving the async path
-  really parks instead of blocking.
+- `fat_unit` (host) formats in-memory FAT32, FAT16 and FAT12 images, then
+  exercises BPB validation (all three families, undersized images), FAT
+  reads, cluster allocation/free, short and long-name lookup, enumeration
+  with and without LFN records, directory growth, the fixed FAT12/16 root,
+  `"."`/`".."` initialization and removal, backup-boot recovery, timestamp
+  round-trips, and a parking device: a request suspends the coroutine and is
+  resumed only from `service()`, proving the async path really parks instead
+  of blocking.
+- `astia_fat_vfs_test` (host) mounts through the kernel VFS and exercises
+  read/stat/readdir lifetime, async mount, create/write/rename/remove,
+  mkdir/rmdir, timestamp updates, unlink-while-open, backup-boot recovery, a
+  FAT16 mount with a fixed root, and broken-boot rejection.
+- `fat_vfs_fsck`/`fat_vfs_fsck16` run the VFS tool, dump the FAT32 and FAT16
+  images it wrote, and require `fsck.fat -n` to report them clean.

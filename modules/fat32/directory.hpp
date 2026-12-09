@@ -50,8 +50,10 @@ namespace astia::fat::directory {
         u32     _ordinal       = 0;
         u32     _index         = 0;
         u32     _sector_number = ~u32{0};
+        u32     _fixed_entries = 0;
         u8      _sector[sector_size_max]{};
         bool    _chain_end = false;
+        bool    _fixed     = false;
     };
 
     /// Case-insensitive name lookup in `dir`.  Exposes `out` on a match.
