@@ -1757,3 +1757,28 @@ ASTIA_TEST(driver_manager_rejects_resource_acquisition_during_teardown) {
 
     ASTIA_CHECK(manager.unregister_driver(registered) == 0);
 }
+
+ASTIA_TEST(driver_manager_owner_unbind_releases_resources_before_unregister) {
+    using namespace astia::hw;
+
+    driver_registry manager;
+    typed_state     state;
+    test_driver     driver(state);
+
+    state.probe_kinds[0]   = driver_resource_msix;
+    state.probe_kind_count = 1;
+
+    driver_handle registered{};
+
+    ASTIA_CHECK(manager.register_driver(driver, registered, owner_id{11}) == 0);
+
+    device_handle bound{};
+
+    ASTIA_CHECK(bind_sync(manager, typed_device(49), bound) == 0);
+    ASTIA_CHECK(manager.resources_held(bound) == 1);
+
+    ASTIA_CHECK(unbind_owner_sync(manager, owner_id{11}) == 1);
+    ASTIA_CHECK(state.release_count == 1);
+    ASTIA_CHECK(manager.unregister_owner(owner_id{11}) == 1);
+    ASTIA_CHECK(manager.driver_count() == 0);
+}
