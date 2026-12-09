@@ -18,6 +18,11 @@
 
 extern "C" char              __image_start[];
 extern "C" char              __image_end[];
+extern "C" char              __text_start[];
+extern "C" char              __text_end[];
+extern "C" char              __rodata_start[];
+extern "C" char              __rodata_end[];
+extern "C" char              __data_start[];
 extern "C" char              __stack_bottom[];
 extern "C" char              __stack_top[];
 extern "C" char              __vector_table[];
@@ -134,7 +139,7 @@ namespace {
 
     constexpr page_flags ram_flags =
         page_flags::present | page_flags::writable | page_flags::no_execute;
-    constexpr page_flags image_flags     = page_flags::present | page_flags::writable;
+    constexpr page_flags text_flags      = page_flags::present;
     constexpr page_flags read_only_flags = page_flags::present | page_flags::no_execute;
     constexpr page_flags stack_flags =
         page_flags::present | page_flags::writable | page_flags::no_execute;
@@ -653,8 +658,28 @@ extern "C" [[noreturn]] void astia_aarch64_early_main(astia::u64 entry_x0) {
     if (!map_identity_pages(map, dtb_address, dtb_size, read_only_flags))
         fail(console, "DTB identity mapping failed");
 
-    if (!map_identity_pages(map, image_start, image_size, image_flags))
-        fail(console, "kernel image identity mapping failed");
+    astia::u64 text_end   = 0;
+    astia::u64 rodata_end = 0;
+
+    if (!align_up(reinterpret_cast<astia::u64>(__text_end), policy::page_size,
+                  text_end) ||
+        !align_up(reinterpret_cast<astia::u64>(__rodata_end), policy::page_size,
+                  rodata_end))
+        fail(console, "image section range is invalid");
+
+    const astia::u64 text_start   = reinterpret_cast<astia::u64>(__text_start);
+    const astia::u64 rodata_start = reinterpret_cast<astia::u64>(__rodata_start);
+    const astia::u64 data_start   = reinterpret_cast<astia::u64>(__data_start);
+
+    if (!map_identity_pages(map, text_start, text_end - text_start, text_flags))
+        fail(console, "kernel text identity mapping failed");
+
+    if (!map_identity_pages(map, rodata_start, rodata_end - rodata_start,
+                            read_only_flags))
+        fail(console, "kernel rodata identity mapping failed");
+
+    if (!map_identity_pages(map, data_start, image_end - data_start, stack_flags))
+        fail(console, "kernel data identity mapping failed");
 
     if (!map_identity_pages(map, stack_start, stack_size, stack_flags))
         fail(console, "kernel stack identity mapping failed");

@@ -13,6 +13,10 @@
 
 extern "C" char __vector_table[];
 
+// Bounds of the linked image, from the linker script.
+extern "C" char __kernel_start[];
+extern "C" char __kernel_end[];
+
 namespace {
     using astia::u32;
     using astia::u64;
@@ -213,11 +217,16 @@ extern "C" [[noreturn]] void astia_aarch64_exception_entry(const exception_frame
 
         console.write_line("[PANIC] stack trace:");
 
+        const astia::u64 image_start = reinterpret_cast<astia::u64>(__kernel_start);
+        const astia::u64 image_end   = reinterpret_cast<astia::u64>(__kernel_end);
+
         astia::u64 fp = frame->x[29];
         astia::u64 pc = frame->x[30];
 
         for (astia::u32 depth = 0; depth < 8; ++depth) {
-            if (fp < 0x40000000ull || fp >= 0x50000000ull || (fp & 7u) != 0)
+            // A frame record is two 8-byte words, 16-byte aligned; both reads
+            // must stay inside the image or the panic path faults again.
+            if (fp < image_start || fp > image_end - 16 || (fp & 15u) != 0)
                 break;
 
             console.write("[PANIC]  #");

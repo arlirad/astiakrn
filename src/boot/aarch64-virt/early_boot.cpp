@@ -7,9 +7,15 @@
 #include "board.hpp"
 #include "boot_handoff.hpp"
 #include "console.hpp"
+#include "pl011.hpp"
 
 extern "C" char __image_start[];
 extern "C" char __image_end[];
+extern "C" char __text_start[];
+extern "C" char __text_end[];
+extern "C" char __rodata_start[];
+extern "C" char __rodata_end[];
+extern "C" char __data_start[];
 extern "C" char __stack_bottom[];
 extern "C" char __stack_top[];
 extern "C" char __vector_table[];
@@ -28,7 +34,7 @@ namespace astia::boot::aarch64::virt::early {
 
         constexpr page_flags ram_flags =
             page_flags::present | page_flags::writable | page_flags::no_execute;
-        constexpr page_flags image_flags = page_flags::present | page_flags::writable;
+        constexpr page_flags text_flags = page_flags::present;
         constexpr page_flags stack_flags =
             page_flags::present | page_flags::writable | page_flags::no_execute;
         constexpr page_flags read_only_flags =
@@ -132,6 +138,27 @@ namespace astia::boot::aarch64::virt::early {
             return true;
         }
 
+        /// Map exactly [base, base+size) page by page, overriding whichever
+        /// block mapping covered it before.
+        [[nodiscard]] bool map_pages(page_map& map, u64 base, u64 size,
+                                     page_flags flags) {
+            if (size == 0)
+                return true;
+
+            const u64 start = align_down(base, page_size);
+            u64       end   = 0;
+
+            if (!align_up(base + size, page_size, end) || end <= start)
+                return false;
+
+            for (u64 address = start; address < end; address += page_size) {
+                if (!map.map_4k(address, address, flags))
+                    return false;
+            }
+
+            return true;
+        }
+
         constexpr u64 dtb_magic = 0xd00dfeedull;
 
         /// A boot protocol may hand over the FDT pointer in x0; trust it only
@@ -165,6 +192,11 @@ namespace astia::boot::aarch64::virt::early {
         if (parse_error != fdt::error::none)
             return false;
 
+        astia::plat::aarch64_virt::pl011_uart console{
+            st.parsed.console.base != 0 ? st.parsed.console.base : pl011_base};
+
+        console.initialize(st.parsed.console.clock_hz);
+
         st.map = page_map::create();
 
         if (!st.map.valid())
@@ -193,7 +225,19 @@ namespace astia::boot::aarch64::virt::early {
 
         const u64 image_size = image_end - image_start;
 
-        if (!map_region(st.map, image_start, image_size, image_flags))
+        const u64 text_start   = reinterpret_cast<u64>(__text_start);
+        const u64 text_end     = reinterpret_cast<u64>(__text_end);
+        const u64 rodata_start = reinterpret_cast<u64>(__rodata_start);
+        const u64 rodata_end   = reinterpret_cast<u64>(__rodata_end);
+        const u64 data_start   = reinterpret_cast<u64>(__data_start);
+
+        // The image is mapped by permission: text read-only executable,
+        // rodata read-only non-executable, data/bss/stack writable
+        // non-executable.
+        if (!map_pages(st.map, text_start, text_end - text_start, text_flags) ||
+            !map_pages(st.map, rodata_start, rodata_end - rodata_start,
+                       read_only_flags) ||
+            !map_pages(st.map, data_start, image_end - data_start, stack_flags))
             return false;
 
         const u64 stack_start =

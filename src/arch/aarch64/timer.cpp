@@ -31,6 +31,15 @@ namespace astia::arch::aarch64::timer {
             __asm__ volatile("msr cntp_tval_el0, %0" : : "r"(u64{value}) : "memory");
             isb();
         }
+
+        void write_compare(u64 value) {
+            __asm__ volatile("msr cntp_cval_el0, %0" : : "r"(value) : "memory");
+            isb();
+        }
+
+        /// Comparator value of the next periodic expiry.  Re-arming advances
+        /// it by exactly one period, so handler latency never accumulates.
+        u64 next_compare = 0;
     } // namespace
 
     const char* describe(error value) {
@@ -50,8 +59,22 @@ namespace astia::arch::aarch64::timer {
         if (!valid_interval(ticks))
             return error::interval_unrepresentable;
 
+        const u64 now = read_count();
+
+        if (next_compare == 0) {
+            next_compare = now + ticks;
+        }
+        else {
+            next_compare += ticks;
+
+            // The handler ran more than a period late: skip the missed
+            // periods instead of firing a burst of back-to-back interrupts.
+            if (next_compare <= now)
+                next_compare = now + ticks;
+        }
+
         write_control(ctl_disabled_masked);
-        write_tval(ticks);
+        write_compare(next_compare);
         write_control(ctl_enable);
 
         control = read_control();
@@ -95,6 +118,8 @@ namespace astia::arch::aarch64::timer {
     void disable_and_clear() {
         write_control(ctl_disabled_masked);
         write_tval(tval_max_positive);
+
+        next_compare = 0;
     }
 
     u32 read_control() {

@@ -103,8 +103,10 @@ namespace astia::arch {
         /// Map one 2 MiB page. Fails if a 4 KiB table already covers `virt`.
         bool map_2m(vaddr_t virt, paddr_t phys, page_flags flags);
 
-        /// Remove a 4 KiB mapping of *this* map. 2 MiB mappings are not
-        /// touched (false); the parent's mappings are never touched.
+        /// Remove the mapping covering `virt` from *this* map: a 4 KiB page,
+        /// or a whole 2 MiB/1 GiB block when `virt` is block-aligned.  A page
+        /// inside a block splits the block first.  The parent's mappings are
+        /// never touched.
         bool unmap(vaddr_t virt);
 
         bool protect_4k(vaddr_t virt, page_flags flags);
