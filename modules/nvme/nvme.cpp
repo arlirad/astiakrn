@@ -12,6 +12,7 @@
 #include <astia/mm/dma_buffer.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/module.hpp>
+#include <astia/proc/user_mem.hpp>
 
 #include "nvme_protocol.hpp"
 
@@ -1306,11 +1307,11 @@ namespace {
             if (!begin_sync(cid))
                 return -16;
 
-            sync_request*            pending  = find_sync(cid);
-            astia::u64               physical = 0;
-            astia::module::user_pin* token    = nullptr;
+            sync_request*          pending  = find_sync(cid);
+            astia::u64             physical = 0;
+            astia::proc::user_pin* token    = nullptr;
 
-            if (!astia::module::pin_user_write(buffer, length, &physical, &token)) {
+            if (!astia::proc::pin_user_write(buffer, length, &physical, &token)) {
                 end_sync(cid);
 
                 return -14;
@@ -1318,7 +1319,7 @@ namespace {
 
             const bool direct = nvme_protocol::fits_one_page(physical, length);
             if (!direct) {
-                astia::module::unpin(token);
+                astia::proc::unpin(token);
 
                 token = nullptr;
 
@@ -1340,7 +1341,7 @@ namespace {
                 end_sync(cid);
 
                 if (token != nullptr)
-                    astia::module::unpin(token);
+                    astia::proc::unpin(token);
 
                 return -22;
             }
@@ -1358,14 +1359,14 @@ namespace {
                 sync_request* done = find_sync(cid);
 
                 if (done == nullptr ||
-                    !astia::module::copy_out(buffer, length, done->bounce.data()))
+                    !astia::proc::copy_out(buffer, length, done->bounce.data()))
                     result = -14;
             }
 
             const bool dma_safe = finish_sync(cid);
 
             if (token != nullptr && dma_safe)
-                astia::module::unpin(token);
+                astia::proc::unpin(token);
 
             return result;
         }
@@ -1380,11 +1381,11 @@ namespace {
             if (!begin_sync(cid))
                 return -16;
 
-            sync_request*            pending  = find_sync(cid);
-            astia::u64               physical = 0;
-            astia::module::user_pin* token    = nullptr;
+            sync_request*          pending  = find_sync(cid);
+            astia::u64             physical = 0;
+            astia::proc::user_pin* token    = nullptr;
 
-            if (!astia::module::pin_user_read(buffer, length, &physical, &token)) {
+            if (!astia::proc::pin_user_read(buffer, length, &physical, &token)) {
                 end_sync(cid);
 
                 return -14;
@@ -1392,7 +1393,7 @@ namespace {
 
             const bool direct = nvme_protocol::fits_one_page(physical, length);
             if (!direct) {
-                astia::module::unpin(token);
+                astia::proc::unpin(token);
 
                 token = nullptr;
 
@@ -1421,7 +1422,7 @@ namespace {
                 end_sync(cid);
 
                 if (token != nullptr)
-                    astia::module::unpin(token);
+                    astia::proc::unpin(token);
 
                 return -22;
             }
@@ -1436,7 +1437,7 @@ namespace {
             const bool     dma_safe = finish_sync(cid);
 
             if (token != nullptr && dma_safe)
-                astia::module::unpin(token);
+                astia::proc::unpin(token);
 
             return status == 0 ? static_cast<long>(length) : -5;
         }

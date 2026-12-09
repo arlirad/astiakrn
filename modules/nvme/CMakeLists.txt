@@ -16,6 +16,7 @@ set(ASTIA_NVME_COMMON_DEPENDS
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/core/task.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/core/resume_queue.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/proc/user_mem.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/mm/shptr.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/io.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/mm/dma_buffer.hpp
@@ -69,6 +70,7 @@ astia_add_host_unit(
                 ${CMAKE_CURRENT_SOURCE_DIR}/nvme_protocol.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/io.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/proc/user_mem.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/mm/dma_buffer.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/hw/pci.hpp)
 add_custom_target(nvme_teardown_target ALL DEPENDS ${ASTIA_NVME_TEARDOWN_UNIT})
@@ -89,6 +91,7 @@ astia_add_host_unit(
                 ${CMAKE_CURRENT_SOURCE_DIR}/nvme_protocol.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/io.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/proc/user_mem.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/mm/dma_buffer.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/hw/pci.hpp)
 add_custom_target(nvme_start_target ALL DEPENDS ${ASTIA_NVME_START_UNIT})
@@ -109,6 +112,7 @@ astia_add_host_unit(
                 ${CMAKE_CURRENT_SOURCE_DIR}/nvme_protocol.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/io.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/proc/user_mem.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/mm/dma_buffer.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/hw/pci.hpp)
 add_custom_target(nvme_async_target ALL DEPENDS ${ASTIA_NVME_ASYNC_UNIT})
