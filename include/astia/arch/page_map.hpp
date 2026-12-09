@@ -1,6 +1,7 @@
 #pragma once
 
 #include <astia/common.hpp>
+#include <astia/core/spinlock.hpp>
 
 namespace astia::arch {
     /// Attributes for a mapping. The values are abstract (arch-neutral);
@@ -131,10 +132,17 @@ namespace astia::arch {
         void publish_kernel_entry_locked(usz slot, u64 entry);
         bool slot_is_shared(usz slot) const;
 
+        /// Serialises this map's own (user-half) tables.  The kernel half is
+        /// shared between maps through the parent/child registry, so it keeps
+        /// using the global kernel-slot lock instead; the two are never held
+        /// together.
+        core::spinlock& table_lock(usz slot);
+
         paddr_t         _root         = 0;
         const page_map* _parent       = nullptr;
         page_map*       _first_child  = nullptr;
         page_map*       _next_sibling = nullptr;
+        core::spinlock  _lock;
     };
 
     /// The kernel's own address space, installed by the arch paging init

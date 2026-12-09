@@ -1676,6 +1676,18 @@ astia_add_arena_test(astia_page_map_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
 )
+# Manual page-map benchmark; disabled in CTest, run directly with setarch -R.
+astia_add_arena_test(astia_page_map_bench
+        page_map_bench.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/page_map.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
+)
+target_link_libraries(astia_page_map_bench PRIVATE Threads::Threads)
+set_tests_properties(astia_page_map_bench PROPERTIES
+        DISABLED TRUE
+        LABELS "bench;manual"
+)
 astia_add_arena_test(astia_image_map_test
         image_map_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/boot/image_map.cpp
