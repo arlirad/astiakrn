@@ -76,6 +76,20 @@ namespace {
         void await_resume() const noexcept {}
     };
 
+    struct typed_state;
+
+    struct release_record {
+        typed_state*               state = nullptr;
+        astia::hw::driver_resource kind{};
+        int                        index = 0;
+    };
+
+    struct released_resource {
+        astia::hw::driver_resource kind{};
+        int                        index        = 0;
+        int                        remove_calls = 0;
+    };
+
     struct typed_state {
         astia::u32     match_value        = 0;
         astia::i64     probe_result       = 0;
@@ -92,7 +106,36 @@ namespace {
         suspend_gate*  remove_gate        = nullptr;
         suspend_gate*  probe_gate         = nullptr;
         suspend_gate*  start_gate         = nullptr;
+
+        astia::hw::driver_resource probe_kinds[20]{};
+        int                        probe_kind_count = 0;
+        astia::hw::driver_resource start_kinds[20]{};
+        int                        start_kind_count   = 0;
+        int                        release_in_remove  = 0;
+        int                        release_refusals   = 0;
+        int                        released_twice     = 0;
+        bool                       acquire_in_stop    = false;
+        astia::error_t             stop_acquire_error = astia::error_t::enone;
+        astia::error_t             acquire_error      = astia::error_t::enone;
+
+        release_record             records[20]{};
+        astia::hw::resource_handle handles[20]{};
+        int                        acquire_count = 0;
+        released_resource          released[20]{};
+        int                        release_count = 0;
     };
+
+    void release_tracked(void* context) {
+        auto* record = static_cast<release_record*>(context);
+
+        typed_state& state = *record->state;
+
+        state.released[state.release_count].kind         = record->kind;
+        state.released[state.release_count].index        = record->index;
+        state.released[state.release_count].remove_calls = state.remove_calls;
+
+        ++state.release_count;
+    }
 
     class test_driver final : public astia::hw::driver {
         public:
@@ -109,8 +152,11 @@ namespace {
             return state_.match_value == 0 || state_.match_value == value.value();
         }
 
-        astia::core::task<astia::i64> probe(const astia::hw::device_info&) override {
+        astia::core::task<astia::i64> probe(const astia::hw::device_info&,
+                                            astia::hw::resource_scope& scope) override {
             ++state_.probe_calls;
+
+            acquire(scope, state_.probe_kinds, state_.probe_kind_count);
 
             if (state_.probe_gate != nullptr)
                 co_await *state_.probe_gate;
@@ -118,8 +164,11 @@ namespace {
             co_return state_.probe_result;
         }
 
-        astia::core::task<astia::i64> start(const astia::hw::device_info&) override {
+        astia::core::task<astia::i64> start(const astia::hw::device_info&,
+                                            astia::hw::resource_scope& scope) override {
             ++state_.start_calls;
+
+            acquire(scope, state_.start_kinds, state_.start_kind_count);
 
             if (state_.start_gate != nullptr)
                 co_await *state_.start_gate;
@@ -127,13 +176,37 @@ namespace {
             co_return state_.start_result;
         }
 
-        astia::core::task<void> stop(const astia::hw::device_info&) override {
+        astia::core::task<void> stop(const astia::hw::device_info&,
+                                     astia::hw::resource_scope& scope) override {
             ++state_.stop_calls;
+
+            if (state_.acquire_in_stop) {
+                auto handle = scope.acquire(astia::hw::driver_resource_async,
+                                            {&release_tracked, nullptr});
+
+                state_.stop_acquire_error = handle ? astia::error_t::enone : handle.error;
+            }
+
             co_return astia::error_t::enone;
         }
 
-        astia::core::task<void> remove(const astia::hw::device_info&) override {
+        astia::core::task<void> remove(const astia::hw::device_info&,
+                                       astia::hw::resource_scope& scope) override {
             ++state_.remove_calls;
+
+            for (int i = 0; i < state_.release_in_remove && i < state_.acquire_count;
+                 ++i) {
+                if (!scope.release(state_.handles[i])) {
+                    ++state_.release_refusals;
+
+                    continue;
+                }
+
+                if (scope.release(state_.handles[i]))
+                    ++state_.released_twice;
+                else
+                    ++state_.release_refusals;
+            }
 
             if (state_.remove_gate != nullptr)
                 co_await *state_.remove_gate;
@@ -154,6 +227,29 @@ namespace {
         }
 
         private:
+        void acquire(astia::hw::resource_scope& scope,
+                     const astia::hw::driver_resource (&kinds)[20], int count) {
+            for (int i = 0; i < count; ++i) {
+                release_record& record = state_.records[state_.acquire_count];
+
+                record.state = &state_;
+                record.kind  = kinds[i];
+                record.index = state_.acquire_count;
+
+                auto handle = scope.acquire(kinds[i], {&release_tracked, &record});
+
+                if (!handle) {
+                    state_.acquire_error = handle.error;
+
+                    continue;
+                }
+
+                state_.handles[state_.acquire_count] = handle.value;
+
+                ++state_.acquire_count;
+            }
+        }
+
         typed_state& state_;
         const char*  name_;
     };
@@ -1368,6 +1464,296 @@ ASTIA_TEST(driver_manager_concurrent_bind_yields_one_winner) {
         ASTIA_CHECK(winners == 1);
         ASTIA_CHECK(manager.device_count() == 0);
     }
+
+    ASTIA_CHECK(manager.unregister_driver(registered) == 0);
+}
+
+ASTIA_TEST(driver_manager_releases_tracked_resources_in_teardown_order) {
+    using namespace astia::hw;
+
+    driver_registry manager;
+    typed_state     state;
+    test_driver     driver(state);
+
+    state.probe_kinds[0]   = driver_resource_mmio;
+    state.probe_kinds[1]   = driver_resource_irq;
+    state.probe_kinds[2]   = driver_resource_device_file;
+    state.probe_kinds[3]   = driver_resource_async;
+    state.probe_kinds[4]   = driver_resource_irq;
+    state.probe_kind_count = 5;
+
+    driver_handle registered{};
+
+    ASTIA_CHECK(manager.register_driver(driver, registered) == 0);
+
+    device_handle bound{};
+
+    ASTIA_CHECK(bind_sync(manager, typed_device(40), bound) == 0);
+    ASTIA_CHECK(manager.resources_held(bound) == 5);
+    ASTIA_CHECK(state.release_count == 0);
+
+    ASTIA_CHECK(unbind_sync(manager, bound) == 0);
+
+    ASTIA_CHECK(state.release_count == 5);
+    ASTIA_CHECK(state.released[0].kind == driver_resource_device_file);
+    ASTIA_CHECK(state.released[1].kind == driver_resource_async);
+    ASTIA_CHECK(state.released[2].kind == driver_resource_irq);
+    ASTIA_CHECK(state.released[2].index == 4);
+    ASTIA_CHECK(state.released[3].kind == driver_resource_irq);
+    ASTIA_CHECK(state.released[3].index == 1);
+    ASTIA_CHECK(state.released[4].kind == driver_resource_mmio);
+
+    for (int i = 0; i < state.release_count; ++i) {
+        ASTIA_CHECK(state.released[i].remove_calls == 1);
+    }
+
+    ASTIA_CHECK(manager.resources_held(bound) == 0);
+    ASTIA_CHECK(manager.unregister_driver(registered) == 0);
+}
+
+ASTIA_TEST(driver_manager_rolls_back_tracked_resources_on_probe_failure) {
+    using namespace astia::hw;
+
+    driver_registry manager;
+    typed_state     state;
+    test_driver     driver(state);
+
+    state.probe_result     = -EIO;
+    state.probe_kinds[0]   = driver_resource_dma;
+    state.probe_kinds[1]   = driver_resource_irq;
+    state.probe_kind_count = 2;
+
+    driver_handle registered{};
+
+    ASTIA_CHECK(manager.register_driver(driver, registered) == 0);
+
+    device_handle bound{};
+
+    ASTIA_CHECK(bind_sync(manager, typed_device(41), bound) == -EIO);
+    ASTIA_CHECK(!bound.valid());
+    ASTIA_CHECK(manager.device_count() == 0);
+    ASTIA_CHECK(state.release_count == 2);
+    ASTIA_CHECK(state.released[0].kind == driver_resource_irq);
+    ASTIA_CHECK(state.released[1].kind == driver_resource_dma);
+
+    // Probe failure runs no remove(), so the hooks ran against a live frame.
+    ASTIA_CHECK(state.released[0].remove_calls == 0);
+
+    ASTIA_CHECK(manager.unregister_driver(registered) == 0);
+}
+
+ASTIA_TEST(driver_manager_rolls_back_tracked_resources_on_start_failure) {
+    using namespace astia::hw;
+
+    driver_registry manager;
+    typed_state     state;
+    test_driver     driver(state);
+
+    state.probe_kinds[0]   = driver_resource_mmio;
+    state.probe_kind_count = 1;
+    state.start_kinds[0]   = driver_resource_dma;
+    state.start_kind_count = 1;
+    state.start_result     = -ENOMEM;
+
+    driver_handle registered{};
+
+    ASTIA_CHECK(manager.register_driver(driver, registered) == 0);
+
+    device_handle bound{};
+
+    ASTIA_CHECK(bind_sync(manager, typed_device(42), bound) == -ENOMEM);
+    ASTIA_CHECK(!bound.valid());
+    ASTIA_CHECK(state.stop_calls == 1);
+    ASTIA_CHECK(state.remove_calls == 1);
+    ASTIA_CHECK(state.release_count == 2);
+    ASTIA_CHECK(state.released[0].kind == driver_resource_dma);
+    ASTIA_CHECK(state.released[1].kind == driver_resource_mmio);
+    ASTIA_CHECK(manager.device_count() == 0);
+
+    ASTIA_CHECK(manager.unregister_driver(registered) == 0);
+}
+
+ASTIA_TEST(driver_manager_releases_tracked_resources_when_bind_task_destroyed) {
+    using namespace astia::hw;
+
+    driver_registry manager;
+    typed_state     state;
+    test_driver     driver(state);
+
+    suspend_gate gate;
+
+    state.probe_gate       = &gate;
+    state.probe_kinds[0]   = driver_resource_mmio;
+    state.probe_kinds[1]   = driver_resource_dma;
+    state.probe_kind_count = 2;
+
+    driver_handle registered{};
+
+    ASTIA_CHECK(manager.register_driver(driver, registered) == 0);
+
+    device_handle bound{};
+
+    {
+        auto task = manager.bind_device(typed_device(43), bound);
+
+        task.resume();
+
+        ASTIA_CHECK(!task.done());
+        ASTIA_CHECK(manager.device_count() == 1);
+        ASTIA_CHECK(manager.resources_held(device_handle{1}) == 2);
+    }
+
+    ASTIA_CHECK(!bound.valid());
+    ASTIA_CHECK(manager.device_count() == 0);
+    ASTIA_CHECK(state.release_count == 2);
+    ASTIA_CHECK(state.released[0].kind == driver_resource_dma);
+    ASTIA_CHECK(state.released[1].kind == driver_resource_mmio);
+
+    ASTIA_CHECK(manager.unregister_driver(registered) == 0);
+}
+
+ASTIA_TEST(driver_manager_refuses_undeclared_resource_class) {
+    using namespace astia::hw;
+
+    driver_registry manager;
+    typed_state     state;
+    test_driver     driver(state);
+
+    state.probe_kinds[0]   = driver_resource_mmio;
+    state.probe_kind_count = 1;
+
+    driver_handle registered{};
+
+    ASTIA_CHECK(manager.register_driver(driver, registered, kernel_owner,
+                                        driver_resource_irq) == 0);
+
+    device_handle bound{};
+
+    ASTIA_CHECK(bind_sync(manager, typed_device(44), bound) == 0);
+    ASTIA_CHECK(state.acquire_error == astia::error_t::eperm);
+    ASTIA_CHECK(manager.resources_held(bound) == 0);
+    ASTIA_CHECK(state.release_count == 0);
+
+    ASTIA_CHECK(unbind_sync(manager, bound) == 0);
+    ASTIA_CHECK(manager.unregister_driver(registered) == 0);
+}
+
+ASTIA_TEST(driver_manager_bounds_tracked_resources_per_binding) {
+    using namespace astia::hw;
+
+    driver_registry manager;
+    typed_state     state;
+    test_driver     driver(state);
+
+    constexpr int capacity = static_cast<int>(driver_registry::max_resources_per_binding);
+
+    for (int i = 0; i < capacity + 1; ++i) {
+        state.probe_kinds[i] = driver_resource_irq;
+    }
+
+    state.probe_kind_count = capacity + 1;
+
+    driver_handle registered{};
+
+    ASTIA_CHECK(manager.register_driver(driver, registered) == 0);
+
+    device_handle bound{};
+
+    ASTIA_CHECK(bind_sync(manager, typed_device(45), bound) == 0);
+    ASTIA_CHECK(state.acquire_count == capacity);
+    ASTIA_CHECK(state.acquire_error == astia::error_t::enospc);
+    ASTIA_CHECK(manager.resources_held(bound) == capacity);
+
+    ASTIA_CHECK(unbind_sync(manager, bound) == 0);
+    ASTIA_CHECK(state.release_count == capacity);
+    ASTIA_CHECK(manager.unregister_driver(registered) == 0);
+}
+
+ASTIA_TEST(driver_manager_keeps_tracked_resources_when_remove_is_refused) {
+    using namespace astia::hw;
+
+    driver_registry manager;
+    typed_state     state;
+    test_driver     driver(state);
+
+    state.probe_kinds[0]   = driver_resource_irq;
+    state.probe_kinds[1]   = driver_resource_dma;
+    state.probe_kind_count = 2;
+
+    driver_handle registered{};
+
+    ASTIA_CHECK(manager.register_driver(driver, registered) == 0);
+
+    device_handle bound{};
+
+    ASTIA_CHECK(bind_sync(manager, typed_device(46), bound) == 0);
+
+    state.remove_error = astia::error_t::ebusy;
+
+    ASTIA_CHECK(unbind_sync(manager, bound) == -EBUSY);
+    ASTIA_CHECK(state.release_count == 0);
+    ASTIA_CHECK(manager.resources_held(bound) == 2);
+    ASTIA_CHECK(manager.valid(bound));
+
+    state.remove_error = astia::error_t::enone;
+
+    ASTIA_CHECK(unbind_sync(manager, bound) == 0);
+    ASTIA_CHECK(state.release_count == 2);
+    ASTIA_CHECK(manager.unregister_driver(registered) == 0);
+}
+
+ASTIA_TEST(driver_manager_early_resource_release_is_exactly_once) {
+    using namespace astia::hw;
+
+    driver_registry manager;
+    typed_state     state;
+    test_driver     driver(state);
+
+    state.probe_kinds[0]    = driver_resource_irq;
+    state.probe_kinds[1]    = driver_resource_dma;
+    state.probe_kind_count  = 2;
+    state.release_in_remove = 1;
+
+    driver_handle registered{};
+
+    ASTIA_CHECK(manager.register_driver(driver, registered) == 0);
+
+    device_handle bound{};
+
+    ASTIA_CHECK(bind_sync(manager, typed_device(47), bound) == 0);
+
+    ASTIA_CHECK(unbind_sync(manager, bound) == 0);
+    ASTIA_CHECK(state.release_count == 2);
+    ASTIA_CHECK(state.release_refusals == 1);
+    ASTIA_CHECK(state.released_twice == 0);
+
+    // The early release ran from remove(); the teardown release of the other
+    // handle ran after it.
+    ASTIA_CHECK(state.released[0].index == 0);
+    ASTIA_CHECK(state.released[1].index == 1);
+
+    ASTIA_CHECK(manager.unregister_driver(registered) == 0);
+}
+
+ASTIA_TEST(driver_manager_rejects_resource_acquisition_during_teardown) {
+    using namespace astia::hw;
+
+    driver_registry manager;
+    typed_state     state;
+    test_driver     driver(state);
+
+    state.acquire_in_stop = true;
+
+    driver_handle registered{};
+
+    ASTIA_CHECK(manager.register_driver(driver, registered) == 0);
+
+    device_handle bound{};
+
+    ASTIA_CHECK(bind_sync(manager, typed_device(48), bound) == 0);
+    ASTIA_CHECK(unbind_sync(manager, bound) == 0);
+    ASTIA_CHECK(state.stop_acquire_error == astia::error_t::enoent);
+    ASTIA_CHECK(state.release_count == 0);
 
     ASTIA_CHECK(manager.unregister_driver(registered) == 0);
 }
