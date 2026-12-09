@@ -145,6 +145,7 @@ if(ASTIA_USB_CPIO AND ASTIA_USB_GRUB_FILE AND ASTIA_USB_GRUB_MKRESCUE
                     MODULE=${ASTIA_USB_OBJECT}
                     SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
                     INCLUDE_DIR=${ASTIA_KERNEL_SOURCE_DIR}/include
+                    ARCH_INCLUDE_DIR=${ASTIA_ARCH_INCLUDE_DIR}
                     CC=${CMAKE_C_COMPILER}
                     CPIO=${ASTIA_USB_CPIO}
                     GRUB_FILE=${ASTIA_USB_GRUB_FILE}
