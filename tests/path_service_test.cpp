@@ -11,7 +11,7 @@
 
 #include <astia/api/errno.h>
 #include <astia/fs.hpp>
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 
 #include "../src/fs/path_service.hpp"

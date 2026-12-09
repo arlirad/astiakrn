@@ -1,6 +1,6 @@
 #include <astia/api/errno.h>
 #include <astia/mm/dma_buffer.hpp>
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 
 namespace astia::mm {
     dma_buffer::dma_buffer(dma_buffer&& other) noexcept
@@ -40,7 +40,7 @@ namespace astia::mm {
 
         const u64 physical = kernel_frames().alloc(pages, flags, physical_limit);
 
-        if (physical == frame_allocator::invalid_frame)
+        if (physical == allocator::invalid_frame)
             return false;
 
         void* address = kernel_frames().to_virt(physical);

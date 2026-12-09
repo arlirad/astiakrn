@@ -6,7 +6,7 @@
 #include <astia/hw/pci.hpp>
 #include <astia/init.hpp>
 #include <astia/memory.hpp>
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 #include <astia/mm/memory_map.hpp>
 

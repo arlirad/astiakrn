@@ -30,7 +30,7 @@
 #include <astia/api/errno.h>
 #include <astia/api/syscalls.h>
 #include <astia/mm/address_space.hpp>
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 
 #include "support/test.hpp"
 
@@ -156,10 +156,10 @@ namespace astia::mm {
         return false;
     }
 
-    frame_allocator& kernel_frames() {
+    allocator& kernel_frames() {
         ++address_space_probes;
 
-        static frame_allocator instance;
+        static allocator instance;
 
         return instance;
     }

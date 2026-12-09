@@ -1,3 +1,4 @@
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/iovec.hpp>
 
 namespace astia::mm {
@@ -162,7 +163,7 @@ namespace astia::mm {
 
     u64 iovec::physical() {
         if (_remaining == 0 || _index >= _count || !_segments[_index].frames.valid())
-            return frame_allocator::invalid_frame;
+            return allocator::invalid_frame;
 
         pinned_segment& segment = _segments[_index];
 
@@ -170,8 +171,8 @@ namespace astia::mm {
 
         const u64 frame = segment.frames.phys(byte / phys_region::frame_size);
 
-        if (frame == frame_allocator::invalid_frame)
-            return frame_allocator::invalid_frame;
+        if (frame == allocator::invalid_frame)
+            return allocator::invalid_frame;
 
         return frame + static_cast<u64>(byte % phys_region::frame_size);
     }

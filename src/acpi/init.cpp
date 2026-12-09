@@ -10,7 +10,7 @@
 #include <astia/init.hpp>
 #include <astia/log.hpp>
 #include <astia/memory.hpp>
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 #include <astia/plat/firmware.hpp>
 #include <astia/shutdown.hpp>
@@ -572,7 +572,7 @@ namespace astia::acpi {
             if (released != 0)
                 logs::info("reclaimed %llu KiB reclaimable memory",
                            static_cast<unsigned long long>(
-                               released * astia::mm::frame_allocator::frame_size / 1024));
+                               released * astia::mm::allocator::frame_size / 1024));
 
             co_return astia::error_t::enone;
         }

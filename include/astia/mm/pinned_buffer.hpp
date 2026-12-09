@@ -85,7 +85,7 @@ namespace astia::mm {
         /// and an already-materialized lazy page, takes a fast path that
         /// does not allocate or take the region lock.
         ///
-        /// frame_allocator::invalid_frame for an index outside
+        /// allocator::invalid_frame for an index outside
         /// [0, pages()) — the index is checked before the page arithmetic,
         /// so a rejected access never names a frame, not even a wrapped
         /// one — and for a lazy page that could not be materialized.
