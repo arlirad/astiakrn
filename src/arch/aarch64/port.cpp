@@ -74,10 +74,12 @@ namespace astia::arch {
         // threads (services, forks) come from the heap: a fixed pool of eight
         // runs out as soon as a few processes are alive and makes fork fail
         // with EAGAIN.
+#if defined(ASTIA_AARCH64_GENERIC)
         if (mm::heap::ready()) {
             if (context* value = new context{})
                 return value;
         }
+#endif
 
         for (u32 index = 0; index < context_pool_size; ++index) {
             if (!context_pool_used[index]) {
@@ -152,7 +154,9 @@ namespace astia::arch {
             }
         }
 
+#if defined(ASTIA_AARCH64_GENERIC)
         delete value;
+#endif
     }
 
     // aarch64 (48-bit translation, TTBR1): the high half covers
