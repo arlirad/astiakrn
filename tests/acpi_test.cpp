@@ -25,6 +25,7 @@ namespace astia::log::detail {
 
 namespace {
     using astia::operator""_kib;
+
     void* host_allocate(void*, astia::usz bytes) {
         return std::malloc(bytes);
     }
