@@ -76,5 +76,7 @@ namespace astia::boot::aarch64::virt {
         char             cmdline[cmdline_capacity]{}; ///< /chosen/bootargs.
         u64              initrd_start = 0;            ///< /chosen/linux,initrd-start.
         u64              initrd_end   = 0;            ///< /chosen/linux,initrd-end.
+        u8               rng_seed[32]{};              ///< /chosen/rng-seed.
+        u32              rng_seed_length = 0;
     };
 } // namespace astia::boot::aarch64::virt
