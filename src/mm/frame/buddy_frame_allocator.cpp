@@ -1,6 +1,7 @@
+#include "buddy_frame_allocator.hpp"
+
 #include <astia/bit.hpp>
 #include <astia/memory.hpp>
-#include <astia/mm/buddy_frame_allocator.hpp>
 
 // Provided by the linker script (cmake/linker/virt-x86_64.ld).
 extern "C" char __kernel_start[];

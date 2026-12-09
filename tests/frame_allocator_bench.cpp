@@ -16,7 +16,7 @@
 //   setarch -R build-buddy/tests/astia_buddy_frame_bench
 
 #if defined(ASTIA_BENCH_BUDDY)
-#include <astia/mm/buddy_frame_allocator.hpp>
+#include "frame/buddy_frame_allocator.hpp"
 #define ASTIA_BENCH_NAME "buddy"
 #else
 #include <astia/mm/frame_allocator.hpp>
