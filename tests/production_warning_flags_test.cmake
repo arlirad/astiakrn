@@ -19,7 +19,7 @@ elseif(ASTIA_MODE STREQUAL "module_cxx")
                     -fno-pic -fno-pie -fno-exceptions -fno-rtti -fno-threadsafe-statics
                     -fno-stack-protector -fno-omit-frame-pointer -mno-red-zone
                     -mcmodel=large -fno-asynchronous-unwind-tables -Wall -Wextra -Werror
-                    -pedantic "-I${ASTIA_KERNEL_INCLUDE}" -c "${ASTIA_SOURCE}" -o "${ASTIA_OUTPUT}"
+                    -pedantic "-I${ASTIA_KERNEL_INCLUDE}" "-I${ASTIA_KERNEL_INCLUDE}/arch/${ASTIA_ARCH}" -c "${ASTIA_SOURCE}" -o "${ASTIA_OUTPUT}"
             RESULT_VARIABLE result
             OUTPUT_VARIABLE output
             ERROR_VARIABLE error)
