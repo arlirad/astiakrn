@@ -136,9 +136,9 @@ namespace astia::log::detail {
         /// it (a git pack stream, for one).
         mm::shptr<fs::open_file> stream_for(level severity) {
             proc::process* current = proc::current_process();
-            auto           stream  = current == nullptr
-                                         ? mm::shptr<fs::open_file>{}
-                                         : current->descriptor(
+            auto stream = current == nullptr
+                              ? mm::shptr<fs::open_file>{}
+                              : current->descriptor(
                                     fd_t{severity == level::info ? STDOUT : STDERR});
 
             if (!stream || !stream->parent() ||
