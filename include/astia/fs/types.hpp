@@ -292,14 +292,9 @@ namespace astia::fs {
     /// Node budget a tmpfs mount gets when its mount source names none.
     /// Production images keep this small budget; test images request a
     /// larger one with the "nodes=<count>" mount option.
-    inline constexpr u32 max_nodes = 32;
-    /// Upper bound a mount's entry table may grow to.  The table starts at
-    /// the small inline budget and doubles on demand, so a writable overlay
-    /// can hold a compiler package (over a thousand files) without paying
-    /// the table memory before it is needed.
-    inline constexpr u32 max_nodes_limit = 4096;
-    inline constexpr u32 path_max        = 4096;
-    inline constexpr u64 offset_current  = ~u64{0};
+    inline constexpr u32 max_nodes      = 32;
+    inline constexpr u32 path_max       = 4096;
+    inline constexpr u64 offset_current = ~u64{0};
 
     static_assert(path_max == 4096, "VFS path limit must match libc PATH_MAX");
 
