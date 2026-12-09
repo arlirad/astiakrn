@@ -412,7 +412,7 @@ namespace astia::arch {
     }
 
     void interrupt_enter_signal(interrupt_frame* frame, u64 handler, u64 stack, u64 signo,
-                                u64 info, u64 context) {
+                                u64 info, u64 context, u64 restorer) {
         if (frame == nullptr)
             return;
 
@@ -427,9 +427,12 @@ namespace astia::arch {
         frame->x[4] = 0;
         frame->x[5] = 0;
 
-        for (u32 i = 19; i <= 30; ++i) {
+        for (u32 i = 19; i <= 29; ++i) {
             frame->x[i] = 0;
         }
+
+        // The handler returns with `ret`, so LR must hold the restorer.
+        frame->x[30] = restorer;
     }
 
     bool register_user_fault_handler(user_fault_handler handler) {

@@ -129,7 +129,8 @@ namespace astia::proc {
                     reinterpret_cast<u64>(disposition.handler), retaddr,
                     static_cast<u64>(signal),
                     (disposition.flags & ASTIA_SA_SIGINFO) != 0 ? info_address : 0,
-                    (disposition.flags & ASTIA_SA_SIGINFO) != 0 ? context : 0);
+                    (disposition.flags & ASTIA_SA_SIGINFO) != 0 ? context : 0,
+                    disposition.restorer);
 
                 if (use_alt_stack)
                     self->signal_stack_on_alt(true);
@@ -297,7 +298,8 @@ namespace astia::proc {
                 raw_frame, reinterpret_cast<u64>(disposition.handler), retaddr,
                 static_cast<u64>(signal),
                 (disposition.flags & ASTIA_SA_SIGINFO) != 0 ? info_address : 0,
-                (disposition.flags & ASTIA_SA_SIGINFO) != 0 ? context : 0);
+                (disposition.flags & ASTIA_SA_SIGINFO) != 0 ? context : 0,
+                disposition.restorer);
 
             if (use_alt_stack)
                 self->signal_stack_on_alt(true);

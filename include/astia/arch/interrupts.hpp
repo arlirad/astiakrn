@@ -13,12 +13,12 @@ namespace astia::arch {
 
     /// Redirect a faulting ring-3 context at a signal handler.
     void interrupt_enter_signal(interrupt_frame* frame, u64 handler, u64 stack, u64 signo,
-                                u64 info, u64 context);
+                                u64 info, u64 context, u64 restorer);
 
     template <typename T>
     concept interrupt_frame_image = requires(T* frame) {
         { interrupt_stack_pointer(frame) } -> std::convertible_to<u64>;
-        { interrupt_enter_signal(frame, u64{}, u64{}, u64{}, u64{}, u64{}) };
+        { interrupt_enter_signal(frame, u64{}, u64{}, u64{}, u64{}, u64{}, u64{}) };
     };
 
     static_assert(interrupt_frame_image<interrupt_frame>);

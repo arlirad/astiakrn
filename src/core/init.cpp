@@ -1,4 +1,3 @@
-#include <astia/core/rcu_runtime.hpp>
 #include <astia/core/resume_queue.hpp>
 #include <astia/init.hpp>
 #include <astia/log.hpp>
@@ -20,10 +19,6 @@ namespace astia::core {
 
             co_return astia::error_t::eio;
         }
-
-        // The domain is 1.5 MiB; allocate it while the heap is still empty
-        // instead of from a teardown path after an exec has fragmented it.
-        (void) system_rcu_domain();
 
         co_return astia::error_t::enone;
     }
