@@ -843,18 +843,43 @@ namespace astia::ext4 {
     }
 
     bool journal::checkpoint(volume& v) {
-        for (u32 i = 0; i < _tag_count; ++i) {
-            if (!read_journal_block(v, _tags[i].position, _block))
+        const u32 count = _tag_count;
+
+        if (count == 0)
+            return true;
+
+        u64 blocks[max_tags];
+        u64 home[max_tags];
+
+        for (u32 i = 0; i < count; ++i) {
+            if (!extent::map(v, _inode, _tags[i].position, blocks[i]) || blocks[i] == 0)
                 return false;
 
-            if ((_tags[i].flags & journal_flag_escape) != 0)
-                store_be32(_block, journal_magic);
-
-            if (!v.write_home_block(_tags[i].block, _block))
-                return false;
+            home[i] = _tags[i].block;
         }
 
-        return true;
+        u8* data = new (std::nothrow) u8[static_cast<usz>(count) * _block_size];
+        if (data == nullptr)
+            return false;
+
+        struct release {
+            u8* data;
+            ~release() {
+                delete[] data;
+            }
+        } guard{data};
+
+        // One batched round trip for the journal reads and one for the home
+        // writes, instead of read/write per tag.
+        if (!v.read_blocks(blocks, data, count))
+            return false;
+
+        for (u32 i = 0; i < count; ++i) {
+            if ((_tags[i].flags & journal_flag_escape) != 0)
+                store_be32(data + static_cast<usz>(i) * _block_size, journal_magic);
+        }
+
+        return v.write_home_blocks(home, data, count);
     }
 
     bool journal::commit(volume& v) {
@@ -1165,20 +1190,45 @@ namespace astia::ext4 {
     }
 
     core::task<bool> journal::checkpoint_async(volume& v, core::cltoken token) {
-        for (u32 i = 0; i < _tag_count; ++i) {
-            if (!task_ok(co_await read_journal_block_async(v, _tags[i].position, _block,
-                                                           token)))
+        const u32 count = _tag_count;
+
+        if (count == 0)
+            co_return true;
+
+        u64 blocks[max_tags];
+        u64 home[max_tags];
+
+        for (u32 i = 0; i < count; ++i) {
+            if (!task_ok(co_await extent::map_async(v, _inode, _tags[i].position,
+                                                    blocks[i], token)) ||
+                blocks[i] == 0)
                 co_return false;
 
-            if ((_tags[i].flags & journal_flag_escape) != 0)
-                store_be32(_block, journal_magic);
-
-            if (!task_ok(
-                    co_await v.write_home_block_async(_tags[i].block, _block, token)))
-                co_return false;
+            home[i] = _tags[i].block;
         }
 
-        co_return true;
+        u8* data = new (std::nothrow) u8[static_cast<usz>(count) * _block_size];
+        if (data == nullptr)
+            co_return false;
+
+        struct release {
+            u8* data;
+            ~release() {
+                delete[] data;
+            }
+        } guard{data};
+
+        // One batched round trip for the journal reads and one for the home
+        // writes, instead of read/write per tag.
+        if (!task_ok(co_await v.read_blocks_async(blocks, data, count, token)))
+            co_return false;
+
+        for (u32 i = 0; i < count; ++i) {
+            if ((_tags[i].flags & journal_flag_escape) != 0)
+                store_be32(data + static_cast<usz>(i) * _block_size, journal_magic);
+        }
+
+        co_return task_ok(co_await v.write_home_blocks_async(home, data, count, token));
     }
 
     core::task<bool> journal::clear_recover_async(volume& v, bool reload,

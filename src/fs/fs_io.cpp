@@ -17,11 +17,17 @@ namespace astia::fs {
             io::operation* operation = nullptr;
             file*          node      = nullptr;
 
+            pending_operation() = default;
             pending_operation(io::operation* value, file* owner)
                 : operation(value), node(owner) {}
 
             pending_operation(const pending_operation&)            = delete;
             pending_operation& operator=(const pending_operation&) = delete;
+
+            void reset(io::operation* value, file* owner) {
+                operation = value;
+                node      = owner;
+            }
 
             ~pending_operation() {
                 if (operation == nullptr)
@@ -194,7 +200,184 @@ namespace astia::fs {
 
             co_return total;
         }
+
+        /// Scatter form of submit_vector.  A window of requests is submitted
+        /// to the device before the first completion is awaited, so a device
+        /// with queue depth services the window concurrently; the entries are
+        /// then reaped in submission order, each completion holding its
+        /// result until it is awaited.  Windows bound the number of parked
+        /// requests and the bookkeeping on the coroutine frame.
+        core::task<i64> submit_batch(file* node, span<const buffer_at> entries,
+                                     io::direction direction, bool nonblock,
+                                     core::cltoken token, const void* call_context) {
+            constexpr usz window = 16;
+
+            i64 total = 0;
+
+            proc::process* caller =
+                &proc::current_process != nullptr ? proc::current_process() : nullptr;
+
+            for (usz base = 0; base < entries.size(); base += window) {
+                const usz count =
+                    entries.size() - base < window ? entries.size() - base : window;
+
+                struct entry_state {
+                    pending_operation pending{};
+                    bool              parked    = false;
+                    long              immediate = 0;
+                };
+
+                entry_state state[window]{};
+
+                long submit_error = 0;
+                usz  submitted    = 0;
+
+                for (usz i = 0; i < count; ++i) {
+                    const buffer_at& entry = entries[base + i];
+
+                    if (entry.length == 0) {
+                        ++submitted;
+
+                        continue;
+                    }
+
+                    if (node->pending().full()) {
+                        submit_error = -EBUSY;
+
+                        break;
+                    }
+
+                    auto completion =
+                        mm::uptr<core::completion<i64>>(new core::completion<i64>());
+                    if (!completion) {
+                        submit_error = -ENOMEM;
+
+                        break;
+                    }
+
+                    auto* operation = new io::operation(
+                        entry.data, static_cast<u32>(entry.length), entry.offset, 0,
+                        direction,
+                        static_cast<mm::uptr<core::completion<i64>>&&>(completion),
+                        token);
+                    if (operation == nullptr) {
+                        submit_error = -ENOMEM;
+
+                        break;
+                    }
+
+                    operation->heap_owned(true);
+
+                    state[i].pending.reset(operation, node);
+
+                    auto& request = operation->request();
+
+                    request.nonblock(nonblock);
+                    request.call_context(call_context);
+                    request.wake_handler_set(wake_file, node);
+                    request.owner(caller == nullptr
+                                      ? io::submitter{}
+                                      : io::submitter{caller, caller->pid()});
+
+                    if (!request.park_device() || !request.begin_device()) {
+                        submit_error = -EAGAIN;
+
+                        break;
+                    }
+
+                    const long result = node->submit(request);
+
+                    if (result == 0 && !request.complete()) {
+                        request.end_device();
+
+                        if (!node->pending().park(request)) {
+                            request.acknowledge();
+
+                            submit_error = -EBUSY;
+
+                            break;
+                        }
+
+                        sys::io_device_ready_context(node);
+
+                        state[i].parked = true;
+                    }
+                    else {
+                        request.acknowledge();
+                        request.end_device();
+
+                        if (result < 0) {
+                            submit_error = result;
+
+                            break;
+                        }
+
+                        state[i].immediate = result;
+                    }
+
+                    ++submitted;
+                }
+
+                // Reap everything this window parked before touching the
+                // error: a parked request owns device state and its frame
+                // must reach its completion.
+                for (usz i = 0; i < submitted; ++i) {
+                    if (!state[i].parked)
+                        continue;
+
+                    auto result =
+                        co_await *state[i].pending.operation->request().completion();
+
+                    state[i].pending.operation->request().acknowledge();
+
+                    if (!result) {
+                        if (submit_error == 0)
+                            submit_error = static_cast<long>(error_errno(result.error));
+
+                        continue;
+                    }
+
+                    state[i].immediate = static_cast<long>(result.value);
+                }
+
+                for (usz i = 0; i < submitted; ++i) {
+                    if (submit_error != 0)
+                        break;
+
+                    if (state[i].immediate < 0) {
+                        submit_error = state[i].immediate;
+
+                        break;
+                    }
+
+                    total += state[i].immediate;
+                }
+
+                if (submit_error != 0) {
+                    if (total != 0)
+                        co_return total;
+
+                    co_return error_from_errno(-submit_error);
+                }
+            }
+
+            co_return total;
+        }
     } // namespace
+
+    core::task<i64> file::submit_read_batch(span<const buffer_at> entries,
+                                            core::cltoken token, bool nonblock,
+                                            const void* call_context) {
+        return submit_batch(this, entries, io::direction::input, nonblock, token,
+                            call_context);
+    }
+
+    core::task<i64> file::submit_write_batch(span<const buffer_at> entries,
+                                             core::cltoken token, bool nonblock,
+                                             const void* call_context) {
+        return submit_batch(this, entries, io::direction::output, nonblock, token,
+                            call_context);
+    }
 
     core::task<i64> file::submit_readv(span<const buffer> buffers, u64 offset,
                                        core::cltoken token, bool nonblock,

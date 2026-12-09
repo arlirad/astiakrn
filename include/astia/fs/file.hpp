@@ -150,6 +150,19 @@ namespace astia::fs {
             return _self.lock();
         }
 
+        /// Scatter counterpart of submit_readv/submit_writev: every entry
+        /// carries its own offset.  The whole batch is submitted to the
+        /// device before the first completion is awaited, so a device with
+        /// queue depth services the entries concurrently instead of one
+        /// round trip at a time.  Public because a mount drives its backing
+        /// device directly, without going through a file contract.
+        core::task<i64> submit_read_batch(span<const buffer_at> entries,
+                                          core::cltoken token, bool nonblock,
+                                          const void* call_context = nullptr);
+        core::task<i64> submit_write_batch(span<const buffer_at> entries,
+                                           core::cltoken token, bool nonblock,
+                                           const void* call_context = nullptr);
+
         protected:
         /// Immediate-completion hooks for the submit engine.  They are not
         /// file operation contracts: an asynchronous backend overrides
