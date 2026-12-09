@@ -226,11 +226,18 @@ endfunction()
 # only for a test that must observe address randomization; such a test cannot
 # use the fixed arena.
 function(astia_add_arena_test name)
-    cmake_parse_arguments(ASTIA_ARENA "NO_ASLR_WRAPPER" "" "" ${ARGN})
+    cmake_parse_arguments(ASTIA_ARENA "NO_ASLR_WRAPPER" "ARENA_BASE" "" ${ARGN})
     if (ASTIA_ARENA_NO_ASLR_WRAPPER)
         set(ASTIA_HOST_TEST_LAUNCHER "")
     else ()
         set(ASTIA_HOST_TEST_LAUNCHER ${ASTIA_ARENA_TEST_LAUNCHER})
+    endif ()
+    if (ASTIA_ARENA_ARENA_BASE)
+        set(_arena_base ${ASTIA_ARENA_ARENA_BASE})
+        math(EXPR _arena_end "${_arena_base} + 0x2000" OUTPUT_FORMAT HEXADECIMAL)
+    else ()
+        set(_arena_base 0x08000000)
+        set(_arena_end 0x08002000)
     endif ()
     astia_add_host_test(${name} ${ASTIA_ARENA_UNPARSED_ARGUMENTS})
     # The __kernel_* values are absolute; build non-PIE so the dynamic loader
@@ -238,8 +245,8 @@ function(astia_add_arena_test name)
     target_compile_options(${name} PRIVATE -fno-pie)
     target_link_options(${name} PRIVATE
             "-Wl,-no-pie"
-            "-Wl,--defsym=__kernel_start=0x08000000"
-            "-Wl,--defsym=__kernel_end=0x08002000"
+            "-Wl,--defsym=__kernel_start=${_arena_base}"
+            "-Wl,--defsym=__kernel_end=${_arena_end}"
     )
     # Compiles out the privileged invlpg / mov cr3 in page_map.cpp.
     target_compile_definitions(${name} PRIVATE ASTIA_HOST_TEST=1)
@@ -1789,6 +1796,22 @@ astia_add_arena_test(astia_heap_bench
 )
 target_link_libraries(astia_heap_bench PRIVATE Threads::Threads)
 set_tests_properties(astia_heap_bench PROPERTIES
+        DISABLED TRUE
+        LABELS "bench;manual"
+)
+
+# Manual physical frame benchmark; disabled in CTest, run directly with setarch -R.
+# The low window keeps the allocator's first-fit scan realistic: the default
+# 128 MiB arena would make every scan cross 32K reserved frames.
+set(ASTIA_FRAME_BENCH_ARENA_BASE 0x00800000)
+astia_add_arena_test(astia_frame_allocator_bench
+        frame_allocator_bench.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame_allocator.cpp
+        ARENA_BASE ${ASTIA_FRAME_BENCH_ARENA_BASE})
+target_compile_definitions(astia_frame_allocator_bench PRIVATE
+        ASTIA_BENCH_ARENA_BASE=${ASTIA_FRAME_BENCH_ARENA_BASE})
+target_link_libraries(astia_frame_allocator_bench PRIVATE Threads::Threads)
+set_tests_properties(astia_frame_allocator_bench PROPERTIES
         DISABLED TRUE
         LABELS "bench;manual"
 )

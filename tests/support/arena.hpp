@@ -24,4 +24,10 @@ namespace astia_test {
     /// Map the arena once and return its base. Aborts if the fixed mapping
     /// cannot be placed.
     void* map_arena();
+
+    /// Map a fixed test window at an explicit base instead of arena_base.
+    /// The linker's __kernel_start/__kernel_end must match the base
+    /// (astia_add_arena_test ARENA_BASE). Aborts if the mapping cannot be
+    /// placed.
+    void* map_arena_at(astia::u64 base, astia::u64 size);
 } // namespace astia_test
