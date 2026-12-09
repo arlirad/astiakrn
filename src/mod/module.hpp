@@ -56,11 +56,12 @@
 //
 // Unload safety
 // -------------
-// A running module cannot be closed or unloaded: the driver must finish its
-// remove path and call `exit` first, which is the existing driver/IRQ ownership
-// contract. A resident module is permanently non-unloadable. Active references
-// (callbacks/tasks) and dependents both block unload; the final unmap only
-// happens once both counts are zero.
+// A running module whose entrypoint has completed may be closed: `close()` runs
+// its exit path (finalizers and registered exit handlers) before unmapping.
+// While the entrypoint is still suspended, close is refused with `busy`
+// because module code is live on the stack. A resident module is permanently
+// non-unloadable. Active references (callbacks/tasks) and dependents both block
+// unload; the final unmap only happens once both counts are zero.
 //
 // `close()` also owns the module's driver registrations: it stops and removes
 // every bound device, then releases every remaining registration the module
