@@ -593,9 +593,7 @@ namespace astia::fs {
     }
 
     void set_default_tmpfs_nodes(u32 nodes) {
-        tmpfs_default_nodes = nodes == 0                ? max_nodes
-                              : nodes > max_nodes_limit ? max_nodes_limit
-                                                        : nodes;
+        tmpfs_default_nodes = nodes == 0 ? max_nodes : nodes;
     }
 
     bool init(bool mount_tmp) {

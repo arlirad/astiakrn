@@ -42,16 +42,13 @@ namespace astia::fs::filesystems {
     tmpfs_mount::tmpfs_mount() = default;
 
     tmpfs_mount::tmpfs_mount(u32 capacity) : _growable(false) {
-        if (capacity > tmpfs_max_entries)
-            capacity = tmpfs_max_entries;
-
         if (capacity <= tmpfs_default_entries) {
             _capacity = capacity;
 
             return;
         }
 
-        entry* entries = new entry[capacity];
+        entry* entries = new (std::nothrow) entry[capacity];
         if (entries == nullptr)
             return;
 
@@ -72,14 +69,15 @@ namespace astia::fs::filesystems {
                 return &entry_table()[i];
         }
 
-        if (!_growable || capacity >= tmpfs_max_entries)
+        if (!_growable)
             return nullptr;
 
-        const u32 next =
-            capacity > tmpfs_max_entries / 2 ? tmpfs_max_entries : capacity * 2;
-
-        if (next <= capacity)
+        // Doubling stops only at the u32 index space or when the allocation
+        // fails; there is no configured node ceiling.
+        if (capacity > (~u32{0}) / 2)
             return nullptr;
+
+        const u32 next = capacity * 2;
 
         entry* grown = new (std::nothrow) entry[next];
         if (grown == nullptr)
@@ -973,6 +971,16 @@ namespace astia::fs::filesystems {
         if (!tmpfs_detail::source_capacity(source, capacity))
             return nullptr;
 
-        return new tmpfs_mount{capacity};
+        auto* mounted = new tmpfs_mount{capacity};
+
+        // A budget above the inline table needs the heap table; report the
+        // failed allocation instead of silently mounting with fewer nodes.
+        if (!mounted->has_capacity(capacity)) {
+            delete mounted;
+
+            return nullptr;
+        }
+
+        return mounted;
     }
 } // namespace astia::fs::filesystems

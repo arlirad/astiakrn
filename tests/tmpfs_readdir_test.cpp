@@ -14,6 +14,7 @@
 
 #include "../src/fs/filesystem.hpp"
 #include "../src/fs/filesystems/tmpfs/tmpfs.hpp"
+#include "../src/fs/filesystems/tmpfs/tmpfs_internal.hpp"
 
 #include <cstring>
 #include <new>
@@ -698,6 +699,33 @@ ASTIA_TEST(tmpfs_mount_source_selects_the_node_budget) {
 
     ASTIA_CHECK(type.mount("nodes=0") == nullptr);
     ASTIA_CHECK(type.mount("capacity=2") == nullptr);
+}
+
+ASTIA_TEST(tmpfs_default_node_budget_is_not_capped) {
+    astia::fs::set_default_tmpfs_nodes(8192);
+
+    ASTIA_CHECK(astia::fs::default_tmpfs_nodes() == 8192);
+
+    astia::fs::set_default_tmpfs_nodes(0);
+
+    ASTIA_CHECK(astia::fs::default_tmpfs_nodes() == astia::fs::max_nodes);
+}
+
+ASTIA_TEST(tmpfs_mount_source_accepts_any_node_count) {
+    astia::u32 capacity = 0;
+
+    ASTIA_CHECK(
+        astia::fs::filesystems::tmpfs_detail::source_capacity("nodes=8192", capacity));
+    ASTIA_CHECK(capacity == 8192);
+
+    capacity = 0;
+
+    ASTIA_CHECK(astia::fs::filesystems::tmpfs_detail::source_capacity("nodes=99999999999",
+                                                                      capacity));
+    ASTIA_CHECK(capacity == ~astia::u32{0});
+
+    ASTIA_CHECK(
+        !astia::fs::filesystems::tmpfs_detail::source_capacity("nodes=0", capacity));
 }
 
 ASTIA_TEST(tmpfs_open_rejects_directory_create_combination) {
