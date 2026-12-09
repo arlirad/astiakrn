@@ -4,7 +4,6 @@
 #include <astia/boot/init.hpp>
 #include <astia/common.hpp>
 #include <astia/fs.hpp>
-#include <astia/hw/pci.hpp>
 #include <astia/init.hpp>
 #include <astia/log.hpp>
 
@@ -17,8 +16,6 @@ using logs = astia::log::context<"core">;
 #include "proc/proc.hpp"
 #include "proc/scheduler.hpp"
 #include "sys/syscall.hpp"
-
-using hw_pci_logs = astia::log::context<"hw">::child<"pci">;
 
 namespace {
     [[noreturn]] void launch_failed(const char* path) {
@@ -63,14 +60,15 @@ namespace {
 
         astia::arch::cpu::interrupts();
 
-        auto enumerated = co_await astia::hw::pci_enumerate();
+        // The late phase runs after the scheduler and interrupts are up:
+        // PCI enumeration binds drivers, whose probes may wait on a
+        // completion.
+        const auto late_error = co_await astia::init::run_late(ctx);
 
         astia::arch::cpu::nointerrupts();
 
-        if (!enumerated)
-            astia::core::kpanic("PCI enumeration failed");
-
-        hw_pci_logs::info("enumerated %u function(s)", enumerated.value);
+        if (late_error != astia::error_t::enone)
+            astia::core::kpanic("late init failed");
 
         const char* path = selected.path;
 
