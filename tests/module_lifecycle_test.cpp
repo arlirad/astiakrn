@@ -504,6 +504,46 @@ ASTIA_TEST(module_lifecycle_runs_loaded_image_and_unloads_after_exit) {
     active_observation = nullptr;
 }
 
+ASTIA_TEST(module_lifecycle_close_runs_finalizers) {
+    loader_state state{};
+    observation  observation{};
+
+    active_observation = &observation;
+
+    const astia::elf::loader::env    env    = environment(state);
+    const astia::usz                 before = astia::mod::count();
+    const astia::mod::loaded_module* module =
+        load_module_sync(blob(module_lifecycle_blob, module_lifecycle_blob_len), env);
+
+    ASTIA_CHECK(module != nullptr);
+
+    if (module == nullptr) {
+        active_observation = nullptr;
+
+        return;
+    }
+
+    observation.current = module;
+
+    const astia::mod::module_id id = module->id;
+
+    ASTIA_CHECK(run_loaded_sync(module) == astia::mod::module_error::ok);
+    ASTIA_CHECK(observation.event_count == 3);
+
+    // close() on a started module runs exit() first, so the finalizers are
+    // part of the close, not a separate caller step.
+    ASTIA_CHECK(run_task_sync(astia::mod::close(id)) == astia::mod::module_error::ok);
+    ASTIA_CHECK(observation.event_count == 5);
+    ASTIA_CHECK(observation.events[3] == 202);
+    ASTIA_CHECK(observation.events[4] == 201);
+    ASTIA_CHECK(observation.callbacks_pinned);
+    ASTIA_CHECK(state.mapped == 1);
+    ASTIA_CHECK(state.unmapped == 1);
+    ASTIA_CHECK(astia::mod::count() == before);
+
+    active_observation = nullptr;
+}
+
 ASTIA_TEST(module_lifecycle_runs_atexit_handlers_before_fini) {
     loader_state state{};
     observation  observation{};
