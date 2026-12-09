@@ -145,9 +145,23 @@ namespace astia::ext4 {
     bool mmp_writer_active(u32 sequence, u64 time, u16 interval, u64 now, bool have_now);
 
     using io_read_fn  = core::task<i64> (*)(void* context, void* buffer, u32 length,
-                                           u64 offset, core::cltoken token);
+                                            u64 offset, core::cltoken token);
     using io_write_fn = core::task<i64> (*)(void* context, const void* buffer, u32 length,
                                             u64 offset, core::cltoken token);
+
+    /// One buffer of a scatter request.  `offset` is the device offset of
+    /// `buffer`, so entries are independent and may be submitted together.
+    struct io_scatter {
+        void* buffer;
+        u32   length;
+        u64   offset;
+    };
+
+    using io_read_batch_fn = core::task<i64> (*)(void* context, const io_scatter* entries,
+                                                 u32 count, core::cltoken token);
+    using io_write_batch_fn = core::task<i64> (*)(void*             context,
+                                                  const io_scatter* entries, u32 count,
+                                                  core::cltoken token);
 
     struct device_io {
         io_read_fn  read;
@@ -156,6 +170,11 @@ namespace astia::ext4 {
         void* context;
         u64   size;
         u32   sector_size;
+        /// Optional scatter operations.  A device that provides them lets
+        /// independent metadata blocks reach the hardware together instead
+        /// of one round trip at a time; callers fall back to read/write.
+        io_read_batch_fn  read_batch  = nullptr;
+        io_write_batch_fn write_batch = nullptr;
     };
 
     class superblock {
@@ -587,6 +606,18 @@ namespace astia::ext4 {
                                           core::cltoken token = {});
         core::task<bool> read_inode_async(u32 number, inode_record& result,
                                           bool verify = true, core::cltoken token = {});
+
+        /// Batched block reads and home-location writes: `count` blocks into
+        /// (or from) one contiguous `count * block_size()` buffer.  A device
+        /// that provides batch callbacks gets every entry submitted before
+        /// the first completion is awaited; otherwise the blocks run one at
+        /// a time.
+        core::task<bool> read_blocks_async(const u64* blocks, u8* output, u32 count,
+                                           core::cltoken token = {});
+        core::task<bool> write_home_blocks_async(const u64* blocks, const u8* input,
+                                                 u32 count, core::cltoken token = {});
+        bool             read_blocks(const u64* blocks, u8* output, u32 count);
+        bool             write_home_blocks(const u64* blocks, const u8* input, u32 count);
 
         core::task<bool> write_home_block_async(u64 block, const void* input,
                                                 core::cltoken token = {});

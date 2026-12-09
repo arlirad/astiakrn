@@ -2190,6 +2190,132 @@ namespace astia::ext4 {
         co_return true;
     }
 
+    core::task<bool> volume::read_blocks_async(const u64* blocks, u8* output, u32 count,
+                                               core::cltoken token) {
+        // Bound each device batch: the seam's batched request is as wide as
+        // this window, and the entries fit on the coroutine frame.
+        constexpr u32 window = 16;
+
+        if (count == 0)
+            co_return true;
+
+        if (blocks == nullptr || output == nullptr)
+            co_return false;
+
+        const u32 size = block_size();
+
+        if (size == 0)
+            co_return false;
+
+        for (u32 base = 0; base < count; base += window) {
+            const u32 chunk = count - base < window ? count - base : window;
+
+            if (_io.read_batch == nullptr) {
+                for (u32 i = 0; i < chunk; ++i) {
+                    if (!task_ok(co_await read_home_block_async(
+                            blocks[base + i], output + static_cast<usz>(base + i) * size,
+                            token)))
+                        co_return false;
+                }
+
+                continue;
+            }
+
+            io_scatter entries[window]{};
+            u64        bytes = 0;
+
+            for (u32 i = 0; i < chunk; ++i) {
+                u64 offset = 0;
+
+                if (mul_overflow(blocks[base + i], static_cast<u64>(size), offset))
+                    co_return false;
+
+                entries[i] = {output + static_cast<usz>(base + i) * size, size, offset};
+                bytes += size;
+            }
+
+            auto result = co_await _io.read_batch(_io.context, entries, chunk, token);
+
+            if (!result || result.value != static_cast<i64>(bytes))
+                co_return false;
+        }
+
+        co_return true;
+    }
+
+    core::task<bool> volume::write_home_blocks_async(const u64* blocks, const u8* input,
+                                                     u32 count, core::cltoken token) {
+        constexpr u32 window = 16;
+
+        if (count == 0)
+            co_return true;
+
+        if (blocks == nullptr || input == nullptr || _failed || !_writable)
+            co_return false;
+
+        const u32 size = block_size();
+
+        if (size == 0)
+            co_return false;
+
+        for (u32 base = 0; base < count; base += window) {
+            const u32 chunk = count - base < window ? count - base : window;
+
+            if (_io.write_batch == nullptr) {
+                for (u32 i = 0; i < chunk; ++i) {
+                    if (!task_ok(co_await write_home_block_async(
+                            blocks[base + i], input + static_cast<usz>(base + i) * size,
+                            token)))
+                        co_return false;
+                }
+
+                continue;
+            }
+
+            io_scatter entries[window]{};
+            u64        bytes = 0;
+
+            for (u32 i = 0; i < chunk; ++i) {
+                if (blocks[base + i] >= _sb.blocks_count())
+                    co_return false;
+
+                u64 offset = 0;
+
+                if (mul_overflow(blocks[base + i], static_cast<u64>(size), offset))
+                    co_return false;
+
+                entries[i] = {const_cast<u8*>(input + static_cast<usz>(base + i) * size),
+                              size, offset};
+                bytes += size;
+            }
+
+            auto result = co_await _io.write_batch(_io.context, entries, chunk, token);
+
+            if (!result || result.value != static_cast<i64>(bytes)) {
+                _failed = true;
+
+                co_return false;
+            }
+
+            for (u32 i = 0; i < chunk; ++i)
+                count_written_block();
+        }
+
+        co_return true;
+    }
+
+    bool volume::read_blocks(const u64* blocks, u8* output, u32 count) {
+        auto result = run_io(read_blocks_async(blocks, output, count, {}));
+
+        return result && result.value;
+    }
+
+    bool volume::write_home_blocks(const u64* blocks, const u8* input, u32 count) {
+        auto result = run_io(write_home_blocks_async(blocks, input, count, {}));
+
+        return result && result.value;
+    }
+
     core::task<bool> volume::write_superblock_home_async(core::cltoken token) {
         if (!_writable)
             co_return false;
