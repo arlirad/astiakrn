@@ -124,6 +124,36 @@ ASTIA_TEST(aarch64_page_map_4k_split_and_unmap) {
     ASTIA_CHECK(!map.unmap(base + 0x1000));
 }
 
+ASTIA_TEST(aarch64_page_map_unmap_removes_2m_block) {
+    auto map = page_map::create();
+
+    ASTIA_CHECK(map.valid());
+
+    constexpr astia::u64 base = 0x40000000ULL;
+
+    ASTIA_CHECK(map.map_2m(base, base, normal_rw_nx));
+    ASTIA_CHECK(map.translate(base + 0x1000) == base + 0x1000);
+
+    ASTIA_CHECK(map.unmap(base));
+    ASTIA_CHECK(map.translate(base) == page_map::invalid);
+    ASTIA_CHECK(map.translate(base + 0x1000) == page_map::invalid);
+}
+
+ASTIA_TEST(aarch64_page_map_unmap_splits_2m_block) {
+    auto map = page_map::create();
+
+    ASTIA_CHECK(map.valid());
+
+    constexpr astia::u64 base = 0x40000000ULL;
+
+    ASTIA_CHECK(map.map_2m(base, base, normal_rw_nx));
+
+    ASTIA_CHECK(map.unmap(base + 0x1000));
+    ASTIA_CHECK(map.translate(base) == base);
+    ASTIA_CHECK(map.translate(base + 0x1000) == page_map::invalid);
+    ASTIA_CHECK(map.translate(base + 0x2000) == base + 0x2000);
+}
+
 ASTIA_TEST(aarch64_page_map_unmap_returns_empty_tables) {
     const astia::usz baseline = available_tables();
 
