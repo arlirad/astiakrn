@@ -35,6 +35,12 @@ namespace astia::boot::aarch64::virt {
         u64 mpidr = 0;
     };
 
+    struct rtc_info {
+        u64  base    = 0;
+        u32  size    = 0;
+        bool present = false;
+    };
+
     struct virtio_mmio_info {
         u64 base = 0;
         u32 size = 0;
@@ -74,6 +80,7 @@ namespace astia::boot::aarch64::virt {
         virtio_mmio_info virtio_mmio[max_virtio_mmio]; ///< /virtio_mmio windows.
         u32              virtio_mmio_count = 0;
         pci_ecam_info    pci; ///< /pcie ecam-generic config window.
+        rtc_info         rtc; ///< PL031 real-time clock, when the FDT has one.
         char             cmdline[cmdline_capacity]{}; ///< /chosen/bootargs.
         u64              initrd_start = 0;            ///< /chosen/linux,initrd-start.
         u64              initrd_end   = 0;            ///< /chosen/linux,initrd-end.
