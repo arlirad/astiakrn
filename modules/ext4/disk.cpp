@@ -1866,25 +1866,42 @@ namespace astia::ext4 {
             const u64 sector  = _io.sector_size;
             const u64 aligned = position & ~(sector - 1);
             const u32 within  = static_cast<u32>(position - aligned);
-            const u32 span    = _io.sector_size - within;
-            const usz amount  = remaining < span ? remaining : span;
 
-            if (within == 0 && amount == sector) {
-                auto result = co_await _io.read(
-                    _io.context, output, static_cast<u32>(amount), position, token);
+            if (within == 0) {
+                // Contiguous sector-aligned run: one device request instead of
+                // one round trip per sector.  sector_size_max is a multiple of
+                // every accepted sector size, and a single block-sized transfer
+                // stays within every block backend's maximum.
+                usz chunk = remaining & ~(static_cast<usz>(sector) - 1);
 
-                if (!result || result.value != static_cast<i64>(amount))
-                    co_return false;
-            }
-            else {
-                u8 scratch[4096];
+                if (chunk > sector_size_max)
+                    chunk = sector_size_max;
 
-                if (!co_await read_sector_async(aligned, _io.sector_size, scratch, token))
-                    co_return false;
+                if (chunk != 0) {
+                    auto result = co_await _io.read(
+                        _io.context, output, static_cast<u32>(chunk), position, token);
 
-                for (usz i = 0; i < amount; ++i) {
-                    output[i] = scratch[within + i];
+                    if (!result || result.value != static_cast<i64>(chunk))
+                        co_return false;
+
+                    output += chunk;
+                    position += chunk;
+                    remaining -= chunk;
+
+                    continue;
                 }
+            }
+
+            const u32 span   = static_cast<u32>(sector) - within;
+            const usz amount = remaining < span ? remaining : span;
+            u8        scratch[4096];
+
+            if (!co_await read_sector_async(aligned, static_cast<u32>(sector), scratch,
+                                            token))
+                co_return false;
+
+            for (usz i = 0; i < amount; ++i) {
+                output[i] = scratch[within + i];
             }
 
             output += amount;
@@ -2031,44 +2048,60 @@ namespace astia::ext4 {
             const u64 sector  = _io.sector_size;
             const u64 aligned = position & ~(sector - 1);
             const u32 within  = static_cast<u32>(position - aligned);
-            const u32 span    = _io.sector_size - within;
-            const usz amount  = remaining < span ? remaining : span;
 
-            if (within == 0 && amount == sector) {
-                auto result = co_await _io.write(
-                    _io.context, input, static_cast<u32>(amount), position, token);
+            if (within == 0) {
+                // Contiguous sector-aligned run: one device request instead of
+                // one round trip per sector.  sector_size_max is a multiple of
+                // every accepted sector size, and a single block-sized transfer
+                // stays within every block backend's maximum.
+                usz chunk = remaining & ~(static_cast<usz>(sector) - 1);
 
-                if (!result || result.value != static_cast<i64>(amount)) {
-                    _failed = true;
+                if (chunk > sector_size_max)
+                    chunk = sector_size_max;
 
-                    co_return false;
+                if (chunk != 0) {
+                    auto result = co_await _io.write(
+                        _io.context, input, static_cast<u32>(chunk), position, token);
+
+                    if (!result || result.value != static_cast<i64>(chunk)) {
+                        _failed = true;
+
+                        co_return false;
+                    }
+
+                    input += chunk;
+                    position += chunk;
+                    remaining -= chunk;
+
+                    continue;
                 }
             }
-            else {
-                u64 sector_end = 0;
 
-                if (add_overflow(aligned, sector, sector_end) || sector_end > _io.size)
-                    co_return false;
+            const u32 span       = static_cast<u32>(sector) - within;
+            const usz amount     = remaining < span ? remaining : span;
+            u64       sector_end = 0;
 
-                u8 scratch[4096];
+            if (add_overflow(aligned, sector, sector_end) || sector_end > _io.size)
+                co_return false;
 
-                if (!co_await read_sector_async(aligned, _io.sector_size, scratch,
-                                                token)) {
-                    _failed = true;
+            u8 scratch[4096];
 
-                    co_return false;
-                }
+            if (!co_await read_sector_async(aligned, static_cast<u32>(sector), scratch,
+                                            token)) {
+                _failed = true;
 
-                copy_bytes(scratch + within, input, amount);
+                co_return false;
+            }
 
-                auto result = co_await _io.write(_io.context, scratch, _io.sector_size,
-                                                 aligned, token);
+            copy_bytes(scratch + within, input, amount);
 
-                if (!result || result.value != static_cast<i64>(_io.sector_size)) {
-                    _failed = true;
+            auto result = co_await _io.write(_io.context, scratch,
+                                             static_cast<u32>(sector), aligned, token);
 
-                    co_return false;
-                }
+            if (!result || result.value != static_cast<i64>(sector)) {
+                _failed = true;
+
+                co_return false;
             }
 
             input += amount;
