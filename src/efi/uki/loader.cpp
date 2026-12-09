@@ -1,10 +1,10 @@
 // UKI loader: turn the embedded image into a running kernel.
 //
-// The EFI image carries the kernel ELF in .astia and the initrd in .initrd
-// (added by llvm-objcopy after the link).  The loader copies the kernel's
-// PT_LOAD segments to their physical addresses, describes firmware state in
-// astia::boot::efi_handoff, leaves boot services and jumps to the kernel's
-// EFI entry with a pointer to that structure.
+// The EFI image carries the kernel ELF in .astia, the initrd in .initrd and
+// the kernel command line in .cmdline (added after the link).  The loader
+// copies the kernel's PT_LOAD segments to their physical addresses, describes
+// firmware state in astia::boot::efi_handoff, leaves boot services and jumps
+// to the kernel's EFI entry with a pointer to that structure.
 
 #include "loader.hpp"
 
@@ -137,8 +137,11 @@ namespace astia::uki {
                           u64 size) {
             target.count = 0;
 
-            if (size == 0)
+            if (size == 0) {
+                target = source;
+
                 return true;
+            }
 
             const u64 end = base + size;
 
@@ -166,8 +169,22 @@ namespace astia::uki {
             return target.add(base, size, boot::efi_region_kind::reserved);
         }
 
+        /// The .cmdline payload is handed to the kernel as a C string, so it
+        /// must carry its terminator inside the section.
+        bool nul_terminated(const pe_section& section) {
+            const auto* text = static_cast<const char*>(section.data);
+
+            for (pe_size i = 0; i < section.size; ++i) {
+                if (text[i] == '\0')
+                    return true;
+            }
+
+            return false;
+        }
+
         void fill_handoff(boot::efi_handoff* handoff, const region_list& regions,
-                          const probe_result& probe, u64 initrd_base, u64 initrd_size) {
+                          const probe_result& probe, u64 initrd_base, u64 initrd_size,
+                          u64 cmdline) {
             handoff->magic        = boot::efi_handoff_magic;
             handoff->version      = boot::efi_handoff_version;
             handoff->region_count = regions.count;
@@ -179,6 +196,7 @@ namespace astia::uki {
             handoff->pixel_format = probe.have_framebuffer ? probe.pixel_format : 0;
             handoff->initrd_base  = initrd_base;
             handoff->initrd_size  = initrd_size;
+            handoff->cmdline      = cmdline;
 
             for (unsigned int i = 0; i < regions.count; ++i) {
                 handoff->regions[i] = regions.entries[i];
@@ -362,7 +380,7 @@ namespace astia::uki {
 
         bool leave_boot_services(efi::handle image, efi::system_table* system_table,
                                  boot::efi_handoff* handoff, const probe_result& probe,
-                                 u64 initrd_base, u64 initrd_size) {
+                                 u64 initrd_base, u64 initrd_size, u64 cmdline) {
             static efi::memory_descriptor descriptors[512];
 
             for (unsigned int attempt = 0; attempt < 4; ++attempt) {
@@ -393,7 +411,8 @@ namespace astia::uki {
                                   initrd_size))
                     return false;
 
-                fill_handoff(handoff, final_regions, probe, initrd_base, initrd_size);
+                fill_handoff(handoff, final_regions, probe, initrd_base, initrd_size,
+                             cmdline);
 
                 if (system_table->services->exit_boot_services(image, key) ==
                     efi::success)
@@ -467,18 +486,32 @@ namespace astia::uki {
 
         pe_section kernel;
         pe_section initrd;
+        pe_section cmdline;
 
-        if (!find_pe_section(parsed, ".astia", kernel) ||
-            !find_pe_section(parsed, ".initrd", initrd)) {
-            serial_write("UKI: image lacks .astia or .initrd\r\n");
+        if (!find_pe_section(parsed, ".astia", kernel)) {
+            serial_write("UKI: image lacks .astia\r\n");
 
             return false;
+        }
+
+        /* An image without a ramdisk or command line is still bootable: the
+         * kernel treats a zero size as absent. */
+        if (!find_pe_section(parsed, ".initrd", initrd)) {
+            initrd.data = nullptr;
+            initrd.size = 0;
+        }
+
+        if (!find_pe_section(parsed, ".cmdline", cmdline) || !nul_terminated(cmdline)) {
+            cmdline.data = nullptr;
+            cmdline.size = 0;
         }
 
         serial_write("UKI: kernel bytes=");
         serial_write_hex(kernel.size);
         serial_write(" initrd bytes=");
         serial_write_hex(initrd.size);
+        serial_write(" cmdline bytes=");
+        serial_write_hex(cmdline.size);
         serial_write("\r\n");
 
         if (!regions_ok) {
@@ -509,10 +542,11 @@ namespace astia::uki {
 
         __builtin_memset(handoff, 0, sizeof(*handoff));
 
-        const u64 initrd_base = reinterpret_cast<u64>(initrd.data);
+        const u64 initrd_base     = reinterpret_cast<u64>(initrd.data);
+        const u64 cmdline_address = reinterpret_cast<u64>(cmdline.data);
 
         if (!leave_boot_services(image, system_table, handoff, probe, initrd_base,
-                                 initrd.size)) {
+                                 initrd.size, cmdline_address)) {
             serial_write("UKI: exit boot services failed\r\n");
 
             return false;

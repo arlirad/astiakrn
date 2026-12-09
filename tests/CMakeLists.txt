@@ -295,6 +295,8 @@ astia_add_host_test(astia_multiboot2_test multiboot2_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/virt/multiboot2.cpp)
 astia_add_host_test(astia_boot_init_test boot_init_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/init.cpp)
+astia_add_host_test(astia_efi_handoff_test efi_handoff_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/virt/efi.cpp)
 astia_add_host_test(astia_uki_pe_test uki_pe_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/efi/uki/pe.cpp)
 astia_add_test_label(astia_uki_pe_test "efi;uki;host;deterministic")
