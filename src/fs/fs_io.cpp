@@ -63,6 +63,61 @@ namespace astia::fs {
             return true;
         }
 
+        core::task<i64> submit_batch(file* node, span<const buffer_at> entries,
+                                     io::direction direction, bool nonblock,
+                                     core::cltoken token, const void* call_context);
+
+        /// Pipelined form of submit_vector for nodes whose entries are
+        /// independent (regular files and block devices): each window is
+        /// handed to the batch engine, which hands the whole window to the
+        /// device before awaiting, and the next window follows only when this
+        /// one was served completely.
+        core::task<i64> submit_pipelined(file* node, span<const buffer> buffers,
+                                         u64 offset, io::direction direction,
+                                         bool nonblock, core::cltoken token,
+                                         const void* call_context) {
+            constexpr usz window = 16;
+
+            i64 total = 0;
+
+            for (usz base = 0; base < buffers.size(); base += window) {
+                const usz count =
+                    buffers.size() - base < window ? buffers.size() - base : window;
+
+                buffer_at entries[window];
+                i64       requested = 0;
+                u64       position  = offset + static_cast<u64>(total);
+
+                // Every entry of the window is submitted before any is
+                // served, so the offsets come from the requested lengths, not
+                // from the served total.
+                for (usz i = 0; i < count; ++i) {
+                    entries[i] = {buffers[base + i].data, buffers[base + i].length,
+                                  position};
+                    position += buffers[base + i].length;
+                    requested += static_cast<i64>(buffers[base + i].length);
+                }
+
+                auto result =
+                    co_await submit_batch(node, span<const buffer_at>(entries, count),
+                                          direction, nonblock, token, call_context);
+
+                if (!result) {
+                    if (total != 0)
+                        co_return total;
+
+                    co_return result.error;
+                }
+
+                total += result.value;
+
+                if (result.value < requested)
+                    break;
+            }
+
+            co_return total;
+        }
+
         /// Build one device-facing request per buffer and submit it to the
         /// node.  A parked request is owned by the device-side pending queue;
         /// its completion resumes this coroutine when the device has data.
@@ -70,6 +125,23 @@ namespace astia::fs {
                                       io::direction direction, bool nonblock,
                                       core::cltoken token, const void* call_context,
                                       bool include_empty) {
+            const file_mode mode = node->mode();
+
+            // A regular file or block device has no stream ordering to
+            // preserve, so a whole window can be in flight at once.  Streams
+            // (pipes, sockets, ttys) keep the strictly sequential path below:
+            // bytes consumed or written past a short entry would be lost or
+            // duplicated when the caller retries.
+            if (!include_empty && (mode.is_regular() || mode.is_block_device())) {
+                auto pipelined = co_await submit_pipelined(
+                    node, buffers, offset, direction, nonblock, token, call_context);
+
+                if (!pipelined)
+                    co_return pipelined.error;
+
+                co_return pipelined.value;
+            }
+
             i64 total = 0;
 
             for (usz i = 0; i < buffers.size(); ++i) {
@@ -241,6 +313,14 @@ namespace astia::fs {
                         continue;
                     }
 
+                    // A canceled token stops the run before another request
+                    // reaches the device, exactly like the sequential engine.
+                    if (token.canceled()) {
+                        submit_error = -ECANCELED;
+
+                        break;
+                    }
+
                     if (node->pending().full()) {
                         submit_error = -EBUSY;
 
@@ -334,30 +414,51 @@ namespace astia::fs {
                         if (submit_error == 0)
                             submit_error = static_cast<long>(error_errno(result.error));
 
+                        state[i].immediate = static_cast<long>(error_errno(result.error));
+
                         continue;
                     }
 
                     state[i].immediate = static_cast<long>(result.value);
                 }
 
-                for (usz i = 0; i < submitted; ++i) {
-                    if (submit_error != 0)
-                        break;
+                bool stopped = false;
 
-                    if (state[i].immediate < 0) {
-                        submit_error = state[i].immediate;
+                for (usz i = 0; i < submitted; ++i) {
+                    const long value = state[i].immediate;
+
+                    if (value < 0) {
+                        if (submit_error == 0)
+                            submit_error = value;
 
                         break;
                     }
 
-                    total += state[i].immediate;
+                    // A cancellation observed after a request finished
+                    // discards its result, as the sequential engine does.
+                    if (token.canceled()) {
+                        submit_error = -ECANCELED;
+
+                        break;
+                    }
+
+                    total += value;
+
+                    // A short entry ends the run: the caller retries from the
+                    // returned count, and later entries may already have
+                    // consumed or produced bytes that must not be counted.
+                    if (value < static_cast<long>(entries[base + i].length)) {
+                        stopped = true;
+
+                        break;
+                    }
                 }
 
-                if (submit_error != 0) {
-                    if (total != 0)
-                        co_return total;
+                if (submit_error != 0 || stopped) {
+                    if (submit_error != 0 && total == 0)
+                        co_return error_from_errno(-submit_error);
 
-                    co_return error_from_errno(-submit_error);
+                    co_return total;
                 }
             }
 
