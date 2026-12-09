@@ -12,14 +12,16 @@
 #include <astia/fs/device_node.hpp>
 #include <astia/fs/filesystem.hpp>
 #include <astia/log.hpp>
-#include <astia/mm/frame_allocator.hpp>
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
+using astia::operator""_kib;
 
 #include "fat32.hpp"
 
+#include <cstdlib>
 #include <cstring>
 
-alignas(16) unsigned char fat_test_heap_storage[256 * 1024];
+alignas(16) unsigned char fat_test_heap_storage[256_kib];
 
 #include <astia/dev/blk/blkdev.hpp>
 
@@ -152,8 +154,8 @@ namespace {
 
             put32(image_bps + 0x000, 0x41615252);
             put32(image_bps + 0x1E4, 0x61417272);
-            put32(image_bps + 0x1E8, 8000);
-            put32(image_bps + 0x1EC, 3);
+            put32(image_bps + 0x1E8, image_sectors - image_data_start - 5);
+            put32(image_bps + 0x1EC, 7);
             put32(image_bps + 0x1FC, 0xAA550000);
 
             set_fat(0, 0x0FFFFFF8);
@@ -169,6 +171,7 @@ namespace {
             short_entry(root + 0 * 32, "HELLO   TXT", 0x20, 3, 5);
             short_entry(root + 3 * 32, "LONGFI~1TXT", 0x20, 4, 9);
             short_entry(root + 4 * 32, "SUB        ", 0x10, 5, 0);
+            short_entry(root + 5 * 32, "ASTIA ESP  ", 0x08, 0, 0);
 
             // Long name records for LONGFI~1.TXT: "Long file name.txt".
             const char* long_name = "Long file name.txt";
@@ -218,13 +221,96 @@ namespace {
             std::memcpy(_image + cluster_at(6), "deep", 4);
         }
 
-        void corrupt_boot() {
+        void corrupt_primary() {
             _image[0x1FE] = 0;
         }
 
+        void corrupt_backup() {
+            _image[6 * image_bps + 0x1FE] = 0;
+        }
+
         void restore_boot() {
-            _image[0x1FE] = 0x55;
-            _image[0x1FF] = 0xAA;
+            _image[0x1FE]                 = 0x55;
+            _image[0x1FF]                 = 0xAA;
+            _image[6 * image_bps + 0x1FE] = 0x55;
+            _image[6 * image_bps + 0x1FF] = 0xAA;
+        }
+
+        void format_fat32() {
+            make_image();
+        }
+
+        /// A small FAT16 volume: fixed root area after the FATs, 16-bit FAT
+        /// entries, no FSInfo and no root cluster.
+        void format_fat16() {
+            std::memset(_image, 0, sizeof _image);
+
+            constexpr u32 reserved     = 1;
+            constexpr u32 fats         = 2;
+            constexpr u32 fat_sectors  = 32;
+            constexpr u32 root_entries = 512;
+            constexpr u32 root_sectors = root_entries * 32 / image_bps;
+            constexpr u32 data_start   = reserved + fats * fat_sectors + root_sectors;
+
+            _image[0] = 0xEB;
+            _image[1] = 0x3C;
+            _image[2] = 0x90;
+
+            std::memcpy(_image + 3, "MSDOS5.0", 8);
+            put16(0x0B, image_bps);
+
+            _image[0x0D] = 1;
+
+            put16(0x0E, reserved);
+
+            _image[0x10] = fats;
+
+            put16(0x11, root_entries);
+            put16(0x13, image_sectors);
+
+            _image[0x15] = 0xF8;
+
+            put16(0x16, fat_sectors);
+            put16(0x18, 32);
+            put16(0x1A, 64);
+
+            _image[0x26] = 0x29;
+
+            put32(0x27, 0x12345678);
+            std::memcpy(_image + 0x2B, "NO NAME    ", 11);
+            std::memcpy(_image + 0x36, "FAT16   ", 8);
+            put16(0x1FE, 0xAA55);
+
+            for (u32 copy = 0; copy < fats; ++copy) {
+                const u64 base =
+                    static_cast<u64>(reserved + copy * fat_sectors) * image_bps;
+
+                put16(base + 0, 0xFFF8);
+                put16(base + 2, 0xFFFF);
+                put16(base + 4, 0xFFFF);
+            }
+
+            const u64 root = static_cast<u64>(reserved + fats * fat_sectors) * image_bps;
+
+            short_entry(root, "HELLO   TXT", 0x20, 2, 5);
+
+            std::memcpy(_image + static_cast<u64>(data_start) * image_bps, "hello", 5);
+        }
+
+        /// Write the current image somewhere for fsck.fat, when requested.
+        bool dump(const char* path) {
+            if (path == nullptr)
+                return true;
+
+            std::FILE* out = std::fopen(path, "wb");
+            if (out == nullptr)
+                return false;
+
+            const bool ok = std::fwrite(_image, 1, sizeof _image, out) == sizeof _image;
+
+            std::fclose(out);
+
+            return ok;
         }
 
         protected:
@@ -462,13 +548,143 @@ ASTIA_TEST(fat_vfs_create_write_rename_and_remove) {
     ASTIA_CHECK(astia::fs::remove_path_sync("/tmp/fat/NEWDIR/NESTED.BIN", false) == 0);
     ASTIA_CHECK(astia::fs::remove_path_sync("/tmp/fat/NEWDIR", true) == 0);
 
+    const char* dump_path = std::getenv("FAT_TEST_IMAGE");
+    if (dump_path != nullptr)
+        ASTIA_CHECK(fake_device.dump(dump_path));
+
     ASTIA_CHECK(astia::fs::unmount_type("/tmp/fat") == 0);
+}
+
+ASTIA_TEST(fat_vfs_recovers_from_backup_boot_sector) {
+    initialize_runtime();
+
+    fake_device.corrupt_primary();
+
+    mount_fixture(fake_device, fake_file);
+
+    auto hello = astia::fs::open("/tmp/fat/HELLO.TXT");
+
+    ASTIA_CHECK(hello);
+
+    char data[8]{};
+
+    ASTIA_CHECK(hello && hello->read(data, sizeof data) == 5);
+    ASTIA_CHECK(std::strcmp(data, "hello") == 0);
+
+    hello = {};
+
+    ASTIA_CHECK(astia::fs::unmount_type("/tmp/fat") == 0);
+
+    fake_device.restore_boot();
+}
+
+ASTIA_TEST(fat_vfs_sets_timestamps) {
+    initialize_runtime();
+    mount_fixture(fake_device, fake_file);
+
+    astia::fs::file_timestamps when{};
+
+    when.atime_sec = 1700000000;
+    when.mtime_sec = 1600000000;
+    when.ctime_sec = 1500000000;
+
+    ASTIA_CHECK(astia::fs::touch_path_sync("/tmp/fat/HELLO.TXT", when, true) == 0);
+
+    const auto read = astia::fs::node_timestamps("/tmp/fat/HELLO.TXT");
+
+    // FAT stores the write time with 2-second granularity and the access
+    // time as a date only.
+    ASTIA_CHECK(read.mtime_sec == 1600000000);
+    ASTIA_CHECK(read.ctime_sec == 1500000000);
+    ASTIA_CHECK(read.atime_sec != 0);
+
+    ASTIA_CHECK(astia::fs::unmount_type("/tmp/fat") == 0);
+}
+
+ASTIA_TEST(fat_vfs_defers_unlink_of_open_files) {
+    initialize_runtime();
+    mount_fixture(fake_device, fake_file);
+
+    auto created = astia::fs::open("/tmp/fat/DEFER.TXT",
+                                   ASTIA_AIO_O_RDWR | ASTIA_AIO_O_CREAT, nullptr);
+
+    ASTIA_CHECK(created);
+
+    const char* text = "deferred data";
+
+    ASTIA_CHECK(created && created->write(text, 13) == 13);
+    ASTIA_CHECK(astia::fs::remove_path_sync("/tmp/fat/DEFER.TXT", false) == 0);
+
+    char data[32]{};
+
+    ASTIA_CHECK(created && created->seek(0, 0) == 0);
+    ASTIA_CHECK(created && created->read(data, sizeof data) == 13);
+    ASTIA_CHECK(std::memcmp(data, text, 13) == 0);
+    ASTIA_CHECK(!astia::fs::open("/tmp/fat/DEFER.TXT"));
+
+    created = {};
+
+    // The next mutating mount operation reclaims the orphaned chain.
+    ASTIA_CHECK(
+        astia::fs::make_directory_sync("/tmp/fat/RECLAIM", directory_attributes()) == 0);
+    ASTIA_CHECK(astia::fs::remove_path_sync("/tmp/fat/RECLAIM", true) == 0);
+
+    ASTIA_CHECK(astia::fs::unmount_type("/tmp/fat") == 0);
+}
+
+ASTIA_TEST(fat_vfs_mounts_a_fat16_esp) {
+    initialize_runtime();
+
+    fake_device.format_fat16();
+
+    mount_fixture(fake_device, fake_file);
+
+    auto hello = astia::fs::open("/tmp/fat/HELLO.TXT");
+
+    ASTIA_CHECK(hello);
+
+    char data[8]{};
+
+    ASTIA_CHECK(hello && hello->read(data, sizeof data) == 5);
+    ASTIA_CHECK(std::strcmp(data, "hello") == 0);
+
+    hello = {};
+
+    char name[32]{};
+
+    astia::fs::file_type type{};
+
+    ASTIA_CHECK(astia::fs::read_directory_sync("/tmp/fat", 0, name, sizeof name, &type,
+                                               nullptr) == 1);
+    ASTIA_CHECK(std::strcmp(name, ".") == 0);
+    ASTIA_CHECK(astia::fs::read_directory_sync("/tmp/fat", 2, name, sizeof name, &type,
+                                               nullptr) == 1);
+    ASTIA_CHECK(std::strcmp(name, "HELLO.TXT") == 0);
+
+    // The fixed root area still accepts new entries while it has room.
+    auto created = astia::fs::open("/tmp/fat/SMALL.TXT",
+                                   ASTIA_AIO_O_RDWR | ASTIA_AIO_O_CREAT, nullptr);
+
+    ASTIA_CHECK(created);
+    ASTIA_CHECK(created && created->write("tiny", 4) == 4);
+
+    created = {};
+
+    const char* dump_path = std::getenv("FAT_TEST_IMAGE16");
+
+    if (dump_path != nullptr)
+        ASTIA_CHECK(fake_device.dump(dump_path));
+
+    ASTIA_CHECK(astia::fs::unmount_type("/tmp/fat") == 0);
+
+    fake_device.format_fat32();
 }
 
 ASTIA_TEST(fat_vfs_rejects_a_broken_boot_sector) {
     initialize_runtime();
 
-    fake_device.corrupt_boot();
+    fake_device.corrupt_primary();
+    fake_device.corrupt_backup();
 
     ASTIA_CHECK(astia::fs::mount_type("fat", "/tmp/fat", "/dev/fake-fat") < 0);
 

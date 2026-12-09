@@ -225,11 +225,15 @@ namespace astia::fat {
         u32  media               = 0;
         u32  volume_id           = 0;
         char volume_label[12]{};
+        u32  root_entries        = 0;
+        u32  root_dir_sectors    = 0;
+        u32  root_dir_start      = 0;
         u32  data_start_sector   = 0;
         u32  cluster_count       = 0;
         u32  cluster_bytes       = 0;
         u32  entries_per_cluster = 0;
         u32  active_fat          = 0;
+        u32  fat_bits            = 32;
         bool mirror_fats         = true;
     };
 
@@ -322,6 +326,12 @@ namespace astia::fat {
             return _failed;
         }
 
+        /// True when the mount recovered the geometry from the backup boot
+        /// sector because the primary one was unusable.
+        bool used_backup_boot() const {
+            return _used_backup;
+        }
+
         void mark_failed() {
             _failed = true;
         }
@@ -349,6 +359,45 @@ namespace astia::fat {
 
         u32 root_cluster() const {
             return _geo.root_cluster;
+        }
+
+        u32 fat_bits() const {
+            return _geo.fat_bits;
+        }
+
+        bool is_fat32() const {
+            return _geo.fat_bits == 32;
+        }
+
+        /// First valid FAT marker (end of chain).
+        u32 eoc_min() const {
+            return _geo.fat_bits == 12   ? 0xFF8u
+                   : _geo.fat_bits == 16 ? 0xFFF8u
+                                         : 0x0FFFFFF8u;
+        }
+
+        u32 eoc_value() const {
+            return _geo.fat_bits == 12   ? 0xFFFu
+                   : _geo.fat_bits == 16 ? 0xFFFFu
+                                         : 0x0FFFFFFFu;
+        }
+
+        u32 bad_value() const {
+            return _geo.fat_bits == 12   ? 0xFF7u
+                   : _geo.fat_bits == 16 ? 0xFFF7u
+                                         : 0x0FFFFFF7u;
+        }
+
+        /// Byte offset of the root directory (the fixed area for FAT12/16).
+        u64 root_directory_offset() const {
+            return _geo.fat_bits == 32
+                       ? fat::cluster_offset(_geo, _geo.root_cluster)
+                       : static_cast<u64>(_geo.root_dir_start) * _geo.bytes_per_sector;
+        }
+
+        u32 root_directory_bytes() const {
+            return _geo.fat_bits == 32 ? _geo.bytes_per_sector
+                                       : _geo.root_dir_sectors * _geo.bytes_per_sector;
         }
 
         bool valid_cluster(u32 cluster) const {
@@ -435,6 +484,7 @@ namespace astia::fat {
         geometry  _geo{};
         bool      _writable      = false;
         bool      _failed        = false;
+        bool      _used_backup   = false;
         bool      _fsinfo_valid  = false;
         bool      _fsinfo_dirty  = false;
         u32       _free_clusters = unknown_count;
@@ -451,7 +501,7 @@ namespace astia::fat {
         public:
         file(mount* owner, const node_record& node) : _owner(owner), _node(node) {}
 
-        ~file() override = default;
+        ~file() override;
 
         static mm::shptr<file> create(mount* owner, const node_record& node);
 
@@ -487,9 +537,11 @@ namespace astia::fat {
 
         long chmod(fs::file_permissions permissions) override;
         long chown(uid_t owner, gid_t group) override;
+        long touch(const fs::file_timestamps& times) override;
 
         core::task<long> chmod_async(fs::file_permissions permissions) override;
         core::task<long> chown_async(uid_t owner, gid_t group) override;
+        core::task<long> touch_async(const fs::file_timestamps& times) override;
 
         private:
         long read_ready(void* buffer, u32 length, u64 offset) override;
@@ -584,6 +636,9 @@ namespace astia::fat {
         long             chmod_node(node_record& node, fs::file_permissions permissions);
         core::task<long> chown_node_async(node_record& node, uid_t uid, gid_t gid);
         long             chown_node(node_record& node, uid_t uid, gid_t gid);
+        core::task<long> touch_node_async(node_record&               node,
+                                          const fs::file_timestamps& times);
+        long             touch_node(node_record& node, const fs::file_timestamps& times);
 
         private:
         friend class file;
@@ -644,6 +699,28 @@ namespace astia::fat {
         static fs::file_mode       vfs_mode(const node_record& node);
         static fs::file_timestamps timestamps_of(const node_record& node);
 
+        // Open-file bookkeeping for deferred unlink.  A chain unlinked while
+        // a descriptor still reads it stays allocated until the last close;
+        // FAT has no orphan list, so the table lives in the mounted instance.
+        static constexpr u32 open_cluster_capacity = 64;
+
+        struct open_cluster {
+            u32  cluster      = 0;
+            u32  count        = 0;
+            u32  size         = 0;
+            bool orphan       = false;
+            bool pending_free = false;
+        };
+
+        bool             acquire_cluster(u32 cluster, u32 size);
+        void             release_cluster(u32 cluster);
+        void             drop_cluster(u32 cluster);
+        bool             orphan_cluster(u32 cluster, u32 size);
+        void             note_size(u32 cluster, u32 size);
+        bool             orphan_size(u32 cluster, u32& size);
+        bool             is_orphan(u32 cluster);
+        core::task<long> release_pending_orphans(core::cltoken token);
+
         template <typename T>
         optional<T> run_io(core::task<T> task) const {
             return _volume.run_io(static_cast<core::task<T>&&>(task));
@@ -653,6 +730,8 @@ namespace astia::fat {
         mm::shptr<fs::open_file> _source;
         mutable volume           _volume;
         mutable core::mutex      _mutation_lock;
+        open_cluster             _open_clusters[open_cluster_capacity]{};
+        mutable core::spinlock   _open_lock;
         bool                     _writable = false;
     };
 
