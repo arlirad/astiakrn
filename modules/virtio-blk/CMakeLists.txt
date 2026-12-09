@@ -6,8 +6,8 @@ astia_add_host_unit(
         OUTPUT ${ASTIA_VIRTIO_BLK_UNIT}
         COMPILE_OPTIONS
                 -std=c++20 -Wall -Wextra -pedantic
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/virtio_blk_unit.cpp
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/virtio_blk_protocol.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp
@@ -29,8 +29,8 @@ astia_add_host_unit(
         COMPILE_OPTIONS
                 -std=c++20 -Wall -Wextra -Werror -pedantic
                 -ffunction-sections -fdata-sections
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                
                 -I${CMAKE_CURRENT_SOURCE_DIR}/../..
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/virtio_teardown_test.cpp
         LINK_OPTIONS -Wl,--gc-sections
@@ -52,8 +52,8 @@ astia_add_host_unit(
         COMPILE_OPTIONS
                 -std=c++20 -Wall -Wextra -Werror -pedantic
                 -ffunction-sections -fdata-sections
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                
                 -I${CMAKE_CURRENT_SOURCE_DIR}/../..
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/virtio_start_test.cpp
         LINK_OPTIONS -Wl,--gc-sections
@@ -78,8 +78,8 @@ astia_add_host_unit(
         COMPILE_OPTIONS
                 -std=c++20 -Wall -Wextra -Werror -pedantic
                 -ffunction-sections -fdata-sections
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                
                 -I${CMAKE_CURRENT_SOURCE_DIR}/../..
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/virtio_async_error_test.cpp
         LINK_OPTIONS -Wl,--gc-sections
@@ -105,8 +105,8 @@ astia_add_module_object(
                 -mcmodel=large -fno-asynchronous-unwind-tables -fno-use-cxa-atexit
                 -DASTIA_MODULE_ET_REL=1
                 -Wall -Wextra -Werror -pedantic
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/virtio_blk_protocol.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/core/task.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/core/resume_queue.hpp

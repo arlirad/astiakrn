@@ -34,8 +34,8 @@ function(astia_nvme_add_variant target output)
                         -DASTIA_MODULE_ET_REL=1
                         -Wall -Wextra -Werror -pedantic
                         ${ARGN}
-                        -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                        -I${ASTIA_ARCH_INCLUDE_DIR}
+                        -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                        
                 DEPENDS ${ASTIA_NVME_COMMON_DEPENDS}
                 COMMENT "Compiling NVMe ${target} loadable module")
         add_custom_target(${target} ALL DEPENDS ${output})
@@ -59,8 +59,8 @@ astia_add_host_unit(
         COMPILE_OPTIONS
                 -std=c++20 -Wall -Wextra -Werror -pedantic
                 -ffunction-sections -fdata-sections
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                
                 -I${CMAKE_CURRENT_SOURCE_DIR}/../..
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/nvme_teardown_test.cpp
         LINK_OPTIONS -Wl,--gc-sections
@@ -79,8 +79,8 @@ astia_add_host_unit(
         COMPILE_OPTIONS
                 -std=c++20 -Wall -Wextra -Werror -pedantic
                 -ffunction-sections -fdata-sections
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                
                 -I${CMAKE_CURRENT_SOURCE_DIR}/../..
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/nvme_start_test.cpp
         LINK_OPTIONS -Wl,--gc-sections
@@ -99,8 +99,8 @@ astia_add_host_unit(
         COMPILE_OPTIONS
                 -std=c++20 -Wall -Wextra -Werror -pedantic
                 -ffunction-sections -fdata-sections
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                
                 -I${CMAKE_CURRENT_SOURCE_DIR}/../..
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/nvme_async_test.cpp
         LINK_OPTIONS -Wl,--gc-sections

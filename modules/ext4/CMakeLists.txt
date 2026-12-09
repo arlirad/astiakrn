@@ -79,8 +79,8 @@ foreach(_astia_ext4_source IN LISTS ASTIA_EXT4_SOURCES)
                     -mcmodel=large -fno-asynchronous-unwind-tables
                     -fno-use-cxa-atexit -mgeneral-regs-only -DASTIA_MODULE_ET_REL=1
                     -Wall -Wextra -Werror -pedantic
-                    -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                    -I${ASTIA_ARCH_INCLUDE_DIR}
+                    -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                    
                     -I${CMAKE_CURRENT_SOURCE_DIR}
             DEPENDS ${ASTIA_EXT4_ABI_HEADERS}
                     ${ASTIA_EXT4_LOCAL_HEADERS}
@@ -104,8 +104,8 @@ astia_add_host_unit(
         COMPILE_OPTIONS
                 -std=c++20 -DASTIA_HOST_TEST=1
                 -Wall -Wextra -Werror -pedantic
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                
                 -I${ASTIA_KERNEL_SOURCE_DIR}/tests/support
                 -I${CMAKE_CURRENT_SOURCE_DIR}
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/test.cpp
@@ -131,8 +131,8 @@ astia_add_host_unit(
         COMPILE_OPTIONS
                 -std=c++20 -DASTIA_HOST_TEST=1
                 -Wall -Wextra -Werror -pedantic
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                
                 -I${CMAKE_CURRENT_SOURCE_DIR}
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/disk_test.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/disk.cpp
@@ -155,8 +155,8 @@ astia_add_host_unit(
         COMPILE_OPTIONS
                 -std=c++20 -DASTIA_HOST_TEST=1
                 -Wall -Wextra -Werror -pedantic
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                
                 -I${CMAKE_CURRENT_SOURCE_DIR}
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/extent_test.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/disk.cpp
@@ -178,8 +178,8 @@ astia_add_host_unit(
         COMPILE_OPTIONS
                 -std=c++20 -DASTIA_HOST_TEST=1
                 -Wall -Wextra -Werror -pedantic
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                
                 -I${CMAKE_CURRENT_SOURCE_DIR}
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/dir_test.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/disk.cpp
@@ -204,8 +204,8 @@ astia_add_host_unit(
                 -std=c++20 -DASTIA_HOST_TEST=1
                 -DASTIA_EXT4_TEST_HOOKS=1
                 -Wall -Wextra -Werror -pedantic
-                -I${ASTIA_KERNEL_SOURCE_DIR}/include
-                -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                
                 -I${CMAKE_CURRENT_SOURCE_DIR}
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/journal_test.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/disk.cpp
