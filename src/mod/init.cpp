@@ -166,8 +166,10 @@ namespace astia::mod {
                 return false;
             }
 
-            if (run_boot(id) != module_error::ok) {
-                logs::error("required devfs module failed to run");
+            if (const module_error run_error = run_boot(id);
+                run_error != module_error::ok) {
+                logs::error("required devfs module failed to run rc=%d",
+                            static_cast<int>(run_error));
 
                 log::flush();
 
