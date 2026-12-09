@@ -26,6 +26,10 @@ namespace astia::init {
 
         enum class state : u8 { pending, ok, failed, skipped };
 
+        /// Which phases one run covers.  The full plan is always built, so a
+        /// late step can name any earlier step as a dependency.
+        enum class phase_filter : u8 { all, before_late, late };
+
         bool names_equal(const char* a, const char* b) {
             while (*a != '\0' && *a == *b) {
                 ++a;
@@ -122,13 +126,24 @@ namespace astia::init {
             return true;
         }
 
-        core::task<void> execute(plan& p, context& ctx) {
+        core::task<void> execute(plan& p, context& ctx, phase_filter filter) {
             bool failed = false;
 
             for (usz k = 0; k < p.emitted; ++k) {
                 const usz index = p.order[k];
 
                 const step& s = p.steps[index];
+
+                if (filter == phase_filter::before_late && s.level == phase::late)
+                    continue;
+
+                if (filter == phase_filter::late && s.level != phase::late) {
+                    // The first run already executed every earlier phase; this
+                    // run assumes it succeeded (the boot flow stops otherwise).
+                    p.status[index] = state::ok;
+
+                    continue;
+                }
 
                 bool missing = false;
 
@@ -179,55 +194,39 @@ namespace astia::init {
         }
     } // namespace
 
-    core::task<void> run_steps(const step* first, const step* last, context& ctx) {
-        const usz count = static_cast<usz>(last - first);
-        if (count == 0)
-            co_return error_t::enone;
+    namespace {
+        core::task<void> run_plan(const step* first, const step* last, context& ctx,
+                                  phase_filter filter) {
+            const usz count = static_cast<usz>(last - first);
+            if (count == 0)
+                co_return error_t::enone;
 
-        if (count > max_steps) {
-            logs::error("init too many steps");
+            if (count > max_steps) {
+                logs::error("init too many steps");
 
-            co_return error_t::eio;
+                co_return error_t::eio;
+            }
+
+            plan p;
+
+            p.steps = first;
+            p.count = count;
+
+            if (!topological(p))
+                co_return error_t::eio;
+
+            co_return co_await execute(p, ctx, filter);
         }
+    } // namespace
 
-        plan p;
-
-        p.steps = first;
-        p.count = count;
-
-        if (!topological(p))
-            co_return error_t::eio;
-
-        co_return co_await execute(p, ctx);
+    core::task<void> run_steps(const step* first, const step* last, context& ctx) {
+        co_return co_await run_plan(first, last, ctx, phase_filter::all);
     }
 
 #ifndef ASTIA_HOST_TEST
     // Populated by the linker script around the .initcall input sections.
     extern "C" const step __init_steps_start[];
     extern "C" const step __init_steps_end[];
-
-    namespace {
-        /// Run either everything but the late phase (the normal boot) or only
-        /// the late phase (after the scheduler and interrupts are up).  The
-        /// two calls are sequential, so one static copy of the filtered range
-        /// keeps run_steps' contiguous span without using the kernel stack.
-        core::task<void> run_phase(context& ctx, bool late) {
-            const usz count = static_cast<usz>(__init_steps_end - __init_steps_start);
-            if (count > max_steps)
-                co_return error_t::eio;
-
-            static step selected[max_steps];
-
-            usz selected_count = 0;
-
-            for (usz index = 0; index < count; ++index) {
-                if ((__init_steps_start[index].level == phase::late) == late)
-                    selected[selected_count++] = __init_steps_start[index];
-            }
-
-            co_return co_await run_steps(selected, selected + selected_count, ctx);
-        }
-    } // namespace
 
     core::task<void> run(context& ctx) {
         if (__init_steps_end - __init_steps_start == 0) {
@@ -236,11 +235,13 @@ namespace astia::init {
             co_return error_t::enone;
         }
 
-        co_return co_await run_phase(ctx, false);
+        co_return co_await run_plan(__init_steps_start, __init_steps_end, ctx,
+                                    phase_filter::before_late);
     }
 
     core::task<void> run_late(context& ctx) {
-        co_return co_await run_phase(ctx, true);
+        co_return co_await run_plan(__init_steps_start, __init_steps_end, ctx,
+                                    phase_filter::late);
     }
 #endif
 } // namespace astia::init
