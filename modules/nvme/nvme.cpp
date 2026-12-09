@@ -17,6 +17,7 @@
 #include "nvme_protocol.hpp"
 
 namespace {
+    using astia::operator""_ms;
     using nvme_logs       = astia::log::context<"nvme">;
     using nvme_controller = nvme_logs::child<"controller">;
     using nvme_queue      = nvme_logs::child<"queue">;
@@ -951,8 +952,8 @@ namespace {
                 pending.hardware_done = false;
                 pending.generation    = ++cid_generation;
 
-                request.poll_interval_ns(1000000);
-                request.timeout_ns(1000000);
+                request.poll_interval_ns(1_ms);
+                request.timeout_ns(1_ms);
 
                 pending.cid = allocate_cid();
 

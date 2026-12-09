@@ -26,6 +26,14 @@ static_assert(astia::nanoseconds_per_minute == 60ull * astia::nanoseconds_per_se
 static_assert(astia::nanoseconds_per_day ==
               24ull * 60ull * 60ull * astia::nanoseconds_per_second);
 
+static_assert(1_ns == 1);
+static_assert(1_us == astia::nanoseconds_per_microsecond);
+static_assert(1_ms == astia::nanoseconds_per_millisecond);
+static_assert(1_s == astia::nanoseconds_per_second);
+static_assert(1_min == astia::nanoseconds_per_minute);
+static_assert(1_h == astia::nanoseconds_per_hour);
+static_assert(1_day == astia::nanoseconds_per_day);
+
 ASTIA_TEST(common_type_vocabulary) {
     const astia::bytes_t  bytes           = 16_kib;
     const astia::count_t  count           = 3;
