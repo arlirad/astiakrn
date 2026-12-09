@@ -20,8 +20,8 @@ namespace astia::proc {
     /// The default stays at 256 KiB to keep spawn/frame accounting stable;
     /// programs that need more (compilers, deeply recursive tools) raise it
     /// with setrlimit(RLIMIT_STACK) up to this ceiling.
-    inline constexpr u64 user_stack_bytes             = 8 * 1024 * 1024;
-    inline constexpr u64 user_stack_default_bytes     = 256 * 1024;
+    inline constexpr u64 user_stack_bytes             = 8_mib;
+    inline constexpr u64 user_stack_default_bytes     = 256_kib;
     inline constexpr u64 thread_stack_alignment_bytes = 16;
     inline constexpr u64 thread_stack_alignment_mask  = thread_stack_alignment_bytes - 1;
 

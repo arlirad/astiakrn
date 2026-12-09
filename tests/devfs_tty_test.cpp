@@ -7,6 +7,7 @@
 #include "arena.hpp"
 #include "support/aio_test_file.hpp"
 #include "test.hpp"
+using astia::operator""_kib;
 
 namespace astia::proc {
     namespace {
@@ -26,7 +27,7 @@ namespace {
     astia::fs::filesystems::devfs       devfs_type;
     astia::fs::filesystems::devfs_mount devfs_mount;
 
-    alignas(16) astia::u8 devfs_tty_heap_storage[256 * 1024];
+    alignas(16) astia::u8 devfs_tty_heap_storage[256_kib];
 
     bool no_mapping(astia::u64, astia::u64) {
         return true;

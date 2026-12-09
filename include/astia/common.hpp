@@ -99,9 +99,27 @@ namespace astia {
     /// Time conversion factors used by kernel clocks and deadlines. These are
     /// constants rather than converting duration types so existing raw-count
     /// arithmetic and ABI representations remain unchanged.
-    inline constexpr u64 nanoseconds_per_microsecond = 1000ull;
+    inline constexpr u64 nanoseconds_per_microsecond  = 1000ull;
+    inline constexpr u64 microseconds_per_millisecond = 1000ull;
+    inline constexpr u64 milliseconds_per_second      = 1000ull;
+
+    inline constexpr u64 nanoseconds_per_millisecond = 1000000ull;
     inline constexpr u64 microseconds_per_second     = 1000000ull;
-    inline constexpr u64 nanoseconds_per_second      = 1000000000ull;
+
+    inline constexpr u64 nanoseconds_per_second = 1000000000ull;
+
+    inline constexpr u64 seconds_per_minute = 60ull;
+    inline constexpr u64 minutes_per_hour   = 60ull;
+    inline constexpr u64 hours_per_day      = 24ull;
+
+    inline constexpr u64 nanoseconds_per_minute =
+        seconds_per_minute * nanoseconds_per_second;
+    inline constexpr u64 nanoseconds_per_hour = minutes_per_hour * nanoseconds_per_minute;
+    inline constexpr u64 nanoseconds_per_day  = hours_per_day * nanoseconds_per_hour;
+
+    /// Binary byte-size units.  `wide_bytes_t` carries the units that do not
+    /// fit a 64-bit address space (ZiB, YiB) without wrapping silently.
+    __extension__ using wide_bytes_t = unsigned __int128;
 
     consteval bytes_t operator""_b(unsigned long long value) {
         return static_cast<bytes_t>(value);
@@ -117,5 +135,25 @@ namespace astia {
 
     consteval bytes_t operator""_gib(unsigned long long value) {
         return static_cast<bytes_t>(value * 1024ull * 1024ull * 1024ull);
+    }
+
+    consteval bytes_t operator""_tib(unsigned long long value) {
+        return static_cast<bytes_t>(wide_bytes_t{value} << 40);
+    }
+
+    consteval bytes_t operator""_pib(unsigned long long value) {
+        return static_cast<bytes_t>(wide_bytes_t{value} << 50);
+    }
+
+    consteval bytes_t operator""_eib(unsigned long long value) {
+        return static_cast<bytes_t>(wide_bytes_t{value} << 60);
+    }
+
+    consteval wide_bytes_t operator""_zib(unsigned long long value) {
+        return wide_bytes_t{value} << 70;
+    }
+
+    consteval wide_bytes_t operator""_yib(unsigned long long value) {
+        return wide_bytes_t{value} << 80;
     }
 } // namespace astia

@@ -9,7 +9,7 @@ using logs = astia::log::context<"boot">::child<"virt">;
 
 namespace astia::boot::virt {
     namespace {
-        constexpr u64 identity_map_limit = 1ull << 30;
+        constexpr u64 identity_map_limit = 1_gib;
 
         bool identity_span(const void* address, span<const u8>& result) {
             const u64 physical = reinterpret_cast<u64>(address);

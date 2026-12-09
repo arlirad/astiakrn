@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <cstring>
+using astia::operator""_kib;
 
 #if defined(__clang__)
 #define ASTIA_NO_SANITIZE_FUNCTION __attribute__((no_sanitize("function")))
@@ -47,7 +48,7 @@ namespace {
     using astia::u64;
     using astia::u8;
 
-    alignas(16) u8 module_device_file_heap_storage[256 * 1024];
+    alignas(16) u8 module_device_file_heap_storage[256_kib];
 
     bool no_mapping(u64, u64) {
         return true;

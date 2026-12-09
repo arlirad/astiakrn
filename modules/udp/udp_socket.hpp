@@ -55,7 +55,7 @@ namespace astia::udp {
     class socket final {
         public:
         static constexpr u32 queue_limit      = 32;
-        static constexpr u32 queue_byte_limit = 64 * 1024;
+        static constexpr u32 queue_byte_limit = 64_kib;
         static constexpr u32 waiter_limit     = 8;
 
         socket() = default;

@@ -1,32 +1,33 @@
 #pragma once
 
 #include <astia/api/syscalls.h>
+#include <astia/common.hpp>
 
 #include "../proc.hpp"
 
 #include <limits.h>
 
 namespace astia::proc::syscalls::itimer_detail {
-    inline constexpr i64 microseconds_per_second = 1000000;
-
     inline bool valid_timeval(const astia_timeval& value) {
         return value.tv_sec >= 0 && value.tv_usec >= 0 &&
-               value.tv_usec < microseconds_per_second;
+               value.tv_usec < static_cast<i64>(microseconds_per_second);
     }
 
     inline bool timeval_to_ticks(const astia_timeval& value, u32 hz, u64& ticks) {
         const u64 max     = ~u64{0};
         const u64 seconds = static_cast<u64>(value.tv_sec);
 
-        if (seconds > (max - 999999) / 1000000)
+        if (seconds > (max - (microseconds_per_second - 1)) / microseconds_per_second)
             return false;
 
-        const u64 microseconds = seconds * 1000000 + static_cast<u64>(value.tv_usec);
+        const u64 microseconds =
+            seconds * microseconds_per_second + static_cast<u64>(value.tv_usec);
 
-        if (microseconds > (max - 999999) / hz)
+        if (microseconds > (max - (microseconds_per_second - 1)) / hz)
             return false;
 
-        ticks = (microseconds * hz + 999999) / 1000000;
+        ticks =
+            (microseconds * hz + microseconds_per_second - 1) / microseconds_per_second;
 
         return true;
     }
@@ -39,9 +40,9 @@ namespace astia::proc::syscalls::itimer_detail {
 
         u64 seconds   = ticks / hz;
         u64 remainder = ticks % hz;
-        u64 usec      = (remainder * 1000000 + hz - 1) / hz;
+        u64 usec      = (remainder * microseconds_per_second + hz - 1) / hz;
 
-        if (usec >= 1000000) {
+        if (usec >= microseconds_per_second) {
             ++seconds;
 
             usec = 0;

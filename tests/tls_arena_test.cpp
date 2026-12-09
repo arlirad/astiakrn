@@ -8,6 +8,7 @@
 #include "test.hpp"
 
 namespace {
+    using astia::operator""_kib;
     using astia::mm::phys_region;
 
     bool fake_map(astia::u64, astia::u64) {
@@ -25,7 +26,7 @@ namespace {
                     astia::mm::memory_type::usable);
             astia::mm::kernel_frames().init(map);
 
-            static astia::u8 region[64 * 1024];
+            static astia::u8 region[64_kib];
 
             astia::mm::heap::configure(region, sizeof(region), fake_map);
             astia::mm::heap::init();

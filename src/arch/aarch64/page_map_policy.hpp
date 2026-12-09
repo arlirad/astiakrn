@@ -28,9 +28,9 @@ namespace astia::arch::aarch64::page_map_policy {
                                      tcr_tg0_4k | tcr_ips_40bit;
 
     inline constexpr u64 page_size            = 4096;
-    inline constexpr u64 block_size_2m        = 2ull * 1024 * 1024;
+    inline constexpr u64 block_size_2m        = 2_mib;
     inline constexpr u64 max_virtual_address  = (1ull << 48) - 1;
-    inline constexpr u64 max_physical_address = (1ull << 40) - 1;
+    inline constexpr u64 max_physical_address = 1_tib - 1;
 
     inline constexpr usz table_capacity = 256;
     inline constexpr usz table_entries  = 512;

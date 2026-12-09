@@ -52,7 +52,7 @@ namespace astia::dev {
     }
 
     namespace {
-        constexpr u64 vtime_tick_ns = 100000000;
+        constexpr u64 vtime_tick_ns = 100 * astia::nanoseconds_per_millisecond;
     }
 
     long tty::read_available(void* buf, u32 len, u64 off, bool allow_short,

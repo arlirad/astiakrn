@@ -1216,8 +1216,8 @@ namespace {
                 return -5;
             }
 
-            io.timeout_ns(2000000000ull);
-            io.poll_interval_ns(1000000);
+            io.timeout_ns(2 * astia::nanoseconds_per_second);
+            io.poll_interval_ns(astia::nanoseconds_per_millisecond);
 
             return 0;
         }

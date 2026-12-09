@@ -501,7 +501,7 @@ namespace astia::proc {
             }
 
             if (abstime.tv_sec < 0 || abstime.tv_nsec < 0 ||
-                abstime.tv_nsec >= 1000000000) {
+                abstime.tv_nsec >= static_cast<i64>(nanoseconds_per_second)) {
                 shared_mapping.release();
 
                 co_return -EINVAL;

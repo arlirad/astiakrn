@@ -24,6 +24,8 @@ namespace astia::log::detail {
 } // namespace astia::log::detail
 
 namespace {
+    using astia::operator""_kib;
+
     void* host_allocate(void*, astia::usz bytes) {
         return std::malloc(bytes);
     }
@@ -45,7 +47,7 @@ namespace {
     using astia::usz;
 
     constexpr u64 image_base     = 0x100000;
-    constexpr usz image_size     = 64 * 1024;
+    constexpr usz image_size     = 64_kib;
     constexpr u64 direct_map_cap = 1ull << 39;
     constexpr usz rsdp_offset    = 0x000;
     constexpr usz root_offset    = 0x040;

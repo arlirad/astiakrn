@@ -20,7 +20,7 @@ namespace astia::initrd {
         constexpr u8 gzip_flag_comment    = 0x10;
         constexpr u8 gzip_flag_reserved   = 0xe0;
 
-        constexpr usz zstd_workspace_bytes = 128 * 1024;
+        constexpr usz zstd_workspace_bytes = 128_kib;
 
         // The kernel is single-threaded during init, which is the only caller
         // of this decoder.  Both decoder states live in BSS so a malformed

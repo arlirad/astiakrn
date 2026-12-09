@@ -12,7 +12,8 @@
 #include <vector>
 
 namespace {
-    alignas(16) astia::u8 heap_region[64 * 1024];
+    using astia::operator""_kib;
+    alignas(16) astia::u8 heap_region[64_kib];
     bool heap_ready = false;
 
     void ensure_heap() {

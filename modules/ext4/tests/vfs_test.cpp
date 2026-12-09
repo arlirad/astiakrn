@@ -14,12 +14,13 @@
 #include <astia/log.hpp>
 #include <astia/mm/frame_allocator.hpp>
 #include <astia/mm/heap.hpp>
+using astia::operator""_kib;
 
 #include "ext4.hpp"
 
 #include <cstring>
 
-alignas(16) unsigned char ext4_test_heap_storage[256 * 1024];
+alignas(16) unsigned char ext4_test_heap_storage[256_kib];
 
 #include <astia/dev/blk/blkdev.hpp>
 
@@ -45,7 +46,7 @@ namespace {
 
     class fake_blkdev final : public astia::dev::blk::blkdev {
         public:
-        static constexpr u32 image_size = 32 * 1024;
+        static constexpr u32 image_size = 32_kib;
 
         fake_blkdev() : blkdev("fake-ext4", image_size, 512) {
             make_valid_image();
@@ -120,73 +121,73 @@ namespace {
             make_long_symlink(4736, 7, 64);
             make_symlink_sync(4864, "loop2");
             make_symlink_sync(4992, "loop1");
-            put32(5 * 1024, 2);
-            put16(5 * 1024 + 4, 12);
+            put32(5_kib, 2);
+            put16(5_kib + 4, 12);
 
-            _image[5 * 1024 + 6] = 1;
-            _image[5 * 1024 + 7] = 2;
-            _image[5 * 1024 + 8] = '.';
+            _image[5_kib + 6] = 1;
+            _image[5_kib + 7] = 2;
+            _image[5_kib + 8] = '.';
 
-            put32(5 * 1024 + 12, 2);
-            put16(5 * 1024 + 16, 12);
+            put32(5_kib + 12, 2);
+            put16(5_kib + 16, 12);
 
-            _image[5 * 1024 + 18] = 2;
-            _image[5 * 1024 + 19] = 2;
-            _image[5 * 1024 + 20] = '.';
-            _image[5 * 1024 + 21] = '.';
+            _image[5_kib + 18] = 2;
+            _image[5_kib + 19] = 2;
+            _image[5_kib + 20] = '.';
+            _image[5_kib + 21] = '.';
 
-            put32(5 * 1024 + 24, 12);
-            put16(5 * 1024 + 28, 20);
+            put32(5_kib + 24, 12);
+            put16(5_kib + 28, 20);
 
-            _image[5 * 1024 + 30] = 9;
-            _image[5 * 1024 + 31] = 1;
+            _image[5_kib + 30] = 9;
+            _image[5_kib + 31] = 1;
 
-            std::memcpy(_image + 5 * 1024 + 32, "known.txt", 9);
-            put32(5 * 1024 + 44, 13);
-            put16(5 * 1024 + 48, 20);
+            std::memcpy(_image + 5_kib + 32, "known.txt", 9);
+            put32(5_kib + 44, 13);
+            put16(5_kib + 48, 20);
 
-            _image[5 * 1024 + 50] = 5;
-            _image[5 * 1024 + 51] = 7;
+            _image[5_kib + 50] = 5;
+            _image[5_kib + 51] = 7;
 
-            std::memcpy(_image + 5 * 1024 + 52, "known", 5);
-            put32(5 * 1024 + 64, 14);
-            put16(5 * 1024 + 68, 20);
+            std::memcpy(_image + 5_kib + 52, "known", 5);
+            put32(5_kib + 64, 14);
+            put16(5_kib + 68, 20);
 
-            _image[5 * 1024 + 70] = 4;
-            _image[5 * 1024 + 71] = 7;
+            _image[5_kib + 70] = 4;
+            _image[5_kib + 71] = 7;
 
-            std::memcpy(_image + 5 * 1024 + 72, "long", 4);
-            put32(5 * 1024 + 84, 15);
-            put16(5 * 1024 + 88, 20);
+            std::memcpy(_image + 5_kib + 72, "long", 4);
+            put32(5_kib + 84, 15);
+            put16(5_kib + 88, 20);
 
-            _image[5 * 1024 + 90] = 5;
-            _image[5 * 1024 + 91] = 7;
+            _image[5_kib + 90] = 5;
+            _image[5_kib + 91] = 7;
 
-            std::memcpy(_image + 5 * 1024 + 92, "loop1", 5);
-            put32(5 * 1024 + 104, 16);
-            put16(5 * 1024 + 108, 920);
+            std::memcpy(_image + 5_kib + 92, "loop1", 5);
+            put32(5_kib + 104, 16);
+            put16(5_kib + 108, 920);
 
-            _image[5 * 1024 + 110] = 5;
-            _image[5 * 1024 + 111] = 7;
+            _image[5_kib + 110] = 5;
+            _image[5_kib + 111] = 7;
 
-            std::memcpy(_image + 5 * 1024 + 112, "loop2", 5);
-            std::memcpy(_image + 6 * 1024, "hello from ext4\n", 16);
+            std::memcpy(_image + 5_kib + 112, "loop2", 5);
+            std::memcpy(_image + 6_kib, "hello from ext4\n", 16);
 
             for (u32 i = 0; i < 64; ++i) {
-                _image[7 * 1024 + i] = static_cast<u8>('a' + i % 26);
+                _image[7_kib + i] = static_cast<u8>('a' + i % 26);
             }
         }
 
         void make_indexed_image() {
             make_valid_image();
             put32(1024 + 0x5C, 0x0020);
-            put32(3200 + 0x04, 3 * 1024);
+            put32(3200 + 0x04, 3_kib);
             put32(3200 + 0x20, 0x00081000);
             put16(3200 + 0x38, 3);
             put32(4480 + 0x3C, 8);
-            std::memset(_image + 5 * 1024, 0, 3 * 1024);
+            std::memset(_image + 5_kib, 0, 3_kib);
 
-            const u64 root = 5 * 1024;
+            const u64 root = 5_kib;
 
             put32(root, 2);
             put16(root + 4, 12);
@@ -210,14 +211,14 @@ namespace {
             put16(root + 0x22, 1);
             put32(root + 0x24, 1);
 
-            const u64 node = 6 * 1024;
+            const u64 node = 6_kib;
 
             put16(node + 4, 1024);
             put16(node + 8, 100);
             put16(node + 0xA, 1);
             put32(node + 0xC, 2);
 
-            const u64 leaf = 7 * 1024;
+            const u64 leaf = 7_kib;
 
             put32(leaf, 12);
             put16(leaf + 4, 1024);
@@ -226,7 +227,7 @@ namespace {
             _image[leaf + 7] = 1;
 
             std::memcpy(_image + leaf + 8, "known.txt", 9);
-            std::memcpy(_image + 8 * 1024, "hello from ext4\n", 16);
+            std::memcpy(_image + 8_kib, "hello from ext4\n", 16);
         }
 
         void corrupt_magic() {
