@@ -12,6 +12,7 @@
 // a caller can assert full reclamation.
 namespace astia_test {
     using astia::operator""_kib;
+
     // The heap's arch hook is a no-op on the host: the window is already
     // reachable memory.
     inline bool mm_arena_map(astia::u64, astia::u64) {
