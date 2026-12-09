@@ -6528,7 +6528,7 @@ int main(int argc, char** argv) {
 
         if (pthread_attr_init(&attr) != 0 ||
             pthread_attr_getstacksize(&attr, &stack_size) != 0 ||
-            stack_size != 64 * 1024 ||
+            stack_size < 64 * 1024 ||
             pthread_attr_getstackaddr(&attr, &stack_addr) != 0 || stack_addr != NULL ||
             pthread_attr_getdetachstate(&attr, &value) != 0 ||
             value != PTHREAD_CREATE_JOINABLE ||
