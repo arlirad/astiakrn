@@ -55,6 +55,38 @@ namespace astia::fat {
 
             return month >= 1 && month <= 12 && day >= 1 && day <= 31;
         }
+
+        u64 fat_base_offset(const geometry& geo, u32 copy) {
+            return static_cast<u64>(geo.reserved_sectors) * geo.bytes_per_sector +
+                   static_cast<u64>(copy) * geo.fat_sectors * geo.bytes_per_sector;
+        }
+
+        u64 fat_entry_byte(const geometry& geo, u32 cluster) {
+            if (geo.fat_bits == 12)
+                return cluster + cluster / 2;
+
+            if (geo.fat_bits == 16)
+                return static_cast<u64>(cluster) * 2;
+
+            return static_cast<u64>(cluster) * 4;
+        }
+
+        u32 fat_entry_width(const geometry& geo) {
+            return geo.fat_bits == 12 ? 2 : geo.fat_bits / 8;
+        }
+
+        u32 decode_fat_entry(const geometry& geo, const u8* raw, u32 cluster) {
+            if (geo.fat_bits == 12) {
+                const u16 word = load16(raw);
+
+                return (cluster & 1) ? ((word >> 4) & 0xFFF) : (word & 0xFFF);
+            }
+
+            if (geo.fat_bits == 16)
+                return load16(raw);
+
+            return load32(raw) & cluster_mask;
+        }
     } // namespace
 
     bool parse_geometry(const u8* boot, u32 device_sector_size, u64 device_size,
@@ -74,7 +106,6 @@ namespace astia::fat {
         geo.reserved_sectors    = load16(boot + bpb_reserved_sectors_offset);
         geo.fat_count           = boot[bpb_fat_count_offset];
         geo.media               = boot[bpb_media_offset];
-        geo.fat_sectors         = load32(boot + bpb_fat32_offset);
         geo.ext_flags           = load16(boot + bpb_ext_flags_offset);
         geo.fs_version          = load16(boot + bpb_fs_version_offset);
         geo.root_cluster        = load32(boot + bpb_root_cluster_offset);
@@ -85,15 +116,11 @@ namespace astia::fat {
         const u16 total16      = load16(boot + bpb_total16_offset);
         const u16 fat16        = load16(boot + bpb_fat16_offset);
         const u16 root_entries = load16(boot + bpb_root_entries_offset);
+        const u32 fat32        = load32(boot + bpb_fat32_offset);
 
+        geo.root_entries  = root_entries;
         geo.total_sectors = total16 != 0 ? total16 : load32(boot + bpb_total32_offset);
-
-        copy_label(geo.volume_label, boot + bpb_volume_label_offset, 11);
-
-        // The FAT32 BPB is the one with no fixed root area and a 32-bit FAT
-        // size.  A FAT12/FAT16 volume fills those fields and is not ours.
-        if (root_entries != 0 || fat16 != 0 || geo.fat_sectors == 0)
-            return false;
+        geo.fat_sectors   = fat16 != 0 ? fat16 : fat32;
 
         if (!power_of_two(geo.bytes_per_sector) ||
             geo.bytes_per_sector < sector_size_min ||
@@ -109,13 +136,15 @@ namespace astia::fat {
             geo.cluster_bytes > max_cluster_bytes)
             return false;
 
-        if (geo.reserved_sectors == 0 || geo.fat_count == 0 || geo.fat_count > 4)
+        if (geo.reserved_sectors == 0 || geo.fat_count == 0 || geo.fat_count > 4 ||
+            geo.fat_sectors == 0 || geo.total_sectors == 0)
             return false;
 
-        if (geo.total_sectors == 0 || geo.fs_version != 0)
-            return false;
-
-        geo.data_start_sector = geo.reserved_sectors + geo.fat_count * geo.fat_sectors;
+        geo.root_dir_sectors = (static_cast<u32>(root_entries) * dir_entry_bytes +
+                                geo.bytes_per_sector - 1) /
+                               geo.bytes_per_sector;
+        geo.root_dir_start    = geo.reserved_sectors + geo.fat_count * geo.fat_sectors;
+        geo.data_start_sector = geo.root_dir_start + geo.root_dir_sectors;
 
         if (geo.data_start_sector >= geo.total_sectors)
             return false;
@@ -123,8 +152,59 @@ namespace astia::fat {
         geo.cluster_count =
             (geo.total_sectors - geo.data_start_sector) / geo.sectors_per_cluster;
 
-        if (geo.cluster_count == 0 || geo.cluster_count > 0x0FFFFFF5u)
+        if (geo.cluster_count == 0)
             return false;
+
+        // The BPB layout decides FAT32 versus the FAT12/16 family; the
+        // cluster count then distinguishes FAT12 from FAT16, exactly as the
+        // Microsoft specification defines it.
+        const bool fat32_shape = root_entries == 0 && fat16 == 0 && fat32 != 0;
+        if (fat32_shape)
+            geo.fat_bits = 32;
+        else if (fat16 != 0)
+            geo.fat_bits = geo.cluster_count < 4085 ? 12 : 16;
+        else
+            return false;
+
+        if (geo.fat_bits == 12 && geo.cluster_count > 4084)
+            return false;
+
+        if (geo.fat_bits == 16 && geo.cluster_count > 65524)
+            return false;
+
+        if (geo.fat_bits == 32) {
+            if (geo.fs_version != 0 || geo.cluster_count > 0x0FFFFFF5u)
+                return false;
+
+            if (!valid_cluster(geo, geo.root_cluster))
+                return false;
+
+            if (geo.fsinfo_sector >= geo.reserved_sectors)
+                geo.fsinfo_sector = 0;
+
+            if (geo.backup_boot_sector >= geo.reserved_sectors)
+                geo.backup_boot_sector = 0;
+
+            geo.active_fat = geo.ext_flags & 0x0F;
+
+            if (geo.active_fat >= geo.fat_count)
+                geo.active_fat = 0;
+
+            geo.mirror_fats = (geo.ext_flags & 0x80) == 0;
+        }
+        else {
+            // FAT12/16 have no root cluster, FSInfo or mirrored-FAT control:
+            // the fixed root area follows the FATs and every FAT is kept.
+            geo.root_cluster       = 0;
+            geo.fsinfo_sector      = 0;
+            geo.backup_boot_sector = 0;
+            geo.active_fat         = 0;
+            geo.mirror_fats        = true;
+        }
+
+        // The volume label lives at 0x47 on FAT32 and at 0x2B on FAT12/16.
+        copy_label(geo.volume_label,
+                   boot + (geo.fat_bits == 32 ? bpb_volume_label_offset : 0x2B), 11);
 
         const u64 volume_bytes =
             static_cast<u64>(geo.total_sectors) * geo.bytes_per_sector;
@@ -132,25 +212,13 @@ namespace astia::fat {
             return false;
 
         // Every cluster plus the two reserved slots must fit in the FAT.
-        if (static_cast<u64>(geo.fat_sectors) * geo.bytes_per_sector / 4 <
-            static_cast<u64>(geo.cluster_count) + 2)
+        const u64 fat_bytes = static_cast<u64>(geo.fat_sectors) * geo.bytes_per_sector;
+        const u64 fat_entries =
+            geo.fat_bits == 12 ? fat_bytes * 2 / 3 : fat_bytes / (geo.fat_bits / 8);
+
+        if (fat_entries < static_cast<u64>(geo.cluster_count) + 2)
             return false;
 
-        if (!valid_cluster(geo, geo.root_cluster))
-            return false;
-
-        if (geo.fsinfo_sector >= geo.reserved_sectors)
-            geo.fsinfo_sector = 0;
-
-        if (geo.backup_boot_sector >= geo.reserved_sectors)
-            geo.backup_boot_sector = 0;
-
-        geo.active_fat = geo.ext_flags & 0x0F;
-
-        if (geo.active_fat >= geo.fat_count)
-            geo.active_fat = 0;
-
-        geo.mirror_fats         = (geo.ext_flags & 0x80) == 0;
         geo.entries_per_cluster = geo.cluster_bytes / dir_entry_bytes;
 
         out = geo;
@@ -237,8 +305,35 @@ namespace astia::fat {
 
         geometry geo{};
 
-        if (!parse_geometry(boot, _io.sector_size, _io.size, geo))
-            co_return false;
+        _used_backup = false;
+
+        if (!parse_geometry(boot, _io.sector_size, _io.size, geo)) {
+            // The primary boot sector is damaged.  The specification keeps a
+            // backup copy; its location comes from the (possibly still
+            // readable) BPB field, with the conventional sector 6 as fallback.
+            u16 backup = load16(boot + bpb_backup_boot_offset);
+
+            if (backup == 0 || backup == 0xFFFF)
+                backup = 6;
+
+            u32 unit = load16(boot + bpb_bytes_per_sector_offset);
+
+            if (unit < sector_size_min || unit > sector_size_max ||
+                (unit & (unit - 1)) != 0)
+                unit = _io.sector_size;
+
+            const u64 offset = static_cast<u64>(backup) * unit;
+
+            u8 backup_boot[sector_size_max]{};
+
+            if (offset + unit > _io.size ||
+                !co_await checked(read_bytes_async(offset, backup_boot, unit, token)) ||
+                !parse_geometry(backup_boot, _io.sector_size, _io.size, geo))
+                co_return false;
+
+            geo.backup_boot_sector = backup;
+            _used_backup           = true;
+        }
 
         _geo = geo;
 
@@ -511,15 +606,15 @@ namespace astia::fat {
             co_return false;
 
         const u64 offset =
-            fat_entry_offset(_geo, cluster) +
-            static_cast<u64>(_geo.active_fat) * _geo.fat_sectors * _geo.bytes_per_sector;
+            fat_base_offset(_geo, _geo.active_fat) + fat_entry_byte(_geo, cluster);
+        const u32 width = fat_entry_width(_geo);
 
-        u8 raw[4];
+        u8 raw[4]{};
 
-        if (!co_await checked(read_bytes_async(offset, raw, 4, token)))
+        if (!co_await checked(read_bytes_async(offset, raw, width, token)))
             co_return false;
 
-        value = load32(raw) & cluster_mask;
+        value = decode_fat_entry(_geo, raw, cluster);
 
         co_return true;
     }
@@ -529,25 +624,40 @@ namespace astia::fat {
         if (!_writable || !valid_cluster(cluster))
             co_return false;
 
-        const u64 fat_bytes = static_cast<u64>(_geo.fat_sectors) * _geo.bytes_per_sector;
-        const u64 active_offset = fat_entry_offset(_geo, cluster) +
-                                  static_cast<u64>(_geo.active_fat) * fat_bytes;
+        const u32 width = fat_entry_width(_geo);
+        const u64 active_offset =
+            fat_base_offset(_geo, _geo.active_fat) + fat_entry_byte(_geo, cluster);
 
-        u8 raw[4];
+        u8 raw[4]{};
 
-        if (!co_await checked(read_bytes_async(active_offset, raw, 4, token)))
+        if (!co_await checked(read_bytes_async(active_offset, raw, width, token)))
             co_return false;
 
-        store32(raw, (load32(raw) & 0xF0000000u) | (value & cluster_mask));
+        if (_geo.fat_bits == 12) {
+            u16 word = load16(raw);
+
+            if ((cluster & 1) != 0)
+                word = static_cast<u16>((word & 0x000F) | ((value & 0xFFF) << 4));
+            else
+                word = static_cast<u16>((word & 0xF000) | (value & 0xFFF));
+
+            store16(raw, word);
+        }
+        else if (_geo.fat_bits == 16) {
+            store16(raw, static_cast<u16>(value));
+        }
+        else {
+            store32(raw, (load32(raw) & 0xF0000000u) | (value & cluster_mask));
+        }
 
         const u32 copies = _geo.mirror_fats ? _geo.fat_count : 1;
         const u32 first  = _geo.mirror_fats ? 0 : _geo.active_fat;
 
         for (u32 copy = first; copy < first + copies; ++copy) {
             const u64 offset =
-                fat_entry_offset(_geo, cluster) + static_cast<u64>(copy) * fat_bytes;
+                fat_base_offset(_geo, copy) + fat_entry_byte(_geo, cluster);
 
-            if (!co_await checked(write_bytes_async(offset, raw, 4, token)))
+            if (!co_await checked(write_bytes_async(offset, raw, width, token)))
                 co_return false;
         }
 
@@ -561,7 +671,7 @@ namespace astia::fat {
         if (!co_await checked(read_fat_async(cluster, value, token)))
             co_return false;
 
-        if (value < 2 || value >= eoc_min || value == cluster_bad) {
+        if (value < 2 || value >= eoc_min() || value == bad_value()) {
             next = 0;
 
             co_return false;
@@ -602,37 +712,46 @@ namespace astia::fat {
 
     core::task<bool> volume::scan_free_async(u32 first, u32 last, u32& out,
                                              core::cltoken token) {
-        const u32 entries_per_sector = _geo.bytes_per_sector / 4;
-        const u64 fat_base =
-            static_cast<u64>(_geo.reserved_sectors) * _geo.bytes_per_sector +
-            static_cast<u64>(_geo.active_fat) * _geo.fat_sectors * _geo.bytes_per_sector;
+        const u32 bps   = _geo.bytes_per_sector;
+        const u64 base  = fat_base_offset(_geo, _geo.active_fat);
+        const u32 width = fat_entry_width(_geo);
 
-        u32 cluster = first;
+        u32 cached_sector = ~u32{0};
+        u8  sector[sector_size_max];
 
-        while (cluster < last) {
-            const u32 sector_index = cluster / entries_per_sector;
-            const u32 within       = cluster % entries_per_sector;
+        for (u32 cluster = first; cluster < last; ++cluster) {
+            const u64 byte         = fat_entry_byte(_geo, cluster);
+            const u32 sector_index = static_cast<u32>(byte / bps);
+            const u32 within       = static_cast<u32>(byte % bps);
 
-            u8 sector[sector_size_max];
+            u32 value = 0;
 
-            if (!co_await checked(read_bytes_async(
-                    fat_base + static_cast<u64>(sector_index) * _geo.bytes_per_sector,
-                    sector, _geo.bytes_per_sector, token)))
-                co_return false;
+            if (within + width <= bps) {
+                if (cached_sector != sector_index) {
+                    if (!co_await checked(
+                            read_bytes_async(base + static_cast<u64>(sector_index) * bps,
+                                             sector, bps, token)))
+                        co_return false;
 
-            for (u32 slot = within; slot < entries_per_sector; ++slot) {
-                const u32 candidate = sector_index * entries_per_sector + slot;
-                if (candidate >= last)
-                    break;
-
-                if ((load32(sector + slot * 4) & cluster_mask) == cluster_free) {
-                    out = candidate;
-
-                    co_return true;
+                    cached_sector = sector_index;
                 }
+
+                value = decode_fat_entry(_geo, sector + within, cluster);
+            }
+            else {
+                u8 raw[4]{};
+
+                if (!co_await checked(read_bytes_async(base + byte, raw, width, token)))
+                    co_return false;
+
+                value = decode_fat_entry(_geo, raw, cluster);
             }
 
-            cluster = (sector_index + 1) * entries_per_sector;
+            if (value == cluster_free) {
+                out = cluster;
+
+                co_return true;
+            }
         }
 
         co_return false;
@@ -653,7 +772,7 @@ namespace astia::fat {
                 co_return false;
         }
 
-        if (!co_await checked(write_fat_async(found, cluster_eoc, token)))
+        if (!co_await checked(write_fat_async(found, eoc_value(), token)))
             co_return false;
 
         if (!co_await checked(zero_cluster_async(found, token))) {
@@ -712,7 +831,7 @@ namespace astia::fat {
 
             _fsinfo_dirty = true;
 
-            if (next < 2 || next >= eoc_min || next == cluster_bad ||
+            if (next < 2 || next >= eoc_min() || next == bad_value() ||
                 !valid_cluster(next))
                 break;
 

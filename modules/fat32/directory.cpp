@@ -614,11 +614,16 @@ namespace astia::fat::directory {
     }
 
     core::task<long> cursor::start(u32 dir_cluster, core::cltoken) {
-        if (!_volume.valid_cluster(dir_cluster))
+        // Cluster zero is the fixed root area of a FAT12/16 volume; no data
+        // cluster is ever allocated there.
+        _fixed         = dir_cluster == 0 && !_volume.is_fat32();
+        _fixed_entries = _fixed ? _volume.root_directory_bytes() / dir_entry_bytes : 0;
+
+        if (!_fixed && !_volume.valid_cluster(dir_cluster))
             co_return -EINVAL;
 
         _dir           = dir_cluster;
-        _cluster       = dir_cluster;
+        _cluster       = _fixed ? 0 : dir_cluster;
         _ordinal       = 0;
         _index         = 0;
         _sector_number = ~u32{0};
@@ -658,6 +663,23 @@ namespace astia::fat::directory {
     }
 
     core::task<long> cursor::load_sector(u32 entry_index, core::cltoken token) {
+        if (_fixed) {
+            const u64 absolute = _volume.root_directory_offset() +
+                                 static_cast<u64>(entry_index) * dir_entry_bytes;
+            const u32 sector = static_cast<u32>(absolute / _volume.bytes_per_sector());
+
+            if (_sector_number != sector) {
+                if (!co_await checked(_volume.read_bytes_async(
+                        static_cast<u64>(sector) * _volume.bytes_per_sector(), _sector,
+                        _volume.bytes_per_sector(), token)))
+                    co_return -EIO;
+
+                _sector_number = sector;
+            }
+
+            co_return 0;
+        }
+
         const u32 entries_per_cluster = _volume.geo().entries_per_cluster;
         const u32 ordinal             = entry_index / entries_per_cluster;
 
@@ -689,7 +711,7 @@ namespace astia::fat::directory {
     }
 
     core::task<long> cursor::read(u8 entry[dir_entry_bytes], core::cltoken token) {
-        if (_chain_end)
+        if (_chain_end || (_fixed && _index >= _fixed_entries))
             co_return 0;
 
         if (co_await checked(load_sector(_index, token)) < 0)
@@ -744,6 +766,10 @@ namespace astia::fat::directory {
     }
 
     core::task<long> cursor::ensure_entries(u32 count, core::cltoken token) {
+        // The FAT12/16 root area is fixed at format time and cannot grow.
+        if (_fixed)
+            co_return count <= _fixed_entries ? 0 : -ENOSPC;
+
         const u32 entries_per_cluster = _volume.geo().entries_per_cluster;
         const u32 limit               = _volume.cluster_count() + 2;
 
