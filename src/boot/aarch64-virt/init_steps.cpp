@@ -8,6 +8,7 @@
 #include "gic.hpp"
 #include "irq.hpp"
 #include "port.hpp"
+#include "smp.hpp"
 #include "timer.hpp"
 
 namespace astia::boot::aarch64::virt::early {
@@ -16,6 +17,15 @@ namespace astia::boot::aarch64::virt::early {
         /// starts.  The PPI is level-triggered, so the handler must rearm the
         /// comparator before returning or the source stays asserted.
         astia::u32 timer_interval_ticks = 0;
+
+        /// Redistributor of the boot CPU, published by the interrupts step for
+        /// the secondary bring-up.
+        astia::u64 boot_redistributor_base = 0;
+
+        /// Reschedule IPI: another CPU asked this one to look at its run queue.
+        void reschedule_ipi(void*) {
+            astia::arch::cpu::request_local_reschedule();
+        }
 
         void timer_ppi(void*) {
             using namespace astia::arch::aarch64;
@@ -78,7 +88,13 @@ namespace astia::boot::aarch64::virt::early {
         if (gicv3::initialize(config, gic) != gicv3::error::none)
             co_return astia::error_t::eio;
 
+        boot_redistributor_base = gic.redistributor_base;
+
         if (irq::register_route(timer::ppi_id, timer_ppi, nullptr) !=
+            irq::route_error::none)
+            co_return astia::error_t::eio;
+
+        if (irq::register_route(gicv3::ipi_sgi_id, reschedule_ipi, nullptr) !=
             irq::route_error::none)
             co_return astia::error_t::eio;
 
@@ -102,9 +118,20 @@ namespace astia::boot::aarch64::virt::early {
             : astia::error_t::eio;
     }
 
-    /// Secondary-CPU bring-up is the SMP milestone; single-CPU bring-up keeps
-    /// the step as a no-op.
+    /// Bring up every secondary CPU the FDT describes.  They install the boot
+    /// CPU's translation regime and their own GIC redistributor, then park
+    /// until the scheduler publishes their per-CPU state.
     core::task<void> step_smp(init::context&) {
+        using namespace astia::boot::aarch64::virt;
+
+        const boot_info& platform = platform_info();
+
+        smp::cpu_result results[max_cpus]{};
+        astia::u32      online = 1;
+
+        if (!smp::start(platform, boot_redistributor_base, results, max_cpus, online))
+            co_return astia::error_t::eio;
+
         co_return astia::error_t::enone;
     }
 } // namespace astia::boot::aarch64::virt::early

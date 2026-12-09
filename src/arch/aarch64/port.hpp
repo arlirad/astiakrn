@@ -16,4 +16,14 @@ namespace astia::arch::aarch64 {
 
     /// Reset the online count to the boot CPU before bringing up secondaries.
     void reset_online_cpu_count();
+
+    /// Publish the calling CPU's scheduler index in TPIDR_EL1.
+    void set_cpu_index(u32 index);
+
+    /// Record a CPU's GIC affinity so IPIs can target it.
+    void register_cpu(u32 index, u32 affinity);
+
+    /// True once the boot CPU has initialized every online CPU's scheduler
+    /// state; secondaries wait for it before entering their idle loops.
+    bool scheduler_ready();
 } // namespace astia::arch::aarch64
