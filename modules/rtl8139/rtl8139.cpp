@@ -139,17 +139,6 @@ namespace {
             return true;
         }
 
-        bool request_irq() {
-            return _irq != nullptr && _irq->attach(*this);
-        }
-
-        bool release_irq() {
-            if (_irq == nullptr)
-                return true;
-
-            return _irq->detach(*this);
-        }
-
         void dispatch_rx(const rx_packet& packet) {
             astia::net::packet_view view{};
 
@@ -351,10 +340,11 @@ namespace {
             tx().set_quiesce(&rtl8139::quiesce_tx, this);
             tx().set_kick(&rtl8139::kick_tx, this);
 
-            set_state(request_irq() ? device_state::running
-                                    : device_state::probed_no_irq);
+            const bool irq_attached = _irq != nullptr && _irq->attach(*this);
 
-            if (state() == device_state::probed_no_irq) {
+            set_state(irq_attached ? device_state::running : device_state::probed_no_irq);
+
+            if (!irq_attached) {
                 _registers.write16(register_offset::interrupt_mask, 0);
                 rtl8139_irq::info("no irq source");
             }
@@ -368,7 +358,22 @@ namespace {
 
         public:
         void irq() override {
-            interrupt();
+            if (state() != device_state::running &&
+                state() != device_state::probed_no_irq)
+                return;
+
+            const uint16_t status = _registers.read16(register_offset::interrupt_status);
+
+            if (status != 0 && status != 0xffff)
+                _registers.write16(register_offset::interrupt_status, status);
+
+            // Drain from the ring cursors, not only from the status bits: a
+            // packet can arrive between the status read and the ack write,
+            // and its bit would be cleared without being serviced.
+            drain_rx_irq();
+            drain_tx_irq();
+            (void) service_tx();
+            (void) poll_completions();
         }
 
         static void kick_tx(void* context) {
@@ -429,30 +434,11 @@ namespace {
             return tx().poll();
         }
 
-        void interrupt() {
-            if (state() != device_state::running &&
-                state() != device_state::probed_no_irq)
-                return;
-
-            const uint16_t status = _registers.read16(register_offset::interrupt_status);
-
-            if (status != 0 && status != 0xffff)
-                _registers.write16(register_offset::interrupt_status, status);
-
-            // Drain from the ring cursors, not only from the status bits: a
-            // packet can arrive between the status read and the ack write,
-            // and its bit would be cleared without being serviced.
-            drain_rx_irq();
-            drain_tx_irq();
-            (void) service_tx();
-            (void) poll_completions();
-        }
-
         int reset_process() {
             if (state() == device_state::detached)
                 return -19;
 
-            if (!release_irq())
+            if (_irq != nullptr && !_irq->detach(*this))
                 return -16;
 
             tx().set_kick(nullptr, nullptr);
@@ -477,10 +463,12 @@ namespace {
                     return -5;
                 }
 
-                set_state(request_irq() ? device_state::running
-                                        : device_state::probed_no_irq);
+                const bool irq_attached = _irq != nullptr && _irq->attach(*this);
 
-                if (state() == device_state::probed_no_irq) {
+                set_state(irq_attached ? device_state::running
+                                       : device_state::probed_no_irq);
+
+                if (!irq_attached) {
                     _registers.write16(register_offset::interrupt_mask, 0);
                     rtl8139_irq::info("no irq source");
                 }
@@ -511,7 +499,7 @@ namespace {
                         return -16;
                 }
 
-                if (!release_irq())
+                if (_irq != nullptr && !_irq->detach(*this))
                     return -16;
 
                 tx().set_kick(nullptr, nullptr);
@@ -618,89 +606,67 @@ namespace {
         }
     };
 
-    constexpr astia::u32 max_controllers = 8;
-
-    // One slot per bound PCI function.  A detached controller stays in its
-    // slot and is reused, so the pool is bounded and never freed.
-    struct controller_slot {
-        rtl8139*               controller = nullptr;
-        astia::hw::pci_device* device     = nullptr;
-    };
-
-    controller_slot controller_slots[max_controllers];
-
-    controller_slot* find_controller(astia::hw::pci_device* device) {
-        for (controller_slot& slot : controller_slots) {
-            if (slot.device == device)
-                return &slot;
-        }
-
-        return nullptr;
-    }
-
-    controller_slot* free_controller_slot() {
-        for (controller_slot& slot : controller_slots) {
-            if (slot.device == nullptr)
-                return &slot;
-        }
-
-        return nullptr;
-    }
 } // namespace
 
 namespace astia::rtl8139 {
-    int probe(const astia::hw::pci_device_info& info) {
-        astia::hw::pci_device* device = &info.mutable_device();
+    namespace {
+        ::rtl8139* controller_of(const astia::hw::pci_device_info& info) {
+            return static_cast<::rtl8139*>(info.driver_data());
+        }
+    } // namespace
 
-        if (find_controller(device) != nullptr)
+    int probe(const astia::hw::pci_device_info& info) {
+        if (controller_of(info) != nullptr)
             return 0;
 
-        controller_slot* slot = free_controller_slot();
+        auto* controller = new ::rtl8139;
 
-        if (slot == nullptr)
+        if (controller == nullptr)
             return -12;
 
-        if (slot->controller == nullptr) {
-            slot->controller = new ::rtl8139;
+        if (controller->probe(info) != 0) {
+            delete controller;
 
-            if (slot->controller == nullptr)
-                return -12;
+            return -19;
         }
 
-        if (slot->controller->probe(info) != 0)
-            return -19;
-
-        slot->device = device;
+        info.set_driver_data(controller);
 
         return 0;
     }
 
     int detach(const astia::hw::pci_device_info& info) {
-        controller_slot* slot = find_controller(&info.mutable_device());
+        ::rtl8139* controller = controller_of(info);
 
-        if (slot == nullptr)
+        if (controller == nullptr)
             return 0;
 
-        if (slot->controller->detach_process() != 0)
-            return -16;
+        return controller->detach_process() == 0 ? 0 : -16;
+    }
 
-        slot->device = nullptr;
+    void release(const astia::hw::pci_device_info& info) {
+        ::rtl8139* controller = controller_of(info);
 
-        return 0;
+        info.set_driver_data(nullptr);
+
+        delete controller;
     }
 
     int selftest() {
-        for (controller_slot& slot : controller_slots) {
-            if (slot.controller != nullptr && slot.device != nullptr)
-                return slot.controller->selftest();
+        for (u32 index = 0; index < astia::hw::pci_devices().count(); ++index) {
+            const auto* info       = astia::hw::pci_devices().at_info(index);
+            ::rtl8139*  controller = info == nullptr ? nullptr : controller_of(*info);
+
+            if (controller != nullptr)
+                return controller->selftest();
         }
 
         return 0;
     }
 
     astia::net::netdev* netdev(const astia::hw::pci_device_info& info) {
-        controller_slot* slot = find_controller(&info.mutable_device());
+        ::rtl8139* controller = controller_of(info);
 
-        return slot == nullptr ? nullptr : slot->controller->device();
+        return controller == nullptr ? nullptr : controller->device();
     }
 } // namespace astia::rtl8139

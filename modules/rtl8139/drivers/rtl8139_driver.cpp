@@ -53,15 +53,18 @@ class rtl8139_driver final : public astia::hw::driver {
 
         astia::net::netdev* device = astia::rtl8139::netdev(*pci);
 
-        if (device == nullptr)
+        if (device == nullptr) {
+            astia::rtl8139::release(*pci);
+
             co_return -ENODEV;
+        }
 
         const auto generated =
             astia::core::name::get_network<astia::core::name::network::ethernet>();
 
         if (!generated) {
-            if (astia::rtl8139::detach(*pci) != 0)
-                co_return -EBUSY;
+            if (astia::rtl8139::detach(*pci) == 0)
+                astia::rtl8139::release(*pci);
 
             co_return -ENOMEM;
         }
@@ -69,8 +72,8 @@ class rtl8139_driver final : public astia::hw::driver {
         device->set_name(generated.c_str());
 
         if (!astia::net::devices().register_device(*device)) {
-            if (astia::rtl8139::detach(*pci) != 0)
-                co_return -EBUSY;
+            if (astia::rtl8139::detach(*pci) == 0)
+                astia::rtl8139::release(*pci);
 
             co_return -ENODEV;
         }
@@ -111,6 +114,7 @@ class rtl8139_driver final : public astia::hw::driver {
 
         (void) co_await astia::net::bus::unbind(*device);
         astia::net::devices().unregister_device(*device);
+        astia::rtl8139::release(*pci);
         co_return astia::error_t::enone;
     }
 
