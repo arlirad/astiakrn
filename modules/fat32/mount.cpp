@@ -189,8 +189,12 @@ namespace astia::fat {
 
         u8 sector[sector_size_max]{};
 
-        if (!_volume.read_bytes(_volume.cluster_offset(_volume.root_cluster()), sector,
-                                _volume.bytes_per_sector()))
+        const u32 root_bytes = _volume.root_directory_bytes();
+        const u32 probe      = root_bytes < _volume.bytes_per_sector()
+                                   ? root_bytes
+                                   : _volume.bytes_per_sector();
+
+        if (!_volume.read_bytes(_volume.root_directory_offset(), sector, probe))
             return false;
 
         return true;
@@ -237,12 +241,181 @@ namespace astia::fat {
 
         u8 sector[sector_size_max]{};
 
-        if (!co_await checked(
-                _volume.read_bytes_async(_volume.cluster_offset(_volume.root_cluster()),
-                                         sector, _volume.bytes_per_sector(), {})))
+        const u32 root_bytes = _volume.root_directory_bytes();
+        const u32 probe      = root_bytes < _volume.bytes_per_sector()
+                                   ? root_bytes
+                                   : _volume.bytes_per_sector();
+
+        if (!co_await checked(_volume.read_bytes_async(_volume.root_directory_offset(),
+                                                       sector, probe, {})))
             co_return false;
 
         co_return true;
+    }
+
+    bool mount::acquire_cluster(u32 cluster, u32 size) {
+        if (!_volume.valid_cluster(cluster))
+            return true;
+
+        core::spinlock_guard guard(_open_lock);
+
+        for (auto& slot : _open_clusters) {
+            if (slot.count != 0 && slot.cluster == cluster) {
+                ++slot.count;
+
+                if (slot.orphan && size > slot.size)
+                    slot.size = size;
+
+                return true;
+            }
+        }
+
+        for (auto& slot : _open_clusters) {
+            if (slot.count == 0) {
+                slot.cluster      = cluster;
+                slot.count        = 1;
+                slot.size         = size;
+                slot.orphan       = false;
+                slot.pending_free = false;
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    void mount::release_cluster(u32 cluster) {
+        if (!_volume.valid_cluster(cluster))
+            return;
+
+        core::spinlock_guard guard(_open_lock);
+
+        for (auto& slot : _open_clusters) {
+            if (slot.count == 0 || slot.cluster != cluster)
+                continue;
+
+            --slot.count;
+
+            if (slot.count != 0)
+                return;
+
+            if (slot.orphan)
+                slot.pending_free = true;
+            else
+                slot = {};
+
+            return;
+        }
+    }
+
+    void mount::drop_cluster(u32 cluster) {
+        if (!_volume.valid_cluster(cluster))
+            return;
+
+        core::spinlock_guard guard(_open_lock);
+
+        for (auto& slot : _open_clusters) {
+            if (slot.count == 0 || slot.cluster != cluster)
+                continue;
+
+            --slot.count;
+
+            if (slot.count == 0)
+                slot = {};
+
+            return;
+        }
+    }
+
+    bool mount::orphan_cluster(u32 cluster, u32 size) {
+        if (!_volume.valid_cluster(cluster))
+            return false;
+
+        core::spinlock_guard guard(_open_lock);
+
+        for (auto& slot : _open_clusters) {
+            if (slot.count == 0 || slot.cluster != cluster)
+                continue;
+
+            slot.orphan = true;
+
+            if (size > slot.size)
+                slot.size = size;
+
+            return true;
+        }
+
+        return false;
+    }
+
+    void mount::note_size(u32 cluster, u32 size) {
+        if (!_volume.valid_cluster(cluster))
+            return;
+
+        core::spinlock_guard guard(_open_lock);
+
+        for (auto& slot : _open_clusters) {
+            if (slot.count == 0 || slot.cluster != cluster)
+                continue;
+
+            if (size > slot.size)
+                slot.size = size;
+
+            return;
+        }
+    }
+
+    bool mount::orphan_size(u32 cluster, u32& size) {
+        core::spinlock_guard guard(_open_lock);
+
+        for (auto& slot : _open_clusters) {
+            if (slot.count != 0 && slot.cluster == cluster && slot.orphan) {
+                size = slot.size;
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    bool mount::is_orphan(u32 cluster) {
+        if (!_volume.valid_cluster(cluster))
+            return false;
+
+        core::spinlock_guard guard(_open_lock);
+
+        for (auto& slot : _open_clusters) {
+            if (slot.count != 0 && slot.cluster == cluster && slot.orphan)
+                return true;
+        }
+
+        return false;
+    }
+
+    core::task<long> mount::release_pending_orphans(core::cltoken token) {
+        u32 pending[open_cluster_capacity]{};
+        u32 count = 0;
+
+        {
+            core::spinlock_guard guard(_open_lock);
+
+            for (auto& slot : _open_clusters) {
+                if (!slot.pending_free)
+                    continue;
+
+                pending[count++] = slot.cluster;
+                slot             = {};
+            }
+        }
+
+        for (u32 i = 0; i < count; ++i) {
+            if (!co_await checked(_volume.free_chain_async(pending[i], token)))
+                co_return -EIO;
+        }
+
+        co_return 0;
     }
 
     core::task<long> mount::lookup_async(const char* path, node_record& node,
@@ -418,8 +591,17 @@ namespace astia::fat {
         node_record fresh;
 
         if (co_await checked(
-                read_node_async(node.dir_cluster, node.entry_index, fresh, token)) < 0)
+                read_node_async(node.dir_cluster, node.entry_index, fresh, token)) < 0) {
+            u32 size = 0;
+
+            if (is_orphan(node.start_cluster) && orphan_size(node.start_cluster, size)) {
+                node.size = size;
+
+                co_return true;
+            }
+
             co_return false;
+        }
 
         node.start_cluster = fresh.start_cluster;
         node.size          = fresh.size;
@@ -436,6 +618,11 @@ namespace astia::fat {
 
     core::task<long> mount::write_node_async(const node_record& node,
                                              core::cltoken      token) {
+        // An unlinked-but-open file has no directory entry left to update;
+        // its metadata lives in the orphan table until the last close.
+        if (is_orphan(node.start_cluster))
+            co_return 0;
+
         co_return co_await checked(directory::update(_volume, node, token));
     }
 
@@ -670,6 +857,9 @@ namespace astia::fat {
                 co_return -EIO;
         }
 
+        if (was_empty)
+            (void) acquire_cluster(node.start_cluster, node.size);
+
         const u32 cluster_bytes = _volume.cluster_bytes();
 
         u32 cluster = node.start_cluster;
@@ -722,6 +912,8 @@ namespace astia::fat {
                 co_return -EIO;
         }
 
+        note_size(node.start_cluster, node.size);
+
         co_return static_cast<i64>(done);
     }
 
@@ -753,17 +945,37 @@ namespace astia::fat {
         if (length == node.size)
             co_return 0;
 
-        if (length < node.size) {
-            if (length == 0) {
-                if (node.start_cluster != 0) {
-                    if (!co_await checked(
-                            _volume.free_chain_async(node.start_cluster, token)))
-                        co_return -EIO;
+        const u32 previous_cluster = node.start_cluster;
 
-                    node.start_cluster = 0;
+        if (length < node.size) {
+            // Publish the shorter file first: a crash then leaves surplus
+            // clusters allocated (fsck reclaims them) instead of a directory
+            // entry pointing at freed blocks.
+            node.size = static_cast<u32>(length);
+
+            if (length == 0) {
+                const u32 old = node.start_cluster;
+
+                node.start_cluster = 0;
+
+                stamp_now(node);
+
+                if (node.entry_index != invalid_index) {
+                    if (co_await checked(write_node_async(node, token)) < 0)
+                        co_return -EIO;
                 }
+
+                if (old != 0 && !co_await checked(_volume.free_chain_async(old, token)))
+                    co_return -EIO;
             }
             else {
+                stamp_now(node);
+
+                if (node.entry_index != invalid_index) {
+                    if (co_await checked(write_node_async(node, token)) < 0)
+                        co_return -EIO;
+                }
+
                 const u32 keep = clusters_for(length, _volume.cluster_bytes());
 
                 u32 current = node.start_cluster;
@@ -776,15 +988,13 @@ namespace astia::fat {
 
                 if (co_await checked(_volume.next_cluster_async(current, next, token))) {
                     if (!co_await checked(
-                            _volume.write_fat_async(current, cluster_eoc, token)))
+                            _volume.write_fat_async(current, _volume.eoc_value(), token)))
                         co_return -EIO;
 
                     if (!co_await checked(_volume.free_chain_async(next, token)))
                         co_return -EIO;
                 }
             }
-
-            node.size = static_cast<u32>(length);
         }
         else {
             if (length == 0)
@@ -797,13 +1007,23 @@ namespace astia::fat {
                 co_return -EIO;
 
             node.size = static_cast<u32>(length);
+
+            stamp_now(node);
+
+            if (node.entry_index != invalid_index) {
+                if (co_await checked(write_node_async(node, token)) < 0)
+                    co_return -EIO;
+            }
         }
 
-        stamp_now(node);
-
-        if (node.entry_index != invalid_index) {
-            if (co_await checked(write_node_async(node, token)) < 0)
-                co_return -EIO;
+        if (previous_cluster != node.start_cluster) {
+            // The open table follows the chain: a handle that grew from
+            // empty (or shrank to empty) is accounted under the new cluster.
+            drop_cluster(previous_cluster);
+            (void) acquire_cluster(node.start_cluster, node.size);
+        }
+        else {
+            note_size(node.start_cluster, node.size);
         }
 
         co_return 0;
@@ -831,6 +1051,8 @@ namespace astia::fat {
             co_return error_t::eio;
 
         mutation_guard guard{_mutation_lock, lock_permit.value};
+
+        (void) co_await checked(release_pending_orphans(token));
 
         if (!co_await checked(_volume.update_fsinfo_async(token)))
             co_return -EIO;
@@ -870,6 +1092,45 @@ namespace astia::fat {
 
         // FAT records no owner; the metadata call succeeds as a no-op.
         co_return 0;
+    }
+
+    core::task<long> mount::touch_node_async(node_record&               node,
+                                             const fs::file_timestamps& times) {
+        if (node.entry_index == invalid_index)
+            co_return 0;
+
+        auto lock_permit = co_await _mutation_lock.lock();
+        if (!lock_permit)
+            co_return -EIO;
+
+        mutation_guard guard{_mutation_lock, lock_permit.value};
+
+        u16 date   = 0;
+        u16 time   = 0;
+        u8  tenths = 0;
+
+        unix_timestamp(times.mtime_sec, date, time, tenths);
+
+        node.write_date = date;
+        node.write_time = time;
+
+        unix_timestamp(times.atime_sec, date, time, tenths);
+
+        node.access_date = date;
+
+        unix_timestamp(times.ctime_sec, date, time, tenths);
+
+        node.create_date   = date;
+        node.create_time   = time;
+        node.create_tenths = tenths;
+
+        co_return co_await checked(write_node_async(node, {}));
+    }
+
+    long mount::touch_node(node_record& node, const fs::file_timestamps& times) {
+        auto result = run_io(touch_node_async(node, times));
+
+        return result ? result.value : error_errno(result.error);
     }
 
     long mount::chown_node(node_record& node, uid_t uid, gid_t gid) {
@@ -1389,6 +1650,8 @@ namespace astia::fat {
         if (path == nullptr || path[0] != '/')
             co_return -EINVAL;
 
+        (void) co_await checked(release_pending_orphans(token));
+
         const u32 length    = text_length(path);
         bool      root_only = true;
 
@@ -1458,6 +1721,8 @@ namespace astia::fat {
 
     core::task<long> mount::unlink_impl(const char* path, bool directory, u64 expected,
                                         bool verified, core::cltoken token) {
+        (void) co_await checked(release_pending_orphans(token));
+
         node_record node;
 
         const long found = co_await checked(lookup_async(path, node, token));
@@ -1487,7 +1752,12 @@ namespace astia::fat {
             co_return -EIO;
 
         if (_volume.valid_cluster(node.start_cluster)) {
-            if (!co_await checked(_volume.free_chain_async(node.start_cluster, token)))
+            // Keep the chain alive while a descriptor still reads it; the
+            // last close queues it for release.
+            const bool kept = orphan_cluster(node.start_cluster, node.size);
+
+            if (!kept &&
+                !co_await checked(_volume.free_chain_async(node.start_cluster, token)))
                 co_return -EIO;
         }
 
@@ -1549,6 +1819,8 @@ namespace astia::fat {
     core::task<long> mount::rename_impl(const char* old_path, const char* new_path,
                                         u64 expected, bool verified,
                                         core::cltoken token) {
+        (void) co_await checked(release_pending_orphans(token));
+
         node_record source;
 
         long result = co_await checked(lookup_async(old_path, source, token));

@@ -1944,6 +1944,21 @@ target_include_directories(astia_fat_vfs_test PRIVATE
 astia_remove_test_label(astia_fat_vfs_test "sanitizer-host")
 astia_add_test_label(astia_fat_vfs_test "sanitizer-host-partial")
 
+find_program(ASTIA_FSCK_FAT fsck.fat)
+if(ASTIA_FSCK_FAT)
+    add_test(NAME fat_vfs_fsck
+            COMMAND sh ${ASTIA_MODULES_SOURCE_DIR}/fat32/tests/run_fsck_test.sh
+                    $<TARGET_FILE:astia_fat_vfs_test>
+                    ${CMAKE_CURRENT_BINARY_DIR}/fat-vfs.img)
+    astia_add_test_label(fat_vfs_fsck "fat;filesystem;host")
+    add_test(NAME fat_vfs_fsck16
+            COMMAND sh ${ASTIA_MODULES_SOURCE_DIR}/fat32/tests/run_fsck_test.sh
+                    $<TARGET_FILE:astia_fat_vfs_test>
+                    ${CMAKE_CURRENT_BINARY_DIR}/fat-vfs16.img
+                    FAT_TEST_IMAGE16)
+    astia_add_test_label(fat_vfs_fsck16 "fat;filesystem;host")
+endif()
+
 # The read-write VFS test is a tool: it needs an mke2fs image and writes one
 # back, so its CTest entry runs the e2fsck/debugfs script rather than the
 # binary directly.  Build configuration still matches an arena test.

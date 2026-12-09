@@ -133,6 +133,121 @@ namespace {
         }
     }
 
+    struct legacy_layout {
+        u32 bits         = 0;
+        u32 bps          = 512;
+        u32 spc          = 1;
+        u32 reserved     = 1;
+        u32 fats         = 2;
+        u32 root_entries = 0;
+        u32 fat_sectors  = 0;
+        u32 total        = 0;
+        u32 root_sectors = 0;
+        u32 data_start   = 0;
+    };
+
+    legacy_layout legacy_geometry(u32 bits) {
+        legacy_layout layout;
+
+        layout.bits         = bits;
+        layout.root_entries = bits == 12 ? 224 : 512;
+        layout.fat_sectors  = bits == 12 ? 9 : 32;
+        layout.total        = bits == 12 ? 2048 : 8192;
+        layout.root_sectors = layout.root_entries * 32 / layout.bps;
+        layout.data_start =
+            layout.reserved + layout.fats * layout.fat_sectors + layout.root_sectors;
+
+        return layout;
+    }
+
+    u64 legacy_data_offset(const legacy_layout& layout, u32 cluster) {
+        return (static_cast<u64>(layout.data_start) +
+                static_cast<u64>(cluster - 2) * layout.spc) *
+               layout.bps;
+    }
+
+    void set_legacy_fat(std::vector<u8>& image, const legacy_layout& layout, u32 cluster,
+                        u32 value) {
+        for (u32 copy = 0; copy < layout.fats; ++copy) {
+            const u64 base =
+                static_cast<u64>(layout.reserved + copy * layout.fat_sectors) *
+                layout.bps;
+
+            if (layout.bits == 12) {
+                const u64 offset = base + cluster + cluster / 2;
+                u16       word   = static_cast<u16>(image[offset] |
+                                                    (static_cast<u16>(image[offset + 1]) << 8));
+
+                if ((cluster & 1) != 0)
+                    word = static_cast<u16>((word & 0x000F) | ((value & 0xFFF) << 4));
+                else
+                    word = static_cast<u16>((word & 0xF000) | (value & 0xFFF));
+
+                image[offset]     = static_cast<u8>(word);
+                image[offset + 1] = static_cast<u8>(word >> 8);
+            }
+            else {
+                put16(image, base + static_cast<u64>(cluster) * 2,
+                      static_cast<u16>(value));
+            }
+        }
+    }
+
+    std::vector<u8> make_legacy_image(u32 bits) {
+        const legacy_layout layout = legacy_geometry(bits);
+
+        std::vector<u8> image(static_cast<usz>(layout.total) * layout.bps, 0);
+
+        image[0] = 0xEB;
+        image[1] = 0x3C;
+        image[2] = 0x90;
+
+        std::memcpy(image.data() + 3, "MSDOS5.0", 8);
+        put16(image, 0x0B, static_cast<u16>(layout.bps));
+
+        image[0x0D] = static_cast<u8>(layout.spc);
+
+        put16(image, 0x0E, static_cast<u16>(layout.reserved));
+
+        image[0x10] = static_cast<u8>(layout.fats);
+
+        put16(image, 0x11, static_cast<u16>(layout.root_entries));
+        put16(image, 0x13, static_cast<u16>(layout.total));
+
+        image[0x15] = 0xF8;
+
+        put16(image, 0x16, static_cast<u16>(layout.fat_sectors));
+        put16(image, 0x18, 32);
+        put16(image, 0x1A, 64);
+        put16(image, 0x1FE, 0xAA55);
+
+        const u32 eoc = bits == 12 ? 0xFFF : 0xFFFF;
+
+        set_legacy_fat(image, layout, 0, bits == 12 ? 0xFF8 : 0xFFF8);
+        set_legacy_fat(image, layout, 1, eoc);
+        set_legacy_fat(image, layout, 2, eoc);
+        set_legacy_fat(image, layout, 3, eoc);
+        set_legacy_fat(image, layout, 4, eoc);
+
+        std::memcpy(image.data() + legacy_data_offset(layout, 2), "hello", 5);
+        std::memcpy(image.data() + legacy_data_offset(layout, 4), "deep", 4);
+
+        const u64 root =
+            static_cast<u64>(layout.reserved + layout.fats * layout.fat_sectors) *
+            layout.bps;
+
+        make_short_entry(image, root + 0, "HELLO   TXT", 0x20, 2, 5);
+        make_short_entry(image, root + 32, "SUB        ", 0x10, 3, 0);
+
+        const u64 sub = legacy_data_offset(layout, 3);
+
+        make_short_entry(image, sub + 0, ".          ", 0x10, 3, 0);
+        make_short_entry(image, sub + 32, "..         ", 0x10, 0, 0);
+        make_short_entry(image, sub + 64, "INNER   TXT", 0x20, 4, 4);
+
+        return image;
+    }
+
     std::vector<u8> make_image() {
         std::vector<u8> image(static_cast<usz>(image_sectors) * image_bytes_per_sector,
                               0);
@@ -345,12 +460,22 @@ ASTIA_TEST(fat_geometry_validation) {
 
     ASTIA_CHECK(!astia::fat::parse_geometry(broken.data(), 512, broken.size(), geometry));
 
-    // A FAT16-shaped BPB is not FAT32.
+    // A FAT16-shaped BPB is a FAT16 volume, not a rejection.
     std::vector<u8> fat16 = image;
 
     put16(fat16, 0x11, 512);
     put16(fat16, 0x16, 64);
-    ASTIA_CHECK(!astia::fat::parse_geometry(fat16.data(), 512, fat16.size(), geometry));
+    ASTIA_CHECK(astia::fat::parse_geometry(fat16.data(), 512, fat16.size(), geometry));
+    ASTIA_CHECK(geometry.fat_bits == 16);
+
+    // A small FAT12-shaped volume is detected by its cluster count.
+    std::vector<u8> fat12 = image;
+
+    put16(fat12, 0x11, 224);
+    put16(fat12, 0x16, 9);
+    put32(fat12, 0x20, 2048);
+    ASTIA_CHECK(astia::fat::parse_geometry(fat12.data(), 512, fat12.size(), geometry));
+    ASTIA_CHECK(geometry.fat_bits == 12);
 
     // A volume claiming more sectors than the device is rejected.
     ASTIA_CHECK(!astia::fat::parse_geometry(image.data(), 512, 1024, geometry));
@@ -617,6 +742,102 @@ ASTIA_TEST(fat_async_parks_on_device_and_resumes_from_service) {
     ASTIA_CHECK(!task.failed());
     ASTIA_CHECK(task.value() != nullptr && *task.value());
     ASTIA_CHECK(device.services > 0);
+}
+
+ASTIA_TEST(fat12_and_fat16_volumes_read_and_allocate) {
+    const u32 variants[2] = {12, 16};
+
+    for (u32 variant = 0; variant < 2; ++variant) {
+        const u32 bits = variants[variant];
+
+        memory_device device{make_legacy_image(bits)};
+        auto          volume = open_volume(device, true);
+
+        ASTIA_CHECK(volume.fat_bits() == bits);
+        ASTIA_CHECK(volume.root_cluster() == 0);
+        ASTIA_CHECK(volume.eoc_value() == (bits == 12 ? 0xFFFu : 0xFFFFu));
+
+        astia::fat::node_record node;
+
+        auto found =
+            drive(astia::fat::directory::find(volume, 0, "hello.txt", node, {}), device);
+
+        ASTIA_CHECK(found && found.value == 0);
+        ASTIA_CHECK(node.start_cluster == 2 && node.size == 5);
+
+        char name[32]{};
+
+        astia::fs::file_type type = astia::fs::directory_unknown;
+
+        u64 inode = 0;
+
+        auto first = drive(astia::fat::directory::read_at(volume, 0, 0, name, sizeof name,
+                                                          type, inode, {}),
+                           device);
+
+        ASTIA_CHECK(first && first.value == 1);
+        ASTIA_CHECK(std::strcmp(name, "HELLO.TXT") == 0);
+        ASTIA_CHECK(type == astia::fs::directory_reg);
+
+        u32 allocated = 0;
+
+        auto alloc = drive(volume.allocate_cluster_async(0, allocated, {}), device);
+
+        ASTIA_CHECK(alloc && alloc.value);
+        ASTIA_CHECK(allocated >= 5);
+
+        u32 fat_value = 0;
+
+        auto fat_read = drive(volume.read_fat_async(allocated, fat_value, {}), device);
+
+        ASTIA_CHECK(fat_read && fat_read.value);
+        ASTIA_CHECK(fat_value == (bits == 12 ? 0xFFFu : 0xFFFFu));
+
+        auto freed = drive(volume.free_chain_async(allocated, {}), device);
+
+        ASTIA_CHECK(freed && freed.value);
+
+        u32 subdir = 0;
+
+        auto sub_alloc = drive(volume.allocate_cluster_async(0, subdir, {}), device);
+
+        ASTIA_CHECK(sub_alloc && sub_alloc.value);
+
+        auto initialized =
+            drive(astia::fat::directory::initialize(volume, subdir, 0, {}), device);
+
+        ASTIA_CHECK(initialized && initialized.value == 0);
+
+        astia::fat::node_record created;
+
+        auto added = drive(
+            astia::fat::directory::add(volume, 0, "NEWDIR", 0x10, subdir, 0, created, {}),
+            device);
+
+        ASTIA_CHECK(added && added.value == 0);
+
+        astia::fat::node_record lookup;
+
+        auto relookup =
+            drive(astia::fat::directory::find(volume, 0, "NEWDIR", lookup, {}), device);
+
+        ASTIA_CHECK(relookup && relookup.value == 0);
+        ASTIA_CHECK(lookup.start_cluster == subdir);
+    }
+}
+
+ASTIA_TEST(fat_volume_recovers_from_backup_boot_sector) {
+    std::vector<u8> image = make_image();
+
+    image[0x1FE] = 0;
+    image[0x1FF] = 0;
+
+    memory_device device{image};
+    auto          volume = open_volume(device, true);
+
+    ASTIA_CHECK(volume.used_backup_boot());
+    ASTIA_CHECK(volume.fat_bits() == 32);
+    ASTIA_CHECK(volume.root_cluster() == image_root_cluster);
 }
 
 ASTIA_TEST(fat_timestamps_round_trip) {
