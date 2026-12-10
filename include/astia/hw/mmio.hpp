@@ -50,12 +50,10 @@ namespace astia::hw {
 
         private:
         static optional<mmio_mapping> map_with_flags(u64 physical, usz length,
-                                                     arch::page_flags leaf_flags,
-                                                     bool             allow_borrow);
+                                                     arch::page_flags leaf_flags);
 
         enum class mapping_kind : u8 {
             none,
-            borrowed,
             generic,
             pci,
         };
