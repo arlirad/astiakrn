@@ -18,6 +18,10 @@ namespace astia::mm::heap::detail {
         void reset();
         void initialize(u8* base, usz bytes);
 
+        /// Append [base, base + bytes) to the managed window.  Must be the
+        /// exact end of the current window and already mapped by the caller.
+        bool grow(u8* base, usz bytes);
+
         [[gnu::flatten]] optional<u8*> alloc(usz bytes);
         [[gnu::flatten]] void          free(void* ptr);
 

@@ -27,17 +27,14 @@ namespace astia::mm::heap {
     /// The heap's virtual window size; the arch paging step publishes the
     /// window address (image window, right after the kernel image).
     ///
-    /// This is a virtual limit, not a boot-time physical cost any more for
-    /// the slab arena: with a prepare_fn the tables are built up front
-    /// (64 KiB per 32 MiB) but a slab's frames are taken from the kernel
-    /// allocator only when the slab is carved.  The large region is still
-    /// backed during init().  The window has to hold what used to live in
-    /// BSS: sixteen AIO ring slots (~14.8 MiB), the RCU domain (~1.5 MiB)
-    /// and the per-CPU resume queues, plus ordinary allocations.  The
-    /// writable overlay's node table grows with package installs; it
-    /// reaches 8 MiB for the gcc package, so 40 MiB covers that and the
-    /// file metadata without taking memory the SMP boot tests need.
-    inline constexpr bytes_t region_bytes = 32_mib;
+    /// This is a virtual cap, not a boot-time physical cost: with a
+    /// prepare_fn the page tables and frames are taken on demand as the
+    /// window grows, so an unused Gibibyte costs nothing.  The heap still
+    /// has to be able to hold what used to live in BSS: sixteen AIO ring
+    /// slots (~14.8 MiB), the RCU domain (~1.5 MiB) and the per-CPU resume
+    /// queues, plus ordinary allocations and the writable overlay's node
+    /// table (8 MiB for the gcc package).
+    inline constexpr bytes_t region_bytes = 1_gib;
 
     /// Backing-page size used while wiring up the region.
     inline constexpr usz page_bytes = page_size;
