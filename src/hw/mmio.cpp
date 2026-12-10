@@ -121,16 +121,16 @@ namespace astia::hw {
         mmio_mapping                   result;
         arch::interrupt_spinlock_guard guard(mmio_lock);
 
-        const arch::mmio_borrow_status borrow =
-            arch::mmio_borrow_status_of(base, mapped_bytes);
+        const arch::mmio_conflict_status borrow =
+            arch::mmio_conflict_status_of(base, mapped_bytes);
 
         // out_of_range only means the range is outside the direct map: the
         // generic window below is the right place for it.  The statuses that
         // are real conflicts are an existing owner or an alias.
-        if (borrow == arch::mmio_borrow_status::pci_owned ||
-            borrow == arch::mmio_borrow_status::generic_owned ||
-            borrow == arch::mmio_borrow_status::aliased) {
-            logs::error("MMIO borrow refused: phys=%llx bytes=%llu status=%d",
+        if (borrow == arch::mmio_conflict_status::pci_owned ||
+            borrow == arch::mmio_conflict_status::generic_owned ||
+            borrow == arch::mmio_conflict_status::aliased) {
+            logs::error("MMIO range refused: phys=%llx bytes=%llu status=%d",
                         static_cast<unsigned long long>(base),
                         static_cast<unsigned long long>(mapped_bytes),
                         static_cast<int>(borrow));
