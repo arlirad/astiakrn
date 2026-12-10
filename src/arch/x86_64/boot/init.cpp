@@ -135,7 +135,13 @@ namespace astia::arch::x86_64 {
         const u64 top = align_up(usable_top, two_m);
 
         for (const auto& region : ctx.info->memory) {
-            if (!mm::direct_map_type(region.type))
+            // Direct-map only memory the kernel may hand out: usable RAM and
+            // ACPI reclaimable (released to the frame allocator later).
+            // Device MMIO is reached through its own uncached mappings, and
+            // leaving reserved ranges out means a BAR can never alias a
+            // write-back direct-map page.
+            if (region.type != mm::memory_type::usable &&
+                region.type != mm::memory_type::acpi_reclaimable)
                 continue;
 
             u64 end = 0;
