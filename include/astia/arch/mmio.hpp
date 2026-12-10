@@ -33,32 +33,32 @@ namespace astia::arch {
                page_flags::write_combining;
     }
 
-    enum class mmio_borrow_status {
+    enum class mmio_conflict_status {
         absent,
-        borrowable,
+        direct_mapped,
         pci_owned,
         generic_owned,
         aliased,
         out_of_range,
     };
 
-    constexpr mmio_borrow_status mmio_borrow_status_for(bool pci_owned,
-                                                        bool generic_owned,
-                                                        bool direct_mapped,
-                                                        bool aliased) {
+    constexpr mmio_conflict_status mmio_conflict_status_for(bool pci_owned,
+                                                            bool generic_owned,
+                                                            bool direct_mapped,
+                                                            bool aliased) {
         if (pci_owned)
-            return mmio_borrow_status::pci_owned;
+            return mmio_conflict_status::pci_owned;
 
         if (generic_owned)
-            return mmio_borrow_status::generic_owned;
+            return mmio_conflict_status::generic_owned;
 
         if (direct_mapped)
-            return mmio_borrow_status::borrowable;
+            return mmio_conflict_status::direct_mapped;
 
         if (aliased)
-            return mmio_borrow_status::aliased;
+            return mmio_conflict_status::aliased;
 
-        return mmio_borrow_status::absent;
+        return mmio_conflict_status::absent;
     }
 
     enum class mmio_reserve_result {
@@ -71,7 +71,7 @@ namespace astia::arch {
     /// Classify a page-aligned physical extent for direct-map borrowing.
     /// Atomic with PCI BAR map/unmap: a reserved extent must not be borrowed
     /// without ownership.
-    mmio_borrow_status mmio_borrow_status_of(u64 base, u64 mapped_bytes);
+    mmio_conflict_status mmio_conflict_status_of(u64 base, u64 mapped_bytes);
 
     /// Reserve a page-aligned physical extent for an MMIO-window mapping.
     /// Atomic with PCI BAR map/unmap and other generic reservations.

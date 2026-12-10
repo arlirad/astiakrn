@@ -338,30 +338,30 @@ namespace astia::arch::x86_64 {
         *mapping = {};
     }
 
-    mmio_borrow_status pci_mmio_owner_borrow_status(u64 base, u64 mapped_bytes) {
+    mmio_conflict_status pci_mmio_owner_conflict_status(u64 base, u64 mapped_bytes) {
         core::spinlock_guard guard(mmio_reservation_lock);
 
         if (mapped_bytes == 0 || (base & mm::page_mask) != 0 ||
             (mapped_bytes & mm::page_mask) != 0 || base > ~u64{0} - (mapped_bytes - 1))
-            return mmio_borrow_status::out_of_range;
+            return mmio_conflict_status::out_of_range;
 
         const pci_mmio_page_span span = pci_mmio_page_span_of(base, mapped_bytes);
 
         if (!pci_mmio_range_fits_direct_map(span.first, span.last, pci_mmio_limits))
-            return mmio_borrow_status::out_of_range;
+            return mmio_conflict_status::out_of_range;
 
         for (const auto& item : mmio_reservations) {
             if (!item.used || !pci_mmio_spans_overlap(span, {item.first, item.last}))
                 continue;
 
             return item.owner == mmio_reservation_owner::pci
-                       ? mmio_borrow_status::pci_owned
-                       : mmio_borrow_status::generic_owned;
+                       ? mmio_conflict_status::pci_owned
+                       : mmio_conflict_status::generic_owned;
         }
 
         auto* map = kernel_page_map();
         if (map == nullptr)
-            return mmio_borrow_status::absent;
+            return mmio_conflict_status::absent;
 
         bool all_direct = true;
         bool aliased    = false;
@@ -381,9 +381,9 @@ namespace astia::arch::x86_64 {
         }
 
         if (all_direct)
-            return mmio_borrow_status::borrowable;
+            return mmio_conflict_status::direct_mapped;
 
-        return mmio_borrow_status_for(false, false, false, aliased);
+        return mmio_conflict_status_for(false, false, false, aliased);
     }
 
     mmio_reserve_result pci_mmio_owner_reserve_generic(u64 base, u64 mapped_bytes,
