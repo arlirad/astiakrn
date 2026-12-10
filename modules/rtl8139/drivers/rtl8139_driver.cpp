@@ -1,6 +1,6 @@
 // Driver glue for the RTL8139 controller: matches the PCI function, hands it
-// the shared interrupt handle and publishes the netdev.  The controller and
-// its IRQ plumbing live in rtl8139.cpp.
+// the shared interrupt handle and publishes the netdev.  The controller class
+// lives in rtl8139.hpp, so this file owns its instances directly.
 
 #include <astia/core/name.hpp>
 #include <astia/core/task.hpp>
@@ -16,6 +16,10 @@
 
 namespace {
     using rtl8139_logs = astia::log::context<"rtl8139">;
+
+    rtl8139* controller_of(const astia::hw::pci_device_info& info) {
+        return static_cast<rtl8139*>(info.driver_data());
+    }
 } // namespace
 
 class rtl8139_driver final : public astia::hw::driver {
@@ -46,25 +50,32 @@ class rtl8139_driver final : public astia::hw::driver {
         if (irq == nullptr)
             co_return -ENODEV;
 
-        pci->attach_irq(irq);
+        auto* controller = new rtl8139;
 
-        if (astia::rtl8139::probe(*pci) != 0)
-            co_return -ENODEV;
+        if (controller == nullptr)
+            co_return -ENOMEM;
 
-        astia::net::netdev* device = astia::rtl8139::netdev(*pci);
+        controller->use(*irq);
 
-        if (device == nullptr) {
-            astia::rtl8139::release(*pci);
+        if (controller->probe(stable) != 0) {
+            delete controller;
 
             co_return -ENODEV;
         }
+
+        pci->set_driver_data(controller);
+
+        astia::net::netdev* device = controller->device();
 
         const auto generated =
             astia::core::name::get_network<astia::core::name::network::ethernet>();
 
         if (!generated) {
-            if (astia::rtl8139::detach(*pci) == 0)
-                astia::rtl8139::release(*pci);
+            if (controller->detach_process() == 0) {
+                pci->set_driver_data(nullptr);
+
+                delete controller;
+            }
 
             co_return -ENOMEM;
         }
@@ -72,8 +83,11 @@ class rtl8139_driver final : public astia::hw::driver {
         device->set_name(generated.c_str());
 
         if (!astia::net::devices().register_device(*device)) {
-            if (astia::rtl8139::detach(*pci) == 0)
-                astia::rtl8139::release(*pci);
+            if (controller->detach_process() == 0) {
+                pci->set_driver_data(nullptr);
+
+                delete controller;
+            }
 
             co_return -ENODEV;
         }
@@ -101,12 +115,14 @@ class rtl8139_driver final : public astia::hw::driver {
         if (pci == nullptr)
             co_return astia::error_t::enodev;
 
-        astia::net::netdev* device = astia::rtl8139::netdev(*pci);
+        rtl8139* controller = controller_of(*pci);
 
-        if (device == nullptr)
+        if (controller == nullptr)
             co_return astia::error_t::enodev;
 
-        if (astia::rtl8139::detach(*pci) != 0) {
+        astia::net::netdev* device = controller->device();
+
+        if (controller->detach_process() != 0) {
             rtl8139_logs::info("detach deferred: irq dispatch in flight");
 
             co_return astia::error_t::ebusy;
@@ -114,12 +130,23 @@ class rtl8139_driver final : public astia::hw::driver {
 
         (void) co_await astia::net::bus::unbind(*device);
         astia::net::devices().unregister_device(*device);
-        astia::rtl8139::release(*pci);
+        pci->set_driver_data(nullptr);
+
+        delete controller;
+
         co_return astia::error_t::enone;
     }
 
     astia::core::task<bool> selftest() override {
-        co_return astia::rtl8139::selftest() != 0;
+        for (astia::u32 index = 0; index < astia::hw::pci_devices().count(); ++index) {
+            const auto* info       = astia::hw::pci_devices().at_info(index);
+            rtl8139*    controller = info == nullptr ? nullptr : controller_of(*info);
+
+            if (controller != nullptr)
+                co_return controller->selftest() != 0;
+        }
+
+        co_return false;
     }
 };
 

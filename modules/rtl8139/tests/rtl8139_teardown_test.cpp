@@ -226,26 +226,29 @@ namespace {
 
     fake_irq test_irq;
 
-    struct rtl8139_test_access {
-        static void configure(rtl8139& value, astia::hw::pci_device& pci,
-                              volatile unsigned char* registers) {
-            value._pci        = &pci;
-            value._bus_master = true;
-            value._registers  = astia::rtl8139::register_file(registers, 0x100);
+} // namespace
 
-            value.set_state(astia::rtl8139::device_state::probed_no_irq);
-        }
+struct rtl8139_test_access {
+    static void configure(rtl8139& value, astia::hw::pci_device& pci,
+                          volatile unsigned char* registers) {
+        value._pci        = &pci;
+        value._bus_master = true;
+        value._registers  = astia::rtl8139::register_file(registers, 0x100);
 
-        static void claim_intx(rtl8139& value) {
-            test_irq.attached = true;
-            value._irq        = &test_irq;
-        }
+        value.set_state(astia::rtl8139::device_state::probed_no_irq);
+    }
 
-        static astia::rtl8139::device_state state(const rtl8139& value) {
-            return value.state();
-        }
-    };
-}
+    static void claim_intx(rtl8139& value) {
+        test_irq.attached = true;
+        value.use(test_irq);
+    }
+
+    static astia::rtl8139::device_state state(const rtl8139& value) {
+        return value.state();
+    }
+};
+
+namespace {}
 
 int main() {
     reset_release_tracking();
