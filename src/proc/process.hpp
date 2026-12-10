@@ -14,6 +14,7 @@
 #include <astia/mm/shptr.hpp>
 #include <astia/mm/uptr.hpp>
 #include <astia/proc/user_layout.hpp>
+#include <astia/rcu/vector.hpp>
 #include <astia/resource_limits.hpp>
 #include <astia/span.hpp>
 #include <astia/wait.hpp>
@@ -438,6 +439,24 @@ namespace astia::proc {
         void release_thread(thread* value);
         void release_thread_stack(thread* value);
         void release_thread_tls(thread* value);
+        /// Children whose parent is this process.  A child's parent link is
+        /// fixed for its lifetime, so the list only grows at registration and
+        /// shrinks at unregistration.
+        bool add_child(const mm::shptr<process>& value);
+        void remove_child(pid_t id);
+
+        /// Visit a stable snapshot of the children.  The callback may reap a
+        /// child: the snapshot keeps every entry alive until it returns.
+        template <typename Fn>
+        void for_each_child(Fn&& fn) const {
+            child_list::reader reader(_children);
+
+            for (u32 index = 0; index < reader.size(); ++index) {
+                if (reader[index])
+                    fn(reader[index]);
+            }
+        }
+
         /// Threads blocked in proc::waitpid() for one of our children.
         bool add_waiter(thread* value);
         void remove_waiter(thread* value);
@@ -795,8 +814,10 @@ namespace astia::proc {
         u64                    _alarm_interval = 0;
         mutable core::spinlock _alarm_lock{};
 
-        mm::shptr<thread>      _threads[max_threads_per_process];
-        u32                    _thread_count = 0;
+        mm::shptr<thread> _threads[max_threads_per_process];
+        u32               _thread_count = 0;
+        using child_list                = rcu::vector<mm::shptr<process>, 4>;
+        child_list             _children;
         waiter_registry        _waiters{};
         signal_waiter_registry _signal_waiters{};
         fd_table               _descriptors;
