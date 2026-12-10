@@ -709,6 +709,35 @@ namespace astia::mod {
                 return module_error::load_failed;
             }
 
+#if !defined(ASTIA_MODULE_HOST_TEST) && defined(__aarch64__)
+            // The text group was loaded writable so the relocations could
+            // patch it.  On AArch64 the direct map is the identity, so these
+            // are the pages the module executes from: make them read-only
+            // executable before the image is published.  The x86_64 direct
+            // map is a separate alias over huge pages and keeps the current
+            // writable mapping.
+            if (loaded.exec_size != 0) {
+                arch::page_map* map = arch::kernel_page_map();
+
+                const u64 text = reinterpret_cast<u64>(loaded.base) + loaded.exec_offset;
+
+                bool protected_text = map != nullptr && map->valid();
+
+                for (u64 page = 0; protected_text && page < loaded.exec_size;
+                     page += mm::page_size) {
+                    protected_text =
+                        map->protect_4k(text + page, arch::page_flags::present);
+                }
+
+                if (!protected_text) {
+                    env.unmap(env.ctx, loaded.base, loaded.size);
+                    abandon_slot(index, id);
+
+                    return module_error::load_failed;
+                }
+            }
+#endif
+
             module_error dependency_error = module_error::ok;
 
             bool success = false;

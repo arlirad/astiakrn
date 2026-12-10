@@ -733,8 +733,10 @@ namespace astia::arch {
 
         u64 sctlr = read_sctlr();
 
-        sctlr |= sctlr_m | sctlr_c | sctlr_i;
-        sctlr &= ~(sctlr_wxn | sctlr_e0e | sctlr_ee);
+        // WXN stays set: every executable mapping (image text, module text,
+        // user text) is read-only, so a writable mapping must never execute.
+        sctlr |= sctlr_m | sctlr_c | sctlr_i | sctlr_wxn;
+        sctlr &= ~(sctlr_e0e | sctlr_ee);
 
         write_sctlr(sctlr);
         isb();
