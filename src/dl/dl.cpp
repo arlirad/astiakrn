@@ -154,9 +154,8 @@ namespace astia::dl {
             mm::shptr<fs::open_file>    file;
             core::cltoken               token;
             detail::address_reservation reservation{};
+            mm::phys_region*            region = nullptr;
             u64                         base   = 0;
-            u64                         frames = mm::allocator::invalid_frame;
-            usz                         pages  = 0;
             u64                         mapped = 0;
             usz                         span   = 0;
         };
@@ -164,8 +163,8 @@ namespace astia::dl {
         void* map_span(void* opaque, u64 hint, usz size, usz align, bool fixed) {
             auto& context = *static_cast<load_context*>(opaque);
 
-            if (context.frames != mm::allocator::invalid_frame || size == 0 ||
-                align == 0 || (align & (align - 1)) != 0 || fixed || align > alignment ||
+            if (context.region != nullptr || size == 0 || align == 0 ||
+                (align & (align - 1)) != 0 || fixed || align > alignment ||
                 hint > ~u64{0} - static_cast<u64>(size))
                 return nullptr;
 
@@ -182,9 +181,14 @@ namespace astia::dl {
 
             const u64 pages = (static_cast<u64>(size) + mm::phys_region::frame_size - 1) /
                               mm::phys_region::frame_size;
-            const u64 frames = mm::kernel_frames().alloc(pages, mm::frame_flags::zeroed);
 
-            if (frames == mm::allocator::invalid_frame) {
+            // Frames materialize page by page as the loader writes the file
+            // contents, so an image never needs one contiguous physical run
+            // (whose aligned buddy block is what a fragmented allocator
+            // eventually fails to find).
+            auto* region = mm::phys_region::create_lazy(static_cast<usz>(pages));
+
+            if (region == nullptr) {
                 core::spinlock_guard guard(g_lock);
 
                 (void) g_address_space.release(reservation);
@@ -193,38 +197,63 @@ namespace astia::dl {
             }
 
             context.reservation = reservation;
+            context.region      = region;
             context.base        = reservation.base;
-            context.frames      = frames;
-            context.pages       = static_cast<usz>(pages);
             context.mapped      = context.base + hint;
             context.span        = size;
 
             return reinterpret_cast<void*>(context.mapped);
         }
 
+        /// Write SOURCE at ADDRESS inside the image, materializing the pages.
+        bool write_span(load_context& context, u64 address, const u8* source,
+                        usz length) {
+            if (address < context.mapped || address - context.mapped > context.span ||
+                length > context.span - (address - context.mapped))
+                return false;
+
+            usz       offset     = static_cast<usz>(address - context.mapped);
+            const usz page_bytes = mm::phys_region::frame_size;
+
+            while (length != 0) {
+                const usz page   = offset / page_bytes;
+                const usz within = offset % page_bytes;
+                usz       take   = page_bytes - within;
+
+                if (take > length)
+                    take = length;
+
+                if (!context.region->ensure_page(page, true))
+                    return false;
+
+                auto* destination = static_cast<u8*>(context.region->page_direct(page));
+
+                if (destination == nullptr)
+                    return false;
+
+                memcpy(destination + within, source, take);
+
+                source += take;
+                offset += take;
+                length -= take;
+            }
+
+            return true;
+        }
+
         bool copy_span(void* opaque, u64 address, span<const u8> source) {
             auto& context = *static_cast<load_context*>(opaque);
 
-            if (address < context.mapped || address - context.mapped > context.span ||
-                source.size() > context.span - (address - context.mapped))
-                return false;
-
-            auto* destination =
-                static_cast<u8*>(mm::kernel_frames().to_virt(context.frames));
-
-            memcpy(destination + (address - context.mapped), source.data(),
-                   source.size());
-
-            return true;
+            return write_span(context, address, source.data(), source.size());
         }
 
         void unmap_span(void* opaque, void*, usz) {
             auto& context = *static_cast<load_context*>(opaque);
 
-            if (context.frames != mm::allocator::invalid_frame) {
-                mm::kernel_frames().release(context.frames, context.pages);
+            if (context.region != nullptr) {
+                context.region->release();
 
-                context.frames = mm::allocator::invalid_frame;
+                context.region = nullptr;
             }
 
             if (context.reservation.valid()) {
@@ -254,15 +283,37 @@ namespace astia::dl {
                 length > context.span - (address - context.mapped))
                 co_return error_t::efault;
 
-            auto* destination =
-                static_cast<u8*>(mm::kernel_frames().to_virt(context.frames)) +
-                (address - context.mapped);
-            auto result = co_await context.file->read_exact(span<u8>(destination, length),
-                                                            offset, context.token);
-            if (!result)
-                co_return result.error;
+            usz       position   = static_cast<usz>(address - context.mapped);
+            const usz page_bytes = mm::phys_region::frame_size;
+            usz       remaining  = length;
 
-            co_return result.value;
+            while (remaining != 0) {
+                const usz page   = position / page_bytes;
+                const usz within = position % page_bytes;
+                usz       take   = page_bytes - within;
+
+                if (take > remaining)
+                    take = remaining;
+
+                if (!context.region->ensure_page(page, true))
+                    co_return error_t::enomem;
+
+                auto* destination = static_cast<u8*>(context.region->page_direct(page));
+
+                if (destination == nullptr)
+                    co_return error_t::enomem;
+
+                auto result = co_await context.file->read_exact(
+                    span<u8>(destination + within, take), offset, context.token);
+                if (!result)
+                    co_return result.error;
+
+                offset += take;
+                position += take;
+                remaining -= take;
+            }
+
+            co_return length;
         }
 
         core::task<mm::shptr<image>> load_image(mm::shptr<fs::open_file> file, u64 mount,
@@ -295,14 +346,14 @@ namespace astia::dl {
                 co_return error_t::einval;
             }
 
-            auto* region = mm::phys_region::adopt(context.frames, context.pages);
+            auto* region = context.region;
             if (region == nullptr) {
                 unmap_span(&context, nullptr, 0);
 
                 co_return error_t::enomem;
             }
 
-            context.frames = mm::allocator::invalid_frame;
+            context.region = nullptr; // ownership moves to the image
 
             const u64 span_start = reinterpret_cast<u64>(result.base) - result.load_bias;
             const u64 page_bytes = mm::phys_region::frame_size;
