@@ -10,6 +10,10 @@
 #endif
 #include <astia/mm/frame/allocator.hpp>
 
+#ifndef ASTIA_HOST_TEST
+#include "../pci/pci_mmio_policy.hpp"
+#endif
+
 extern "C" char boot_stack[];
 extern "C" char boot_stack_top[];
 
@@ -318,6 +322,22 @@ namespace astia::arch {
             return phys_ptr(entry & address_mask);
         }
 
+        /// Page-table frames are reached through the boot identity window
+        /// until the direct map is active, so the frames used before that
+        /// must stay inside it.  After activate() the whole of RAM is fair
+        /// game.
+        u64 alloc_table_frame() {
+#ifdef ASTIA_HOST_TEST
+            return mm::kernel_frames().alloc(1, mm::frame_flags::zeroed);
+#else
+            if (paging_ready.load(astia::memory_order::relaxed))
+                return mm::kernel_frames().alloc(1, mm::frame_flags::zeroed);
+
+            return mm::kernel_frames().alloc(1, mm::frame_flags::zeroed,
+                                             x86_64::pci_identity_window_size);
+#endif
+        }
+
         /// Return the next-level table for `entry`, allocating and zeroing it
         /// (and setting PRESENT|RW, plus USER when requested) when absent.
         /// Returns nullptr if a huge page is in the way or allocation fails.
@@ -333,7 +353,7 @@ namespace astia::arch {
                 return next_table(owner, virt, level, entry);
             }
 
-            const u64 frame = mm::kernel_frames().alloc(1, mm::frame_flags::zeroed);
+            const u64 frame = alloc_table_frame();
 
             if (frame == mm::allocator::invalid_frame)
                 return nullptr;
@@ -351,7 +371,7 @@ namespace astia::arch {
                 pde & (entry_writable | entry_user | entry_write_through |
                        entry_cache_disable | entry_global | entry_no_execute);
 
-            const u64 frame = mm::kernel_frames().alloc(1, mm::frame_flags::zeroed);
+            const u64 frame = alloc_table_frame();
 
             if (frame == mm::allocator::invalid_frame)
                 return false;
@@ -541,7 +561,7 @@ namespace astia::arch {
     }
 
     page_map page_map::create(const page_map* parent) {
-        const u64 frame = mm::kernel_frames().alloc(1, mm::frame_flags::zeroed);
+        const u64 frame = alloc_table_frame();
 
         if (frame == mm::allocator::invalid_frame)
             return page_map{};
