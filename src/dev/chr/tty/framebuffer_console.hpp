@@ -16,6 +16,10 @@ namespace astia::dev {
             return _renderer.write_byte(byte);
         }
 
+        void flush() override {
+            (void) _scanout.flush();
+        }
+
         /// Renderer pan callback: byte offset from the top of the surface.
         void pan(usz offset);
 

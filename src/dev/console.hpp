@@ -8,6 +8,9 @@ namespace astia::dev {
     class console_backend {
         public:
         virtual bool write_byte(u8 byte) = 0;
+
+        /// Push output buffered by the backend after a batch of bytes.
+        virtual void flush() {}
     };
 
     bool register_console(const char* canonical_path);
@@ -27,6 +30,8 @@ namespace astia::dev {
     const char* selected_console_path();
     bool        console_backend_available();
     bool        console_putc(u8 byte);
+    /// Push backend-buffered output after a batch of console bytes.
+    void console_flush();
     /// Write a byte to the diagnostic mirror only.  A console device that owns
     /// its own backend uses this so graphical output stays visible on serial.
     bool                     console_mirror_putc(u8 byte);
