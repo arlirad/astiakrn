@@ -510,8 +510,8 @@ namespace astia::ext4 {
                 buffers[i] = {entry.buffer, entry.length, entry.offset};
             }
 
-            auto result = co_await node->submit_read_batch(
-                span<const fs::buffer_at>(buffers, chunk), token, false);
+            auto result = co_await fs::submit_read_batch(
+                *node, span<const fs::buffer_at>(buffers, chunk), token, false);
 
             if (!result)
                 co_return static_cast<i64>(error_errno(result.error));
@@ -559,8 +559,8 @@ namespace astia::ext4 {
                 buffers[i] = {entry.buffer, entry.length, entry.offset};
             }
 
-            auto result = co_await node->submit_write_batch(
-                span<const fs::buffer_at>(buffers, chunk), token, false);
+            auto result = co_await fs::submit_write_batch(
+                *node, span<const fs::buffer_at>(buffers, chunk), token, false);
 
             if (!result)
                 co_return static_cast<i64>(error_errno(result.error));
