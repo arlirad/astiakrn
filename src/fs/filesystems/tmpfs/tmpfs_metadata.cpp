@@ -15,13 +15,12 @@ namespace astia::fs::filesystems {
             return directory_dir;
 
         for (u32 i = 0; i < node_capacity(); ++i) {
-            if (entry_table()[i].used && string_equal(entry_table()[i].path, path))
-                return entry_table()[i].directory
-                           ? directory_dir
-                           : (entry_table()[i].mode.is_symlink()
-                                  ? directory_lnk
-                                  : (entry_table()[i].mode.is_fifo() ? directory_fifo
-                                                                     : directory_reg));
+            if (at(i).used && string_equal(at(i).path, path))
+                return at(i).directory ? directory_dir
+                                       : (at(i).mode.is_symlink()
+                                              ? directory_lnk
+                                              : (at(i).mode.is_fifo() ? directory_fifo
+                                                                      : directory_reg));
         }
 
         return directory_unknown;
@@ -37,9 +36,8 @@ namespace astia::fs::filesystems {
             return file_mode(file_type::directory, readonly_directory_permissions);
 
         for (u32 i = 0; i < node_capacity(); ++i) {
-            if (entry_table()[i].used && string_equal(entry_table()[i].path, path))
-                return entry_table()[i].target ? entry_table()[i].target->mode()
-                                               : entry_table()[i].mode;
+            if (at(i).used && string_equal(at(i).path, path))
+                return at(i).target ? at(i).target->mode() : at(i).mode;
         }
 
         return {};
@@ -52,8 +50,8 @@ namespace astia::fs::filesystems {
             return 0;
 
         for (u32 i = 0; i < node_capacity(); ++i) {
-            if (entry_table()[i].used && string_equal(entry_table()[i].path, path))
-                return entry_table()[i].target ? entry_table()[i].target->inode() : 0;
+            if (at(i).used && string_equal(at(i).path, path))
+                return at(i).target ? at(i).target->inode() : 0;
         }
 
         return 0;
@@ -80,16 +78,15 @@ namespace astia::fs::filesystems {
         }
 
         for (u32 i = 0; i < node_capacity(); ++i) {
-            if (!entry_table()[i].used || !entry_table()[i].directory ||
-                !entry_table()[i].target)
+            if (!at(i).used || !at(i).directory || !at(i).target)
                 continue;
 
-            if (entry_table()[i].target->inode() != inode)
+            if (at(i).target->inode() != inode)
                 continue;
 
             u32 length = 0;
 
-            while (entry_table()[i].path[length] != '\0') {
+            while (at(i).path[length] != '\0') {
                 ++length;
             }
 
@@ -97,7 +94,7 @@ namespace astia::fs::filesystems {
                 return -ENAMETOOLONG;
 
             for (u32 j = 0; j <= length; ++j) {
-                buffer[j] = entry_table()[i].path[j];
+                buffer[j] = at(i).path[j];
             }
 
             return 0;
@@ -110,8 +107,8 @@ namespace astia::fs::filesystems {
         core::spinlock_guard guard(_namespace_lock);
 
         for (u32 i = 0; i < node_capacity(); ++i) {
-            if (entry_table()[i].used && string_equal(entry_table()[i].path, path))
-                return entry_table()[i].target ? entry_table()[i].target->uid() : uid_t{};
+            if (at(i).used && string_equal(at(i).path, path))
+                return at(i).target ? at(i).target->uid() : uid_t{};
         }
 
         return {};
@@ -121,8 +118,8 @@ namespace astia::fs::filesystems {
         core::spinlock_guard guard(_namespace_lock);
 
         for (u32 i = 0; i < node_capacity(); ++i) {
-            if (entry_table()[i].used && string_equal(entry_table()[i].path, path))
-                return entry_table()[i].target ? entry_table()[i].target->gid() : gid_t{};
+            if (at(i).used && string_equal(at(i).path, path))
+                return at(i).target ? at(i).target->gid() : gid_t{};
         }
 
         return {};
@@ -143,9 +140,8 @@ namespace astia::fs::filesystems {
         }
 
         for (u32 i = 0; i < node_capacity(); ++i) {
-            if (entry_table()[i].used && string_equal(entry_table()[i].path, path))
-                return entry_table()[i].target ? entry_table()[i].target->timestamps()
-                                               : file_timestamps{};
+            if (at(i).used && string_equal(at(i).path, path))
+                return at(i).target ? at(i).target->timestamps() : file_timestamps{};
         }
 
         return {};
@@ -166,15 +162,14 @@ namespace astia::fs::filesystems {
             return 0; /* mount root is not an entry */
 
         for (u32 i = 0; i < node_capacity(); ++i) {
-            if (entry_table()[i].used && string_equal(entry_table()[i].path, path)) {
-                if (inode != 0 && (!entry_table()[i].target ||
-                                   entry_table()[i].target->inode() != inode))
+            if (at(i).used && string_equal(at(i).path, path)) {
+                if (inode != 0 && (!at(i).target || at(i).target->inode() != inode))
                     return -EAGAIN;
 
-                entry_table()[i].mode = entry_table()[i].mode.chmod(permissions);
+                at(i).mode = at(i).mode.chmod(permissions);
 
-                if (entry_table()[i].target)
-                    entry_table()[i].target->set_mode(entry_table()[i].mode);
+                if (at(i).target)
+                    at(i).target->set_mode(at(i).mode);
 
                 return 0;
             }
@@ -195,16 +190,16 @@ namespace astia::fs::filesystems {
             return -EINVAL;
 
         for (u32 i = 0; i < node_capacity(); ++i) {
-            if (!entry_table()[i].used || !string_equal(entry_table()[i].path, path))
+            if (!at(i).used || !string_equal(at(i).path, path))
                 continue;
 
-            if (!entry_table()[i].target)
+            if (!at(i).target)
                 return -ENOENT;
 
-            if (inode != 0 && entry_table()[i].target->inode() != inode)
+            if (inode != 0 && at(i).target->inode() != inode)
                 return -EAGAIN;
 
-            return entry_table()[i].target->chown(uid, gid);
+            return at(i).target->chown(uid, gid);
         }
 
         return -ENOENT;

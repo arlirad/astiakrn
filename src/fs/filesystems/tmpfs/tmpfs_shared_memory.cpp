@@ -22,10 +22,10 @@ namespace astia::fs::filesystems {
         core::spinlock_guard guard(_namespace_lock);
 
         for (u32 i = 0; i < node_capacity(); ++i) {
-            if (!entry_table()[i].used || !string_equal(entry_table()[i].path, path))
+            if (!at(i).used || !string_equal(at(i).path, path))
                 continue;
 
-            if (entry_table()[i].directory)
+            if (at(i).directory)
                 return -EISDIR;
 
             if ((flags & oflag_creat) != 0 && (flags & oflag_excl) != 0)
@@ -40,19 +40,18 @@ namespace astia::fs::filesystems {
                 : access == ASTIA_AIO_O_WRONLY ? permission_bits::write
                                                : permission_bits::read;
 
-            if (!access_allowed(
-                    entry_table()[i].target->mode(), entry_table()[i].target->uid(),
-                    entry_table()[i].target->gid(), euid, egid, want, privileged))
+            if (!access_allowed(at(i).target->mode(), at(i).target->uid(),
+                                at(i).target->gid(), euid, egid, want, privileged))
                 return -EACCES;
 
-            result = mm::share<open_file>(entry_table()[i].target, flags);
+            result = mm::share<open_file>(at(i).target, flags);
             if (!result)
                 return -ENOMEM;
 
             result->set_path(path);
 
             if ((flags & oflag_trunc) != 0 && access != 0)
-                return entry_table()[i].target->truncate_ready(0);
+                return at(i).target->truncate_ready(0);
 
             return 0;
         }
@@ -101,17 +100,17 @@ namespace astia::fs::filesystems {
             core::spinlock_guard guard(_namespace_lock);
 
             for (u32 i = 0; i < node_capacity(); ++i) {
-                if (!entry_table()[i].used || !string_equal(entry_table()[i].path, path))
+                if (!at(i).used || !string_equal(at(i).path, path))
                     continue;
 
-                if (entry_table()[i].directory)
+                if (at(i).directory)
                     return -EISDIR;
 
-                if (!privileged && entry_table()[i].target->uid() != euid)
+                if (!privileged && at(i).target->uid() != euid)
                     return -EACCES;
 
-                file             = entry_table()[i].target;
-                entry_table()[i] = entry{};
+                file  = at(i).target;
+                at(i) = entry{};
 
                 break;
             }
