@@ -1878,6 +1878,15 @@ astia_add_arena_test(astia_pinned_buffer_test
 )
 astia_add_test_label(astia_pinned_buffer_test "mm;host;deterministic")
 
+# One value carries the kernel address and the device-visible physical address.
+astia_add_arena_test(astia_mapped_range_test
+        mapped_range_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/dma_buffer.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
+        ${ASTIA_HEAP_SOURCES}
+)
+astia_add_test_label(astia_mapped_range_test "mm;host;deterministic")
+
 # proc TLS arena: the DSO reserve is address space until a probe touches it.
 astia_add_arena_test(astia_tls_arena_test
         tls_arena_test.cpp
