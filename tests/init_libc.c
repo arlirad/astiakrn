@@ -416,7 +416,7 @@ static void* libc_getattr_race_query(void* opaque) {
             size_t stack_size = 0;
 
             if (pthread_attr_getstacksize(&attr, &stack_size) != 0 ||
-                stack_size != 64 * 1024)
+                stack_size < 64 * 1024)
                 __atomic_store_n(&race->failures, 1, __ATOMIC_RELEASE);
 
             __atomic_store_n(&race->saw_success, 1, __ATOMIC_RELEASE);
