@@ -18,8 +18,8 @@ namespace astia::proc::syscalls {
                 !detail::valid_thread_start(entry.address(), stack_top) ||
                 !argument0.validate() || (!argument1.null() && !argument1.validate()) ||
                 ((!stack_base.null() || stack_size != 0) &&
-                 !detail::valid_thread_stack_metadata(stack_base.address(), stack_size,
-                                                      stack_top)))
+                 !detail::valid_thread_stack_metadata(*owner, stack_base.address(),
+                                                      stack_size, stack_top)))
                 return -EFAULT;
 
             auto value = owner->create_thread(

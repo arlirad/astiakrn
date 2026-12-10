@@ -143,7 +143,8 @@ namespace astia::proc {
         /// room.  Thread stacks are ordinary mmap regions too: the area
         /// above user_mmap_top holds the process TLS blocks, so a stack
         /// placed there would overwrite them.
-        u64 place(mmap_region* list, u64 hint, u64 want) {
+        u64 place(mmap_region* list, u64 hint, u64 want,
+                  const mm::address_space* space = nullptr) {
             const u64 page_bytes = mm::phys_region::frame_size;
 
             auto overlaps = [&](u64 at) -> bool {
@@ -154,10 +155,25 @@ namespace astia::proc {
                 return false;
             };
 
+            /* The VMA list and the page tables can disagree (a range may be
+             * reserved without an entry, or entries may outlive the node).
+             * Never hand out a span whose ends are already present. */
+            auto available = [&](u64 at) -> bool {
+                if (at == 0)
+                    return false;
+
+                if (space == nullptr)
+                    return true;
+
+                return space->translate(at) == mm::address_space::invalid &&
+                       space->translate(at + want - page_bytes) ==
+                           mm::address_space::invalid;
+            };
+
             const u64 ceiling = user_mmap_top;
 
             if (hint != 0 && (hint % page_bytes) == 0 && hint + want >= hint &&
-                hint + want <= ceiling && !overlaps(hint))
+                hint + want <= ceiling && !overlaps(hint) && available(hint))
                 return hint;
 
             // Top-down first-fit over every hole, base-ascending: each
@@ -174,13 +190,14 @@ namespace astia::proc {
             for (mmap_region* it = list; it != nullptr; it = it->next) {
                 const u64 upper = it->base < ceiling ? it->base : ceiling;
 
-                if (upper >= lower && upper - lower >= want)
+                if (upper >= lower && upper - lower >= want && available(upper - want))
                     best = upper - want;
 
                 lower = it->end();
             }
 
-            if (user_mmap_top >= lower && user_mmap_top - lower >= want)
+            if (user_mmap_top >= lower && user_mmap_top - lower >= want &&
+                available(user_mmap_top - want))
                 best = user_mmap_top - want;
 
             return best;
@@ -416,7 +433,7 @@ namespace astia::proc {
                 }
             }
             else {
-                base = place(_mmap_regions, hint, want);
+                base = place(_mmap_regions, hint, want, &_address_space);
             }
 
             astia_rlimit address_limit{};
@@ -869,6 +886,29 @@ namespace astia::proc {
             return static_cast<u64>(error_errno(task.error()));
 
         return *task.value();
+    }
+
+    bool process::covers(u64 addr, usz len) {
+        if (len == 0 || addr > ~u64{0} - len)
+            return false;
+
+        const u64 end    = addr + len;
+        u64       cursor = addr;
+
+        arch::interrupt_spinlock_guard guard(_mmap_lock);
+
+        for (mmap_region* it = _mmap_regions; it != nullptr && cursor < end;
+             it              = it->next) {
+            if (it->pending || it->end() <= cursor)
+                continue;
+
+            if (it->base > cursor)
+                return false;
+
+            cursor = it->end();
+        }
+
+        return cursor >= end;
     }
 
     i32 process::unmap(u64 addr, usz len) {
