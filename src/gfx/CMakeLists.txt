@@ -4,8 +4,8 @@ set(_gfx_sources
 
 if (ARCH STREQUAL "x86_64")
     list(APPEND _gfx_sources
-            i915_cmd.cpp
-            i915.cpp)
+            i915/i915_cmd.cpp
+            i915/i915.cpp)
 elseif (ARCH STREQUAL "aarch64")
     list(APPEND _gfx_sources
             aarch64_stub.cpp)
