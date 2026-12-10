@@ -2521,12 +2521,30 @@ if (ARCH STREQUAL "x86_64")
             list(APPEND _astia_libc_abs_sources
                     ${ASTIA_KERNEL_SOURCE_DIR}/../libc/${_astia_libc_source})
         endforeach()
+        # sources.cmake lists the machine-independent units only: the
+        # architecture overlay is selected by the libc's own CMake, which a
+        # bare include does not run.  Add its translation units and header
+        # directory here so the ring-3 fixtures get e.g. signal_trampoline.
+        if (CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64")
+            set(_astia_libc_arch_dir aarch64)
+        else ()
+            set(_astia_libc_arch_dir x86_64)
+        endif ()
+        file(GLOB _astia_libc_arch_sources CONFIGURE_DEPENDS
+                ${ASTIA_KERNEL_SOURCE_DIR}/../libc/src/arch/${_astia_libc_arch_dir}/*/*.c)
+        list(APPEND _astia_libc_abs_sources ${_astia_libc_arch_sources})
         add_library(astia_userspace_libc STATIC ${_astia_libc_abs_sources})
         target_include_directories(astia_userspace_libc PRIVATE
                 ${ASTIA_KERNEL_SOURCE_DIR}/../libc/src
                 ${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
+                ${ASTIA_KERNEL_SOURCE_DIR}/../libc/include/arch/${_astia_libc_arch_dir}
                 ${ASTIA_KERNEL_SOURCE_DIR}/include
         )
+        # The architecture's math unit is the math library itself: its calls
+        # must stay calls instead of expanding back into the same function.
+        set_source_files_properties(
+                ${ASTIA_KERNEL_SOURCE_DIR}/../libc/src/arch/${_astia_libc_arch_dir}/math/math.c
+                PROPERTIES COMPILE_OPTIONS -fno-builtin)
         target_compile_options(astia_userspace_libc PRIVATE
                 -ffreestanding -fno-pic -fno-pie -fno-stack-protector
                 -fno-asynchronous-unwind-tables -mno-red-zone -fno-builtin
@@ -2541,6 +2559,7 @@ if (ARCH STREQUAL "x86_64")
         target_include_directories(astia_userspace_libc_shared PRIVATE
                 ${ASTIA_KERNEL_SOURCE_DIR}/../libc/src
                 ${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
+                ${ASTIA_KERNEL_SOURCE_DIR}/../libc/include/arch/${_astia_libc_arch_dir}
                 ${ASTIA_KERNEL_SOURCE_DIR}/include
         )
         target_compile_options(astia_userspace_libc_shared PRIVATE
