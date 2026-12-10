@@ -175,9 +175,13 @@ namespace astia::elf::loader {
         usz   size = 0;        ///< Total bytes spanned by the image.
         kind  loaded = kind::none; ///< Which loader produced this.
         u64   load_bias =
-            0; ///< Relocation bias (0 for ET_REL and ET_EXEC; chosen for ET_DYN).
-        usz     nsegs              = 0; ///< PT_LOAD segment count (executables only).
-        segment segs[max_segments] = {};
+            0;         ///< Relocation bias (0 for ET_REL and ET_EXEC; chosen for ET_DYN).
+        usz nsegs = 0; ///< PT_LOAD segment count (executables only).
+        /// ET_REL: page-aligned executable section group at the start of the
+        /// image, as an offset from `base`.  Zero when the object has no text.
+        u64     exec_offset                        = 0;
+        u64     exec_size                          = 0;
+        segment segs[max_segments]                 = {};
         init_fn init_array[max_init_array_entries] = {};
         usz     init_count                         = 0;
         init_fn fini_array[max_init_array_entries] = {};
