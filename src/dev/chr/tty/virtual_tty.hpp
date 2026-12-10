@@ -19,6 +19,7 @@ namespace astia::dev {
 
         protected:
         bool tty_putc(u8 byte) override;
+        void tty_flush_output() override;
         void tty_ready() override;
         long tty_speed(speed_t speed) override;
 

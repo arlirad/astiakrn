@@ -88,6 +88,11 @@ namespace astia::dev {
         return mirror_backend->write_byte(byte);
     }
 
+    void console_flush() {
+        if (selected_backend != nullptr)
+            selected_backend->flush();
+    }
+
     mm::shptr<fs::open_file> open_console(u32 flags) {
         return !selected ? mm::shptr<fs::open_file>{} : fs::open(selected_path, flags);
     }

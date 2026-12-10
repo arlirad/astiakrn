@@ -257,6 +257,8 @@ namespace astia::log::detail {
 
                 pending_count[slot] = count - written;
             }
+
+            dev::console_flush();
         }
     } // namespace
 
