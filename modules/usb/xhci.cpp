@@ -237,6 +237,7 @@ namespace astia::usb::xhci {
             astia::atomic<bool>        irq_active_{false};
             astia::atomic<unsigned>    irq_depth_{0};
             bool                       bus_master_changed_ = false;
+            bool                       memory_changed_     = false;
             bool                       msix_modified_      = false;
             uint16_t                   original_command_   = 0;
             uint16_t                   original_msix_      = 0;
@@ -824,6 +825,15 @@ namespace astia::usb::xhci {
                     (void) astia::hw::pci_disable_bus_master(pci_);
 
                     bus_master_changed_ = false;
+                }
+
+                if (memory_changed_) {
+                    const uint16_t command = astia::hw::pci_read16(pci_, 0x04);
+
+                    (void) astia::hw::pci_write16(
+                        pci_, 0x04, static_cast<uint16_t>(command & ~(1u << 1)));
+
+                    memory_changed_ = false;
                 }
             }
 
@@ -3077,6 +3087,7 @@ namespace astia::usb::xhci {
                     }
                 }
 
+                astia::arch::cpu::store_fence();
                 doorbells_.write<uint32_t>(slot * 4, endpoint_control);
 
                 log_value<xhci_logs>(
@@ -3096,7 +3107,8 @@ namespace astia::usb::xhci {
 
                     if (static_cast<trb_type>((event.control.get() >> 10) & 0x3fu) !=
                             trb_type::transfer_event ||
-                        completion_slot(event) != slot)
+                        completion_slot(event) != slot ||
+                        event.parameter.get() != control_.status_trb(handle))
                         continue;
 
                     const int64_t result =
@@ -3213,6 +3225,16 @@ namespace astia::usb::xhci {
                 pci_                = device;
                 original_command_   = astia::hw::pci_read16(pci_, 0x04);
                 bus_master_changed_ = (original_command_ & (1u << 2)) == 0;
+                memory_changed_     = (original_command_ & (1u << 1)) == 0;
+
+                if (memory_changed_ &&
+                    !astia::hw::pci_write16(
+                        pci_, 0x04,
+                        static_cast<uint16_t>(original_command_ | (1u << 1)))) {
+                    xhci_logs::info("memory space failed");
+
+                    return -19;
+                }
 
                 if (!astia::hw::pci_enable_bus_master(pci_)) {
                     xhci_logs::info("bus mastering failed");

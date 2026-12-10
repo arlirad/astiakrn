@@ -185,11 +185,12 @@ namespace astia::usb::xhci {
     class control_ring {
         static_assert(Capacity >= 4,
                       "control ring must hold one control transfer and a link");
-        trb*     entries_  = nullptr;
-        uint64_t physical_ = 0;
-        unsigned enqueue_  = 0;
-        bool     cycle_    = true;
-        bool     busy_     = false;
+        trb*     entries_    = nullptr;
+        uint64_t physical_   = 0;
+        unsigned enqueue_    = 0;
+        bool     cycle_      = true;
+        bool     busy_       = false;
+        uint64_t status_trb_ = 0;
 
         void advance() {
             ++enqueue_;
@@ -288,6 +289,7 @@ namespace astia::usb::xhci {
 
             entries_[enqueue_] = make_status_trb(
                 data_length == 0 || (setup.request_type & 0x80u) == 0, cycle_);
+            status_trb_ = physical_ + enqueue_ * sizeof(trb);
 
             advance();
 
@@ -298,6 +300,11 @@ namespace astia::usb::xhci {
 
         void retire() {
             busy_ = false;
+        }
+
+        /// Physical address of the status TRB written by the last enqueue.
+        uint64_t status_trb() const {
+            return status_trb_;
         }
 
         const trb& at(unsigned index) const {
@@ -330,6 +337,7 @@ namespace astia::usb::xhci {
         uint32_t       length     = 0;
         int64_t        result     = 0;
         uint16_t       generation = 0;
+        uint64_t       status_trb = 0;
     };
 
     template <unsigned Capacity, unsigned RingCapacity = 16>
@@ -409,12 +417,18 @@ namespace astia::usb::xhci {
 
                 request = {transfer_state::pending, setup, buffer, physical, length, 0,
                            request.generation};
-                handle  = {static_cast<uint16_t>(i), request.generation};
+                request.status_trb = ring_.status_trb();
+                handle             = {static_cast<uint16_t>(i), request.generation};
 
                 return true;
             }
 
             return false;
+        }
+
+        /// Physical address of the status TRB of the running transfer.
+        uint64_t status_trb(transfer_handle handle) const {
+            return owns(handle) ? requests_[handle.slot].status_trb : 0;
         }
 
         bool cancel(transfer_handle handle) {

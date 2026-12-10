@@ -257,6 +257,10 @@ namespace astia::arch {
 
     void cpu::relax() noexcept {}
 
+    void cpu::store_fence() noexcept {}
+
+    void cpu::full_fence() noexcept {}
+
     bool cpu::check_interrupts() {
         return true;
     }
@@ -387,6 +391,10 @@ namespace astia::hw {
 
     u16 pci_read16(const pci_device&, u16) {
         return 0;
+    }
+
+    bool pci_write16(const pci_device&, u16, u16) {
+        return true;
     }
 
     pci_msix_route::~pci_msix_route() = default;
