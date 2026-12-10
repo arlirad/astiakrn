@@ -11,13 +11,13 @@
 namespace {
     using astia::paddr_t;
     using astia::vaddr_t;
-    using astia::arch::mmio_borrow_status;
+    using astia::arch::mmio_conflict_status;
     using astia::arch::mmio_reserve_result;
     using astia::arch::page_flags;
     using astia::arch::page_map;
-    using astia::arch::x86_64::pci_mmio_owner_borrow_status;
     using astia::arch::x86_64::pci_mmio_owner_capacity;
     using astia::arch::x86_64::pci_mmio_owner_configure;
+    using astia::arch::x86_64::pci_mmio_owner_conflict_status;
     using astia::arch::x86_64::pci_mmio_owner_map;
     using astia::arch::x86_64::pci_mmio_owner_release_generic;
     using astia::arch::x86_64::pci_mmio_owner_reserve_generic;
@@ -192,12 +192,12 @@ ASTIA_TEST(pci_mmio_owner_borrow_and_high_rejection) {
     constexpr astia::u64 physical = 0x1'0000'0000ull;
 
     add_fake_mapping(kernel_base + physical, physical);
-    ASTIA_CHECK(pci_mmio_owner_borrow_status(physical, 0x1000) ==
-                mmio_borrow_status::borrowable);
+    ASTIA_CHECK(pci_mmio_owner_conflict_status(physical, 0x1000) ==
+                mmio_conflict_status::direct_mapped);
 
     reset_fake_page_map();
-    ASTIA_CHECK(pci_mmio_owner_borrow_status(0x7ffffffff000ull, 0x2000) ==
-                mmio_borrow_status::out_of_range);
+    ASTIA_CHECK(pci_mmio_owner_conflict_status(0x7ffffffff000ull, 0x2000) ==
+                mmio_conflict_status::out_of_range);
     ASTIA_CHECK(fake_translate_calls == 0);
 }
 
@@ -205,8 +205,8 @@ ASTIA_TEST(pci_mmio_owner_huge_span_rejected_before_translate) {
     reset_fake_page_map();
     configured();
 
-    ASTIA_CHECK(pci_mmio_owner_borrow_status(0x1'0000'0000ull, 0x4000'0000'0000ull) ==
-                mmio_borrow_status::out_of_range);
+    ASTIA_CHECK(pci_mmio_owner_conflict_status(0x1'0000'0000ull, 0x4000'0000'0000ull) ==
+                mmio_conflict_status::out_of_range);
     ASTIA_CHECK(fake_translate_calls == 0);
 }
 
@@ -217,8 +217,8 @@ ASTIA_TEST(pci_mmio_owner_aliased_identity_is_rejected_for_generic) {
     constexpr astia::u64 physical = 0x1'0000'0000ull;
 
     add_fake_mapping(physical, physical);
-    ASTIA_CHECK(pci_mmio_owner_borrow_status(physical, 0x1000) ==
-                mmio_borrow_status::aliased);
+    ASTIA_CHECK(pci_mmio_owner_conflict_status(physical, 0x1000) ==
+                mmio_conflict_status::aliased);
 }
 
 ASTIA_TEST(pci_mmio_owner_pci_generic_conflict_and_release_orders) {
@@ -229,8 +229,8 @@ ASTIA_TEST(pci_mmio_owner_pci_generic_conflict_and_release_orders) {
 
     ASTIA_CHECK(pci_mmio_owner_reserve_generic(physical, 0x1000, 0xffffc00000001000ull) ==
                 mmio_reserve_result::ok);
-    ASTIA_CHECK(pci_mmio_owner_borrow_status(physical, 0x1000) ==
-                mmio_borrow_status::generic_owned);
+    ASTIA_CHECK(pci_mmio_owner_conflict_status(physical, 0x1000) ==
+                mmio_conflict_status::generic_owned);
 
     astia::arch::pci_mmio_mapping mapping{};
 
@@ -238,8 +238,8 @@ ASTIA_TEST(pci_mmio_owner_pci_generic_conflict_and_release_orders) {
     pci_mmio_owner_release_generic(0xffffc00000001000ull, 0x1000);
 
     ASTIA_CHECK(pci_mmio_owner_map(physical, 0x1000, false, mapping));
-    ASTIA_CHECK(pci_mmio_owner_borrow_status(physical, 0x1000) ==
-                mmio_borrow_status::pci_owned);
+    ASTIA_CHECK(pci_mmio_owner_conflict_status(physical, 0x1000) ==
+                mmio_conflict_status::pci_owned);
     ASTIA_CHECK(pci_mmio_owner_reserve_generic(physical, 0x1000, 0xffffc00000002000ull) ==
                 mmio_reserve_result::busy);
     pci_mmio_owner_unmap(mapping.virtual_address, 0x1000);

@@ -261,8 +261,8 @@ namespace astia::arch {
         return x86_64::smp::init_scheduler();
     }
 
-    mmio_borrow_status mmio_borrow_status_of(u64 base, u64 mapped_bytes) {
-        return x86_64::pci_mmio_owner_borrow_status(base, mapped_bytes);
+    mmio_conflict_status mmio_conflict_status_of(u64 base, u64 mapped_bytes) {
+        return x86_64::pci_mmio_owner_conflict_status(base, mapped_bytes);
     }
 
     mmio_reserve_result mmio_reserve_generic(u64 base, u64 mapped_bytes,

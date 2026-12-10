@@ -85,14 +85,14 @@ namespace astia::arch {
         irq_route irq_routes[max_irq_routes]{};
     } // namespace
 
-    mmio_borrow_status mmio_borrow_status_of(u64 base, u64 mapped_bytes) {
+    mmio_conflict_status mmio_conflict_status_of(u64 base, u64 mapped_bytes) {
         for (const mmio_reservation& reservation : reservations) {
             if (reservation.used &&
                 ranges_overlap(base, mapped_bytes, reservation.base, reservation.size))
-                return mmio_borrow_status::generic_owned;
+                return mmio_conflict_status::generic_owned;
         }
 
-        return mmio_borrow_status::borrowable;
+        return mmio_conflict_status::direct_mapped;
     }
 
     mmio_reserve_result mmio_reserve_generic(u64 base, u64 mapped_bytes,
