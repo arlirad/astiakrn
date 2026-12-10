@@ -364,6 +364,17 @@ namespace astia::proc {
                    0;
         }
 
+        /// Slot this thread occupies in its process's thread table, or
+        /// ~u32{0} while it is not registered.  Written under the process
+        /// lifecycle lock, so retain_thread can index instead of scanning.
+        u32 owner_slot() const {
+            return _owner_slot;
+        }
+
+        void owner_slot(u32 value) {
+            _owner_slot = value;
+        }
+
         bool cancellation_pending() const {
             return astia::atomic_ref<u8>(_cancellation_pending)
                        .load(astia::memory_order::acquire) != 0;
@@ -451,6 +462,7 @@ namespace astia::proc {
         u32                     _pending_resume_count = 0;
         void*                   _result               = nullptr;
         mutable u8              _detached             = 0;
+        u32                     _owner_slot           = ~u32{0};
         mutable u8              _owns_user_stack      = 0;
         mutable u8              _cancellation_pending = 0;
         mutable u8              _exit_requested       = 0;
