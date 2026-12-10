@@ -126,6 +126,10 @@ namespace astia::dev {
         /// rate accepts exactly that one.
         virtual long tty_speed(speed_t speed);
         virtual bool tty_putc(u8 byte) = 0;
+
+        /// Push output buffered by the driver after a write batch.
+        virtual void tty_flush_output() {}
+
         virtual bool tty_output_ready() const;
         virtual void tty_ready();
 

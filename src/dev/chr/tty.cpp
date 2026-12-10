@@ -208,6 +208,8 @@ namespace astia::dev {
             }
         }
 
+        tty_flush_output();
+
         return static_cast<long>(sent);
     }
 
