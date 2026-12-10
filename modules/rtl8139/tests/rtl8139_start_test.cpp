@@ -311,7 +311,6 @@ struct rtl8139_test_access {
 };
 
 namespace {
-
     void install_reset_hook() {
         rtl8139_test_access::install_reset_hook();
     }

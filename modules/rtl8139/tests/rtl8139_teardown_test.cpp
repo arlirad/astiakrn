@@ -225,7 +225,6 @@ namespace {
     };
 
     fake_irq test_irq;
-
 } // namespace
 
 struct rtl8139_test_access {
@@ -240,6 +239,7 @@ struct rtl8139_test_access {
 
     static void claim_intx(rtl8139& value) {
         test_irq.attached = true;
+
         value.use(test_irq);
     }
 
