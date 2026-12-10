@@ -172,36 +172,64 @@ namespace astia::elf::loader {
         // Keeping every section in one block guarantees internal PC32
         // relocations stay within 32-bit range, and gives us a single
         // allocation to hand back for later unload.
+        //
+        // The block is split into two page-aligned permission groups:
+        // executable sections first, everything else after.  Modules execute
+        // straight out of the direct map, so the registry flips the text group
+        // to read-only executable once relocations are done.
+        constexpr u64 permission_page = 4096;
+
         void* sec_base_storage[max_sections] = {};
 
         u64  offset    = 0;
         u64  max_align = 1;
         bool any_alloc = false;
+        u64  exec_size = 0;
 
-        for (u16 i = 0; i < v.shnum; ++i) {
-            const elf64_shdr& sh = v.sh[i];
+        for (u32 group = 0; group < 2; ++group) {
+            const bool executable = group == 0;
 
-            if ((sh.sh_flags & shf_alloc) == 0)
-                continue;
-
-            const u64 align = sh.sh_addralign == 0 ? 1 : sh.sh_addralign;
-
-            if (!is_power_of_two(align))
+            if (executable && !checked_align_up(offset, permission_page, offset))
                 return false;
 
-            if (align > max_align)
-                max_align = align;
+            for (u16 i = 0; i < v.shnum; ++i) {
+                const elf64_shdr& sh = v.sh[i];
 
-            u64 aligned = 0;
+                if ((sh.sh_flags & shf_alloc) == 0)
+                    continue;
 
-            if (!checked_align_up(offset, align, aligned) ||
-                !checked_add(aligned, sh.sh_size, offset))
-                return false;
+                if (((sh.sh_flags & shf_execinstr) != 0) != executable)
+                    continue;
 
-            any_alloc = true;
+                const u64 align = sh.sh_addralign == 0 ? 1 : sh.sh_addralign;
+
+                if (!is_power_of_two(align))
+                    return false;
+
+                if (align > max_align)
+                    max_align = align;
+
+                u64 aligned = 0;
+
+                if (!checked_align_up(offset, align, aligned) ||
+                    !checked_add(aligned, sh.sh_size, offset))
+                    return false;
+
+                any_alloc = true;
+            }
+
+            if (executable) {
+                if (!checked_align_up(offset, permission_page, offset))
+                    return false;
+
+                exec_size = offset;
+            }
         }
 
         if (!any_alloc || offset == 0)
+            return false;
+
+        if (!checked_align_up(offset, permission_page, offset))
             return false;
 
         if (offset > static_cast<u64>(~usz{0}))
@@ -240,42 +268,53 @@ namespace astia::elf::loader {
         // --- Pass 2: place each allocated section and copy its contents.
         offset = 0;
 
-        for (u16 i = 0; i < v.shnum; ++i) {
-            const elf64_shdr& sh = v.sh[i];
+        for (u32 group = 0; group < 2; ++group) {
+            const bool executable = group == 0;
 
-            if ((sh.sh_flags & shf_alloc) == 0) {
-                sec_base_storage[i] = nullptr;
+            for (u16 i = 0; i < v.shnum; ++i) {
+                const elf64_shdr& sh = v.sh[i];
 
-                continue;
-            }
+                if ((sh.sh_flags & shf_alloc) == 0) {
+                    if (group == 0)
+                        sec_base_storage[i] = nullptr;
 
-            const u64 align   = sh.sh_addralign == 0 ? 1 : sh.sh_addralign;
-            u64       aligned = 0;
+                    continue;
+                }
 
-            if (!checked_align_up(offset, align, aligned))
-                return false;
+                if (((sh.sh_flags & shf_execinstr) != 0) != executable)
+                    continue;
 
-            offset = aligned;
+                const u64 align   = sh.sh_addralign == 0 ? 1 : sh.sh_addralign;
+                u64       aligned = 0;
 
-            u8* dst = static_cast<u8*>(block) + offset;
-
-            sec_base_storage[i] = dst;
-
-            // SHT_NOBITS (.bss) occupies memory but has no file bytes; the
-            // block was zeroed above, so nothing to copy.
-            if (sh.sh_type != sht_nobits) {
-                if (!in_bounds(sh.sh_offset, sh.sh_size, len))
+                if (!checked_align_up(offset, align, aligned))
                     return false;
 
-                const u8* src = v.base + sh.sh_offset;
+                offset = aligned;
 
-                for (u64 k = 0; k < sh.sh_size; ++k) {
-                    dst[k] = src[k];
+                u8* dst = static_cast<u8*>(block) + offset;
+
+                sec_base_storage[i] = dst;
+
+                // SHT_NOBITS (.bss) occupies memory but has no file bytes;
+                // the block was zeroed above, so nothing to copy.
+                if (sh.sh_type != sht_nobits) {
+                    if (!in_bounds(sh.sh_offset, sh.sh_size, len))
+                        return false;
+
+                    const u8* src = v.base + sh.sh_offset;
+
+                    for (u64 k = 0; k < sh.sh_size; ++k) {
+                        dst[k] = src[k];
+                    }
                 }
+
+                if (!checked_add(offset, sh.sh_size, offset))
+                    return false;
             }
 
-            if (!checked_add(offset, sh.sh_size, offset))
-                return false;
+            if (executable)
+                offset = exec_size;
         }
 
         const void* const* sec_base = sec_base_storage;
@@ -643,12 +682,14 @@ namespace astia::elf::loader {
         if (!sym_addr(v, e, sec_base, entry_index, addr) || !executable_address(addr))
             return false;
 
-        out.entry     = reinterpret_cast<void*>(addr);
-        out.base      = block;
-        out.size      = static_cast<usz>(offset);
-        out.loaded    = kind::relocatable;
-        out.load_bias = 0;
-        out.nsegs     = 0;
+        out.entry       = reinterpret_cast<void*>(addr);
+        out.base        = block;
+        out.size        = static_cast<usz>(offset);
+        out.exec_offset = 0;
+        out.exec_size   = exec_size;
+        out.loaded      = kind::relocatable;
+        out.load_bias   = 0;
+        out.nsegs       = 0;
 
         mapped.keep();
 
