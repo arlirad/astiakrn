@@ -14,6 +14,10 @@ namespace astia::mm {
         unusable         = 5,
         disabled         = 6,
         persistent       = 7,
+        /// Firmware-described MMIO window (PCI ECAM, device BARs).  It is not
+        /// RAM: the direct map must leave it unmapped so a driver can map it
+        /// with device attributes.
+        mmio = 8,
     };
 
     struct memory_region {
@@ -39,9 +43,11 @@ namespace astia::mm {
 
     /// True when the region is part of the direct-map contract: every
     /// firmware-described range except explicitly unusable or disabled
-    /// address space. ACPI tables may live in any of these ranges.
+    /// address space, and except MMIO windows, which drivers map themselves
+    /// with device attributes.  ACPI tables may live in any of the others.
     inline bool direct_map_type(memory_type type) {
-        return type != memory_type::unusable && type != memory_type::disabled;
+        return type != memory_type::unusable && type != memory_type::disabled &&
+               type != memory_type::mmio;
     }
 
     /// A fixed-capacity physical memory map. The PVH option ROM stores at

@@ -609,8 +609,13 @@ namespace astia::gfx {
                 auto mapping =
                     hw::mmio_mapping::map_framebuffer(info.physical_address, bytes);
 
-                if (!mapping)
+                if (!mapping) {
+                    logs::error("boot framebuffer map failed: paddr=%llx bytes=%llu",
+                                static_cast<unsigned long long>(info.physical_address),
+                                static_cast<unsigned long long>(bytes));
+
                     return false;
+                }
 
                 _mapping  = static_cast<hw::mmio_mapping&&>(mapping.value);
                 _pixels   = _mapping.base();
