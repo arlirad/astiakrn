@@ -42,11 +42,26 @@ namespace astia::proc {
                    value->state() != process_state::dead;
         }
 
+        /// Detach a leaving child from its parent's wait list.  The parent
+        /// may already be gone, in which case there is nothing to remove.
+        void detach_from_parent(process* value) {
+            if (value == nullptr || value->parent_pid() == value->pid())
+                return;
+
+            if (auto parent = retain_process(value->parent_pid()))
+                parent->remove_child(value->pid());
+        }
+
         bool take_registered(pid_t id, mm::shptr<process>& taken) {
             if (registry == nullptr)
                 return false;
 
-            return registry->remove(raw_id(id), taken);
+            if (!registry->remove(raw_id(id), taken))
+                return false;
+
+            detach_from_parent(taken.get());
+
+            return true;
         }
 
         pgrp_t process_group_for(pid_t id) {
@@ -65,9 +80,26 @@ namespace astia::proc {
 
         const u64 limit = value->child_process_limit();
 
-        return registry->insert_if(raw_id(value->pid()), 0, value, [&] {
-            return limit == ~u64{0} || registry->size() < limit;
-        });
+        if (!registry->insert_if(raw_id(value->pid()), 0, value, [&] {
+                return limit == ~u64{0} || registry->size() < limit;
+            }))
+            return false;
+
+        // The wait list is the only way waitpid finds this child; a child that
+        // cannot be listed must not be published.
+        if (value->parent_pid() != value->pid()) {
+            if (auto parent = retain_process(value->parent_pid())) {
+                if (!parent->add_child(value)) {
+                    mm::shptr<process> removed;
+
+                    (void) registry->remove(raw_id(value->pid()), removed);
+
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     bool unregister_process(process* value) {
@@ -78,6 +110,9 @@ namespace astia::proc {
 
         if (!registry->remove(raw_id(value->pid()), removed))
             return false;
+
+        if (removed)
+            detach_from_parent(removed.get());
 
         return static_cast<bool>(removed);
     }
@@ -821,54 +856,51 @@ namespace astia::proc {
 
             pid_t zombie_pid{};
 
-            if (registry != nullptr)
-                registry->for_each([&](u32, u32, const mm::shptr<process>& entry) {
-                    process* child = entry.get();
+            parent->for_each_child([&](const mm::shptr<process>& entry) {
+                process* child = entry.get();
+                if (child == nullptr)
+                    return;
 
-                    if (child == nullptr || child->parent_pid() != parent->pid())
-                        return;
+                if (pid > 0 && child->pid() != wait_pid_from_selector(pid))
+                    return;
 
-                    if (pid > 0 && child->pid() != wait_pid_from_selector(pid))
-                        return;
+                if ((group_wait || pid == 0) && child->process_group() != requested_group)
+                    return;
 
-                    if ((group_wait || pid == 0) &&
-                        child->process_group() != requested_group)
-                        return;
+                has_children = true;
 
-                    has_children = true;
+                if (result != 0 || zombie_found)
+                    return;
 
-                    if (result != 0 || zombie_found)
-                        return;
+                if (child->state() == process_state::zombie) {
+                    zombie_found = true;
+                    zombie_pid   = child->pid();
 
-                    if (child->state() == process_state::zombie) {
-                        zombie_found = true;
-                        zombie_pid   = child->pid();
+                    return;
+                }
 
-                        return;
-                    }
+                if (has_wait_option(options, wait_options::untraced) &&
+                    child->stop_event_pending()) {
+                    if (status != nullptr)
+                        *status = child->stop_status();
 
-                    if (has_wait_option(options, wait_options::untraced) &&
-                        child->stop_event_pending()) {
-                        if (status != nullptr)
-                            *status = child->stop_status();
+                    child->clear_stop_event();
 
-                        child->clear_stop_event();
+                    result = static_cast<i64>(raw_id(child->pid()));
 
-                        result = static_cast<i64>(raw_id(child->pid()));
+                    return;
+                }
 
-                        return;
-                    }
+                if (has_wait_option(options, wait_options::continued) &&
+                    child->continued_event_pending()) {
+                    if (status != nullptr)
+                        *status = wait_continued_marker;
 
-                    if (has_wait_option(options, wait_options::continued) &&
-                        child->continued_event_pending()) {
-                        if (status != nullptr)
-                            *status = wait_continued_marker;
+                    child->clear_continued_event();
 
-                        child->clear_continued_event();
-
-                        result = static_cast<i64>(raw_id(child->pid()));
-                    }
-                });
+                    result = static_cast<i64>(raw_id(child->pid()));
+                }
+            });
 
             if (zombie_found) {
                 // Membership is removed under the admin lock, but the moved
