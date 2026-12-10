@@ -25,6 +25,10 @@ namespace astia::arch::x86_64 {
             u64                    size            = 0;
             mmio_reservation_owner owner           = mmio_reservation_owner::pci;
             bool                   used            = false;
+            /// The mapping took over pages the direct map had already mapped;
+            /// releasing it restores the write-back direct map instead of
+            /// leaving a hole.
+            bool direct_alias = false;
         };
 
         // A BAR above the direct map is mapped in the arch high window; the
@@ -202,28 +206,73 @@ namespace astia::arch::x86_64 {
             return false;
         }
 
+        // The direct map may already cover this MMIO window with write-back
+        // attributes.  That alias is wrong for device memory, so take those
+        // pages over with device attributes and restore the direct map when
+        // the reservation is released.  A partly covered span is refused:
+        // it would mix two ownership states.
+        usz aliased_pages = 0;
+        usz span_pages    = 0;
+
         for (u64 page = span.first, virt = mapped_base;;
              page += mm::page_size, virt += mm::page_size) {
-            if (map->translate(virt) != page_map::invalid) {
-                logs::error("PCI BAR refused: phys=%llx size=%llx "
-                            "target=%llx already mapped",
-                            physical, size, virt);
+            ++span_pages;
 
-                return false;
+            const paddr_t existing = map->translate(virt);
+
+            if (existing != page_map::invalid) {
+                if (existing != page) {
+                    logs::error("PCI BAR refused: phys=%llx size=%llx "
+                                "target=%llx maps %llx",
+                                physical, size, virt, existing);
+
+                    return false;
+                }
+
+                ++aliased_pages;
             }
 
             if (page == span.last)
                 break;
         }
 
-        const page_flags flags = pci_bar_page_flags(prefetchable);
+        if (aliased_pages != 0 && aliased_pages != span_pages) {
+            logs::error("PCI BAR refused: phys=%llx size=%llx is only partly "
+                        "covered by the direct map",
+                        physical, size);
+
+            return false;
+        }
+
+        const bool direct_alias = aliased_pages != 0;
+
+        const page_flags flags        = pci_bar_page_flags(prefetchable);
+        const page_flags direct_flags = page_flags::present | page_flags::writable;
 
         for (u64 page = span.first, virt = mapped_base;;
              page += mm::page_size, virt += mm::page_size) {
-            if (!map->map_4k(virt, page, flags)) {
-                for (u64 rollback = mapped_base; rollback < virt;
-                     rollback += mm::page_size) {
-                    map->unmap(rollback);
+            bool ok = true;
+
+            if (direct_alias)
+                ok = map->unmap(virt);
+
+            if (ok)
+                ok = map->map_4k(virt, page, flags);
+
+            if (!ok) {
+                for (u64 rollback = mapped_base;; rollback += mm::page_size) {
+                    const u64 rollback_phys = span.first + (rollback - mapped_base);
+
+                    if (direct_alias) {
+                        (void) map->unmap(rollback);
+                        (void) map->map_4k(rollback, rollback_phys, direct_flags);
+                    }
+                    else if (rollback < virt) {
+                        map->unmap(rollback);
+                    }
+
+                    if (rollback == virt)
+                        break;
                 }
 
                 return false;
@@ -237,9 +286,9 @@ namespace astia::arch::x86_64 {
         // first page; only the page-aligned base is mapped.
         const u64 visible = mapped_base + (physical - span.first);
 
-        *slot = {span.first, span.last, mapped_base,
-                 visible,    size,      mmio_reservation_owner::pci,
-                 true};
+        *slot = {span.first, span.last,   mapped_base,
+                 visible,    size,        mmio_reservation_owner::pci,
+                 true,       direct_alias};
 
         mapping.physical        = physical;
         mapping.virtual_address = visible;
@@ -275,7 +324,15 @@ namespace astia::arch::x86_64 {
 
         for (u64 offset = 0; offset <= mapping->last - mapping->first;
              offset += mm::page_size) {
-            map->unmap(mapping->mapped_base + offset);
+            const u64 virt = mapping->mapped_base + offset;
+
+            (void) map->unmap(virt);
+
+            // Give a page taken over from the direct map its write-back
+            // attributes back instead of leaving a hole.
+            if (mapping->direct_alias)
+                (void) map->map_4k(virt, mapping->first + offset,
+                                   page_flags::present | page_flags::writable);
         }
 
         *mapping = {};

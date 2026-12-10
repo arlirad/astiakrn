@@ -619,7 +619,7 @@ ASTIA_TEST(mmio_mapping_aliased_conflict_is_busy) {
     ASTIA_CHECK(fake_reserve_calls == 0);
 }
 
-ASTIA_TEST(mmio_mapping_out_of_range_is_busy) {
+ASTIA_TEST(mmio_mapping_out_of_range_uses_generic_window) {
     reset_fake_owners();
 
     fake_borrow_status  = astia::arch::mmio_borrow_status::out_of_range;
@@ -627,10 +627,13 @@ ASTIA_TEST(mmio_mapping_out_of_range_is_busy) {
 
     auto mapping = astia::dev::mmio_mapping::map(0x1'0000'0000'0000ull, 0x2000);
 
-    ASTIA_CHECK(!mapping);
-    ASTIA_CHECK(mapping.error == astia::error_t::ebusy);
-    ASTIA_CHECK(fake_map_calls == 0);
-    ASTIA_CHECK(fake_reserve_calls == 0);
+    // Outside the direct map is not a conflict: the generic window maps it.
+    ASTIA_CHECK(mapping);
+    ASTIA_CHECK(fake_map_calls == 2);
+    ASTIA_CHECK(fake_reserve_calls == 1);
+
+    if (mapping)
+        mapping.value.release();
 }
 
 ASTIA_TEST(mmio_mapping_generic_success_and_release) {
