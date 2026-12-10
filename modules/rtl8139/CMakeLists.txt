@@ -16,12 +16,13 @@ set(ASTIA_RTL8139_ABI_HEADERS
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/tx_request.hpp)
 
 set(ASTIA_RTL8139_SOURCES
-        rtl8139.cpp
+        rtl8139_selftest.cpp
         drivers/rtl8139_driver.cpp)
 
 set(ASTIA_RTL8139_LOCAL_HEADERS
         ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139_protocol.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139_selftest.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139_teardown.hpp)
 
 set(ASTIA_RTL8139_OBJECTS)
@@ -86,6 +87,7 @@ astia_add_host_unit(
                 
                 -I${CMAKE_CURRENT_SOURCE_DIR}
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/rtl8139_teardown_test.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139_selftest.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/core/timer.cpp
         LINK_OPTIONS -Wl,--gc-sections -pthread
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139.cpp
@@ -107,6 +109,7 @@ astia_add_host_unit(
                 
                 -I${CMAKE_CURRENT_SOURCE_DIR}
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/rtl8139_start_test.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139_selftest.cpp
         LINK_OPTIONS -Wl,--gc-sections
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/rtl8139_protocol.hpp

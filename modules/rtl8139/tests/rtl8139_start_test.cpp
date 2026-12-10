@@ -282,32 +282,35 @@ namespace astia::net {
 #define ASTIA_RTL8139_START_TEST 1
 #include "../rtl8139.cpp"
 
+namespace {} // namespace
+
+struct rtl8139_test_access {
+    static bool reset() {
+        return reset_succeeds;
+    }
+
+    static void install_reset_hook() {
+        rtl8139::_reset_hook = &rtl8139_test_access::reset;
+    }
+
+    static bool bar_owned(const rtl8139& value) {
+        return value._bar.valid();
+    }
+
+    static bool dma_owned(const rtl8139& value) {
+        return static_cast<bool>(value._rx_ring_dma);
+    }
+
+    static astia::rtl8139::device_state state(const rtl8139& value) {
+        return value.state();
+    }
+
+    static int probe(rtl8139& value, astia::hw::pci_device& device) {
+        return value.attach(&device);
+    }
+};
+
 namespace {
-    struct rtl8139_test_access {
-        static bool reset() {
-            return reset_succeeds;
-        }
-
-        static void install_reset_hook() {
-            rtl8139::_reset_hook = &rtl8139_test_access::reset;
-        }
-
-        static bool bar_owned(const rtl8139& value) {
-            return value._bar.valid();
-        }
-
-        static bool dma_owned(const rtl8139& value) {
-            return static_cast<bool>(value._rx_ring_dma);
-        }
-
-        static astia::rtl8139::device_state state(const rtl8139& value) {
-            return value.state();
-        }
-
-        static int probe(rtl8139& value, astia::hw::pci_device& device) {
-            return value.attach(&device, nullptr);
-        }
-    };
 
     void install_reset_hook() {
         rtl8139_test_access::install_reset_hook();
