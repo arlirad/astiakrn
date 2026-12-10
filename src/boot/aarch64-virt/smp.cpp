@@ -205,8 +205,8 @@ namespace astia::boot::aarch64::virt::smp {
 
         u64 sctlr = read_sctlr();
 
-        sctlr |= sctlr_m | sctlr_c | sctlr_i;
-        sctlr &= ~(sctlr_wxn | sctlr_e0e | sctlr_ee);
+        sctlr |= sctlr_m | sctlr_c | sctlr_i | sctlr_wxn;
+        sctlr &= ~(sctlr_e0e | sctlr_ee);
 
         write_sctlr(sctlr);
         isb();
