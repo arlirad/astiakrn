@@ -4,8 +4,8 @@
 #include "test.hpp"
 
 namespace {
-    using astia::arch::mmio_borrow_status;
-    using astia::arch::mmio_borrow_status_for;
+    using astia::arch::mmio_conflict_status;
+    using astia::arch::mmio_conflict_status_for;
     using astia::arch::page_flags;
     using astia::arch::x86_64::pci_identity_window_size;
     using astia::arch::x86_64::pci_mmio_canonical_high_base;
@@ -105,33 +105,33 @@ ASTIA_TEST(pci_bar_active_page_span_conflict) {
     ASTIA_CHECK(pci_mmio_spans_overlap(active, candidate));
 }
 
-ASTIA_TEST(mmio_borrow_status_pci_owned_wins) {
-    ASTIA_CHECK(mmio_borrow_status_for(true, false, false, false) ==
-                mmio_borrow_status::pci_owned);
-    ASTIA_CHECK(mmio_borrow_status_for(true, true, true, true) ==
-                mmio_borrow_status::pci_owned);
+ASTIA_TEST(mmio_conflict_status_pci_owned_wins) {
+    ASTIA_CHECK(mmio_conflict_status_for(true, false, false, false) ==
+                mmio_conflict_status::pci_owned);
+    ASTIA_CHECK(mmio_conflict_status_for(true, true, true, true) ==
+                mmio_conflict_status::pci_owned);
 }
 
-ASTIA_TEST(mmio_borrow_status_generic_owned_wins) {
-    ASTIA_CHECK(mmio_borrow_status_for(false, true, false, false) ==
-                mmio_borrow_status::generic_owned);
-    ASTIA_CHECK(mmio_borrow_status_for(false, true, true, true) ==
-                mmio_borrow_status::generic_owned);
+ASTIA_TEST(mmio_conflict_status_generic_owned_wins) {
+    ASTIA_CHECK(mmio_conflict_status_for(false, true, false, false) ==
+                mmio_conflict_status::generic_owned);
+    ASTIA_CHECK(mmio_conflict_status_for(false, true, true, true) ==
+                mmio_conflict_status::generic_owned);
 }
 
-ASTIA_TEST(mmio_borrow_status_direct_map_is_borrowable) {
-    ASTIA_CHECK(mmio_borrow_status_for(false, false, true, true) ==
-                mmio_borrow_status::borrowable);
+ASTIA_TEST(mmio_conflict_status_direct_map_is_direct_mapped) {
+    ASTIA_CHECK(mmio_conflict_status_for(false, false, true, true) ==
+                mmio_conflict_status::direct_mapped);
 }
 
-ASTIA_TEST(mmio_borrow_status_existing_alias_is_not_generic_mappable) {
-    ASTIA_CHECK(mmio_borrow_status_for(false, false, false, true) ==
-                mmio_borrow_status::aliased);
+ASTIA_TEST(mmio_conflict_status_existing_alias_is_not_generic_mappable) {
+    ASTIA_CHECK(mmio_conflict_status_for(false, false, false, true) ==
+                mmio_conflict_status::aliased);
 }
 
-ASTIA_TEST(mmio_borrow_status_without_direct_map_is_absent) {
-    ASTIA_CHECK(mmio_borrow_status_for(false, false, false, false) ==
-                mmio_borrow_status::absent);
+ASTIA_TEST(mmio_conflict_status_without_direct_map_is_absent) {
+    ASTIA_CHECK(mmio_conflict_status_for(false, false, false, false) ==
+                mmio_conflict_status::absent);
 }
 
 ASTIA_TEST(pci_bar_direct_map_va_limits_are_bounded) {

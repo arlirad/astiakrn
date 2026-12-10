@@ -21,23 +21,23 @@ namespace {
     constexpr astia::u64 default_mmio_window_base  = 0xFFFFC00000000000ull;
     constexpr astia::u64 default_mmio_window_limit = 0xFFFFF00000000000ull;
 
-    bool                            fake_page_map_ready   = false;
-    astia::u32                      fake_unmap_count      = 0;
-    astia::u32                      fake_map_calls        = 0;
-    astia::u32                      fake_reserve_calls    = 0;
-    astia::u32                      fake_release_calls    = 0;
-    astia::u32                      fake_invalid_release  = 0;
-    astia::u32                      fake_map_fail_on_call = ~astia::u32{0};
-    astia::u32                      fake_pci_map_calls    = 0;
-    astia::u32                      fake_pci_unmap_calls  = 0;
-    bool                            fake_pci_map_result   = true;
-    bool                            fake_pci_malformed_va = false;
-    bool                            fake_release_result   = true;
-    astia::u64                      fake_last_map_va      = 0;
-    astia::u64                      fake_window_base      = default_mmio_window_base;
-    astia::u64                      fake_window_limit     = default_mmio_window_limit;
-    astia::arch::mmio_borrow_status fake_borrow_status =
-        astia::arch::mmio_borrow_status::absent;
+    bool                              fake_page_map_ready   = false;
+    astia::u32                        fake_unmap_count      = 0;
+    astia::u32                        fake_map_calls        = 0;
+    astia::u32                        fake_reserve_calls    = 0;
+    astia::u32                        fake_release_calls    = 0;
+    astia::u32                        fake_invalid_release  = 0;
+    astia::u32                        fake_map_fail_on_call = ~astia::u32{0};
+    astia::u32                        fake_pci_map_calls    = 0;
+    astia::u32                        fake_pci_unmap_calls  = 0;
+    bool                              fake_pci_map_result   = true;
+    bool                              fake_pci_malformed_va = false;
+    bool                              fake_release_result   = true;
+    astia::u64                        fake_last_map_va      = 0;
+    astia::u64                        fake_window_base      = default_mmio_window_base;
+    astia::u64                        fake_window_limit     = default_mmio_window_limit;
+    astia::arch::mmio_conflict_status fake_conflict_status =
+        astia::arch::mmio_conflict_status::absent;
     astia::arch::mmio_reserve_result fake_reserve_result =
         astia::arch::mmio_reserve_result::ok;
     astia::arch::page_map fake_page_map;
@@ -66,7 +66,7 @@ namespace {
         fake_release_calls    = 0;
         fake_invalid_release  = 0;
         fake_map_fail_on_call = ~astia::u32{0};
-        fake_borrow_status    = astia::arch::mmio_borrow_status::absent;
+        fake_conflict_status  = astia::arch::mmio_conflict_status::absent;
         fake_reserve_result   = astia::arch::mmio_reserve_result::ok;
         fake_pci_map_calls    = 0;
         fake_pci_unmap_calls  = 0;
@@ -335,23 +335,23 @@ namespace astia::arch {
         state.write(address, static_cast<u8>(offset), value);
     }
 
-    mmio_borrow_status mmio_borrow_status_of(u64 base, u64 mapped_bytes) {
-        if (fake_borrow_status != mmio_borrow_status::absent)
-            return fake_borrow_status;
+    mmio_conflict_status mmio_conflict_status_of(u64 base, u64 mapped_bytes) {
+        if (fake_conflict_status != mmio_conflict_status::absent)
+            return fake_conflict_status;
 
         if (mapped_bytes == 0)
-            return mmio_borrow_status::absent;
+            return mmio_conflict_status::absent;
 
         const u64 first = base & ~static_cast<u64>(mm::page_mask);
         const u64 last  = (base + mapped_bytes - 1) & ~static_cast<u64>(mm::page_mask);
 
         for (const auto& owner : fake_owners) {
             if (owner.used && fake_overlap(first, last, owner.first, owner.last))
-                return owner.pci ? mmio_borrow_status::pci_owned
-                                 : mmio_borrow_status::generic_owned;
+                return owner.pci ? mmio_conflict_status::pci_owned
+                                 : mmio_conflict_status::generic_owned;
         }
 
-        return mmio_borrow_status::absent;
+        return mmio_conflict_status::absent;
     }
 
     mmio_reserve_result mmio_reserve_generic(u64 base, u64 mapped_bytes,
@@ -608,8 +608,8 @@ ASTIA_TEST(pci_bar_public_map_high_address_is_busy) {
 ASTIA_TEST(mmio_mapping_aliased_conflict_is_busy) {
     reset_fake_owners();
 
-    fake_borrow_status  = astia::arch::mmio_borrow_status::aliased;
-    fake_page_map_ready = true;
+    fake_conflict_status = astia::arch::mmio_conflict_status::aliased;
+    fake_page_map_ready  = true;
 
     auto mapping = astia::dev::mmio_mapping::map(0x1'0000'0000ull, 0x1000);
 
@@ -622,8 +622,8 @@ ASTIA_TEST(mmio_mapping_aliased_conflict_is_busy) {
 ASTIA_TEST(mmio_mapping_out_of_range_uses_generic_window) {
     reset_fake_owners();
 
-    fake_borrow_status  = astia::arch::mmio_borrow_status::out_of_range;
-    fake_page_map_ready = true;
+    fake_conflict_status = astia::arch::mmio_conflict_status::out_of_range;
+    fake_page_map_ready  = true;
 
     auto mapping = astia::dev::mmio_mapping::map(0x1'0000'0000'0000ull, 0x2000);
 
@@ -660,11 +660,11 @@ ASTIA_TEST(mmio_mapping_generic_success_and_release) {
     }
 }
 
-ASTIA_TEST(mmio_mapping_borrow_release_has_no_reservation_side_effect) {
+ASTIA_TEST(mmio_mapping_direct_mapped_range_owns_its_mapping) {
     reset_fake_owners();
 
-    fake_borrow_status  = astia::arch::mmio_borrow_status::borrowable;
-    fake_page_map_ready = true;
+    fake_conflict_status = astia::arch::mmio_conflict_status::direct_mapped;
+    fake_page_map_ready  = true;
 
     auto mapping = astia::dev::mmio_mapping::map(0x1'0000'0000ull, 0x1000);
 
@@ -675,10 +675,12 @@ ASTIA_TEST(mmio_mapping_borrow_release_has_no_reservation_side_effect) {
         mapping.value.release();
     }
 
-    ASTIA_CHECK(fake_map_calls == 0);
-    ASTIA_CHECK(fake_unmap_count == 0);
-    ASTIA_CHECK(fake_release_calls == 0);
-    ASTIA_CHECK(fake_invalid_release == 0);
+    // A direct-mapped range is not borrowed any more: the mapping owns its
+    // window and release tears it down.
+    ASTIA_CHECK(fake_map_calls == 1);
+    ASTIA_CHECK(fake_unmap_count == 1);
+    ASTIA_CHECK(fake_reserve_calls == 1);
+    ASTIA_CHECK(fake_release_calls == 1);
 }
 
 ASTIA_TEST(mmio_mapping_pci_overlap_is_busy) {

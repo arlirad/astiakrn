@@ -77,7 +77,7 @@ namespace astia::hw {
     }
 
     optional<mmio_mapping> mmio_mapping::map(u64 physical, usz length) {
-        return map_with_flags(physical, length, arch::mmio_device_page_flags(), true);
+        return map_with_flags(physical, length, arch::mmio_device_page_flags());
     }
 
     optional<mmio_mapping> mmio_mapping::map_framebuffer(u64 physical, usz length) {
@@ -85,7 +85,7 @@ namespace astia::hw {
                                            ? arch::framebuffer_page_flags()
                                            : arch::mmio_device_page_flags();
 
-        return map_with_flags(physical, length, flags, true);
+        return map_with_flags(physical, length, flags);
     }
 
     optional<mmio_mapping> mmio_mapping::map_write_combining(u64 physical, usz length) {
@@ -93,12 +93,11 @@ namespace astia::hw {
                                            ? arch::framebuffer_page_flags()
                                            : arch::mmio_device_page_flags();
 
-        return map_with_flags(physical, length, flags, false);
+        return map_with_flags(physical, length, flags);
     }
 
     optional<mmio_mapping> mmio_mapping::map_with_flags(u64 physical, usz length,
-                                                        arch::page_flags leaf_flags,
-                                                        bool             allow_borrow) {
+                                                        arch::page_flags leaf_flags) {
         if (length == 0 || physical == mm::allocator::invalid_frame ||
             physical > ~u64{0} - static_cast<u64>(length))
             return error_t::einval;
@@ -122,32 +121,21 @@ namespace astia::hw {
         mmio_mapping                   result;
         arch::interrupt_spinlock_guard guard(mmio_lock);
 
-        const arch::mmio_borrow_status borrow =
-            arch::mmio_borrow_status_of(base, mapped_bytes);
+        const arch::mmio_conflict_status borrow =
+            arch::mmio_conflict_status_of(base, mapped_bytes);
 
         // out_of_range only means the range is outside the direct map: the
         // generic window below is the right place for it.  The statuses that
         // are real conflicts are an existing owner or an alias.
-        if (borrow == arch::mmio_borrow_status::pci_owned ||
-            borrow == arch::mmio_borrow_status::generic_owned ||
-            borrow == arch::mmio_borrow_status::aliased) {
-            logs::error("MMIO borrow refused: phys=%llx bytes=%llu status=%d",
+        if (borrow == arch::mmio_conflict_status::pci_owned ||
+            borrow == arch::mmio_conflict_status::generic_owned ||
+            borrow == arch::mmio_conflict_status::aliased) {
+            logs::error("MMIO range refused: phys=%llx bytes=%llu status=%d",
                         static_cast<unsigned long long>(base),
                         static_cast<unsigned long long>(mapped_bytes),
                         static_cast<int>(borrow));
 
             return error_t::ebusy;
-        }
-
-        if (allow_borrow && borrow == arch::mmio_borrow_status::borrowable) {
-            result.physical_     = physical;
-            result.mapped_base_  = base;
-            result.virtual_base_ = arch::kernel_base + base;
-            result.offset_       = static_cast<usz>(offset);
-            result.length_       = length;
-            result.kind_         = mapping_kind::borrowed;
-
-            return static_cast<mmio_mapping&&>(result);
         }
 
         const auto window_range = window_locked().allocate(mapped_bytes);
@@ -267,7 +255,6 @@ namespace astia::hw {
 
         bool released = true;
 
-        // Borrowed direct-map aliases own no PTE or reservation: skip both.
         if (kind_ == mapping_kind::pci) {
             arch::pci_mmio_unmap(virtual_base_ + offset_, length_);
         }
