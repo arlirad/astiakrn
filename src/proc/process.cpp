@@ -897,6 +897,8 @@ namespace astia::proc {
 
         for (u32 i = 0; i < max_threads_per_process; ++i) {
             if (!_threads[i]) {
+                value->owner_slot(i);
+
                 _threads[i] = value;
 
                 ++_thread_count;
@@ -1320,6 +1322,8 @@ namespace astia::proc {
 
                 _threads[i] = {};
 
+                value->owner_slot(~u32{0});
+
                 if (_thread_count != 0)
                     --_thread_count;
 
@@ -1331,12 +1335,18 @@ namespace astia::proc {
     }
 
     mm::shptr<thread> process::retain_thread(thread* value) {
+        if (value == nullptr)
+            return {};
+
         arch::interrupt_spinlock_guard guard(_lifecycle_lock);
 
-        for (u32 i = 0; i < max_threads_per_process; ++i) {
-            if (_threads[i] && _threads[i].get() == value)
-                return _threads[i];
-        }
+        // The thread records its own slot, so the hot path never scans the
+        // table; re-check the entry because the slot may have been reused.
+        const u32 slot = value->owner_slot();
+
+        if (slot < max_threads_per_process && _threads[slot] &&
+            _threads[slot].get() == value)
+            return _threads[slot];
 
         return {};
     }
@@ -1349,6 +1359,8 @@ namespace astia::proc {
 
             for (u32 i = 0; i < max_threads_per_process; ++i) {
                 if (_threads[i] && _threads[i].get() == value) {
+                    value->owner_slot(~u32{0});
+
                     // Do not run ~thread while _lifecycle_lock is held.
                     released = static_cast<mm::shptr<thread>&&>(_threads[i]);
 
@@ -1408,6 +1420,23 @@ namespace astia::proc {
 
         if (last > first)
             (void) unmap(first, last - first);
+    }
+
+    bool process::add_child(const mm::shptr<process>& value) {
+        if (!value)
+            return false;
+
+        child_list::writer writer(_children);
+
+        return writer.push_back(value);
+    }
+
+    void process::remove_child(pid_t id) {
+        child_list::writer writer(_children);
+
+        (void) writer.erase([id](const mm::shptr<process>& value) {
+            return value && value->pid() == id;
+        });
     }
 
     bool process::add_waiter(thread* value) {
