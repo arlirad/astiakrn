@@ -2550,6 +2550,21 @@ if (ARCH STREQUAL "x86_64")
                 -fno-asynchronous-unwind-tables -mno-red-zone -fno-builtin
         )
 
+        # The command-line helpers live in libastiautils; ring-3 fixtures
+        # that include coreutils' common.h need them too.
+        file(GLOB _astia_utils_abs_sources CONFIGURE_DEPENDS
+                ${ASTIA_KERNEL_SOURCE_DIR}/../utils/astiautils/src/*.c)
+        add_library(astia_userspace_utils STATIC ${_astia_utils_abs_sources})
+        target_include_directories(astia_userspace_utils PRIVATE
+                ${ASTIA_KERNEL_SOURCE_DIR}/../utils/astiautils/include
+                ${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
+                ${ASTIA_KERNEL_SOURCE_DIR}/include
+        )
+        target_compile_options(astia_userspace_utils PRIVATE
+                -ffreestanding -fno-pic -fno-pie -fno-stack-protector
+                -fno-asynchronous-unwind-tables -mno-red-zone -fno-builtin
+        )
+
         # The same sources as a shared library, for the dynamic-linking
         # images.  It cannot depend on a libc, so it is linked freestanding;
         # initial-exec TLS is what the interpreter's static-TLS layout
@@ -3518,6 +3533,7 @@ if (ARCH STREQUAL "x86_64")
                         COMMAND ${CMAKE_C_COMPILER} -c -fPIE -ffreestanding
                         -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone
                         -fno-builtin -I${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
+                        -I${ASTIA_KERNEL_SOURCE_DIR}/../utils/astiautils/include
                         -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH} ${_native_extra_include}
                         -o ${_extra_object} ${_extra_source}
                         DEPENDS ${_extra_source}
@@ -3530,6 +3546,7 @@ if (ARCH STREQUAL "x86_64")
                     COMMAND ${CMAKE_C_COMPILER} -c -fPIE -ffreestanding
                     -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone
                     -fno-builtin -I${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
+                    -I${ASTIA_KERNEL_SOURCE_DIR}/../utils/astiautils/include
                     -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH} ${_native_extra_include}
                     -o ${_native_object} ${source}
                     DEPENDS ${source}
@@ -3540,7 +3557,7 @@ if (ARCH STREQUAL "x86_64")
                     -Wl,--dynamic-linker=/lib/ld.astia.so
                     -Wl,-rpath-link,${_fix_dir}
                     -o ${_fix_dir}/${name} ${_fix_dir}/crt0.o ${_native_objects}
-                    ${_libc_shared_so} -lgcc
+                    ${_libc_shared_so} $<TARGET_FILE:astia_userspace_utils> -lgcc
                     DEPENDS ${_native_object} ${_native_extra_objects}
                     ${_fix_dir}/crt0.o ${_init_libc_dep}
                     ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/daemond.h
@@ -3549,6 +3566,7 @@ if (ARCH STREQUAL "x86_64")
                     ${ASTIA_KERNEL_SOURCE_DIR}/../libc/include/daemon_protocol.h
                     ${ASTIA_KERNEL_SOURCE_DIR}/../utils/coreutils/src/common.h
                     astia_userspace_crt0 astia_userspace_libc_shared
+                    astia_userspace_utils
                     ${_libc_shared_target}
                     COMMENT "Building native ${name} image")
             add_custom_target(astia_build_${name}
