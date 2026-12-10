@@ -1,4 +1,5 @@
 #include <astia/arch/cpu.hpp>
+#include <astia/arch/layout.hpp>
 #include <astia/hw/driver.hpp>
 #include <astia/hw/mmio.hpp>
 #include <astia/hw/pci.hpp>
@@ -626,6 +627,16 @@ namespace astia::gfx {
                 _height   = info.height;
                 _format   = info.pixel_format;
 
+                // Interact through a cacheable copy in RAM: reading pixels
+                // back from the device mapping is what makes scrolling slow.
+                // The flush copies the whole visible area with wide stores
+                // into the write-combining mapping.
+                const usz pages = (bytes + page_bytes - 1) / page_bytes;
+                const u64 frame = mm::kernel_frames().alloc(pages);
+
+                if (frame != mm::allocator::invalid_frame)
+                    _shadow = reinterpret_cast<u8*>(astia::arch::kernel_base + frame);
+
                 return true;
             }
 
@@ -644,7 +655,8 @@ namespace astia::gfx {
                     return target.error;
 
                 canvas view{};
-                view.pixels = _pixels;
+                view.pixels =
+                    _shadow != nullptr ? static_cast<volatile void*>(_shadow) : _pixels;
                 view.width  = _width;
                 view.height = _height;
                 view.pitch  = _pitch;
@@ -658,6 +670,13 @@ namespace astia::gfx {
             }
 
             bool flush() override {
+                if (_shadow != nullptr) {
+                    void* destination =
+                        const_cast<void*>(static_cast<const volatile void*>(_pixels));
+
+                    __builtin_memcpy(destination, _shadow, _size);
+                }
+
                 astia::arch::cpu::store_fence();
 
                 return true;
@@ -681,13 +700,15 @@ namespace astia::gfx {
                 info.physical    = _physical;
                 info.gpu_address = _physical;
                 info.size        = _size;
-                info.pixels      = _pixels;
+                info.pixels =
+                    _shadow != nullptr ? static_cast<volatile void*>(_shadow) : _pixels;
 
                 return make_surface(1, info);
             }
 
             hw::mmio_mapping               _mapping{};
             volatile void*                 _pixels   = nullptr;
+            u8*                            _shadow   = nullptr;
             u64                            _physical = 0;
             usz                            _size     = 0;
             u32                            _pitch    = 0;
