@@ -623,6 +623,11 @@ namespace astia::proc {
         /// point for the future user page-fault path.
         mmap_region* find_region(u64 addr);
 
+        /// True when every byte of [addr, addr + len) belongs to an installed
+        /// VMA.  Lazy ranges (stacks, demand-zero mappings) count: the entry
+        /// reserves the range even when no page is resident yet.
+        bool covers(u64 addr, usz len);
+
         i32 resolve_shared_futex(u64 addr, shared_futex_mapping& out);
 
         /// Snapshot [addr, addr + len) into `out` as one more entry of an
