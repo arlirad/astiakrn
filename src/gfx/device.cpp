@@ -1,3 +1,4 @@
+#include "i915/internal.hpp"
 #include "internal.hpp"
 
 namespace astia::gfx {
