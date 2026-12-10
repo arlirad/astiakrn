@@ -1,3 +1,4 @@
+#include "i915/internal.hpp"
 #include "internal.hpp"
 
 // No AArch64 display driver yet: the bring-up console is the PL011.  The
