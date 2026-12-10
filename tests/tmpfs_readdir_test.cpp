@@ -16,6 +16,7 @@
 #include "../src/fs/filesystems/tmpfs/tmpfs.hpp"
 #include "../src/fs/filesystems/tmpfs/tmpfs_internal.hpp"
 
+#include <cstdio>
 #include <cstring>
 #include <new>
 using astia::operator""_kib;
@@ -727,6 +728,36 @@ ASTIA_TEST(tmpfs_mount_source_accepts_any_node_count) {
 
     ASTIA_CHECK(
         !astia::fs::filesystems::tmpfs_detail::source_capacity("nodes=0", capacity));
+}
+
+ASTIA_TEST(tmpfs_entry_table_spans_chunks) {
+    initialize_runtime();
+
+    astia::fs::filesystems::tmpfs_mount mount;
+
+    // Past the inline budget the table gains whole chunks, so this walks
+    // more than one chunk and every slot must resolve to its own entry.
+    char path[32];
+
+    astia::u32 index = 0;
+
+    for (; index < 600; ++index) {
+        std::snprintf(path, sizeof path, "/chunk-%u", index);
+
+        long error = 0;
+
+        if (!mount.open_sync(path, ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR, &error) ||
+            error != 0)
+            break;
+    }
+
+    ASTIA_CHECK(index == 600);
+
+    for (astia::u32 check = 0; check < index; ++check) {
+        std::snprintf(path, sizeof path, "/chunk-%u", check);
+
+        ASTIA_CHECK(mount.node_type_sync(path) == astia::fs::directory_reg);
+    }
 }
 
 ASTIA_TEST(tmpfs_open_rejects_directory_create_combination) {

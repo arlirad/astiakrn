@@ -236,10 +236,10 @@ namespace astia::fs::filesystems {
         ~tmpfs_mount() override;
 
         /// Whether the mount can hold `requested` nodes.  The inline table
-        /// covers the default budget; a larger request needed the heap table,
-        /// so a failed allocation is visible to the filesystem factory.
+        /// covers the default budget; a larger request needed the chunk
+        /// table, so a failed allocation is visible to the filesystem factory.
         bool has_capacity(u32 requested) const {
-            return requested <= tmpfs_default_entries || _entries != nullptr;
+            return requested <= node_capacity();
         }
 
         mm::shptr<open_file> open_sync(const char* path, u32 flags,
@@ -308,14 +308,22 @@ namespace astia::fs::filesystems {
             mm::shptr<tmpfs_file> target;
         };
 
+        /// Entries past the inline budget live in fixed-size chunks.  The
+        /// table grows one chunk at a time, so it never needs a
+        /// multi-megabyte contiguous block from the kernel heap.
+        static constexpr u32 chunk_entries = 256;
+
+        struct entry_chunk {
+            entry values[chunk_entries];
+        };
+
         entry _inline_entries[tmpfs_default_entries]{};
-        // A mount that asks for more than the default budget swaps this
-        // pointer to a heap array sized to its request.  Both fields keep
-        // zero-initialised defaults: the kernel runs no global constructors,
-        // so a static mount (the shared-memory one) only ever sees the zero
-        // image and must still work.
-        entry* _entries  = nullptr;
-        u32    _capacity = 0;
+        // Both fields keep zero-initialised defaults: the kernel runs no
+        // global constructors, so a static mount (the shared-memory one) only
+        // ever sees the zero image and must still work.
+        entry_chunk** _chunks      = nullptr;
+        u32           _chunk_count = 0;
+        u32           _capacity    = 0;
         /// An explicit "nodes=<count>" budget is fixed; a mount that keeps
         /// the default inline table grows it on demand.  Growth is bounded
         /// only by allocatable memory.
@@ -326,12 +334,26 @@ namespace astia::fs::filesystems {
         /// fixed or the growing allocation failed.
         entry* allocate_entry_locked();
 
-        entry* entry_table() {
-            return _entries != nullptr ? _entries : _inline_entries;
+        /// Append one chunk to the table.  False when either allocation
+        /// fails; the table is then unchanged.
+        bool append_chunk();
+
+        entry& at(u32 index) {
+            if (index < tmpfs_default_entries)
+                return _inline_entries[index];
+
+            const u32 slot = index - tmpfs_default_entries;
+
+            return _chunks[slot / chunk_entries]->values[slot % chunk_entries];
         }
 
-        const entry* entry_table() const {
-            return _entries != nullptr ? _entries : _inline_entries;
+        const entry& at(u32 index) const {
+            if (index < tmpfs_default_entries)
+                return _inline_entries[index];
+
+            const u32 slot = index - tmpfs_default_entries;
+
+            return _chunks[slot / chunk_entries]->values[slot % chunk_entries];
         }
 
         u32 node_capacity() const {

@@ -48,52 +48,74 @@ namespace astia::fs::filesystems {
             return;
         }
 
-        entry* entries = new (std::nothrow) entry[capacity];
-        if (entries == nullptr)
-            return;
+        const u32 chunks =
+            (capacity - tmpfs_default_entries + chunk_entries - 1) / chunk_entries;
 
-        _entries  = entries;
+        for (u32 index = 0; index < chunks; ++index) {
+            if (!append_chunk())
+                return;
+        }
+
         _capacity = capacity;
     }
 
     tmpfs_mount::~tmpfs_mount() {
-        if (_entries != nullptr)
-            delete[] _entries;
+        for (u32 index = 0; index < _chunk_count; ++index) {
+            delete _chunks[index];
+        }
+
+        delete[] _chunks;
+    }
+
+    bool tmpfs_mount::append_chunk() {
+        entry_chunk* chunk = new (std::nothrow) entry_chunk;
+        if (chunk == nullptr)
+            return false;
+
+        entry_chunk** grown = new (std::nothrow) entry_chunk*[_chunk_count + 1];
+        if (grown == nullptr) {
+            delete chunk;
+
+            return false;
+        }
+
+        for (u32 index = 0; index < _chunk_count; ++index) {
+            grown[index] = _chunks[index];
+        }
+
+        grown[_chunk_count] = chunk;
+
+        delete[] _chunks;
+
+        _chunks = grown;
+
+        ++_chunk_count;
+
+        return true;
     }
 
     tmpfs_mount::entry* tmpfs_mount::allocate_entry_locked() {
         const u32 capacity = node_capacity();
 
         for (u32 i = 0; i < capacity; ++i) {
-            if (!entry_table()[i].used)
-                return &entry_table()[i];
+            if (!at(i).used)
+                return &at(i);
         }
 
         if (!_growable)
             return nullptr;
 
-        // Doubling stops only at the u32 index space or when the allocation
+        // Growth continues until the u32 index space ends or an allocation
         // fails; there is no configured node ceiling.
-        if (capacity > (~u32{0}) / 2)
+        if (capacity > (~u32{0}) - chunk_entries)
             return nullptr;
 
-        const u32 next = capacity * 2;
-
-        entry* grown = new (std::nothrow) entry[next];
-        if (grown == nullptr)
+        if (!append_chunk())
             return nullptr;
 
-        for (u32 i = 0; i < capacity; ++i) {
-            grown[i] = entry_table()[i];
-        }
+        _capacity = capacity + chunk_entries;
 
-        if (_entries != nullptr)
-            delete[] _entries;
-
-        _entries  = grown;
-        _capacity = next;
-
-        return &_entries[capacity];
+        return &at(capacity);
     }
 
     mm::shptr<open_file> tmpfs_mount::open_sync(const char* path, u32 flags,
@@ -145,7 +167,7 @@ namespace astia::fs::filesystems {
             core::spinlock_guard guard(_namespace_lock);
 
             for (u32 i = 0; i < node_capacity(); ++i) {
-                if (!entry_table()[i].used || !string_equal(entry_table()[i].path, path))
+                if (!at(i).used || !string_equal(at(i).path, path))
                     continue;
 
                 /* Permission selection is performed by the process/VFS ABI
@@ -157,7 +179,7 @@ namespace astia::fs::filesystems {
                     return {};
                 }
 
-                existing = entry_table()[i].target;
+                existing = at(i).target;
 
                 break;
             }
@@ -211,8 +233,8 @@ namespace astia::fs::filesystems {
             /* Recheck after the allocation: creation remains one atomic
                namespace publication, without holding the lock over it. */
             for (u32 i = 0; i < node_capacity(); ++i) {
-                if (entry_table()[i].used && string_equal(entry_table()[i].path, path)) {
-                    if (entry_table()[i].directory) {
+                if (at(i).used && string_equal(at(i).path, path)) {
+                    if (at(i).directory) {
                         set_error(error, -EISDIR);
 
                         return {};
@@ -224,7 +246,7 @@ namespace astia::fs::filesystems {
                         return {};
                     }
 
-                    existing = entry_table()[i].target;
+                    existing = at(i).target;
 
                     break;
                 }
@@ -238,7 +260,6 @@ namespace astia::fs::filesystems {
                 }
 
                 entry* slot = allocate_entry_locked();
-
                 if (slot == nullptr) {
                     set_error(error, -ENOSPC);
 
@@ -327,7 +348,7 @@ namespace astia::fs::filesystems {
             core::spinlock_guard guard(_namespace_lock);
 
             for (u32 i = 0; i < node_capacity(); ++i) {
-                if (entry_table()[i].used && string_equal(entry_table()[i].path, path))
+                if (at(i).used && string_equal(at(i).path, path))
                     return -EEXIST;
             }
 
@@ -378,7 +399,7 @@ namespace astia::fs::filesystems {
             core::spinlock_guard guard(_namespace_lock);
 
             for (u32 i = 0; i < node_capacity(); ++i) {
-                if (entry_table()[i].used && string_equal(entry_table()[i].path, path))
+                if (at(i).used && string_equal(at(i).path, path))
                     return -EEXIST;
             }
 
@@ -475,11 +496,11 @@ namespace astia::fs::filesystems {
             core::spinlock_guard guard(_namespace_lock);
 
             for (u32 i = 0; i < node_capacity(); ++i) {
-                if (entry_table()[i].used && string_equal(entry_table()[i].path, path)) {
-                    if (!entry_table()[i].mode.is_symlink())
+                if (at(i).used && string_equal(at(i).path, path)) {
+                    if (!at(i).mode.is_symlink())
                         return -EINVAL;
 
-                    file = entry_table()[i].target;
+                    file = at(i).target;
 
                     break;
                 }
@@ -541,10 +562,10 @@ namespace astia::fs::filesystems {
         u64 ordinal = 0;
 
         for (u32 i = 0; i < node_capacity(); ++i) {
-            if (!entry_table()[i].used)
+            if (!at(i).used)
                 continue;
 
-            const char* full = entry_table()[i].path;
+            const char* full = at(i).path;
 
             u32 start = path_len == 1 ? 1 : path_len + 1;
 
@@ -572,10 +593,10 @@ namespace astia::fs::filesystems {
             bool duplicate = false;
 
             for (u32 p = 0; p < i && !duplicate; ++p) {
-                if (!entry_table()[p].used)
+                if (!at(p).used)
                     continue;
 
-                const char* prior = entry_table()[p].path;
+                const char* prior = at(p).path;
 
                 u32 prior_start = path_len == 1 ? 1 : path_len + 1;
 
@@ -623,15 +644,13 @@ namespace astia::fs::filesystems {
             selected_type =
                 end < path_max && full[end] != '\0'
                     ? directory_dir
-                    : (entry_table()[i].directory
-                           ? directory_dir
-                           : (entry_table()[i].mode.is_symlink()
-                                  ? directory_lnk
-                                  : (entry_table()[i].mode.is_fifo() ? directory_fifo
-                                                                     : directory_reg)));
-            selected_inode =
-                entry_table()[i].target ? entry_table()[i].target->inode() : 0;
-            found = true;
+                    : (at(i).directory ? directory_dir
+                                       : (at(i).mode.is_symlink()
+                                              ? directory_lnk
+                                              : (at(i).mode.is_fifo() ? directory_fifo
+                                                                      : directory_reg)));
+            selected_inode = at(i).target ? at(i).target->inode() : 0;
+            found          = true;
 
             break;
         }
@@ -683,27 +702,25 @@ namespace astia::fs::filesystems {
             core::spinlock_guard guard(_namespace_lock);
 
             for (u32 i = 0; i < node_capacity(); ++i) {
-                if (!entry_table()[i].used || !string_equal(entry_table()[i].path, path))
+                if (!at(i).used || !string_equal(at(i).path, path))
                     continue;
 
-                if (inode != 0 && (!entry_table()[i].target ||
-                                   entry_table()[i].target->inode() != inode))
+                if (inode != 0 && (!at(i).target || at(i).target->inode() != inode))
                     return -EAGAIN;
 
-                if (entry_table()[i].directory != directory)
+                if (at(i).directory != directory)
                     return directory ? -ENOTDIR : -EISDIR;
 
                 if (directory) {
                     for (u32 j = 0; j < node_capacity(); ++j) {
-                        if (entry_table()[j].used &&
-                            parent_of(path, entry_table()[j].path))
+                        if (at(j).used && parent_of(path, at(j).path))
                             return -ENOTEMPTY;
                     }
                 }
 
-                file             = entry_table()[i].target;
-                entry_table()[i] = entry{};
-                found            = true;
+                file  = at(i).target;
+                at(i) = entry{};
+                found = true;
 
                 break;
             }
@@ -779,34 +796,32 @@ namespace astia::fs::filesystems {
         u32 target = node_capacity();
 
         for (u32 i = 0; i < node_capacity(); ++i) {
-            if (entry_table()[i].used && string_equal(entry_table()[i].path, old_path))
+            if (at(i).used && string_equal(at(i).path, old_path))
                 source = i;
 
-            if (entry_table()[i].used && string_equal(entry_table()[i].path, new_path))
+            if (at(i).used && string_equal(at(i).path, new_path))
                 target = i;
         }
 
         if (source == node_capacity())
             return -ENOENT;
 
-        if (inode != 0 && (!entry_table()[source].target ||
-                           entry_table()[source].target->inode() != inode))
+        if (inode != 0 && (!at(source).target || at(source).target->inode() != inode))
             return -EAGAIN;
 
         if (string_equal(old_path, new_path))
             return 0;
 
-        if (entry_table()[source].directory && parent_of(old_path, new_path))
+        if (at(source).directory && parent_of(old_path, new_path))
             return -EINVAL;
 
         if (target != node_capacity()) {
-            if (entry_table()[source].directory != entry_table()[target].directory)
-                return entry_table()[source].directory ? -ENOTDIR : -EISDIR;
+            if (at(source).directory != at(target).directory)
+                return at(source).directory ? -ENOTDIR : -EISDIR;
 
-            if (entry_table()[target].directory) {
+            if (at(target).directory) {
                 for (u32 i = 0; i < node_capacity(); ++i) {
-                    if (entry_table()[i].used &&
-                        parent_of(new_path, entry_table()[i].path))
+                    if (at(i).used && parent_of(new_path, at(i).path))
                         return -ENOTEMPTY;
                 }
             }
@@ -832,13 +847,13 @@ namespace astia::fs::filesystems {
         }();
 
         for (u32 i = 0; i < node_capacity(); ++i) {
-            if (!entry_table()[i].used)
+            if (!at(i).used)
                 continue;
 
-            bool match = string_equal(entry_table()[i].path, old_path);
+            bool match = string_equal(at(i).path, old_path);
 
-            if (!match && entry_table()[source].directory)
-                match = parent_of(old_path, entry_table()[i].path);
+            if (!match && at(source).directory)
+                match = parent_of(old_path, at(i).path);
 
             if (!match)
                 continue;
@@ -847,7 +862,7 @@ namespace astia::fs::filesystems {
             const u32 suffix_len = [&] {
                 u32 n = 0;
 
-                while (entry_table()[i].path[suffix + n]) {
+                while (at(i).path[suffix + n]) {
                     ++n;
                 }
 
@@ -859,20 +874,20 @@ namespace astia::fs::filesystems {
         }
 
         if (target != node_capacity()) {
-            if (entry_table()[target].target)
-                entry_table()[target].target->drop_link();
+            if (at(target).target)
+                at(target).target->drop_link();
 
-            entry_table()[target] = entry{};
+            at(target) = entry{};
         }
 
         for (u32 i = 0; i < node_capacity(); ++i) {
-            if (!entry_table()[i].used)
+            if (!at(i).used)
                 continue;
 
-            bool match = string_equal(entry_table()[i].path, old_path);
+            bool match = string_equal(at(i).path, old_path);
 
-            if (!match && entry_table()[source].directory)
-                match = parent_of(old_path, entry_table()[i].path);
+            if (!match && at(source).directory)
+                match = parent_of(old_path, at(i).path);
 
             if (!match)
                 continue;
@@ -881,16 +896,16 @@ namespace astia::fs::filesystems {
                 parent[j] = new_path[j];
             }
 
-            u32 suffix = old_len;
-            u32 at     = new_len;
+            u32 suffix   = old_len;
+            u32 position = new_len;
 
-            while (entry_table()[i].path[suffix]) {
-                parent[at++] = entry_table()[i].path[suffix++];
+            while (at(i).path[suffix]) {
+                parent[position++] = at(i).path[suffix++];
             }
 
-            parent[at] = '\0';
+            parent[position] = '\0';
 
-            copy_path(entry_table()[i].path, parent);
+            copy_path(at(i).path, parent);
         }
 
         return 0;
@@ -934,8 +949,7 @@ namespace astia::fs::filesystems {
             u32 source = node_capacity();
 
             for (u32 i = 0; i < node_capacity(); ++i) {
-                if (entry_table()[i].used &&
-                    string_equal(entry_table()[i].path, old_path))
+                if (at(i).used && string_equal(at(i).path, old_path))
                     source = i;
             }
 
@@ -948,8 +962,8 @@ namespace astia::fs::filesystems {
 
             slot->used      = true;
             slot->directory = false;
-            slot->mode      = entry_table()[source].mode;
-            slot->target    = entry_table()[source].target;
+            slot->mode      = at(source).mode;
+            slot->target    = at(source).target;
 
             if (!copy_path(slot->path, new_path)) {
                 slot->used    = false;
@@ -959,7 +973,7 @@ namespace astia::fs::filesystems {
                 return -ENAMETOOLONG;
             }
 
-            entry_table()[source].target->add_link();
+            at(source).target->add_link();
 
             return 0;
         }
