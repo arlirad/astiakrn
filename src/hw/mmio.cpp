@@ -7,12 +7,15 @@
 #include <astia/error.hpp>
 #include <astia/hw/mmio.hpp>
 #include <astia/hw/pci.hpp>
+#include <astia/log.hpp>
 #include <astia/memory.hpp>
 #include <astia/mm/frame/allocator.hpp>
 
 // Hardware-layer implementation.
 namespace astia::hw {
     namespace {
+        using logs = astia::log::context<"hw">::child<"mmio">;
+
         core::spinlock        mmio_lock;
         mmio_window_allocator generic_window;
 
@@ -122,11 +125,19 @@ namespace astia::hw {
         const arch::mmio_borrow_status borrow =
             arch::mmio_borrow_status_of(base, mapped_bytes);
 
+        // out_of_range only means the range is outside the direct map: the
+        // generic window below is the right place for it.  The statuses that
+        // are real conflicts are an existing owner or an alias.
         if (borrow == arch::mmio_borrow_status::pci_owned ||
             borrow == arch::mmio_borrow_status::generic_owned ||
-            borrow == arch::mmio_borrow_status::aliased ||
-            borrow == arch::mmio_borrow_status::out_of_range)
+            borrow == arch::mmio_borrow_status::aliased) {
+            logs::error("MMIO borrow refused: phys=%llx bytes=%llu status=%d",
+                        static_cast<unsigned long long>(base),
+                        static_cast<unsigned long long>(mapped_bytes),
+                        static_cast<int>(borrow));
+
             return error_t::ebusy;
+        }
 
         if (allow_borrow && borrow == arch::mmio_borrow_status::borrowable) {
             result.physical_     = physical;
@@ -140,8 +151,12 @@ namespace astia::hw {
         }
 
         const auto window_range = window_locked().allocate(mapped_bytes);
-        if (!window_range)
+        if (!window_range) {
+            logs::error("MMIO window exhausted: bytes=%llu",
+                        static_cast<unsigned long long>(mapped_bytes));
+
             return window_range.error;
+        }
 
         const u64 virtual_base = window_range.value;
 
@@ -149,6 +164,11 @@ namespace astia::hw {
             arch::mmio_reserve_generic(base, mapped_bytes, virtual_base);
 
         if (reservation == arch::mmio_reserve_result::busy) {
+            logs::error("MMIO reserve busy: phys=%llx bytes=%llu va=%llx",
+                        static_cast<unsigned long long>(base),
+                        static_cast<unsigned long long>(mapped_bytes),
+                        static_cast<unsigned long long>(virtual_base));
+
             (void) window_locked().release(virtual_base, mapped_bytes);
 
             return error_t::ebusy;
@@ -168,6 +188,10 @@ namespace astia::hw {
 
         for (u64 page = 0; page < mapped_bytes; page += mm::page_size) {
             if (!page_map->map_4k(virtual_base + page, base + page, leaf_flags)) {
+                logs::error("MMIO map failed: va=%llx phys=%llx",
+                            static_cast<unsigned long long>(virtual_base + page),
+                            static_cast<unsigned long long>(base + page));
+
                 for (u64 done = 0; done < page; done += mm::page_size) {
                     (void) page_map->unmap(virtual_base + done);
                 }

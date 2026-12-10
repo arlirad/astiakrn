@@ -21,8 +21,9 @@ namespace astia::boot::virt {
                 return mm::memory_type::acpi_reclaimable;
             case efi_region_kind::acpi_nvs:
                 return mm::memory_type::acpi_nvs;
-            case efi_region_kind::reserved:
             case efi_region_kind::mmio:
+                return mm::memory_type::mmio;
+            case efi_region_kind::reserved:
                 break;
             }
 

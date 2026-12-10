@@ -87,3 +87,18 @@ ASTIA_TEST(efi_handoff_rejects_unterminated_cmdline) {
     ASTIA_CHECK(astia::boot::virt::parse_efi_handoff(image.handoff_span(), mapped, info));
     ASTIA_CHECK(info.cmdline == nullptr);
 }
+
+ASTIA_TEST(efi_handoff_keeps_mmio_out_of_the_direct_map) {
+    fixture                image;
+    astia::boot::boot_info info;
+
+    image.handoff()->region_count = 1;
+    image.handoff()->regions[0]   = {0xe0000000, 0x10000000,
+                                     astia::boot::efi_region_kind::mmio, 0};
+
+    ASTIA_CHECK(astia::boot::virt::parse_efi_handoff(image.handoff_span(),
+                                                     image.memory_span(), info));
+    ASTIA_CHECK(info.memory.count() == 1);
+    ASTIA_CHECK(info.memory[0].type == astia::mm::memory_type::mmio);
+    ASTIA_CHECK(!astia::mm::direct_map_type(info.memory[0].type));
+}
