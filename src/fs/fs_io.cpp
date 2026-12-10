@@ -286,6 +286,11 @@ namespace astia::fs {
 
             i64 total = 0;
 
+            auto target = node->as_io_target();
+
+            if (!target)
+                co_return error_t::enosys;
+
             proc::process* caller =
                 &proc::current_process != nullptr ? proc::current_process() : nullptr;
 
@@ -321,7 +326,7 @@ namespace astia::fs {
                         break;
                     }
 
-                    if (node->pending().full()) {
+                    if (target->pending().full()) {
                         submit_error = -EBUSY;
 
                         break;
@@ -365,12 +370,12 @@ namespace astia::fs {
                         break;
                     }
 
-                    const long result = node->submit(request);
+                    const long result = target->submit(request);
 
                     if (result == 0 && !request.complete()) {
                         request.end_device();
 
-                        if (!node->pending().park(request)) {
+                        if (!target->pending().park(request)) {
                             request.acknowledge();
 
                             submit_error = -EBUSY;
@@ -466,17 +471,17 @@ namespace astia::fs {
         }
     } // namespace
 
-    core::task<i64> file::submit_read_batch(span<const buffer_at> entries,
-                                            core::cltoken token, bool nonblock,
-                                            const void* call_context) {
-        return submit_batch(this, entries, io::direction::input, nonblock, token,
+    core::task<i64> submit_read_batch(file& node, span<const buffer_at> entries,
+                                      core::cltoken token, bool nonblock,
+                                      const void* call_context) {
+        return submit_batch(&node, entries, io::direction::input, nonblock, token,
                             call_context);
     }
 
-    core::task<i64> file::submit_write_batch(span<const buffer_at> entries,
-                                             core::cltoken token, bool nonblock,
-                                             const void* call_context) {
-        return submit_batch(this, entries, io::direction::output, nonblock, token,
+    core::task<i64> submit_write_batch(file& node, span<const buffer_at> entries,
+                                       core::cltoken token, bool nonblock,
+                                       const void* call_context) {
+        return submit_batch(&node, entries, io::direction::output, nonblock, token,
                             call_context);
     }
 
