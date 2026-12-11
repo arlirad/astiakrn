@@ -62,7 +62,6 @@ class rtl8139 final : public astia::net::netdev, public astia::dev::irqable {
     astia::atomic<device_state> _state{device_state::detached};
     static inline bool (*_reset_hook)() = nullptr;
 
-    uint64_t              _generation = 1;
     astia::core::spinlock _process{};
     uint32_t              _tx_next    = 0;
     uint32_t              _rx_dropped = 0;

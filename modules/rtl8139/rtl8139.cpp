@@ -240,7 +240,6 @@ int rtl8139::attach(astia::hw::pci_device* device) {
     set_mac(mac);
     set_mtu(1500);
     add_link_flags(astia::net::link_up);
-    set_generation(_generation);
     tx().set_quiesce(&rtl8139::quiesce_tx, this);
     tx().set_kick(&rtl8139::kick_tx, this);
 
@@ -348,13 +347,6 @@ int rtl8139::reset_process() {
 
         _registers.write16(register_offset::interrupt_mask, 0);
         _registers.write8(register_offset::command, 0);
-
-        ++_generation;
-
-        if (_generation == 0)
-            _generation = 1;
-
-        set_generation(_generation);
 
         if (!reset_hardware() || !configure_hardware()) {
             set_state(device_state::reset);
