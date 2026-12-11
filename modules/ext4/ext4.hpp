@@ -193,6 +193,11 @@ namespace astia::ext4 {
                                            u64 offset, core::cltoken token);
         static core::task<i64> source_write(void* context, const void* buffer, u32 length,
                                             u64 offset, core::cltoken token);
+        static core::task<i64> source_read_batch(void* context, const io_scatter* entries,
+                                                 u32 count, core::cltoken token);
+        static core::task<i64> source_write_batch(void*             context,
+                                                  const io_scatter* entries, u32 count,
+                                                  core::cltoken token);
         static void            source_service(void* context);
 
         static bool      split_parent(const char* path, char* parent, u32 parent_capacity,

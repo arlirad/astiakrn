@@ -561,10 +561,36 @@ namespace astia::ext4 {
 
     space::space(volume& v) : _v(v) {}
 
+    u32 space::alloc_group(bool inode_group) {
+        const u32 groups = _v.group_count();
+
+        u32& hint = inode_group ? _inode_group : _block_group;
+
+        if (groups == 0)
+            return 0;
+
+        if (hint >= groups)
+            hint = 0;
+
+        return hint;
+    }
+
+    void space::note_group(bool inode_group, u32 group) {
+        (inode_group ? _inode_group : _block_group) = group;
+    }
+
     bool space::alloc_block(u64& block) {
-        for (u32 group = 0; group < _v.group_count(); ++group) {
-            if (alloc_block_in_group(group, block))
+        const u32 groups = _v.group_count();
+        const u32 first  = alloc_group(false);
+
+        for (u32 i = 0; i < groups; ++i) {
+            const u32 group = (first + i) % groups;
+
+            if (alloc_block_in_group(group, block)) {
+                note_group(false, group);
+
                 return true;
+            }
         }
 
         return false;
@@ -720,7 +746,12 @@ namespace astia::ext4 {
         const u32 first_ino = _v.sb().first_ino();
         const u32 total     = _v.inodes_count();
 
-        for (u32 group = 0; group < _v.group_count(); ++group) {
+        const u32 groups = _v.group_count();
+        const u32 first  = alloc_group(true);
+
+        for (u32 i = 0; i < groups; ++i) {
+            const u32 group = (first + i) % groups;
+
             group_descriptor descriptor;
 
             if (!_v.read_group(group, descriptor))
@@ -772,8 +803,11 @@ namespace astia::ext4 {
 
                 _v.mark_superblock_dirty();
 
-                if (initialise_inode(_v, type, static_cast<u32>(number), out))
+                if (initialise_inode(_v, type, static_cast<u32>(number), out)) {
+                    note_group(true, group);
+
                     return true;
+                }
 
                 bit_assign(bitmap, index, false);
                 descriptor.set_free_inodes_count(descriptor.free_inodes_count() + 1);
@@ -885,9 +919,17 @@ namespace astia::ext4 {
     }
 
     core::task<bool> space::alloc_block_async(u64& block, core::cltoken token) {
-        for (u32 group = 0; group < _v.group_count(); ++group) {
-            if (co_await alloc_block_in_group_async(group, block, token))
+        const u32 groups = _v.group_count();
+        const u32 first  = alloc_group(false);
+
+        for (u32 i = 0; i < groups; ++i) {
+            const u32 group = (first + i) % groups;
+
+            if (co_await alloc_block_in_group_async(group, block, token)) {
+                note_group(false, group);
+
                 co_return true;
+            }
         }
 
         co_return false;
@@ -1050,7 +1092,12 @@ namespace astia::ext4 {
         const u32 first_ino = _v.sb().first_ino();
         const u32 total     = _v.inodes_count();
 
-        for (u32 group = 0; group < _v.group_count(); ++group) {
+        const u32 groups = _v.group_count();
+        const u32 first  = alloc_group(true);
+
+        for (u32 i = 0; i < groups; ++i) {
+            const u32 group = (first + i) % groups;
+
             group_descriptor descriptor;
 
             if (!task_ok(co_await _v.read_group_async(group, descriptor, token)))
@@ -1104,8 +1151,11 @@ namespace astia::ext4 {
 
                 _v.mark_superblock_dirty();
 
-                if (initialise_inode(_v, type, static_cast<u32>(number), out))
+                if (initialise_inode(_v, type, static_cast<u32>(number), out)) {
+                    note_group(true, group);
+
                     co_return true;
+                }
 
                 bit_assign(bitmap, index, false);
                 descriptor.set_free_inodes_count(descriptor.free_inodes_count() + 1);

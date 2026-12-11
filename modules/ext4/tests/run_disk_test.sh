@@ -31,6 +31,19 @@ fi
 
 e2fsck -fn "$out/work.img"
 
+requests_image="$out/requests.img"
+cp "$image" "$requests_image"
+
+requests_result=$("$tool" "$requests_image" requests)
+printf '%s\n' "$requests_result"
+
+if [ "$requests_result" != "OK" ]; then
+    echo "ext4_disk request-coalescing fixture tool did not report OK" >&2
+    exit 1
+fi
+
+e2fsck -fn "$requests_image"
+
 fail_image="$out/fail.img"
 cp "$image" "$fail_image"
 

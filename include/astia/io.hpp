@@ -96,10 +96,29 @@ namespace astia::io {
 
     class operation;
     class request;
+    class request_queue;
 
     enum class direction : u8 {
         input,  // fill request.buffer() from the object
         output, // drain request.buffer() into the object
+    };
+
+    /// The asynchronous I/O submission seam.  A node that can park requests
+    /// implements it; callers reach it through the owner's capability query
+    /// (fs::file::as_io_target) instead of assuming every I/O object exposes
+    /// the request plumbing.  Keeping the queue behind the seam lets the
+    /// contract move endpoint by endpoint.
+    class io_target {
+        public:
+        virtual ~io_target() = default;
+
+        virtual long submit(request& value) = 0;
+
+        virtual void cancel(request& value) = 0;
+
+        virtual void service_ready() = 0;
+
+        virtual request_queue& pending() = 0;
     };
 
     /// The process that submitted a request.  A parked request can be

@@ -29,7 +29,7 @@ namespace astia::fs {
     /// The base implementation dispatches to the readable/writable
     /// contracts, so a synchronous file object needs nothing; an object
     /// that must wait for hardware overrides submit() and parks.
-    class file {
+    class file : public io::io_target {
         public:
         virtual ~file();
 
@@ -63,6 +63,13 @@ namespace astia::fs {
 
         virtual optional<syncable&> as_syncable() {
             return {};
+        }
+
+        /// The asynchronous submission seam.  Every node exposes it while
+        /// the request plumbing still lives here; a class that migrates
+        /// narrows this and owns its own io_target implementation.
+        virtual optional<io::io_target&> as_io_target() {
+            return *this;
         }
 
         virtual long submit(io::request& request);
@@ -187,4 +194,17 @@ namespace astia::fs {
         mm::shweak<file>       _self;
         mutable core::spinlock _self_lock;
     };
+
+    /// Scatter submit engine: every entry carries its own offset.  The whole
+    /// batch is handed to the device before the first completion is awaited,
+    /// so a device with queue depth services the entries concurrently
+    /// instead of one round trip at a time.  Free functions because they need
+    /// nothing private from `file` - a mount drives its backing device
+    /// directly, without going through a file contract.
+    core::task<i64> submit_read_batch(file& node, span<const buffer_at> entries,
+                                      core::cltoken token, bool nonblock,
+                                      const void* call_context = nullptr);
+    core::task<i64> submit_write_batch(file& node, span<const buffer_at> entries,
+                                       core::cltoken token, bool nonblock,
+                                       const void* call_context = nullptr);
 } // namespace astia::fs
