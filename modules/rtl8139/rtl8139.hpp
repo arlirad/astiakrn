@@ -21,6 +21,14 @@
 #include "rtl8139_selftest.hpp"
 #include "rtl8139_teardown.hpp"
 
+using astia::i32;
+using astia::i64;
+using astia::u16;
+using astia::u32;
+using astia::u64;
+using astia::u8;
+using astia::usz;
+
 using rtl8139_logs = astia::log::context<"rtl8139">;
 using rtl8139_irq  = rtl8139_logs::child<"irq">;
 
@@ -76,16 +84,16 @@ class rtl8139 final : public astia::net::netdev, public astia::dev::irqable {
     static inline bool (*_reset_hook)() = nullptr;
 
     astia::core::spinlock _process{};
-    uint32_t              _tx_next    = 0;
-    uint32_t              _rx_dropped = 0;
+    u32                   _tx_next    = 0;
+    u32                   _rx_dropped = 0;
 
     device_state state() const;
 
     void set_state(device_state value);
 
-    uint8_t* rx_buffer() const;
+    u8* rx_buffer() const;
 
-    bool physical_address_ok(uint64_t physical) const;
+    bool physical_address_ok(u64 physical) const;
 
     bool reset_hardware();
 
@@ -93,7 +101,7 @@ class rtl8139 final : public astia::net::netdev, public astia::dev::irqable {
 
     void dispatch_rx(const rx_packet& packet);
 
-    void publish_cursor(uint16_t cursor, bool dropped);
+    void publish_cursor(u16 cursor, bool dropped);
 
     void drain_rx_irq();
 
