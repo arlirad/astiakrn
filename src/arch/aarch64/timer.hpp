@@ -226,6 +226,36 @@ namespace astia::arch::aarch64::timer {
         return true;
     }
 
+    /// Convert a counter value to nanoseconds.  The division is split so the
+    /// multiply cannot overflow for any u64 count.
+    [[nodiscard]] constexpr bool count_to_ns(u64 count, u32 frequency_hz, u64& ns) {
+        if (frequency_hz == 0)
+            return false;
+
+        const u64 frequency = frequency_hz;
+        const u64 whole     = count / frequency;
+
+        if (whole > ~u64{0} / nanoseconds_per_second)
+            return false;
+
+        const u64 whole_ns = whole * nanoseconds_per_second;
+        const u64 part_ns  = ((count % frequency) * nanoseconds_per_second) / frequency;
+
+        if (whole_ns > ~u64{0} - part_ns)
+            return false;
+
+        ns = whole_ns + part_ns;
+
+        return true;
+    }
+
+    /// Monotonic nanoseconds read straight from CNTPCT: the 100 Hz tick
+    /// service is for scheduling, not a time source.
+    u64 now_ns();
+
+    /// One CNTPCT step in nanoseconds, rounded up.
+    u32 resolution_ns();
+
     inline deadline_error schedule_deadline(u64 now_ms, u32 delay_ms,
                                             deadline_handler handler, void* context,
                                             u32& id) {

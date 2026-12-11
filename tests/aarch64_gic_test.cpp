@@ -203,6 +203,15 @@ ASTIA_TEST(aarch64_timer_deadline_policy) {
     ASTIA_CHECK(ms > 500000000000U);
     ASTIA_CHECK(!timer::count_to_ms(~u64{0}, 1U, ms));
 
+    u64 ns = 0;
+
+    ASTIA_CHECK(!timer::count_to_ns(0, 0, ns));
+    ASTIA_CHECK(timer::count_to_ns(62500000U, 62500000U, ns));
+    ASTIA_CHECK(ns == astia::nanoseconds_per_second);
+    ASTIA_CHECK(timer::count_to_ns(0, 62500000U, ns));
+    ASTIA_CHECK(ns == 0U);
+    ASTIA_CHECK(!timer::count_to_ns(~u64{0}, 1U, ns));
+
     u64 due = 0;
 
     ASTIA_CHECK(timer::add_ms_checked(100U, 25U, due));
