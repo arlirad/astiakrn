@@ -41,7 +41,7 @@ namespace astia::fs::filesystems {
 
     tmpfs_mount::tmpfs_mount() = default;
 
-    tmpfs_mount::tmpfs_mount(u32 capacity) : _growable(false) {
+    tmpfs_mount::tmpfs_mount(u32 capacity, bool growable) : _growable(growable) {
         if (capacity <= tmpfs_default_entries) {
             _capacity = capacity;
 
@@ -982,10 +982,14 @@ namespace astia::fs::filesystems {
     fs::mount* tmpfs::mount(const char* source) const {
         u32 capacity = default_tmpfs_nodes();
 
+        // An explicit nodes=<count> source is a hard budget; the default
+        // mount grows as its workload needs it.
+        const bool growable = source == nullptr || source[0] == '\0';
+
         if (!tmpfs_detail::source_capacity(source, capacity))
             return nullptr;
 
-        auto* mounted = new tmpfs_mount{capacity};
+        auto* mounted = new tmpfs_mount{capacity, growable};
 
         // A budget above the inline table needs the heap table; report the
         // failed allocation instead of silently mounting with fewer nodes.

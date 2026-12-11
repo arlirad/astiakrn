@@ -760,6 +760,39 @@ ASTIA_TEST(tmpfs_entry_table_spans_chunks) {
     }
 }
 
+ASTIA_TEST(tmpfs_default_mount_grows_on_demand) {
+    initialize_runtime();
+
+    astia::fs::filesystems::tmpfs type;
+
+    astia::fs::mount* mounted = type.mount(nullptr);
+
+    ASTIA_CHECK(mounted != nullptr);
+
+    if (mounted == nullptr)
+        return;
+
+    auto* mount = static_cast<astia::fs::filesystems::tmpfs_mount*>(mounted);
+
+    // The default mount is not a fixed 32-node budget: it grows in chunks.
+    char path[32];
+
+    astia::u32 index = 0;
+
+    for (; index < 300; ++index) {
+        std::snprintf(path, sizeof path, "/grow-%u", index);
+
+        long error = 0;
+
+        if (!mount->open_sync(path, ASTIA_AIO_O_CREAT | ASTIA_AIO_O_RDWR, &error))
+            break;
+    }
+
+    ASTIA_CHECK(index == 300);
+
+    type.destroy_mount(mounted);
+}
+
 ASTIA_TEST(tmpfs_open_rejects_directory_create_combination) {
     initialize_runtime();
 
