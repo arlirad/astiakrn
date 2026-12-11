@@ -423,8 +423,24 @@ namespace astia::dev {
             }
         }
         else if (byte == 'J') {
-            if (csi_parameter(0, 0) == 2 || csi_parameter(0, 0) == 0)
+            const u32 mode = csi_parameter(0, 0);
+            if (mode == 0) {
+                clear_line(_cursor_row, _cursor_column, _columns);
+
+                for (u32 row = _cursor_row + 1; row < _rows; ++row) {
+                    clear_line(row, 0, _columns);
+                }
+            }
+            else if (mode == 1) {
+                for (u32 row = 0; row < _cursor_row; ++row) {
+                    clear_line(row, 0, _columns);
+                }
+
+                clear_line(_cursor_row, 0, _cursor_column + 1);
+            }
+            else if (mode == 2) {
                 clear_screen();
+            }
         }
         else if (byte == 'K') {
             const u32 mode = csi_parameter(0, 0);
@@ -465,7 +481,8 @@ namespace astia::dev {
 
         hide_cursor();
 
-        if (_escape_state == escape_state::escape) {
+        switch (_escape_state) {
+        case escape_state::escape:
             if (byte == '[') {
                 _escape_state   = escape_state::csi;
                 _csi_count      = 0;
@@ -473,11 +490,25 @@ namespace astia::dev {
                 _csi_have_value = false;
                 _csi_private    = false;
             }
+            else if (byte == ']') {
+                _escape_state = escape_state::osc;
+            }
+            else if (byte >= 0x20 && byte <= 0x2f) {
+                // ESC ( B, ESC ) 0, ESC # 8: an intermediate byte still has
+                // a final byte that belongs to the sequence.
+                _escape_state = escape_state::escape_intermediate;
+            }
             else {
                 _escape_state = escape_state::normal;
             }
-        }
-        else if (_escape_state == escape_state::csi) {
+
+            break;
+        case escape_state::escape_intermediate:
+            if (byte >= 0x30 && byte <= 0x7e)
+                _escape_state = escape_state::normal;
+
+            break;
+        case escape_state::csi:
             if (byte == '?' && _csi_count == 0 && !_csi_have_value) {
                 _csi_private = true;
             }
@@ -500,28 +531,51 @@ namespace astia::dev {
 
                 _escape_state = escape_state::normal;
             }
+            else if (byte >= 0x20 && byte <= 0x3f) {
+                // Another parameter or intermediate byte (':', '<', ' ', ...);
+                // the final byte still decides the sequence.
+            }
             else {
                 _escape_state = escape_state::normal;
             }
-        }
-        else if (byte == 0x1b) {
-            _escape_state = escape_state::escape;
-        }
-        else if (byte == '\n') {
-            newline();
-        }
-        else if (byte == '\r') {
-            _cursor_column = 0;
-        }
-        else if (byte == '\b') {
-            if (_cursor_column != 0)
-                --_cursor_column;
-        }
-        else if (byte == '\t') {
-            _cursor_column = min((_cursor_column + 8) & ~7u, _columns - 1);
-        }
-        else if (byte >= 0x20) {
-            put_character(byte);
+
+            break;
+        case escape_state::osc:
+            if (byte == 0x07) {
+                _escape_state = escape_state::normal;
+            }
+            else if (byte == 0x1b) {
+                _escape_state = escape_state::osc_escape;
+            }
+
+            break;
+        case escape_state::osc_escape:
+            _escape_state = byte == '\\' ? escape_state::normal : escape_state::osc;
+
+            break;
+        case escape_state::normal:
+        default:
+            if (byte == 0x1b) {
+                _escape_state = escape_state::escape;
+            }
+            else if (byte == '\n') {
+                newline();
+            }
+            else if (byte == '\r') {
+                _cursor_column = 0;
+            }
+            else if (byte == '\b') {
+                if (_cursor_column != 0)
+                    --_cursor_column;
+            }
+            else if (byte == '\t') {
+                _cursor_column = min((_cursor_column + 8) & ~7u, _columns - 1);
+            }
+            else if (byte >= 0x20) {
+                put_character(byte);
+            }
+
+            break;
         }
 
         show_cursor();
