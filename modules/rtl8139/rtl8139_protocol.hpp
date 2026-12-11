@@ -25,22 +25,6 @@ namespace astia::rtl8139 {
     constexpr uint32_t tx_descriptor_count   = 4;
     constexpr uint32_t tx_max_frame          = 1792;
 
-    enum class register_offset : uint16_t {
-        id0              = 0x00,
-        multicast0       = 0x08,
-        tx_status0       = 0x10,
-        tx_address0      = 0x20,
-        rx_buffer_start  = 0x30,
-        command          = 0x37,
-        current_address  = 0x38,
-        current_buffer   = 0x3a,
-        interrupt_mask   = 0x3c,
-        interrupt_status = 0x3e,
-        tx_config        = 0x40,
-        rx_config        = 0x44,
-        c_plus_command   = 0xe0,
-    };
-
     constexpr uint8_t command_reset              = 1u << 4;
     constexpr uint8_t command_receiver_enable    = 1u << 3;
     constexpr uint8_t command_transmitter_enable = 1u << 2;
@@ -74,30 +58,19 @@ namespace astia::rtl8139 {
         public:
         using astia::hw::regs::regs;
 
-        static constexpr astia::hw::reg_desc<register_offset::id0, uint8_t> id0{};
-        static constexpr astia::hw::reg_desc<register_offset::multicast0, uint32_t>
-            multicast0{};
-        static constexpr astia::hw::reg_desc<register_offset::tx_status0, uint32_t>
-            tx_status0{};
-        static constexpr astia::hw::reg_desc<register_offset::tx_address0, uint32_t>
-            tx_address0{};
-        static constexpr astia::hw::reg_desc<register_offset::rx_buffer_start, uint32_t>
-            rx_buffer_start{};
-        static constexpr astia::hw::reg_desc<register_offset::command, uint8_t> command{};
-        static constexpr astia::hw::reg_desc<register_offset::current_address, uint16_t>
-            current_address{};
-        static constexpr astia::hw::reg_desc<register_offset::current_buffer, uint16_t>
-            current_buffer{};
-        static constexpr astia::hw::reg_desc<register_offset::interrupt_mask, uint16_t>
-            interrupt_mask{};
-        static constexpr astia::hw::reg_desc<register_offset::interrupt_status, uint16_t>
-            interrupt_status{};
-        static constexpr astia::hw::reg_desc<register_offset::tx_config, uint32_t>
-            tx_config{};
-        static constexpr astia::hw::reg_desc<register_offset::rx_config, uint32_t>
-            rx_config{};
-        static constexpr astia::hw::reg_desc<register_offset::c_plus_command, uint16_t>
-            c_plus_command{};
+        static constexpr astia::hw::reg_desc<0x00, uint8_t>  id0{};
+        static constexpr astia::hw::reg_desc<0x08, uint32_t> multicast0{};
+        static constexpr astia::hw::reg_desc<0x10, uint32_t> tx_status0{};
+        static constexpr astia::hw::reg_desc<0x20, uint32_t> tx_address0{};
+        static constexpr astia::hw::reg_desc<0x30, uint32_t> rx_buffer_start{};
+        static constexpr astia::hw::reg_desc<0x37, uint8_t>  command{};
+        static constexpr astia::hw::reg_desc<0x38, uint16_t> current_address{};
+        static constexpr astia::hw::reg_desc<0x3a, uint16_t> current_buffer{};
+        static constexpr astia::hw::reg_desc<0x3c, uint16_t> interrupt_mask{};
+        static constexpr astia::hw::reg_desc<0x3e, uint16_t> interrupt_status{};
+        static constexpr astia::hw::reg_desc<0x40, uint32_t> tx_config{};
+        static constexpr astia::hw::reg_desc<0x44, uint32_t> rx_config{};
+        static constexpr astia::hw::reg_desc<0xe0, uint16_t> c_plus_command{};
     };
 
     static_assert(sizeof(rtl8139_regs) == sizeof(void*),
@@ -108,10 +81,8 @@ namespace astia::rtl8139 {
     class register_file final : public rtl8139_regs {
         uint64_t _size = 0;
 
-        bool contains(register_offset offset, uint64_t width) const {
-            const uint64_t value = static_cast<uint16_t>(offset);
-
-            return base() != nullptr && value <= _size && width <= _size - value;
+        bool contains(usz offset, usz width) const {
+            return base() != nullptr && offset <= _size && width <= _size - offset;
         }
 
         public:
@@ -124,40 +95,28 @@ namespace astia::rtl8139 {
             return base() != nullptr && _size >= 0x100;
         }
 
-        uint8_t read8(register_offset offset) const {
-            return contains(offset, 1) ? at<uint8_t>(static_cast<uint16_t>(offset))
-                                       : 0xff;
+        template <typename T>
+        T read(usz offset) const {
+            if (!contains(offset, sizeof(T)))
+                return static_cast<T>(~T{});
+
+            return at<T>(offset);
         }
 
-        uint16_t read16(register_offset offset) const {
-            if (!contains(offset, 2))
-                return 0xffff;
-
-            return astia::hw::regs{base()}.at<uint16_t>(static_cast<uint16_t>(offset));
+        template <typename T>
+        void write(usz offset, T value) const {
+            if (contains(offset, sizeof(T)))
+                at<T>(offset) = value;
         }
 
-        uint32_t read32(register_offset offset) const {
-            if (!contains(offset, 4))
-                return 0xffffffffu;
-
-            return astia::hw::regs{base()}.at<uint32_t>(static_cast<uint16_t>(offset));
+        template <auto Offset, typename T>
+        T read(astia::hw::reg_desc<Offset, T>) const {
+            return read<T>(static_cast<usz>(Offset));
         }
 
-        void write8(register_offset offset, uint8_t value) const {
-            if (contains(offset, 1))
-                at<uint8_t>(static_cast<uint16_t>(offset)) = value;
-        }
-
-        void write16(register_offset offset, uint16_t value) const {
-            if (contains(offset, 2))
-                astia::hw::regs{base()}.at<uint16_t>(static_cast<uint16_t>(offset)) =
-                    value;
-        }
-
-        void write32(register_offset offset, uint32_t value) const {
-            if (contains(offset, 4))
-                astia::hw::regs{base()}.at<uint32_t>(static_cast<uint16_t>(offset)) =
-                    value;
+        template <auto Offset, typename T, typename V>
+        void write(astia::hw::reg_desc<Offset, T>, V value) const {
+            write<T>(static_cast<usz>(Offset), static_cast<T>(value));
         }
     };
 

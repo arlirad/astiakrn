@@ -30,7 +30,6 @@ using astia::rtl8139::device_state;
 using astia::rtl8139::packet_view;
 using astia::rtl8139::pci_match;
 using astia::rtl8139::register_file;
-using astia::rtl8139::register_offset;
 using astia::rtl8139::rx_packet;
 using astia::rtl8139::rx_ring;
 using astia::rtl8139::tx_request;
@@ -38,10 +37,6 @@ using astia::rtl8139::tx_ring;
 using astia::rtl8139::tx_slot_state;
 
 using astia::hw::pci_mmio_region;
-
-inline register_offset rtl8139_offset_for(uint16_t offset) {
-    return static_cast<register_offset>(offset);
-}
 
 struct rtl8139_test_access;
 
