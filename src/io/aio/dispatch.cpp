@@ -708,6 +708,9 @@ namespace astia::io::aio::dispatch {
                 pending = {};
             }
 
+            if (ring::parked_total.load(memory_order::acquire) == 0)
+                return;
+
             for (u32 i = 0; i < parked_operation_slots; ++i) {
                 parked_op& op = slot.park[i];
 

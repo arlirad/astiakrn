@@ -113,7 +113,11 @@ namespace astia::io::aio {
         // and exceed the 16 KiB stack budget.
         parked_cleanup& cleanup = slot->cleanup;
 
-        reap_completed(*slot, cleanup);
+        // No parked operation anywhere means the 64-slot detach walk has
+        // nothing to release.
+        if (ring::parked_total.load(astia::memory_order::acquire) != 0)
+            reap_completed(*slot, cleanup);
+
         cq_retrigger(*slot);
 
         ring_lock_guard.unlock();
