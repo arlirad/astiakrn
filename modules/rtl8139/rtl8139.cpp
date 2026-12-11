@@ -19,6 +19,7 @@ bool rtl8139::physical_address_ok(uint64_t physical) const {
 bool rtl8139::reset_hardware() {
     if (_reset_hook != nullptr)
         return _reset_hook();
+
     _registers.write8(register_offset::command, astia::rtl8139::command_reset);
 
     for (uint32_t spin = 0; spin < 1000000; ++spin) {
