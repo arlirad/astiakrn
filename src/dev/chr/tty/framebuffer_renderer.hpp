@@ -61,7 +61,14 @@ namespace astia::dev {
             u8 background = 0;
         };
 
-        enum class escape_state : u8 { normal, escape, csi };
+        enum class escape_state : u8 {
+            normal,
+            escape,
+            escape_intermediate,
+            csi,
+            osc,
+            osc_escape,
+        };
 
         bool valid_canvas(const gfx::canvas& canvas, u32 visible_height) const;
         void clear_screen();
