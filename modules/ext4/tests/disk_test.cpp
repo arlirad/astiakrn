@@ -77,6 +77,7 @@ namespace {
         auto& device = *static_cast<host_device*>(context);
 
         ++device.reads;
+
         if (length > device.max_read)
             device.max_read = length;
 
@@ -91,6 +92,7 @@ namespace {
         auto& device = *static_cast<host_device*>(context);
 
         ++device.writes;
+
         if (length > device.max_write)
             device.max_write = length;
 
@@ -504,6 +506,7 @@ namespace {
         // bitmap is, so the refusal is what this checks - not where the
         // long-lived allocator happens to point after the churn above.
         space      fresh_allocator(volume);
+
         const bool inode_refused =
             !fresh_allocator.alloc_inode(node_type_sync::regular, fresh);
 

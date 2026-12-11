@@ -1873,7 +1873,6 @@ namespace astia::ext4 {
                 // every accepted sector size, and a single block-sized transfer
                 // stays within every block backend's maximum.
                 usz chunk = remaining & ~(static_cast<usz>(sector) - 1);
-
                 if (chunk > sector_size_max)
                     chunk = sector_size_max;
 
@@ -2055,7 +2054,6 @@ namespace astia::ext4 {
                 // every accepted sector size, and a single block-sized transfer
                 // stays within every block backend's maximum.
                 usz chunk = remaining & ~(static_cast<usz>(sector) - 1);
-
                 if (chunk > sector_size_max)
                     chunk = sector_size_max;
 
@@ -2203,7 +2201,6 @@ namespace astia::ext4 {
             co_return false;
 
         const u32 size = block_size();
-
         if (size == 0)
             co_return false;
 
@@ -2222,6 +2219,7 @@ namespace astia::ext4 {
             }
 
             io_scatter entries[window]{};
+
             u64        bytes = 0;
 
             for (u32 i = 0; i < chunk; ++i) {
@@ -2254,7 +2252,6 @@ namespace astia::ext4 {
             co_return false;
 
         const u32 size = block_size();
-
         if (size == 0)
             co_return false;
 
@@ -2273,6 +2270,7 @@ namespace astia::ext4 {
             }
 
             io_scatter entries[window]{};
+
             u64        bytes = 0;
 
             for (u32 i = 0; i < chunk; ++i) {
@@ -2297,8 +2295,9 @@ namespace astia::ext4 {
                 co_return false;
             }
 
-            for (u32 i = 0; i < chunk; ++i)
+            for (u32 i = 0; i < chunk; ++i) {
                 count_written_block();
+            }
         }
 
         co_return true;

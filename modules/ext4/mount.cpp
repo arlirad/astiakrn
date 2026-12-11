@@ -496,6 +496,7 @@ namespace astia::ext4 {
 
         for (u32 base = 0; base < count; base += window) {
             const u32     chunk = count - base < window ? count - base : window;
+
             fs::buffer_at buffers[window]{};
 
             for (u32 i = 0; i < chunk; ++i) {
@@ -512,7 +513,6 @@ namespace astia::ext4 {
 
             auto result = co_await fs::submit_read_batch(
                 *node, span<const fs::buffer_at>(buffers, chunk), token, false);
-
             if (!result)
                 co_return static_cast<i64>(error_errno(result.error));
 
@@ -545,6 +545,7 @@ namespace astia::ext4 {
 
         for (u32 base = 0; base < count; base += window) {
             const u32     chunk = count - base < window ? count - base : window;
+
             fs::buffer_at buffers[window]{};
 
             for (u32 i = 0; i < chunk; ++i) {
@@ -561,7 +562,6 @@ namespace astia::ext4 {
 
             auto result = co_await fs::submit_write_batch(
                 *node, span<const fs::buffer_at>(buffers, chunk), token, false);
-
             if (!result)
                 co_return static_cast<i64>(error_errno(result.error));
 

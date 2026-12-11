@@ -18,6 +18,7 @@ namespace astia::fs {
             file*          node      = nullptr;
 
             pending_operation() = default;
+
             pending_operation(io::operation* value, file* owner)
                 : operation(value), node(owner) {}
 
@@ -85,6 +86,7 @@ namespace astia::fs {
                     buffers.size() - base < window ? buffers.size() - base : window;
 
                 buffer_at entries[window];
+
                 i64       requested = 0;
                 u64       position  = offset + static_cast<u64>(total);
 
@@ -101,7 +103,6 @@ namespace astia::fs {
                 auto result =
                     co_await submit_batch(node, span<const buffer_at>(entries, count),
                                           direction, nonblock, token, call_context);
-
                 if (!result) {
                     if (total != 0)
                         co_return total;
@@ -135,7 +136,6 @@ namespace astia::fs {
             if (!include_empty && (mode.is_regular() || mode.is_block_device())) {
                 auto pipelined = co_await submit_pipelined(
                     node, buffers, offset, direction, nonblock, token, call_context);
-
                 if (!pipelined)
                     co_return pipelined.error;
 
@@ -431,7 +431,6 @@ namespace astia::fs {
 
                 for (usz i = 0; i < submitted; ++i) {
                     const long value = state[i].immediate;
-
                     if (value < 0) {
                         if (submit_error == 0)
                             submit_error = value;
