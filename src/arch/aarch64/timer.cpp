@@ -130,6 +130,23 @@ namespace astia::arch::aarch64::timer {
         return static_cast<u32>(value);
     }
 
+    u64 now_ns() {
+        u64 ns = 0;
+
+        if (!count_to_ns(read_count(), read_frequency(), ns))
+            return 0;
+
+        return ns;
+    }
+
+    u32 resolution_ns() {
+        const u32 frequency = read_frequency();
+        if (frequency == 0)
+            return 0;
+
+        return static_cast<u32>((nanoseconds_per_second + frequency - 1) / frequency);
+    }
+
     u64 now_ms() {
         u64 ms = 0;
 
