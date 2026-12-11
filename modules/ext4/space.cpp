@@ -563,6 +563,7 @@ namespace astia::ext4 {
 
     u32 space::alloc_group(bool inode_group) {
         const u32 groups = _v.group_count();
+
         u32&      hint   = inode_group ? _inode_group : _block_group;
 
         if (groups == 0)
@@ -750,6 +751,7 @@ namespace astia::ext4 {
 
         for (u32 i = 0; i < groups; ++i) {
             const u32        group = (first + i) % groups;
+
             group_descriptor descriptor;
 
             if (!_v.read_group(group, descriptor))
@@ -1095,6 +1097,7 @@ namespace astia::ext4 {
 
         for (u32 i = 0; i < groups; ++i) {
             const u32        group = (first + i) % groups;
+
             group_descriptor descriptor;
 
             if (!task_ok(co_await _v.read_group_async(group, descriptor, token)))

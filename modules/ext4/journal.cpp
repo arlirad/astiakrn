@@ -844,7 +844,6 @@ namespace astia::ext4 {
 
     bool journal::checkpoint(volume& v) {
         const u32 count = _tag_count;
-
         if (count == 0)
             return true;
 
@@ -864,6 +863,7 @@ namespace astia::ext4 {
 
         struct release {
             u8* data;
+
             ~release() {
                 delete[] data;
             }
@@ -1191,7 +1191,6 @@ namespace astia::ext4 {
 
     core::task<bool> journal::checkpoint_async(volume& v, core::cltoken token) {
         const u32 count = _tag_count;
-
         if (count == 0)
             co_return true;
 
@@ -1213,6 +1212,7 @@ namespace astia::ext4 {
 
         struct release {
             u8* data;
+
             ~release() {
                 delete[] data;
             }
