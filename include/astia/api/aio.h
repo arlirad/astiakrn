@@ -460,6 +460,12 @@ enum { STATX_NOFOLLOW = 1u << 0 };
    resolving a caller-held path again. */
 enum { ASTIA_AIO_READDIR_FD = 1u << 0 };
 
+/* With ASTIA_AIO_READDIR_BATCH (requires the FD form) the SQE reads a whole
+   run of entries in one operation: sqe.address is an array of astia_dirent,
+   sqe.length is its size in bytes and sqe.offset is the first entry index.
+   The CQE result is the number of entries written (0 at end of directory). */
+enum { ASTIA_AIO_READDIR_BATCH = 1u << 1 };
+
 /* OP_UNLINKAT op_flags: remove a directory instead of a non-directory. */
 enum { UNLINKAT_REMOVEDIR = 1u << 0 };
 
