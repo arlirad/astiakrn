@@ -3459,8 +3459,11 @@ if (ARCH STREQUAL "x86_64")
                 "astia: libc ok"
         )
 
+        # This test boots the whole userspace suite twice (once per boot) to
+        # compare the /dev/urandom prefix, so it needs twice the budget of a
+        # single-boot image test.
         astia_add_qemu_boot_test(astia_urandom_fresh_boot
-                TIMEOUT 360
+                TIMEOUT 720
                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_urandom_boot_test.sh
                 ${ASTIA_QEMU} $<TARGET_FILE:astiakrn_test>
                 ${_fix_dir}/boot_initrd.cpio)
