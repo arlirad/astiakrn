@@ -232,7 +232,7 @@ namespace astia::fs::filesystems {
     class tmpfs_mount final : public mount {
         public:
         tmpfs_mount();
-        explicit tmpfs_mount(u32 capacity);
+        explicit tmpfs_mount(u32 capacity, bool growable = false);
         ~tmpfs_mount() override;
 
         /// Whether the mount can hold `requested` nodes.  The inline table
