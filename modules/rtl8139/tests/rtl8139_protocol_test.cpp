@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cstdint>
 
+using namespace astia;
 using namespace astia::rtl8139;
 
 namespace {
@@ -43,19 +44,16 @@ namespace {
 
     const intx_ops fake_ops{&fake_unregister, &fake_mask, &fake_report};
 
-    void write_ring(uint8_t* ring, uint16_t offset, const uint8_t* data,
-                    uint16_t length) {
-        for (uint16_t index = 0; index < length; ++index) {
-            ring[(static_cast<uint32_t>(offset) + index) & (rx_ring_size - 1u)] =
-                data[index];
+    void write_ring(u8* ring, u16 offset, const u8* data, u16 length) {
+        for (u16 index = 0; index < length; ++index) {
+            ring[(static_cast<u32>(offset) + index) & (rx_ring_size - 1u)] = data[index];
         }
     }
 
-    void write_header(uint8_t* ring, uint16_t offset, uint16_t status,
-                      uint16_t wire_length) {
-        const uint8_t header[] = {
-            static_cast<uint8_t>(status), static_cast<uint8_t>(status >> 8),
-            static_cast<uint8_t>(wire_length), static_cast<uint8_t>(wire_length >> 8)};
+    void write_header(u8* ring, u16 offset, u16 status, u16 wire_length) {
+        const u8 header[] = {static_cast<u8>(status), static_cast<u8>(status >> 8),
+                             static_cast<u8>(wire_length),
+                             static_cast<u8>(wire_length >> 8)};
 
         write_ring(ring, offset, header, sizeof header);
     }
@@ -63,21 +61,22 @@ namespace {
     void reclaim(void*, const tx_request*, int) {}
 
     void test_rx_ownership() {
-        uint8_t storage[rx_ring_allocation]{};
+        u8 storage[rx_ring_allocation]{};
+
         rx_ring ring;
 
-        ring.reset(storage, static_cast<uint16_t>(rx_ring_size - 5));
+        ring.reset(storage, static_cast<u16>(rx_ring_size - 5));
 
-        const uint8_t header[]  = {static_cast<uint8_t>(rx_status_ok), 0, 12, 0};
-        const uint8_t payload[] = {1, 2, 3, 4, 5, 6, 7, 8};
-        const uint8_t crc[]     = {9, 10, 11, 12};
+        const u8 header[]  = {static_cast<u8>(rx_status_ok), 0, 12, 0};
+        const u8 payload[] = {1, 2, 3, 4, 5, 6, 7, 8};
+        const u8 crc[]     = {9, 10, 11, 12};
 
         write_ring(storage, ring.cursor(), header, sizeof header);
-        write_ring(storage, static_cast<uint16_t>(ring.cursor() + sizeof header), payload,
+        write_ring(storage, static_cast<u16>(ring.cursor() + sizeof header), payload,
                    sizeof payload);
         write_ring(storage,
-                   static_cast<uint16_t>(ring.cursor() + sizeof header + sizeof payload),
-                   crc, sizeof crc);
+                   static_cast<u16>(ring.cursor() + sizeof header + sizeof payload), crc,
+                   sizeof crc);
 
         rx_packet packet{};
 
@@ -88,8 +87,9 @@ namespace {
     }
 
     void test_tx_ownership() {
-        const uint8_t payload[] = {1, 2, 3, 4};
-        tx_request    request{};
+        const u8 payload[] = {1, 2, 3, 4};
+
+        tx_request request{};
 
         request.data     = payload;
         request.physical = 0x1000;
@@ -167,22 +167,24 @@ namespace {
     }
 
     void test_malformed_invalid_length_is_dropped_and_advanced() {
-        const uint32_t lengths[] = {0, 3, rx_ring_size, rx_ring_size + 1, 0xffffu};
+        const u32 lengths[] = {0, 3, rx_ring_size, rx_ring_size + 1, 0xffffu};
 
-        for (uint32_t length : lengths) {
-            uint8_t        storage[rx_ring_allocation]{};
-            rx_ring        ring;
-            const uint16_t hardware_cursor = 64;
+        for (u32 length : lengths) {
+            u8 storage[rx_ring_allocation]{};
+
+            rx_ring ring;
+
+            const u16 hardware_cursor = 64;
 
             ring.reset(storage, 0);
-            write_header(storage, 0, rx_status_ok, static_cast<uint16_t>(length));
+            write_header(storage, 0, rx_status_ok, static_cast<u16>(length));
 
             unsigned       deliveries = 0;
             unsigned       drops      = 0;
             const unsigned serviced   = drain_rx(
                 ring, hardware_cursor, rx_drain_limit,
                 [&deliveries](const rx_packet&) { ++deliveries; },
-                [&drops](uint16_t cursor, bool dropped) {
+                [&drops](u16 cursor, bool dropped) {
                     assert(dropped);
                     assert(cursor == hardware_cursor);
 
@@ -198,29 +200,30 @@ namespace {
     }
 
     void test_malformed_status_skips_to_aligned_next() {
-        const uint16_t statuses[] = {
+        const u16 statuses[] = {
             0,
-            static_cast<uint16_t>(rx_status_ok | rx_status_frame_alignment),
+            static_cast<u16>(rx_status_ok | rx_status_frame_alignment),
         };
 
-        for (uint16_t status : statuses) {
-            uint8_t        storage[rx_ring_allocation]{};
-            rx_ring        ring;
-            const uint16_t malformed_cursor = 32;
-            const uint16_t valid_cursor     = 48;
-            const uint16_t hardware_cursor  = 64;
-            const uint8_t  payload[]        = {1, 2, 3, 4, 5, 6, 7, 8};
-            const uint8_t  crc[]            = {9, 10, 11, 12};
+        for (u16 status : statuses) {
+            u8 storage[rx_ring_allocation]{};
+
+            rx_ring ring;
+
+            const u16 malformed_cursor = 32;
+            const u16 valid_cursor     = 48;
+            const u16 hardware_cursor  = 64;
+            const u8  payload[]        = {1, 2, 3, 4, 5, 6, 7, 8};
+            const u8  crc[]            = {9, 10, 11, 12};
 
             ring.reset(storage, malformed_cursor);
             write_header(storage, malformed_cursor, status, 12);
             write_header(storage, valid_cursor, rx_status_ok, 12);
-            write_ring(storage, static_cast<uint16_t>(valid_cursor + rx_header_size),
-                       payload, sizeof payload);
-            write_ring(
-                storage,
-                static_cast<uint16_t>(valid_cursor + rx_header_size + sizeof payload),
-                crc, sizeof crc);
+            write_ring(storage, static_cast<u16>(valid_cursor + rx_header_size), payload,
+                       sizeof payload);
+            write_ring(storage,
+                       static_cast<u16>(valid_cursor + rx_header_size + sizeof payload),
+                       crc, sizeof crc);
 
             unsigned       deliveries = 0;
             unsigned       drops      = 0;
@@ -232,13 +235,13 @@ namespace {
                     assert(packet.view.first.data ==
                              storage + valid_cursor + rx_header_size);
 
-                    for (uint16_t index = 0; index < sizeof payload; ++index) {
+                    for (u16 index = 0; index < sizeof payload; ++index) {
                         assert(packet.view.first.data[index] == payload[index]);
                     }
 
                     ++deliveries;
                 },
-                [&drops](uint16_t cursor, bool dropped) {
+                [&drops](u16 cursor, bool dropped) {
                     if (dropped) {
                         assert(cursor == valid_cursor);
 
@@ -254,27 +257,27 @@ namespace {
     }
 
     void test_malformed_skip_spanning_wrap_preserves_following_packet() {
-        uint8_t        storage[rx_ring_allocation]{};
-        rx_ring        ring;
-        const uint16_t malformed_cursor  = static_cast<uint16_t>(rx_ring_size - 8);
-        const uint16_t valid_cursor      = 8;
-        const uint16_t hardware_cursor   = 20;
-        const uint8_t  wrapped_payload[] = {0x10, 0x11, 0x12, 0x13,
-                                            0x14, 0x15, 0x16, 0x17};
-        const uint8_t  valid_payload[]   = {0x20, 0x21, 0x22, 0x23};
-        const uint8_t  crc[]             = {9, 10, 11, 12};
+        u8 storage[rx_ring_allocation]{};
+
+        rx_ring ring;
+
+        const u16 malformed_cursor  = static_cast<u16>(rx_ring_size - 8);
+        const u16 valid_cursor      = 8;
+        const u16 hardware_cursor   = 20;
+        const u8  wrapped_payload[] = {0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17};
+        const u8  valid_payload[]   = {0x20, 0x21, 0x22, 0x23};
+        const u8  crc[]             = {9, 10, 11, 12};
 
         ring.reset(storage, malformed_cursor);
         write_header(storage, malformed_cursor, 0, 12);
-        write_ring(storage, static_cast<uint16_t>(malformed_cursor + rx_header_size),
+        write_ring(storage, static_cast<u16>(malformed_cursor + rx_header_size),
                    wrapped_payload, sizeof wrapped_payload);
         write_header(storage, valid_cursor, rx_status_ok, 8);
-        write_ring(storage, static_cast<uint16_t>(valid_cursor + rx_header_size),
+        write_ring(storage, static_cast<u16>(valid_cursor + rx_header_size),
                    valid_payload, sizeof valid_payload);
-        write_ring(
-            storage,
-            static_cast<uint16_t>(valid_cursor + rx_header_size + sizeof valid_payload),
-            crc, sizeof crc);
+        write_ring(storage,
+                   static_cast<u16>(valid_cursor + rx_header_size + sizeof valid_payload),
+                   crc, sizeof crc);
 
         unsigned       deliveries = 0;
         unsigned       drops      = 0;
@@ -283,13 +286,13 @@ namespace {
             [&deliveries, &valid_payload](const rx_packet& packet) {
                 assert(packet.view.length == sizeof valid_payload);
 
-                for (uint16_t index = 0; index < sizeof valid_payload; ++index) {
+                for (u16 index = 0; index < sizeof valid_payload; ++index) {
                     assert(packet.view.first.data[index] == valid_payload[index]);
                 }
 
                 ++deliveries;
             },
-            [&drops](uint16_t cursor, bool dropped) {
+            [&drops](u16 cursor, bool dropped) {
                 if (dropped) {
                     assert(cursor == 8);
 
@@ -304,16 +307,18 @@ namespace {
     }
 
     void test_malformed_recovery_publishes_capr() {
-        uint8_t        storage[rx_ring_allocation]{};
-        uint8_t        registers[0x100]{};
-        register_file  device_registers(registers, sizeof registers);
-        rx_ring        ring;
-        const uint16_t hardware_cursor = 64;
+        u8 storage[rx_ring_allocation]{};
+        u8 registers[0x100]{};
+
+        register_file device_registers(registers, sizeof registers);
+        rx_ring       ring;
+
+        const u16 hardware_cursor = 64;
 
         ring.reset(storage, 0);
         write_header(storage, 0, rx_status_ok, 0);
 
-        auto publish = [&device_registers](uint16_t cursor, bool dropped) {
+        auto publish = [&device_registers](u16 cursor, bool dropped) {
             assert(dropped);
             device_registers.write(device_registers.current_address,
                                    capr_for_cursor(cursor));
@@ -329,7 +334,8 @@ namespace {
     }
 
     void test_malformed_without_hardware_progress_advances_header() {
-        uint8_t storage[rx_ring_allocation]{};
+        u8 storage[rx_ring_allocation]{};
+
         rx_ring ring;
 
         ring.reset(storage, 0);
@@ -340,21 +346,23 @@ namespace {
     }
 
     void test_repeated_malformed_drain_is_bounded() {
-        uint8_t        storage[rx_ring_allocation]{};
-        rx_ring        ring;
-        const uint16_t hardware_cursor = static_cast<uint16_t>(rx_ring_size - 4);
+        u8 storage[rx_ring_allocation]{};
+
+        rx_ring ring;
+
+        const u16 hardware_cursor = static_cast<u16>(rx_ring_size - 4);
 
         ring.reset(storage, 0);
 
-        for (uint32_t offset = 0; offset < rx_ring_size; offset += 16) {
-            write_header(storage, static_cast<uint16_t>(offset), 0, 12);
+        for (u32 offset = 0; offset < rx_ring_size; offset += 16) {
+            write_header(storage, static_cast<u16>(offset), 0, 12);
         }
 
         unsigned deliveries = 0;
         unsigned drops      = 0;
 
         auto deliver = [&deliveries](const rx_packet&) { ++deliveries; };
-        auto drop    = [&drops](uint16_t, bool dropped) {
+        auto drop    = [&drops](u16, bool dropped) {
             assert(dropped);
 
             ++drops;
@@ -411,17 +419,15 @@ int main() {
     test_intx_claim_rejects_invalid_line();
     test_named_register_access();
 
-    uint8_t        ring[rx_ring_allocation]{};
-    const uint16_t cursor    = static_cast<uint16_t>(rx_ring_size - 5);
-    const uint8_t  header[]  = {static_cast<uint8_t>(rx_status_ok), 0,
-                                static_cast<uint8_t>(12), 0};
-    const uint8_t  payload[] = {1, 2, 3, 4, 5, 6, 7, 8};
-    const uint8_t  crc[]     = {9, 10, 11, 12};
+    u8        ring[rx_ring_allocation]{};
+    const u16 cursor    = static_cast<u16>(rx_ring_size - 5);
+    const u8  header[]  = {static_cast<u8>(rx_status_ok), 0, static_cast<u8>(12), 0};
+    const u8  payload[] = {1, 2, 3, 4, 5, 6, 7, 8};
+    const u8  crc[]     = {9, 10, 11, 12};
 
     write_ring(ring, cursor, header, sizeof header);
-    write_ring(ring, static_cast<uint16_t>(cursor + sizeof header), payload,
-               sizeof payload);
-    write_ring(ring, static_cast<uint16_t>(cursor + sizeof header + sizeof payload), crc,
+    write_ring(ring, static_cast<u16>(cursor + sizeof header), payload, sizeof payload);
+    write_ring(ring, static_cast<u16>(cursor + sizeof header + sizeof payload), crc,
                sizeof crc);
 
     rx_packet packet{};
@@ -443,7 +449,7 @@ int main() {
 
     assert(inspect_rx_packet(ring, cursor, packet) == rx_inspect_result::empty);
 
-    bounded_spsc_queue<uint32_t, 4> deferred;
+    bounded_spsc_queue<u32, 4> deferred;
 
     assert(deferred.push(1));
     assert(deferred.push(2));
@@ -451,7 +457,7 @@ int main() {
     assert(deferred.push(4));
     assert(!deferred.push(5));
 
-    uint32_t value = 0;
+    u32 value = 0;
 
     assert(deferred.pop(value) && value == 1);
     assert(deferred.pop(value) && value == 2);
@@ -459,7 +465,7 @@ int main() {
     assert(deferred.pop(value) && value == 4);
     assert(!deferred.pop(value));
 
-    bounded_mpsc_queue<uint32_t, 4> pending;
+    bounded_mpsc_queue<u32, 4> pending;
 
     assert(pending.push(10));
     assert(pending.push(11));
