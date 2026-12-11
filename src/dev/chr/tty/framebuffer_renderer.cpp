@@ -64,18 +64,23 @@ namespace astia::dev {
              static_cast<u64>(ring_rows) * font.glyph_height() > canvas.height))
             ring_rows = 0;
 
-        _pixels        = static_cast<volatile u8*>(canvas.pixels);
-        _canvas        = canvas;
-        _font          = &font;
-        _columns       = columns;
-        _rows          = rows;
-        _cursor_column = 0;
-        _cursor_row    = 0;
-        _ring_rows     = ring_rows;
-        _scroll_base   = 0;
-        _row_bytes     = static_cast<usz>(canvas.pitch) * font.glyph_height();
-        _cursor_drawn  = false;
-        _escape_state  = escape_state::normal;
+        _pixels         = static_cast<volatile u8*>(canvas.pixels);
+        _canvas         = canvas;
+        _font           = &font;
+        _columns        = columns;
+        _rows           = rows;
+        _cursor_column  = 0;
+        _cursor_row     = 0;
+        _ring_rows      = ring_rows;
+        _scroll_base    = 0;
+        _row_bytes      = static_cast<usz>(canvas.pitch) * font.glyph_height();
+        _cursor_drawn   = false;
+        _escape_state   = escape_state::normal;
+        _scroll_top     = 0;
+        _scroll_bottom  = _rows - 1;
+        _cursor_visible = true;
+        _alt_screen     = false;
+        _utf8_remaining = 0;
 
         reset_attributes();
         reset_cells();
@@ -253,6 +258,9 @@ namespace astia::dev {
     }
 
     void framebuffer_renderer::show_cursor() {
+        if (!_cursor_visible)
+            return;
+
         if (_pixels == nullptr || _cursor_column >= _columns || _cursor_row >= _rows)
             return;
 
@@ -296,73 +304,389 @@ namespace astia::dev {
         }
     }
 
+    void framebuffer_renderer::index() {
+        if (_cursor_row == _scroll_bottom)
+            scroll_up(1);
+        else if (_cursor_row + 1 < _rows)
+            ++_cursor_row;
+    }
+
+    void framebuffer_renderer::reverse_index() {
+        if (_cursor_row == _scroll_top)
+            scroll_down(1);
+        else if (_cursor_row > 0)
+            --_cursor_row;
+    }
+
     void framebuffer_renderer::scroll() {
-        if (_rows == 0 || _font == nullptr)
+        scroll_up(1);
+    }
+
+    void framebuffer_renderer::scroll_up(u32 count) {
+        if (_rows == 0 || _font == nullptr || count == 0)
             return;
 
-        const u32 glyph_height = _font->glyph_height();
-        const usz stride       = static_cast<usz>(max_columns) * sizeof(cell);
+        const u32 bottom = min(_scroll_bottom, _rows - 1);
+        const u32 top    = min(_scroll_top, bottom);
+        const u32 height = bottom - top + 1;
 
-        if (_rows > 1)
-            __builtin_memmove(&_cells[0], &_cells[max_columns],
-                              static_cast<usz>(_rows - 1) * stride);
+        if (count > height)
+            count = height;
 
-        for (u32 column = 0; column < _columns; ++column) {
-            _cells[(_rows - 1) * max_columns + column] =
-                cell{' ', _foreground, _background};
-        }
+        const bool ring_region = _ring_rows != 0 && top == 0 && bottom == _rows - 1;
+        if (ring_region) {
+            for (u32 step = 0; step < count; ++step) {
+                if (++_scroll_base >= _ring_rows)
+                    _scroll_base = 0;
 
-        if (_ring_rows != 0) {
-            ++_scroll_base;
+                fill_row(ring_row(_rows - 1));
+            }
 
-            if (_scroll_base >= _ring_rows)
-                _scroll_base = 0;
-
-            fill_row(ring_row(_rows - 1));
-
-            // The display is taller than the text grid by a partial row. Clear
-            // the row just below the viewport so that margin stays blank.
             if (_rows < _ring_rows)
                 fill_row(ring_row(_rows));
 
-            _cursor_row = _rows - 1;
-
             if (_pan != nullptr)
                 _pan(_pan_context, static_cast<usz>(_scroll_base) * _row_bytes);
+        }
+
+        const usz stride = static_cast<usz>(max_columns) * sizeof(cell);
+
+        if (height > count)
+            __builtin_memmove(&_cells[top * max_columns],
+                              &_cells[(top + count) * max_columns],
+                              static_cast<usz>(height - count) * stride);
+
+        for (u32 row = bottom + 1 - count; row <= bottom; ++row) {
+            for (u32 column = 0; column < _columns; ++column) {
+                _cells[row * max_columns + column] = cell{' ', _foreground, _background};
+            }
+        }
+
+        if (ring_region)
+            return;
+
+        const u32 glyph_height = _font->glyph_height();
+
+        if (glyph_height != 0 &&
+            static_cast<u64>(bottom + 1) * glyph_height <= _canvas.height) {
+            copy_pixel_rows(top * glyph_height, (top + count) * glyph_height,
+                            (height - count) * glyph_height);
+            fill_pixel_rows((bottom + 1 - count) * glyph_height, count * glyph_height);
 
             return;
         }
 
-        if (glyph_height != 0 && _canvas.height >= glyph_height) {
-            const u32 text_rows = min(_rows, _canvas.height / glyph_height);
-            if (text_rows != 0) {
-                if (text_rows > 1)
-                    copy_pixel_rows(0, glyph_height, (text_rows - 1) * glyph_height);
+        for (u32 row = top; row <= bottom; ++row) {
+            for (u32 column = 0; column < _columns; ++column) {
+                draw_cell(column, row);
+            }
+        }
+    }
 
-                fill_pixel_rows((text_rows - 1) * glyph_height, glyph_height);
+    void framebuffer_renderer::scroll_down(u32 count) {
+        if (_rows == 0 || _font == nullptr || count == 0)
+            return;
 
-                _cursor_row = _rows - 1;
+        const u32 bottom = min(_scroll_bottom, _rows - 1);
+        const u32 top    = min(_scroll_top, bottom);
+        const u32 height = bottom - top + 1;
 
-                return;
+        if (count > height)
+            count = height;
+
+        const bool ring_region = _ring_rows != 0 && top == 0 && bottom == _rows - 1;
+        if (ring_region) {
+            for (u32 step = 0; step < count; ++step) {
+                _scroll_base = _scroll_base == 0 ? _ring_rows - 1 : _scroll_base - 1;
+
+                fill_row(ring_row(0));
+            }
+
+            if (_pan != nullptr)
+                _pan(_pan_context, static_cast<usz>(_scroll_base) * _row_bytes);
+        }
+
+        const usz stride = static_cast<usz>(max_columns) * sizeof(cell);
+
+        if (height > count)
+            __builtin_memmove(&_cells[(top + count) * max_columns],
+                              &_cells[top * max_columns],
+                              static_cast<usz>(height - count) * stride);
+
+        for (u32 row = top; row < top + count; ++row) {
+            for (u32 column = 0; column < _columns; ++column) {
+                _cells[row * max_columns + column] = cell{' ', _foreground, _background};
             }
         }
 
+        if (ring_region)
+            return;
+
+        const u32 glyph_height = _font->glyph_height();
+
+        if (glyph_height != 0 &&
+            static_cast<u64>(bottom + 1) * glyph_height <= _canvas.height) {
+            copy_pixel_rows((top + count) * glyph_height, top * glyph_height,
+                            (height - count) * glyph_height);
+            fill_pixel_rows(top * glyph_height, count * glyph_height);
+
+            return;
+        }
+
+        for (u32 row = top; row <= bottom; ++row) {
+            for (u32 column = 0; column < _columns; ++column) {
+                draw_cell(column, row);
+            }
+        }
+    }
+
+    void framebuffer_renderer::insert_lines(u32 count) {
+        if (_cursor_row < _scroll_top || _cursor_row > _scroll_bottom)
+            return;
+
+        count = min(count, _scroll_bottom - _cursor_row + 1);
+
+        const u32 rows   = _scroll_bottom - _cursor_row + 1 - count;
+        const usz stride = static_cast<usz>(max_columns) * sizeof(cell);
+
+        if (rows != 0)
+            __builtin_memmove(&_cells[(_cursor_row + count) * max_columns],
+                              &_cells[_cursor_row * max_columns],
+                              static_cast<usz>(rows) * stride);
+
+        for (u32 row = _cursor_row; row < _cursor_row + count; ++row) {
+            for (u32 column = 0; column < _columns; ++column) {
+                _cells[row * max_columns + column] = cell{' ', _foreground, _background};
+            }
+        }
+
+        const u32 glyph_height = _font->glyph_height();
+
+        if (glyph_height != 0 &&
+            static_cast<u64>(_scroll_bottom + 1) * glyph_height <= _canvas.height) {
+            copy_pixel_rows((_cursor_row + count) * glyph_height,
+                            _cursor_row * glyph_height, rows * glyph_height);
+            fill_pixel_rows(_cursor_row * glyph_height, count * glyph_height);
+
+            return;
+        }
+
+        for (u32 row = _cursor_row; row <= _scroll_bottom; ++row) {
+            for (u32 column = 0; column < _columns; ++column) {
+                draw_cell(column, row);
+            }
+        }
+    }
+
+    void framebuffer_renderer::delete_lines(u32 count) {
+        if (_cursor_row < _scroll_top || _cursor_row > _scroll_bottom)
+            return;
+
+        count = min(count, _scroll_bottom - _cursor_row + 1);
+
+        const u32 rows   = _scroll_bottom - _cursor_row + 1 - count;
+        const usz stride = static_cast<usz>(max_columns) * sizeof(cell);
+
+        if (rows != 0)
+            __builtin_memmove(&_cells[_cursor_row * max_columns],
+                              &_cells[(_cursor_row + count) * max_columns],
+                              static_cast<usz>(rows) * stride);
+
+        for (u32 row = _scroll_bottom + 1 - count; row <= _scroll_bottom; ++row) {
+            for (u32 column = 0; column < _columns; ++column) {
+                _cells[row * max_columns + column] = cell{' ', _foreground, _background};
+            }
+        }
+
+        const u32 glyph_height = _font->glyph_height();
+
+        if (glyph_height != 0 &&
+            static_cast<u64>(_scroll_bottom + 1) * glyph_height <= _canvas.height) {
+            copy_pixel_rows(_cursor_row * glyph_height,
+                            (_cursor_row + count) * glyph_height, rows * glyph_height);
+            fill_pixel_rows((_scroll_bottom + 1 - count) * glyph_height,
+                            count * glyph_height);
+
+            return;
+        }
+
+        for (u32 row = _cursor_row; row <= _scroll_bottom; ++row) {
+            for (u32 column = 0; column < _columns; ++column) {
+                draw_cell(column, row);
+            }
+        }
+    }
+
+    void framebuffer_renderer::insert_characters(u32 count) {
+        count = min(count, _columns - _cursor_column);
+        if (count == 0)
+            return;
+
+        cell* row = &_cells[_cursor_row * max_columns];
+
+        __builtin_memmove(&row[_cursor_column + count], &row[_cursor_column],
+                          static_cast<usz>(_columns - _cursor_column - count) *
+                              sizeof(cell));
+
+        for (u32 column = _cursor_column; column < _cursor_column + count; ++column) {
+            row[column] = cell{' ', _foreground, _background};
+        }
+
+        for (u32 column = _cursor_column; column < _columns; ++column) {
+            draw_cell(column, _cursor_row);
+        }
+    }
+
+    void framebuffer_renderer::delete_characters(u32 count) {
+        count = min(count, _columns - _cursor_column);
+        if (count == 0)
+            return;
+
+        cell* row = &_cells[_cursor_row * max_columns];
+
+        __builtin_memmove(&row[_cursor_column], &row[_cursor_column + count],
+                          static_cast<usz>(_columns - _cursor_column - count) *
+                              sizeof(cell));
+
+        for (u32 column = _columns - count; column < _columns; ++column) {
+            row[column] = cell{' ', _foreground, _background};
+        }
+
+        for (u32 column = _cursor_column; column < _columns; ++column) {
+            draw_cell(column, _cursor_row);
+        }
+    }
+
+    void framebuffer_renderer::erase_characters(u32 count) {
+        count = min(count, _columns - _cursor_column);
+
+        cell* row = &_cells[_cursor_row * max_columns];
+
+        for (u32 column = _cursor_column; column < _cursor_column + count; ++column) {
+            row[column] = cell{' ', _foreground, _background};
+
+            draw_cell(column, _cursor_row);
+        }
+    }
+
+    void framebuffer_renderer::set_scroll_region(u32 top, u32 bottom) {
+        if (bottom >= _rows)
+            bottom = _rows - 1;
+
+        if (top >= bottom) {
+            top    = 0;
+            bottom = _rows - 1;
+        }
+
+        _scroll_top    = top;
+        _scroll_bottom = bottom;
+
+        _cursor_row    = 0;
+        _cursor_column = 0;
+    }
+
+    void framebuffer_renderer::save_cursor() {
+        _saved_row           = _cursor_row;
+        _saved_column        = _cursor_column;
+        _saved_foreground    = _foreground;
+        _saved_background    = _background;
+        _saved_scroll_top    = _scroll_top;
+        _saved_scroll_bottom = _scroll_bottom;
+    }
+
+    void framebuffer_renderer::restore_cursor() {
+        _cursor_row    = min(_saved_row, _rows - 1);
+        _cursor_column = min(_saved_column, _columns - 1);
+        _foreground    = _saved_foreground;
+        _background    = _saved_background;
+        _scroll_top    = min(_saved_scroll_top, _rows - 1);
+        _scroll_bottom = min(_saved_scroll_bottom, _rows - 1);
+    }
+
+    void framebuffer_renderer::enter_alt_screen() {
+        if (_alt_screen)
+            return;
+
+        _alt_saved_row        = _cursor_row;
+        _alt_saved_column     = _cursor_column;
+        _alt_saved_foreground = _foreground;
+        _alt_saved_background = _background;
+        _alt_screen           = true;
+
+        __builtin_memcpy(_saved_cells, _cells, sizeof _cells);
+
+        for (u32 row = 0; row < _rows; ++row) {
+            for (u32 column = 0; column < _columns; ++column) {
+                _cells[row * max_columns + column] = cell{' ', _foreground, _background};
+            }
+        }
+
+        _scroll_top    = 0;
+        _scroll_bottom = _rows - 1;
+        _cursor_row    = 0;
+        _cursor_column = 0;
+
+        repaint();
+    }
+
+    void framebuffer_renderer::leave_alt_screen() {
+        if (!_alt_screen)
+            return;
+
+        __builtin_memcpy(_cells, _saved_cells, sizeof _cells);
+
+        _alt_screen    = false;
+        _cursor_row    = min(_alt_saved_row, _rows - 1);
+        _cursor_column = min(_alt_saved_column, _columns - 1);
+        _foreground    = _alt_saved_foreground;
+        _background    = _alt_saved_background;
+
+        repaint();
+    }
+
+    void framebuffer_renderer::repaint() {
         for (u32 row = 0; row < _rows; ++row) {
             for (u32 column = 0; column < _columns; ++column) {
                 draw_cell(column, row);
             }
         }
+    }
 
-        _cursor_row = _rows - 1;
+    void framebuffer_renderer::control(u8 byte) {
+        if (byte == '\n') {
+            newline();
+        }
+        else if (byte == '\r') {
+            _cursor_column = 0;
+        }
+        else if (byte == '\b') {
+            if (_cursor_column != 0)
+                --_cursor_column;
+        }
+        else if (byte == '\t') {
+            _cursor_column = min((_cursor_column + 8) & ~7u, _columns - 1);
+        }
+    }
+
+    void framebuffer_renderer::private_mode(bool enabled) {
+        for (u32 index = 0; index < _csi_count; ++index) {
+            if (_csi_values[index] == 25) {
+                _cursor_visible = enabled;
+            }
+            else if (_csi_values[index] == 47 || _csi_values[index] == 1047 ||
+                     _csi_values[index] == 1049) {
+                if (enabled)
+                    enter_alt_screen();
+                else
+                    leave_alt_screen();
+            }
+        }
     }
 
     void framebuffer_renderer::newline() {
         _cursor_column = 0;
 
-        ++_cursor_row;
-
-        if (_cursor_row >= _rows)
-            scroll();
+        index();
     }
 
     void framebuffer_renderer::put_character(u8 byte) {
@@ -400,26 +724,51 @@ namespace astia::dev {
                 return;
             }
 
+            u32 skip = 0;
+
             for (u32 i = 0; i < _csi_count; ++i) {
                 const u32 value = _csi_values[i];
-                if (value == 0)
+
+                if (skip != 0) {
+                    --skip;
+
+                    continue;
+                }
+
+                if (value == 0) {
                     reset_attributes();
-                else if (value == 1)
+                }
+                else if (value == 1) {
                     _foreground = static_cast<u8>(_foreground | 8);
-                else if (value == 22)
+                }
+                else if (value == 22) {
                     _foreground = static_cast<u8>(_foreground & 7);
-                else if (value >= 30 && value <= 37)
+                }
+                else if (value >= 30 && value <= 37) {
                     _foreground = ansi_colour(value);
-                else if (value >= 40 && value <= 47)
+                }
+                else if (value >= 40 && value <= 47) {
                     _background = ansi_colour(value - 10);
-                else if (value >= 90 && value <= 97)
+                }
+                else if (value >= 90 && value <= 97) {
                     _foreground = ansi_colour(value);
-                else if (value >= 100 && value <= 107)
+                }
+                else if (value >= 100 && value <= 107) {
                     _background = ansi_colour(value - 10);
-                else if (value == 39)
+                }
+                else if (value == 39) {
                     _foreground = 7;
-                else if (value == 49)
+                }
+                else if (value == 49) {
                     _background = 0;
+                }
+                else if (value == 38 || value == 48 || value == 58) {
+                    // Extended colour: consume its arguments instead of
+                    // reading them as attributes (38;5;1 is not bold).
+                    const u32 kind = i + 1 < _csi_count ? _csi_values[i + 1] : 0;
+
+                    skip = kind == 5 ? 2 : kind == 2 ? 4 : 1;
+                }
             }
         }
         else if (byte == 'J') {
@@ -473,6 +822,48 @@ namespace astia::dev {
         else if (byte == 'd') {
             _cursor_row = min(csi_parameter(0, 1) - 1, _rows - 1);
         }
+        else if (byte == 'E') {
+            _cursor_column = 0;
+            _cursor_row    = min(_cursor_row + csi_parameter(0, 1), _rows - 1);
+        }
+        else if (byte == 'F') {
+            _cursor_column = 0;
+            _cursor_row -= min(csi_parameter(0, 1), _cursor_row);
+        }
+        else if (byte == 'X') {
+            erase_characters(csi_parameter(0, 1));
+        }
+        else if (byte == '@') {
+            insert_characters(csi_parameter(0, 1));
+        }
+        else if (byte == 'P') {
+            delete_characters(csi_parameter(0, 1));
+        }
+        else if (byte == 'L') {
+            insert_lines(csi_parameter(0, 1));
+        }
+        else if (byte == 'M') {
+            delete_lines(csi_parameter(0, 1));
+        }
+        else if (byte == 'S') {
+            scroll_up(csi_parameter(0, 1));
+        }
+        else if (byte == 'T') {
+            scroll_down(csi_parameter(0, 1));
+        }
+        else if (byte == 'r') {
+            set_scroll_region(csi_parameter(0, 1) - 1, csi_parameter(1, _rows) - 1);
+        }
+        else if (byte == 's') {
+            save_cursor();
+        }
+        else if (byte == 'u') {
+            restore_cursor();
+        }
+        else if (byte == 'h' || byte == 'l') {
+            if (_csi_private)
+                private_mode(byte == 'h');
+        }
     }
 
     bool framebuffer_renderer::write_byte(u8 byte) {
@@ -499,6 +890,29 @@ namespace astia::dev {
                 _escape_state = escape_state::escape_intermediate;
             }
             else {
+                if (byte == '7') {
+                    save_cursor();
+                }
+                else if (byte == '8') {
+                    restore_cursor();
+                }
+                else if (byte == 'M') {
+                    reverse_index();
+                }
+                else if (byte == 'D') {
+                    index();
+                }
+                else if (byte == 'E') {
+                    _cursor_column = 0;
+
+                    index();
+                }
+                else if (byte == 'c') {
+                    reset_attributes();
+                    set_scroll_region(0, _rows - 1);
+                    clear_screen();
+                }
+
                 _escape_state = escape_state::normal;
             }
 
@@ -516,7 +930,7 @@ namespace astia::dev {
                 _csi_value      = min(_csi_value * 10 + byte - '0', 9999u);
                 _csi_have_value = true;
             }
-            else if (byte == ';') {
+            else if (byte == ';' || byte == ':') {
                 if (_csi_count < 8)
                     _csi_values[_csi_count++] = _csi_have_value ? _csi_value : 0;
 
@@ -534,6 +948,14 @@ namespace astia::dev {
             else if (byte >= 0x20 && byte <= 0x3f) {
                 // Another parameter or intermediate byte (':', '<', ' ', ...);
                 // the final byte still decides the sequence.
+            }
+            else if (byte < 0x20) {
+                // A control inside the sequence is executed and the sequence
+                // continues; ESC starts a new one.
+                if (byte == 0x1b)
+                    _escape_state = escape_state::escape;
+                else
+                    control(byte);
             }
             else {
                 _escape_state = escape_state::normal;
@@ -556,22 +978,33 @@ namespace astia::dev {
         case escape_state::normal:
         default:
             if (byte == 0x1b) {
-                _escape_state = escape_state::escape;
+                _utf8_remaining = 0;
+                _escape_state   = escape_state::escape;
             }
-            else if (byte == '\n') {
-                newline();
+            else if (byte < 0x20) {
+                control(byte);
             }
-            else if (byte == '\r') {
-                _cursor_column = 0;
+            else if (byte == 0x7f) {
+                // DEL is not printable.
             }
-            else if (byte == '\b') {
-                if (_cursor_column != 0)
-                    --_cursor_column;
+            else if (byte >= 0x80) {
+                // One placeholder per UTF-8 sequence instead of one per
+                // byte; the font has no Unicode glyphs yet.
+                if (_utf8_remaining != 0) {
+                    --_utf8_remaining;
+                }
+                else if (byte >= 0xc0) {
+                    if ((byte & 0xe0) == 0xc0)
+                        _utf8_remaining = 1;
+                    else if ((byte & 0xf0) == 0xe0)
+                        _utf8_remaining = 2;
+                    else if ((byte & 0xf8) == 0xf0)
+                        _utf8_remaining = 3;
+
+                    put_character('?');
+                }
             }
-            else if (byte == '\t') {
-                _cursor_column = min((_cursor_column + 8) & ~7u, _columns - 1);
-            }
-            else if (byte >= 0x20) {
+            else {
                 put_character(byte);
             }
 
