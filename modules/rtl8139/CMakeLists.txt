@@ -16,6 +16,7 @@ set(ASTIA_RTL8139_ABI_HEADERS
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/tx_request.hpp)
 
 set(ASTIA_RTL8139_SOURCES
+        rtl8139.cpp
         rtl8139_selftest.cpp
         drivers/rtl8139_driver.cpp)
 
