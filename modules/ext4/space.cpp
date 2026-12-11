@@ -343,8 +343,8 @@ namespace astia::ext4 {
                 units_per_group / 8 > 4096u)
                 return false;
 
-            const u64 base   = static_cast<u64>(v.first_data_block()) +
-                               static_cast<u64>(group) * per_group;
+            const u64 base = static_cast<u64>(v.first_data_block()) +
+                             static_cast<u64>(group) * per_group;
             const u64 blocks = v.blocks_count();
 
             if (base >= blocks)
@@ -564,7 +564,7 @@ namespace astia::ext4 {
     u32 space::alloc_group(bool inode_group) {
         const u32 groups = _v.group_count();
 
-        u32&      hint   = inode_group ? _inode_group : _block_group;
+        u32& hint = inode_group ? _inode_group : _block_group;
 
         if (groups == 0)
             return 0;
@@ -689,8 +689,8 @@ namespace astia::ext4 {
         if (!_v.read_group(group, descriptor))
             return false;
 
-        const u64 base      = static_cast<u64>(_v.first_data_block()) +
-                              static_cast<u64>(group) * _v.blocks_per_group();
+        const u64 base = static_cast<u64>(_v.first_data_block()) +
+                         static_cast<u64>(group) * _v.blocks_per_group();
         const u64 remaining = _v.blocks_count() - base;
         const u64 span      = remaining < _v.blocks_per_group()
                                   ? remaining
@@ -750,7 +750,7 @@ namespace astia::ext4 {
         const u32 first  = alloc_group(true);
 
         for (u32 i = 0; i < groups; ++i) {
-            const u32        group = (first + i) % groups;
+            const u32 group = (first + i) % groups;
 
             group_descriptor descriptor;
 
@@ -1033,8 +1033,8 @@ namespace astia::ext4 {
         if (!task_ok(co_await _v.read_group_async(group, descriptor, token)))
             co_return false;
 
-        const u64 base      = static_cast<u64>(_v.first_data_block()) +
-                              static_cast<u64>(group) * _v.blocks_per_group();
+        const u64 base = static_cast<u64>(_v.first_data_block()) +
+                         static_cast<u64>(group) * _v.blocks_per_group();
         const u64 remaining = _v.blocks_count() - base;
         const u64 span      = remaining < _v.blocks_per_group()
                                   ? remaining
@@ -1096,7 +1096,7 @@ namespace astia::ext4 {
         const u32 first  = alloc_group(true);
 
         for (u32 i = 0; i < groups; ++i) {
-            const u32        group = (first + i) % groups;
+            const u32 group = (first + i) % groups;
 
             group_descriptor descriptor;
 

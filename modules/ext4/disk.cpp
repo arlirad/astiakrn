@@ -2220,7 +2220,7 @@ namespace astia::ext4 {
 
             io_scatter entries[window]{};
 
-            u64        bytes = 0;
+            u64 bytes = 0;
 
             for (u32 i = 0; i < chunk; ++i) {
                 u64 offset = 0;
@@ -2271,7 +2271,7 @@ namespace astia::ext4 {
 
             io_scatter entries[window]{};
 
-            u64        bytes = 0;
+            u64 bytes = 0;
 
             for (u32 i = 0; i < chunk; ++i) {
                 if (blocks[base + i] >= _sb.blocks_count())

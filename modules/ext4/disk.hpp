@@ -145,7 +145,7 @@ namespace astia::ext4 {
     bool mmp_writer_active(u32 sequence, u64 time, u16 interval, u64 now, bool have_now);
 
     using io_read_fn  = core::task<i64> (*)(void* context, void* buffer, u32 length,
-                                            u64 offset, core::cltoken token);
+                                           u64 offset, core::cltoken token);
     using io_write_fn = core::task<i64> (*)(void* context, const void* buffer, u32 length,
                                             u64 offset, core::cltoken token);
 

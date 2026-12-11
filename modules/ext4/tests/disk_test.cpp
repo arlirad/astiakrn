@@ -505,7 +505,7 @@ namespace {
         // A fresh allocator starts its rotor at group 0, where the corrupted
         // bitmap is, so the refusal is what this checks - not where the
         // long-lived allocator happens to point after the churn above.
-        space      fresh_allocator(volume);
+        space fresh_allocator(volume);
 
         const bool inode_refused =
             !fresh_allocator.alloc_inode(node_type_sync::regular, fresh);
