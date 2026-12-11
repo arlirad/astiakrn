@@ -331,6 +331,8 @@ namespace astia::io::aio::ring {
             cleanup.entries[i] = static_cast<mm::iovec&&>(op.entries);
             cleanup.handles[i] = static_cast<mm::shptr<fs::open_file>&&>(op.handle);
 
+            parked_total.fetch_sub(1, memory_order::release);
+
             op.clear();
         }
     }
@@ -361,7 +363,11 @@ namespace astia::io::aio::ring {
 
         slot.detached_ops.store(0, memory_order::relaxed);
 
-        slot.detached_head    = nullptr;
+        slot.detached_head = nullptr;
+
+        if (slot.detached_reclaim)
+            reclaim_pending.fetch_sub(1, memory_order::release);
+
         slot.detached_reclaim = false;
 
         for (u32 i = 0; i < aio::kernel_ring_max_entries; ++i) {

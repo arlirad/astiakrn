@@ -22,6 +22,12 @@ namespace astia::io::aio::runner {
 }
 
 namespace astia::io::aio::ring {
+    /// Global discovery counters for the deferred-ready scan: a nonzero value
+    /// means some ring may need servicing, so the common idle submit skips the
+    /// ring-pool walk (and its locks) entirely.
+    inline astia::atomic<u32> parked_total{0};
+    inline astia::atomic<u32> reclaim_pending{0};
+
     inline constexpr u32 slot_count = resource_limits::queue::aio_ring_slots;
     inline constexpr u32 parked_slot_count =
         resource_limits::queue::aio_parked_operations;
@@ -232,6 +238,25 @@ namespace astia::io::aio::ring {
 
     long map_ring_for_user(ring_slot& slot, u32 index, proc::process* owner, u64* out);
     void unmap_ring_user(ring_slot& slot, proc::process* owner);
+
+    /// Claim a parked-operation slot on `slot` and account it globally, so
+    /// the deferred-ready scan can skip rings with nothing parked.  Returns
+    /// nullptr when every slot is in flight.  Caller holds the ring lock.
+    inline parked_op* acquire_park_slot(ring_slot& slot) {
+        for (u32 i = 0; i < parked_slot_count; ++i) {
+            if (slot.park[i].used)
+                continue;
+
+            slot.park[i].used = true;
+
+            parked_total.fetch_add(1, memory_order::release);
+
+            return &slot.park[i];
+        }
+
+        return nullptr;
+    }
+
     void detach_parked(ring_slot& slot, parked_cleanup& cleanup,
                        bool completed_only = false);
     void clear_slot(ring_slot& slot, parked_cleanup& cleanup);

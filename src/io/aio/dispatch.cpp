@@ -732,26 +732,15 @@ namespace astia::io::aio::dispatch {
             if (token.canceled())
                 return cq_post(ring, s.user_data, -ECANCELED);
 
-            parked_op* p = nullptr;
-
-            u32 park_index = 0;
-
-            for (u32 i = 0; i < parked_operation_slots; ++i) {
-                if (!slot.park[i].used) {
-                    p          = &slot.park[i];
-                    park_index = i;
-
-                    break;
-                }
-            }
-
+            parked_op* p = ring::acquire_park_slot(slot);
             if (p == nullptr) {
                 // Every slot is in flight.  Fail this op rather than stall
                 // the ring — same answer the pre-seam overflow gave.
                 return cq_post(ring, s.user_data, -EBUSY);
             }
 
-            p->used                  = true;
+            const u32 park_index = static_cast<u32>(p - slot.park);
+
             p->type                  = parked_op::kind::operation;
             p->done                  = false;
             p->resuming              = false;

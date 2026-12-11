@@ -235,8 +235,16 @@ namespace astia::io::aio {
     } // namespace
 
     void io_process_deferred_ready() {
-        reclaim_detached_slots();
+        // Discovery is lock-free: the counters are nonzero only while some
+        // ring has work the scans could act on, so an idle submit touches no
+        // ring-pool lock at all.
+        if (ring::reclaim_pending.load(astia::memory_order::acquire) != 0)
+            reclaim_detached_slots();
+
         service_ready_files();
+
+        if (ring::parked_total.load(astia::memory_order::acquire) == 0)
+            return;
 
         for (u32 i = 0; i < kernel_ring_slot_count; ++i) {
             // One pool lookup per ring, not per parked slot: taking the global
@@ -402,7 +410,11 @@ namespace astia::io::aio {
             pool_guard.release_lock();
 
             if (slot->detached_ops.load(astia::memory_order::acquire) != 0) {
-                slot->detached_reclaim = true;
+                if (!slot->detached_reclaim) {
+                    slot->detached_reclaim = true;
+
+                    ring::reclaim_pending.fetch_add(1, astia::memory_order::release);
+                }
 
                 continue;
             }
@@ -443,7 +455,11 @@ namespace astia::io::aio {
             pool_guard.release_lock();
 
             if (slot->detached_ops.load(astia::memory_order::acquire) != 0) {
-                slot->detached_reclaim = true;
+                if (!slot->detached_reclaim) {
+                    slot->detached_reclaim = true;
+
+                    ring::reclaim_pending.fetch_add(1, astia::memory_order::release);
+                }
 
                 continue;
             }
