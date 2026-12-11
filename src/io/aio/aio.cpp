@@ -239,19 +239,22 @@ namespace astia::io::aio {
         service_ready_files();
 
         for (u32 i = 0; i < kernel_ring_slot_count; ++i) {
+            // One pool lookup per ring, not per parked slot: taking the global
+            // pool lock for every (ring, slot) pair made an empty submit walk
+            // 1024 lock acquisitions before doing any work.
+            ring_guard pool_guard(g_ring_pool_lock);
+            ring_slot* slot_ptr = g_slots[i];
+
+            if (slot_ptr == nullptr || !slot_ptr->used || !slot_ptr->owner)
+                continue;
+
+            ring_slot& slot = *slot_ptr;
+
+            ring_guard ring_lock_guard(slot.lock);
+
+            pool_guard.release_lock();
+
             for (u32 p = 0; p < parked_operation_slots; ++p) {
-                ring_guard pool_guard(g_ring_pool_lock);
-                ring_slot* slot_ptr = g_slots[i];
-
-                if (slot_ptr == nullptr || !slot_ptr->used || !slot_ptr->owner)
-                    continue;
-
-                ring_slot& slot = *slot_ptr;
-
-                ring_guard ring_lock_guard(slot.lock);
-
-                pool_guard.release_lock();
-
                 parked_op& op = slot.park[p];
 
                 proc::process* owner = slot.owner.get();
@@ -271,9 +274,9 @@ namespace astia::io::aio {
                         dispatch::resume_parked(owner, rings_of(slot), op, &slot);
                     }
                 }
-
-                cq_retrigger(slot);
             }
+
+            cq_retrigger(slot);
         }
     }
 
