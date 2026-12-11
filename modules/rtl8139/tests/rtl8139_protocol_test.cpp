@@ -315,8 +315,8 @@ namespace {
 
         auto publish = [&device_registers](uint16_t cursor, bool dropped) {
             assert(dropped);
-            device_registers.write16(register_offset::current_address,
-                                     capr_for_cursor(cursor));
+            device_registers.write(device_registers.current_address,
+                                   capr_for_cursor(cursor));
         };
 
         (void) drain_rx(
@@ -324,7 +324,7 @@ namespace {
             [](const rx_packet&) { assert(false); }, publish);
 
         assert(ring.cursor() == hardware_cursor);
-        assert(device_registers.read16(register_offset::current_address) ==
+        assert(device_registers.read(device_registers.current_address) ==
                capr_for_cursor(hardware_cursor));
     }
 
@@ -384,20 +384,19 @@ void test_named_register_access() {
 
     registers[register_file::interrupt_status] = 0x1234;
 
-    assert(registers.read16(register_offset::interrupt_status) == 0x1234);
+    assert(registers.read(registers.interrupt_status) == 0x1234);
     assert(registers[register_file::interrupt_status] == 0x1234);
 
     registers[register_file::command] = 0x0c;
 
-    assert(registers.read8(register_offset::command) == 0x0c);
+    assert(registers.read(registers.command) == 0x0c);
 
-    registers.write32(register_offset::rx_config, 0x00000f00);
+    registers.write(registers.rx_config, 0x00000f00);
     assert(registers[register_file::rx_config] == 0x00000f00);
 }
 
 int main() {
     static_assert(rx_ring_pages == 3);
-    static_assert(sizeof(register_offset) == sizeof(uint16_t));
 
     assert(pci_match(nullptr) == false);
     test_rx_ownership();
