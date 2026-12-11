@@ -403,20 +403,10 @@ namespace astia::io::aio::dispatch {
         constexpr usz max_operation_bytes = ASTIA_AIO_MAX_OPERATION_BYTES;
 
         u64 poll_now_ns() {
-            const u64 hz = arch::timer_hz();
-            if (hz == 0)
-                return 0;
-
-            const u64 ticks    = arch::timer_ticks();
-            const u64 seconds  = ticks / hz;
-            const u64 fraction = (ticks % hz) * nanoseconds_per_second / hz;
-
-            if (seconds > UINT64_MAX / nanoseconds_per_second)
-                return UINT64_MAX;
-
-            const u64 whole = seconds * nanoseconds_per_second;
-
-            return whole > UINT64_MAX - fraction ? UINT64_MAX : whole + fraction;
+            // The nanosecond clock, not the 100 Hz tick: deadlines below one
+            // tick are only observable when the comparator and the deadline
+            // check read the same source.
+            return arch::timer_ns();
         }
 
         void arm_request_timeout(ring_slot* slot, parked_op& op) {
