@@ -42,20 +42,10 @@ namespace astia::io::aio::operations {
                 (absolute && view.deadline_or_ns() <= now))
                 co_return 0;
 
-            parked_op* p = nullptr;
-
-            for (u32 i = 0; i < parked_operation_slots; ++i) {
-                if (!slot.park[i].used) {
-                    p = &slot.park[i];
-
-                    break;
-                }
-            }
-
+            parked_op* p = ring::acquire_park_slot(slot);
             if (p == nullptr)
                 co_return -EBUSY;
 
-            p->used                 = true;
             p->type                 = parked_op::kind::operation;
             p->done                 = false;
             p->resuming             = false;
