@@ -159,6 +159,30 @@ namespace astia::arch::x86_64 {
             }
         }
 
+        // The firmware may place the boot image in memory it does not report
+        // as usable: the UKI is an EFI allocation, and the initrd (with every
+        // boot module) lives inside it.  The kernel reads that image through
+        // the direct map, so map its range explicitly.  It is RAM the kernel
+        // owns during boot, never device MMIO.
+        if (ctx.info->initrd.paddr != 0 && ctx.info->initrd.size != 0) {
+            const u64 base = ctx.info->initrd.paddr;
+
+            if (base > ~u64{0} - ctx.info->initrd.size)
+                co_return astia::error_t::eio;
+
+            const u64 first = base & ~mm::page_mask;
+            const u64 end =
+                align_up(base + ctx.info->initrd.size, static_cast<u64>(mm::page_size));
+
+            if (end < first)
+                co_return astia::error_t::eio;
+
+            for (u64 p = first; p < end; p += mm::page_size) {
+                if (!map.map_4k(kernel_base + p, p, rw))
+                    co_return astia::error_t::eio;
+            }
+        }
+
         if (ctx.info->framebuffer.valid()) {
             const u64 length = static_cast<u64>(ctx.info->framebuffer.pitch) *
                                ctx.info->framebuffer.height;
