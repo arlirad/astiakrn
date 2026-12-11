@@ -50,7 +50,7 @@ namespace astia::rtl8139 {
 
         reclaimed = 0;
 
-        uint8_t byte = 0;
+        u8 byte = 0;
 
         tx_request request{};
 
