@@ -210,6 +210,13 @@ namespace astia::io::aio::ring {
     }
 
     void parked_cleanup::release() {
+        if (pending == 0)
+            return;
+
+        // Claim the batch before releasing it: a detach that lands meanwhile
+        // leaves pending nonzero for the next release.
+        pending = 0;
+
         for (u32 i = 0; i < parked_slot_count; ++i) {
             entries[i].release();
 
@@ -330,6 +337,8 @@ namespace astia::io::aio::ring {
 
             cleanup.entries[i] = static_cast<mm::iovec&&>(op.entries);
             cleanup.handles[i] = static_cast<mm::shptr<fs::open_file>&&>(op.handle);
+
+            ++cleanup.pending;
 
             parked_total.fetch_sub(1, memory_order::release);
 
