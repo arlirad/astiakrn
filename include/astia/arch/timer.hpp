@@ -27,6 +27,11 @@ namespace astia::arch {
     /// Resolution of timer_ns() in nanoseconds (0 when there is no source).
     u32 timer_resolution_ns();
 
+    /// Program the timer for an absolute nanosecond deadline (0 clears it).
+    /// The periodic tick keeps its own deadline; whichever comes first fires.
+    /// A port without a one-shot comparator ignores it.
+    void arm_next_event(u64 deadline_ns);
+
     /// Which timer source drives timer_ticks(): the per-CPU LAPIC timer
     /// (SMP-scalable — one LAPIC per core) when bring-up calibrated it,
     /// the boot PIT otherwise, or the AArch64 EL1 physical timer's periodic

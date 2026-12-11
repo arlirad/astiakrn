@@ -4,6 +4,7 @@
 #include <astia/mm/heap.hpp>
 
 #include "../../dev/console.hpp"
+#include "../../sys/aio.hpp"
 #include "early_boot.hpp"
 #include "gic.hpp"
 #include "irq.hpp"
@@ -32,13 +33,19 @@ namespace astia::boot::aarch64::virt::early {
 
             const astia::u64 now = timer::now_ms();
 
-            (void) timer::account_tick(now);
-            (void) timer::dispatch_due(now);
-            notify_timer_tick();
+            if (timer::tick_due(now)) {
+                (void) timer::account_tick(now);
+                (void) timer::dispatch_due(now);
+                notify_timer_tick();
 
-            astia::u32 control = 0;
+                astia::u32 control = 0;
 
-            (void) timer::arm_interval(timer_interval_ticks, control);
+                (void) timer::arm_interval(timer_interval_ticks, control);
+            }
+            else {
+                // The comparator fired early for a parked operation.
+                astia::sys::io_poll_tick();
+            }
         }
 
         /// Heap backing pages are freshly allocated frames mapped into the

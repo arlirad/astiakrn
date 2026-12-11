@@ -465,6 +465,11 @@ namespace astia::arch {
         return hz == 0 ? 0 : (1'000'000'000u + hz - 1) / hz;
     }
 
+    void arm_next_event(u64) {
+        // The LAPIC timer stays periodic on this port; a one-shot deadline
+        // source is a separate change.
+    }
+
     namespace {
         constexpr u64 ioapic_fallback = 0xFEC00000;
         constexpr u32 ioapic_selector = 0x00;
