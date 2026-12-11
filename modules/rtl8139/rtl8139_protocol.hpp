@@ -1,6 +1,7 @@
 #pragma once
 
 #include <astia/common.hpp>
+#include <astia/dev/regs.hpp>
 #include <astia/hw/pci.hpp>
 #include <astia/net.hpp>
 
@@ -67,91 +68,59 @@ namespace astia::rtl8139 {
     constexpr uint32_t tx_status_own      = 1u << 13;
     constexpr uint32_t tx_status_abort    = 1u << 30;
 
-    constexpr uint16_t le16(const uint8_t* data) {
-        return static_cast<uint16_t>(data[0]) |
-               static_cast<uint16_t>(static_cast<uint16_t>(data[1]) << 8);
-    }
-
-    constexpr uint32_t le32(const uint8_t* data) {
-        return static_cast<uint32_t>(data[0]) | (static_cast<uint32_t>(data[1]) << 8) |
-               (static_cast<uint32_t>(data[2]) << 16) |
-               (static_cast<uint32_t>(data[3]) << 24);
-    }
-
-    constexpr void store_le16(uint8_t* data, uint16_t value) {
-        data[0] = static_cast<uint8_t>(value);
-        data[1] = static_cast<uint8_t>(value >> 8);
-    }
-
-    constexpr void store_le32(uint8_t* data, uint32_t value) {
-        data[0] = static_cast<uint8_t>(value);
-        data[1] = static_cast<uint8_t>(value >> 8);
-        data[2] = static_cast<uint8_t>(value >> 16);
-        data[3] = static_cast<uint8_t>(value >> 24);
-    }
-
     class register_file final {
-        volatile uint8_t* _base = nullptr;
-        uint64_t          _size = 0;
+        astia::dev::regs<uint8_t>  _base8;
+        astia::dev::regs<uint16_t> _base16;
+        astia::dev::regs<uint32_t> _base32;
+        uint64_t                   _size = 0;
 
         bool contains(register_offset offset, uint64_t width) const {
             const uint64_t value = static_cast<uint16_t>(offset);
 
-            return _base != nullptr && value <= _size && width <= _size - value;
+            return _base8.base() != nullptr && value <= _size && width <= _size - value;
         }
 
         public:
         register_file() = default;
 
-        register_file(volatile uint8_t* base, uint64_t size) : _base(base), _size(size) {}
+        register_file(volatile uint8_t* base, uint64_t size)
+            : _base8(base), _base16(base), _base32(base), _size(size) {}
 
         bool valid() const {
-            return _base != nullptr && _size >= 0x100;
+            return _base8.base() != nullptr && _size >= 0x100;
         }
 
         uint8_t read8(register_offset offset) const {
-            return contains(offset, 1) ? _base[static_cast<uint16_t>(offset)] : 0xff;
+            return contains(offset, 1) ? _base8[static_cast<uint16_t>(offset)] : 0xff;
         }
 
         uint16_t read16(register_offset offset) const {
             if (!contains(offset, 2))
                 return 0xffff;
 
-            const uint16_t address = static_cast<uint16_t>(offset);
-
-            return *reinterpret_cast<volatile const uint16_t*>(_base + address);
+            return _base16[static_cast<uint16_t>(offset)];
         }
 
         uint32_t read32(register_offset offset) const {
             if (!contains(offset, 4))
                 return 0xffffffffu;
 
-            const uint16_t address = static_cast<uint16_t>(offset);
-
-            return *reinterpret_cast<volatile const uint32_t*>(_base + address);
+            return _base32[static_cast<uint16_t>(offset)];
         }
 
         void write8(register_offset offset, uint8_t value) const {
             if (contains(offset, 1))
-                _base[static_cast<uint16_t>(offset)] = value;
+                _base8[static_cast<uint16_t>(offset)] = value;
         }
 
         void write16(register_offset offset, uint16_t value) const {
-            if (!contains(offset, 2))
-                return;
-
-            const uint16_t address = static_cast<uint16_t>(offset);
-
-            *reinterpret_cast<volatile uint16_t*>(_base + address) = value;
+            if (contains(offset, 2))
+                _base16[static_cast<uint16_t>(offset)] = value;
         }
 
         void write32(register_offset offset, uint32_t value) const {
-            if (!contains(offset, 4))
-                return;
-
-            const uint16_t address = static_cast<uint16_t>(offset);
-
-            *reinterpret_cast<volatile uint32_t*>(_base + address) = value;
+            if (contains(offset, 4))
+                _base32[static_cast<uint16_t>(offset)] = value;
         }
     };
 
