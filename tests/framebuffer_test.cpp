@@ -268,3 +268,241 @@ ASTIA_TEST(framebuffer_renderer_erases_display_from_the_cursor) {
     ASTIA_CHECK(pixel(pixels, 0, 0)[0] == 5);
     ASTIA_CHECK(pixel(pixels, 8, 0)[0] == 5);
 }
+
+ASTIA_TEST(framebuffer_renderer_switches_to_the_alternate_screen) {
+    fixture                          fixture;
+    astia::dev::psf_font             font;
+    astia::dev::framebuffer_renderer renderer;
+    astia::u8                        pixels[16 * 64]{};
+
+    ASTIA_CHECK(font.load({fixture.bytes, sizeof(fixture.bytes)}));
+    ASTIA_CHECK(attach(renderer, info(), pixels, font));
+
+    ASTIA_CHECK(renderer.write_byte('A'));
+    ASTIA_CHECK(pixel(pixels, 0, 0)[0] == 170);
+
+    const astia::u8 enter[] = {0x1b, '[', '?', '1', '0', '4', '9', 'h'};
+
+    for (astia::u8 byte : enter) {
+        ASTIA_CHECK(renderer.write_byte(byte));
+    }
+
+    ASTIA_CHECK(pixel(pixels, 0, 0)[0] == 5);
+    ASTIA_CHECK(renderer.write_byte('A'));
+    ASTIA_CHECK(pixel(pixels, 0, 0)[0] == 170);
+
+    const astia::u8 leave[] = {0x1b, '[', '?', '1', '0', '4', '9', 'l'};
+
+    for (astia::u8 byte : leave) {
+        ASTIA_CHECK(renderer.write_byte(byte));
+    }
+
+    // The primary screen and the cursor come back.
+    ASTIA_CHECK(pixel(pixels, 0, 0)[0] == 170);
+    ASTIA_CHECK(renderer.cursor_column() == 1);
+}
+
+ASTIA_TEST(framebuffer_renderer_inserts_deletes_and_erases_characters) {
+    fixture              fixture;
+    astia::dev::psf_font font;
+    astia::u8            pixels[16 * 64]{};
+
+    ASTIA_CHECK(font.load({fixture.bytes, sizeof(fixture.bytes)}));
+
+    {
+        // Erase one character under the cursor: the neighbour stays.
+        astia::dev::framebuffer_renderer renderer;
+
+        ASTIA_CHECK(attach(renderer, info(), pixels, font));
+        ASTIA_CHECK(renderer.write_byte('A'));
+        ASTIA_CHECK(renderer.write_byte('A'));
+
+        const astia::u8 home[]  = {0x1b, '[', 'H'};
+        const astia::u8 erase[] = {0x1b, '[', '1', 'X'};
+
+        for (astia::u8 byte : home) {
+            ASTIA_CHECK(renderer.write_byte(byte));
+        }
+
+        for (astia::u8 byte : erase) {
+            ASTIA_CHECK(renderer.write_byte(byte));
+        }
+
+        ASTIA_CHECK(pixel(pixels, 0, 0)[0] == 5);
+        ASTIA_CHECK(pixel(pixels, 8, 0)[0] == 170);
+    }
+
+    {
+        // Insert shifts the existing cell right.
+        astia::dev::framebuffer_renderer renderer;
+
+        for (astia::usz i = 0; i < sizeof pixels; ++i) {
+            pixels[i] = 0;
+        }
+
+        ASTIA_CHECK(attach(renderer, info(), pixels, font));
+        ASTIA_CHECK(renderer.write_byte('A'));
+
+        const astia::u8 home[]   = {0x1b, '[', 'H'};
+        const astia::u8 insert[] = {0x1b, '[', '1', '@'};
+
+        for (astia::u8 byte : home) {
+            ASTIA_CHECK(renderer.write_byte(byte));
+        }
+
+        for (astia::u8 byte : insert) {
+            ASTIA_CHECK(renderer.write_byte(byte));
+        }
+
+        ASTIA_CHECK(pixel(pixels, 0, 0)[0] == 5);
+        ASTIA_CHECK(pixel(pixels, 8, 0)[0] == 170);
+    }
+
+    {
+        // Delete pulls the next cell left.
+        astia::dev::framebuffer_renderer renderer;
+
+        for (astia::usz i = 0; i < sizeof pixels; ++i) {
+            pixels[i] = 0;
+        }
+
+        ASTIA_CHECK(attach(renderer, info(), pixels, font));
+        ASTIA_CHECK(renderer.write_byte('A'));
+        ASTIA_CHECK(renderer.write_byte('A'));
+
+        const astia::u8 home[]   = {0x1b, '[', 'H'};
+        const astia::u8 remove[] = {0x1b, '[', '1', 'P'};
+
+        for (astia::u8 byte : home) {
+            ASTIA_CHECK(renderer.write_byte(byte));
+        }
+
+        for (astia::u8 byte : remove) {
+            ASTIA_CHECK(renderer.write_byte(byte));
+        }
+
+        ASTIA_CHECK(pixel(pixels, 0, 0)[0] == 170);
+        ASTIA_CHECK(pixel(pixels, 8, 0)[0] == 5);
+    }
+}
+
+ASTIA_TEST(framebuffer_renderer_consumes_extended_colour_arguments) {
+    fixture                          fixture;
+    astia::dev::psf_font             font;
+    astia::dev::framebuffer_renderer renderer;
+    astia::u8                        pixels[16 * 64]{};
+
+    ASTIA_CHECK(font.load({fixture.bytes, sizeof(fixture.bytes)}));
+    ASTIA_CHECK(attach(renderer, info(), pixels, font));
+
+    // 38;5;1 selects a palette colour, it does not mean bold.
+    const astia::u8 indexed[] = {0x1b, '[', '3', '8', ';', '5', ';', '1', 'm'};
+
+    for (astia::u8 byte : indexed) {
+        ASTIA_CHECK(renderer.write_byte(byte));
+    }
+
+    ASTIA_CHECK(renderer.foreground() == 7);
+
+    const astia::u8 truecolour[] = {0x1b, '[', '4', '8', ';', '2', ';',
+                                    '1',  ';', '2', ';', '3', 'm'};
+
+    for (astia::u8 byte : truecolour) {
+        ASTIA_CHECK(renderer.write_byte(byte));
+    }
+
+    ASTIA_CHECK(renderer.background() == 0);
+
+    const astia::u8 bold[] = {0x1b, '[', '1', 'm'};
+
+    for (astia::u8 byte : bold) {
+        ASTIA_CHECK(renderer.write_byte(byte));
+    }
+
+    ASTIA_CHECK(renderer.foreground() == 15);
+}
+
+ASTIA_TEST(framebuffer_renderer_saves_and_restores_the_cursor) {
+    fixture                          fixture;
+    astia::dev::psf_font             font;
+    astia::dev::framebuffer_renderer renderer;
+    astia::u8                        pixels[16 * 64]{};
+
+    ASTIA_CHECK(font.load({fixture.bytes, sizeof(fixture.bytes)}));
+    ASTIA_CHECK(attach(renderer, info(), pixels, font));
+
+    ASTIA_CHECK(renderer.write_byte('A'));
+
+    const astia::u8 save[]    = {0x1b, '7'};
+    const astia::u8 move[]    = {0x1b, '[', '2', ';', '2', 'H'};
+    const astia::u8 restore[] = {0x1b, '8'};
+
+    for (astia::u8 byte : save) {
+        ASTIA_CHECK(renderer.write_byte(byte));
+    }
+
+    for (astia::u8 byte : move) {
+        ASTIA_CHECK(renderer.write_byte(byte));
+    }
+
+    ASTIA_CHECK(renderer.cursor_row() == 1 && renderer.cursor_column() == 1);
+
+    for (astia::u8 byte : restore) {
+        ASTIA_CHECK(renderer.write_byte(byte));
+    }
+
+    ASTIA_CHECK(renderer.cursor_row() == 0 && renderer.cursor_column() == 1);
+}
+
+ASTIA_TEST(framebuffer_renderer_ignores_del_and_groups_utf8) {
+    fixture                          fixture;
+    astia::dev::psf_font             font;
+    astia::dev::framebuffer_renderer renderer;
+    astia::u8                        pixels[16 * 64]{};
+
+    ASTIA_CHECK(font.load({fixture.bytes, sizeof(fixture.bytes)}));
+    ASTIA_CHECK(attach(renderer, info(), pixels, font));
+
+    ASTIA_CHECK(renderer.write_byte(0x7f));
+    ASTIA_CHECK(renderer.cursor_column() == 0 && renderer.cursor_row() == 0);
+
+    // Two bytes of one UTF-8 character produce one placeholder, not two.
+    ASTIA_CHECK(renderer.write_byte(0xc3));
+    ASTIA_CHECK(renderer.write_byte(0xa9));
+
+    ASTIA_CHECK(renderer.cursor_column() == 1 && renderer.cursor_row() == 0);
+}
+
+ASTIA_TEST(framebuffer_renderer_inserts_lines_inside_the_region) {
+    fixture                          fixture;
+    astia::dev::psf_font             font;
+    astia::dev::framebuffer_renderer renderer;
+    astia::u8                        pixels[16 * 64]{};
+
+    ASTIA_CHECK(font.load({fixture.bytes, sizeof(fixture.bytes)}));
+    ASTIA_CHECK(attach(renderer, info(), pixels, font));
+
+    ASTIA_CHECK(renderer.write_byte('A'));
+
+    const astia::u8 second_row[] = {0x1b, '[', '2', ';', '1', 'H'};
+
+    for (astia::u8 byte : second_row) {
+        ASTIA_CHECK(renderer.write_byte(byte));
+    }
+
+    ASTIA_CHECK(renderer.write_byte('A'));
+
+    const astia::u8 home[]   = {0x1b, '[', 'H'};
+    const astia::u8 insert[] = {0x1b, '[', '1', 'L'};
+
+    for (astia::u8 byte : home) {
+        ASTIA_CHECK(renderer.write_byte(byte));
+    }
+
+    for (astia::u8 byte : insert) {
+        ASTIA_CHECK(renderer.write_byte(byte));
+    }
+
+    ASTIA_CHECK(pixel(pixels, 0, 0)[0] == 5);
+    ASTIA_CHECK(pixel(pixels, 0, 8)[0] == 170);
+}
