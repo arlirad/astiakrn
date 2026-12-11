@@ -3,6 +3,7 @@
 #include <astia/api/errno.h>
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/spinlock_guard.hpp>
+#include <astia/arch/timer.hpp>
 #include <astia/atomic.hpp>
 #include <astia/core/spinlock.hpp>
 
@@ -334,11 +335,20 @@ namespace astia::io::aio {
     }
 
     void io_poll_tick() {
-        if (::astia::arch::timer_hz() == 0 || !ring::any_armed())
-            return;
+        if (::astia::arch::timer_hz() == 0 || !ring::any_armed()) {
+            astia::arch::arm_next_event(0);
 
-        const u64 now   = dispatch::poll_now_ns();
-        u64       rings = ring::armed_ring_bitmap();
+            return;
+        }
+
+        const u64 now      = dispatch::poll_now_ns();
+        u64       earliest = 0;
+        u64       rings    = ring::armed_ring_bitmap();
+
+        auto note = [&earliest](u64 deadline) {
+            if (deadline != 0 && (earliest == 0 || deadline < earliest))
+                earliest = deadline;
+        };
 
         while (rings != 0) {
             const u32 index = static_cast<u32>(__builtin_ctzll(rings));
@@ -390,10 +400,22 @@ namespace astia::io::aio {
                     op.operation->request().poll_wakeup(true);
                 }
 
+                if (op.sleeping && !op.sleep_ready)
+                    note(op.sleep_deadline);
+
+                if (op.timed)
+                    note(op.timeout_deadline);
+
+                if (op.poll_timed)
+                    note(op.poll_deadline);
+
                 if (!op.sleeping && !op.timed && !op.poll_timed)
                     ring::clear_armed(slot, p);
             }
         }
+
+        // Wake the timer at the earliest parked deadline, not just the tick.
+        astia::arch::arm_next_event(earliest);
 
         ::astia::arch::cpu::request_local_reschedule();
     }

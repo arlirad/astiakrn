@@ -390,6 +390,10 @@ namespace astia::arch {
         return astia::arch::aarch64::timer::now_ns();
     }
 
+    void arm_next_event(u64 deadline_ns) {
+        astia::arch::aarch64::timer::arm_next_event(deadline_ns);
+    }
+
     u32 timer_resolution_ns() {
         return astia::arch::aarch64::timer::resolution_ns();
     }
