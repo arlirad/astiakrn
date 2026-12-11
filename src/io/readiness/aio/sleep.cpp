@@ -1,3 +1,5 @@
+#include <astia/arch/timer.hpp>
+
 #include "../../aio/handler.hpp"
 #include "common.hpp"
 
@@ -81,6 +83,10 @@ namespace astia::io::aio::operations {
             p->operation->heap_owned(true);
             ring::note_armed(slot, static_cast<u32>(p - slot.park));
             ring::note_signalable(slot, static_cast<u32>(p - slot.park));
+
+            // Arm the comparator for this deadline instead of waiting for the
+            // next periodic tick.
+            astia::arch::arm_next_event(p->sleep_deadline);
 
             co_return aio_result::pending;
         }

@@ -226,6 +226,13 @@ namespace astia::arch::aarch64::timer {
         return true;
     }
 
+    /// True when a full tick period elapsed since the last accounted one:
+    /// an early fire for a parked deadline must not count a tick.
+    [[nodiscard]] inline bool tick_due(u64 now_ms) {
+        return timekeeping.active && now_ms >= timekeeping.last_tick_ms &&
+               now_ms - timekeeping.last_tick_ms >= tick_interval_ms;
+    }
+
     /// Convert a counter value to nanoseconds.  The division is split so the
     /// multiply cannot overflow for any u64 count.
     [[nodiscard]] constexpr bool count_to_ns(u64 count, u32 frequency_hz, u64& ns) {
@@ -252,6 +259,11 @@ namespace astia::arch::aarch64::timer {
     /// Monotonic nanoseconds read straight from CNTPCT: the 100 Hz tick
     /// service is for scheduling, not a time source.
     u64 now_ns();
+
+    /// Program the comparator for the earlier of the periodic tick and
+    /// `deadline_ns` (0 clears the event).  Does not advance the periodic
+    /// schedule: an early fire only services deadlines.
+    void arm_next_event(u64 deadline_ns);
 
     /// One CNTPCT step in nanoseconds, rounded up.
     u32 resolution_ns();
