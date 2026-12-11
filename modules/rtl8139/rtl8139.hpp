@@ -49,6 +49,28 @@ class rtl8139 final : public astia::net::netdev, public astia::dev::irqable {
     public:
     rtl8139() : astia::net::netdev("rtl8139", this) {}
 
+    void irq() override;
+
+    static void kick_tx(void* context);
+
+    int probe(astia::hw::pci_device* device);
+
+    int submit(const tx_request& request);
+
+    unsigned service_tx();
+
+    unsigned poll_completions();
+
+    int reset_process();
+
+    int detach_process();
+
+    int selftest();
+
+    void initialize();
+
+    astia::net::netdev* device();
+
     private:
     friend struct rtl8139_test_access;
 
@@ -101,27 +123,4 @@ class rtl8139 final : public astia::net::netdev, public astia::dev::irqable {
     void fail_attach();
 
     int attach(astia::hw::pci_device* device);
-
-    public:
-    void irq() override;
-
-    static void kick_tx(void* context);
-
-    int probe(astia::hw::pci_device* device);
-
-    int submit(const tx_request& request);
-
-    unsigned service_tx();
-
-    unsigned poll_completions();
-
-    int reset_process();
-
-    int detach_process();
-
-    int selftest();
-
-    void initialize();
-
-    astia::net::netdev* device();
 };
