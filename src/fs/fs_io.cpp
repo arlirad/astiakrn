@@ -87,8 +87,8 @@ namespace astia::fs {
 
                 buffer_at entries[window];
 
-                i64       requested = 0;
-                u64       position  = offset + static_cast<u64>(total);
+                i64 requested = 0;
+                u64 position  = offset + static_cast<u64>(total);
 
                 // Every entry of the window is submitted before any is
                 // served, so the offsets come from the requested lengths, not

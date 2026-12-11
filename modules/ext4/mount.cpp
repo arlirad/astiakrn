@@ -495,7 +495,7 @@ namespace astia::ext4 {
         i64 total = 0;
 
         for (u32 base = 0; base < count; base += window) {
-            const u32     chunk = count - base < window ? count - base : window;
+            const u32 chunk = count - base < window ? count - base : window;
 
             fs::buffer_at buffers[window]{};
 
@@ -544,7 +544,7 @@ namespace astia::ext4 {
         i64 total = 0;
 
         for (u32 base = 0; base < count; base += window) {
-            const u32     chunk = count - base < window ? count - base : window;
+            const u32 chunk = count - base < window ? count - base : window;
 
             fs::buffer_at buffers[window]{};
 
