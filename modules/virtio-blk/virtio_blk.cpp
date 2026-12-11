@@ -469,8 +469,7 @@ namespace {
                 (device_features_high & (1u << (feature_ring_reset - 32))) != 0 &&
                 common_cap.length >= 0x3a;
             flush_supported = (device_features_low & (1u << feature_blk_flush)) != 0;
-            write_supported =
-                flush_supported && (device_features_low & (1u << feature_blk_ro)) == 0;
+            write_supported = (device_features_low & (1u << feature_blk_ro)) == 0;
 
             common.write<uint32_t>(0x08, 0);
             common.write<uint32_t>(0x0c, accepted_low);
@@ -1126,7 +1125,7 @@ namespace {
         }
 
         long transfer(const void* buffer, unsigned length, uint64_t offset, bool write) {
-            if (!valid_transfer(length, offset, write) || (write && !flush_supported))
+            if (!valid_transfer(length, offset, write))
                 return write ? -30 : -22;
 
             dma request;
@@ -1291,8 +1290,7 @@ namespace {
 
             // A write (or flush) chain only makes the status byte
             // device-writable; its data descriptor is read by the device.
-            const unsigned expected_length =
-                (pending.flush || pending.write) ? 0 : pending.length;
+            const unsigned expected_length = pending.write ? 0 : pending.length;
 
             // OUT chains only make the status byte device-writable and some
             // devices report a zero used length for them; the status byte below
@@ -1319,18 +1317,6 @@ namespace {
 
                 if (pending.io->device_state() != nullptr)
                     pending.io->wake();
-
-                return 0;
-            }
-
-            if (!pending.flush) {
-                pending.flush         = true;
-                pending.status_offset = 16;
-                pending.hardware_done = false;
-
-                if (!enqueue(pending.request, pending.head, 0, 0, false, 16,
-                             _requestflush, 0))
-                    return complete_with_error(-5);
 
                 return 0;
             }
