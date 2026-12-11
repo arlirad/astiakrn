@@ -377,6 +377,22 @@ namespace {
     }
 }
 
+void test_named_register_access() {
+    alignas(4) unsigned char storage[0x100]{};
+
+    register_file registers{storage, sizeof storage};
+
+    registers[register_file::interrupt_status] = 0x1234;
+    assert(registers.read16(register_offset::interrupt_status) == 0x1234);
+    assert(registers[register_file::interrupt_status] == 0x1234);
+
+    registers[register_file::command] = 0x0c;
+    assert(registers.read8(register_offset::command) == 0x0c);
+
+    registers.write32(register_offset::rx_config, 0x00000f00);
+    assert(registers[register_file::rx_config] == 0x00000f00);
+}
+
 int main() {
     static_assert(rx_ring_pages == 3);
     static_assert(sizeof(register_offset) == sizeof(uint16_t));
@@ -392,6 +408,7 @@ int main() {
     test_tx_ownership();
     test_intx_teardown_refusal_is_sticky();
     test_intx_claim_rejects_invalid_line();
+    test_named_register_access();
 
     uint8_t        ring[rx_ring_allocation]{};
     const uint16_t cursor    = static_cast<uint16_t>(rx_ring_size - 5);
