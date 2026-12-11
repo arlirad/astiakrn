@@ -76,6 +76,13 @@ namespace astia::arch {
         // "kernel half" create() shares from a parent into a child.
         constexpr usz kernel_slot = 256;
 
+        /// Kernel-half translations come from tables shared by every address
+        /// space, so they are marked global: a CR3 write must not evict them.
+        /// The low half is process-private and stays non-global.
+        u64 with_kernel_global(usz slot, u64 leaf) {
+            return slot >= kernel_slot ? leaf | entry_global : leaf;
+        }
+
         // The one top-level slot each map keeps for itself: its entry points
         // back at the map's own root (recursive mapping; the window it opens
         // is arch::recursive_base). create() writes it after any parent copy,
@@ -653,7 +660,8 @@ namespace astia::arch {
             u64& pte = pt[pt_index(virt)];
 
             const u64 previous = pte;
-            const u64 leaf     = (phys & address_mask) | to_leaf(flags);
+            const u64 leaf =
+                with_kernel_global(slot, (phys & address_mask) | to_leaf(flags));
 
             pte = leaf;
 
@@ -711,7 +719,8 @@ namespace astia::arch {
             u64& pde = pd[pd_index(virt)];
 
             const u64 previous = pde;
-            const u64 leaf     = (phys & (~0ull << 21)) | to_leaf(flags) | entry_huge;
+            const u64 leaf     = with_kernel_global(slot, (phys & (~0ull << 21)) |
+                                                              to_leaf(flags) | entry_huge);
 
             if ((previous & entry_present) != 0 && (previous & entry_huge) == 0) {
                 return false; // a 4 KiB table already covers this 2 MiB slot.
@@ -837,7 +846,8 @@ namespace astia::arch {
             if ((previous & entry_present) == 0)
                 return false;
 
-            const u64 leaf = (previous & address_mask) | to_leaf(flags);
+            const u64 leaf =
+                with_kernel_global(slot, (previous & address_mask) | to_leaf(flags));
 
             pte = leaf;
 
@@ -981,8 +991,19 @@ namespace astia::arch {
     // recursive-window comparison reads back.
     void page_map::activate() const {
 #ifdef ASTIA_HOST_TEST
+        // Already running this root: writing it again would only model a
+        // TLB flush that the hardware does not need either.
+        if (host_active_roots[host_current_cpu] == _root)
+            return;
+
         host_active_roots[host_current_cpu] = _root;
 #else
+        // A CR3 write flushes the non-global TLB entries, so a switch between
+        // threads of one address space must not do it.  Reading CR3 back is
+        // cheap and keeps the same-root check exact (PCID bits masked).
+        if (installed_root() == _root)
+            return;
+
         // Publish the new root only after the register holds it: a shootdown
         // aimed at this CPU must not skip it while it still caches the old
         // address space's user translations. Interrupts stay masked across
