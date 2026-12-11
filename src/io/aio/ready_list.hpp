@@ -1,6 +1,7 @@
 #pragma once
 
 #include <astia/arch/spinlock_guard.hpp>
+#include <astia/atomic.hpp>
 #include <astia/common.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/fs/file.hpp>
@@ -33,11 +34,19 @@ namespace astia::io::aio {
                     return;
             }
 
-            if (_count < capacity)
+            if (_count < capacity) {
                 _entries[_count++] = device.weak();
+
+                _published.fetch_add(1, astia::memory_order::release);
+            }
         }
 
         void service() {
+            // Lock-free discovery: the counter is zero unless a note landed
+            // since the last drain, so the idle path never takes the lock.
+            if (_published.load(astia::memory_order::acquire) == 0)
+                return;
+
             mm::shptr<fs::file> ready[capacity]{};
 
             u32 count = 0;
@@ -54,6 +63,8 @@ namespace astia::io::aio {
                 }
 
                 _count = 0;
+
+                _published.store(0, astia::memory_order::release);
             }
 
             for (u32 i = 0; i < count; ++i) {
@@ -86,6 +97,9 @@ namespace astia::io::aio {
 
                 _count = 0;
             }
+
+            if (count == 0)
+                return;
 
             for (u32 i = 0; i < count; ++i) {
                 if (current[i] && !current[i]->pending().empty())
@@ -136,6 +150,7 @@ namespace astia::io::aio {
 
         private:
         mutable core::spinlock _lock;
+        astia::atomic<u32>     _published{0};
         mm::shweak<fs::file>   _entries[capacity]{};
         u32                    _count = 0;
     };
