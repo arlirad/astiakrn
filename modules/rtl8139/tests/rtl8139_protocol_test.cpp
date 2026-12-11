@@ -383,10 +383,12 @@ void test_named_register_access() {
     register_file registers{storage, sizeof storage};
 
     registers[register_file::interrupt_status] = 0x1234;
+
     assert(registers.read16(register_offset::interrupt_status) == 0x1234);
     assert(registers[register_file::interrupt_status] == 0x1234);
 
     registers[register_file::command] = 0x0c;
+
     assert(registers.read8(register_offset::command) == 0x0c);
 
     registers.write32(register_offset::rx_config, 0x00000f00);

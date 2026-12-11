@@ -1,4 +1,4 @@
-#include <astia/dev/regs.hpp>
+#include <astia/hw/regs.hpp>
 
 #include <cassert>
 #include <cstdint>
@@ -34,15 +34,15 @@ namespace {
 }
 
 int main() {
-    alignas(4) std::uint8_t         memory[8]{};
-    astia::dev::regs<std::uint32_t> mmio{memory};
+    alignas(4) std::uint8_t memory[8]{};
+    astia::hw::regs         mmio{memory};
 
-    mmio[0] = 0x12345678;
+    mmio.at<std::uint32_t>(0) = 0x12345678;
 
-    assert(mmio[0] == 0x12345678);
+    assert(mmio.at<std::uint32_t>(0) == 0x12345678);
     assert(mmio.base() == memory);
 
-    astia::dev::ports<std::uint16_t, fake_pio> pio{0x3f8};
+    astia::hw::ports<std::uint16_t, fake_pio> pio{0x3f8};
 
     pio[2] = 0xabcd;
 

@@ -1,8 +1,8 @@
 #pragma once
 
 #include <astia/common.hpp>
-#include <astia/dev/regs.hpp>
 #include <astia/hw/pci.hpp>
+#include <astia/hw/regs.hpp>
 #include <astia/net.hpp>
 
 #include <stdint.h>
@@ -70,34 +70,33 @@ namespace astia::rtl8139 {
 
     /// Named, zero-storage view of the register block: every register is an
     /// empty constexpr descriptor resolved by regs::operator[].
-    class rtl8139_regs : public astia::dev::regs<uint8_t> {
+    class rtl8139_regs : public astia::hw::regs {
         public:
-        using astia::dev::regs<uint8_t>::regs;
+        using astia::hw::regs::regs;
 
-        static constexpr astia::dev::reg_desc<register_offset::id0, uint8_t> id0{};
-        static constexpr astia::dev::reg_desc<register_offset::multicast0, uint32_t>
+        static constexpr astia::hw::reg_desc<register_offset::id0, uint8_t> id0{};
+        static constexpr astia::hw::reg_desc<register_offset::multicast0, uint32_t>
             multicast0{};
-        static constexpr astia::dev::reg_desc<register_offset::tx_status0, uint32_t>
+        static constexpr astia::hw::reg_desc<register_offset::tx_status0, uint32_t>
             tx_status0{};
-        static constexpr astia::dev::reg_desc<register_offset::tx_address0, uint32_t>
+        static constexpr astia::hw::reg_desc<register_offset::tx_address0, uint32_t>
             tx_address0{};
-        static constexpr astia::dev::reg_desc<register_offset::rx_buffer_start, uint32_t>
+        static constexpr astia::hw::reg_desc<register_offset::rx_buffer_start, uint32_t>
             rx_buffer_start{};
-        static constexpr astia::dev::reg_desc<register_offset::command, uint8_t>
-            command{};
-        static constexpr astia::dev::reg_desc<register_offset::current_address, uint16_t>
+        static constexpr astia::hw::reg_desc<register_offset::command, uint8_t> command{};
+        static constexpr astia::hw::reg_desc<register_offset::current_address, uint16_t>
             current_address{};
-        static constexpr astia::dev::reg_desc<register_offset::current_buffer, uint16_t>
+        static constexpr astia::hw::reg_desc<register_offset::current_buffer, uint16_t>
             current_buffer{};
-        static constexpr astia::dev::reg_desc<register_offset::interrupt_mask, uint16_t>
+        static constexpr astia::hw::reg_desc<register_offset::interrupt_mask, uint16_t>
             interrupt_mask{};
-        static constexpr astia::dev::reg_desc<register_offset::interrupt_status, uint16_t>
+        static constexpr astia::hw::reg_desc<register_offset::interrupt_status, uint16_t>
             interrupt_status{};
-        static constexpr astia::dev::reg_desc<register_offset::tx_config, uint32_t>
+        static constexpr astia::hw::reg_desc<register_offset::tx_config, uint32_t>
             tx_config{};
-        static constexpr astia::dev::reg_desc<register_offset::rx_config, uint32_t>
+        static constexpr astia::hw::reg_desc<register_offset::rx_config, uint32_t>
             rx_config{};
-        static constexpr astia::dev::reg_desc<register_offset::c_plus_command, uint16_t>
+        static constexpr astia::hw::reg_desc<register_offset::c_plus_command, uint16_t>
             c_plus_command{};
     };
 
@@ -126,36 +125,39 @@ namespace astia::rtl8139 {
         }
 
         uint8_t read8(register_offset offset) const {
-            return contains(offset, 1) ? (*this)[static_cast<uint16_t>(offset)] : 0xff;
+            return contains(offset, 1) ? at<uint8_t>(static_cast<uint16_t>(offset))
+                                       : 0xff;
         }
 
         uint16_t read16(register_offset offset) const {
             if (!contains(offset, 2))
                 return 0xffff;
 
-            return astia::dev::regs<uint16_t>{base()}[static_cast<uint16_t>(offset)];
+            return astia::hw::regs{base()}.at<uint16_t>(static_cast<uint16_t>(offset));
         }
 
         uint32_t read32(register_offset offset) const {
             if (!contains(offset, 4))
                 return 0xffffffffu;
 
-            return astia::dev::regs<uint32_t>{base()}[static_cast<uint16_t>(offset)];
+            return astia::hw::regs{base()}.at<uint32_t>(static_cast<uint16_t>(offset));
         }
 
         void write8(register_offset offset, uint8_t value) const {
             if (contains(offset, 1))
-                (*this)[static_cast<uint16_t>(offset)] = value;
+                at<uint8_t>(static_cast<uint16_t>(offset)) = value;
         }
 
         void write16(register_offset offset, uint16_t value) const {
             if (contains(offset, 2))
-                astia::dev::regs<uint16_t>{base()}[static_cast<uint16_t>(offset)] = value;
+                astia::hw::regs{base()}.at<uint16_t>(static_cast<uint16_t>(offset)) =
+                    value;
         }
 
         void write32(register_offset offset, uint32_t value) const {
             if (contains(offset, 4))
-                astia::dev::regs<uint32_t>{base()}[static_cast<uint16_t>(offset)] = value;
+                astia::hw::regs{base()}.at<uint32_t>(static_cast<uint16_t>(offset)) =
+                    value;
         }
     };
 
