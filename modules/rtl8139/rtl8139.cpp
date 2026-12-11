@@ -332,44 +332,6 @@ unsigned rtl8139::poll_completions() {
     return tx().poll();
 }
 
-int rtl8139::reset_process() {
-    if (state() == device_state::detached)
-        return -19;
-
-    if (!release())
-        return -16;
-
-    tx().set_kick(nullptr, nullptr);
-    tx().reset();
-
-    {
-        astia::arch::interrupt_spinlock_guard guard(_process);
-
-        _registers.write16(register_offset::interrupt_mask, 0);
-        _registers.write8(register_offset::command, 0);
-
-        if (!reset_hardware() || !configure_hardware()) {
-            set_state(device_state::reset);
-
-            return -5;
-        }
-
-        const bool irq_attached = claim();
-
-        set_state(irq_attached ? device_state::running : device_state::probed_no_irq);
-
-        if (!irq_attached) {
-            _registers.write16(register_offset::interrupt_mask, 0);
-            rtl8139_irq::info("no irq source");
-        }
-
-        tx().set_quiesce(&rtl8139::quiesce_tx, this);
-        tx().set_kick(&rtl8139::kick_tx, this);
-    }
-
-    return 0;
-}
-
 int rtl8139::detach_process() {
     if (state() == device_state::detached && !_bar)
         return 0;
@@ -416,13 +378,6 @@ int rtl8139::detach_process() {
 
 int rtl8139::selftest() {
     return astia::rtl8139::run_tx_selftest(*this, *this, &rtl8139::kick_tx, this);
-}
-
-void rtl8139::initialize() {
-    _rx_ring.initialize();
-    _tx_ring.initialize();
-
-    _tx_next = 0;
 }
 
 astia::net::netdev* rtl8139::device() {
