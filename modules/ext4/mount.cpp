@@ -473,6 +473,104 @@ namespace astia::ext4 {
         co_return result.value;
     }
 
+    core::task<i64> mount::source_read_batch(void* context, const io_scatter* entries,
+                                             u32 count, core::cltoken token) {
+        constexpr u32 window = 16;
+
+        auto* self = static_cast<mount*>(context);
+
+        if (self == nullptr || !self->_source || (entries == nullptr && count != 0))
+            co_return static_cast<i64>(-EIO);
+
+        const long size   = self->_source->size();
+        const u32  sector = self->_source->block_size();
+
+        if (sector == 0 || sector > sector_size_max || size < 0)
+            co_return static_cast<i64>(-EIO);
+
+        auto node = self->_source->parent();
+        if (!node)
+            co_return static_cast<i64>(-EIO);
+
+        i64 total = 0;
+
+        for (u32 base = 0; base < count; base += window) {
+            const u32 chunk = count - base < window ? count - base : window;
+
+            fs::buffer_at buffers[window]{};
+
+            for (u32 i = 0; i < chunk; ++i) {
+                const io_scatter& entry = entries[base + i];
+
+                if ((entry.buffer == nullptr && entry.length != 0) ||
+                    entry.length % sector != 0 || entry.offset % sector != 0 ||
+                    entry.offset > static_cast<u64>(size) ||
+                    entry.length > static_cast<u64>(size) - entry.offset)
+                    co_return static_cast<i64>(-EIO);
+
+                buffers[i] = {entry.buffer, entry.length, entry.offset};
+            }
+
+            auto result = co_await fs::submit_read_batch(
+                *node, span<const fs::buffer_at>(buffers, chunk), token, false);
+            if (!result)
+                co_return static_cast<i64>(error_errno(result.error));
+
+            total += result.value;
+        }
+
+        co_return total;
+    }
+
+    core::task<i64> mount::source_write_batch(void* context, const io_scatter* entries,
+                                              u32 count, core::cltoken token) {
+        constexpr u32 window = 16;
+
+        auto* self = static_cast<mount*>(context);
+
+        if (self == nullptr || !self->_source || (entries == nullptr && count != 0))
+            co_return static_cast<i64>(-EIO);
+
+        const long size   = self->_source->size();
+        const u32  sector = self->_source->block_size();
+
+        if (sector == 0 || sector > sector_size_max || size < 0)
+            co_return static_cast<i64>(-EIO);
+
+        auto node = self->_source->parent();
+        if (!node)
+            co_return static_cast<i64>(-EIO);
+
+        i64 total = 0;
+
+        for (u32 base = 0; base < count; base += window) {
+            const u32 chunk = count - base < window ? count - base : window;
+
+            fs::buffer_at buffers[window]{};
+
+            for (u32 i = 0; i < chunk; ++i) {
+                const io_scatter& entry = entries[base + i];
+
+                if ((entry.buffer == nullptr && entry.length != 0) ||
+                    entry.length % sector != 0 || entry.offset % sector != 0 ||
+                    entry.offset > static_cast<u64>(size) ||
+                    entry.length > static_cast<u64>(size) - entry.offset)
+                    co_return static_cast<i64>(-EIO);
+
+                buffers[i] = {entry.buffer, entry.length, entry.offset};
+            }
+
+            auto result = co_await fs::submit_write_batch(
+                *node, span<const fs::buffer_at>(buffers, chunk), token, false);
+            if (!result)
+                co_return static_cast<i64>(error_errno(result.error));
+
+            total += result.value;
+        }
+
+        co_return total;
+    }
+
     void mount::source_service(void* context) {
         auto* self = static_cast<mount*>(context);
 
@@ -869,7 +967,9 @@ namespace astia::ext4 {
                      source_service,
                      this,
                      static_cast<u64>(source_size),
-                     _source->block_size()};
+                     _source->block_size(),
+                     source_read_batch,
+                     source_write_batch};
 
         if (!_volume.open(io, requested_writable))
             return false;
@@ -1049,7 +1149,9 @@ namespace astia::ext4 {
                      source_service,
                      this,
                      static_cast<u64>(source_size),
-                     _source->block_size()};
+                     _source->block_size(),
+                     source_read_batch,
+                     source_write_batch};
 
         if (!task_ok(co_await _volume.open_async(io, requested_writable)))
             co_return false;

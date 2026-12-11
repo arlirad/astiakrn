@@ -30,6 +30,10 @@ namespace {
         u32        successful_writes = 0;
         u32        fail_after        = 0;
         bool       fail_writes       = false;
+        u32        reads             = 0;
+        u32        writes            = 0;
+        u32        max_read          = 0;
+        u32        max_write         = 0;
     };
 
     void arm_write_failures(host_device& device, u32 remaining) {
@@ -72,6 +76,11 @@ namespace {
                                               u64 offset, astia::core::cltoken) {
         auto& device = *static_cast<host_device*>(context);
 
+        ++device.reads;
+
+        if (length > device.max_read)
+            device.max_read = length;
+
         co_return host_read(device, offset, buffer, length)
             ? static_cast<astia::i64>(length)
             : static_cast<astia::i64>(-EIO);
@@ -81,6 +90,11 @@ namespace {
                                                u32 length, u64 offset,
                                                astia::core::cltoken) {
         auto& device = *static_cast<host_device*>(context);
+
+        ++device.writes;
+
+        if (length > device.max_write)
+            device.max_write = length;
 
         if (device.fail_writes && device.successful_writes >= device.fail_after)
             co_return static_cast<astia::i64>(-EIO);
@@ -488,7 +502,13 @@ namespace {
 
         inode_record fresh;
 
-        const bool inode_refused = !allocator.alloc_inode(node_type_sync::regular, fresh);
+        // A fresh allocator starts its rotor at group 0, where the corrupted
+        // bitmap is, so the refusal is what this checks - not where the
+        // long-lived allocator happens to point after the churn above.
+        space fresh_allocator(volume);
+
+        const bool inode_refused =
+            !fresh_allocator.alloc_inode(node_type_sync::regular, fresh);
 
         if (!check(inode_refused, "inode allocation refused a bad bitmap") ||
             !check(volume.sb().free_inodes_count() == inodes_before,
@@ -568,6 +588,39 @@ namespace {
         return 0;
     }
 
+    int run_requests_mode(astia::ext4::volume& volume, host_device& device) {
+        const u32 block_size = volume.block_size();
+
+        std::vector<u8> block(block_size);
+
+        device.reads     = 0;
+        device.writes    = 0;
+        device.max_read  = 0;
+        device.max_write = 0;
+
+        if (!check(volume.read_block(0, block.data()), "read block for request size"))
+            return 1;
+
+        if (!check(device.reads == 1, "block read is one device request") ||
+            !check(device.max_read == block_size, "block read spans the whole block"))
+            return 1;
+
+        device.reads     = 0;
+        device.writes    = 0;
+        device.max_read  = 0;
+        device.max_write = 0;
+
+        if (!check(volume.write_home_block(0, block.data()),
+                   "write the block back unchanged"))
+            return 1;
+
+        if (!check(device.writes == 1, "block write is one device request") ||
+            !check(device.max_write == block_size, "block write spans the whole block"))
+            return 1;
+
+        return 0;
+    }
+
     int run_fail_mode(astia::ext4::volume& volume, host_device& device) {
         u8 block[4096];
 
@@ -639,7 +692,10 @@ namespace {
             !check(physical != 0, "indirect data block allocated"))
             return 1;
 
-        arm_write_failures(device, 3);
+        // One successful device write per block: the bitmap and the group
+        // descriptor are written first, so two more successes let the
+        // pointer-block write be the one that fails.
+        arm_write_failures(device, 2);
 
         u64 second = 0;
 
@@ -725,6 +781,8 @@ int main(int argc, char** argv) {
 
         if (std::strcmp(mode, "space") == 0)
             result = run_space_mode(volume);
+        else if (std::strcmp(mode, "requests") == 0)
+            result = run_requests_mode(volume, device);
         else if (std::strcmp(mode, "fail") == 0)
             result = run_fail_mode(volume, device);
         else if (std::strcmp(mode, "indirect") == 0)

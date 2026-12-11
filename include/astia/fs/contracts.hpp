@@ -13,6 +13,14 @@ namespace astia::fs {
         usz   length = 0;
     };
 
+    /// One buffer of a scatter operation: unlike `buffer`, each entry
+    /// carries its own device offset.
+    struct buffer_at {
+        void* data   = nullptr;
+        usz   length = 0;
+        u64   offset = 0;
+    };
+
     /// Optional data-direction contracts.  A file that can be read derives
     /// from `readable`; one that can be written derives from `writable`.
     /// Callers query the contract through file::as_readable()/as_writable()

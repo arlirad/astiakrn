@@ -245,9 +245,46 @@ namespace {
                                                       : static_cast<astia::i64>(-EIO);
     }
 
+    astia::core::task<astia::i64> image_read_batch(void*,
+                                                   const astia::ext4::io_scatter* entries,
+                                                   u32 count, astia::core::cltoken) {
+        astia::i64 total = 0;
+
+        for (u32 i = 0; i < count; ++i) {
+            const long result =
+                fake_device.read(entries[i].buffer, entries[i].length, entries[i].offset);
+
+            if (result != static_cast<long>(entries[i].length))
+                co_return static_cast<astia::i64>(-EIO);
+
+            total += result;
+        }
+
+        co_return total;
+    }
+
+    astia::core::task<astia::i64>
+    image_write_batch(void*, const astia::ext4::io_scatter* entries, u32 count,
+                      astia::core::cltoken) {
+        astia::i64 total = 0;
+
+        for (u32 i = 0; i < count; ++i) {
+            const long result = fake_device.write(entries[i].buffer, entries[i].length,
+                                                  entries[i].offset);
+
+            if (result != static_cast<long>(entries[i].length))
+                co_return static_cast<astia::i64>(-EIO);
+
+            total += result;
+        }
+
+        co_return total;
+    }
+
     bool open_volume(astia::ext4::volume& v, bool writable) {
-        astia::ext4::device_io io{image_read, image_write,        nullptr,
-                                  nullptr,    fake_device.size(), sector_size};
+        astia::ext4::device_io io{image_read,       image_write,        nullptr,
+                                  nullptr,          fake_device.size(), sector_size,
+                                  image_read_batch, image_write_batch};
 
         return v.open(io, writable);
     }

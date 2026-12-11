@@ -43,6 +43,15 @@ namespace astia::ext4 {
         bool flush();
 
         private:
+        /// Rotors so a scan after a success starts from the group that just
+        /// served it instead of block/group zero.  A nearly full filesystem
+        /// otherwise re-reads every earlier group's descriptor and bitmap on
+        /// each allocation.
+        u32  alloc_group(bool inode_group);
+        void note_group(bool inode_group, u32 group);
+
         volume& _v;
+        u32     _block_group = 0;
+        u32     _inode_group = 0;
     };
 } // namespace astia::ext4

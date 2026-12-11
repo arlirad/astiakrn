@@ -1866,25 +1866,41 @@ namespace astia::ext4 {
             const u64 sector  = _io.sector_size;
             const u64 aligned = position & ~(sector - 1);
             const u32 within  = static_cast<u32>(position - aligned);
-            const u32 span    = _io.sector_size - within;
-            const usz amount  = remaining < span ? remaining : span;
 
-            if (within == 0 && amount == sector) {
-                auto result = co_await _io.read(
-                    _io.context, output, static_cast<u32>(amount), position, token);
+            if (within == 0) {
+                // Contiguous sector-aligned run: one device request instead of
+                // one round trip per sector.  sector_size_max is a multiple of
+                // every accepted sector size, and a single block-sized transfer
+                // stays within every block backend's maximum.
+                usz chunk = remaining & ~(static_cast<usz>(sector) - 1);
+                if (chunk > sector_size_max)
+                    chunk = sector_size_max;
 
-                if (!result || result.value != static_cast<i64>(amount))
-                    co_return false;
-            }
-            else {
-                u8 scratch[4096];
+                if (chunk != 0) {
+                    auto result = co_await _io.read(
+                        _io.context, output, static_cast<u32>(chunk), position, token);
 
-                if (!co_await read_sector_async(aligned, _io.sector_size, scratch, token))
-                    co_return false;
+                    if (!result || result.value != static_cast<i64>(chunk))
+                        co_return false;
 
-                for (usz i = 0; i < amount; ++i) {
-                    output[i] = scratch[within + i];
+                    output += chunk;
+                    position += chunk;
+                    remaining -= chunk;
+
+                    continue;
                 }
+            }
+
+            const u32 span   = static_cast<u32>(sector) - within;
+            const usz amount = remaining < span ? remaining : span;
+            u8        scratch[4096];
+
+            if (!co_await read_sector_async(aligned, static_cast<u32>(sector), scratch,
+                                            token))
+                co_return false;
+
+            for (usz i = 0; i < amount; ++i) {
+                output[i] = scratch[within + i];
             }
 
             output += amount;
@@ -2031,44 +2047,59 @@ namespace astia::ext4 {
             const u64 sector  = _io.sector_size;
             const u64 aligned = position & ~(sector - 1);
             const u32 within  = static_cast<u32>(position - aligned);
-            const u32 span    = _io.sector_size - within;
-            const usz amount  = remaining < span ? remaining : span;
 
-            if (within == 0 && amount == sector) {
-                auto result = co_await _io.write(
-                    _io.context, input, static_cast<u32>(amount), position, token);
+            if (within == 0) {
+                // Contiguous sector-aligned run: one device request instead of
+                // one round trip per sector.  sector_size_max is a multiple of
+                // every accepted sector size, and a single block-sized transfer
+                // stays within every block backend's maximum.
+                usz chunk = remaining & ~(static_cast<usz>(sector) - 1);
+                if (chunk > sector_size_max)
+                    chunk = sector_size_max;
 
-                if (!result || result.value != static_cast<i64>(amount)) {
-                    _failed = true;
+                if (chunk != 0) {
+                    auto result = co_await _io.write(
+                        _io.context, input, static_cast<u32>(chunk), position, token);
 
-                    co_return false;
+                    if (!result || result.value != static_cast<i64>(chunk)) {
+                        _failed = true;
+
+                        co_return false;
+                    }
+
+                    input += chunk;
+                    position += chunk;
+                    remaining -= chunk;
+
+                    continue;
                 }
             }
-            else {
-                u64 sector_end = 0;
 
-                if (add_overflow(aligned, sector, sector_end) || sector_end > _io.size)
-                    co_return false;
+            const u32 span       = static_cast<u32>(sector) - within;
+            const usz amount     = remaining < span ? remaining : span;
+            u64       sector_end = 0;
 
-                u8 scratch[4096];
+            if (add_overflow(aligned, sector, sector_end) || sector_end > _io.size)
+                co_return false;
 
-                if (!co_await read_sector_async(aligned, _io.sector_size, scratch,
-                                                token)) {
-                    _failed = true;
+            u8 scratch[4096];
 
-                    co_return false;
-                }
+            if (!co_await read_sector_async(aligned, static_cast<u32>(sector), scratch,
+                                            token)) {
+                _failed = true;
 
-                copy_bytes(scratch + within, input, amount);
+                co_return false;
+            }
 
-                auto result = co_await _io.write(_io.context, scratch, _io.sector_size,
-                                                 aligned, token);
+            copy_bytes(scratch + within, input, amount);
 
-                if (!result || result.value != static_cast<i64>(_io.sector_size)) {
-                    _failed = true;
+            auto result = co_await _io.write(_io.context, scratch,
+                                             static_cast<u32>(sector), aligned, token);
 
-                    co_return false;
-                }
+            if (!result || result.value != static_cast<i64>(sector)) {
+                _failed = true;
+
+                co_return false;
             }
 
             input += amount;
@@ -2155,6 +2186,133 @@ namespace astia::ext4 {
         count_written_block();
 
         co_return true;
+    }
+
+    core::task<bool> volume::read_blocks_async(const u64* blocks, u8* output, u32 count,
+                                               core::cltoken token) {
+        // Bound each device batch: the seam's batched request is as wide as
+        // this window, and the entries fit on the coroutine frame.
+        constexpr u32 window = 16;
+
+        if (count == 0)
+            co_return true;
+
+        if (blocks == nullptr || output == nullptr)
+            co_return false;
+
+        const u32 size = block_size();
+        if (size == 0)
+            co_return false;
+
+        for (u32 base = 0; base < count; base += window) {
+            const u32 chunk = count - base < window ? count - base : window;
+
+            if (_io.read_batch == nullptr) {
+                for (u32 i = 0; i < chunk; ++i) {
+                    if (!task_ok(co_await read_home_block_async(
+                            blocks[base + i], output + static_cast<usz>(base + i) * size,
+                            token)))
+                        co_return false;
+                }
+
+                continue;
+            }
+
+            io_scatter entries[window]{};
+
+            u64 bytes = 0;
+
+            for (u32 i = 0; i < chunk; ++i) {
+                u64 offset = 0;
+
+                if (mul_overflow(blocks[base + i], static_cast<u64>(size), offset))
+                    co_return false;
+
+                entries[i] = {output + static_cast<usz>(base + i) * size, size, offset};
+                bytes += size;
+            }
+
+            auto result = co_await _io.read_batch(_io.context, entries, chunk, token);
+
+            if (!result || result.value != static_cast<i64>(bytes))
+                co_return false;
+        }
+
+        co_return true;
+    }
+
+    core::task<bool> volume::write_home_blocks_async(const u64* blocks, const u8* input,
+                                                     u32 count, core::cltoken token) {
+        constexpr u32 window = 16;
+
+        if (count == 0)
+            co_return true;
+
+        if (blocks == nullptr || input == nullptr || _failed || !_writable)
+            co_return false;
+
+        const u32 size = block_size();
+        if (size == 0)
+            co_return false;
+
+        for (u32 base = 0; base < count; base += window) {
+            const u32 chunk = count - base < window ? count - base : window;
+
+            if (_io.write_batch == nullptr) {
+                for (u32 i = 0; i < chunk; ++i) {
+                    if (!task_ok(co_await write_home_block_async(
+                            blocks[base + i], input + static_cast<usz>(base + i) * size,
+                            token)))
+                        co_return false;
+                }
+
+                continue;
+            }
+
+            io_scatter entries[window]{};
+
+            u64 bytes = 0;
+
+            for (u32 i = 0; i < chunk; ++i) {
+                if (blocks[base + i] >= _sb.blocks_count())
+                    co_return false;
+
+                u64 offset = 0;
+
+                if (mul_overflow(blocks[base + i], static_cast<u64>(size), offset))
+                    co_return false;
+
+                entries[i] = {const_cast<u8*>(input + static_cast<usz>(base + i) * size),
+                              size, offset};
+                bytes += size;
+            }
+
+            auto result = co_await _io.write_batch(_io.context, entries, chunk, token);
+
+            if (!result || result.value != static_cast<i64>(bytes)) {
+                _failed = true;
+
+                co_return false;
+            }
+
+            for (u32 i = 0; i < chunk; ++i) {
+                count_written_block();
+            }
+        }
+
+        co_return true;
+    }
+
+    bool volume::read_blocks(const u64* blocks, u8* output, u32 count) {
+        auto result = run_io(read_blocks_async(blocks, output, count, {}));
+
+        return result && result.value;
+    }
+
+    bool volume::write_home_blocks(const u64* blocks, const u8* input, u32 count) {
+        auto result = run_io(write_home_blocks_async(blocks, input, count, {}));
+
+        return result && result.value;
     }
 
     core::task<bool> volume::write_superblock_home_async(core::cltoken token) {
