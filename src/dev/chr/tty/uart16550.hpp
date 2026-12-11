@@ -2,7 +2,7 @@
 
 #include <astia/api/termios.h>
 #include <astia/common.hpp>
-#include <astia/dev/regs.hpp>
+#include <astia/dev/capabilities.hpp>
 #include <astia/dev/uart_platform.hpp>
 
 #include "../../console.hpp"
