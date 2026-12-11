@@ -81,6 +81,65 @@ namespace astia::io::aio::operations {
                 index = view.dirfd() < 0 ? 0 : static_cast<u64>(view.dirfd());
             }
 
+            if ((view.flags() & ASTIA_AIO_READDIR_BATCH) != 0) {
+                if (!by_handle || view.length() < sizeof(astia_dirent))
+                    co_return -EINVAL;
+
+                if (!memory::user_span_writable_ok(
+                        span<u8>::bytes(view.out(), view.length())))
+                    co_return -EFAULT;
+
+                const u32 capacity = view.length() / sizeof(astia_dirent);
+
+                u32 written  = 0;
+                u64 position = index;
+
+                while (written < capacity) {
+                    astia_dirent  entry{};
+                    fs::file_type entry_type = fs::directory_unknown;
+
+                    u64 entry_inode = 0;
+
+                    auto read_result = co_await fs::read_directory(
+                        handle, position, entry.name, sizeof entry.name, &entry_type,
+                        &entry_inode);
+
+                    const long entry_rc =
+                        read_result ? read_result.value
+                                    : static_cast<long>(error_errno(read_result.error));
+
+                    if (entry_rc < 0)
+                        co_return written != 0 ? static_cast<i32>(written)
+                                               : static_cast<i32>(entry_rc);
+
+                    if (entry_rc == 0)
+                        break;
+
+                    entry.type = static_cast<u32>(entry_type);
+                    entry.ino  = entry_inode;
+
+                    u32 length = 0;
+
+                    while (length < sizeof entry.name && entry.name[length] != '\0') {
+                        ++length;
+                    }
+
+                    entry.namelen = length;
+
+                    const u64 destination =
+                        view.out() + static_cast<u64>(written) * sizeof(astia_dirent);
+
+                    if (!memory::copy_out(span<u8>::bytes(destination, sizeof entry),
+                                          &entry))
+                        co_return written != 0 ? static_cast<i32>(written) : -EFAULT;
+
+                    ++written;
+                    ++position;
+                }
+
+                co_return static_cast<i32>(written);
+            }
+
             const auto out = memory::user_ptr<astia_dirent>(view.out()).validate();
             if (!out)
                 co_return -EFAULT;
