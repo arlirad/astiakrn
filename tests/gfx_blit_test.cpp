@@ -65,6 +65,10 @@ namespace {
 } // namespace
 
 namespace astia::gfx::detail {
+    device* probe_amdgpu(const boot::framebuffer_info&) {
+        return nullptr;
+    }
+
     device* probe_i915(const boot::framebuffer_info&) {
         return nullptr;
     }
