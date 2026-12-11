@@ -159,6 +159,9 @@ namespace astia::io::aio::ring {
     struct parked_cleanup {
         mm::iovec                entries[parked_slot_count];
         mm::shptr<fs::open_file> handles[parked_slot_count];
+        /// Parked slots detached since the last release, so an empty batch
+        /// does not walk the whole table.
+        u32 pending = 0;
 
         void release();
     };
