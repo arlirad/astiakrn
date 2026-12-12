@@ -20,10 +20,10 @@ bool rtl8139::reset_hardware() {
     if (_reset_hook != nullptr)
         return _reset_hook();
 
-    _registers.write(_registers.command, astia::rtl8139::command_reset);
+    _registers[_registers.command] = astia::rtl8139::command_reset;
 
     for (u32 spin = 0; spin < 1000000; ++spin) {
-        if ((_registers.read(_registers.command) & astia::rtl8139::command_reset) == 0)
+        if ((_registers[_registers.command] & astia::rtl8139::command_reset) == 0)
             return true;
 
         asm volatile("pause");
@@ -36,16 +36,15 @@ bool rtl8139::configure_hardware() {
     if (!physical_address_ok(_rx_ring_dma.physical()))
         return false;
 
-    _registers.write(_registers.rx_buffer_start,
-                     static_cast<u32>(_rx_ring_dma.physical()));
-    _registers.write(_registers.rx_config, (3u << 8) | 0x0fu);
-    _registers.write(_registers.tx_config, 6u << 8);
-    _registers.write(_registers.command, astia::rtl8139::command_receiver_enable |
-                                             astia::rtl8139::command_transmitter_enable);
-    _registers.write(_registers.interrupt_status, 0xffffu);
-    _registers.write(_registers.interrupt_mask, astia::rtl8139::interrupt_rx_tx);
-    _registers.write(_registers.current_address,
-                     astia::rtl8139::capr_for_cursor(_rx_ring.cursor()));
+    _registers[_registers.rx_buffer_start] = static_cast<u32>(_rx_ring_dma.physical());
+    _registers[_registers.rx_config]       = (3u << 8) | 0x0fu;
+    _registers[_registers.tx_config]       = 6u << 8;
+    _registers[_registers.command]         = astia::rtl8139::command_receiver_enable |
+                                     astia::rtl8139::command_transmitter_enable;
+    _registers[_registers.interrupt_status] = 0xffffu;
+    _registers[_registers.interrupt_mask]   = astia::rtl8139::interrupt_rx_tx;
+    _registers[_registers.current_address] =
+        astia::rtl8139::capr_for_cursor(_rx_ring.cursor());
 
     return true;
 }
@@ -65,12 +64,12 @@ void rtl8139::publish_cursor(u16 cursor, bool dropped) {
     if (dropped)
         ++_rx_dropped;
 
-    _registers.write(_registers.current_address, astia::rtl8139::capr_for_cursor(cursor));
+    _registers[_registers.current_address] = astia::rtl8139::capr_for_cursor(cursor);
 }
 
 void rtl8139::drain_rx_irq() {
-    const u16 hardware_cursor = static_cast<u16>(
-        _registers.read(_registers.current_buffer) & (astia::rtl8139::rx_ring_size - 1u));
+    const u16 hardware_cursor = static_cast<u16>(_registers[_registers.current_buffer] &
+                                                 (astia::rtl8139::rx_ring_size - 1u));
 
     (void) astia::rtl8139::drain_rx(
         _rx_ring, hardware_cursor, astia::rtl8139::rx_drain_limit,
@@ -85,8 +84,7 @@ void rtl8139::drain_tx_irq() {
         if (_tx_ring.state(index) != tx_slot_state::device)
             continue;
 
-        const u32 status =
-            _registers.read<u32>(_registers.tx_status0.offset + index * 4u);
+        const u32 status = _registers.at<u32>(_registers.tx_status0.offset + index * 4u);
 
         if ((status & astia::rtl8139::tx_status_own) == 0)
             continue;
@@ -106,8 +104,8 @@ void rtl8139::drain_tx_irq() {
 }
 
 void rtl8139::quiesce_tx_locked() {
-    _registers.write(_registers.command, _registers.read(_registers.command) &
-                                             ~astia::rtl8139::command_transmitter_enable);
+    _registers[_registers.command] =
+        _registers[_registers.command] & ~astia::rtl8139::command_transmitter_enable;
 
     for (u32 index = 0; index < astia::rtl8139::tx_descriptor_count; ++index) {
         const tx_request* request = _tx_ring.request(index);
@@ -155,12 +153,13 @@ bool rtl8139::disable_dma() {
 }
 
 void rtl8139::stop_device() {
-    if (!_registers.valid())
+    if (_registers.base() == nullptr)
         return;
 
-    _registers.write(_registers.interrupt_mask, 0);
-    _registers.write(_registers.command, 0);
-    (void) _registers.read(_registers.command);
+    _registers[_registers.interrupt_mask] = 0;
+    _registers[_registers.command]        = 0;
+
+    (void) _registers[_registers.command];
 }
 
 void rtl8139::fail_attach() {
@@ -217,7 +216,7 @@ int rtl8139::attach(astia::hw::pci_device* device) {
     if (mapped == 0 || size < 0x100)
         return -19;
 
-    _registers = register_file(reinterpret_cast<volatile u8*>(mapped), size);
+    _registers = rtl8139_regs(reinterpret_cast<volatile u8*>(mapped));
 
     if (!_rx_ring_dma.allocate(astia::rtl8139::rx_ring_pages, true) ||
         !reset_hardware() || !configure_hardware())
@@ -228,7 +227,7 @@ int rtl8139::attach(astia::hw::pci_device* device) {
     u8 mac[6]{};
 
     for (unsigned i = 0; i < 6; ++i) {
-        mac[i] = _registers.read<u8>(i);
+        mac[i] = _registers.at<u8>(i);
     }
 
     set_kind(astia::net::link_kind::ethernet);
@@ -243,7 +242,8 @@ int rtl8139::attach(astia::hw::pci_device* device) {
     set_state(irq_attached ? device_state::running : device_state::probed_no_irq);
 
     if (!irq_attached) {
-        _registers.write(_registers.interrupt_mask, 0);
+        _registers[_registers.interrupt_mask] = 0;
+
         rtl8139_irq::info("no irq source");
     }
 
@@ -258,10 +258,10 @@ void rtl8139::irq() {
     if (state() != device_state::running && state() != device_state::probed_no_irq)
         return;
 
-    const u16 status = _registers.read(_registers.interrupt_status);
+    const u16 status = _registers[_registers.interrupt_status];
 
     if (status != 0 && status != 0xffff)
-        _registers.write(_registers.interrupt_status, status);
+        _registers[_registers.interrupt_status] = status;
 
     // Drain from the ring cursors, not only from the status bits: a
     // packet can arrive between the status read and the ack write,
@@ -304,10 +304,10 @@ unsigned rtl8139::service_tx() {
         if (!_tx_ring.claim(slot_index, request))
             break;
 
-        _registers.write<u32>(_registers.tx_address0.offset + slot_index * 4u,
-                              request.physical);
-        _registers.write<u32>(_registers.tx_status0.offset + slot_index * 4u,
-                              request.length);
+        _registers.at<u32>(_registers.tx_address0.offset + slot_index * 4u) =
+            request.physical;
+        _registers.at<u32>(_registers.tx_status0.offset + slot_index * 4u) =
+            request.length;
 
         _tx_next = (_tx_next + 1u) % astia::rtl8139::tx_descriptor_count;
 

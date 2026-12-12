@@ -232,7 +232,7 @@ struct rtl8139_test_access {
                           volatile unsigned char* registers) {
         value._pci        = &pci;
         value._bus_master = true;
-        value._registers  = astia::rtl8139::register_file(registers, 0x100);
+        value._registers  = astia::rtl8139::rtl8139_regs(registers);
 
         value.set_state(astia::rtl8139::device_state::probed_no_irq);
     }
