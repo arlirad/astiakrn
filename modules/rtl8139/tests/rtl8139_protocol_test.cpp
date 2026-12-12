@@ -321,7 +321,7 @@ namespace {
         auto publish = [&device_registers](u16 cursor, bool dropped) {
             assert(dropped);
 
-            device_registers[device_registers.current_address] = capr_for_cursor(cursor);
+            device_registers.current_address() = capr_for_cursor(cursor);
         };
 
         (void) drain_rx(
@@ -329,8 +329,7 @@ namespace {
             [](const rx_packet&) { assert(false); }, publish);
 
         assert(ring.cursor() == hardware_cursor);
-        assert(device_registers[device_registers.current_address] ==
-               capr_for_cursor(hardware_cursor));
+        assert(device_registers.current_address() == capr_for_cursor(hardware_cursor));
     }
 
     void test_malformed_without_hardware_progress_advances_header() {
@@ -390,17 +389,17 @@ void test_named_register_access() {
 
     rtl8139_regs registers{storage};
 
-    registers[registers.interrupt_status] = 0x1234;
+    registers.interrupt_status() = 0x1234;
 
-    assert(registers[registers.interrupt_status] == 0x1234);
+    assert(registers.interrupt_status() == 0x1234);
 
-    registers[registers.command] = 0x0c;
+    registers.command() = 0x0c;
 
-    assert(registers[registers.command] == 0x0c);
+    assert(registers.command() == 0x0c);
 
-    registers[registers.rx_config] = 0x00000f00;
+    registers.rx_config() = 0x00000f00;
 
-    assert(registers[registers.rx_config] == 0x00000f00);
+    assert(registers.rx_config() == 0x00000f00);
 }
 
 int main() {
