@@ -113,8 +113,26 @@ namespace astia::core {
             return *this;
         }
 
+        volatile le& operator=(T value) volatile {
+            set(value);
+
+            return *this;
+        }
+
         void set(T value) {
             detail::store(_bytes, static_cast<storage_type>(value), byte_order::little);
+        }
+
+        /// MMIO form: compute the wire bytes first, then store each one
+        /// through the volatile object so the compiler cannot elide them.
+        void set(T value) volatile {
+            u8 bytes[sizeof(T)];
+
+            detail::store(bytes, static_cast<storage_type>(value), byte_order::little);
+
+            for (usz index = 0; index < sizeof(T); ++index) {
+                _bytes[index] = bytes[index];
+            }
         }
 
         static T load(const void* source) {
@@ -173,8 +191,26 @@ namespace astia::core {
             return *this;
         }
 
+        volatile be& operator=(T value) volatile {
+            set(value);
+
+            return *this;
+        }
+
         void set(T value) {
             detail::store(_bytes, static_cast<storage_type>(value), byte_order::big);
+        }
+
+        /// MMIO form: compute the wire bytes first, then store each one
+        /// through the volatile object so the compiler cannot elide them.
+        void set(T value) volatile {
+            u8 bytes[sizeof(T)];
+
+            detail::store(bytes, static_cast<storage_type>(value), byte_order::big);
+
+            for (usz index = 0; index < sizeof(T); ++index) {
+                _bytes[index] = bytes[index];
+            }
         }
 
         static T load(const void* source) {
