@@ -107,4 +107,4 @@ namespace astia::hw {
         private:
         u16 _base = 0;
     };
-} // namespace astia::dev
+} // namespace astia::hw
