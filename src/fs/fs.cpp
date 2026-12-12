@@ -2835,7 +2835,7 @@ namespace astia::fs {
 
         const file_mode mode = _parent->mode();
 
-        if (!mode.is_regular() && !mode.is_directory())
+        if (!mode.is_regular() && !mode.is_directory() && !mode.is_block_device())
             return -ESPIPE;
 
         i64 base = 0;
