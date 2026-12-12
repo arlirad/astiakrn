@@ -58,19 +58,67 @@ namespace astia::rtl8139 {
         public:
         using astia::hw::regs::regs;
 
-        static constexpr astia::hw::reg<0x00, u8>  id0{};
-        static constexpr astia::hw::reg<0x08, u32> multicast0{};
-        static constexpr astia::hw::reg<0x10, u32> tx_status0{};
-        static constexpr astia::hw::reg<0x20, u32> tx_address0{};
-        static constexpr astia::hw::reg<0x30, u32> rx_buffer_start{};
-        static constexpr astia::hw::reg<0x37, u8>  command{};
-        static constexpr astia::hw::reg<0x38, u16> current_address{};
-        static constexpr astia::hw::reg<0x3a, u16> current_buffer{};
-        static constexpr astia::hw::reg<0x3c, u16> interrupt_mask{};
-        static constexpr astia::hw::reg<0x3e, u16> interrupt_status{};
-        static constexpr astia::hw::reg<0x40, u32> tx_config{};
-        static constexpr astia::hw::reg<0x44, u32> rx_config{};
-        static constexpr astia::hw::reg<0xe0, u16> c_plus_command{};
+        volatile u8& id0() const {
+            return at<u8>(0x00);
+        }
+
+        volatile u32& multicast0() const {
+            return at<u32>(0x08);
+        }
+
+        volatile u32& tx_status0() const {
+            return at<u32>(0x10);
+        }
+
+        volatile u32& tx_address0() const {
+            return at<u32>(0x20);
+        }
+
+        volatile u32& rx_buffer_start() const {
+            return at<u32>(0x30);
+        }
+
+        volatile u8& command() const {
+            return at<u8>(0x37);
+        }
+
+        volatile u16& current_address() const {
+            return at<u16>(0x38);
+        }
+
+        volatile u16& current_buffer() const {
+            return at<u16>(0x3a);
+        }
+
+        volatile u16& interrupt_mask() const {
+            return at<u16>(0x3c);
+        }
+
+        volatile u16& interrupt_status() const {
+            return at<u16>(0x3e);
+        }
+
+        volatile u32& tx_config() const {
+            return at<u32>(0x40);
+        }
+
+        volatile u32& rx_config() const {
+            return at<u32>(0x44);
+        }
+
+        volatile u16& c_plus_command() const {
+            return at<u16>(0xe0);
+        }
+
+        /// The four transmit descriptors are a strided array after the base
+        /// offset, so they stay indexed rather than named one by one.
+        volatile u32& tx_address(unsigned slot) const {
+            return at<u32>(0x20 + slot * 4u);
+        }
+
+        volatile u32& tx_status(unsigned slot) const {
+            return at<u32>(0x10 + slot * 4u);
+        }
     };
 
     static_assert(sizeof(rtl8139_regs) == sizeof(void*),
