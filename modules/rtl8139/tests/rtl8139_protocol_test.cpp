@@ -310,8 +310,8 @@ namespace {
         u8 storage[rx_ring_allocation]{};
         u8 registers[0x100]{};
 
-        register_file device_registers(registers, sizeof registers);
-        rx_ring       ring;
+        rtl8139_regs device_registers(registers);
+        rx_ring      ring;
 
         const u16 hardware_cursor = 64;
 
@@ -320,8 +320,8 @@ namespace {
 
         auto publish = [&device_registers](u16 cursor, bool dropped) {
             assert(dropped);
-            device_registers.write(device_registers.current_address,
-                                   capr_for_cursor(cursor));
+
+            device_registers[device_registers.current_address] = capr_for_cursor(cursor);
         };
 
         (void) drain_rx(
@@ -329,7 +329,7 @@ namespace {
             [](const rx_packet&) { assert(false); }, publish);
 
         assert(ring.cursor() == hardware_cursor);
-        assert(device_registers.read(device_registers.current_address) ==
+        assert(device_registers[device_registers.current_address] ==
                capr_for_cursor(hardware_cursor));
     }
 
@@ -388,19 +388,20 @@ namespace {
 void test_named_register_access() {
     alignas(4) unsigned char storage[0x100]{};
 
-    register_file registers{storage, sizeof storage};
+    rtl8139_regs registers{storage};
 
-    registers[register_file::interrupt_status] = 0x1234;
+    registers[rtl8139_regs::interrupt_status] = 0x1234;
 
-    assert(registers.read(registers.interrupt_status) == 0x1234);
-    assert(registers[register_file::interrupt_status] == 0x1234);
+    assert(registers[registers.interrupt_status] == 0x1234);
+    assert(registers[rtl8139_regs::interrupt_status] == 0x1234);
 
-    registers[register_file::command] = 0x0c;
+    registers[rtl8139_regs::command] = 0x0c;
 
-    assert(registers.read(registers.command) == 0x0c);
+    assert(registers[registers.command] == 0x0c);
 
-    registers.write(registers.rx_config, 0x00000f00);
-    assert(registers[register_file::rx_config] == 0x00000f00);
+    registers[registers.rx_config] = 0x00000f00;
+
+    assert(registers[rtl8139_regs::rx_config] == 0x00000f00);
 }
 
 int main() {
