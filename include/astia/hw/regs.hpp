@@ -1,6 +1,7 @@
 #pragma once
 
 #include <astia/common.hpp>
+#include <astia/core/endian.hpp>
 
 namespace astia::hw {
     /// A named register: empty and constexpr, carrying the offset and width in
@@ -35,6 +36,13 @@ namespace astia::hw {
                           "register width must be 1, 2 or 4 bytes");
 
             return *reinterpret_cast<volatile T*>(_base + offset);
+        }
+
+        /// Little-endian register access: the wire wrapper owns the byte
+        /// order, so the caller reads and writes plain values.
+        template <typename T>
+        volatile astia::core::le<T>& le(usz offset) const {
+            return *reinterpret_cast<volatile astia::core::le<T>*>(_base + offset);
         }
 
         /// Named register: the descriptor is empty, so the offset and the

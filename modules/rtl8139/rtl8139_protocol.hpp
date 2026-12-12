@@ -58,66 +58,66 @@ namespace astia::rtl8139 {
         public:
         using astia::hw::regs::regs;
 
-        volatile u8& id0() const {
-            return at<u8>(0x00);
+        volatile astia::core::le<u8>& id0() const {
+            return le<u8>(0x00);
         }
 
-        volatile u32& multicast0() const {
-            return at<u32>(0x08);
+        volatile astia::core::le<u32>& multicast0() const {
+            return le<u32>(0x08);
         }
 
-        volatile u32& tx_status0() const {
-            return at<u32>(0x10);
+        volatile astia::core::le<u32>& tx_status0() const {
+            return le<u32>(0x10);
         }
 
-        volatile u32& tx_address0() const {
-            return at<u32>(0x20);
+        volatile astia::core::le<u32>& tx_address0() const {
+            return le<u32>(0x20);
         }
 
-        volatile u32& rx_buffer_start() const {
-            return at<u32>(0x30);
+        volatile astia::core::le<u32>& rx_buffer_start() const {
+            return le<u32>(0x30);
         }
 
-        volatile u8& command() const {
-            return at<u8>(0x37);
+        volatile astia::core::le<u8>& command() const {
+            return le<u8>(0x37);
         }
 
-        volatile u16& current_address() const {
-            return at<u16>(0x38);
+        volatile astia::core::le<u16>& current_address() const {
+            return le<u16>(0x38);
         }
 
-        volatile u16& current_buffer() const {
-            return at<u16>(0x3a);
+        volatile astia::core::le<u16>& current_buffer() const {
+            return le<u16>(0x3a);
         }
 
-        volatile u16& interrupt_mask() const {
-            return at<u16>(0x3c);
+        volatile astia::core::le<u16>& interrupt_mask() const {
+            return le<u16>(0x3c);
         }
 
-        volatile u16& interrupt_status() const {
-            return at<u16>(0x3e);
+        volatile astia::core::le<u16>& interrupt_status() const {
+            return le<u16>(0x3e);
         }
 
-        volatile u32& tx_config() const {
-            return at<u32>(0x40);
+        volatile astia::core::le<u32>& tx_config() const {
+            return le<u32>(0x40);
         }
 
-        volatile u32& rx_config() const {
-            return at<u32>(0x44);
+        volatile astia::core::le<u32>& rx_config() const {
+            return le<u32>(0x44);
         }
 
-        volatile u16& c_plus_command() const {
-            return at<u16>(0xe0);
+        volatile astia::core::le<u16>& c_plus_command() const {
+            return le<u16>(0xe0);
         }
 
         /// The four transmit descriptors are a strided array after the base
         /// offset, so they stay indexed rather than named one by one.
-        volatile u32& tx_address(unsigned slot) const {
-            return at<u32>(0x20 + slot * 4u);
+        volatile astia::core::le<u32>& tx_address(unsigned slot) const {
+            return le<u32>(0x20 + slot * 4u);
         }
 
-        volatile u32& tx_status(unsigned slot) const {
-            return at<u32>(0x10 + slot * 4u);
+        volatile astia::core::le<u32>& tx_status(unsigned slot) const {
+            return le<u32>(0x10 + slot * 4u);
         }
     };
 
