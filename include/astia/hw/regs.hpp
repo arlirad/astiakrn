@@ -37,6 +37,13 @@ namespace astia::hw {
             return *reinterpret_cast<volatile T*>(_base + offset);
         }
 
+        /// Named register: the descriptor is empty, so the offset and the
+        /// wire type are resolved at compile time.
+        template <auto Offset, typename T>
+        volatile T& operator[](reg<Offset, T>) const {
+            return *reinterpret_cast<volatile T*>(_base + static_cast<usz>(Offset));
+        }
+
         private:
         volatile u8* _base = nullptr;
     };
