@@ -2,158 +2,79 @@
 
 #include <astia/common.hpp>
 #include <astia/hw/pci.hpp>
+#include <astia/hw/regs.hpp>
 #include <astia/net.hpp>
 
 #include <stdint.h>
 
 namespace astia::rtl8139 {
-    constexpr uint16_t pci_vendor_id             = 0x10ec;
-    constexpr uint16_t pci_device_id             = 0x8139;
-    constexpr uint8_t  pci_class_network         = 0x02;
-    constexpr uint8_t  pci_subclass_ethernet     = 0x00;
-    constexpr uint8_t  pci_programming_interface = 0x00;
+    constexpr u16 pci_vendor_id             = 0x10ec;
+    constexpr u16 pci_device_id             = 0x8139;
+    constexpr u8  pci_class_network         = 0x02;
+    constexpr u8  pci_subclass_ethernet     = 0x00;
+    constexpr u8  pci_programming_interface = 0x00;
 
-    constexpr uint32_t rx_ring_size       = 8_kib;
-    constexpr uint32_t rx_ring_allocation = rx_ring_size + 16u;
-    constexpr uint32_t rx_ring_pages =
+    constexpr u32 rx_ring_size       = 8_kib;
+    constexpr u32 rx_ring_allocation = rx_ring_size + 16u;
+    constexpr u32 rx_ring_pages =
         (rx_ring_allocation + astia::mm::page_size - 1u) / astia::mm::page_size;
-    constexpr uint32_t rx_header_size        = 4;
-    constexpr uint32_t rx_crc_size           = 4;
-    constexpr uint32_t rx_max_frame_with_crc = 4096;
+    constexpr u32      rx_header_size        = 4;
+    constexpr u32      rx_crc_size           = 4;
+    constexpr u32      rx_max_frame_with_crc = 4096;
     constexpr unsigned rx_drain_limit        = 32;
-    constexpr uint32_t tx_descriptor_count   = 4;
-    constexpr uint32_t tx_max_frame          = 1792;
+    constexpr u32      tx_descriptor_count   = 4;
+    constexpr u32      tx_max_frame          = 1792;
 
-    enum class register_offset : uint16_t {
-        id0              = 0x00,
-        multicast0       = 0x08,
-        tx_status0       = 0x10,
-        tx_address0      = 0x20,
-        rx_buffer_start  = 0x30,
-        command          = 0x37,
-        current_address  = 0x38,
-        current_buffer   = 0x3a,
-        interrupt_mask   = 0x3c,
-        interrupt_status = 0x3e,
-        tx_config        = 0x40,
-        rx_config        = 0x44,
-        c_plus_command   = 0xe0,
-    };
+    constexpr u8 command_reset              = 1u << 4;
+    constexpr u8 command_receiver_enable    = 1u << 3;
+    constexpr u8 command_transmitter_enable = 1u << 2;
+    constexpr u8 command_buffer_empty       = 1u << 0;
 
-    constexpr uint8_t command_reset              = 1u << 4;
-    constexpr uint8_t command_receiver_enable    = 1u << 3;
-    constexpr uint8_t command_transmitter_enable = 1u << 2;
-    constexpr uint8_t command_buffer_empty       = 1u << 0;
-
-    constexpr uint16_t interrupt_rx_ok         = 1u << 0;
-    constexpr uint16_t interrupt_rx_error      = 1u << 1;
-    constexpr uint16_t interrupt_tx_ok         = 1u << 2;
-    constexpr uint16_t interrupt_tx_error      = 1u << 3;
-    constexpr uint16_t interrupt_rx_overflow   = 1u << 4;
-    constexpr uint16_t interrupt_link_change   = 1u << 5;
-    constexpr uint16_t interrupt_fifo_overflow = 1u << 6;
-    constexpr uint16_t interrupt_rx_tx =
+    constexpr u16 interrupt_rx_ok         = 1u << 0;
+    constexpr u16 interrupt_rx_error      = 1u << 1;
+    constexpr u16 interrupt_tx_ok         = 1u << 2;
+    constexpr u16 interrupt_tx_error      = 1u << 3;
+    constexpr u16 interrupt_rx_overflow   = 1u << 4;
+    constexpr u16 interrupt_link_change   = 1u << 5;
+    constexpr u16 interrupt_fifo_overflow = 1u << 6;
+    constexpr u16 interrupt_rx_tx =
         interrupt_rx_ok | interrupt_rx_error | interrupt_tx_ok | interrupt_tx_error |
         interrupt_rx_overflow | interrupt_link_change | interrupt_fifo_overflow;
 
-    constexpr uint16_t rx_status_ok              = 1u << 0;
-    constexpr uint16_t rx_status_frame_alignment = 1u << 1;
-    constexpr uint16_t rx_status_crc             = 1u << 2;
-    constexpr uint16_t rx_status_long            = 1u << 3;
-    constexpr uint16_t rx_status_runt            = 1u << 4;
+    constexpr u16 rx_status_ok              = 1u << 0;
+    constexpr u16 rx_status_frame_alignment = 1u << 1;
+    constexpr u16 rx_status_crc             = 1u << 2;
+    constexpr u16 rx_status_long            = 1u << 3;
+    constexpr u16 rx_status_runt            = 1u << 4;
 
-    constexpr uint32_t tx_status_ok       = 1u << 15;
-    constexpr uint32_t tx_status_underrun = 1u << 14;
-    constexpr uint32_t tx_status_own      = 1u << 13;
-    constexpr uint32_t tx_status_abort    = 1u << 30;
+    constexpr u32 tx_status_ok       = 1u << 15;
+    constexpr u32 tx_status_underrun = 1u << 14;
+    constexpr u32 tx_status_own      = 1u << 13;
+    constexpr u32 tx_status_abort    = 1u << 30;
 
-    constexpr uint16_t le16(const uint8_t* data) {
-        return static_cast<uint16_t>(data[0]) |
-               static_cast<uint16_t>(static_cast<uint16_t>(data[1]) << 8);
-    }
-
-    constexpr uint32_t le32(const uint8_t* data) {
-        return static_cast<uint32_t>(data[0]) | (static_cast<uint32_t>(data[1]) << 8) |
-               (static_cast<uint32_t>(data[2]) << 16) |
-               (static_cast<uint32_t>(data[3]) << 24);
-    }
-
-    constexpr void store_le16(uint8_t* data, uint16_t value) {
-        data[0] = static_cast<uint8_t>(value);
-        data[1] = static_cast<uint8_t>(value >> 8);
-    }
-
-    constexpr void store_le32(uint8_t* data, uint32_t value) {
-        data[0] = static_cast<uint8_t>(value);
-        data[1] = static_cast<uint8_t>(value >> 8);
-        data[2] = static_cast<uint8_t>(value >> 16);
-        data[3] = static_cast<uint8_t>(value >> 24);
-    }
-
-    class register_file final {
-        volatile uint8_t* _base = nullptr;
-        uint64_t          _size = 0;
-
-        bool contains(register_offset offset, uint64_t width) const {
-            const uint64_t value = static_cast<uint16_t>(offset);
-
-            return _base != nullptr && value <= _size && width <= _size - value;
-        }
-
+    /// Named, zero-storage view of the register block: every register is an
+    /// empty constexpr descriptor resolved by regs::operator[].
+    class rtl8139_regs : public astia::hw::regs {
         public:
-        register_file() = default;
+        using astia::hw::regs::regs;
 
-        register_file(volatile uint8_t* base, uint64_t size) : _base(base), _size(size) {}
-
-        bool valid() const {
-            return _base != nullptr && _size >= 0x100;
-        }
-
-        uint8_t read8(register_offset offset) const {
-            return contains(offset, 1) ? _base[static_cast<uint16_t>(offset)] : 0xff;
-        }
-
-        uint16_t read16(register_offset offset) const {
-            if (!contains(offset, 2))
-                return 0xffff;
-
-            const uint16_t address = static_cast<uint16_t>(offset);
-
-            return *reinterpret_cast<volatile const uint16_t*>(_base + address);
-        }
-
-        uint32_t read32(register_offset offset) const {
-            if (!contains(offset, 4))
-                return 0xffffffffu;
-
-            const uint16_t address = static_cast<uint16_t>(offset);
-
-            return *reinterpret_cast<volatile const uint32_t*>(_base + address);
-        }
-
-        void write8(register_offset offset, uint8_t value) const {
-            if (contains(offset, 1))
-                _base[static_cast<uint16_t>(offset)] = value;
-        }
-
-        void write16(register_offset offset, uint16_t value) const {
-            if (!contains(offset, 2))
-                return;
-
-            const uint16_t address = static_cast<uint16_t>(offset);
-
-            *reinterpret_cast<volatile uint16_t*>(_base + address) = value;
-        }
-
-        void write32(register_offset offset, uint32_t value) const {
-            if (!contains(offset, 4))
-                return;
-
-            const uint16_t address = static_cast<uint16_t>(offset);
-
-            *reinterpret_cast<volatile uint32_t*>(_base + address) = value;
-        }
+        static constexpr astia::hw::reg<0x00, astia::core::le<u8>>  id0{};
+        static constexpr astia::hw::reg<0x08, astia::core::le<u32>> multicast0{};
+        static constexpr astia::hw::reg<0x10, astia::core::le<u32>> tx_status0{};
+        static constexpr astia::hw::reg<0x20, astia::core::le<u32>> tx_address0{};
+        static constexpr astia::hw::reg<0x30, astia::core::le<u32>> rx_buffer_start{};
+        static constexpr astia::hw::reg<0x37, astia::core::le<u8>>  command{};
+        static constexpr astia::hw::reg<0x38, astia::core::le<u16>> current_address{};
+        static constexpr astia::hw::reg<0x3a, astia::core::le<u16>> current_buffer{};
+        static constexpr astia::hw::reg<0x3c, astia::core::le<u16>> interrupt_mask{};
+        static constexpr astia::hw::reg<0x3e, astia::core::le<u16>> interrupt_status{};
+        static constexpr astia::hw::reg<0x40, astia::core::le<u32>> tx_config{};
+        static constexpr astia::hw::reg<0x44, astia::core::le<u32>> rx_config{};
+        static constexpr astia::hw::reg<0xe0, astia::core::le<u16>> c_plus_command{};
     };
+
+    static_assert(sizeof(rtl8139_regs) == sizeof(void*),
+                  "the named register map adds no storage");
 
     inline bool pci_match(const astia::hw::pci_device* device) {
         return device != nullptr && device->vendor_id == pci_vendor_id &&
@@ -165,70 +86,70 @@ namespace astia::rtl8139 {
     }
 
     struct packet_segment {
-        const uint8_t* data   = nullptr;
-        uint16_t       length = 0;
+        const u8* data   = nullptr;
+        u16       length = 0;
     };
 
     struct packet_view {
         packet_segment first{};
         packet_segment second{};
-        uint16_t       length      = 0;
-        uint16_t       wire_length = 0;
-        uint16_t       ring_offset = 0;
-        uint16_t       next_offset = 0;
-        uint16_t       status      = 0;
+        u16            length      = 0;
+        u16            wire_length = 0;
+        u16            ring_offset = 0;
+        u16            next_offset = 0;
+        u16            status      = 0;
 
         constexpr unsigned segment_count() const {
             return second.length == 0 ? 1u : 2u;
         }
     };
 
-    enum class rx_inspect_result : uint8_t { empty, ready, malformed };
+    enum class rx_inspect_result : u8 { empty, ready, malformed };
 
     struct rx_packet {
         packet_view view{};
     };
 
-    inline uint16_t ring_offset(uint32_t value) {
-        return static_cast<uint16_t>(value & (rx_ring_size - 1u));
+    inline u16 ring_offset(u32 value) {
+        return static_cast<u16>(value & (rx_ring_size - 1u));
     }
 
-    inline uint16_t capr_for_cursor(uint16_t cursor) {
-        return ring_offset(static_cast<uint32_t>(cursor) + rx_ring_size - 16u);
+    inline u16 capr_for_cursor(u16 cursor) {
+        return ring_offset(static_cast<u32>(cursor) + rx_ring_size - 16u);
     }
 
-    inline uint8_t ring_byte(const uint8_t* ring, uint16_t offset) {
+    inline u8 ring_byte(const u8* ring, u16 offset) {
         return ring[ring_offset(offset)];
     }
 
-    inline uint16_t rx_header_status(const uint8_t* ring, uint16_t cursor) {
-        return static_cast<uint16_t>(ring_byte(ring, cursor)) |
-               static_cast<uint16_t>(ring_byte(ring, cursor + 1) << 8);
+    inline u16 rx_header_status(const u8* ring, u16 cursor) {
+        return static_cast<u16>(ring_byte(ring, cursor)) |
+               static_cast<u16>(ring_byte(ring, cursor + 1) << 8);
     }
 
-    inline uint16_t rx_header_length(const uint8_t* ring, uint16_t cursor) {
-        return static_cast<uint16_t>(ring_byte(ring, cursor + 2)) |
-               static_cast<uint16_t>(ring_byte(ring, cursor + 3) << 8);
+    inline u16 rx_header_length(const u8* ring, u16 cursor) {
+        return static_cast<u16>(ring_byte(ring, cursor + 2)) |
+               static_cast<u16>(ring_byte(ring, cursor + 3) << 8);
     }
 
-    inline bool rx_length_usable(uint16_t wire_length) {
+    inline bool rx_length_usable(u16 wire_length) {
         return wire_length >= rx_crc_size && wire_length <= rx_max_frame_with_crc;
     }
 
-    inline uint16_t rx_next_offset(uint16_t cursor, uint16_t wire_length) {
+    inline u16 rx_next_offset(u16 cursor, u16 wire_length) {
         return ring_offset(
-            (static_cast<uint32_t>(cursor) + rx_header_size + wire_length + 3u) & ~3u);
+            (static_cast<u32>(cursor) + rx_header_size + wire_length + 3u) & ~3u);
     }
 
-    inline rx_inspect_result inspect_rx_packet(const uint8_t* ring, uint16_t cursor,
+    inline rx_inspect_result inspect_rx_packet(const u8* ring, u16 cursor,
                                                rx_packet& result) {
         result = {};
 
         if (ring == nullptr)
             return rx_inspect_result::malformed;
 
-        const uint16_t status      = rx_header_status(ring, cursor);
-        const uint16_t wire_length = rx_header_length(ring, cursor);
+        const u16 status      = rx_header_status(ring, cursor);
+        const u16 wire_length = rx_header_length(ring, cursor);
 
         if (status == 0 && wire_length == 0)
             return rx_inspect_result::empty;
@@ -237,17 +158,16 @@ namespace astia::rtl8139 {
             !rx_length_usable(wire_length))
             return rx_inspect_result::malformed;
 
-        const uint16_t payload_offset =
-            ring_offset(static_cast<uint32_t>(cursor) + rx_header_size);
-        const uint16_t payload_length = static_cast<uint16_t>(wire_length - rx_crc_size);
-        const uint16_t first_length =
-            static_cast<uint16_t>(payload_length < rx_ring_size - payload_offset
-                                      ? payload_length
-                                      : rx_ring_size - payload_offset);
+        const u16 payload_offset = ring_offset(static_cast<u32>(cursor) + rx_header_size);
+        const u16 payload_length = static_cast<u16>(wire_length - rx_crc_size);
+        const u16 first_length =
+            static_cast<u16>(payload_length < rx_ring_size - payload_offset
+                                 ? payload_length
+                                 : rx_ring_size - payload_offset);
 
-        result.view.first  = {ring + payload_offset, first_length};
-        result.view.second = {ring, static_cast<uint16_t>(payload_length - first_length)};
-        result.view.length = payload_length;
+        result.view.first       = {ring + payload_offset, first_length};
+        result.view.second      = {ring, static_cast<u16>(payload_length - first_length)};
+        result.view.length      = payload_length;
         result.view.wire_length = wire_length;
         result.view.ring_offset = cursor;
         result.view.next_offset = rx_next_offset(cursor, wire_length);
@@ -256,10 +176,10 @@ namespace astia::rtl8139 {
         return rx_inspect_result::ready;
     }
 
-    enum class rx_recovery_result : uint8_t { stalled, skipped, reset };
+    enum class rx_recovery_result : u8 { stalled, skipped, reset };
 
     struct rx_recovery {
-        uint16_t           next_offset = 0;
+        u16                next_offset = 0;
         rx_recovery_result result      = rx_recovery_result::stalled;
     };
 
@@ -268,43 +188,43 @@ namespace astia::rtl8139 {
     /// an unusable one resynchronizes to the device's write pointer, and the
     /// hardware-cursor-equals-cursor case falls back to skipping the header so
     /// the scan always makes progress.
-    inline rx_recovery recover_rx_packet(const uint8_t* ring, uint16_t cursor,
-                                         uint16_t hardware_cursor) {
+    inline rx_recovery recover_rx_packet(const u8* ring, u16 cursor,
+                                         u16 hardware_cursor) {
         if (ring != nullptr) {
-            const uint16_t wire_length = rx_header_length(ring, cursor);
+            const u16 wire_length = rx_header_length(ring, cursor);
 
             if (rx_length_usable(wire_length))
                 return {rx_next_offset(cursor, wire_length), rx_recovery_result::skipped};
         }
 
-        const uint16_t normalized = ring_offset(hardware_cursor);
+        const u16 normalized = ring_offset(hardware_cursor);
         if (normalized != cursor)
             return {normalized, rx_recovery_result::reset};
 
-        return {ring_offset(static_cast<uint32_t>(cursor) + rx_header_size),
+        return {ring_offset(static_cast<u32>(cursor) + rx_header_size),
                 rx_recovery_result::reset};
     }
 
     class rx_ring final {
-        uint8_t* _data   = nullptr;
-        uint16_t _cursor = 0;
+        u8* _data   = nullptr;
+        u16 _cursor = 0;
 
         public:
-        void initialize(uint8_t* data = nullptr) {
+        void initialize(u8* data = nullptr) {
             _data   = data;
             _cursor = 0;
         }
 
-        void reset(uint8_t* data, uint16_t cursor = 0) {
+        void reset(u8* data, u16 cursor = 0) {
             _data   = data;
             _cursor = ring_offset(cursor);
         }
 
-        uint16_t cursor() const {
+        u16 cursor() const {
             return _cursor;
         }
 
-        bool pending(uint16_t hardware_cursor) const {
+        bool pending(u16 hardware_cursor) const {
             return _data != nullptr && _cursor != ring_offset(hardware_cursor);
         }
 
@@ -322,7 +242,7 @@ namespace astia::rtl8139 {
             return true;
         }
 
-        rx_recovery_result recover_malformed(uint16_t hardware_cursor) {
+        rx_recovery_result recover_malformed(u16 hardware_cursor) {
             if (_data == nullptr)
                 return rx_recovery_result::stalled;
 
@@ -341,7 +261,7 @@ namespace astia::rtl8139 {
     /// `progress` runs after every consumed entry with the new cursor and
     /// whether the entry was dropped, letting the driver publish CAPR.
     template <typename Deliver, typename Progress>
-    unsigned drain_rx(rx_ring& ring, uint16_t hardware_cursor, unsigned limit,
+    unsigned drain_rx(rx_ring& ring, u16 hardware_cursor, unsigned limit,
                       Deliver&& deliver, Progress&& progress) {
         unsigned serviced = 0;
 
@@ -382,7 +302,7 @@ namespace astia::rtl8139 {
         int        status = 0;
     };
 
-    enum class tx_slot_state : uint8_t { free, device, completion };
+    enum class tx_slot_state : u8 { free, device, completion };
 
     class tx_ring final {
         struct slot {
@@ -400,7 +320,7 @@ namespace astia::rtl8139 {
         }
 
         int available() const {
-            for (uint32_t index = 0; index < tx_descriptor_count; ++index) {
+            for (u32 index = 0; index < tx_descriptor_count; ++index) {
                 if (_slots[index].state == tx_slot_state::free)
                     return static_cast<int>(index);
             }
@@ -408,7 +328,7 @@ namespace astia::rtl8139 {
             return -1;
         }
 
-        bool claim(uint32_t index, const tx_request& request) {
+        bool claim(u32 index, const tx_request& request) {
             if (index >= tx_descriptor_count ||
                 _slots[index].state != tx_slot_state::free)
                 return false;
@@ -419,19 +339,19 @@ namespace astia::rtl8139 {
             return true;
         }
 
-        const tx_request* request(uint32_t index) const {
+        const tx_request* request(u32 index) const {
             return index < tx_descriptor_count &&
                            _slots[index].state != tx_slot_state::free
                        ? &_slots[index].request
                        : nullptr;
         }
 
-        tx_slot_state state(uint32_t index) const {
+        tx_slot_state state(u32 index) const {
             return index < tx_descriptor_count ? _slots[index].state
                                                : tx_slot_state::free;
         }
 
-        bool complete(uint32_t index, tx_request& result) {
+        bool complete(u32 index, tx_request& result) {
             if (index >= tx_descriptor_count ||
                 _slots[index].state != tx_slot_state::device)
                 return false;
@@ -442,7 +362,7 @@ namespace astia::rtl8139 {
             return true;
         }
 
-        bool restore(uint32_t index) {
+        bool restore(u32 index) {
             if (index >= tx_descriptor_count ||
                 _slots[index].state != tx_slot_state::completion)
                 return false;
@@ -452,7 +372,7 @@ namespace astia::rtl8139 {
             return true;
         }
 
-        bool release(uint32_t index) {
+        bool release(u32 index) {
             if (index >= tx_descriptor_count ||
                 _slots[index].state == tx_slot_state::free)
                 return false;
@@ -463,13 +383,13 @@ namespace astia::rtl8139 {
         }
     };
 
-    template <typename T, uint32_t Capacity>
+    template <typename T, u32 Capacity>
     using bounded_mpsc_queue = astia::core::bounded_mpsc_queue<T, Capacity>;
 
-    template <typename T, uint32_t Capacity>
+    template <typename T, u32 Capacity>
     using bounded_spsc_queue = astia::core::bounded_spsc_queue<T, Capacity>;
 
-    enum class device_state : uint8_t {
+    enum class device_state : u8 {
         detached,
         probed_no_irq,
         running,

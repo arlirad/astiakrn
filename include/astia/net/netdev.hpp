@@ -3,7 +3,7 @@
 #include <astia/net.hpp>
 
 namespace astia::net {
-    class netdev final {
+    class netdev {
         public:
         static constexpr u32 tx_pending_depth    = 16;
         static constexpr u32 tx_completion_depth = 4;
@@ -11,6 +11,8 @@ namespace astia::net {
         netdev(const char* name, void* context = nullptr) : _tx(context) {
             initialize(name, context);
         }
+
+        virtual ~netdev() = default;
 
         void initialize(const char* name, void* context = nullptr) {
             _name[0] = '\0';
@@ -142,6 +144,4 @@ namespace astia::net {
         u32                                            _link_flags = link_admin_up;
         tx_path<tx_pending_depth, tx_completion_depth> _tx;
     };
-
-    using net_device = netdev;
 } // namespace astia::net

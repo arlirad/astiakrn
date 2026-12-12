@@ -1,28 +1,47 @@
 #pragma once
 
 #include <astia/common.hpp>
-#include <astia/dev/capabilities.hpp>
+#include <astia/core/endian.hpp>
 
-namespace astia::dev {
-    /// C++ device-driver view of a mapped MMIO register block.  The wrapper
-    /// owns no mapping and is not part of the public module contract; the caller owns
-    /// the mapped address and must keep it valid for the wrapper's lifetime.
-    template <typename T>
-    class regs {
+namespace astia::hw {
+    /// A named register: empty and constexpr, carrying the offset and the
+    /// wire type in its type.  The owner resolves it against its MMIO base.
+    template <auto Offset, typename T>
+    struct reg {
         static_assert(sizeof(T) == 1 || sizeof(T) == 2 || sizeof(T) == 4,
                       "register width must be 1, 2 or 4 bytes");
 
+        static constexpr usz offset = static_cast<usz>(Offset);
+        using type                  = T;
+    };
+
+    /// C++ device-driver view of a mapped MMIO register block.  The wrapper
+    /// owns no mapping and is not part of the public module contract; the caller owns
+    /// the mapped address and must keep it valid for the wrapper's lifetime.
+    class regs {
         public:
         constexpr regs() = default;
 
         explicit regs(volatile void* base) : _base(static_cast<volatile u8*>(base)) {}
 
-        volatile T& operator[](usz offset) const {
+        volatile void* base() const {
+            return _base;
+        }
+
+        /// Typed access at a runtime offset.
+        template <typename T>
+        volatile T& at(usz offset) const {
+            static_assert(sizeof(T) == 1 || sizeof(T) == 2 || sizeof(T) == 4,
+                          "register width must be 1, 2 or 4 bytes");
+
             return *reinterpret_cast<volatile T*>(_base + offset);
         }
 
-        volatile void* base() const {
-            return _base;
+        /// Named register: the descriptor is empty, so the offset and the
+        /// wire type are resolved at compile time.
+        template <auto Offset, typename T>
+        volatile T& operator[](reg<Offset, T>) const {
+            return *reinterpret_cast<volatile T*>(_base + static_cast<usz>(Offset));
         }
 
         private:
@@ -80,4 +99,4 @@ namespace astia::dev {
         private:
         u16 _base = 0;
     };
-} // namespace astia::dev
+} // namespace astia::hw

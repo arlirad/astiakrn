@@ -1,0 +1,70 @@
+#pragma once
+
+#include <astia/dev/irq.hpp>
+#include <astia/dev/polled_irq.hpp>
+#include <astia/hw/pci.hpp>
+
+namespace astia::dev {
+    /// Interrupt source of one PCI function: the legacy INTx line when the
+    /// platform routed one, otherwise an MSI-X vector.  The handle is shared
+    /// by every listener of the source; the source is claimed while at least
+    /// one listener is attached.
+    class pci_irq final : public irq {
+        public:
+        static constexpr u32 max_listeners = 4;
+
+        pci_irq() = default;
+
+        explicit pci_irq(astia::hw::pci_device& device) : _device(&device) {}
+
+        ~pci_irq() override;
+
+        pci_irq(const pci_irq&)            = delete;
+        pci_irq& operator=(const pci_irq&) = delete;
+
+        void reset(astia::hw::pci_device& device) {
+            _device = &device;
+        }
+
+        bool attach(irqable& listener) override;
+        bool detach(irqable& listener) override;
+        bool unmask() override;
+
+        bool active() const override {
+            return _active;
+        }
+
+        u32 line() const override {
+            return _line;
+        }
+
+        private:
+        static void legacy_entry(void* context);
+        static void vector_entry(void* context);
+        static void poll_entry(void* context);
+
+        /// Runs in interrupt context: every attached listener gets its
+        /// virtual irq() in attachment order.
+        void dispatch();
+
+        bool claim_source();
+        bool release_source();
+        bool claim_legacy();
+        bool claim_msix();
+
+        astia::hw::pci_device*    _device = nullptr;
+        astia::hw::pci_msix_route _route{};
+        astia::arch::irq_callback _callback{};
+        polled_irq                _polled{};
+        irqable*                  _listeners[max_listeners]{};
+        u32                       _listener_count = 0;
+        u32                       _line           = 0;
+        bool                      _legacy         = false;
+        bool                      _polled_mode    = false;
+        bool                      _active         = false;
+    };
+
+    /// The shared interrupt handle of a PCI function, owned by the layer that
+    /// can route it.  Callers attach it to the function's device_info.
+    irq* pci_irq_for(astia::hw::pci_device& device);
+} // namespace astia::dev
