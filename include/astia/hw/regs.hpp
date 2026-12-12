@@ -4,18 +4,6 @@
 #include <astia/core/endian.hpp>
 
 namespace astia::hw {
-    /// A named register: empty and constexpr, carrying the offset and width in
-    /// its type.  Access it through regs::operator[], for example
-    ///     regs[regs::interrupt_status] = 0xffff;
-    template <auto Offset, typename T>
-    struct reg {
-        static_assert(sizeof(T) == 1 || sizeof(T) == 2 || sizeof(T) == 4,
-                      "register width must be 1, 2 or 4 bytes");
-
-        static constexpr usz offset = static_cast<usz>(Offset);
-        using type                  = T;
-    };
-
     /// C++ device-driver view of a mapped MMIO register block.  The wrapper
     /// owns no mapping and is not part of the public module contract; the caller owns
     /// the mapped address and must keep it valid for the wrapper's lifetime.
@@ -36,13 +24,6 @@ namespace astia::hw {
                           "register width must be 1, 2 or 4 bytes");
 
             return *reinterpret_cast<volatile T*>(_base + offset);
-        }
-
-        /// Named register: the descriptor is empty, so the offset and the
-        /// width are resolved at compile time.
-        template <auto Offset, typename T>
-        volatile T& operator[](reg<Offset, T>) const {
-            return *reinterpret_cast<volatile T*>(_base + static_cast<usz>(Offset));
         }
 
         private:
