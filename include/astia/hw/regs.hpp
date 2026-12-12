@@ -7,7 +7,7 @@ namespace astia::hw {
     /// its type.  Access it through regs::operator[], for example
     ///     regs[regs::interrupt_status] = 0xffff;
     template <auto Offset, typename T>
-    struct reg_desc {
+    struct reg {
         static_assert(sizeof(T) == 1 || sizeof(T) == 2 || sizeof(T) == 4,
                       "register width must be 1, 2 or 4 bytes");
 
@@ -40,7 +40,7 @@ namespace astia::hw {
         /// Named register: the descriptor is empty, so the offset and the
         /// width are resolved at compile time.
         template <auto Offset, typename T>
-        volatile T& operator[](reg_desc<Offset, T>) const {
+        volatile T& operator[](reg<Offset, T>) const {
             return *reinterpret_cast<volatile T*>(_base + static_cast<usz>(Offset));
         }
 

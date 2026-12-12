@@ -58,19 +58,19 @@ namespace astia::rtl8139 {
         public:
         using astia::hw::regs::regs;
 
-        static constexpr astia::hw::reg_desc<0x00, u8>  id0{};
-        static constexpr astia::hw::reg_desc<0x08, u32> multicast0{};
-        static constexpr astia::hw::reg_desc<0x10, u32> tx_status0{};
-        static constexpr astia::hw::reg_desc<0x20, u32> tx_address0{};
-        static constexpr astia::hw::reg_desc<0x30, u32> rx_buffer_start{};
-        static constexpr astia::hw::reg_desc<0x37, u8>  command{};
-        static constexpr astia::hw::reg_desc<0x38, u16> current_address{};
-        static constexpr astia::hw::reg_desc<0x3a, u16> current_buffer{};
-        static constexpr astia::hw::reg_desc<0x3c, u16> interrupt_mask{};
-        static constexpr astia::hw::reg_desc<0x3e, u16> interrupt_status{};
-        static constexpr astia::hw::reg_desc<0x40, u32> tx_config{};
-        static constexpr astia::hw::reg_desc<0x44, u32> rx_config{};
-        static constexpr astia::hw::reg_desc<0xe0, u16> c_plus_command{};
+        static constexpr astia::hw::reg<0x00, u8>  id0{};
+        static constexpr astia::hw::reg<0x08, u32> multicast0{};
+        static constexpr astia::hw::reg<0x10, u32> tx_status0{};
+        static constexpr astia::hw::reg<0x20, u32> tx_address0{};
+        static constexpr astia::hw::reg<0x30, u32> rx_buffer_start{};
+        static constexpr astia::hw::reg<0x37, u8>  command{};
+        static constexpr astia::hw::reg<0x38, u16> current_address{};
+        static constexpr astia::hw::reg<0x3a, u16> current_buffer{};
+        static constexpr astia::hw::reg<0x3c, u16> interrupt_mask{};
+        static constexpr astia::hw::reg<0x3e, u16> interrupt_status{};
+        static constexpr astia::hw::reg<0x40, u32> tx_config{};
+        static constexpr astia::hw::reg<0x44, u32> rx_config{};
+        static constexpr astia::hw::reg<0xe0, u16> c_plus_command{};
     };
 
     static_assert(sizeof(rtl8139_regs) == sizeof(void*),
@@ -109,12 +109,12 @@ namespace astia::rtl8139 {
         }
 
         template <auto Offset, typename T>
-        T read(astia::hw::reg_desc<Offset, T>) const {
+        T read(astia::hw::reg<Offset, T>) const {
             return read<T>(static_cast<usz>(Offset));
         }
 
         template <auto Offset, typename T, typename V>
-        void write(astia::hw::reg_desc<Offset, T>, V value) const {
+        void write(astia::hw::reg<Offset, T>, V value) const {
             write<T>(static_cast<usz>(Offset), static_cast<T>(value));
         }
     };
