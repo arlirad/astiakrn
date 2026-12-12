@@ -666,9 +666,6 @@ namespace astia::proc {
             (!has(flags, map_flags::priv) || !has(flags, map_flags::anonymous)))
             return -EINVAL;
 
-        if (has(flags, map_flags::fixed))
-            return -ENOSYS;
-
         if (!_address_space.attached() || len == 0)
             return -EINVAL;
 
@@ -682,7 +679,12 @@ namespace astia::proc {
             return -ENOMEM;
         }
 
-        const u64 want = pages * page_bytes;
+        const u64 want  = pages * page_bytes;
+        const int fixed = has(flags, map_flags::fixed);
+
+        if (fixed && (addr == 0 || (addr % page_bytes) != 0 || addr + want < addr ||
+                      addr + want > user_address_limit))
+            return -EINVAL;
 
         astia_rlimit address_limit{};
 
@@ -697,9 +699,15 @@ namespace astia::proc {
         if (region == nullptr)
             return -ENOMEM;
 
-        u64        base      = 0;
-        const bool installed = install_mapping(addr, pages, prot, region, {}, 0, base, 0,
-                                               false, has(flags, map_flags::stack));
+        if (fixed) {
+            /* MAP_FIXED replaces whatever covers the range. */
+            (void) unmap(addr, want);
+        }
+
+        u64        base = 0;
+        const bool installed =
+            install_mapping(addr, pages, prot, region, {}, 0, base, 0, false,
+                            has(flags, map_flags::stack), fixed ? addr : 0);
         if (!installed) {
             region->release();
 
@@ -728,9 +736,6 @@ namespace astia::proc {
         if (has(flags, map_flags::stack))
             co_return -EINVAL;
 
-        if (has(flags, map_flags::fixed))
-            co_return -ENOSYS;
-
         if (!_address_space.attached() || len == 0)
             co_return -EINVAL;
 
@@ -748,7 +753,12 @@ namespace astia::proc {
         if (pages > (u64{1} << 20))
             co_return -ENOMEM;
 
-        const u64 want = pages * page_bytes;
+        const u64 want  = pages * page_bytes;
+        const int fixed = has(flags, map_flags::fixed);
+
+        if (fixed && (addr == 0 || (addr % page_bytes) != 0 || addr + want < addr ||
+                      addr + want > user_address_limit))
+            co_return -EINVAL;
 
         astia_rlimit address_limit{};
 
@@ -780,9 +790,13 @@ namespace astia::proc {
             if (region == nullptr)
                 co_return -ENOMEM;
 
+            if (fixed)
+                (void) unmap(addr, want);
+
             u64 base = 0;
 
-            if (!install_mapping(addr, pages, prot, region, {}, 0, base)) {
+            if (!install_mapping(addr, pages, prot, region, {}, 0, base, 0, false, false,
+                                 fixed ? addr : 0)) {
                 region->release();
 
                 co_return -ENOMEM;
@@ -815,10 +829,13 @@ namespace astia::proc {
                                             static_cast<usz>(pages)))
                 co_return -EAGAIN;
 
-            u64        base = 0;
-            const bool installed =
-                install_mapping(addr, pages, prot, shared_region, file, off, base,
-                                static_cast<usz>(off / page_bytes), true);
+            if (fixed)
+                (void) unmap(addr, want);
+
+            u64        base      = 0;
+            const bool installed = install_mapping(
+                addr, pages, prot, shared_region, file, off, base,
+                static_cast<usz>(off / page_bytes), true, false, fixed ? addr : 0);
             if (!installed) {
                 shared_region->release_range(static_cast<usz>(off / page_bytes),
                                              static_cast<usz>(pages));
