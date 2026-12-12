@@ -76,49 +76,6 @@ namespace astia::rtl8139 {
     static_assert(sizeof(rtl8139_regs) == sizeof(void*),
                   "the named register map adds no storage");
 
-    /// Bounds-checked runtime-offset view used by the controller.  It is the
-    /// named map plus the BAR size, so both spellings reach the same MMIO.
-    class register_file final : public rtl8139_regs {
-        u64 _size = 0;
-
-        bool contains(usz offset, usz width) const {
-            return base() != nullptr && offset <= _size && width <= _size - offset;
-        }
-
-        public:
-        register_file() = default;
-
-        register_file(volatile u8* base, u64 size) : rtl8139_regs(base), _size(size) {}
-
-        bool valid() const {
-            return base() != nullptr && _size >= 0x100;
-        }
-
-        template <typename T>
-        T read(usz offset) const {
-            if (!contains(offset, sizeof(T)))
-                return static_cast<T>(~T{});
-
-            return at<T>(offset);
-        }
-
-        template <typename T>
-        void write(usz offset, T value) const {
-            if (contains(offset, sizeof(T)))
-                at<T>(offset) = value;
-        }
-
-        template <auto Offset, typename T>
-        T read(astia::hw::reg<Offset, T>) const {
-            return read<T>(static_cast<usz>(Offset));
-        }
-
-        template <auto Offset, typename T, typename V>
-        void write(astia::hw::reg<Offset, T>, V value) const {
-            write<T>(static_cast<usz>(Offset), static_cast<T>(value));
-        }
-    };
-
     inline bool pci_match(const astia::hw::pci_device* device) {
         return device != nullptr && device->vendor_id == pci_vendor_id &&
                device->device_id == pci_device_id &&

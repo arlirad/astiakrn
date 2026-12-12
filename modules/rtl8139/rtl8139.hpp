@@ -37,7 +37,7 @@ using astia::rtl8139::bounded_spsc_queue;
 using astia::rtl8139::device_state;
 using astia::rtl8139::packet_view;
 using astia::rtl8139::pci_match;
-using astia::rtl8139::register_file;
+using astia::rtl8139::rtl8139_regs;
 using astia::rtl8139::rx_packet;
 using astia::rtl8139::rx_ring;
 using astia::rtl8139::tx_request;
@@ -76,7 +76,7 @@ class rtl8139 final : public astia::net::netdev, public astia::dev::irqable {
     astia::hw::pci_device*      _pci        = nullptr;
     bool                        _bus_master = false;
     pci_mmio_region             _bar;
-    register_file               _registers;
+    rtl8139_regs                _registers;
     dma_buffer                  _rx_ring_dma;
     rx_ring                     _rx_ring;
     tx_ring                     _tx_ring;
