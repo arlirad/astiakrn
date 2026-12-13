@@ -224,6 +224,9 @@ namespace astia::fs {
 
         file_timestamps timestamps() const;
 
+        /// Mark the backing node's access time for update.
+        long accessed() const;
+
         u64 mtime_sec() const;
         u64 mtime_nsec() const;
 
