@@ -20,6 +20,7 @@ namespace astia::core {
                 return;
 
             _wake_slot.signal = &_wake;
+
             _source.attach_wake(_wake_slot);
 
             _armed = detail::arm_timer_callback(this, &expire, nanoseconds);
