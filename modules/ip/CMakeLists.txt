@@ -4,6 +4,7 @@ set(ASTIA_IP_SOURCES
         ip.cpp
         loopback.cpp
         proto/ipv4.cpp
+        proto/reassembly.cpp
         proto/icmp.cpp
         discoverers/arp.cpp
         types/address_helper.cpp)
@@ -13,6 +14,7 @@ set(ASTIA_IP_LOCAL_HEADERS
         ${CMAKE_CURRENT_SOURCE_DIR}/discoverers/arp.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/proto/icmp.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/proto/ipv4.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/proto/reassembly.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/proto/mapping.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/headers/arp.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/headers/ipv4.hpp
@@ -97,6 +99,7 @@ astia_add_host_unit(
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/ip_test.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/loopback.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/proto/ipv4.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/proto/reassembly.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/types/address_helper.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/proto/icmp.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/discoverers/arp.cpp
