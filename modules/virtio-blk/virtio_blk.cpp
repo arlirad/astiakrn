@@ -6,10 +6,10 @@
 #include <astia/dev/blk/partitions.hpp>
 #include <astia/dev/device_file.hpp>
 #include <astia/dev/driver.hpp>
-#include <astia/dev/regs.hpp>
 #include <astia/fs.hpp>
 #include <astia/fs/filesystem.hpp>
 #include <astia/hw/pci.hpp>
+#include <astia/hw/regs.hpp>
 #include <astia/io.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/dma_buffer.hpp>
@@ -102,16 +102,16 @@ namespace {
         public:
         constexpr mmio() = default;
 
-        explicit mmio(volatile void* base) : _bytes(base), _halves(base), _words(base) {}
+        explicit mmio(volatile void* base) : _regs(base) {}
 
         template <typename T>
         T read(unsigned offset) const {
             if constexpr (sizeof(T) == 1)
-                return _bytes[offset];
+                return _regs.at<unsigned char>(offset);
             else if constexpr (sizeof(T) == 2)
-                return astia::core::le<T>(_halves[offset]).get();
+                return astia::core::le<T>(_regs.at<uint16_t>(offset)).get();
             else if constexpr (sizeof(T) == 4)
-                return astia::core::le<T>(_words[offset]).get();
+                return astia::core::le<T>(_regs.at<uint32_t>(offset)).get();
             else
                 return static_cast<T>(read<uint32_t>(offset)) |
                        (static_cast<T>(read<uint32_t>(offset + 4)) << 32);
@@ -120,13 +120,13 @@ namespace {
         template <typename T>
         void write(unsigned offset, T value) const {
             if constexpr (sizeof(T) == 1) {
-                _bytes[offset] = value;
+                _regs.at<unsigned char>(offset) = value;
             }
             else if constexpr (sizeof(T) == 2) {
-                _halves[offset] = astia::core::le<T>(value).get();
+                _regs.at<uint16_t>(offset) = astia::core::le<T>(value).get();
             }
             else if constexpr (sizeof(T) == 4) {
-                _words[offset] = astia::core::le<T>(value).get();
+                _regs.at<uint32_t>(offset) = astia::core::le<T>(value).get();
             }
             else {
                 write<uint32_t>(offset, static_cast<uint32_t>(value));
@@ -135,13 +135,11 @@ namespace {
         }
 
         bool mapped() const {
-            return _bytes.base() != nullptr;
+            return _regs.base() != nullptr;
         }
 
         private:
-        astia::dev::regs<unsigned char> _bytes;
-        astia::dev::regs<uint16_t>      _halves;
-        astia::dev::regs<uint32_t>      _words;
+        astia::hw::regs _regs;
     };
 
     struct queue {
