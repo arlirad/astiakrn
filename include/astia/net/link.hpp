@@ -179,6 +179,14 @@ namespace astia::net {
 
         virtual const address& local_address() const = 0;
 
+        /// Largest payload the medium carries in one frame.  Layers that
+        /// size datagrams to the path (IPv4 fragmentation) read it here; a
+        /// link backed by a device reports that device's MTU, and the
+        /// default matches Ethernet.
+        virtual mtu maximum_transfer_unit() const {
+            return mtu{default_mtu};
+        }
+
         /// `protocol` is canonical; the link maps it to its medium encoding.
         virtual core::task<void> send(const address& dst, protocol_id protocol,
                                       span<const u8> payload,

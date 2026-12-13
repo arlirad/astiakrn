@@ -32,6 +32,10 @@ namespace astia::ip {
                 return _local;
             }
 
+            net::mtu maximum_transfer_unit() const override {
+                return net::mtu{net::datagram_capacity};
+            }
+
             core::task<void> send(const net::address&, net::protocol_id protocol,
                                   span<const u8> payload, core::cltoken token) override {
                 if (token.canceled())
