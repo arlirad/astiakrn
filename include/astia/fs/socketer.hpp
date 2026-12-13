@@ -17,7 +17,10 @@ namespace astia::fs {
         virtual u16 family() const = 0;
         virtual u32 type() const   = 0;
 
-        virtual core::task<mm::shptr<file>> create(core::cltoken token = {}) = 0;
+        /// `protocol` is the third socket(2) argument: a raw socket selects the
+        /// IP protocol it speaks, the typed factories ignore it.
+        virtual core::task<mm::shptr<file>> create(u32           protocol,
+                                                   core::cltoken token = {}) = 0;
     };
 
     bool register_socketer(socketer& value);
