@@ -59,59 +59,21 @@ namespace astia::rtl8139 {
     /// empty constexpr descriptor resolved by regs::operator[].
     class rtl8139_regs : public hw::regs {
         public:
-        using astia::hw::regs::regs;
+        using hw::regs::regs;
 
-        auto id0() const {
-            return ref(astia::hw::reg<0x00, astia::core::le<u8>>{});
-        }
-
-        auto multicast0() const {
-            return ref(astia::hw::reg<0x08, astia::core::le<u32>>{});
-        }
-
-        auto tx_status0() const {
-            return ref(astia::hw::reg<0x10, astia::core::le<u32>>{});
-        }
-
-        auto tx_address0() const {
-            return ref(astia::hw::reg<0x20, astia::core::le<u32>>{});
-        }
-
-        auto rx_buffer_start() const {
-            return ref(astia::hw::reg<0x30, astia::core::le<u32>>{});
-        }
-
-        auto command() const {
-            return ref(astia::hw::reg<0x37, astia::core::le<u8>>{});
-        }
-
-        auto current_address() const {
-            return ref(astia::hw::reg<0x38, astia::core::le<u16>>{});
-        }
-
-        auto current_buffer() const {
-            return ref(astia::hw::reg<0x3a, astia::core::le<u16>>{});
-        }
-
-        auto interrupt_mask() const {
-            return ref(astia::hw::reg<0x3c, astia::core::le<u16>>{});
-        }
-
-        auto interrupt_status() const {
-            return ref(astia::hw::reg<0x3e, astia::core::le<u16>>{});
-        }
-
-        auto tx_config() const {
-            return ref(astia::hw::reg<0x40, astia::core::le<u32>>{});
-        }
-
-        auto rx_config() const {
-            return ref(astia::hw::reg<0x44, astia::core::le<u32>>{});
-        }
-
-        auto c_plus_command() const {
-            return ref(astia::hw::reg<0xe0, astia::core::le<u16>>{});
-        }
+        static constexpr astia::hw::reg<0x00, astia::core::le<u8>>  id0{};
+        static constexpr astia::hw::reg<0x08, astia::core::le<u32>> multicast0{};
+        static constexpr astia::hw::reg<0x10, astia::core::le<u32>> tx_status0{};
+        static constexpr astia::hw::reg<0x20, astia::core::le<u32>> tx_address0{};
+        static constexpr astia::hw::reg<0x30, astia::core::le<u32>> rx_buffer_start{};
+        static constexpr astia::hw::reg<0x37, astia::core::le<u8>>  command{};
+        static constexpr astia::hw::reg<0x38, astia::core::le<u16>> current_address{};
+        static constexpr astia::hw::reg<0x3a, astia::core::le<u16>> current_buffer{};
+        static constexpr astia::hw::reg<0x3c, astia::core::le<u16>> interrupt_mask{};
+        static constexpr astia::hw::reg<0x3e, astia::core::le<u16>> interrupt_status{};
+        static constexpr astia::hw::reg<0x40, astia::core::le<u32>> tx_config{};
+        static constexpr astia::hw::reg<0x44, astia::core::le<u32>> rx_config{};
+        static constexpr astia::hw::reg<0xe0, astia::core::le<u16>> c_plus_command{};
     };
 
     static_assert(sizeof(rtl8139_regs) == sizeof(void*),
