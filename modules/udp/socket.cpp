@@ -176,6 +176,20 @@ namespace astia::udp {
                 u32 setting = 0;
 
                 if (level == IPPROTO_IP) {
+                    if (name == IP_TTL || name == IP_MULTICAST_TTL || name == IP_TOS) {
+                        if (fs::read_option_word(value, setting) < 0 || setting > 255)
+                            return -EINVAL;
+
+                        if (name == IP_TTL)
+                            _ttl = static_cast<u8>(setting);
+                        else if (name == IP_MULTICAST_TTL)
+                            _multicast_ttl = static_cast<u8>(setting);
+                        else
+                            _tos = static_cast<u8>(setting);
+
+                        return 0;
+                    }
+
                     if (name != IP_ADD_MEMBERSHIP && name != IP_DROP_MEMBERSHIP)
                         return -ENOPROTOOPT;
 
@@ -225,8 +239,24 @@ namespace astia::udp {
                     _broadcast = setting != 0;
 
                     return 0;
+                case SO_REUSEADDR:
+                case SO_REUSEPORT:
+                    if (fs::read_option_word(value, setting) < 0)
+                        return -EINVAL;
+
+                    if (name == SO_REUSEADDR)
+                        _reuse_address = setting != 0;
+                    else
+                        _reuse_port = setting != 0;
+
+                    // Applied immediately: bind() can follow at any time.
+                    _socket.set_reuse(_reuse_address || _reuse_port);
+
+                    return 0;
                 default:
-                    return -ENOPROTOOPT;
+                    // Linger, receive/send timeouts and buffer sizes live in
+                    // the shared socket object.
+                    return fs::socket::setsockopt(level, name, value);
                 }
             }
 
@@ -243,6 +273,19 @@ namespace astia::udp {
             }
 
             long getsockopt(u32 level, u32 name, span<u8> value, u32& length) override {
+                if (level == IPPROTO_IP) {
+                    switch (name) {
+                    case IP_TTL:
+                        return fs::write_option_word(value, _ttl, length);
+                    case IP_MULTICAST_TTL:
+                        return fs::write_option_word(value, _multicast_ttl, length);
+                    case IP_TOS:
+                        return fs::write_option_word(value, _tos, length);
+                    default:
+                        return -ENOPROTOOPT;
+                    }
+                }
+
                 if (level != SOL_SOCKET)
                     return -ENOPROTOOPT;
 
@@ -314,6 +357,12 @@ namespace astia::udp {
                     co_return resolved.value;
 
                 path.token = timeout.token();
+
+                const bool group =
+                    remote.host.length == 4 && (remote.host.bytes[0] & 0xf0) == 0xe0;
+
+                path.ttl = group ? _multicast_ttl : _ttl;
+                path.tos = _tos;
 
                 if (net::is_limited_broadcast(remote.host) &&
                     net::is_unspecified(_socket.local().host)) {
@@ -392,7 +441,12 @@ namespace astia::udp {
 
             udp_protocol& _owner;
             udp::socket&  _socket;
-            bool          _broadcast = false;
+            bool          _broadcast     = false;
+            bool          _reuse_address = false;
+            bool          _reuse_port    = false;
+            u8            _ttl           = 64;
+            u8            _multicast_ttl = 1;
+            u8            _tos           = 0;
         };
     } // namespace
 

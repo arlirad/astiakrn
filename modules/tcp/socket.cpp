@@ -300,6 +300,13 @@ namespace astia::tcp {
                         _keepalive_count = setting == 0 ? 1 : setting;
 
                         break;
+                    case TCP_NODELAY:
+                        // Segments leave as soon as the window allows; there
+                        // is no Nagle coalescing to disable, so the option is
+                        // accepted and reported for compatibility.
+                        _nodelay = setting != 0;
+
+                        break;
                     default:
                         return -ENOPROTOOPT;
                     }
@@ -343,6 +350,8 @@ namespace astia::tcp {
                         return fs::write_option_word(value, _keepalive_interval, length);
                     case TCP_KEEPCNT:
                         return fs::write_option_word(value, _keepalive_count, length);
+                    case TCP_NODELAY:
+                        return fs::write_option_word(value, _nodelay ? 1u : 0u, length);
                     default:
                         return -ENOPROTOOPT;
                     }
@@ -629,6 +638,7 @@ namespace astia::tcp {
             tcp_protocol& _owner;
             connection*   _connection         = nullptr;
             bool          _keepalive          = false;
+            bool          _nodelay            = false;
             u32           _keepalive_idle     = 7200;
             u32           _keepalive_interval = 75;
             u32           _keepalive_count    = 9;

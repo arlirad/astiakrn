@@ -27,6 +27,7 @@ namespace astia::udp {
         _peer      = {};
         _bound     = false;
         _connected = false;
+        _reuse     = false;
         _head      = nullptr;
         _tail      = nullptr;
         _count     = 0;
@@ -81,7 +82,7 @@ namespace astia::udp {
 
         u16 assigned = 0;
 
-        if (!_owner->reserve_port(local.port.value(), assigned))
+        if (!_owner->reserve_port(local.port.value(), _reuse, assigned))
             co_return -EADDRINUSE;
 
         _local.host = local.host;
@@ -192,6 +193,8 @@ namespace astia::udp {
         request.upper            = net::protocol_id::udp;
         request.builder          = &builder;
         request.token            = path.token;
+        request.ttl              = path.ttl;
+        request.traffic_class    = path.tos;
 
         const error_t result = co_await net::tx(net::protocol_id::ipv4, request);
 

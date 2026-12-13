@@ -35,6 +35,9 @@ namespace astia::udp {
         net::address  source{};
         net::address  destination{};
         core::cltoken token{};
+        /// Per-datagram IP parameters from the socket options.
+        u8 ttl = 64;
+        u8 tos = 0;
     };
 
     /// One receive.  `length` is the number of payload bytes copied into the
@@ -108,6 +111,11 @@ namespace astia::udp {
             return _connected;
         }
 
+        /// Set before bind(): share the port with other reuse bindings.
+        void set_reuse(bool value) {
+            _reuse = value;
+        }
+
         private:
         friend class udp_protocol;
 
@@ -136,6 +144,7 @@ namespace astia::udp {
         endpoint      _local{};
         endpoint      _peer{};
         bool          _bound     = false;
+        bool          _reuse     = false;
         bool          _connected = false;
 
         mutable core::spinlock _lock{};
