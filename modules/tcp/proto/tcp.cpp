@@ -1106,8 +1106,9 @@ namespace astia::tcp {
 
             core::detail::disarm_timer(&value);
 
-            if (core::detail::arm_timer_callback(&value, time_wait_trampoline,
-                                                 connection::time_wait_ticks))
+            if (core::detail::arm_timer_callback(
+                    &value, time_wait_trampoline,
+                    core::ticks_to_nanoseconds(connection::time_wait_ticks)))
                 value.timer_armed = true;
             else
                 abort_locked(value);
@@ -1378,7 +1379,7 @@ namespace astia::tcp {
             return;
 
         if (core::detail::arm_timer_callback(&value, retransmit_trampoline,
-                                             value.rto_ticks))
+                                             core::ticks_to_nanoseconds(value.rto_ticks)))
             value.timer_armed = true;
     }
 
@@ -1514,8 +1515,9 @@ namespace astia::tcp {
 
         // If no timer source exists we cannot honour the 2MSL quiet period;
         // releasing the TCB beats keeping a stale endpoint forever.
-        if (core::detail::arm_timer_callback(&value, time_wait_trampoline,
-                                             connection::time_wait_ticks))
+        if (core::detail::arm_timer_callback(
+                &value, time_wait_trampoline,
+                core::ticks_to_nanoseconds(connection::time_wait_ticks)))
             value.timer_armed = true;
         else
             abort_locked(value);
@@ -1542,8 +1544,9 @@ namespace astia::tcp {
         value.persisting    = true;
         value.persist_ticks = connection::initial_persist_ticks;
 
-        if (core::detail::arm_timer_callback(&value, persist_trampoline,
-                                             value.persist_ticks))
+        if (core::detail::arm_timer_callback(
+                &value, persist_trampoline,
+                core::ticks_to_nanoseconds(value.persist_ticks)))
             value.timer_armed = true;
         else
             value.persisting = false;
@@ -1585,8 +1588,9 @@ namespace astia::tcp {
                                   ? value.persist_ticks * 2
                                   : connection::max_persist_ticks;
 
-        if (core::detail::arm_timer_callback(&value, persist_trampoline,
-                                             value.persist_ticks))
+        if (core::detail::arm_timer_callback(
+                &value, persist_trampoline,
+                core::ticks_to_nanoseconds(value.persist_ticks)))
             value.timer_armed = true;
         else
             value.persisting = false;
@@ -1620,8 +1624,9 @@ namespace astia::tcp {
         if (value.ack_timer_armed || value.timer_armed)
             return true;
 
-        if (!core::detail::arm_timer_callback(&value, delayed_ack_trampoline,
-                                              connection::delayed_ack_ticks))
+        if (!core::detail::arm_timer_callback(
+                &value, delayed_ack_trampoline,
+                core::ticks_to_nanoseconds(connection::delayed_ack_ticks)))
             return false;
 
         value.timer_armed     = true;
@@ -1678,8 +1683,9 @@ namespace astia::tcp {
         if (value.timer_armed || value.persisting || value.snd_una != value.snd_nxt)
             return;
 
-        if (core::detail::arm_timer_callback(&value, keepalive_trampoline,
-                                             value.keepalive_idle_ticks)) {
+        if (core::detail::arm_timer_callback(
+                &value, keepalive_trampoline,
+                core::ticks_to_nanoseconds(value.keepalive_idle_ticks))) {
             value.timer_armed     = true;
             value.keepalive_armed = true;
         }
@@ -1736,8 +1742,9 @@ namespace astia::tcp {
         // One sequence below SND.UNA: the peer must answer with an ACK.
         drive(send_segment(value, flag_ack, value.snd_nxt - 1, value.rcv_nxt, {}));
 
-        if (core::detail::arm_timer_callback(&value, keepalive_trampoline,
-                                             value.keepalive_interval_ticks)) {
+        if (core::detail::arm_timer_callback(
+                &value, keepalive_trampoline,
+                core::ticks_to_nanoseconds(value.keepalive_interval_ticks))) {
             value.timer_armed     = true;
             value.keepalive_armed = true;
         }
@@ -2701,7 +2708,8 @@ namespace astia::tcp {
             }
 
             if (!value.timer_armed && core::detail::arm_timer_callback(
-                                          &value, retransmit_trampoline, value.rto_ticks))
+                                          &value, retransmit_trampoline,
+                                          core::ticks_to_nanoseconds(value.rto_ticks)))
                 value.timer_armed = true;
         }
 

@@ -16,18 +16,12 @@ namespace astia::core {
             : _parent(parent),
               _source(parent.source() != nullptr ? *parent.source() : unrestricted_source,
                       clsource::child_tag{}) {
-            const u64 hz = arch::timer_hz();
-
-            if (nanoseconds == 0 || hz == 0)
+            if (nanoseconds == 0)
                 return;
-
-            u64 ticks = nanoseconds / (nanoseconds_per_second / hz);
-            if (ticks == 0)
-                ticks = 1;
 
             _source.attach_wake(&_wake);
 
-            _armed = detail::arm_timer_callback(this, &expire, ticks);
+            _armed = detail::arm_timer_callback(this, &expire, nanoseconds);
         }
 
         ~timeout_source() {
