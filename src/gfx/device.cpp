@@ -1,3 +1,4 @@
+#include "amdgpu/internal.hpp"
 #include "i915/internal.hpp"
 #include "internal.hpp"
 
@@ -153,7 +154,10 @@ namespace astia::gfx {
         if (!info.valid())
             return false;
 
-        g_primary  = detail::probe_i915(info);
+        g_primary = detail::probe_i915(info);
+        if (g_primary == nullptr)
+            g_primary = detail::probe_amdgpu(info);
+
         g_fallback = detail::probe_boot(info);
 
         if (g_primary == nullptr)
