@@ -137,7 +137,7 @@ namespace astia::hw {
         class update_scope {
             public:
             template <typename Field>
-            update_scope(reg_ref& owner, Field field)
+            update_scope(const reg_ref& owner, Field field)
                 : _owner(&owner), _value(*owner._value) {
                 _value = field.update(_value);
             }
@@ -158,12 +158,12 @@ namespace astia::hw {
             }
 
             private:
-            reg_ref*   _owner;
-            value_type _value;
+            const reg_ref* _owner;
+            value_type     _value;
         };
 
         template <typename Field>
-        update_scope operator<<(Field field) {
+        update_scope operator<<(Field field) const {
             return update_scope{*this, field};
         }
 
