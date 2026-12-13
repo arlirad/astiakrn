@@ -23,6 +23,11 @@ namespace astia::eth {
             return !(*this == other);
         }
 
+        /// Group bit of the first octet: multicast and broadcast frames.
+        constexpr bool multicast() const {
+            return (bytes[0] & 0x01) != 0;
+        }
+
         constexpr bool broadcast() const {
             for (u32 i = 0; i < size; ++i) {
                 if (bytes[i] != 0xff)

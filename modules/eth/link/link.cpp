@@ -231,8 +231,11 @@ namespace astia::eth {
         if (local.valid() && local.length == 6) {
             const bool broadcast = header.destination.broadcast();
             const bool own       = header.destination == _mac;
+            // Multicast frames carry 01:00:5e.. or another group address;
+            // the IPv4 layer decides whether the host joined the group.
+            const bool multicast = header.destination.multicast();
 
-            if (!broadcast && !own)
+            if (!broadcast && !own && !multicast)
                 return;
         }
 
