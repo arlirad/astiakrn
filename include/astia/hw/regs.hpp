@@ -142,6 +142,43 @@ namespace astia::hw {
             *_value = value;
         }
 
+        /// Batched update with operator<<: the first field reads once, the
+        /// scope writes once when the full expression ends.  The scope is a
+        /// temporary and must not outlive the statement:
+        ///     _registers.rx_config() << fifo{3} << buffer{2};
+        class update_scope {
+            public:
+            template <typename Field>
+            update_scope(reg_ref& owner, Field field)
+                : _owner(&owner), _value(*owner._value) {
+                _value = field.update(_value);
+            }
+
+            update_scope(const update_scope&)            = delete;
+            update_scope& operator=(const update_scope&) = delete;
+
+            ~update_scope() {
+                if (_owner != nullptr)
+                    *_owner->_value = _value;
+            }
+
+            template <typename Field>
+            update_scope& operator<<(Field field) {
+                _value = field.update(_value);
+
+                return *this;
+            }
+
+            private:
+            reg_ref*   _owner;
+            value_type _value;
+        };
+
+        template <typename Field>
+        update_scope operator<<(Field field) {
+            return update_scope{*this, field};
+        }
+
         private:
         volatile Wire* _value;
     };
