@@ -4,6 +4,7 @@
 #include <astia/core/completion.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/core/task.hpp>
+#include <astia/core/wait_queue.hpp>
 #include <astia/net/address.hpp>
 #include <astia/net/link.hpp>
 #include <astia/net/protocol.hpp>
@@ -158,7 +159,6 @@ namespace astia::tcp {
         bool                   used              = false;
         u16                    parent            = 0xffff;
         u32                    refs              = 0;
-        u32                    wake_pending      = 0;
         u8*                    rx_buffer         = nullptr;
         u32                    rx_head           = 0;
         u32                    rx_tail           = 0;
@@ -166,22 +166,13 @@ namespace astia::tcp {
         u32                    advertised_window = 4096;
         mutable core::spinlock rx_lock{};
 
-        enum class waiter_state : u8 {
-            free,
-            waiting,
-            delivering,
-        };
+        /// Blocked senders, receivers and connect/accept waits.
+        core::wait_queue waiters{};
 
-        struct waiter {
-            waiter*               next = nullptr;
-            connection*           conn = nullptr;
-            core::completion<u8>  done{};
-            core::completion<u8>* signal = nullptr;
-            u32                   refs   = 0;
-            waiter_state          state  = waiter_state::free;
-        };
-
-        static constexpr u32 waiter_limit = 4;
+        /// Deferred wake delivery: the state lock is held when an event is
+        /// recorded, so the connection is queued and woken after it drops.
+        connection* wake_next   = nullptr;
+        bool        wake_queued = false;
 
         static constexpr u16 retransmit_capacity = 1500;
         static constexpr u32 unacked_limit       = 8;
@@ -258,9 +249,7 @@ namespace astia::tcp {
         /// must not depend on kernel internals, so the adapter supplies a
         /// plain callback and opaque context.
         void (*ready_notifier)(void*) = nullptr;
-        void*   ready_context         = nullptr;
-        waiter  waiters[waiter_limit]{};
-        waiter* waiting = nullptr;
+        void* ready_context           = nullptr;
     };
 
     /// Registered as `net::protocol_id::tcp`.  The first implementation is a
@@ -350,6 +339,8 @@ namespace astia::tcp {
 
         /// Record an event and wake waiters.
         void notify(connection& value, u32 events);
+        /// Wake the queued connections after the state lock is dropped.
+        void deliver_wakes(connection* list);
 
         private:
         connection* allocate();
@@ -422,10 +413,6 @@ namespace astia::tcp {
         core::task<error_t> send_segment(connection& value, u16 flags, u32 seq, u32 ack,
                                          span<const u8> payload, bool track = true);
 
-        connection::waiter* acquire_waiter(connection& value);
-        void                deliver_wakes(connection::waiter* list);
-        void                release_waiter(connection& value, connection::waiter* waiter);
-
         static void retransmit_trampoline(void* context);
         static void time_wait_trampoline(void* context);
         static void persist_trampoline(void* context);
@@ -438,7 +425,7 @@ namespace astia::tcp {
         /// task-side socket operations all take it; egress submission must
         /// stay synchronous, which the current link stack guarantees.
         mutable core::spinlock _state_lock;
-        connection::waiter*    _wake_head = nullptr;
+        connection*            _wake_head = nullptr;
 
         connection _connections[max_connections]{};
         u32        _isn_state     = 0;
