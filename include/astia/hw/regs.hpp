@@ -45,6 +45,16 @@ namespace astia::hw {
             return *this;
         }
 
+        /// Every bit of this set is present in value.
+        constexpr bool get(T value) const {
+            return (value & _value) == _value;
+        }
+
+        /// Set this flag set on top of a full register value.
+        constexpr T update(T value) const {
+            return static_cast<T>(value | _value);
+        }
+
         private:
         T _value{};
     };
@@ -165,6 +175,13 @@ namespace astia::hw {
         template <typename Field>
         update_scope operator<<(Field field) const {
             return update_scope{*this, field};
+        }
+
+        /// Decode one field: one volatile read.
+        ///     const bool rx = _registers.interrupt_status() >> interrupt_rx_ok;
+        template <typename Field>
+        auto operator>>(Field field) const {
+            return field.get(*_value);
         }
 
         private:

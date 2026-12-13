@@ -92,6 +92,16 @@ int main() {
     window.ref(word_reg) << fifo{1} << upper{3};
 
     assert(window.ref(word_reg) == 0x3134u);
+    assert((window.ref(word_reg) >> upper{}) == 3u);
+    assert((window.ref(word_reg) >> fifo{}) == 1u);
+
+    constexpr astia::hw::bits<astia::u32> low_bit{1u};
+
+    assert((window.ref(word_reg) >> low_bit) == false);
+
+    window.ref(word_reg) << astia::hw::bits<astia::u32>{1u};
+
+    assert((window.ref(word_reg) >> low_bit) == true);
 
     return 0;
 }
