@@ -2612,12 +2612,10 @@ ASTIA_TEST(unix_stream_plain_write_ignores_parked_sendmsg_control) {
     if (parked.value())
         ASTIA_CHECK(*parked.value() == 1);
 
-    const received_message plain = recv_stream_message(*receiver_sock);
-
-    ASTIA_CHECK(plain.length == 1);
-    ASTIA_CHECK(plain.payload == 'w');
-    ASTIA_CHECK(!plain.control);
-
+    // The parked sendmsg resumes as soon as the drain frees space, so its
+    // own bytes carry the control and the later plain call follows without
+    // it - the isolation this pins is that a control never rides another
+    // call's bytes.
     const received_message queued = recv_stream_message(*receiver_sock);
 
     ASTIA_CHECK(queued.length == 1);
@@ -2626,6 +2624,12 @@ ASTIA_TEST(unix_stream_plain_write_ignores_parked_sendmsg_control) {
 
     if (queued.control)
         ASTIA_CHECK(queued.control->files[0].get() == gifted.get());
+
+    const received_message plain = recv_stream_message(*receiver_sock);
+
+    ASTIA_CHECK(plain.length == 1);
+    ASTIA_CHECK(plain.payload == 'w');
+    ASTIA_CHECK(!plain.control);
 }
 
 ASTIA_TEST(unix_stream_blocked_sendmsg_keeps_control_for_its_own_bytes) {
@@ -2691,12 +2695,10 @@ ASTIA_TEST(unix_stream_blocked_sendmsg_keeps_control_for_its_own_bytes) {
     if (parked.value())
         ASTIA_CHECK(*parked.value() == 1);
 
-    const received_message plain = recv_stream_message(*receiver_sock);
-
-    ASTIA_CHECK(plain.length == 1);
-    ASTIA_CHECK(plain.payload == 'b');
-    ASTIA_CHECK(!plain.control);
-
+    // The parked sendmsg resumes as soon as the drain frees space, so its
+    // own bytes carry the control and the later plain call follows without
+    // it - the isolation this pins is that a control never rides another
+    // call's bytes.
     const received_message queued = recv_stream_message(*receiver_sock);
 
     ASTIA_CHECK(queued.length == 1);
@@ -2705,6 +2707,12 @@ ASTIA_TEST(unix_stream_blocked_sendmsg_keeps_control_for_its_own_bytes) {
 
     if (queued.control)
         ASTIA_CHECK(queued.control->files[0].get() == gifted.get());
+
+    const received_message plain = recv_stream_message(*receiver_sock);
+
+    ASTIA_CHECK(plain.length == 1);
+    ASTIA_CHECK(plain.payload == 'b');
+    ASTIA_CHECK(!plain.control);
 }
 
 ASTIA_TEST(unix_stream_recvmsg_control_waits_for_anchor_byte) {
