@@ -130,10 +130,16 @@ namespace astia::hw {
             return *this;
         }
 
-        /// Read-modify-write one field: one volatile read, one volatile write.
-        template <typename Field>
-        void update(Field field) {
-            *_value = field.update(*_value);
+        /// Read-modify-write one or more fields: one volatile read, one
+        /// volatile write, fields applied left to right (a later field wins
+        /// when they overlap).
+        template <typename... Fields>
+        void update(Fields... fields) {
+            value_type value = *_value;
+
+            ((value = fields.update(value)), ...);
+
+            *_value = value;
         }
 
         private:
