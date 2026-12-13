@@ -1,5 +1,7 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/page_map.hpp>
+#include <astia/arch/timer.hpp>
+#include <astia/core/timer.hpp>
 #include <astia/init.hpp>
 #include <astia/mm/heap.hpp>
 
@@ -43,9 +45,17 @@ namespace astia::boot::aarch64::virt::early {
                 (void) timer::arm_interval(timer_interval_ticks, control);
             }
             else {
-                // The comparator fired early for a parked operation.
+                // The comparator fired early for a parked deadline: run the
+                // deadline services without advancing the tick.
+                astia::core::run_timers(timer::now_ns());
                 astia::sys::io_poll_tick();
             }
+
+            // arm_interval/io_poll_tick program the comparator for their own
+            // deadlines; a remaining core timer may be earlier than both.
+            const astia::u64 next = astia::core::detail::earliest_timer_deadline();
+            if (next != 0)
+                astia::arch::arm_next_event(next);
         }
 
         /// Heap backing pages are freshly allocated frames mapped into the
