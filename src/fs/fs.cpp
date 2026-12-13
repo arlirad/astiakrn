@@ -3249,6 +3249,10 @@ namespace astia::fs {
         return !_parent ? file_timestamps{} : _parent->timestamps();
     }
 
+    long open_file::accessed() const {
+        return !_parent ? 0 : _parent->accessed();
+    }
+
     u64 open_file::mtime_sec() const {
         return !_parent ? 0 : _parent->mtime_sec();
     }

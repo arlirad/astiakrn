@@ -843,6 +843,10 @@ namespace astia::proc {
                 co_return -ENOMEM;
             }
 
+            // POSIX mmap: establishing the mapping marks the file's access
+            // time.  A shared mapping reads no file bytes, so record it here.
+            (void) file->accessed();
+
             co_return base;
         }
 
@@ -886,6 +890,8 @@ namespace astia::proc {
 
             co_return -ENOMEM;
         }
+
+        (void) file->accessed();
 
         co_return base;
     }

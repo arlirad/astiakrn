@@ -108,8 +108,11 @@ namespace astia::fs {
         virtual u64             mtime_sec() const;
         virtual u64             mtime_nsec() const;
         virtual long            touch(const file_timestamps& times);
-        virtual void            duplicate(u32 flags);
-        virtual void            close(u32 flags);
+        /// Mark the access time for update after the node was read, listed
+        /// or mapped.  A backend that keeps no timestamps ignores it.
+        virtual long accessed();
+        virtual void duplicate(u32 flags);
+        virtual void close(u32 flags);
 
         /// Coroutine metadata mutators (appended after the legacy sync
         /// slots).  A storage backend parks the inode update; the default

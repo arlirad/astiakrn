@@ -147,6 +147,34 @@ namespace astia::fs::filesystems {
         return {};
     }
 
+    void tmpfs_mount::mark_directory_accessed_locked(const char* path) {
+        u64 sec  = 0;
+        u64 nsec = 0;
+
+        if (string_equal(path, "/")) {
+            if (_root_times.atime_sec == 0 && _root_times.mtime_sec == 0 &&
+                _root_times.ctime_sec == 0)
+                _root_times = current_timestamps();
+
+            if (realtime_now(sec, nsec)) {
+                _root_times.atime_sec  = sec;
+                _root_times.atime_nsec = nsec;
+            }
+
+            return;
+        }
+
+        for (u32 i = 0; i < node_capacity(); ++i) {
+            if (!at(i).used || !string_equal(at(i).path, path))
+                continue;
+
+            if (at(i).target)
+                (void) at(i).target->accessed();
+
+            return;
+        }
+    }
+
     long tmpfs_mount::chmod_sync(const char* path, file_permissions permissions) {
         return chmod_verified_sync(path, 0, permissions);
     }

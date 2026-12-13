@@ -656,6 +656,8 @@ namespace astia::fs::filesystems {
         }
 
         if (found) {
+            mark_directory_accessed_locked(path);
+
             u32 length = 0;
 
             while (selected[length] != '\0') {
