@@ -4,6 +4,93 @@
 #include <astia/core/endian.hpp>
 
 namespace astia::hw {
+    /// Typed bit set for one register: the value keeps its origin type, so a
+    /// command bit is not silently the same as an interrupt bit.
+    template <typename T>
+    class bits {
+        public:
+        constexpr bits() = default;
+
+        constexpr explicit bits(T value) : _value(value) {}
+
+        constexpr operator T() const {
+            return _value;
+        }
+
+        friend constexpr bits operator|(bits left, bits right) {
+            return bits{static_cast<T>(left._value | right._value)};
+        }
+
+        friend constexpr bits operator&(bits left, bits right) {
+            return bits{static_cast<T>(left._value & right._value)};
+        }
+
+        friend constexpr bits operator^(bits left, bits right) {
+            return bits{static_cast<T>(left._value ^ right._value)};
+        }
+
+        friend constexpr bits operator~(bits value) {
+            return bits{static_cast<T>(~value._value)};
+        }
+
+        constexpr bits& operator|=(bits other) {
+            _value = static_cast<T>(_value | other._value);
+
+            return *this;
+        }
+
+        constexpr bits& operator&=(bits other) {
+            _value = static_cast<T>(_value & other._value);
+
+            return *this;
+        }
+
+        private:
+        T _value{};
+    };
+
+    /// One multi-bit field of a register: the offset and width live in the
+    /// type, and constructing with a value already encodes it, so
+    ///     fifo_threshold{3}
+    /// is the shifted mask and can be OR-ed into a full register value.
+    template <unsigned Shift, unsigned Width = 1, typename T = u32>
+    class field {
+        static constexpr unsigned type_bits = sizeof(T) * 8;
+
+        static_assert(Width >= 1 && Width <= type_bits);
+        static_assert(Shift < type_bits && Width <= type_bits - Shift);
+
+        public:
+        static constexpr T width_mask = Width >= type_bits
+                                            ? static_cast<T>(~T{})
+                                            : static_cast<T>((T{1} << Width) - 1);
+        static constexpr T mask       = static_cast<T>(width_mask << Shift);
+
+        constexpr field() = default;
+
+        constexpr explicit field(T value) : _encoded(encode(value)) {}
+
+        constexpr operator T() const {
+            return _encoded;
+        }
+
+        static constexpr T encode(T value) {
+            return static_cast<T>((value << Shift) & mask);
+        }
+
+        static constexpr T get(T register_value) {
+            return static_cast<T>((register_value & mask) >> Shift);
+        }
+
+        /// Read-modify-write: clear the field, then insert the new value.
+        static constexpr T update(T register_value, T value) {
+            return static_cast<T>((register_value & ~mask) | encode(value));
+        }
+
+        private:
+        T _encoded{};
+    };
+
     /// A named register: empty and constexpr, carrying the offset and the
     /// wire type in its type.  The owner resolves it against its MMIO base.
     template <auto Offset, typename T>

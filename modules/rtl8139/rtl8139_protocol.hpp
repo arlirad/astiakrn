@@ -25,32 +25,35 @@ namespace astia::rtl8139 {
     constexpr u32      tx_descriptor_count   = 4;
     constexpr u32      tx_max_frame          = 1792;
 
-    constexpr u8 command_reset              = 1u << 4;
-    constexpr u8 command_receiver_enable    = 1u << 3;
-    constexpr u8 command_transmitter_enable = 1u << 2;
-    constexpr u8 command_buffer_empty       = 1u << 0;
+    constexpr astia::hw::bits<u8> command_reset{1u << 4};
+    constexpr astia::hw::bits<u8> command_receiver_enable{1u << 3};
+    constexpr astia::hw::bits<u8> command_transmitter_enable{1u << 2};
+    constexpr astia::hw::bits<u8> command_buffer_empty{1u << 0};
 
-    constexpr u16 interrupt_rx_ok         = 1u << 0;
-    constexpr u16 interrupt_rx_error      = 1u << 1;
-    constexpr u16 interrupt_tx_ok         = 1u << 2;
-    constexpr u16 interrupt_tx_error      = 1u << 3;
-    constexpr u16 interrupt_rx_overflow   = 1u << 4;
-    constexpr u16 interrupt_link_change   = 1u << 5;
-    constexpr u16 interrupt_fifo_overflow = 1u << 6;
-    constexpr u16 interrupt_rx_tx =
+    constexpr astia::hw::bits<u16> interrupt_rx_ok{1u << 0};
+    constexpr astia::hw::bits<u16> interrupt_rx_error{1u << 1};
+    constexpr astia::hw::bits<u16> interrupt_tx_ok{1u << 2};
+    constexpr astia::hw::bits<u16> interrupt_tx_error{1u << 3};
+    constexpr astia::hw::bits<u16> interrupt_rx_overflow{1u << 4};
+    constexpr astia::hw::bits<u16> interrupt_link_change{1u << 5};
+    constexpr astia::hw::bits<u16> interrupt_fifo_overflow{1u << 6};
+    constexpr astia::hw::bits<u16> interrupt_rx_tx =
         interrupt_rx_ok | interrupt_rx_error | interrupt_tx_ok | interrupt_tx_error |
         interrupt_rx_overflow | interrupt_link_change | interrupt_fifo_overflow;
 
-    constexpr u16 rx_status_ok              = 1u << 0;
-    constexpr u16 rx_status_frame_alignment = 1u << 1;
-    constexpr u16 rx_status_crc             = 1u << 2;
-    constexpr u16 rx_status_long            = 1u << 3;
-    constexpr u16 rx_status_runt            = 1u << 4;
+    constexpr astia::hw::bits<u16> rx_status_ok{1u << 0};
+    constexpr astia::hw::bits<u16> rx_status_frame_alignment{1u << 1};
+    constexpr astia::hw::bits<u16> rx_status_crc{1u << 2};
+    constexpr astia::hw::bits<u16> rx_status_long{1u << 3};
+    constexpr astia::hw::bits<u16> rx_status_runt{1u << 4};
 
-    constexpr u32 tx_status_ok       = 1u << 15;
-    constexpr u32 tx_status_underrun = 1u << 14;
-    constexpr u32 tx_status_own      = 1u << 13;
-    constexpr u32 tx_status_abort    = 1u << 30;
+    /// TSD0..3: low 13 bits are the frame length, the rest is status.
+    using tx_length = astia::hw::field<0, 13, u32>;
+
+    constexpr astia::hw::bits<u32> tx_status_ok{1u << 15};
+    constexpr astia::hw::bits<u32> tx_status_underrun{1u << 14};
+    constexpr astia::hw::bits<u32> tx_status_own{1u << 13};
+    constexpr astia::hw::bits<u32> tx_status_abort{1u << 30};
 
     /// Named, zero-storage view of the register block: every register is an
     /// empty constexpr descriptor resolved by regs::operator[].
