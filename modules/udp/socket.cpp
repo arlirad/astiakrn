@@ -105,12 +105,14 @@ namespace astia::udp {
             const u8* host = destination.host.bytes;
 
             if (destination.host.length == 4 && (host[0] & 0xf0) == 0xe0) {
-                u8 mac[6]{};
+                const net::address link_address =
+                    egress->multicast_address(read_u32(host));
 
-                net::multicast_mac(read_u32(host), mac);
+                if (!link_address.valid())
+                    co_return -EAFNOSUPPORT;
 
                 out.egress           = decision.value.egress;
-                out.link_destination = net::address::from_packet(mac, sizeof mac);
+                out.link_destination = link_address;
                 out.source           = decision.value.source;
                 out.destination      = destination.host;
 

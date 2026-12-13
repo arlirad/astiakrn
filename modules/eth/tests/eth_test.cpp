@@ -313,6 +313,17 @@ namespace {
 } // namespace
 
 int main() {
+    // IPv4 multicast maps to 01:00:5e and the low 23 bits of the group.
+    {
+        const astia::eth::mac group = astia::eth::mac::multicast(0xef010203u);
+
+        assert(group.bytes[0] == 0x01 && group.bytes[1] == 0x00 &&
+               group.bytes[2] == 0x5e);
+        assert(group.bytes[3] == 0x01 && group.bytes[4] == 0x02 &&
+               group.bytes[5] == 0x03);
+        assert(group.multicast());
+    }
+
     test_single_attach();
     test_concurrent_same_link();
     test_concurrent_slot_claim();

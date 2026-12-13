@@ -179,6 +179,16 @@ namespace astia::net {
 
         virtual const address& local_address() const = 0;
 
+        /// Link-layer address for an IPv4 multicast group, when the medium
+        /// carries multicast (Ethernet maps to 01:00:5e and the low 23
+        /// bits).  An empty address means the medium has none, so the IP
+        /// layer must not send the datagram there.
+        virtual address multicast_address(u32 group) const {
+            (void) group;
+
+            return {};
+        }
+
         /// Largest payload the medium carries in one frame.  Layers that
         /// size datagrams to the path (IPv4 fragmentation) read it here; a
         /// link backed by a device reports that device's MTU, and the
