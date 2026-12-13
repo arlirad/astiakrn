@@ -94,6 +94,10 @@ namespace astia::eth {
         return _address;
     }
 
+    net::address link::multicast_address(u32 group) const {
+        return mac::multicast(group).to_link_address();
+    }
+
     net::mtu link::maximum_transfer_unit() const {
         auto device = _dev.lock();
 
