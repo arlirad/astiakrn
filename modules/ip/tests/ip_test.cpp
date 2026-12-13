@@ -14,6 +14,7 @@
 #include "../proto/icmp.hpp"
 #include "../proto/igmp.hpp"
 #include "../proto/ipv4.hpp"
+#include "../raw/raw_table.hpp"
 #include "../types/address_helper.hpp"
 #include "support/timer_host.hpp"
 
@@ -728,6 +729,54 @@ namespace {
         astia::net::set_multicast_change(nullptr);
     }
 
+    struct raw_probe final : astia::ip::raw_endpoint {
+        astia::u8  protocol = 0;
+        int        calls    = 0;
+        astia::u32 length   = 0;
+        astia::u8  first    = 0;
+
+        bool matches(astia::u8 value) const override {
+            return protocol == 0 || protocol == value;
+        }
+
+        void enqueue(const astia::ip::ipv4_header&,
+                     const astia::net::packet_view& payload) override {
+            if (payload.length != 0 && !payload.copy_to(&first, 1))
+                return;
+
+            ++calls;
+            length = payload.length;
+        }
+    };
+
+    void test_raw_endpoint_receives_matching_datagrams() {
+        u8 request[datagram_size]{};
+
+        capture_link link;
+        raw_probe    probe;
+
+        probe.protocol = 1; // ICMP
+
+        assert(astia::ip::register_raw_endpoint(probe));
+
+        make_echo_request(request);
+
+        receive(link, request, sizeof request);
+
+        assert(probe.calls == 1);
+        assert(probe.length == datagram_size - 20);
+        assert(probe.first == 8); // echo request
+
+        // A protocol the endpoint did not ask for never reaches it.
+        probe.protocol = 6; // TCP
+
+        receive(link, request, sizeof request);
+
+        assert(probe.calls == 1);
+
+        astia::ip::unregister_raw_endpoint(probe);
+    }
+
     void receive_arp(capture_link& link, const u8* message, usz length) {
         astia::net::protocol_packet packet{};
 
@@ -1249,6 +1298,7 @@ int main() {
     test_no_error_for_multicast();
     test_receive_rejects_bad_ip_checksum();
     test_receive_reassembles_out_of_order_fragments();
+    test_raw_endpoint_receives_matching_datagrams();
     test_receive_reassembly_expires();
     test_receive_rejects_inconsistent_fragments();
     test_ipv4_sets_df_for_tcp();

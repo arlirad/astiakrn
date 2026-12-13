@@ -10,6 +10,7 @@
 #include "proto/icmp.hpp"
 #include "proto/igmp.hpp"
 #include "proto/ipv4.hpp"
+#include "raw/raw_socketer.hpp"
 #include "types/address_helper.hpp"
 #include "types/protocol.hpp"
 
@@ -19,6 +20,7 @@ namespace {
     astia::ip::ipv4_protocol  ipv4{};
     astia::ip::icmp_protocol  icmp{};
     astia::ip::igmp_protocol  igmp{};
+    astia::ip::raw_socketer   raw_factory{};
     astia::ip::arp_protocol   arp{};
     astia::ip::arp_discoverer arp_discoverer{};
 
@@ -41,6 +43,7 @@ namespace {
         astia::net::unregister_protocol(icmp);
         astia::net::set_multicast_change(nullptr);
         astia::net::unregister_protocol(igmp);
+        astia::fs::unregister_socketer(raw_factory);
         astia::net::unregister_protocol(arp);
         astia::net::unregister_discoverer(arp_discoverer);
     }
@@ -95,6 +98,19 @@ astia::core::task<void> module_main() {
     }
 
     astia::net::set_multicast_change(multicast_changed);
+
+    if (!astia::fs::register_socketer(raw_factory)) {
+        astia::net::set_multicast_change(nullptr);
+        astia::net::unregister_address_helper(inet_helper);
+        astia::net::unregister_protocol(ipv4);
+        astia::net::unregister_protocol(icmp);
+        astia::net::unregister_protocol(arp);
+        astia::net::unregister_protocol(igmp);
+
+        logs::error("raw socket registration failed");
+
+        co_return astia::error_t::eaddrinuse;
+    }
 
     if (!astia::net::register_discoverer(arp_discoverer)) {
         astia::net::unregister_address_helper(inet_helper);
