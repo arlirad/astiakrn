@@ -17,7 +17,7 @@ namespace astia::rtl8139 {
     constexpr u32 rx_ring_size       = 8_kib;
     constexpr u32 rx_ring_allocation = rx_ring_size + 16u;
     constexpr u32 rx_ring_pages =
-        (rx_ring_allocation + astia::mm::page_size - 1u) / astia::mm::page_size;
+        (rx_ring_allocation + mm::page_size - 1u) / mm::page_size;
     constexpr u32      rx_header_size        = 4;
     constexpr u32      rx_crc_size           = 4;
     constexpr u32      rx_max_frame_with_crc = 4096;
@@ -25,91 +25,91 @@ namespace astia::rtl8139 {
     constexpr u32      tx_descriptor_count   = 4;
     constexpr u32      tx_max_frame          = 1792;
 
-    constexpr astia::hw::bits<u8> command_reset{1u << 4};
-    constexpr astia::hw::bits<u8> command_receiver_enable{1u << 3};
-    constexpr astia::hw::bits<u8> command_transmitter_enable{1u << 2};
-    constexpr astia::hw::bits<u8> command_buffer_empty{1u << 0};
+    constexpr hw::bits<u8> command_reset{1u << 4};
+    constexpr hw::bits<u8> command_receiver_enable{1u << 3};
+    constexpr hw::bits<u8> command_transmitter_enable{1u << 2};
+    constexpr hw::bits<u8> command_buffer_empty{1u << 0};
 
-    constexpr astia::hw::bits<u16> interrupt_rx_ok{1u << 0};
-    constexpr astia::hw::bits<u16> interrupt_rx_error{1u << 1};
-    constexpr astia::hw::bits<u16> interrupt_tx_ok{1u << 2};
-    constexpr astia::hw::bits<u16> interrupt_tx_error{1u << 3};
-    constexpr astia::hw::bits<u16> interrupt_rx_overflow{1u << 4};
-    constexpr astia::hw::bits<u16> interrupt_link_change{1u << 5};
-    constexpr astia::hw::bits<u16> interrupt_fifo_overflow{1u << 6};
-    constexpr astia::hw::bits<u16> interrupt_rx_tx =
+    constexpr hw::bits<u16> interrupt_rx_ok{1u << 0};
+    constexpr hw::bits<u16> interrupt_rx_error{1u << 1};
+    constexpr hw::bits<u16> interrupt_tx_ok{1u << 2};
+    constexpr hw::bits<u16> interrupt_tx_error{1u << 3};
+    constexpr hw::bits<u16> interrupt_rx_overflow{1u << 4};
+    constexpr hw::bits<u16> interrupt_link_change{1u << 5};
+    constexpr hw::bits<u16> interrupt_fifo_overflow{1u << 6};
+    constexpr hw::bits<u16> interrupt_rx_tx =
         interrupt_rx_ok | interrupt_rx_error | interrupt_tx_ok | interrupt_tx_error |
         interrupt_rx_overflow | interrupt_link_change | interrupt_fifo_overflow;
 
-    constexpr astia::hw::bits<u16> rx_status_ok{1u << 0};
-    constexpr astia::hw::bits<u16> rx_status_frame_alignment{1u << 1};
-    constexpr astia::hw::bits<u16> rx_status_crc{1u << 2};
-    constexpr astia::hw::bits<u16> rx_status_long{1u << 3};
-    constexpr astia::hw::bits<u16> rx_status_runt{1u << 4};
+    constexpr hw::bits<u16> rx_status_ok{1u << 0};
+    constexpr hw::bits<u16> rx_status_frame_alignment{1u << 1};
+    constexpr hw::bits<u16> rx_status_crc{1u << 2};
+    constexpr hw::bits<u16> rx_status_long{1u << 3};
+    constexpr hw::bits<u16> rx_status_runt{1u << 4};
 
     /// TSD0..3: low 13 bits are the frame length, the rest is status.
     using tx_length = astia::hw::field<0, 13, u32>;
 
-    constexpr astia::hw::bits<u32> tx_status_ok{1u << 15};
-    constexpr astia::hw::bits<u32> tx_status_underrun{1u << 14};
-    constexpr astia::hw::bits<u32> tx_status_own{1u << 13};
-    constexpr astia::hw::bits<u32> tx_status_abort{1u << 30};
+    constexpr hw::bits<u32> tx_status_ok{1u << 15};
+    constexpr hw::bits<u32> tx_status_underrun{1u << 14};
+    constexpr hw::bits<u32> tx_status_own{1u << 13};
+    constexpr hw::bits<u32> tx_status_abort{1u << 30};
 
     /// Named, zero-storage view of the register block: every register is an
     /// empty constexpr descriptor resolved by regs::operator[].
-    class rtl8139_regs : public astia::hw::regs {
+    class rtl8139_regs : public hw::regs {
         public:
         using astia::hw::regs::regs;
 
-        astia::hw::reg_ref<astia::core::le<u8>> id0() const {
+        auto id0() const {
             return ref(astia::hw::reg<0x00, astia::core::le<u8>>{});
         }
 
-        astia::hw::reg_ref<astia::core::le<u32>> multicast0() const {
+        auto multicast0() const {
             return ref(astia::hw::reg<0x08, astia::core::le<u32>>{});
         }
 
-        astia::hw::reg_ref<astia::core::le<u32>> tx_status0() const {
+        auto tx_status0() const {
             return ref(astia::hw::reg<0x10, astia::core::le<u32>>{});
         }
 
-        astia::hw::reg_ref<astia::core::le<u32>> tx_address0() const {
+        auto tx_address0() const {
             return ref(astia::hw::reg<0x20, astia::core::le<u32>>{});
         }
 
-        astia::hw::reg_ref<astia::core::le<u32>> rx_buffer_start() const {
+        auto rx_buffer_start() const {
             return ref(astia::hw::reg<0x30, astia::core::le<u32>>{});
         }
 
-        astia::hw::reg_ref<astia::core::le<u8>> command() const {
+        auto command() const {
             return ref(astia::hw::reg<0x37, astia::core::le<u8>>{});
         }
 
-        astia::hw::reg_ref<astia::core::le<u16>> current_address() const {
+        auto current_address() const {
             return ref(astia::hw::reg<0x38, astia::core::le<u16>>{});
         }
 
-        astia::hw::reg_ref<astia::core::le<u16>> current_buffer() const {
+        auto current_buffer() const {
             return ref(astia::hw::reg<0x3a, astia::core::le<u16>>{});
         }
 
-        astia::hw::reg_ref<astia::core::le<u16>> interrupt_mask() const {
+        auto interrupt_mask() const {
             return ref(astia::hw::reg<0x3c, astia::core::le<u16>>{});
         }
 
-        astia::hw::reg_ref<astia::core::le<u16>> interrupt_status() const {
+        auto interrupt_status() const {
             return ref(astia::hw::reg<0x3e, astia::core::le<u16>>{});
         }
 
-        astia::hw::reg_ref<astia::core::le<u32>> tx_config() const {
+        auto tx_config() const {
             return ref(astia::hw::reg<0x40, astia::core::le<u32>>{});
         }
 
-        astia::hw::reg_ref<astia::core::le<u32>> rx_config() const {
+        auto rx_config() const {
             return ref(astia::hw::reg<0x44, astia::core::le<u32>>{});
         }
 
-        astia::hw::reg_ref<astia::core::le<u16>> c_plus_command() const {
+        auto c_plus_command() const {
             return ref(astia::hw::reg<0xe0, astia::core::le<u16>>{});
         }
     };
