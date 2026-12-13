@@ -4,12 +4,18 @@ set(ASTIA_WIFI_SOURCES
         core.cpp
         hwsim.cpp
         netlink.cpp
+        ${CMAKE_SOURCE_DIR}/modules/intel8265/transport.cpp
+        ${CMAKE_SOURCE_DIR}/modules/intel8265/firmware_loader.cpp
+        ${CMAKE_SOURCE_DIR}/modules/intel8265/firmware.cpp
+        ${CMAKE_SOURCE_DIR}/modules/intel8265/rx.cpp
+        ${CMAKE_SOURCE_DIR}/modules/intel8265/tx.cpp
         module_main.cpp)
 
 set(ASTIA_WIFI_LOCAL_HEADERS
         ${CMAKE_CURRENT_SOURCE_DIR}/wifi.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/hwsim.hpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/netlink.hpp)
+        ${CMAKE_CURRENT_SOURCE_DIR}/netlink.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../intel8265/driver.hpp)
 
 set(ASTIA_WIFI_ABI_HEADERS
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/api/errno.h
@@ -26,9 +32,14 @@ set(ASTIA_WIFI_OBJECTS)
 foreach(_astia_wifi_source IN LISTS ASTIA_WIFI_SOURCES)
     get_filename_component(_astia_wifi_name ${_astia_wifi_source} NAME_WE)
     set(_astia_wifi_object ${CMAKE_CURRENT_BINARY_DIR}/${_astia_wifi_name}.module.o)
+    if(IS_ABSOLUTE ${_astia_wifi_source})
+        set(_astia_wifi_path ${_astia_wifi_source})
+    else()
+        set(_astia_wifi_path ${CMAKE_CURRENT_SOURCE_DIR}/${_astia_wifi_source})
+    endif()
     astia_add_module_object(
             OUTPUT ${_astia_wifi_object}
-            SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/${_astia_wifi_source}
+            SOURCE ${_astia_wifi_path}
             COMPILE_OPTIONS
                     -std=c++20 -O2
                     -ffreestanding -fno-builtin -fno-pic -fno-pie
@@ -39,11 +50,16 @@ foreach(_astia_wifi_source IN LISTS ASTIA_WIFI_SOURCES)
                     -Wall -Wextra -Werror -pedantic
                     -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
                     -I${CMAKE_CURRENT_SOURCE_DIR}
+                    -I${CMAKE_CURRENT_SOURCE_DIR}/../intel8265
             DEPENDS ${ASTIA_WIFI_ABI_HEADERS}
                     ${ASTIA_WIFI_LOCAL_HEADERS}
             COMMENT "Compiling Wi-Fi module ${_astia_wifi_source}")
     list(APPEND ASTIA_WIFI_OBJECTS ${_astia_wifi_object})
 endforeach()
+
+if(ASTIA_INTEL8265_DRIVER_OBJECT)
+    list(APPEND ASTIA_WIFI_OBJECTS ${ASTIA_INTEL8265_DRIVER_OBJECT})
+endif()
 
 add_custom_command(
         OUTPUT ${ASTIA_WIFI_OBJECT}
