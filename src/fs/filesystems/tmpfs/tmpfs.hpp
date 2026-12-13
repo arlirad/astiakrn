@@ -144,6 +144,12 @@ namespace astia::fs::filesystems {
 
         long touch(const file_timestamps& times) override;
 
+        long accessed() override {
+            core::spinlock_guard guard(_lock);
+            advance_times(true, false, false);
+            return 0;
+        }
+
         void set_mode(file_mode mode) {
             core::spinlock_guard guard(_lock);
 
@@ -290,6 +296,9 @@ namespace astia::fs::filesystems {
         file_type node_type_unlocked(const char* path) const;
         long read_directory_locked(const char* path, u64 index, char* name, u32 capacity,
                                    file_type* type, u64* inode);
+        /// POSIX readdir marks the listed directory's access time.  Callers
+        /// hold _namespace_lock; the node's own lock is taken after it.
+        void mark_directory_accessed_locked(const char* path);
         long path_for_inode_locked(u64 inode, char* buffer, u32 capacity) const;
         mm::shptr<open_file> open_node(const char* path, u32 flags, u64 inode,
                                        const creation_attributes* attributes,
