@@ -32,6 +32,20 @@ namespace astia::fs {
             return side == socket_side_first ? socket_side_second : socket_side_first;
         }
 
+        /// Credentials of the calling process, captured when a connection is
+        /// established so SO_PEERCRED keeps reporting them later.
+        astia_ucred current_credentials() {
+            astia_ucred cred{};
+
+            if (auto* process = proc::current_process()) {
+                cred.pid = static_cast<i32>(raw_id(process->pid()));
+                cred.uid = process->euid();
+                cred.gid = process->egid();
+            }
+
+            return cred;
+        }
+
         struct datagram {
             u32                     len{};
             astia_sockaddr          from{};
@@ -40,9 +54,10 @@ namespace astia::fs {
         };
 
         struct channel {
-            u8   data[socket_side_count][socket_stream_capacity_bytes]{};
-            u32  head[socket_side_count]{}, tail[socket_side_count]{};
-            bool closed[socket_side_count]{}, shut_rd[socket_side_count]{},
+            astia_ucred cred[socket_side_count]{};
+            u8          data[socket_side_count][socket_stream_capacity_bytes]{};
+            u32         head[socket_side_count]{}, tail[socket_side_count]{};
+            bool        closed[socket_side_count]{}, shut_rd[socket_side_count]{},
                 shut_wr[socket_side_count]{};
             mm::shptr<unix_control> control[socket_side_count]
                                            [socket_control_queue_capacity];
@@ -793,6 +808,11 @@ namespace astia::fs {
                 core::spinlock_guard guard(_lock);
 
                 _dgram_target_owner = endpoint;
+
+                if (auto* target = static_cast<unix_file*>(endpoint.get())) {
+                    _peer_cred     = target->_owner_cred;
+                    _has_peer_cred = true;
+                }
             }
 
             void set_dgram_address() {
@@ -919,6 +939,9 @@ namespace astia::fs {
 
                     return -EBADF;
                 }
+
+                ch->cred[socket_side_first]  = current_credentials();
+                ch->cred[socket_side_second] = listener->_owner_cred;
 
                 attach(ch, socket_side_first, s);
                 s->attach(ch, socket_side_second, c_owner);
@@ -1181,10 +1204,45 @@ namespace astia::fs {
                         const mm::shptr<unix_file>& peer) {
                 core::spinlock_guard guard(_lock);
 
-                _ch         = c;
-                _side       = s;
-                _peer_owner = peer;
-                _state      = state::connected;
+                _ch            = c;
+                _side          = s;
+                _peer_owner    = peer;
+                _peer_cred     = c->cred[socket_peer_side(s)];
+                _has_peer_cred = true;
+                _state         = state::connected;
+            }
+
+            void set_owner_cred(astia_ucred cred) {
+                core::spinlock_guard guard(_lock);
+
+                _owner_cred = cred;
+            }
+
+            /// TIOCGWINSZ's socket cousin: report the credentials captured when
+            /// the connection was established.
+            long peer_cred(span<u8> value, u32& length) const {
+                core::spinlock_guard guard(_lock);
+
+                if (!_has_peer_cred)
+                    return -ENOTCONN;
+
+                length = sizeof(astia_ucred);
+
+                const u32 words[] = {static_cast<u32>(_peer_cred.pid), _peer_cred.uid,
+                                     _peer_cred.gid};
+
+                for (u32 word = 0; word < 3; ++word) {
+                    for (u32 byte = 0; byte < sizeof(u32); ++byte) {
+                        const u32 at = word * sizeof(u32) + byte;
+
+                        if (at >= value.size() || at >= length)
+                            break;
+
+                        value.data()[at] = static_cast<u8>(words[word] >> (byte * 8));
+                    }
+                }
+
+                return 0;
             }
 
             long reserve_connect() {
@@ -1566,6 +1624,9 @@ namespace astia::fs {
             u32                     _backlog{};
             bool                    _bound{};
             mm::shptr<unix_file>    _dgram_target_owner;
+            astia_ucred             _owner_cred{};
+            astia_ucred             _peer_cred{};
+            bool                    _has_peer_cred{};
             astia_sockaddr          _dgram_out_value{};
             bool                    _dgram_out_pending{};
             mm::shptr<unix_control> _dgram_control_out;
@@ -1645,6 +1706,9 @@ namespace astia::fs {
 
         long unix_dgram_view::getsockopt(u32 level, u32 name, span<u8> value,
                                          u32& length) {
+            if (level == SOL_SOCKET && name == SO_PEERCRED)
+                return _owner.peer_cred(value, length);
+
             if (level == SOL_SOCKET && (name == SO_RCVTIMEO || name == SO_SNDTIMEO))
                 return -ENOPROTOOPT;
 
@@ -1712,6 +1776,9 @@ namespace astia::fs {
 
         long unix_stream_view::getsockopt(u32 level, u32 name, span<u8> value,
                                           u32& length) {
+            if (level == SOL_SOCKET && name == SO_PEERCRED)
+                return _owner.peer_cred(value, length);
+
             if (level == SOL_SOCKET && (name == SO_RCVTIMEO || name == SO_SNDTIMEO))
                 return -ENOPROTOOPT;
 
@@ -1739,6 +1806,7 @@ namespace astia::fs {
             return -ENOMEM;
 
         f->set_self(f);
+        f->set_owner_cred(current_credentials());
 
         if (type == SOCK_DGRAM)
             f->make_dgram();
@@ -1772,6 +1840,14 @@ namespace astia::fs {
             auto ch = mm::share<channel>();
             if (!ch)
                 return -ENOMEM;
+
+            const astia_ucred cred = current_credentials();
+
+            ch->cred[socket_side_first]  = cred;
+            ch->cred[socket_side_second] = cred;
+
+            a->set_owner_cred(cred);
+            b->set_owner_cred(cred);
 
             a->attach(ch, socket_side_first, b);
             b->attach(ch, socket_side_second, a);
