@@ -47,6 +47,7 @@ namespace {
     static_assert(fifo{3} == 0x300);
     static_assert(fifo::get(0x1234) == 0x2);
     static_assert(fifo::update(0x1234, 1) == 0x1134);
+    static_assert(fifo{1}.update(0x1234) == 0x1134);
     static_assert(astia::hw::field<0, 32, astia::u32>::mask == 0xffffffffu);
 } // namespace
 
@@ -73,6 +74,14 @@ int main() {
     threshold = fifo{1};
 
     assert(threshold == 0x100);
+
+    alignas(4) std::uint8_t word[4]{0x34, 0x12, 0x00, 0x00};
+
+    astia::hw::regs window{word};
+
+    window.update(0, fifo{1});
+
+    assert(window.at<astia::core::le<astia::u32>>(0).get() == 0x1134u);
 
     return 0;
 }

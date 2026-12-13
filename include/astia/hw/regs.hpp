@@ -66,6 +66,8 @@ namespace astia::hw {
                                             : static_cast<T>((T{1} << Width) - 1);
         static constexpr T mask       = static_cast<T>(width_mask << Shift);
 
+        using value_type = T;
+
         constexpr field() = default;
 
         constexpr explicit field(T value) : _encoded(encode(value)) {}
@@ -85,6 +87,12 @@ namespace astia::hw {
         /// Read-modify-write: clear the field, then insert the new value.
         static constexpr T update(T register_value, T value) {
             return static_cast<T>((register_value & ~mask) | encode(value));
+        }
+
+        /// Same, with the new value already carried by this field object:
+        ///     status = tx_length{length}.update(status);
+        constexpr T update(T register_value) const {
+            return static_cast<T>((register_value & ~mask) | _encoded);
         }
 
         private:
@@ -129,6 +137,16 @@ namespace astia::hw {
         template <auto Offset, typename T>
         volatile T& operator[](reg<Offset, T>) const {
             return *reinterpret_cast<volatile T*>(_base + static_cast<usz>(Offset));
+        }
+
+        /// Read-modify-write one little-endian field at a runtime offset:
+        /// exactly one volatile read and one volatile write.
+        template <typename Field>
+        void update(usz offset, Field field) const {
+            volatile astia::core::le<typename Field::value_type>& value =
+                at<astia::core::le<typename Field::value_type>>(offset);
+
+            value = field.update(value);
         }
 
         private:
