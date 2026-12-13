@@ -5,6 +5,7 @@
 #include <astia/fs/ready.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/net/address_helper.hpp>
+#include <astia/net/multicast.hpp>
 #include <astia/net/neighbour.hpp>
 #include <astia/net/registry.hpp>
 #include <astia/net/route.hpp>
@@ -29,6 +30,37 @@ namespace astia::udp {
             }
 
             return operation.value() ? *operation.value() : T{};
+        }
+
+        u32 read_u32(const u8* bytes) {
+            return (static_cast<u32>(bytes[0]) << 24) |
+                   (static_cast<u32>(bytes[1]) << 16) |
+                   (static_cast<u32>(bytes[2]) << 8) | static_cast<u32>(bytes[3]);
+        }
+
+        /// The link owning `address`, for IP_ADD_MEMBERSHIP with an explicit
+        /// interface.
+        net::link* link_with_address(u32 address) {
+            const u8 bytes[4] = {static_cast<u8>(address >> 24),
+                                 static_cast<u8>(address >> 16),
+                                 static_cast<u8>(address >> 8), static_cast<u8>(address)};
+
+            net::registry& registry = net::devices();
+
+            const u32 count = registry.count();
+
+            for (u32 index = 0; index < count; ++index) {
+                net::netdev* device = registry.at(index);
+
+                if (device == nullptr || device->attached() == nullptr)
+                    continue;
+
+                if (device->attached()->contains_address(
+                        net::protocol_id::ipv4, span<const u8>(bytes, sizeof bytes)))
+                    return device->attached();
+            }
+
+            return nullptr;
         }
 
         bool to_endpoint(const astia_sockaddr& address, endpoint& out) {
@@ -69,6 +101,21 @@ namespace astia::udp {
                 co_return -ENODEV;
 
             net::address link_destination{};
+
+            const u8* host = destination.host.bytes;
+
+            if (destination.host.length == 4 && (host[0] & 0xf0) == 0xe0) {
+                u8 mac[6]{};
+
+                net::multicast_mac(read_u32(host), mac);
+
+                out.egress           = decision.value.egress;
+                out.link_destination = net::address::from_packet(mac, sizeof mac);
+                out.source           = decision.value.source;
+                out.destination      = destination.host;
+
+                co_return 0;
+            }
 
             if (net::is_limited_broadcast(decision.value.next_hop)) {
                 u8 bytes[6];
@@ -125,6 +172,45 @@ namespace astia::udp {
 
             long setsockopt(u32 level, u32 name, span<const u8> value) override {
                 u32 setting = 0;
+
+                if (level == IPPROTO_IP) {
+                    if (name != IP_ADD_MEMBERSHIP && name != IP_DROP_MEMBERSHIP)
+                        return -ENOPROTOOPT;
+
+                    if (value.size() < 8)
+                        return -EINVAL;
+
+                    const u32 group     = read_u32(value.data());
+                    const u32 interface = read_u32(value.data() + 4);
+
+                    if ((group & 0xf0000000u) != 0xe0000000u)
+                        return -EINVAL;
+
+                    net::link_ref handle{};
+
+                    if (interface != 0) {
+                        net::link* link = link_with_address(interface);
+                        if (link == nullptr)
+                            return -ENODEV;
+
+                        handle = net::link_ref::of(*link);
+                    }
+                    else {
+                        const auto decision =
+                            net::select_route(net::address::from_address(
+                                net::address_family::inet, value.data(), 4));
+
+                        if (!decision || decision.value.reject)
+                            return -ENETUNREACH;
+
+                        handle = decision.value.egress;
+                    }
+
+                    if (name == IP_ADD_MEMBERSHIP)
+                        return net::join_multicast(handle, group) ? 0 : -ENOMEM;
+
+                    return net::leave_multicast(handle, group) ? 0 : -EADDRNOTAVAIL;
+                }
 
                 if (level != SOL_SOCKET)
                     return -ENOPROTOOPT;

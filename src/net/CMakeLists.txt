@@ -11,6 +11,7 @@ add_library(net STATIC
         events.cpp
         driver.cpp
         neighbour.cpp
+        multicast.cpp
         protocol.cpp)
 
 target_include_directories(net PUBLIC

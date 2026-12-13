@@ -2,6 +2,7 @@
 
 #include <astia/atomic.hpp>
 #include <astia/net/checksum.hpp>
+#include <astia/net/multicast.hpp>
 
 #include "../headers/ipv4.hpp"
 #include "mapping.hpp"
@@ -102,7 +103,22 @@ namespace astia::ip {
                 dhcp_client = bytes[0] == 0 && bytes[1] == 68;
         }
 
-        if (!broadcast && !unspecified && !loopback && !owned && !dhcp_client)
+        // Multicast reaches the host when it is link-local control traffic
+        // (224.0.0.0/24, IGMP and the all-hosts group included) or a group it
+        // joined through the multicast registry.
+        bool multicast = false;
+
+        if (destination.size() == ipv4_address::size && (destination[0] & 0xf0) == 0xe0) {
+            const u32 group = (static_cast<u32>(destination[0]) << 24) |
+                              (static_cast<u32>(destination[1]) << 16) |
+                              (static_cast<u32>(destination[2]) << 8) | destination[3];
+
+            multicast = (group & 0xffffff00u) == 0xe0000000u ||
+                        net::multicast_joined(net::link_ref::of(*packet.egress), group);
+        }
+
+        if (!broadcast && !unspecified && !loopback && !owned && !dhcp_client &&
+            !multicast)
             return;
 
         const net::packet_view body =
@@ -160,7 +176,7 @@ namespace astia::ip {
         *header              = {};
         header->version_ihl  = 0x45;
         header->total_length = static_cast<u16>(request.builder->length());
-        header->ttl          = 64;
+        header->ttl          = request.ttl;
         header->protocol     = protocol.value;
 
         // PMTU discovery needs DF so routers report fragmentation-needed
