@@ -5,6 +5,7 @@
 #include <astia/net/multicast.hpp>
 
 #include "../headers/ipv4.hpp"
+#include "icmp.hpp"
 #include "mapping.hpp"
 
 namespace astia::ip {
@@ -25,23 +26,28 @@ namespace astia::ip {
     }
 
     void ipv4_protocol::deliver(const net::protocol_packet& packet,
-                                const ipv4_address&         source,
-                                const ipv4_address& destination, u8 protocol_number,
-                                const net::packet_view& payload) {
-        const auto protocol = mapper<net::protocol_id, ip_protocol>::from(
-            static_cast<ip_protocol>(protocol_number));
+                                const ipv4_header&          header,
+                                const net::packet_view&     payload) {
+        const auto protocol =
+            mapper<net::protocol_id, ip_protocol>::from(header.protocol.get());
 
-        if (!protocol.has_value)
+        // Nothing will consume it: tell the sender instead of dropping it
+        // silently (RFC 792, protocol unreachable).
+        if (!protocol.has_value || !net::has_protocol(protocol.value)) {
+            send_icmp_error(*packet.egress, packet.link_source, header, payload,
+                            icmp_type::destination_unreachable, 2);
+
             return;
+        }
 
         net::protocol_packet next{};
 
         next.egress      = packet.egress;
         next.link_source = packet.link_source;
-        next.source      = net::address::from_address(net::address_family::inet,
-                                                      source.bytes(), ipv4_address::size);
+        next.source      = net::address::from_address(
+            net::address_family::inet, header.source.bytes(), ipv4_address::size);
         next.destination = net::address::from_address(
-            net::address_family::inet, destination.bytes(), ipv4_address::size);
+            net::address_family::inet, header.destination.bytes(), ipv4_address::size);
         next.payload = payload;
         next.depth   = packet.depth + 1;
 
@@ -125,6 +131,16 @@ namespace astia::ip {
             packet.payload.slice(static_cast<u32>(header_length),
                                  static_cast<u32>(total_length - header_length));
 
+        // A zero TTL cannot be delivered; a router reports it, and the host
+        // does too for the first fragment (later ones carry no header).
+        if (header.ttl == 0) {
+            if ((header.flags_fragment.get() & 0x1fff) == 0)
+                send_icmp_error(*packet.egress, packet.link_source, header, body,
+                                icmp_type::time_exceeded, 0);
+
+            return;
+        }
+
         // A fragment is anything with the more-fragments bit or a non-zero
         // offset; the reassembly table hands the whole datagram back.
         if ((header.flags_fragment.get() & 0x3fff) != 0) {
@@ -137,14 +153,23 @@ namespace astia::ip {
                     view.first  = datagram;
                     view.length = static_cast<u32>(datagram.size());
 
-                    deliver(packet, source, target, protocol_number, view);
+                    ipv4_header reassembled{};
+
+                    reassembled.version_ihl  = 0x45;
+                    reassembled.total_length = static_cast<u16>(
+                        sizeof(ipv4_header) + static_cast<u32>(datagram.size()));
+                    reassembled.ttl         = 64;
+                    reassembled.protocol    = static_cast<ip_protocol>(protocol_number);
+                    reassembled.source      = source;
+                    reassembled.destination = target;
+
+                    deliver(packet, reassembled, view);
                 });
 
             return;
         }
 
-        deliver(packet, header.source, header.destination,
-                static_cast<u8>(header.protocol.get()), body);
+        deliver(packet, header, body);
     }
 
     core::task<void> ipv4_protocol::send(const net::protocol_tx& request) {

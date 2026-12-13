@@ -108,6 +108,12 @@ namespace astia::net {
             value->receive(packet);
     }
 
+    bool has_protocol(protocol_id id) {
+        const protocol_vector::reader view{registry};
+
+        return find_id(view, id) != nullptr;
+    }
+
     core::task<void> tx(protocol_id id, const protocol_tx& request) {
         if (request.depth > max_protocol_depth)
             co_return error_t::einval;

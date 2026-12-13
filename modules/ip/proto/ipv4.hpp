@@ -19,9 +19,9 @@ namespace astia::ip {
 
         private:
         /// Destination checks shared by whole and reassembled datagrams,
-        /// then dispatch to the next-header protocol.
-        void deliver(const net::protocol_packet& packet, const ipv4_address& source,
-                     const ipv4_address& destination, u8 protocol_number,
+        /// then dispatch to the next-header protocol.  `header` is the
+        /// received one, or the reassembled datagram's reconstructed header.
+        void deliver(const net::protocol_packet& packet, const ipv4_header& header,
                      const net::packet_view& payload);
 
         reassembly_table _reassembly;

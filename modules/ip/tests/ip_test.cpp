@@ -405,20 +405,95 @@ namespace {
         assert(link.captured == 0);
     }
 
-    void test_receive_ignores_other_protocols() {
+    void test_unclaimed_protocol_reports_unreachable() {
         u8 request[datagram_size]{};
 
         capture_link link;
 
         make_echo_request(request);
 
-        request[9] = 17; // UDP, not registered in this test
+        request[9] = 132; // SCTP, not registered in this test
 
         refresh_ip_checksum(request);
 
         receive(link, request, sizeof request);
 
-        assert(link.captured == 0);
+        // The host answers with ICMP protocol unreachable, quoting the
+        // original header.
+        assert(link.protocol == astia::net::protocol_id::ipv4);
+        assert(link.captured == 20 + 8 + 20 + 8);
+        assert(internet_checksum_value(link.capture, 20) == 0);
+        assert(link.capture[20] == 3); // destination unreachable
+        assert(link.capture[21] == 2); // protocol unreachable
+        assert(internet_checksum_value(link.capture + 20, 8 + 20 + 8) == 0);
+        assert(get16(link.capture + 26) == 0); // unused
+
+        // Source and destination are swapped.
+        assert(link.capture[12] == our_ip[0] && link.capture[15] == our_ip[3]);
+        assert(link.capture[16] == 192 && link.capture[19] == 10);
+
+        // The quoted header is the original datagram's.
+        assert(link.capture[28] == 0x45);
+        assert(link.capture[37] == 132);
+    }
+
+    void test_zero_ttl_reports_time_exceeded() {
+        u8 request[datagram_size]{};
+
+        capture_link link;
+
+        make_echo_request(request);
+
+        request[8] = 0; // TTL exhausted
+
+        refresh_ip_checksum(request);
+
+        receive(link, request, sizeof request);
+
+        assert(link.protocol == astia::net::protocol_id::ipv4);
+        assert(link.capture[20] == 11); // time exceeded
+        assert(link.capture[21] == 0);
+        assert(internet_checksum_value(link.capture + 20, link.captured - 20) == 0);
+    }
+
+    void test_no_error_for_an_icmp_error() {
+        u8 request[datagram_size]{};
+
+        capture_link link;
+
+        make_echo_request(request);
+
+        request[8]  = 0; // TTL exhausted
+        request[20] = 3; // the payload is already an ICMP error
+        request[21] = 1;
+
+        refresh_ip_checksum(request);
+        refresh_icmp_checksum(request);
+
+        receive(link, request, sizeof request);
+
+        assert(link.sends == 0);
+    }
+
+    void test_no_error_for_multicast() {
+        u8 request[datagram_size]{};
+
+        capture_link link;
+
+        make_echo_request(request);
+
+        request[8]  = 0; // TTL exhausted
+        request[16] = 224;
+        request[17] = 0;
+        request[18] = 0;
+        request[19] = 1; // all-hosts
+
+        refresh_ip_checksum(request);
+
+        receive(link, request, sizeof request);
+
+        // Never answer a multicast destination.
+        assert(link.sends == 0);
     }
 
     void test_receive_rejects_bad_ip_checksum() {
@@ -1168,7 +1243,10 @@ int main() {
     test_receive_rejects_truncated_padded_frame();
     test_build_echo_reply_ignores_padding();
     test_receive_ignores_foreign_destination();
-    test_receive_ignores_other_protocols();
+    test_unclaimed_protocol_reports_unreachable();
+    test_zero_ttl_reports_time_exceeded();
+    test_no_error_for_an_icmp_error();
+    test_no_error_for_multicast();
     test_receive_rejects_bad_ip_checksum();
     test_receive_reassembles_out_of_order_fragments();
     test_receive_reassembly_expires();
