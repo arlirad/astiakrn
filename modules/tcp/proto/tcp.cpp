@@ -30,9 +30,14 @@ namespace astia::tcp {
         }
 
         ~state_scope() {
-            connection::waiter* list = _owner._wake_head;
+            connection* list = _owner._wake_head;
 
             _owner._wake_head = nullptr;
+
+            for (connection* cursor = list; cursor != nullptr;
+                 cursor             = cursor->wake_next) {
+                cursor->wake_queued = false;
+            }
 
             _owner._state_lock.unlock();
             _gate.unlock();
@@ -2172,79 +2177,30 @@ namespace astia::tcp {
         restart_timer(value);
     }
 
-    connection::waiter* tcp_protocol::acquire_waiter(connection& value) {
-        core::spinlock_guard guard(value.wait_lock);
-
-        for (connection::waiter& waiter : value.waiters) {
-            if (waiter.refs != 0)
-                continue;
-
-            new (&waiter.done) core::completion<u8>();
-
-            waiter.next   = nullptr;
-            waiter.conn   = &value;
-            waiter.signal = &waiter.done;
-            waiter.refs   = 1;
-            waiter.state  = connection::waiter_state::free;
-
-            return &waiter;
-        }
-
-        return nullptr;
-    }
-
-    void tcp_protocol::release_waiter(connection& value, connection::waiter* waiter) {
-        if (waiter == nullptr)
-            return;
-
-        core::spinlock_guard guard(value.wait_lock);
-
-        if (waiter->refs == 0)
-            return;
-
-        --waiter->refs;
-
-        if (waiter->refs != 0)
-            return;
-
-        if (waiter->state == connection::waiter_state::waiting) {
-            connection::waiter** link = &value.waiting;
-
-            while (*link != nullptr) {
-                if (*link == waiter) {
-                    *link = waiter->next;
-
-                    break;
-                }
-
-                link = &(*link)->next;
-            }
-        }
-
-        waiter->next   = nullptr;
-        waiter->signal = &waiter->done;
-        waiter->state  = connection::waiter_state::free;
-    }
-
     void tcp_protocol::notify(connection& value, u32 events) {
         void (*const ready)(void*) = value.ready_notifier;
         void* const ready_context  = value.ready_context;
-
-        connection::waiter* list = nullptr;
 
         {
             core::spinlock_guard guard(value.wait_lock);
 
             value.events |= events;
-            list          = value.waiting;
-            value.waiting = nullptr;
+        }
 
-            for (connection::waiter* cursor = list; cursor != nullptr;
-                 cursor                     = cursor->next) {
-                cursor->state = connection::waiter_state::delivering;
+        // With no waiter there is nothing to resume: bumping the generation
+        // inline still closes the check-then-wait window without touching the
+        // connection's refcount.  With waiters, queue the connection once and
+        // let state_scope deliver the wake after the state lock is dropped
+        // (a resumed waiter may re-enter the protocol).
+        if (value.waiters.waiters() == 0) {
+            value.waiters.wake();
+        }
+        else if (!value.wake_queued) {
+            value.wake_queued = true;
+            value.wake_next   = _wake_head;
+            _wake_head        = &value;
 
-                ++cursor->refs;
-            }
+            ++value.refs;
         }
 
         // A socket's poll()/select() parks a POLL_ADD operation that only this
@@ -2254,99 +2210,33 @@ namespace astia::tcp {
         // event the caller asked for is still missing.
         if (ready != nullptr)
             ready(ready_context);
+    }
+
+    void tcp_protocol::deliver_wakes(connection* list) {
+        for (connection* cursor = list; cursor != nullptr; cursor = cursor->wake_next) {
+            cursor->waiters.wake();
+        }
 
         if (list == nullptr)
             return;
 
-        if (value.wake_pending == 0)
-            ++value.refs;
-
-        u32 delivered = 0;
-
-        for (connection::waiter* cursor = list; cursor != nullptr;
-             cursor                     = cursor->next) {
-            ++delivered;
-        }
-
-        value.wake_pending += delivered;
-
-        connection::waiter** tail = &_wake_head;
-
-        while (*tail != nullptr) {
-            tail = &(*tail)->next;
-        }
-
-        *tail = list;
-    }
-
-    void tcp_protocol::deliver_wakes(connection::waiter* list) {
-        struct released_connection {
-            connection* value = nullptr;
-            u32         count = 0;
-        };
-
-        released_connection released[tcp_protocol::max_connections]{};
-
-        u8 released_count = 0;
-
-        while (list != nullptr) {
-            connection::waiter* next = list->next;
-
-            list->next = nullptr;
-
-            list->signal->complete_deferred(1);
-
-            if (list->conn != nullptr) {
-                release_waiter(*list->conn, list);
-
-                bool merged = false;
-
-                for (u8 index = 0; index < released_count; ++index) {
-                    if (released[index].value != list->conn)
-                        continue;
-
-                    ++released[index].count;
-
-                    merged = true;
-
-                    break;
-                }
-
-                if (!merged && released_count < tcp_protocol::max_connections) {
-                    released[released_count] = {list->conn, 1};
-
-                    ++released_count;
-                }
-            }
-
-            list = next;
-        }
-
         arch::interrupt_spinlock_guard guard(_state_lock);
 
-        for (u8 index = 0; index < released_count; ++index) {
-            connection& value = *released[index].value;
+        for (connection* cursor = list; cursor != nullptr; cursor = cursor->wake_next) {
+            cursor->wake_next = nullptr;
 
-            if (value.wake_pending < released[index].count)
-                value.wake_pending = 0;
-            else
-                value.wake_pending -= released[index].count;
-
-            if (value.wake_pending == 0 && value.refs != 0)
-                --value.refs;
+            if (cursor->refs != 0)
+                --cursor->refs;
         }
     }
 
     core::task<i64> tcp_protocol::wait(connection& value, u32 events,
                                        core::cltoken token) {
-        core::completion<u8>* wake =
-            token.source() != nullptr ? token.source()->wake_signal() : nullptr;
-
-        bool waited = false;
-
         while (true) {
             if (token.canceled())
                 co_return -ECANCELED;
+
+            const u64 generation = value.waiters.generation();
 
             {
                 core::spinlock_guard guard(value.wait_lock);
@@ -2358,57 +2248,8 @@ namespace astia::tcp {
                 }
             }
 
-            connection::waiter* waiter = acquire_waiter(value);
-            if (waiter == nullptr)
-                co_return -EAGAIN;
-
-            core::completion<u8>* signal = wake != nullptr ? wake : &waiter->done;
-
-            if (wake != nullptr && waited) {
-                if (!wake->rearm()) {
-                    release_waiter(value, waiter);
-
-                    if (token.canceled())
-                        co_return -ECANCELED;
-
-                    continue;
-                }
-
-                if (token.canceled()) {
-                    release_waiter(value, waiter);
-
-                    co_return -ECANCELED;
-                }
-            }
-
-            bool armed = false;
-
-            {
-                core::spinlock_guard guard(value.wait_lock);
-
-                if ((value.events & events) == 0) {
-                    waiter->next   = value.waiting;
-                    waiter->signal = signal;
-                    value.waiting  = waiter;
-                    waiter->state  = connection::waiter_state::waiting;
-                    armed          = true;
-                }
-            }
-
-            if (!armed) {
-                release_waiter(value, waiter);
-
-                continue;
-            }
-
-            if (wake != nullptr)
-                waited = true;
-
-            const auto result = co_await *signal;
-
-            release_waiter(value, waiter);
-
-            if (!result.has_value)
+            const auto result = co_await value.waiters.wait(events, generation, token);
+            if (!result)
                 co_return -ECANCELED;
         }
     }
