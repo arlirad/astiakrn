@@ -3356,3 +3356,37 @@ ASTIA_TEST(unix_socket_refuses_unenforced_timeouts) {
                                 span<u8>(reinterpret_cast<u8*>(&value), sizeof value),
                                 length) == -ENOPROTOOPT);
 }
+
+ASTIA_TEST(unix_socketpair_reports_peer_credentials) {
+    using namespace astia::io::aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    mm::shptr<fs::open_file> left;
+    mm::shptr<fs::open_file> right;
+
+    ASTIA_CHECK(fs::unix_socketpair(left, right, SOCK_STREAM) == 0);
+
+    if (!left || !right)
+        return;
+
+    auto socket = left->parent()->as_stream_sock();
+
+    ASTIA_CHECK(socket.has_value);
+
+    if (!socket)
+        return;
+
+    astia_ucred cred{};
+
+    u32 length = sizeof cred;
+
+    ASTIA_CHECK(socket->getsockopt(SOL_SOCKET, SO_PEERCRED,
+                                   span<u8>(reinterpret_cast<u8*>(&cred), sizeof cred),
+                                   length) == 0);
+    ASTIA_CHECK(length == sizeof cred);
+    ASTIA_CHECK(cred.pid == static_cast<i32>(raw_id(proc::current_process()->pid())));
+    ASTIA_CHECK(cred.uid == proc::current_process()->euid());
+    ASTIA_CHECK(cred.gid == proc::current_process()->egid());
+}
