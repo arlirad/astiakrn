@@ -91,5 +91,9 @@ int main() {
 
     assert(word_ref == 0x5234u);
 
+    window.ref(word_reg) << fifo{1} << upper{3};
+
+    assert(window.ref(word_reg) == 0x3134u);
+
     return 0;
 }
