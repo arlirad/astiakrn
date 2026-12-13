@@ -438,6 +438,7 @@ enum {
     SO_KEEPALIVE       = 9,
     SO_LINGER          = 13,
     SO_REUSEPORT       = 15,
+    SO_PEERCRED        = 17,
     SO_RCVTIMEO        = 20,
     SO_SNDTIMEO        = 21,
     IPPROTO_IP         = 0,
@@ -451,6 +452,14 @@ enum {
     SHUT_RD            = 0,
     SHUT_WR            = 1,
     SHUT_RDWR          = 2,
+};
+
+/* OP_GETSOCKOPT SO_PEERCRED: the peer process captured when the connection
+ * was established.  Same layout as Linux's struct ucred. */
+struct astia_ucred {
+    int32_t  pid;
+    uint32_t uid;
+    uint32_t gid;
 };
 
 /* OP_STATX: preserve the final directory entry instead of following it. */
