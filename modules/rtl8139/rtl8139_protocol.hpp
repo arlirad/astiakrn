@@ -61,19 +61,57 @@ namespace astia::rtl8139 {
         public:
         using astia::hw::regs::regs;
 
-        static constexpr astia::hw::reg<0x00, astia::core::le<u8>>  id0{};
-        static constexpr astia::hw::reg<0x08, astia::core::le<u32>> multicast0{};
-        static constexpr astia::hw::reg<0x10, astia::core::le<u32>> tx_status0{};
-        static constexpr astia::hw::reg<0x20, astia::core::le<u32>> tx_address0{};
-        static constexpr astia::hw::reg<0x30, astia::core::le<u32>> rx_buffer_start{};
-        static constexpr astia::hw::reg<0x37, astia::core::le<u8>>  command{};
-        static constexpr astia::hw::reg<0x38, astia::core::le<u16>> current_address{};
-        static constexpr astia::hw::reg<0x3a, astia::core::le<u16>> current_buffer{};
-        static constexpr astia::hw::reg<0x3c, astia::core::le<u16>> interrupt_mask{};
-        static constexpr astia::hw::reg<0x3e, astia::core::le<u16>> interrupt_status{};
-        static constexpr astia::hw::reg<0x40, astia::core::le<u32>> tx_config{};
-        static constexpr astia::hw::reg<0x44, astia::core::le<u32>> rx_config{};
-        static constexpr astia::hw::reg<0xe0, astia::core::le<u16>> c_plus_command{};
+        astia::hw::reg_ref<astia::core::le<u8>> id0() const {
+            return ref(astia::hw::reg<0x00, astia::core::le<u8>>{});
+        }
+
+        astia::hw::reg_ref<astia::core::le<u32>> multicast0() const {
+            return ref(astia::hw::reg<0x08, astia::core::le<u32>>{});
+        }
+
+        astia::hw::reg_ref<astia::core::le<u32>> tx_status0() const {
+            return ref(astia::hw::reg<0x10, astia::core::le<u32>>{});
+        }
+
+        astia::hw::reg_ref<astia::core::le<u32>> tx_address0() const {
+            return ref(astia::hw::reg<0x20, astia::core::le<u32>>{});
+        }
+
+        astia::hw::reg_ref<astia::core::le<u32>> rx_buffer_start() const {
+            return ref(astia::hw::reg<0x30, astia::core::le<u32>>{});
+        }
+
+        astia::hw::reg_ref<astia::core::le<u8>> command() const {
+            return ref(astia::hw::reg<0x37, astia::core::le<u8>>{});
+        }
+
+        astia::hw::reg_ref<astia::core::le<u16>> current_address() const {
+            return ref(astia::hw::reg<0x38, astia::core::le<u16>>{});
+        }
+
+        astia::hw::reg_ref<astia::core::le<u16>> current_buffer() const {
+            return ref(astia::hw::reg<0x3a, astia::core::le<u16>>{});
+        }
+
+        astia::hw::reg_ref<astia::core::le<u16>> interrupt_mask() const {
+            return ref(astia::hw::reg<0x3c, astia::core::le<u16>>{});
+        }
+
+        astia::hw::reg_ref<astia::core::le<u16>> interrupt_status() const {
+            return ref(astia::hw::reg<0x3e, astia::core::le<u16>>{});
+        }
+
+        astia::hw::reg_ref<astia::core::le<u32>> tx_config() const {
+            return ref(astia::hw::reg<0x40, astia::core::le<u32>>{});
+        }
+
+        astia::hw::reg_ref<astia::core::le<u32>> rx_config() const {
+            return ref(astia::hw::reg<0x44, astia::core::le<u32>>{});
+        }
+
+        astia::hw::reg_ref<astia::core::le<u16>> c_plus_command() const {
+            return ref(astia::hw::reg<0xe0, astia::core::le<u16>>{});
+        }
     };
 
     static_assert(sizeof(rtl8139_regs) == sizeof(void*),

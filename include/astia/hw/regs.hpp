@@ -162,10 +162,11 @@ namespace astia::hw {
             return *reinterpret_cast<volatile T*>(_base + offset);
         }
 
-        /// Named register: the descriptor is empty, so the offset and the
-        /// wire type are resolved at compile time.
+        /// Resolve an empty register descriptor against this block.  This is
+        /// the only way in: there is no bracket form, the named accessors of a
+        /// device map are built on it.
         template <auto Offset, typename T>
-        reg_ref<T> operator[](reg<Offset, T>) const {
+        reg_ref<T> ref(reg<Offset, T>) const {
             return reg_ref<T>{
                 *reinterpret_cast<volatile T*>(_base + static_cast<usz>(Offset))};
         }
