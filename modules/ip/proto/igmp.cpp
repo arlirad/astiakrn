@@ -44,7 +44,8 @@ namespace astia::ip {
         header->group          = group;
         header->checksum_value = net::internet_checksum_value(bytes, sizeof(igmp_header));
 
-        const net::address link_destination = egress.multicast_address(destination.value());
+        const net::address link_destination =
+            egress.multicast_address(destination.value());
 
         if (!link_destination.valid())
             return;
