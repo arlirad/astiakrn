@@ -110,6 +110,7 @@ namespace astia::hw {
         u8             capability_count      = 0;
         u8             extended_count        = 0;
         bool           bus_master_enabled    = false;
+        bool           memory_enabled        = false;
         pci_bar        bars[resource_limits::abi::pci_bar_count]{};
         pci_capability capabilities[resource_limits::abi::pci_capability_count]{};
         pci_extended_capability
@@ -203,8 +204,11 @@ namespace astia::hw {
 
     core::task<u32> pci_enumerate(pci_filter_fn filter = nullptr);
     bool            pci_probe_bar(pci_device& device, u8 index);
-    bool            pci_enable_bus_master(pci_device& device);
-    bool            pci_disable_bus_master(pci_device& device);
+    /// Enable memory-space decoding so the device's MMIO BARs respond.
+    /// Firmware only leaves it on for devices it drove itself.
+    bool pci_enable_memory(pci_device& device);
+    bool pci_enable_bus_master(pci_device& device);
+    bool pci_disable_bus_master(pci_device& device);
 
     inline bool pci_enable_bus_master(pci_device* device) {
         return device != nullptr && pci_enable_bus_master(*device);
