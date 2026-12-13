@@ -531,6 +531,34 @@ namespace {
 
         assert(drive(third->bind(malformed)) == -EINVAL);
 
+        // Port sharing is opt-in on both sides.  4200 is owned without
+        // reuse, so even a reuse request is refused.
+        astia::udp::socket* shared = protocol.create();
+
+        assert(shared != nullptr);
+        shared->set_reuse(true);
+        assert(drive(shared->bind(endpoint_of(local_ip, 4200))) == -EADDRINUSE);
+
+        // Two reuse bindings share a port; it stays reserved until the last
+        // one is destroyed.
+        assert(drive(shared->bind(endpoint_of(local_ip, 4700))) == 0);
+
+        astia::udp::socket* joined = protocol.create();
+
+        assert(joined != nullptr);
+        joined->set_reuse(true);
+        assert(drive(joined->bind(endpoint_of(local_ip, 4700))) == 0);
+
+        protocol.destroy(shared);
+
+        astia::udp::socket* blocked = protocol.create();
+
+        assert(blocked != nullptr);
+        assert(drive(blocked->bind(endpoint_of(local_ip, 4700))) == -EADDRINUSE);
+
+        protocol.destroy(blocked);
+        protocol.destroy(joined);
+
         protocol.destroy(second);
         protocol.destroy(third);
     }

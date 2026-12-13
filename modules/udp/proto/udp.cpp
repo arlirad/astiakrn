@@ -113,11 +113,8 @@ namespace astia::udp {
         if (!_used[index])
             return;
 
-        if (value->_bound && value->_local.port.value() != 0) {
-            const u16 port = value->_local.port.value();
-
-            _ports[port / 32] &= ~(1u << (port % 32));
-        }
+        if (value->_bound && value->_local.port.value() != 0)
+            release_port_locked(value->_local.port.value());
 
         value->_bound = false;
         _used[index]  = false;
@@ -125,18 +122,45 @@ namespace astia::udp {
         value->release();
     }
 
-    bool udp_protocol::reserve_port(u16 requested, u16& assigned) {
+    bool udp_protocol::reserve_port(u16 requested, bool reuse, u16& assigned) {
         core::spinlock_guard guard(_lock);
 
-        const auto taken = [this](u16 port) {
-            return (_ports[port / 32] & (1u << (port % 32))) != 0;
+        const auto find = [this](u16 port) -> port_binding* {
+            for (port_binding& value : _ports) {
+                if (value.used && value.port == port)
+                    return &value;
+            }
+
+            return nullptr;
+        };
+
+        const auto free_slot = [this]() -> port_binding* {
+            for (port_binding& value : _ports) {
+                if (!value.used)
+                    return &value;
+            }
+
+            return nullptr;
         };
 
         if (requested != 0) {
-            if (taken(requested))
+            port_binding* existing = find(requested);
+            if (existing != nullptr) {
+                if (!reuse || !existing->reuse)
+                    return false;
+
+                ++existing->users;
+
+                assigned = requested;
+
+                return true;
+            }
+
+            port_binding* slot = free_slot();
+            if (slot == nullptr)
                 return false;
 
-            _ports[requested / 32] |= 1u << (requested % 32);
+            *slot    = {true, reuse, requested, 1};
             assigned = requested;
 
             return true;
@@ -150,15 +174,31 @@ namespace astia::udp {
             _next_ephemeral =
                 port == ephemeral_last ? ephemeral_first : static_cast<u16>(port + 1);
 
-            if (taken(port))
+            if (find(port) != nullptr)
                 continue;
 
-            _ports[port / 32] |= 1u << (port % 32);
+            port_binding* slot = free_slot();
+            if (slot == nullptr)
+                return false;
+
+            *slot    = {true, reuse, port, 1};
             assigned = port;
 
             return true;
         }
 
         return false;
+    }
+
+    void udp_protocol::release_port_locked(u16 port) {
+        for (port_binding& value : _ports) {
+            if (!value.used || value.port != port)
+                continue;
+
+            if (--value.users == 0)
+                value = {};
+
+            return;
+        }
     }
 } // namespace astia::udp
