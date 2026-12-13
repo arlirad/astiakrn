@@ -77,11 +77,12 @@ int main() {
 
     alignas(4) std::uint8_t word[4]{0x34, 0x12, 0x00, 0x00};
 
-    astia::hw::regs window{word};
+    constexpr astia::hw::reg<0, astia::core::le<astia::u32>> word_reg{};
+    astia::hw::regs                                          window{word};
 
-    window.update(0, fifo{1});
+    window[word_reg].update(fifo{1});
 
-    assert(window.at<astia::core::le<astia::u32>>(0).get() == 0x1134u);
+    assert(window[word_reg] == 0x1134u);
 
     return 0;
 }

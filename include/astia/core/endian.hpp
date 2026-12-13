@@ -79,6 +79,8 @@ namespace astia::core {
                       sizeof(storage_type) == 4 || sizeof(storage_type) == 8);
 
         public:
+        using value_type = T;
+
         le() = default;
 
         explicit le(T value) {
@@ -157,6 +159,8 @@ namespace astia::core {
                       sizeof(storage_type) == 4 || sizeof(storage_type) == 8);
 
         public:
+        using value_type = T;
+
         be() = default;
 
         explicit be(T value) {
