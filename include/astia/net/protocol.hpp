@@ -75,6 +75,10 @@ namespace astia::net {
 
     void rx(protocol_id id, const protocol_packet& packet);
 
+    /// True when a handler is registered for `id`; the IPv4 layer uses it to
+    /// answer an unclaimed next-header with ICMP protocol unreachable.
+    bool has_protocol(protocol_id id);
+
     /// Egress: finds the protocol for `id` and awaits its `send`.
     core::task<void> tx(protocol_id id, const protocol_tx& request);
 
