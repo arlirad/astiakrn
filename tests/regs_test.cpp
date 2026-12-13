@@ -80,9 +80,11 @@ int main() {
     constexpr astia::hw::reg<0, astia::core::le<astia::u32>> word_reg{};
     astia::hw::regs                                          window{word};
 
-    window[word_reg].update(fifo{1});
+    auto word_ref = window.ref(word_reg);
 
-    assert(window[word_reg] == 0x1134u);
+    word_ref.update(fifo{1});
+
+    assert(word_ref == 0x1134u);
 
     return 0;
 }
