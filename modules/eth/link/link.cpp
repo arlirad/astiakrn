@@ -94,6 +94,12 @@ namespace astia::eth {
         return _address;
     }
 
+    net::mtu link::maximum_transfer_unit() const {
+        auto device = _dev.lock();
+
+        return device ? device->mtu() : net::mtu{net::default_mtu};
+    }
+
     link::tx_slot* link::acquire_slot() {
         for (u32 i = 0; i < tx_slots; ++i) {
             bool expected = false;

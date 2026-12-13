@@ -154,13 +154,19 @@ namespace {
 
     struct capture_link final : astia::net::link {
         static constexpr u32 capture_size = 2048;
+        static constexpr u32 max_frames   = 16;
 
         u8                      capture[capture_size]{};
-        u32                     captured = 0;
-        u32                     sends    = 0;
-        astia::net::protocol_id protocol = astia::net::protocol_id::none;
+        u32                     captured  = 0;
+        u32                     sends     = 0;
+        u16                     mtu_value = astia::net::default_mtu;
+        astia::net::protocol_id protocol  = astia::net::protocol_id::none;
         astia::net::address     destination{};
         astia::net::address     address{};
+
+        u8  frames[max_frames][capture_size]{};
+        u32 frame_lengths[max_frames]{};
+        u32 frame_count = 0;
 
         astia::net::link_kind kind() const override {
             return astia::net::link_kind::ethernet;
@@ -168,6 +174,10 @@ namespace {
 
         astia::net::hardware_type hardware() const override {
             return astia::net::hardware_type::ethernet;
+        }
+
+        astia::net::mtu maximum_transfer_unit() const override {
+            return astia::net::mtu{mtu_value};
         }
 
         const astia::net::address& local_address() const override {
@@ -187,6 +197,16 @@ namespace {
                 capture[index] = payload[index];
 
             captured = static_cast<u32>(payload.size());
+
+            if (frame_count < max_frames) {
+                for (usz index = 0; index < payload.size(); ++index) {
+                    frames[frame_count][index] = payload[index];
+                }
+
+                frame_lengths[frame_count] = static_cast<u32>(payload.size());
+            }
+
+            ++frame_count;
 
             co_return astia::error_t::enone;
         }
@@ -395,16 +415,100 @@ namespace {
         assert(link.captured == 0);
     }
 
-    void test_receive_rejects_fragments() {
+    /// One fragment of `datagram` carrying [offset, offset + length).
+    usz make_fragment(u8* out, const u8* datagram, usz offset, usz length, bool more,
+                      u16 identification) {
+        for (usz index = 0; index < 20; ++index) {
+            out[index] = datagram[index];
+        }
+
+        put16(out + 2, static_cast<u16>(20 + length));
+        put16(out + 4, identification);
+
+        u16 flags = static_cast<u16>((offset / 8) & 0x1fff);
+
+        if (more)
+            flags |= 0x2000;
+
+        put16(out + 6, flags);
+
+        for (usz index = 0; index < length; ++index) {
+            out[20 + index] = datagram[20 + offset + index];
+        }
+
+        refresh_ip_checksum(out);
+
+        return 20 + length;
+    }
+
+    void test_receive_reassembles_out_of_order_fragments() {
         u8 request[datagram_size]{};
+        u8 first[20 + 16]{};
+        u8 second[20 + 24]{};
 
         capture_link link;
 
         make_echo_request(request);
-        put16(request + 6, 0x2000); // more fragments
-        refresh_ip_checksum(request);
 
-        receive(link, request, sizeof request);
+        const usz first_length  = make_fragment(first, request, 0, 16, true, 0x4242);
+        const usz second_length = make_fragment(second, request, 16, 24, false, 0x4242);
+
+        // The tail alone is an incomplete datagram.
+        receive(link, second, second_length);
+        assert(link.captured == 0);
+
+        receive(link, first, first_length);
+
+        assert(link.captured == datagram_size);
+        assert(link.protocol == astia::net::protocol_id::ipv4);
+        assert(link.capture[20] == 0); // echo reply for the whole datagram
+        assert(internet_checksum_value(link.capture + 20, datagram_size - 20) == 0);
+    }
+
+    void test_receive_reassembly_expires() {
+        u8 request[datagram_size]{};
+        u8 first[20 + 16]{};
+        u8 second[20 + 24]{};
+
+        capture_link link;
+
+        astia::test::timer_reset();
+
+        make_echo_request(request);
+        make_fragment(first, request, 0, 16, true, 0x5151);
+        make_fragment(second, request, 16, 24, false, 0x5151);
+
+        receive(link, first, sizeof first);
+        astia::test::timer_advance(astia::ip::reassembly_table::timeout_ticks + 1);
+        receive(link, second, sizeof second);
+
+        assert(link.captured == 0);
+
+        // A fresh set for the same key still completes.
+        receive(link, first, sizeof first);
+        receive(link, second, sizeof second);
+
+        assert(link.captured == datagram_size);
+    }
+
+    void test_receive_rejects_inconsistent_fragments() {
+        u8 request[datagram_size]{};
+        u8 first[20 + 16]{};
+        u8 last[20 + 24]{};
+
+        capture_link link;
+
+        make_echo_request(request);
+        make_fragment(first, request, 0, 16, true, 0x6161);
+        make_fragment(last, request, 16, 24, false, 0x6161);
+
+        // A non-final fragment whose payload is not a multiple of 8 is
+        // malformed and must not enter the table.
+        put16(first + 2, 20 + 15);
+        refresh_ip_checksum(first);
+
+        receive(link, first, 20 + 15);
+        receive(link, last, sizeof last);
 
         assert(link.captured == 0);
     }
@@ -640,6 +744,118 @@ namespace {
         assert(internet_checksum_value(link.capture, 20) == 0);
     }
 
+    void test_send_fragments_to_the_mtu() {
+        capture_link link;
+
+        link.mtu_value = 100;
+
+        u8 buffer[2048]{};
+
+        astia::net::packet_builder builder(buffer, sizeof buffer);
+
+        constexpr usz payload_length = 400;
+
+        u8* payload = builder.prepend(payload_length);
+
+        assert(payload != nullptr);
+
+        for (usz index = 0; index < payload_length; ++index) {
+            payload[index] = static_cast<u8>(index);
+        }
+
+        astia::net::protocol_tx request{};
+
+        request.egress           = astia::net::link_ref::of(link);
+        request.link_destination = astia::net::address::from_packet(source_mac, 6);
+        request.source           = astia::net::address::from_address(
+            astia::net::address_family::inet, our_ip, 4);
+        request.destination = astia::net::address::from_address(
+            astia::net::address_family::inet, peer_ip, 4);
+        request.upper   = astia::net::protocol_id::udp;
+        request.builder = &builder;
+
+        auto operation = ipv4_handler.send(request);
+
+        while (!operation.done()) {
+            assert(operation.resume());
+        }
+
+        assert(operation.error() == astia::error_t::enone);
+
+        // (100 - 20) rounded down to a multiple of 8.
+        constexpr usz fragment_payload = 80;
+        constexpr usz fragments =
+            (payload_length + fragment_payload - 1) / fragment_payload;
+
+        assert(link.frame_count == fragments);
+
+        u8  rebuilt[payload_length]{};
+        u16 identification = 0;
+
+        for (u32 frame_index = 0; frame_index < fragments; ++frame_index) {
+            const u8* frame = link.frames[frame_index];
+
+            const u32 length = link.frame_lengths[frame_index];
+            const usz offset = static_cast<usz>(frame_index) * fragment_payload;
+            const usz chunk  = length - 20;
+
+            assert(get16(frame + 2) == length);
+            assert(internet_checksum_value(frame, 20) == 0);
+            assert((get16(frame + 6) & 0x1fff) == offset / 8);
+
+            if (frame_index + 1 == fragments)
+                assert((get16(frame + 6) & 0x2000) == 0);
+            else
+                assert((get16(frame + 6) & 0x2000) != 0);
+
+            if (frame_index == 0)
+                identification = get16(frame + 4);
+            else
+                assert(get16(frame + 4) == identification);
+
+            for (usz index = 0; index < chunk; ++index) {
+                rebuilt[offset + index] = frame[20 + index];
+            }
+        }
+
+        for (usz index = 0; index < payload_length; ++index) {
+            assert(rebuilt[index] == static_cast<u8>(index));
+        }
+    }
+
+    void test_send_tcp_over_mtu_fails() {
+        capture_link link;
+
+        link.mtu_value = 100;
+
+        u8 buffer[2048]{};
+
+        astia::net::packet_builder builder(buffer, sizeof buffer);
+
+        assert(builder.prepend(400) != nullptr);
+
+        astia::net::protocol_tx request{};
+
+        request.egress           = astia::net::link_ref::of(link);
+        request.link_destination = astia::net::address::from_packet(source_mac, 6);
+        request.source           = astia::net::address::from_address(
+            astia::net::address_family::inet, our_ip, 4);
+        request.destination = astia::net::address::from_address(
+            astia::net::address_family::inet, peer_ip, 4);
+        request.upper   = astia::net::protocol_id::tcp;
+        request.builder = &builder;
+
+        auto operation = ipv4_handler.send(request);
+
+        while (!operation.done()) {
+            assert(operation.resume());
+        }
+
+        // TCP owns PMTU discovery, so a datagram over the MTU is refused.
+        assert(operation.error() == astia::error_t::e2big);
+        assert(link.sends == 0);
+    }
+
     void test_icmp_frag_needed_reports_mtu() {
         constexpr usz total = 20 + 8 + 20 + 8;
 
@@ -813,8 +1029,12 @@ int main() {
     test_receive_ignores_foreign_destination();
     test_receive_ignores_other_protocols();
     test_receive_rejects_bad_ip_checksum();
-    test_receive_rejects_fragments();
+    test_receive_reassembles_out_of_order_fragments();
+    test_receive_reassembly_expires();
+    test_receive_rejects_inconsistent_fragments();
     test_ipv4_sets_df_for_tcp();
+    test_send_fragments_to_the_mtu();
+    test_send_tcp_over_mtu_fails();
     test_icmp_frag_needed_reports_mtu();
     test_nested_ipv4_dispatch();
     test_arp_request_answer();

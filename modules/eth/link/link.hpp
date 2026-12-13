@@ -25,6 +25,7 @@ namespace astia::eth {
         net::link_kind      kind() const override;
         net::hardware_type  hardware() const override;
         const net::address& local_address() const override;
+        net::mtu            maximum_transfer_unit() const override;
 
         core::task<void> send(const net::address& dst, net::protocol_id protocol,
                               span<const u8> payload, core::cltoken token) override;
