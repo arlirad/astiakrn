@@ -5,6 +5,7 @@
 #include <astia/net/multicast.hpp>
 
 #include "../headers/ipv4.hpp"
+#include "../raw/raw_table.hpp"
 #include "icmp.hpp"
 #include "mapping.hpp"
 
@@ -39,6 +40,9 @@ namespace astia::ip {
 
             return;
         }
+
+        // Raw sockets see a copy of the datagram before the typed handler.
+        raw_deliver(header, payload);
 
         net::protocol_packet next{};
 
