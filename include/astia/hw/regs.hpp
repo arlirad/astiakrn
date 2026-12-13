@@ -110,6 +110,36 @@ namespace astia::hw {
         using type                  = T;
     };
 
+    /// Reference to one register of a mapped block: the wire wrapper does the
+    /// byte order, the reference adds the field-level operations.  It holds
+    /// only the pointer and is meant to be a temporary.
+    template <typename Wire>
+    class reg_ref {
+        public:
+        using value_type = typename Wire::value_type;
+
+        explicit reg_ref(volatile Wire& value) : _value(&value) {}
+
+        operator value_type() const {
+            return *_value;
+        }
+
+        reg_ref& operator=(value_type value) {
+            *_value = value;
+
+            return *this;
+        }
+
+        /// Read-modify-write one field: one volatile read, one volatile write.
+        template <typename Field>
+        void update(Field field) {
+            *_value = field.update(*_value);
+        }
+
+        private:
+        volatile Wire* _value;
+    };
+
     /// C++ device-driver view of a mapped MMIO register block.  The wrapper
     /// owns no mapping and is not part of the public module contract; the caller owns
     /// the mapped address and must keep it valid for the wrapper's lifetime.
@@ -135,18 +165,9 @@ namespace astia::hw {
         /// Named register: the descriptor is empty, so the offset and the
         /// wire type are resolved at compile time.
         template <auto Offset, typename T>
-        volatile T& operator[](reg<Offset, T>) const {
-            return *reinterpret_cast<volatile T*>(_base + static_cast<usz>(Offset));
-        }
-
-        /// Read-modify-write one little-endian field at a runtime offset:
-        /// exactly one volatile read and one volatile write.
-        template <typename Field>
-        void update(usz offset, Field field) const {
-            volatile astia::core::le<typename Field::value_type>& value =
-                at<astia::core::le<typename Field::value_type>>(offset);
-
-            value = field.update(value);
+        reg_ref<T> operator[](reg<Offset, T>) const {
+            return reg_ref<T>{
+                *reinterpret_cast<volatile T*>(_base + static_cast<usz>(Offset))};
         }
 
         private:
