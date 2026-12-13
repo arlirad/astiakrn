@@ -391,6 +391,11 @@ astia_add_host_test(astia_sem_test sem_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
         support/resume_queue_host.cpp)
 astia_add_test_label(astia_sem_test "deterministic;core")
+astia_add_host_test(astia_wait_queue_test wait_queue_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
+        support/resume_queue_host.cpp
+        support/timer_host.cpp)
+astia_add_test_label(astia_wait_queue_test "deterministic;core")
 astia_add_host_test(astia_hook_test hook_test.cpp)
 astia_add_host_test(astia_dl_test dl_test.cpp)
 astia_add_host_test(astia_dl_address_space_test dl_address_space_test.cpp)
@@ -684,7 +689,8 @@ astia_add_host_test(astia_aio_socket_test
 target_link_libraries(astia_aio_socket_test PRIVATE Threads::Threads)
 astia_add_host_test(astia_unix_socket_accept_test
         unix_socket_accept_test.cpp ${ASTIA_AIO_REGISTRY_TEST_SOURCES}
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/ipc/unix_socket.cpp)
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/ipc/unix_socket.cpp
+        support/core_timer_stub.cpp)
 target_compile_definitions(astia_unix_socket_accept_test PRIVATE
         ASTIA_AIO_TEST_REAL_UNIX_SOCKETS=1)
 astia_add_host_test(astia_unix_pathname_test
@@ -706,6 +712,7 @@ astia_add_arena_test(astia_unix_stat_binding_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp
         support/device_ready_host.cpp
         support/resume_queue_host.cpp
+        support/timer_host.cpp
         support/interrupts_host.cpp)
 target_link_libraries(astia_unix_stat_binding_test PRIVATE fs Threads::Threads)
 target_compile_options(astia_unix_stat_binding_test PRIVATE
