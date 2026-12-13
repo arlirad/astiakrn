@@ -20,6 +20,16 @@ namespace astia::dev {
             (void) _scanout.flush();
         }
 
+        bool window_size(u32& columns, u32& rows) const override {
+            if (!_renderer.ready())
+                return false;
+
+            columns = _renderer.columns();
+            rows    = _renderer.rows();
+
+            return true;
+        }
+
         /// Renderer pan callback: byte offset from the top of the surface.
         void pan(usz offset);
 
