@@ -4,6 +4,7 @@
 #include <astia/core/completion.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/core/task.hpp>
+#include <astia/core/wait_queue.hpp>
 #include <astia/net/address.hpp>
 #include <astia/net/builder.hpp>
 #include <astia/net/link.hpp>
@@ -56,7 +57,6 @@ namespace astia::udp {
         public:
         static constexpr u32 queue_limit      = 32;
         static constexpr u32 queue_byte_limit = 64_kib;
-        static constexpr u32 waiter_limit     = 8;
 
         socket() = default;
         ~socket();
@@ -122,35 +122,6 @@ namespace astia::udp {
             u8*          data   = nullptr;
         };
 
-        enum class waiter_state : u8 {
-            free,
-            waiting,
-            delivering,
-        };
-
-        struct waiter final {
-            waiter*               next = nullptr;
-            core::completion<u8>  done{};
-            core::completion<u8>* signal = nullptr;
-            u32                   refs   = 0;
-            waiter_state          state  = waiter_state::free;
-        };
-
-        /// Keeps a waiter slot alive across a suspend point and returns it to
-        /// the pool whether the coroutine resumes normally or is destroyed.
-        class wait_scope final {
-            public:
-            wait_scope(socket& owner, waiter* value);
-            ~wait_scope();
-
-            wait_scope(const wait_scope&)            = delete;
-            wait_scope& operator=(const wait_scope&) = delete;
-
-            private:
-            socket* _owner = nullptr;
-            waiter* _value = nullptr;
-        };
-
         void reset(udp_protocol& owner);
         void release();
 
@@ -159,12 +130,7 @@ namespace astia::udp {
 
         bool      push(datagram* value);
         datagram* pop();
-
-        waiter* acquire_waiter();
-        bool    arm_waiter(waiter* value, core::completion<u8>* signal);
-        void    release_waiter(waiter* value);
-        void    wake_one();
-        void    cancel_waiters();
+        bool      released() const;
 
         udp_protocol* _owner = nullptr;
         endpoint      _local{};
@@ -178,7 +144,8 @@ namespace astia::udp {
         u32                    _count = 0;
         u32                    _bytes = 0;
 
-        waiter  _waiters[waiter_limit]{};
-        waiter* _waiting = nullptr;
+        /// Blocked receivers; woken by a delivered datagram and by release.
+        core::wait_queue _waiters{};
+        bool             _released = false;
     };
 } // namespace astia::udp

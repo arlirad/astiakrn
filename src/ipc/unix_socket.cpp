@@ -4,8 +4,10 @@
 #include <astia/atomic.hpp>
 #include <astia/core/completion.hpp>
 #include <astia/core/spinlock.hpp>
+#include <astia/core/wait_queue.hpp>
 #include <astia/fs/socket.hpp>
 #include <astia/init.hpp>
+#include <astia/mapping.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/mm/shweak.hpp>
 #include <astia/resource_limits.hpp>
@@ -241,26 +243,171 @@ namespace astia::fs {
                 return 0;
             }
 
-            core::task<i64> readv(span<const buffer> buffers, u64 offset,
-                                  core::cltoken token, bool nonblock) override {
-                return submit_readv(buffers, offset, token, nonblock);
+            core::task<i64> readv(span<const buffer> buffers, u64, core::cltoken token,
+                                  bool nonblock) override {
+                i64 total = 0;
+
+                for (usz i = 0; i < buffers.size(); ++i) {
+                    const buffer& entry = buffers[i];
+
+                    if (entry.length == 0)
+                        continue;
+
+                    while (true) {
+                        if (token.canceled()) {
+                            if (total != 0)
+                                co_return total;
+
+                            co_return error_t::ecanceled;
+                        }
+
+                        const u64 generation = _waiters.generation();
+
+                        bool dgram = false;
+
+                        {
+                            core::spinlock_guard guard(_lock);
+
+                            dgram = _state == state::dgram;
+                        }
+
+                        if (dgram) {
+                            bool       consumed = false;
+                            const long n        = recv_dgram(
+                                astia::span<u8>(static_cast<u8*>(entry.data),
+                                                       static_cast<u32>(entry.length)),
+                                consumed);
+
+                            if (consumed) {
+                                total += n;
+
+                                break;
+                            }
+
+                            if (read_shut())
+                                co_return total;
+
+                            if (nonblock) {
+                                if (total != 0)
+                                    co_return total;
+
+                                co_return error_t::eagain;
+                            }
+                        }
+                        else {
+                            const long n =
+                                read_ready(entry.data, static_cast<u32>(entry.length), 0);
+                            if (n > 0) {
+                                total += n;
+
+                                if (static_cast<u32>(n) < entry.length)
+                                    co_return total;
+
+                                break;
+                            }
+
+                            if (n < 0) {
+                                if (total != 0)
+                                    co_return total;
+
+                                co_return error_from_errno(-n);
+                            }
+
+                            if (stream_read_eof())
+                                co_return total;
+
+                            if (nonblock) {
+                                if (total != 0)
+                                    co_return total;
+
+                                co_return error_t::eagain;
+                            }
+                        }
+
+                        auto result = co_await _waiters.wait(POLLIN, generation, token);
+                        if (!result) {
+                            if (total != 0)
+                                co_return total;
+
+                            co_return result.error;
+                        }
+                    }
+                }
+
+                co_return total;
             }
 
-            core::task<i64> writev(span<const buffer> buffers, u64 offset,
-                                   core::cltoken token, bool nonblock) override {
-                return submit_writev(buffers, offset, token, nonblock);
+            core::task<i64> writev(span<const buffer> buffers, u64, core::cltoken token,
+                                   bool nonblock) override {
+                i64 total = 0;
+
+                for (usz i = 0; i < buffers.size(); ++i) {
+                    const buffer& entry = buffers[i];
+
+                    if (entry.length == 0)
+                        continue;
+
+                    while (true) {
+                        if (token.canceled()) {
+                            if (total != 0)
+                                co_return total;
+
+                            co_return error_t::ecanceled;
+                        }
+
+                        const u64 generation = _waiters.generation();
+
+                        const long n = write_buffer(
+                            entry.data, static_cast<u32>(entry.length), nullptr);
+
+                        if (n > 0) {
+                            total += n;
+
+                            if (static_cast<u32>(n) < entry.length)
+                                co_return total;
+
+                            break;
+                        }
+
+                        if (n < 0 && n != -EAGAIN) {
+                            if (total != 0)
+                                co_return total;
+
+                            co_return error_from_errno(-n);
+                        }
+
+                        if (nonblock) {
+                            if (total != 0)
+                                co_return total;
+
+                            co_return error_t::eagain;
+                        }
+
+                        auto result = co_await _waiters.wait(POLLOUT, generation, token);
+                        if (!result) {
+                            if (total != 0)
+                                co_return total;
+
+                            co_return result.error;
+                        }
+                    }
+                }
+
+                co_return total;
             }
 
             long read_ready(void* b, u32 n, u64) override {
-                state              kind;
-                mm::shptr<channel> channel;
-                u32                side;
+                state                kind;
+                mm::shptr<channel>   channel;
+                mm::shptr<unix_file> peer_owner;
+                u32                  side;
                 {
                     core::spinlock_guard guard(_lock);
 
-                    kind    = _state;
-                    channel = _ch;
-                    side    = _side;
+                    kind       = _state;
+                    channel    = _ch;
+                    side       = _side;
+                    peer_owner = _peer_owner;
                 }
                 if (kind == state::dgram) {
                     bool consumed = false;
@@ -312,6 +459,8 @@ namespace astia::fs {
                 // Readiness may synchronously resume a parked operation.  Never
                 // call into the AIO engine while the channel lock is held.
                 sys::io_device_ready_context(this);
+                notify(this);
+                notify(peer_owner.get());
                 return count;
             }
 
@@ -403,6 +552,8 @@ namespace astia::fs {
                 // As above, readiness callbacks must run after channel unlock.
                 if (peer_owner)
                     sys::io_device_ready_context(peer_owner.get());
+
+                notify(peer_owner.get());
 
                 return count;
             }
@@ -720,6 +871,9 @@ namespace astia::fs {
 
                     if (peer)
                         sys::io_device_ready_context(peer.get());
+
+                    notify(peer.get());
+                    notify(this);
                 }
             }
 
@@ -1144,6 +1298,7 @@ namespace astia::fs {
                 }
 
                 sys::io_device_ready_context(target);
+                notify(target);
 
                 return static_cast<long>(payload.size());
             }
@@ -1196,6 +1351,8 @@ namespace astia::fs {
 
                 if (target_owner)
                     sys::io_device_ready_context(target_owner.get());
+
+                notify(target_owner.get());
 
                 return count;
             }
@@ -1297,6 +1454,38 @@ namespace astia::fs {
                 return _shut_rd;
             }
 
+            /// Whether a stream read that moved nothing is at end of file.
+            bool stream_read_eof() {
+                mm::shptr<channel> channel;
+
+                u32 side = 0;
+
+                {
+                    core::spinlock_guard guard(_lock);
+
+                    channel = _ch;
+                    side    = _side;
+                }
+
+                if (!channel)
+                    return false;
+
+                core::spinlock_guard guard(channel->lock);
+
+                const u32 peer = socket_peer_side(side);
+
+                return channel->closed[peer] || channel->shut_wr[peer] ||
+                       channel->shut_rd[side];
+            }
+
+            /// Wake coroutine readers and writers blocked on `value`.  Kept
+            /// beside the request readiness call it complements: poll and the
+            /// AIO readiness op still go through io_device_ready_context.
+            static void notify(unix_file* value) {
+                if (value != nullptr)
+                    value->_waiters.wake();
+            }
+
             void make_listener(u32 b) {
                 core::spinlock_guard guard(_lock);
 
@@ -1338,6 +1527,9 @@ namespace astia::fs {
 
                     sys::io_device_ready_context(this);
 
+                    notify(peer.get());
+                    notify(this);
+
                     return 0;
                 }
 
@@ -1356,6 +1548,9 @@ namespace astia::fs {
 
                 sys::io_device_ready_context(this);
 
+                notify(peer.get());
+                notify(this);
+
                 return 0;
             }
 
@@ -1373,6 +1568,7 @@ namespace astia::fs {
 
                 wake_accept_one();
                 sys::io_device_ready_context(this);
+                notify(this);
 
                 return true;
             }
@@ -1614,9 +1810,13 @@ namespace astia::fs {
             }
 
             private:
-            mm::shptr<channel>      _ch;
-            u32                     _side{};
-            mm::shptr<unix_file>    _peer_owner;
+            mm::shptr<channel>   _ch;
+            u32                  _side{};
+            mm::shptr<unix_file> _peer_owner;
+            /// Blocked readers and writers, woken by peer progress and by
+            /// shutdown/close.  Poll and the AIO readiness op still use the
+            /// request path.
+            core::wait_queue        _waiters;
             mutable core::spinlock  _lock;
             state                   _state{state::fresh};
             state                   _connect_resume{state::fresh};

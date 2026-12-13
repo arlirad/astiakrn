@@ -19,14 +19,18 @@ namespace astia::core {
             if (nanoseconds == 0)
                 return;
 
-            _source.attach_wake(&_wake);
+            _wake_slot.signal = &_wake;
+
+            _source.attach_wake(_wake_slot);
 
             _armed = detail::arm_timer_callback(this, &expire, nanoseconds);
         }
 
         ~timeout_source() {
-            if (_armed)
+            if (_armed) {
                 (void) detail::disarm_timer(this);
+                _source.detach_wake(_wake_slot);
+            }
         }
 
         timeout_source(const timeout_source&)            = delete;
@@ -49,10 +53,11 @@ namespace astia::core {
             (void) value->_source.cancel(cancel_reason::timeout);
         }
 
-        cltoken        _parent;
-        clsource       _source;
-        completion<u8> _wake{};
-        bool           _armed = false;
-        bool           _fired = false;
+        cltoken           _parent;
+        clsource          _source;
+        completion<u8>    _wake{};
+        wake_registration _wake_slot{};
+        bool              _armed = false;
+        bool              _fired = false;
     };
 } // namespace astia::core
