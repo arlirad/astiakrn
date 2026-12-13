@@ -33,6 +33,23 @@ namespace {
     };
 }
 
+namespace {
+    using command_bits = astia::hw::bits<astia::u8>;
+    using fifo         = astia::hw::field<8, 2, astia::u32>;
+
+    constexpr command_bits reset{1u << 4};
+    constexpr command_bits receive{1u << 3};
+
+    static_assert(static_cast<astia::u8>(reset | receive) == 0x18);
+    static_assert(static_cast<astia::u8>((reset | receive) & receive) == 0x08);
+
+    static_assert(fifo::mask == 0x300);
+    static_assert(fifo{3} == 0x300);
+    static_assert(fifo::get(0x1234) == 0x2);
+    static_assert(fifo::update(0x1234, 1) == 0x1134);
+    static_assert(astia::hw::field<0, 32, astia::u32>::mask == 0xffffffffu);
+} // namespace
+
 int main() {
     alignas(4) std::uint8_t memory[8]{};
     astia::hw::regs         mmio{memory};
@@ -47,6 +64,15 @@ int main() {
     pio[2] = 0xabcd;
 
     assert(static_cast<std::uint16_t>(pio[2]) == 0xabcd);
+
+    fifo threshold{2};
+
+    assert(threshold == 0x200);
+    assert(threshold.get(0x1234) == 0x2);
+
+    threshold = fifo{1};
+
+    assert(threshold == 0x100);
 
     return 0;
 }
