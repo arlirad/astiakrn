@@ -29,6 +29,7 @@ add_subdirectory(tcp)
 add_subdirectory(eth)
 add_subdirectory(ext4)
 add_subdirectory(fat32)
+add_subdirectory(wifi)
 
 if(ASTIA_BUILD_TESTS)
     add_custom_target(astia_module_test_binaries)
@@ -41,6 +42,7 @@ if(ASTIA_BUILD_TESTS)
             nvme_start_target
             nvme_async_target
             virtio_blk_unit_target
+            wifi_unit_target
             virtio_blk_teardown_target
             virtio_blk_start_target
             virtio_blk_async_error_target

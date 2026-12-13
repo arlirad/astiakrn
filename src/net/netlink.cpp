@@ -29,13 +29,12 @@ namespace astia::net {
 
         constexpr usz family_capacity = 8;
 
-        netlink_family families[family_capacity]{};
+        netlink_family* families[family_capacity]{};
 
         netlink_family* find_family(u16 type) {
-            for (netlink_family& family : families) {
-                if ((family.fill != nullptr || family.mutate != nullptr) &&
-                    family.type == type)
-                    return &family;
+            for (netlink_family* family : families) {
+                if (family != nullptr && family->type() == type)
+                    return family;
             }
 
             return nullptr;
@@ -379,7 +378,7 @@ namespace astia::net {
 
                 if (netlink_family* family = find_family(header.type);
                     family != nullptr) {
-                    if (family->fill != nullptr) {
+                    if (family->dumping()) {
                         _dump        = dump_kind::family;
                         _dump_family = family;
                         _dump_type   = header.type;
@@ -389,7 +388,7 @@ namespace astia::net {
                         return 0;
                     }
 
-                    const i32 result = family->mutate(family->context, header.type, body);
+                    const i32 result = family->mutate(body);
 
                     return queue_error(header.seq, result, header.length);
                 }
@@ -609,13 +608,11 @@ namespace astia::net {
                                              _dump_seq);
                     }
                 }
-                else if (_dump == dump_kind::family && _dump_family != nullptr &&
-                         _dump_family->fill != nullptr) {
+                else if (_dump == dump_kind::family && _dump_family != nullptr) {
                     u8 payload[netlink_payload_max];
 
-                    const i32 length =
-                        _dump_family->fill(_dump_family->context, _dump_type, _dump_index,
-                                           span<u8>(payload, sizeof payload));
+                    const i32 length = _dump_family->fill(
+                        _dump_index, span<u8>(payload, sizeof payload));
 
                     if (length > 0) {
                         ++_dump_index;
@@ -730,18 +727,15 @@ namespace astia::net {
         }
     } // namespace
 
-    bool netlink_register_family(const netlink_family& family) {
-        if (family.type == 0 || (family.fill == nullptr && family.mutate == nullptr))
+    bool register_netlink_family(netlink_family& family) {
+        if (family.type() == 0 || find_family(family.type()) != nullptr)
             return false;
 
-        if (find_family(family.type) != nullptr)
-            return false;
-
-        for (netlink_family& entry : families) {
-            if (entry.fill != nullptr || entry.mutate != nullptr)
+        for (netlink_family*& entry : families) {
+            if (entry != nullptr)
                 continue;
 
-            entry = family;
+            entry = &family;
 
             return true;
         }
@@ -749,9 +743,11 @@ namespace astia::net {
         return false;
     }
 
-    void netlink_unregister_family(u16 type) {
-        if (netlink_family* family = find_family(type); family != nullptr)
-            *family = {};
+    void unregister_netlink_family(netlink_family& family) {
+        for (netlink_family*& entry : families) {
+            if (entry == &family)
+                entry = nullptr;
+        }
     }
 } // namespace astia::net
 

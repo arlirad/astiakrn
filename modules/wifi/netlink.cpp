@@ -1,0 +1,245 @@
+#include "netlink.hpp"
+
+#include <astia/api/errno.h>
+#include <astia/api/wifi.h>
+#include <astia/net/netlink.hpp>
+
+#include "wifi.hpp"
+
+namespace astia::wifi {
+    namespace {
+        // The wire structs are fixed width; the core only ever hands a bounded
+        // payload to the filler.
+        static_assert(sizeof(astia_wifi_device) <= astia::net::netlink_payload_max);
+        static_assert(sizeof(astia_wifi_bss) <= astia::net::netlink_payload_max);
+
+        void copy_text(const char* source, char* destination, usz capacity, u8& length) {
+            length = 0;
+
+            if (source == nullptr)
+                return;
+
+            while (length + 1 < capacity && source[length] != '\0') {
+                destination[length] = source[length];
+
+                ++length;
+            }
+        }
+
+        bool read_text(const char* source, u8 length, char* destination, usz capacity) {
+            if (source == nullptr || length == 0 || length >= capacity)
+                return false;
+
+            for (u8 index = 0; index < length; ++index) {
+                destination[index] = source[index];
+            }
+
+            destination[length] = '\0';
+
+            return true;
+        }
+
+        i32 fill_device(usz index, span<u8> payload) {
+            device* entry = device_at(index);
+            if (entry == nullptr)
+                return 0;
+
+            astia_wifi_device row{};
+
+            row.index     = static_cast<u32>(index);
+            row.connected = entry->connected() ? 1 : 0;
+
+            copy_text(entry->name(), row.name, sizeof row.name, row.name_length);
+
+            if (payload.size() < sizeof row)
+                return 0;
+
+            __builtin_memcpy(payload.data(), &row, sizeof row);
+
+            return static_cast<i32>(sizeof row);
+        }
+
+        i32 fill_bss(usz index, span<u8> payload) {
+            device* entry = device_at(0);
+            if (entry == nullptr)
+                return 0;
+
+            bss_info table[bss_max];
+
+            const usz count = entry->scan_results(table, bss_max);
+
+            if (index >= count)
+                return 0;
+
+            const bss_info& source = table[index];
+
+            astia_wifi_bss row{};
+
+            for (usz byte = 0; byte < bssid_bytes; ++byte) {
+                row.bssid[byte] = source.bssid[byte];
+            }
+
+            for (usz byte = 0; byte < source.ssid_length; ++byte) {
+                row.ssid[byte] = source.ssid[byte];
+            }
+
+            row.ssid_length = source.ssid_length;
+            row.cipher      = static_cast<u8>(source.cipher);
+            row.channel     = source.channel;
+            row.signal      = source.signal;
+
+            if (payload.size() < sizeof row)
+                return 0;
+
+            __builtin_memcpy(payload.data(), &row, sizeof row);
+
+            return static_cast<i32>(sizeof row);
+        }
+
+        i32 read_interface(span<const u8> body, astia_wifi_interface& request) {
+            if (body.size() < sizeof request)
+                return -EINVAL;
+
+            __builtin_memcpy(&request, body.data(), sizeof request);
+
+            return 0;
+        }
+
+        i32 mutate_scan(span<const u8> body) {
+            astia_wifi_interface request{};
+
+            const i32 read = read_interface(body, request);
+            if (read < 0)
+                return read;
+
+            device* entry = device_at(request.index);
+            if (entry == nullptr)
+                return -ENODEV;
+
+            return entry->scan() ? 0 : -EIO;
+        }
+
+        i32 mutate_disconnect(span<const u8> body) {
+            astia_wifi_interface request{};
+
+            const i32 read = read_interface(body, request);
+            if (read < 0)
+                return read;
+
+            device* entry = device_at(request.index);
+            if (entry == nullptr)
+                return -ENODEV;
+
+            return entry->disconnect() ? 0 : -EIO;
+        }
+
+        i32 mutate_connect(span<const u8> body) {
+            if (body.size() < sizeof(astia_wifi_connect))
+                return -EINVAL;
+
+            astia_wifi_connect request{};
+
+            __builtin_memcpy(&request, body.data(), sizeof request);
+
+            char ssid[ASTIA_WIFI_SSID_MAX + 1];
+            char passphrase[ASTIA_WIFI_PASSPHRASE_MAX + 1];
+
+            if (!read_text(request.ssid, request.ssid_length, ssid, sizeof ssid) ||
+                (request.passphrase_length != 0 &&
+                 !read_text(request.passphrase, request.passphrase_length, passphrase,
+                            sizeof passphrase)))
+                return -EINVAL;
+
+            device* entry = device_at(request.index);
+            if (entry == nullptr)
+                return -ENODEV;
+
+            const char* secret = request.passphrase_length != 0 ? passphrase : nullptr;
+
+            return entry->connect(ssid, secret) ? 0 : -EACCES;
+        }
+
+        class device_list final : public astia::net::netlink_family {
+            public:
+            u16 type() const override {
+                return ASTIA_NL_WIFI_GET_DEVICES;
+            }
+
+            bool dumping() const override {
+                return true;
+            }
+
+            i32 fill(usz index, span<u8> payload) override {
+                return fill_device(index, payload);
+            }
+        };
+
+        class scan_results final : public astia::net::netlink_family {
+            public:
+            u16 type() const override {
+                return ASTIA_NL_WIFI_GET_SCAN;
+            }
+
+            bool dumping() const override {
+                return true;
+            }
+
+            i32 fill(usz index, span<u8> payload) override {
+                return fill_bss(index, payload);
+            }
+        };
+
+        class scan_request final : public astia::net::netlink_family {
+            public:
+            u16 type() const override {
+                return ASTIA_NL_WIFI_SCAN;
+            }
+
+            i32 mutate(span<const u8> body) override {
+                return mutate_scan(body);
+            }
+        };
+
+        class connect_request final : public astia::net::netlink_family {
+            public:
+            u16 type() const override {
+                return ASTIA_NL_WIFI_CONNECT;
+            }
+
+            i32 mutate(span<const u8> body) override {
+                return mutate_connect(body);
+            }
+        };
+
+        class disconnect_request final : public astia::net::netlink_family {
+            public:
+            u16 type() const override {
+                return ASTIA_NL_WIFI_DISCONNECT;
+            }
+
+            i32 mutate(span<const u8> body) override {
+                return mutate_disconnect(body);
+            }
+        };
+
+        device_list        device_list_family;
+        scan_results       scan_results_family;
+        scan_request       scan_request_family;
+        connect_request    connect_request_family;
+        disconnect_request disconnect_request_family;
+    } // namespace
+
+    bool netlink_init() {
+        astia::net::netlink_family* const families[] = {
+            &device_list_family,     &scan_results_family,       &scan_request_family,
+            &connect_request_family, &disconnect_request_family,
+        };
+
+        for (astia::net::netlink_family* family : families) {
+            if (!astia::net::register_netlink_family(*family))
+                return false;
+        }
+
+        return true;
+    }
+} // namespace astia::wifi
