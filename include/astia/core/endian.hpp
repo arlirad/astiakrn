@@ -115,10 +115,10 @@ namespace astia::core {
             return *this;
         }
 
-        volatile le& operator=(T value) volatile {
+        /// void on purpose: a discarded volatile reference would make GCC
+        /// warn that the implicit dereference does not access the object.
+        void operator=(T value) volatile {
             set(value);
-
-            return *this;
         }
 
         void set(T value) {
@@ -195,10 +195,10 @@ namespace astia::core {
             return *this;
         }
 
-        volatile be& operator=(T value) volatile {
+        /// void on purpose: a discarded volatile reference would make GCC
+        /// warn that the implicit dereference does not access the object.
+        void operator=(T value) volatile {
             set(value);
-
-            return *this;
         }
 
         void set(T value) {
