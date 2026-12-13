@@ -1,3 +1,4 @@
+#include <astia/core/timeout.hpp>
 #include <astia/core/wait_queue.hpp>
 
 #include "support/test.hpp"
@@ -18,11 +19,10 @@ namespace {
     };
 
     astia::core::task<void> waiter(astia::core::wait_queue& queue, u32 events,
-                                   astia::core::cltoken token, u64 timeout_ns,
-                                   outcome& out) {
+                                   astia::core::cltoken token, outcome& out) {
         const u64 generation = queue.generation();
 
-        auto result = co_await queue.wait(events, generation, token, timeout_ns);
+        auto result = co_await queue.wait(events, generation, token);
 
         out.completed = true;
 
@@ -54,8 +54,8 @@ ASTIA_TEST(wait_queue_wakes_matching_waiters) {
     outcome first_out{};
     outcome second_out{};
 
-    auto first  = waiter(queue, readable_event, {}, 0, first_out);
-    auto second = waiter(queue, writable_event, {}, 0, second_out);
+    auto first  = waiter(queue, readable_event, {}, first_out);
+    auto second = waiter(queue, writable_event, {}, second_out);
 
     first.resume();
     second.resume();
@@ -87,8 +87,8 @@ ASTIA_TEST(wait_queue_cancel_wakes_every_registered_waiter) {
     outcome first_out{};
     outcome second_out{};
 
-    auto first  = waiter(queue, readable_event, source.token(), 0, first_out);
-    auto second = waiter(queue, writable_event, source.token(), 0, second_out);
+    auto first  = waiter(queue, readable_event, source.token(), first_out);
+    auto second = waiter(queue, writable_event, source.token(), second_out);
 
     first.resume();
     second.resume();
@@ -106,14 +106,16 @@ ASTIA_TEST(wait_queue_cancel_wakes_every_registered_waiter) {
     ASTIA_CHECK(queue.waiters() == 0);
 }
 
-ASTIA_TEST(wait_queue_timeout_returns_zero) {
+ASTIA_TEST(wait_queue_timeout_returns_canceled) {
     astia::test::timer_reset();
 
     astia::core::wait_queue queue;
 
+    astia::core::timeout_source timeout({}, 1'000'000);
+
     outcome out{};
 
-    auto task = waiter(queue, readable_event, {}, 1'000'000, out);
+    auto task = waiter(queue, readable_event, timeout.token(), out);
 
     task.resume();
 
@@ -123,8 +125,9 @@ ASTIA_TEST(wait_queue_timeout_returns_zero) {
 
     drive(task);
 
-    ASTIA_CHECK(out.completed && out.ok);
-    ASTIA_CHECK(out.mask == 0);
+    ASTIA_CHECK(out.completed && !out.ok);
+    ASTIA_CHECK(out.error == astia::error_t::ecanceled);
+    ASTIA_CHECK(timeout.expired());
     ASTIA_CHECK(queue.waiters() == 0);
 }
 

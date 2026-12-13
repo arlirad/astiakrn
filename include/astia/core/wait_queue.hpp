@@ -6,10 +6,9 @@
 #include <astia/core/completion.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/core/task.hpp>
-#include <astia/core/timeout.hpp>
 
 namespace astia::core {
-    /// A cancellable, timed condition variable for coroutines.
+    /// A cancellable condition variable for coroutines.
     ///
     /// Waiters are linked FIFO from their own coroutine frames - no
     /// allocation in the steady state.  The owner keeps the condition and
@@ -19,7 +18,7 @@ namespace astia::core {
     ///     const u64 generation = queue.generation();
     ///     if (ready())
     ///         ...
-    ///     co_await queue.wait(events, generation, token, timeout_ns);
+    ///     co_await queue.wait(events, generation, token);
     ///
     /// A wake between the sample and the wait makes `wait()` return without
     /// suspending.  `wake()` may run from IRQ or peer context: it unlinks the
@@ -43,56 +42,36 @@ namespace astia::core {
             return _waiters;
         }
 
-        /// Suspend until wake() reports an event in `events`, the token is
-        /// canceled, or the timeout expires.  `generation` is the value
-        /// sampled before the caller checked its condition.  Returns the
-        /// reported mask (0 when nothing was reported or on timeout) or
-        /// fails with ecanceled.  The caller always re-checks.
-        task<u32> wait(u32 events, u64 generation, cltoken token = {},
-                       u64 timeout_ns = 0) {
-            timeout_source timeout(token, timeout_ns);
-
-            const cltoken effective = timeout.token();
-
+        /// Suspend until wake() reports an event in `events` or the token is
+        /// canceled.  `generation` is the value sampled before the caller
+        /// checked its condition.  Returns the reported mask (0 when a wake
+        /// was missed) or fails with ecanceled.  The caller always re-checks;
+        /// a timeout composes by passing `timeout_source::token()` and
+        /// checking `expired()` afterwards.
+        task<u32> wait(u32 events, u64 generation, cltoken token = {}) {
             waiter node{};
 
             node.events = events;
 
-            // One wake slot per observed source: the caller's token and,
-            // when a timer is armed, the timeout's child source.  Each slot
-            // points at this waiter's own completion, so concurrent waiters
-            // never compete for a shared signal.
-            wake_registration token_wake{&node.done};
-            wake_registration timeout_wake{&node.done};
+            // The registration points at this waiter's own completion, so
+            // concurrent waiters never compete for a shared signal.
+            wake_registration registration{&node.done};
 
             if (token.source() != nullptr)
-                token.source()->attach_wake(token_wake);
-
-            if (effective.source() != nullptr && effective.source() != token.source())
-                effective.source()->attach_wake(timeout_wake);
+                token.source()->attach_wake(registration);
 
             struct registration_scope {
                 cltoken            token;
-                cltoken            effective;
-                wake_registration& token_wake;
-                wake_registration& timeout_wake;
+                wake_registration& registration;
 
                 ~registration_scope() {
                     if (token.source() != nullptr)
-                        token.source()->detach_wake(token_wake);
-
-                    if (effective.source() != nullptr &&
-                        effective.source() != token.source())
-                        effective.source()->detach_wake(timeout_wake);
+                        token.source()->detach_wake(registration);
                 }
-            } registrations{token, effective, token_wake, timeout_wake};
+            } registrations{token, registration};
 
-            if (effective.canceled()) {
-                if (timeout.expired())
-                    co_return u32{0};
-
+            if (token.canceled())
                 co_return error_t::ecanceled;
-            }
 
             if (!arm(node, generation))
                 co_return u32{0};
@@ -102,20 +81,12 @@ namespace astia::core {
 
                 auto result = co_await node.done;
 
-                if (!result) {
-                    if (timeout.expired())
-                        co_return u32{0};
-
+                if (!result)
                     co_return error_t::ecanceled;
-                }
             }
 
-            if (effective.canceled()) {
-                if (timeout.expired())
-                    co_return u32{0};
-
+            if (token.canceled())
                 co_return error_t::ecanceled;
-            }
 
             co_return node.reported;
         }
