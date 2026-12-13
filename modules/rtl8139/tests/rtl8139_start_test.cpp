@@ -282,29 +282,35 @@ namespace astia::net {
 #define ASTIA_RTL8139_START_TEST 1
 #include "../rtl8139.cpp"
 
+namespace {} // namespace
+
+struct rtl8139_test_access {
+    static bool reset() {
+        return reset_succeeds;
+    }
+
+    static void install_reset_hook() {
+        rtl8139::_reset_hook = &rtl8139_test_access::reset;
+    }
+
+    static bool bar_owned(const rtl8139& value) {
+        return value._bar.valid();
+    }
+
+    static bool dma_owned(const rtl8139& value) {
+        return static_cast<bool>(value._rx_ring_dma);
+    }
+
+    static astia::rtl8139::device_state state(const rtl8139& value) {
+        return value.state();
+    }
+
+    static int probe(rtl8139& value, astia::hw::pci_device& device) {
+        return value.attach(&device);
+    }
+};
+
 namespace {
-    struct rtl8139_test_access {
-        static bool reset() {
-            return reset_succeeds;
-        }
-
-        static void install_reset_hook() {
-            rtl8139_controller::_reset_hook = &rtl8139_test_access::reset;
-        }
-
-        static bool bar_owned(const rtl8139_controller& value) {
-            return value._bar.valid();
-        }
-
-        static bool dma_owned(const rtl8139_controller& value) {
-            return static_cast<bool>(value._rx_ring_dma);
-        }
-
-        static astia::rtl8139::device_state state(const rtl8139_controller& value) {
-            return value.state();
-        }
-    };
-
     void install_reset_hook() {
         rtl8139_test_access::install_reset_hook();
     }
@@ -313,12 +319,12 @@ namespace {
         reset_fake();
 
         astia::hw::pci_device device{};
-        rtl8139_controller    value{};
+        rtl8139               value{};
 
         make_device(device);
         install_reset_hook();
 
-        assert(value.probe(&device) == 0);
+        assert(rtl8139_test_access::probe(value, device) == 0);
         assert(rtl8139_test_access::state(value) ==
                astia::rtl8139::device_state::probed_no_irq);
         assert(rtl8139_test_access::bar_owned(value));
@@ -354,7 +360,7 @@ namespace {
         reset_fake();
 
         astia::hw::pci_device device{};
-        rtl8139_controller    value{};
+        rtl8139               value{};
 
         make_device(device);
         install_reset_hook();
@@ -362,7 +368,7 @@ namespace {
         constexpr unsigned cycles = 4;
 
         for (unsigned cycle = 0; cycle < cycles; ++cycle) {
-            assert(value.probe(&device) == 0);
+            assert(rtl8139_test_access::probe(value, device) == 0);
             assert(device.bars[0].mapped_valid);
             assert(rtl8139_test_access::bar_owned(value));
 
@@ -384,19 +390,19 @@ namespace {
         reset_fake();
 
         astia::hw::pci_device device{};
-        rtl8139_controller    value{};
+        rtl8139               value{};
 
         make_device(device);
         install_reset_hook();
 
-        assert(value.probe(&device) == 0);
+        assert(rtl8139_test_access::probe(value, device) == 0);
         assert(value.detach_process() == 0);
         assert(bar_maps == 1);
         assert(bar_unmaps == 1);
 
         host_dma = false;
 
-        assert(value.probe(&device) != 0);
+        assert(rtl8139_test_access::probe(value, device) != 0);
         assert(bar_maps == 2);
         assert(bar_unmaps == 2);
         assert(!device.bars[0].mapped_valid);
@@ -404,7 +410,7 @@ namespace {
 
         host_dma = true;
 
-        assert(value.probe(&device) == 0);
+        assert(rtl8139_test_access::probe(value, device) == 0);
         assert(bar_maps == 3);
         assert(bar_unmaps == 2);
         assert(device.bars[0].mapped_valid);
@@ -419,14 +425,14 @@ namespace {
         reset_fake();
 
         astia::hw::pci_device device{};
-        rtl8139_controller    value{};
+        rtl8139               value{};
 
         make_device(device);
         install_reset_hook();
 
         map_bar_result = false;
 
-        assert(value.probe(&device) != 0);
+        assert(rtl8139_test_access::probe(value, device) != 0);
         assert(bar_maps == 0);
         assert(bar_unmaps == 0);
         assert(dma_allocations == 0);
@@ -441,14 +447,14 @@ namespace {
         reset_fake();
 
         astia::hw::pci_device device{};
-        rtl8139_controller    value{};
+        rtl8139               value{};
 
         make_device(device);
         install_reset_hook();
 
         bar_size = 0x80;
 
-        assert(value.probe(&device) != 0);
+        assert(rtl8139_test_access::probe(value, device) != 0);
         assert(bar_maps == 1);
         assert(bar_unmaps == 1);
         assert(dma_allocations == 0);
@@ -462,14 +468,14 @@ namespace {
         reset_fake();
 
         astia::hw::pci_device device{};
-        rtl8139_controller    value{};
+        rtl8139               value{};
 
         make_device(device);
         install_reset_hook();
 
         host_dma = false;
 
-        assert(value.probe(&device) != 0);
+        assert(rtl8139_test_access::probe(value, device) != 0);
         assert(bar_maps == 1);
         assert(bar_unmaps == 1);
         assert(dma_allocations == 0);
@@ -483,14 +489,14 @@ namespace {
         reset_fake();
 
         astia::hw::pci_device device{};
-        rtl8139_controller    value{};
+        rtl8139               value{};
 
         make_device(device);
         install_reset_hook();
 
         reset_succeeds = false;
 
-        assert(value.probe(&device) != 0);
+        assert(rtl8139_test_access::probe(value, device) != 0);
         assert(bar_maps == 1);
         assert(bar_unmaps == 1);
         assert(dma_allocations == 1);
@@ -505,14 +511,14 @@ namespace {
         reset_fake();
 
         astia::hw::pci_device device{};
-        rtl8139_controller    value{};
+        rtl8139               value{};
 
         make_device(device);
         install_reset_hook();
 
         dma_high_physical = true;
 
-        assert(value.probe(&device) != 0);
+        assert(rtl8139_test_access::probe(value, device) != 0);
         assert(bar_maps == 1);
         assert(bar_unmaps == 1);
         assert(dma_allocations == 1);
@@ -527,12 +533,12 @@ namespace {
         reset_fake();
 
         astia::hw::pci_device device{};
-        rtl8139_controller    value{};
+        rtl8139               value{};
 
         make_device(device);
         install_reset_hook();
 
-        assert(value.probe(&device) == 0);
+        assert(rtl8139_test_access::probe(value, device) == 0);
         assert(bus_master_enables == 1);
 
         unmap_bar_result = false;

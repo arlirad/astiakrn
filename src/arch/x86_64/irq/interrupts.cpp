@@ -103,6 +103,7 @@ namespace astia::arch {
         // owner is acknowledged and forgotten). A guarded binding enters
         // through the module's callback guard before touching module text.
         struct irq_binding {
+            irq_callback*      callbacks = nullptr;
             irq_handler        handler   = nullptr;
             irq_callback_enter enter     = nullptr;
             irq_callback_leave leave     = nullptr;
@@ -274,31 +275,47 @@ namespace astia::arch {
         if (vector >= pic::irq_base && vector < pic::irq_base + 16) {
             // Driver-owned lines: service first, EOI after, so the 8259
             // sees the next edge only once the device has been drained.
-            const auto         irq     = static_cast<u8>(vector - pic::irq_base);
-            irq_handler        handler = nullptr;
-            irq_callback_enter enter   = nullptr;
-            irq_callback_leave leave   = nullptr;
-            void*              context = nullptr;
+            const auto         irq       = static_cast<u8>(vector - pic::irq_base);
+            irq_callback*      callbacks = nullptr;
+            irq_handler        handler   = nullptr;
+            irq_callback_enter enter     = nullptr;
+            irq_callback_leave leave     = nullptr;
+            void*              context   = nullptr;
 
             {
                 interrupt_spinlock_guard guard(irq_lock);
 
                 irq_binding& binding = irq_handlers[irq];
 
-                if (binding.handler != nullptr && !binding.masked) {
-                    handler = binding.handler;
-                    enter   = binding.enter;
-                    leave   = binding.leave;
-                    context = binding.context;
+                if ((binding.callbacks != nullptr || binding.handler != nullptr) &&
+                    !binding.masked) {
+                    callbacks = binding.callbacks;
+                    handler   = binding.handler;
+                    enter     = binding.enter;
+                    leave     = binding.leave;
+                    context   = binding.context;
 
                     ++binding.in_flight;
                 }
             }
 
-            if (handler != nullptr) {
+            if (callbacks != nullptr || handler != nullptr) {
                 const bool entered = enter == nullptr || enter(context);
-                if (entered)
-                    handler();
+                if (entered) {
+                    if (callbacks != nullptr) {
+                        // The list belongs to the line: every registered
+                        // listener runs, in registration order, and none can
+                        // unlink while in_flight is set.
+                        for (irq_callback* node = callbacks; node != nullptr;
+                             node               = node->next) {
+                            if (node->handler != nullptr)
+                                node->handler(node->context);
+                        }
+                    }
+                    else {
+                        handler();
+                    }
+                }
 
                 if (entered && leave != nullptr)
                     leave(context);
@@ -558,12 +575,74 @@ namespace astia::arch {
 
         irq_binding& binding = irq_handlers[irq];
 
-        if (binding.handler != nullptr)
+        if (binding.handler != nullptr || binding.callbacks != nullptr)
             return false;
 
-        binding = {handler, enter, leave, context, false, 0};
+        binding.handler   = handler;
+        binding.enter     = enter;
+        binding.leave     = leave;
+        binding.context   = context;
+        binding.masked    = false;
+        binding.in_flight = 0;
 
         return true;
+    }
+
+    bool register_irq_callback(u8 irq, irq_callback& callback) {
+        if (irq >= 16 || callback.handler == nullptr || callback.next != nullptr)
+            return false;
+
+        interrupt_spinlock_guard guard(irq_lock);
+
+        irq_callback*& head = irq_handlers[irq].callbacks;
+
+        if (head == nullptr) {
+            head = &callback;
+
+            return true;
+        }
+
+        for (irq_callback* node = head; node != nullptr; node = node->next) {
+            if (node == &callback)
+                return false;
+
+            if (node->next == nullptr) {
+                node->next = &callback;
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    bool unregister_irq_callback(u8 irq, irq_callback& callback) {
+        if (irq >= 16)
+            return false;
+
+        interrupt_spinlock_guard guard(irq_lock);
+
+        irq_binding& binding = irq_handlers[irq];
+
+        // A dispatch walks the list outside the lock; the in-flight count is
+        // what keeps the nodes alive until it returns.
+        if (binding.in_flight != 0)
+            return false;
+
+        irq_callback** link = &binding.callbacks;
+
+        while (*link != nullptr) {
+            if (*link == &callback) {
+                *link         = callback.next;
+                callback.next = nullptr;
+
+                return true;
+            }
+
+            link = &(*link)->next;
+        }
+
+        return false;
     }
 
     bool mask_irq_handler(u8 irq) {
@@ -575,7 +654,7 @@ namespace astia::arch {
 
             irq_binding& binding = irq_handlers[irq];
 
-            if (binding.handler == nullptr)
+            if (binding.handler == nullptr && binding.callbacks == nullptr)
                 return false;
 
             binding.masked = true;
@@ -595,7 +674,7 @@ namespace astia::arch {
 
             irq_binding& binding = irq_handlers[irq];
 
-            if (binding.handler == nullptr)
+            if (binding.handler == nullptr && binding.callbacks == nullptr)
                 return false;
 
             binding.masked = false;
@@ -617,7 +696,13 @@ namespace astia::arch {
         if (binding.in_flight != 0)
             return false;
 
-        binding = {};
+        binding.handler = nullptr;
+        binding.enter   = nullptr;
+        binding.leave   = nullptr;
+        binding.context = nullptr;
+
+        if (binding.callbacks == nullptr)
+            binding.masked = false;
 
         return true;
     }

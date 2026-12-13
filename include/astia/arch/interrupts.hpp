@@ -61,6 +61,19 @@ namespace astia::arch {
     /// the device has been serviced.
     using irq_handler = void (*)();
 
+    /// Context-carrying handler: the dispatch passes the registered context
+    /// straight to it, so a device object can serve its own interrupt without
+    /// a per-line trampoline table.
+    using irq_context_handler = void (*)(void* context);
+
+    /// One node of the callback list attached to an interrupt line.  The
+    /// owner embeds it and keeps it alive until unregister returns true.
+    struct irq_callback {
+        irq_context_handler handler = nullptr;
+        void*               context = nullptr;
+        irq_callback*       next    = nullptr;
+    };
+
     /// Guard callbacks wrapped around a module-owned IRQ handler. `enter` runs
     /// before the handler and may reject the callback; `leave` runs only when
     /// `enter` succeeded, after the handler returns, and must be
@@ -82,6 +95,14 @@ namespace astia::arch {
     /// `leave` afterwards. `context` is passed to both guard callbacks.
     bool register_irq_handler(u8 irq, irq_handler handler, irq_callback_enter enter,
                               irq_callback_leave leave, void* context);
+
+    /// Append a callback to the line's shared list.  Several listeners may
+    /// share one line; the dispatch calls each in registration order.
+    bool register_irq_callback(u8 irq, irq_callback& callback);
+
+    /// Unlink a callback.  Refused while a dispatch is in flight, so the
+    /// owner can retry once references drain.
+    bool unregister_irq_callback(u8 irq, irq_callback& callback);
 
     /// Route a legacy PCI line through the IOAPIC: program redirection entry
     /// `gsi` to the vector PIC dispatch uses for `irq` and mask the PIC line.
@@ -108,7 +129,7 @@ namespace astia::arch {
         }
     };
 
-    using interrupt_vector_handler = void (*)(void* context);
+    using interrupt_vector_handler = irq_context_handler;
 
     bool register_interrupt_vector(interrupt_vector_handler handler, void* context,
                                    interrupt_vector& route);

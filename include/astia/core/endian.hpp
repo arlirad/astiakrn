@@ -79,6 +79,8 @@ namespace astia::core {
                       sizeof(storage_type) == 4 || sizeof(storage_type) == 8);
 
         public:
+        using value_type = T;
+
         le() = default;
 
         explicit le(T value) {
@@ -113,8 +115,26 @@ namespace astia::core {
             return *this;
         }
 
+        /// void on purpose: a discarded volatile reference would make GCC
+        /// warn that the implicit dereference does not access the object.
+        void operator=(T value) volatile {
+            set(value);
+        }
+
         void set(T value) {
             detail::store(_bytes, static_cast<storage_type>(value), byte_order::little);
+        }
+
+        /// MMIO form: compute the wire bytes first, then store each one
+        /// through the volatile object so the compiler cannot elide them.
+        void set(T value) volatile {
+            u8 bytes[sizeof(T)];
+
+            detail::store(bytes, static_cast<storage_type>(value), byte_order::little);
+
+            for (usz index = 0; index < sizeof(T); ++index) {
+                _bytes[index] = bytes[index];
+            }
         }
 
         static T load(const void* source) {
@@ -139,6 +159,8 @@ namespace astia::core {
                       sizeof(storage_type) == 4 || sizeof(storage_type) == 8);
 
         public:
+        using value_type = T;
+
         be() = default;
 
         explicit be(T value) {
@@ -173,8 +195,26 @@ namespace astia::core {
             return *this;
         }
 
+        /// void on purpose: a discarded volatile reference would make GCC
+        /// warn that the implicit dereference does not access the object.
+        void operator=(T value) volatile {
+            set(value);
+        }
+
         void set(T value) {
             detail::store(_bytes, static_cast<storage_type>(value), byte_order::big);
+        }
+
+        /// MMIO form: compute the wire bytes first, then store each one
+        /// through the volatile object so the compiler cannot elide them.
+        void set(T value) volatile {
+            u8 bytes[sizeof(T)];
+
+            detail::store(bytes, static_cast<storage_type>(value), byte_order::big);
+
+            for (usz index = 0; index < sizeof(T); ++index) {
+                _bytes[index] = bytes[index];
+            }
         }
 
         static T load(const void* source) {
