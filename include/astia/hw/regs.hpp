@@ -130,18 +130,6 @@ namespace astia::hw {
             return *this;
         }
 
-        /// Read-modify-write one or more fields: one volatile read, one
-        /// volatile write, fields applied left to right (a later field wins
-        /// when they overlap).
-        template <typename... Fields>
-        void update(Fields... fields) {
-            value_type value = *_value;
-
-            ((value = fields.update(value)), ...);
-
-            *_value = value;
-        }
-
         /// Batched update with operator<<: the first field reads once, the
         /// scope writes once when the full expression ends.  The scope is a
         /// temporary and must not outlive the statement:
