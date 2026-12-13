@@ -305,7 +305,8 @@ unsigned rtl8139::service_tx() {
             break;
 
         _registers.at<astia::core::le<u32>>(0x20 + slot_index * 4u) = request.physical;
-        _registers.at<astia::core::le<u32>>(0x10 + slot_index * 4u) = request.length;
+        _registers.at<astia::core::le<u32>>(0x10 + slot_index * 4u) =
+            astia::rtl8139::tx_length{request.length};
 
         _tx_next = (_tx_next + 1u) % astia::rtl8139::tx_descriptor_count;
 
