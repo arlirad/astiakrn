@@ -1273,6 +1273,39 @@ namespace {
 
         assert(astia::net::register_protocol(ipv4_handler));
 
+        // ICMP over loopback: the echo request comes back to the raw
+        // endpoint and the echo reply the ICMP layer builds follows it.
+        raw_probe probe;
+
+        probe.protocol = 1; // ICMP
+
+        assert(astia::ip::register_raw_endpoint(probe));
+
+        u8 echo[datagram_size]{};
+
+        make_echo_request(echo);
+
+        const u8 loopback_ip[4] = {127, 0, 0, 1};
+
+        for (usz index = 0; index < 4; ++index) {
+            echo[12 + index] = loopback_ip[index];
+            echo[16 + index] = loopback_ip[index];
+        }
+
+        refresh_ip_checksum(echo);
+
+        auto echoed = lo->send(astia::net::address{}, astia::net::protocol_id::ipv4,
+                               span<const u8>(echo, sizeof echo));
+
+        while (!echoed.done()) {
+            assert(echoed.resume());
+        }
+
+        assert(probe.calls >= 2);
+        assert(probe.first == 0); // the last datagram is the echo reply
+
+        astia::ip::unregister_raw_endpoint(probe);
+
         astia::net::unregister_address_helper(helper);
         astia::ip::remove_loopback();
     }

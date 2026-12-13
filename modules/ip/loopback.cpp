@@ -102,7 +102,7 @@ namespace astia::ip {
                     view.first  = span<const u8>(_drain, length);
                     view.length = length;
 
-                    net::rx(net::protocol_id::ipv4, *this, net::address{}, view);
+                    net::rx(net::protocol_id::ipv4, *this, _local, view);
                 }
 
                 co_return error_t::enone;
