@@ -36,6 +36,7 @@ namespace {
 namespace {
     using command_bits = astia::hw::bits<astia::u8>;
     using fifo         = astia::hw::field<8, 2, astia::u32>;
+    using upper        = astia::hw::field<12, 4, astia::u32>;
 
     constexpr command_bits reset{1u << 4};
     constexpr command_bits receive{1u << 3};
@@ -85,6 +86,10 @@ int main() {
     word_ref.update(fifo{1});
 
     assert(word_ref == 0x1134u);
+
+    word_ref.update(fifo{2}, upper{5});
+
+    assert(word_ref == 0x5234u);
 
     return 0;
 }
