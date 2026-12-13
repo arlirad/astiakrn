@@ -2296,8 +2296,43 @@ namespace astia::fs {
             auto result = co_await owner->read_directory_node(node, index, name, capacity,
                                                               type, inode);
 
-            co_return result ? result.value
-                             : static_cast<long>(error_errno(result.error));
+            const long rc =
+                result ? result.value : static_cast<long>(error_errno(result.error));
+
+            if (rc > 0 || rc < 0)
+                co_return rc;
+
+            // The backend is exhausted at `index`; count its entries so the
+            // unix endpoints registered in this directory follow them, the
+            // same way the path-based read above does.
+            u64 base = 0;
+
+            while (true) {
+                auto next = co_await owner->read_directory_node(node, base, name,
+                                                                capacity, type, nullptr);
+
+                const long next_rc =
+                    next ? next.value : static_cast<long>(error_errno(next.error));
+
+                if (next_rc > 0) {
+                    ++base;
+                    continue;
+                }
+
+                if (next_rc < 0)
+                    co_return next_rc;
+
+                break;
+            }
+
+            char path[path_max]{};
+
+            const long path_rc = directory_path(*directory, path, sizeof path);
+            if (path_rc < 0)
+                co_return path_rc;
+
+            co_return read_unix_directory(path, owner, index - base,
+                                          astia::span<char>(name, capacity), type, inode);
         }
 
         char path[path_max]{};
