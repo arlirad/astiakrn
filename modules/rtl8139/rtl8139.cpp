@@ -225,11 +225,17 @@ int rtl8139::attach(astia::hw::pci_device* device) {
 
     _rx_ring.reset(rx_buffer());
 
-    u8 mac[6]{};
+    u8   mac[6]{};
+    bool mac_zero = true;
 
     for (unsigned i = 0; i < 6; ++i) {
-        mac[i] = _registers.at<u8>(i);
+        mac[i]   = _registers.at<u8>(i);
+        mac_zero = mac_zero && mac[i] == 0;
     }
+
+    if (mac_zero)
+        rtl8139_logs::warning(
+            "IDR reads as zero; check the PCI BAR mapping and the reset");
 
     set_kind(astia::net::link_kind::ethernet);
     set_mac(mac);
