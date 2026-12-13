@@ -459,6 +459,7 @@ namespace astia::hw {
             result.command            = static_cast<u16>(command_status);
             result.status             = static_cast<u16>(command_status >> 16);
             result.bus_master_enabled = (result.command & command_bus_master) != 0;
+            result.memory_enabled     = (result.command & command_memory) != 0;
 
             return describe_bars(result) && describe_caps(result);
         }
@@ -770,6 +771,32 @@ namespace astia::hw {
         return true;
     }
 
+    bool pci_enable_memory(pci_device& device) {
+        u16 command = 0;
+
+        if (!read_word(device.bdf, command_status_offset, command))
+            return false;
+
+        if ((command & command_memory) != 0)
+            return true;
+
+        command = static_cast<u16>(command | command_memory);
+
+        if (!write_word_raw(device.bdf, command_status_offset, command, false))
+            return false;
+
+        u16 observed = 0;
+
+        if (!read_word(device.bdf, command_status_offset, observed) ||
+            (observed & command_memory) == 0)
+            return false;
+
+        device.command        = observed;
+        device.memory_enabled = true;
+
+        return true;
+    }
+
     bool pci_enable_bus_master(pci_device& device) {
         u16 command = 0;
 
@@ -858,6 +885,12 @@ namespace astia::hw {
             device.bars[index].io || !device.bars[index].present ||
             device.bars[index].probe_failed || device.bars[index].mapped_valid ||
             mmio_map == nullptr)
+            return false;
+
+        // A mapped BAR is useless while memory decoding is off: firmware
+        // only enables it for devices it drives itself, and every other
+        // device would read zeros from its registers.
+        if (!pci_enable_memory(device))
             return false;
 
         if (!reserve_resource(device, index))
