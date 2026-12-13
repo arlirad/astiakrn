@@ -22,6 +22,7 @@ namespace astia::dev {
         void tty_flush_output() override;
         void tty_ready() override;
         long tty_speed(speed_t speed) override;
+        void tty_window_size(struct winsize& size) const override;
 
         private:
         fs::file*        _ready_file = nullptr;

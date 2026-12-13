@@ -52,6 +52,8 @@ namespace {
 
         std::string output;
         std::size_t output_limit        = 0;
+        astia::u32  window_columns      = 0;
+        astia::u32  window_rows         = 0;
         astia::u8   last_signal         = 0;
         unsigned    ready_notifications = 0;
         bool        output_capacity     = true;
@@ -81,6 +83,19 @@ namespace {
 
         long tty_speed(speed_t) override {
             return 0;
+        }
+
+        void tty_window_size(struct winsize& size) const override {
+            if (window_columns == 0 || window_rows == 0) {
+                tty::tty_window_size(size);
+
+                return;
+            }
+
+            size.ws_row    = static_cast<unsigned short>(window_rows);
+            size.ws_col    = static_cast<unsigned short>(window_columns);
+            size.ws_xpixel = 0;
+            size.ws_ypixel = 0;
         }
 
         void tty_signal(astia::u8 byte) override {
@@ -1107,4 +1122,19 @@ ASTIA_TEST(tty_tcsetpgrp_background_signal_is_not_applied) {
     ASTIA_CHECK(tty.ioctl(TIOCSPGRP, &group, sizeof(group)) == -EINTR);
     ASTIA_CHECK(tty.ioctl(TIOCGPGRP, &group, sizeof(group)) == 0);
     ASTIA_CHECK(group == 7);
+}
+
+ASTIA_TEST(tty_window_size_reports_the_backend_grid) {
+    test_tty tty;
+
+    struct winsize size {};
+
+    ASTIA_CHECK(tty.ioctl(TIOCGWINSZ, &size, sizeof size) == 0);
+    ASTIA_CHECK(size.ws_row == 24 && size.ws_col == 80);
+
+    tty.window_columns = 132;
+    tty.window_rows    = 43;
+
+    ASTIA_CHECK(tty.ioctl(TIOCGWINSZ, &size, sizeof size) == 0);
+    ASTIA_CHECK(size.ws_row == 43 && size.ws_col == 132);
 }

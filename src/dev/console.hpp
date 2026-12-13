@@ -11,6 +11,15 @@ namespace astia::dev {
 
         /// Push output buffered by the backend after a batch of bytes.
         virtual void flush() {}
+
+        /// Text grid of the display, for TIOCGWINSZ.  Backends without one
+        /// keep the tty default.
+        virtual bool window_size(u32& columns, u32& rows) const {
+            (void) columns;
+            (void) rows;
+
+            return false;
+        }
     };
 
     bool register_console(const char* canonical_path);
