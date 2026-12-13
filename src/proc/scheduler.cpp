@@ -482,7 +482,7 @@ namespace astia::proc::scheduler {
     }
 
     void tick(bool from_user) {
-        core::run_timers(arch::timer_ticks());
+        core::run_timers(arch::timer_ns());
 
         sys::io_poll_tick();
         futex_tick();

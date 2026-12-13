@@ -66,7 +66,7 @@ namespace {
     void advance_timer(astia::u64 ticks) {
         timer_now += ticks;
 
-        astia::core::run_timers(timer_now);
+        astia::core::run_timers(timer_now * 1000000ull);
     }
 }
 
@@ -116,6 +116,12 @@ namespace astia::arch {
     u32 timer_hz() {
         return 1000;
     }
+
+    u64 timer_ns() {
+        return timer_now * 1000000ull;
+    }
+
+    void arm_next_event(u64) {}
 
     bool unregister_irq_handler(u8) {
         return unregister_result;
