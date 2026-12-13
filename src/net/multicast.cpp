@@ -144,13 +144,4 @@ namespace astia::net {
 
         return count < capacity ? count : capacity;
     }
-
-    void multicast_mac(u32 group, u8 out[6]) {
-        out[0] = 0x01;
-        out[1] = 0x00;
-        out[2] = 0x5e;
-        out[3] = static_cast<u8>((group >> 16) & 0x7f);
-        out[4] = static_cast<u8>((group >> 8) & 0xff);
-        out[5] = static_cast<u8>(group & 0xff);
-    }
 } // namespace astia::net

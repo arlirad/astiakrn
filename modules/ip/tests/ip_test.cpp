@@ -187,6 +187,19 @@ namespace {
             return astia::net::mtu{mtu_value};
         }
 
+        // The IPv4 group mapping an Ethernet link provides; the eth unit
+        // test covers the real implementation.
+        astia::net::address multicast_address(u32 group) const override {
+            const u8 bytes[6] = {0x01,
+                                 0x00,
+                                 0x5e,
+                                 static_cast<u8>((group >> 16) & 0x7f),
+                                 static_cast<u8>((group >> 8) & 0xff),
+                                 static_cast<u8>(group)};
+
+            return astia::net::address::from_packet(bytes, 6);
+        }
+
         const astia::net::address& local_address() const override {
             return address;
         }
@@ -587,12 +600,17 @@ namespace {
         assert(get16(link.capture + 24) == 0xef00);
         assert(get16(link.capture + 26) == 0x0001);
 
-        u8 expected_mac[6]{};
+        const astia::net::address expected_mac = link.multicast_address(group);
 
-        astia::net::multicast_mac(group, expected_mac);
+        assert(expected_mac.valid());
+        assert(expected_mac.length == 6);
+        assert(expected_mac.bytes[0] == 0x01 && expected_mac.bytes[1] == 0x00 &&
+               expected_mac.bytes[2] == 0x5e);
+        assert(expected_mac.bytes[3] == 0x00 && expected_mac.bytes[4] == 0x00 &&
+               expected_mac.bytes[5] == 0x01);
 
         for (u32 index = 0; index < 6; ++index) {
-            assert(link.destination.bytes[index] == expected_mac[index]);
+            assert(link.destination.bytes[index] == expected_mac.bytes[index]);
         }
 
         link.sends = 0;

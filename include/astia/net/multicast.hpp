@@ -39,8 +39,4 @@ namespace astia::net {
     /// Copies the groups joined on `handle`, up to `capacity`; returns the
     /// number written.
     u32 multicast_groups(link_ref handle, u32* groups, u32 capacity);
-
-    /// Ethernet destination for an IPv4 multicast group: 01:00:5e followed
-    /// by the low 23 bits of the address.
-    void multicast_mac(u32 group, u8 out[6]);
 } // namespace astia::net

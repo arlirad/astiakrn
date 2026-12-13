@@ -44,14 +44,16 @@ namespace astia::ip {
         header->group          = group;
         header->checksum_value = net::internet_checksum_value(bytes, sizeof(igmp_header));
 
-        u8 mac[6]{};
+        const net::address link_destination =
+            egress.multicast_address(destination.value());
 
-        net::multicast_mac(destination.value(), mac);
+        if (!link_destination.valid())
+            return;
 
         net::protocol_tx request{};
 
         request.egress           = net::link_ref::of(egress);
-        request.link_destination = net::address::from_packet(mac, sizeof mac);
+        request.link_destination = link_destination;
         request.source           = net::address::from_address(net::address_family::inet,
                                                               assigned.bytes, assigned.length);
         request.destination      = net::address::from_address(
