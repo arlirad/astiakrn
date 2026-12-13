@@ -33,8 +33,10 @@ namespace astia::net {
         address     destination{};
         protocol_id upper = protocol_id::none;
         /// IP traffic class / ECN bits requested by the transport.
-        u8              traffic_class = 0;
-        packet_builder* builder       = nullptr;
+        u8 traffic_class = 0;
+        /// IP time to live; IGMP and link-local control traffic ask for 1.
+        u8              ttl     = 64;
+        packet_builder* builder = nullptr;
         core::cltoken   token{};
         u32             depth = 0;
     };

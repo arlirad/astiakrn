@@ -260,6 +260,24 @@ namespace astia::net {
             return count;
         }
 
+        /// Reads the nth address assigned for `protocol`; false when there
+        /// is no such address.
+        bool protocol_address_at(protocol_id protocol, u32 index,
+                                 protocol_address& out) const {
+            for (const protocol_address& value : _addresses) {
+                if (value.length == 0 || value.protocol != protocol)
+                    continue;
+
+                if (index-- == 0) {
+                    out = value;
+
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         bool set_address_prefix(protocol_id protocol, u8 prefix) {
             bool changed = false;
 
