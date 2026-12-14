@@ -506,135 +506,6 @@ namespace astia::io::aio::dispatch {
             return file_for(proc::current_process(), fd);
         }
 
-        /// What one pump() did with an operation.  The two cannot share a
-        /// return value: an operation that completes without moving anything
-        /// (a read at end of file) carries exactly the 0 that parking uses.
-        enum class io_outcome : u8 {
-            parked,    ///< the node will be resumed; the operation stays in flight
-            completed, ///< over, one way or another; `result` says how
-        };
-
-        /// Drive one operation through the device, one contiguous stretch at a
-        /// time.  The device contract is untouched — submit() still means
-        /// "> 0 moved, 0 not ready, < 0 error" and still receives one buffer —
-        /// but the engine may call it once per entry, so an operation that
-        /// spans several entries never forces a device to learn a cursor.
-        /// A 0 that is not a park is a node finishing with nothing to move
-        /// (see ::astia::io::request::complete); `result` is the operation's answer
-        /// once it completes — bytes moved, or -errno — and is untouched
-        /// while it is parked.
-        ///
-        /// `op.operation->request()` must describe the stretch about to be submitted. The
-        /// resume path hands it the request the device parked on, which is why
-        /// nothing here rebuilds a request before its first submit: rebuilding
-        /// would wipe the device_state the parked device left behind.
-        io_outcome pump(parked_op& op, long& result) {
-            while (true) {
-                const usz ask = static_cast<usz>(op.operation->request().length());
-                long      n   = 0;
-
-                if (op.operation->request().cancellation_requested()) {
-                    // The request may have been parked in the file's own
-                    // table; release that entry now so cancellation is the
-                    // end of its flight even if no submit() re-drive follows.
-                    if (op.handle)
-                        op.handle->cancel(op.operation->request());
-
-                    result = -ECANCELED;
-
-                    return io_outcome::completed;
-                }
-
-                if (!op.operation->request().begin_device()) {
-                    result = -ECANCELED;
-
-                    return io_outcome::completed;
-                }
-
-                n = op.handle->submit(op.operation->request());
-
-                if (op.control) {
-                    if (n == 0 && !op.operation->request().complete()) {
-                        op.operation->request().end_device();
-
-                        return io_outcome::parked;
-                    }
-
-                    result = n;
-
-                    op.operation->request().acknowledge();
-                    op.operation->request().end_device();
-
-                    return io_outcome::completed;
-                }
-
-                if (n == 0 && !op.operation->request().complete()) {
-                    op.operation->request().end_device();
-
-                    return io_outcome::parked; // a resume picks this request up
-                }
-
-                if (n < 0) {
-                    // A stretch that already moved bytes is reported as the
-                    // short operation it is; an error would throw them away.
-                    result = op.moved != 0 ? static_cast<long>(op.moved) : n;
-
-                    op.operation->request().acknowledge();
-                    op.operation->request().end_device();
-
-                    return io_outcome::completed;
-                }
-
-                const usz consumed = op.entries.advance(static_cast<usz>(n));
-
-                op.moved += consumed;
-
-                if (n == 0 || consumed < ask || op.entries.done()) {
-                    // Short, the way a single read() is short, the entries are
-                    // spent, or the node had nothing left to give (end of
-                    // file): either way the caller's operation is over.  The
-                    // n == 0 arm is what stops a completed nothing from being
-                    // read as a stretched entry and asked for again.
-                    result = static_cast<long>(op.moved);
-
-                    op.operation->request().acknowledge();
-                    op.operation->request().end_device();
-
-                    return io_outcome::completed;
-                }
-
-                // On to the next entry.  The file layer resolved the caller's
-                // `offset_current` on the first submit and wrote the concrete
-                // position back into the request, so continuing from the
-                // request's own offset is what keeps a resume on the byte the
-                // caller asked for.
-                op.operation->request().offset(op.operation->request().offset() +
-                                               consumed);
-
-                const bool updates_position = op.operation->request().updates_position();
-                const bool append_reserved  = op.operation->request().append_reserved();
-                const bool has_append_length =
-                    op.operation->request().has_append_length();
-                const u32 append_length = op.operation->request().append_length();
-
-                op.operation->request().end_device();
-                op.operation->request().stretch(op.entries.window(),
-                                                static_cast<u32>(op.entries.chunk()),
-                                                op.operation->request().offset());
-                op.operation->request().wake_handler_set(wake_request,
-                                                         op.handle->parent().get());
-                op.operation->request().updates_position(updates_position);
-
-                if (has_append_length)
-                    op.operation->request().append_length(append_length);
-
-                op.operation->request().append_reserved(append_reserved);
-            }
-        }
-
-        void resume_parked(proc::process* owner, astia_rings* ring, parked_op& op,
-                           ring_slot* slot);
-
         bool publish_pending(astia_rings* ring, parked_op& op) {
             if (!op.pending_cqe)
                 return true;
@@ -717,168 +588,6 @@ namespace astia::io::aio::dispatch {
         /// for READ/WRITE, up to max_segments of them for READV/WRITEV — and
         /// every entry is pinned for the flight.  Returns whether the SQE was
         /// consumed.
-        bool submit_request(ring_slot& slot, astia_rings* ring, const astia_sqe& s,
-                            const mm::shptr<fs::open_file>& handle,
-                            const span<u8>* entries, u32 count,
-                            ::astia::io::direction direction, bool control = false,
-                            bool socket_accept = false, core::cltoken token = {}) {
-            if (token.canceled())
-                return cq_post(ring, s.user_data, -ECANCELED);
-
-            parked_op* p = ring::acquire_park_slot(slot);
-            if (p == nullptr) {
-                // Every slot is in flight.  Fail this op rather than stall
-                // the ring — same answer the pre-seam overflow gave.
-                return cq_post(ring, s.user_data, -EBUSY);
-            }
-
-            const u32 park_index = static_cast<u32>(p - slot.park);
-
-            p->type                  = parked_op::kind::operation;
-            p->done                  = false;
-            p->resuming              = false;
-            p->fd                    = s.fd;
-            p->handle                = handle;
-            p->moved                 = 0;
-            p->control               = control;
-            p->signal_interruptible  = false;
-            p->socket_accept         = socket_accept;
-            p->accept_address        = s.op == OP_ACCEPT;
-            p->accept_address_user   = p->accept_address ? s.address : 0;
-            p->readiness             = false;
-            p->poll_events           = 0;
-            p->pending_cqe           = false;
-            p->pending_user_data     = 0;
-            p->pending_result        = 0;
-            p->recvfrom_address      = s.op == OP_RECVFROM;
-            p->recvfrom_address_user = p->recvfrom_address ? s.offset : 0;
-            p->socket_sendmsg        = s.op == OP_SENDMSG;
-            p->recvmsg               = s.op == OP_RECVMSG;
-            p->recvmsg_user          = p->recvmsg ? s.offset : 0;
-            // The runner state behind this token is released as soon as the
-            // operation parks; the parked op outlives it.
-            p->token_source = runner::retain_source(slot, token);
-            p->token        = token;
-
-            // Snapshot every entry for as long as this operation lasts.  From
-            // here the device is handed kernel windows and never the user
-            // pointers again, so a concurrent munmap — or a CoW split of a
-            // buffer the operation is filling — cannot move or free what the
-            // device is working on.
-            for (u32 i = 0; i < count; ++i) {
-                const long pinned =
-                    memory::pin_user_span_for(slot.owner.get(), entries[i], direction,
-                                              p->entries, slot.kernel_buffers);
-                if (pinned < 0) {
-                    // A failed submission keeps nothing: release whatever the
-                    // earlier entries had already taken, so a refused readv()
-                    // does not leave a partial pin behind.
-                    // Leave the resources in the slot until task context
-                    // reaps it below; pin/file release must not run under the
-                    // ring lock, even for a rejected submission.  Pinning runs
-                    // before the operation exists, so the reserved slot is
-                    // settled as completion-only.
-                    (void) settle_without_operation(ring, *p, s.user_data,
-                                                    static_cast<i32>(pinned));
-
-                    return true;
-                }
-            }
-
-            // Hand the device the first stretch.  The entry's window already
-            // folds in the caller's byte offset inside the first page, so the
-            // device works on the range the SQE named rather than on the page
-            // it happens to sit on.
-            core::clsource* cancel_parent = slot.owner ? &slot.owner->cancellation_root()
-                                                       : &core::unrestricted_source;
-
-            p->cancel = mm::uptr<core::clsource>(new core::clsource(*cancel_parent));
-
-            const core::cltoken cancel_token =
-                p->cancel ? p->cancel->token() : core::cltoken{};
-
-            p->operation = new ::astia::io::operation(
-                p->entries.window(), static_cast<u32>(p->entries.chunk()), s.offset,
-                s.user_data, direction, {}, cancel_token);
-
-            if (p->operation == nullptr) {
-                (void) settle_without_operation(ring, *p, s.user_data, -ENOMEM);
-
-                return true;
-            }
-
-            p->operation->heap_owned(true);
-
-            p->operation->request().owner(
-                slot.owner ? submitter{slot.owner.get(), slot.owner->pid()}
-                           : submitter{});
-
-            if (!p->operation->request().park_device()) {
-                (void) settle_without_operation(ring, *p, s.user_data, -EAGAIN);
-
-                return true;
-            }
-
-            p->generation = issue_request_generation();
-
-            p->operation->request().generation(p->generation);
-            p->operation->request().wake_handler_set(wake_request,
-                                                     p->handle->parent().get());
-            p->operation->request().append_length(static_cast<u32>(p->entries.bytes()));
-            p->operation->request().updates_position(
-                (s.op_flags & ASTIA_AIO_POSITIONED) == 0);
-
-            // Capture before submit(): if readiness is reported while the
-            // device is testing the request, publication below must notice it.
-            const u64 generation = ready_generation();
-            long      result     = 0;
-
-            const auto outcome = pump(*p, result);
-
-            if (outcome == io_outcome::parked) {
-                arm_request_timeout(&slot, *p);
-                publish_waiter_hint(slot, park_index, p->handle->parent().get());
-
-                if (ready_generation() != generation)
-                    p->device_ready = true;
-
-                return true; // parked: a device resume completes it
-            }
-
-            if (p->handle)
-                p->handle->commit_append(p->operation->request(),
-                                         static_cast<long>(p->moved));
-
-            if (p->token.canceled())
-                result = -ECANCELED;
-
-            // Satisfied inline.  The operation has already happened, so a
-            // full CQ loses the completion rather than replaying it — the
-            // CQ is sized to twice the SQ, so a wait is a bug, not a signal.
-            if (p->operation->request().completion() != nullptr) {
-                if (result < 0)
-                    p->operation->request().completion()->fail_deferred(
-                        error_from_errno(-result));
-                else
-                    p->operation->request().completion()->complete_deferred(
-                        static_cast<i64>(result));
-            }
-            else if (!cq_post(ring, s.user_data, static_cast<i32>(result))) {
-                p->pending_cqe       = true;
-                p->pending_user_data = s.user_data;
-                p->pending_result    = static_cast<i32>(result);
-
-                return true;
-            }
-
-            // Reap after the ring lock is released; this operation uses the
-            // same park storage so its pins and open-file reference follow
-            // the parked cleanup rule too.
-            p->done = true;
-
-            return true;
-        }
-
         /// Re-submit a parked operation: the device picks its continuation
         /// up from request.stage(), and a stretch that finishes hands the
         /// operation on to the next entry.  A device that is still not ready
@@ -886,6 +595,7 @@ namespace astia::io::aio::dispatch {
         void resume_parked(proc::process* owner, astia_rings* ring, parked_op& op,
                            ring_slot* slot) {
             (void) owner;
+            (void) slot;
             // Cancellation posts the target CQE and marks the operation done,
             // but the readiness nudge that was already in flight may still
             // reach this slot before task context reaps it.  Never post a
@@ -942,32 +652,26 @@ namespace astia::io::aio::dispatch {
                 return;
             }
 
-            long result = 0;
-
-            if (op.token.canceled()) {
-                // Do not hand the device any more work for a cancelled
-                // operation; retire the frozen request and publish the
-                // cancellation through the normal settlement path.
-                (void) op.operation->request().cancel_device(
-                    false, core::cancel_reason::request);
-                op.operation->request().acknowledge();
-
-                if (op.handle)
-                    op.handle->cancel(op.operation->request());
-
-                result = -ECANCELED;
-            }
-            else if (pump(op, result) == io_outcome::parked) {
-                arm_request_timeout(slot, op);
-
+            // A parked operation that is not a readiness probe is only
+            // settled here by cancellation; anything still in flight waits
+            // for its device completion.
+            if (!op.token.canceled()) {
                 op.resuming = false;
 
                 return;
             }
 
+            // Do not hand the device any more work for a cancelled
+            // operation; retire the frozen request and publish the
+            // cancellation through the normal settlement path.
+            (void) op.operation->request().cancel_device(false,
+                                                         core::cancel_reason::request);
+            op.operation->request().acknowledge();
+
             if (op.handle)
-                op.handle->commit_append(op.operation->request(),
-                                         static_cast<long>(op.moved));
+                op.handle->cancel(op.operation->request());
+
+            const long result = -ECANCELED;
 
             // A full CQ leaves the operation and its shared file
             // reference parked for the next IRQ nudge.
@@ -1004,97 +708,6 @@ namespace astia::io::aio::dispatch {
                 return cq_post_guarded(ring, sqe.user_data, result);
             }
         };
-
-        bool submit_io(ring_slot& slot, astia_rings* ring, const astia_sqe& s,
-                       ::astia::io::direction direction, bool vectored,
-                       core::cltoken token) {
-            if (token.canceled())
-                return ring::cq_post_guarded(ring, s.user_data, -ECANCELED);
-
-            dispatch_context         context{slot, ring, s, proc::current_process()};
-            mm::shptr<fs::open_file> handle = file_for(context.current, s.fd);
-            if (!handle)
-                return context.complete(-EBADF);
-
-            const u32 access = handle->flags() & fs::open_file_access_mask;
-
-            if ((direction == ::astia::io::direction::output && access == 0 &&
-                 (handle->flags() & fs::pipe_write_endpoint_flag) == 0 &&
-                 handle->mode().is_regular()) ||
-                (direction == ::astia::io::direction::input &&
-                 !fs::open_file_readable(handle->flags())))
-                return context.complete(-EBADF);
-
-            // READ/WRITE name one range, READV/WRITEV up to max_segments of
-            // them.  Both become the same list, so the engine has one path
-            // and a device still gets one buffer per submit() either way.
-            span<u8> ranges[mm::iovec::max_segments];
-
-            u32 count = 0;
-
-            if (!vectored) {
-                ranges[0] = span<u8>::bytes(s.address, s.length);
-                count     = 1;
-            }
-            else {
-                // For READV/WRITEV, `length` counts entries, not bytes.
-                // Bound the count before copying, so a bad one cannot ask
-                // the kernel to write past its own array.
-                if (s.length > mm::iovec::max_segments)
-                    return context.complete(-EINVAL);
-
-                astia_iovec raw[mm::iovec::max_segments];
-
-                if (s.length != 0 &&
-                    !memory::copy_in(
-                        raw, span<u8>::bytes(s.address, static_cast<usz>(s.length) *
-                                                            sizeof(astia_iovec))))
-                    return context.complete(-EFAULT);
-
-                // The ABI spells each entry's address as a pointer; decode
-                // it into the kernel's own range type here, at the one line
-                // that reads the caller's array, so nothing below this sees
-                // a raw pointer out of user memory.
-                for (u64 i = 0; i < s.length; ++i) {
-                    ranges[i] = span<u8>::bytes(reinterpret_cast<u64>(raw[i].base),
-                                                static_cast<usz>(raw[i].len));
-                }
-
-                count = static_cast<u32>(s.length);
-            }
-
-            // Validated at submission, before anything is pinned, so a bad
-            // list is refused whole; the ranges are then held for the
-            // flight of the operation (see submit_request), so another
-            // thread of the process unmapping one cannot pull a buffer out
-            // from under the device.
-            usz total = 0;
-
-            for (u32 i = 0; i < count; ++i) {
-                const bool kernel_buffer =
-                    context.slot.kernel_buffers && memory::kernel_span_ok(ranges[i]);
-
-                if (!kernel_buffer &&
-                    !user_buffer_ok_for(context.slot.owner.get(), ranges[i], direction))
-                    return context.complete(-EFAULT);
-
-                if (ranges[i].length() > max_operation_bytes ||
-                    total > max_operation_bytes - ranges[i].length())
-                    return context.complete(-EINVAL);
-
-                total += ranges[i].length();
-            }
-
-            // Zero bytes is satisfied, not parked: 0 is submit()'s "in
-            // flight", so a zero-length op must never reach it — a
-            // parked zero-length read would wait for a wake that can
-            // never come.
-            if (total == 0)
-                return context.complete(0);
-
-            return submit_request(context.slot, context.ring, s, handle, ranges, count,
-                                  direction, false, false, token);
-        }
 
         optional<pinned_io> prepare_file_io(ring_slot&                    slot,
                                             [[maybe_unused]] astia_rings* ring,
@@ -1295,21 +908,6 @@ namespace astia::io::aio::dispatch {
         auto result = co_await detail::owner_or_writable(current, path);
 
         co_return result&& result.value;
-    }
-
-    bool submit_socket_request(ring::ring_slot& slot, astia_rings* ring,
-                               const astia_sqe&                sqe,
-                               const mm::shptr<fs::open_file>& handle,
-                               const span<u8>* entries, u32 count,
-                               ::astia::io::direction direction, bool control,
-                               bool socket_accept, core::cltoken token) {
-        return detail::submit_request(slot, ring, sqe, handle, entries, count, direction,
-                                      control, socket_accept, token);
-    }
-
-    bool submit_io(ring::ring_slot& slot, astia_rings* ring, const astia_sqe& sqe,
-                   ::astia::io::direction direction, bool vectored, core::cltoken token) {
-        return detail::submit_io(slot, ring, sqe, direction, vectored, token);
     }
 
     bool publish_pending(astia_rings* ring, parked_op& op) {
