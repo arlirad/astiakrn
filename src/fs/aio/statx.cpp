@@ -65,6 +65,20 @@ namespace astia::io::aio::operations {
             if (view.size() != sizeof(astia_stat))
                 co_return -EINVAL;
 
+            // The operation can park on filesystem I/O, so the caller's range
+            // may be unmapped before the result is written.  Build in kernel
+            // memory and publish through the validating copy-out.
+            astia_stat result{};
+
+            auto publish = [&view](const astia_stat& value) -> long {
+                if (!memory::copy_out_for(
+                        proc::current_process(),
+                        span<u8>::bytes(view.out(), sizeof value), &value))
+                    return -EFAULT;
+
+                return 0;
+            };
+
             mm::shptr<fs::open_file> handle;
 
             char resolved[fs::path_max]{};
@@ -98,8 +112,6 @@ namespace astia::io::aio::operations {
 
                 auto info_rc = co_await fs::node_info(resolved, info);
 
-                auto* stat_out = reinterpret_cast<astia_stat*>(out.value.get());
-
                 if (!info_rc || info_rc.value < 0) {
                     // Some implicit directories have no standalone node
                     // record; keep the historical probe through the listing.
@@ -112,25 +124,25 @@ namespace astia::io::aio::operations {
                         co_return !info_rc ? static_cast<i32>(error_errno(info_rc.error))
                                            : static_cast<i32>(info_rc.value);
 
-                    __builtin_memset(stat_out, 0, sizeof *stat_out);
+                    result = {};
 
-                    stat_out->dev   = fs::node_device(resolved);
-                    stat_out->ino   = fs::node_inode(resolved);
-                    stat_out->nlink = 1;
-                    stat_out->mode  = mapper<fs::file_mode>::to(fs::node_mode(resolved));
-                    stat_out->uid   = static_cast<u32>(fs::node_uid(resolved));
-                    stat_out->gid   = static_cast<u32>(fs::node_gid(resolved));
+                    result.dev   = fs::node_device(resolved);
+                    result.ino   = fs::node_inode(resolved);
+                    result.nlink = 1;
+                    result.mode  = mapper<fs::file_mode>::to(fs::node_mode(resolved));
+                    result.uid   = static_cast<u32>(fs::node_uid(resolved));
+                    result.gid   = static_cast<u32>(fs::node_gid(resolved));
 
                     const fs::file_timestamps times = fs::node_timestamps(resolved);
 
-                    stat_out->atime_sec  = times.atime_sec;
-                    stat_out->atime_nsec = times.atime_nsec;
-                    stat_out->mtime_sec  = times.mtime_sec;
-                    stat_out->mtime_nsec = times.mtime_nsec;
-                    stat_out->ctime_sec  = times.ctime_sec;
-                    stat_out->ctime_nsec = times.ctime_nsec;
+                    result.atime_sec  = times.atime_sec;
+                    result.atime_nsec = times.atime_nsec;
+                    result.mtime_sec  = times.mtime_sec;
+                    result.mtime_nsec = times.mtime_nsec;
+                    result.ctime_sec  = times.ctime_sec;
+                    result.ctime_nsec = times.ctime_nsec;
 
-                    co_return 0;
+                    co_return publish(result);
                 }
 
                 if ((view.stat_flags() & STATX_NOFOLLOW) != 0 &&
@@ -146,11 +158,11 @@ namespace astia::io::aio::operations {
                     if (link.value < 0)
                         co_return static_cast<i32>(link.value);
 
-                    fill_node_stat(info, stat_out);
+                    fill_node_stat(info, &result);
 
-                    stat_out->size = static_cast<u64>(link.value);
+                    result.size = static_cast<u64>(link.value);
 
-                    co_return 0;
+                    co_return publish(result);
                 }
 
                 // A socket's metadata lives in the binding registry, not in
@@ -159,9 +171,9 @@ namespace astia::io::aio::operations {
                 // last handle unregisters the name.  A query must not mutate
                 // the binding, so fill its stat directly from the node.
                 if (info.type == fs::directory_sock || info.type == fs::directory_dir) {
-                    fill_node_stat(info, stat_out);
+                    fill_node_stat(info, &result);
 
-                    co_return 0;
+                    co_return publish(result);
                 }
 
                 long open_error = 0;
@@ -180,12 +192,12 @@ namespace astia::io::aio::operations {
                         co_return static_cast<i32>(open_error != 0 ? open_error
                                                                    : -ENOENT);
 
-                    fill_node_stat(info, stat_out);
+                    fill_node_stat(info, &result);
 
-                    stat_out->dev = fs::node_device(resolved);
-                    stat_out->ino = fs::node_inode(resolved);
+                    result.dev = fs::node_device(resolved);
+                    result.ino = fs::node_inode(resolved);
 
-                    co_return 0;
+                    co_return publish(result);
                 }
 
                 handle = opened.value;
@@ -212,34 +224,31 @@ namespace astia::io::aio::operations {
             else if (size < 0)
                 co_return static_cast<i32>(size);
 
-            // The range was validated above; this is the write it licensed.
             // Timestamps come from the backing file and stay at their
             // documented zero when the filesystem records none.
-            auto* stat_out = reinterpret_cast<astia_stat*>(out.value.get());
-
-            __builtin_memset(stat_out, 0, sizeof *stat_out);
+            result = {};
 
             const fs::file_timestamps times = path_only != nullptr
                                                   ? fs::node_timestamps(path_only)
                                                   : handle->timestamps();
 
-            stat_out->dev        = fs::node_device(*handle);
-            stat_out->ino        = fs::node_inode(*handle);
-            stat_out->nlink      = handle_nlink(*handle);
-            stat_out->size       = static_cast<u64>(size);
-            stat_out->blocks     = (static_cast<u64>(size) + 511u) / 512u;
-            stat_out->mode       = mapper<fs::file_mode>::to(handle->mode());
-            stat_out->uid        = static_cast<u32>(handle_uid(*handle));
-            stat_out->gid        = static_cast<u32>(handle_gid(*handle));
-            stat_out->rdev       = node_rdev(identity_path);
-            stat_out->atime_sec  = times.atime_sec;
-            stat_out->atime_nsec = times.atime_nsec;
-            stat_out->mtime_sec  = times.mtime_sec;
-            stat_out->mtime_nsec = times.mtime_nsec;
-            stat_out->ctime_sec  = times.ctime_sec;
-            stat_out->ctime_nsec = times.ctime_nsec;
+            result.dev        = fs::node_device(*handle);
+            result.ino        = fs::node_inode(*handle);
+            result.nlink      = handle_nlink(*handle);
+            result.size       = static_cast<u64>(size);
+            result.blocks     = (static_cast<u64>(size) + 511u) / 512u;
+            result.mode       = mapper<fs::file_mode>::to(handle->mode());
+            result.uid        = static_cast<u32>(handle_uid(*handle));
+            result.gid        = static_cast<u32>(handle_gid(*handle));
+            result.rdev       = node_rdev(identity_path);
+            result.atime_sec  = times.atime_sec;
+            result.atime_nsec = times.atime_nsec;
+            result.mtime_sec  = times.mtime_sec;
+            result.mtime_nsec = times.mtime_nsec;
+            result.ctime_sec  = times.ctime_sec;
+            result.ctime_nsec = times.ctime_nsec;
 
-            co_return 0;
+            co_return publish(result);
         }
     };
 
