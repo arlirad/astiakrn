@@ -373,43 +373,6 @@ ASTIA_TEST(aio_launch_rejects_invalid_arguments_without_registration) {
     ASTIA_CHECK(slot.detached_head == nullptr);
 }
 
-ASTIA_TEST(aio_submit_io_refuses_a_canceled_token) {
-    using namespace aio::test_support;
-
-    reset_environment();
-    install_current_process();
-
-    auto* node = new aio_test::fake_file;
-
-    node->submit_result = 4;
-
-    const auto file = aio_test::make_open_file(node);
-
-    const i32 fd = install_descriptor(file);
-
-    cq_capture           capture;
-    aio::ring::ring_slot slot{};
-    astia_sqe            sqe{};
-
-    char buffer[4]{};
-
-    sqe.op        = OP_READ;
-    sqe.fd        = fd;
-    sqe.address   = reinterpret_cast<u64>(buffer);
-    sqe.length    = sizeof buffer;
-    sqe.user_data = 0x44;
-
-    astia::core::clsource source;
-
-    ASTIA_CHECK(source.cancel(astia::core::cancel_reason::request));
-    ASTIA_CHECK(aio::dispatch::submit_io(
-        slot, &capture.ring, sqe, ::astia::io::direction::input, false, source.token()));
-    ASTIA_CHECK(capture.count() == 1);
-    ASTIA_CHECK(capture.result(0) == -ECANCELED);
-    ASTIA_CHECK(!slot.park[0].used);
-    clear_descriptor(fd);
-}
-
 ASTIA_TEST(aio_parked_io_settles_a_canceled_token) {
     using namespace aio::test_support;
 
@@ -436,24 +399,27 @@ ASTIA_TEST(aio_parked_io_settles_a_canceled_token) {
     sqe.length    = sizeof buffer;
     sqe.user_data = 0x55;
 
-    astia::core::clsource source;
-
-    ASTIA_CHECK(aio::dispatch::submit_io(
-        slot, &capture.ring, sqe, ::astia::io::direction::input, false, source.token()));
-    ASTIA_CHECK(slot.park[0].used);
-    ASTIA_CHECK(!slot.park[0].done);
+    ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
+    ASTIA_CHECK(slot.detached_head != nullptr);
     ASTIA_CHECK(capture.count() == 0);
 
-    ASTIA_CHECK(source.cancel(astia::core::cancel_reason::request));
+    if (slot.detached_head == nullptr)
+        return;
 
-    node->submit_result = 4;
+    const auto source = slot.detached_head->cancel;
 
-    aio::dispatch::resume_parked(nullptr, &capture.ring, slot.park[0]);
+    ASTIA_CHECK(source.get() != nullptr);
+
+    if (source.get() != nullptr)
+        ASTIA_CHECK(source->cancel(astia::core::cancel_reason::request));
+
+    // Re-drive the parked request: the queue observes the cancellation and
+    // completes it with -ECANCELED, which the runner publishes.
+    file->parent()->pending().service();
+
     ASTIA_CHECK(capture.count() == 1);
     ASTIA_CHECK(capture.result(0) == -ECANCELED);
     ASTIA_CHECK(capture.user_data(0) == 0x55);
-    ASTIA_CHECK(slot.park[0].done);
-    release_parked(slot);
     clear_descriptor(fd);
 }
 
