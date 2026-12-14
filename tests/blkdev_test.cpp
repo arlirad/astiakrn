@@ -33,6 +33,37 @@ namespace {
             return read_storage(&storage_, buffer, length, offset);
         }
     };
+
+    class writable_blkdev final : public astia::dev::blk::blkdev {
+        public:
+        writable_blkdev() : blkdev("writable", 128, 2), storage_(128, 0) {}
+
+        std::vector<astia::u8> storage_;
+        unsigned               read_calls_  = 0;
+        unsigned               write_calls_ = 0;
+
+        private:
+        long read_blocks(void* buffer, astia::u32 length, astia::u64 offset) override {
+            ++read_calls_;
+
+            return read_storage(&storage_, buffer, length, offset);
+        }
+
+        long write_blocks(const void* buffer, astia::u32 length,
+                          astia::u64 offset) override {
+            ++write_calls_;
+
+            if (offset > storage_.size() || length > storage_.size() - offset)
+                return -EINVAL;
+
+            if (length == 0)
+                return 0;
+
+            std::memcpy(storage_.data() + offset, buffer, length);
+
+            return length;
+        }
+    };
 } // namespace
 
 ASTIA_TEST(blkdev_reads_at_offset) {
@@ -53,7 +84,7 @@ ASTIA_TEST(blkdev_rejects_invalid_read) {
     ASTIA_CHECK(device.read(nullptr, 2, 6) == -EINVAL);
 }
 
-ASTIA_TEST(blkdev_submit_rejects_unaligned_request) {
+ASTIA_TEST(blkdev_submit_serves_unaligned_request_from_cache) {
     synthetic_blkdev device;
 
     char buffer[2]{};
@@ -62,7 +93,8 @@ ASTIA_TEST(blkdev_submit_rejects_unaligned_request) {
     astia::io::request    request(request_source, buffer, sizeof buffer, 1, 0,
                                   astia::io::direction::input);
 
-    ASTIA_CHECK(device.submit(request) == -EINVAL);
+    ASTIA_CHECK(device.submit(request) == 2);
+    ASTIA_CHECK(std::memcmp(buffer, "st", sizeof buffer) == 0);
 
     request.offset(2);
     ASTIA_CHECK(device.submit(request) == 2);
@@ -75,4 +107,103 @@ ASTIA_TEST(blkdev_write_is_read_only) {
     const char buffer[2] = {'x', 'y'};
 
     ASTIA_CHECK(device.write(buffer, sizeof buffer, 0) == -EROFS);
+}
+
+ASTIA_TEST(blkdev_partial_write_merges_into_the_block) {
+    writable_blkdev device;
+
+    const char buffer[3] = {'x', 'y', 'z'};
+
+    ASTIA_CHECK(device.write(buffer, sizeof buffer, 1) == 3);
+    // One write for the merged partial block, one for the fully covered block.
+    ASTIA_CHECK(device.write_calls_ == 2);
+
+    const astia::u8 expected[4] = {0, 'x', 'y', 'z'};
+
+    ASTIA_CHECK(std::memcmp(device.storage_.data(), expected, sizeof expected) == 0);
+
+    device.flush();
+
+    ASTIA_CHECK(device.write_calls_ == 2);
+}
+
+ASTIA_TEST(blkdev_partial_read_sees_merged_write) {
+    writable_blkdev device;
+
+    const char value = 'q';
+
+    ASTIA_CHECK(device.write(&value, 1, 1) == 1);
+
+    char out = 0;
+
+    ASTIA_CHECK(device.read(&out, 1, 1) == 1);
+    ASTIA_CHECK(out == 'q');
+}
+
+ASTIA_TEST(blkdev_aligned_write_flushes_overlapping_blocks_first) {
+    writable_blkdev device;
+
+    const char partial = 'm';
+
+    ASTIA_CHECK(device.write(&partial, 1, 1) == 1);
+
+    const char aligned[2] = {'a', 'b'};
+
+    ASTIA_CHECK(device.write(aligned, sizeof aligned, 0) == 2);
+    // One write for the flushed dirty block, one for the aligned transfer.
+    ASTIA_CHECK(device.write_calls_ == 2);
+
+    const astia::u8 expected[2] = {'a', 'b'};
+
+    ASTIA_CHECK(std::memcmp(device.storage_.data(), expected, sizeof expected) == 0);
+}
+
+ASTIA_TEST(blkdev_cache_evicts_and_flushes_dirty_blocks) {
+    writable_blkdev device;
+
+    for (unsigned i = 0; i < 40; ++i) {
+        const char value = static_cast<char>(i + 1);
+
+        ASTIA_CHECK(device.write(&value, 1, i * 2 + 1) == 1);
+    }
+
+    device.flush();
+
+    for (unsigned i = 0; i < 40; ++i) {
+        ASTIA_CHECK(device.storage_[i * 2 + 1] == static_cast<astia::u8>(i + 1));
+    }
+}
+
+ASTIA_TEST(blkdev_flush_is_idempotent) {
+    writable_blkdev device;
+
+    const char value = 'k';
+
+    ASTIA_CHECK(device.write(&value, 1, 3) == 1);
+
+    device.flush();
+
+    const unsigned writes = device.write_calls_;
+
+    device.flush();
+
+    ASTIA_CHECK(device.write_calls_ == writes);
+}
+
+ASTIA_TEST(blkdev_submit_writes_partial_request_through_the_cache) {
+    writable_blkdev device;
+
+    char buffer[3] = {'p', 'q', 'r'};
+
+    astia::core::clsource request_source;
+    astia::io::request    request(request_source, buffer, sizeof buffer, 3, 0,
+                                  astia::io::direction::output);
+
+    ASTIA_CHECK(device.submit(request) == 3);
+
+    device.flush();
+
+    ASTIA_CHECK(device.storage_[3] == 'p');
+    ASTIA_CHECK(device.storage_[4] == 'q');
+    ASTIA_CHECK(device.storage_[5] == 'r');
 }

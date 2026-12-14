@@ -831,6 +831,7 @@ target_include_directories(astia_pseudo_test PRIVATE ${ASTIA_KERNEL_SOURCE_DIR}/
 
 astia_add_host_test(astia_blkdev_test
         blkdev_test.cpp
+        support/interrupts_host.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp)
 target_include_directories(astia_blkdev_test PRIVATE
