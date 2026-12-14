@@ -153,7 +153,6 @@ namespace astia::fs {
             optional<readable&> as_readable() override;
             optional<writable&> as_writable() override;
             optional<pollable&> as_pollable() override;
-            long                submit(io::request& request) override;
 
             private:
             unix_file& _owner;
@@ -190,7 +189,6 @@ namespace astia::fs {
             optional<readable&> as_readable() override;
             optional<writable&> as_writable() override;
             optional<pollable&> as_pollable() override;
-            long                submit(io::request& request) override;
 
             private:
             unix_file& _owner;
@@ -730,91 +728,6 @@ namespace astia::fs {
                         result |= POLLOUT;
                 }
                 return result & (events | POLLERR | POLLHUP);
-            }
-
-            long submit(io::request& r) override {
-                state              kind;
-                mm::shptr<channel> channel;
-                u32                side;
-                {
-                    core::spinlock_guard guard(_lock);
-
-                    kind    = _state;
-                    channel = _ch;
-                    side    = _side;
-                }
-                if (kind == state::dgram) {
-                    if (r.direction() == io::direction::output) {
-                        const auto* control =
-                            static_cast<const mm::shptr<unix_control>*>(r.call_context());
-
-                        const long n = send_dgram(
-                            astia::span<const u8>(static_cast<const u8*>(r.buffer()),
-                                                  r.length()),
-                            control != nullptr ? *control : mm::shptr<unix_control>{});
-
-                        // A full queue parks a blocking sender and fails a
-                        // non-blocking one; 0 is only a queued empty datagram.
-                        if (n == -EAGAIN && !r.nonblock()) {
-                            r.stage(1);
-
-                            return 0;
-                        }
-
-                        if (n == 0)
-                            r.complete(true);
-
-                        return n;
-                    }
-
-                    bool       consumed = false;
-                    const long n        = recv_dgram(
-                        astia::span<u8>(static_cast<u8*>(r.buffer()), r.length()),
-                        consumed);
-
-                    if (!consumed) {
-                        if (read_shut())
-                            r.complete(true);
-                        else if (r.nonblock())
-                            return -EAGAIN;
-                        else
-                            r.stage(1);
-                    }
-                    else if (n == 0) {
-                        r.complete(true);
-                    }
-
-                    return n;
-                }
-                if (r.length() == 0) {
-                    r.complete(true);
-
-                    return 0;
-                }
-                const bool input = r.direction() == io::direction::input;
-                long       n;
-                if (input)
-                    n = read_ready(r.buffer(), r.length(), 0);
-                else
-                    n = write_buffer(
-                        r.buffer(), r.length(),
-                        static_cast<const mm::shptr<unix_control>*>(r.call_context()));
-                bool read_eof = false;
-                if (channel) {
-                    core::spinlock_guard channel_guard(channel->lock);
-
-                    const u32 peer = socket_peer_side(side);
-
-                    read_eof = channel->closed[peer] || channel->shut_wr[peer] ||
-                               channel->shut_rd[side];
-                }
-                if (n == 0 && input && read_eof)
-                    r.complete(true);
-                else if (n == 0 && r.nonblock())
-                    return -EAGAIN;
-                else if (n == 0)
-                    r.stage(1);
-                return n;
             }
 
             void duplicate(u32) override {
@@ -1848,10 +1761,6 @@ namespace astia::fs {
             return _owner.as_pollable();
         }
 
-        long unix_dgram_view::submit(io::request& request) {
-            return _owner.submit(request);
-        }
-
         optional<readable&> unix_stream_view::as_readable() {
             return _owner.as_readable();
         }
@@ -1862,10 +1771,6 @@ namespace astia::fs {
 
         optional<pollable&> unix_stream_view::as_pollable() {
             return _owner.as_pollable();
-        }
-
-        long unix_stream_view::submit(io::request& request) {
-            return _owner.submit(request);
         }
 
         accept_scope::accept_scope(unix_file& owner, accept_waiter* value)
