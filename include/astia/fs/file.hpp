@@ -186,11 +186,11 @@ namespace astia::fs {
         /// the backend through `io::request::call_context()`.
         core::task<i64> submit_readv(span<const buffer> buffers, u64 offset,
                                      core::cltoken token, bool nonblock,
-                                     bool include_empty = false);
+                                     bool include_empty = false, bool uncached = false);
         core::task<i64> submit_writev(span<const buffer> buffers, u64 offset,
                                       core::cltoken token, bool nonblock,
-                                      const void* call_context  = nullptr,
-                                      bool        include_empty = false);
+                                      const void* call_context = nullptr,
+                                      bool include_empty = false, bool uncached = false);
 
         private:
         io::request_queue      _pending{*this};
