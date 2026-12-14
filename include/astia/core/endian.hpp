@@ -69,14 +69,6 @@ namespace astia::core {
                 destination[index] = source[index];
             }
         }
-
-        /// Converts between host and wire order; byteswap is its own inverse.
-        template <typename T>
-        T wire_value(T value, byte_order order) {
-            const bool little = order == byte_order::little;
-
-            return little != host_little_endian ? byteswap(value) : value;
-        }
     } // namespace detail
 
     template <typename T>
@@ -105,7 +97,7 @@ namespace astia::core {
             const storage_type wire =
                 *reinterpret_cast<const volatile storage_type*>(_bytes);
 
-            return static_cast<T>(detail::wire_value(wire, byte_order::little));
+            return static_cast<T>(host_little_endian ? wire : byteswap(wire));
         }
 
         operator T() const {
@@ -135,10 +127,10 @@ namespace astia::core {
         /// MMIO form: one wide volatile access, because a device register is a
         /// single unit and byte accesses are not equivalent for every device.
         void set(T value) volatile {
-            const storage_type wire =
-                detail::wire_value(static_cast<storage_type>(value), byte_order::little);
+            const storage_type wire = static_cast<storage_type>(value);
 
-            *reinterpret_cast<volatile storage_type*>(_bytes) = wire;
+            *reinterpret_cast<volatile storage_type*>(_bytes) =
+                host_little_endian ? wire : byteswap(wire);
         }
 
         static T load(const void* source) {
@@ -181,7 +173,7 @@ namespace astia::core {
             const storage_type wire =
                 *reinterpret_cast<const volatile storage_type*>(_bytes);
 
-            return static_cast<T>(detail::wire_value(wire, byte_order::big));
+            return static_cast<T>(host_little_endian ? byteswap(wire) : wire);
         }
 
         operator T() const {
@@ -211,10 +203,10 @@ namespace astia::core {
         /// MMIO form: one wide volatile access, because a device register is a
         /// single unit and byte accesses are not equivalent for every device.
         void set(T value) volatile {
-            const storage_type wire =
-                detail::wire_value(static_cast<storage_type>(value), byte_order::big);
+            const storage_type wire = static_cast<storage_type>(value);
 
-            *reinterpret_cast<volatile storage_type*>(_bytes) = wire;
+            *reinterpret_cast<volatile storage_type*>(_bytes) =
+                host_little_endian ? byteswap(wire) : wire;
         }
 
         static T load(const void* source) {
