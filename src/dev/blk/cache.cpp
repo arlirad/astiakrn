@@ -248,10 +248,13 @@ namespace astia::dev::blk {
                             todo = step::write_back;
                         }
                         else {
+                            // Claim the key before the load: a concurrent
+                            // lookup must find this busy entry instead of
+                            // loading a second copy of the same block.
                             victim->valid  = false;
                             victim->dirty  = false;
-                            victim->device = nullptr;
-                            victim->block  = no_block;
+                            victim->device = &device;
+                            victim->block  = index;
                             todo           = step::load;
                         }
                     }
@@ -704,10 +707,13 @@ namespace astia::dev::blk {
                             todo = step::write_back;
                         }
                         else {
+                            // Claim the key before the load: a concurrent
+                            // lookup must find this busy entry instead of
+                            // loading a second copy of the same block.
                             victim->valid  = false;
                             victim->dirty  = false;
-                            victim->device = nullptr;
-                            victim->block  = no_block;
+                            victim->device = &device;
+                            victim->block  = index;
                             todo           = step::load;
                         }
                     }
