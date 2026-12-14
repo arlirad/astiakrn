@@ -153,7 +153,6 @@ namespace astia::fs {
             optional<readable&> as_readable() override;
             optional<writable&> as_writable() override;
             optional<pollable&> as_pollable() override;
-            long                submit(io::request& request) override;
 
             private:
             unix_file& _owner;
@@ -190,7 +189,6 @@ namespace astia::fs {
             optional<readable&> as_readable() override;
             optional<writable&> as_writable() override;
             optional<pollable&> as_pollable() override;
-            long                submit(io::request& request) override;
 
             private:
             unix_file& _owner;
@@ -243,6 +241,92 @@ namespace astia::fs {
                 return 0;
             }
 
+            /// One buffer of the readable path: wait for data or a datagram.
+            /// `include_empty` keeps a zero-length datagram receive meaningful.
+            core::task<i64> read_buffer_async(void* data, u32 length, bool include_empty,
+                                              core::cltoken token, bool nonblock) {
+                if (length == 0 && !include_empty)
+                    co_return i64{0};
+
+                while (true) {
+                    if (token.canceled())
+                        co_return error_t::ecanceled;
+
+                    const u64 generation = _waiters.generation();
+
+                    bool dgram = false;
+
+                    {
+                        core::spinlock_guard guard(_lock);
+
+                        dgram = _state == state::dgram;
+                    }
+
+                    if (dgram) {
+                        bool       consumed = false;
+                        const long n        = recv_dgram(
+                            astia::span<u8>(static_cast<u8*>(data), length), consumed);
+
+                        if (consumed)
+                            co_return static_cast<i64>(n);
+
+                        if (read_shut())
+                            co_return i64{0};
+
+                        if (nonblock)
+                            co_return error_t::eagain;
+                    }
+                    else {
+                        const long n = read_ready(data, length, 0);
+                        if (n > 0)
+                            co_return static_cast<i64>(n);
+
+                        if (n < 0)
+                            co_return error_from_errno(-n);
+
+                        if (stream_read_eof())
+                            co_return i64{0};
+
+                        if (nonblock)
+                            co_return error_t::eagain;
+                    }
+
+                    auto result = co_await _waiters.wait(POLLIN, generation, token);
+                    if (!result)
+                        co_return result.error;
+                }
+            }
+
+            /// One buffer of the writable path: wait for space.  A datagram
+            /// sender reports a queued empty datagram as 0, while a stream
+            /// writer reports a full channel as 0 - only the latter waits.
+            core::task<i64> write_buffer_async(const void* data, u32 length,
+                                               const mm::shptr<unix_control>* control,
+                                               core::cltoken token, bool nonblock) {
+                while (true) {
+                    if (token.canceled())
+                        co_return error_t::ecanceled;
+
+                    const u64  generation = _waiters.generation();
+                    const bool dgram      = kind() == state::dgram;
+
+                    const long n = write_buffer(data, length, control);
+
+                    if (n > 0 || (dgram && n == 0))
+                        co_return static_cast<i64>(n);
+
+                    if (n < 0 && n != -EAGAIN)
+                        co_return error_from_errno(-n);
+
+                    if (nonblock)
+                        co_return error_t::eagain;
+
+                    auto result = co_await _waiters.wait(POLLOUT, generation, token);
+                    if (!result)
+                        co_return result.error;
+                }
+            }
+
             core::task<i64> readv(span<const buffer> buffers, u64, core::cltoken token,
                                   bool nonblock) override {
                 i64 total = 0;
@@ -253,85 +337,25 @@ namespace astia::fs {
                     if (entry.length == 0)
                         continue;
 
-                    while (true) {
-                        if (token.canceled()) {
-                            if (total != 0)
-                                co_return total;
+                    const bool dgram = kind() == state::dgram;
 
-                            co_return error_t::ecanceled;
-                        }
+                    auto result = co_await read_buffer_async(
+                        entry.data, static_cast<u32>(entry.length), false, token,
+                        nonblock);
 
-                        const u64 generation = _waiters.generation();
+                    if (!result) {
+                        if (total != 0)
+                            co_return total;
 
-                        bool dgram = false;
-
-                        {
-                            core::spinlock_guard guard(_lock);
-
-                            dgram = _state == state::dgram;
-                        }
-
-                        if (dgram) {
-                            bool       consumed = false;
-                            const long n        = recv_dgram(
-                                astia::span<u8>(static_cast<u8*>(entry.data),
-                                                       static_cast<u32>(entry.length)),
-                                consumed);
-
-                            if (consumed) {
-                                total += n;
-
-                                break;
-                            }
-
-                            if (read_shut())
-                                co_return total;
-
-                            if (nonblock) {
-                                if (total != 0)
-                                    co_return total;
-
-                                co_return error_t::eagain;
-                            }
-                        }
-                        else {
-                            const long n =
-                                read_ready(entry.data, static_cast<u32>(entry.length), 0);
-                            if (n > 0) {
-                                total += n;
-
-                                if (static_cast<u32>(n) < entry.length)
-                                    co_return total;
-
-                                break;
-                            }
-
-                            if (n < 0) {
-                                if (total != 0)
-                                    co_return total;
-
-                                co_return error_from_errno(-n);
-                            }
-
-                            if (stream_read_eof())
-                                co_return total;
-
-                            if (nonblock) {
-                                if (total != 0)
-                                    co_return total;
-
-                                co_return error_t::eagain;
-                            }
-                        }
-
-                        auto result = co_await _waiters.wait(POLLIN, generation, token);
-                        if (!result) {
-                            if (total != 0)
-                                co_return total;
-
-                            co_return result.error;
-                        }
+                        co_return result.error;
                     }
+
+                    total += result.value;
+
+                    // One datagram per buffer, like recv(); a short stream
+                    // read is the end of the vector.
+                    if (dgram || static_cast<u32>(result.value) < entry.length)
+                        break;
                 }
 
                 co_return total;
@@ -347,50 +371,20 @@ namespace astia::fs {
                     if (entry.length == 0)
                         continue;
 
-                    while (true) {
-                        if (token.canceled()) {
-                            if (total != 0)
-                                co_return total;
+                    auto result = co_await write_buffer_async(
+                        entry.data, static_cast<u32>(entry.length), nullptr, token,
+                        nonblock);
+                    if (!result) {
+                        if (total != 0)
+                            co_return total;
 
-                            co_return error_t::ecanceled;
-                        }
-
-                        const u64 generation = _waiters.generation();
-
-                        const long n = write_buffer(
-                            entry.data, static_cast<u32>(entry.length), nullptr);
-
-                        if (n > 0) {
-                            total += n;
-
-                            if (static_cast<u32>(n) < entry.length)
-                                co_return total;
-
-                            break;
-                        }
-
-                        if (n < 0 && n != -EAGAIN) {
-                            if (total != 0)
-                                co_return total;
-
-                            co_return error_from_errno(-n);
-                        }
-
-                        if (nonblock) {
-                            if (total != 0)
-                                co_return total;
-
-                            co_return error_t::eagain;
-                        }
-
-                        auto result = co_await _waiters.wait(POLLOUT, generation, token);
-                        if (!result) {
-                            if (total != 0)
-                                co_return total;
-
-                            co_return result.error;
-                        }
+                        co_return result.error;
                     }
+
+                    total += result.value;
+
+                    if (static_cast<u32>(result.value) < entry.length)
+                        break;
                 }
 
                 co_return total;
@@ -736,91 +730,6 @@ namespace astia::fs {
                 return result & (events | POLLERR | POLLHUP);
             }
 
-            long submit(io::request& r) override {
-                state              kind;
-                mm::shptr<channel> channel;
-                u32                side;
-                {
-                    core::spinlock_guard guard(_lock);
-
-                    kind    = _state;
-                    channel = _ch;
-                    side    = _side;
-                }
-                if (kind == state::dgram) {
-                    if (r.direction() == io::direction::output) {
-                        const auto* control =
-                            static_cast<const mm::shptr<unix_control>*>(r.call_context());
-
-                        const long n = send_dgram(
-                            astia::span<const u8>(static_cast<const u8*>(r.buffer()),
-                                                  r.length()),
-                            control != nullptr ? *control : mm::shptr<unix_control>{});
-
-                        // A full queue parks a blocking sender and fails a
-                        // non-blocking one; 0 is only a queued empty datagram.
-                        if (n == -EAGAIN && !r.nonblock()) {
-                            r.stage(1);
-
-                            return 0;
-                        }
-
-                        if (n == 0)
-                            r.complete(true);
-
-                        return n;
-                    }
-
-                    bool       consumed = false;
-                    const long n        = recv_dgram(
-                        astia::span<u8>(static_cast<u8*>(r.buffer()), r.length()),
-                        consumed);
-
-                    if (!consumed) {
-                        if (read_shut())
-                            r.complete(true);
-                        else if (r.nonblock())
-                            return -EAGAIN;
-                        else
-                            r.stage(1);
-                    }
-                    else if (n == 0) {
-                        r.complete(true);
-                    }
-
-                    return n;
-                }
-                if (r.length() == 0) {
-                    r.complete(true);
-
-                    return 0;
-                }
-                const bool input = r.direction() == io::direction::input;
-                long       n;
-                if (input)
-                    n = read_ready(r.buffer(), r.length(), 0);
-                else
-                    n = write_buffer(
-                        r.buffer(), r.length(),
-                        static_cast<const mm::shptr<unix_control>*>(r.call_context()));
-                bool read_eof = false;
-                if (channel) {
-                    core::spinlock_guard channel_guard(channel->lock);
-
-                    const u32 peer = socket_peer_side(side);
-
-                    read_eof = channel->closed[peer] || channel->shut_wr[peer] ||
-                               channel->shut_rd[side];
-                }
-                if (n == 0 && input && read_eof)
-                    r.complete(true);
-                else if (n == 0 && r.nonblock())
-                    return -EAGAIN;
-                else if (n == 0)
-                    r.stage(1);
-                return n;
-            }
-
             void duplicate(u32) override {
                 astia::atomic_ref<u32>(_opens).fetch_add(1u,
                                                          astia::memory_order::acq_rel);
@@ -1146,9 +1055,8 @@ namespace astia::fs {
                 if (queued < 0)
                     co_return queued;
 
-                buffer     entry{const_cast<u8*>(data.data()), data.size()};
-                const auto result = co_await submit_writev(
-                    span<const buffer>(&entry, 1), 0, token, nonblock, nullptr, true);
+                const auto result = co_await write_buffer_async(
+                    data.data(), static_cast<u32>(data.size()), nullptr, token, nonblock);
 
                 co_return result ? result.value : error_errno(result.error);
             }
@@ -1164,10 +1072,8 @@ namespace astia::fs {
 
                 set_dgram_address();
 
-                buffer     entry{data.data(), data.size()};
-                const auto received = co_await submit_readv(span<const buffer>(&entry, 1),
-                                                            0, token, false, true);
-
+                const auto received = co_await read_buffer_async(
+                    data.data(), static_cast<u32>(data.size()), true, token, false);
                 if (!received) {
                     result.length = error_errno(received.error);
 
@@ -1198,12 +1104,9 @@ namespace astia::fs {
                 // (or a plain write) to pick up.
                 mm::shptr<unix_control> pending_control = control;
 
-                const bool dgram = kind() == state::dgram;
-
-                buffer     entry{const_cast<u8*>(data.data()), data.size()};
-                const auto result =
-                    co_await submit_writev(span<const buffer>(&entry, 1), 0, token,
-                                           nonblock, &pending_control, dgram);
+                const auto result = co_await write_buffer_async(
+                    data.data(), static_cast<u32>(data.size()), &pending_control, token,
+                    nonblock);
 
                 co_return result ? result.value : error_errno(result.error);
             }
@@ -1226,11 +1129,9 @@ namespace astia::fs {
                     co_return result;
                 }
 
-                buffer     entry{data.data(), data.size()};
                 const auto received =
-                    co_await submit_readv(span<const buffer>(&entry, 1), 0, token, false,
-                                          current == state::dgram);
-
+                    co_await read_buffer_async(data.data(), static_cast<u32>(data.size()),
+                                               current == state::dgram, token, false);
                 if (!received) {
                     result.length = error_errno(received.error);
 
@@ -1860,10 +1761,6 @@ namespace astia::fs {
             return _owner.as_pollable();
         }
 
-        long unix_dgram_view::submit(io::request& request) {
-            return _owner.submit(request);
-        }
-
         optional<readable&> unix_stream_view::as_readable() {
             return _owner.as_readable();
         }
@@ -1874,10 +1771,6 @@ namespace astia::fs {
 
         optional<pollable&> unix_stream_view::as_pollable() {
             return _owner.as_pollable();
-        }
-
-        long unix_stream_view::submit(io::request& request) {
-            return _owner.submit(request);
         }
 
         accept_scope::accept_scope(unix_file& owner, accept_waiter* value)
