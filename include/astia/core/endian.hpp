@@ -74,6 +74,7 @@ namespace astia::core {
         template <typename T>
         T wire_value(T value, byte_order order) {
             const bool little = order == byte_order::little;
+
             return little != host_little_endian ? byteswap(value) : value;
         }
     } // namespace detail
