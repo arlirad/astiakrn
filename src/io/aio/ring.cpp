@@ -218,8 +218,6 @@ namespace astia::io::aio::ring {
         pending = 0;
 
         for (u32 i = 0; i < parked_slot_count; ++i) {
-            entries[i].release();
-
             handles[i] = mm::shptr<fs::open_file>{};
         }
     }
@@ -335,7 +333,6 @@ namespace astia::io::aio::ring {
             clear_armed(slot, i);
             clear_signalable(slot, i);
 
-            cleanup.entries[i] = static_cast<mm::iovec&&>(op.entries);
             cleanup.handles[i] = static_cast<mm::shptr<fs::open_file>&&>(op.handle);
 
             ++cleanup.pending;
