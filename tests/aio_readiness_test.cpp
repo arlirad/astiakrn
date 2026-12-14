@@ -16,6 +16,7 @@
 
 #include <io/aio/registry.hpp>
 #include <io/aio/ring.hpp>
+#include <io/aio/runner.hpp>
 
 using namespace astia;
 
@@ -116,7 +117,9 @@ ASTIA_TEST(aio_parked_operation_retains_its_cancellation_source) {
     reset_environment();
     install_current_process();
 
-    const i32 fd = install_descriptor(aio_test::make_open_file(new aio_test::fake_file));
+    auto node = aio_test::make_open_file(new aio_test::fake_file);
+
+    const i32 fd = install_descriptor(node);
 
     char byte = 0;
 
@@ -131,19 +134,30 @@ ASTIA_TEST(aio_parked_operation_retains_its_cancellation_source) {
 
     ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
     ASTIA_CHECK(capture.count() == 0);
-    ASTIA_CHECK(slot.park[0].used);
 
-    // The detached runner state that supplied the SQE token is released as
-    // soon as the operation parks.  The parked op must retain that source, or
-    // a later readiness wake reads freed memory.
-    const auto source = slot.park[0].token_source;
+    // The operation is parked in the file's request queue.  The detached
+    // runner state owns the SQE's cancellation source for as long as the
+    // continuation runs, so a later cancel finds a live source instead of
+    // freed memory.
+    ASTIA_CHECK(slot.detached_head != nullptr);
+    ASTIA_CHECK(slot.detached_ops.load(astia::memory_order::acquire) == 1);
+
+    if (slot.detached_head == nullptr)
+        return;
+
+    auto source = slot.detached_head->cancel;
 
     ASTIA_CHECK(source.get() != nullptr);
 
     if (source.get() != nullptr) {
-        ASTIA_CHECK(source.get() == slot.park[0].token.source());
-        ASTIA_CHECK(!slot.park[0].token.canceled());
+        ASTIA_CHECK(!source->token().canceled());
+        ASTIA_CHECK(source->cancel());
+
+        // Re-drive the parked request: the queue observes the cancellation
+        // and completes it with -ECANCELED.
+        node->parent()->pending().service();
     }
 
-    release_parked(slot);
+    ASTIA_CHECK(capture.count() == 1);
+    ASTIA_CHECK(capture.result(0) == -ECANCELED);
 }
