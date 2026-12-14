@@ -149,6 +149,13 @@ namespace astia::intel8265 {
         logs::info("command queue ready");
         astia::log::flush();
 
+        if (!_rx_scratch.allocate(16, true)) {
+            logs::error("rx scratch allocation failed");
+            detach();
+
+            co_return -ENOMEM;
+        }
+
         if (!_keep_warm.allocate(1, true)) {
             logs::error("keep-warm allocation failed");
             detach();
@@ -286,19 +293,28 @@ namespace astia::intel8265 {
         _link.write(csr_fh_int_status, _link.read(csr_fh_int_status));
         _link.write(csr_int, 0xffffffff);
 
-        u8  nvm[64]{};
-        u16 nvm_length = 0;
-        u16 nvm_status = 0;
+        const astia::u16 sections[] = {1, 3, 4, 5, 11, 12};
 
-        if (read_nvm(nvm_section_sw, 0, static_cast<u16>(sizeof nvm),
-                     span<u8>(nvm, sizeof nvm), nvm_length, nvm_status)) {
-            logs::info("nvm sw status=%x length=%u first=%x %x %x %x",
-                       static_cast<unsigned>(nvm_status),
-                       static_cast<unsigned>(nvm_length), static_cast<unsigned>(nvm[0]),
-                       static_cast<unsigned>(nvm[1]), static_cast<unsigned>(nvm[2]),
-                       static_cast<unsigned>(nvm[3]));
+        for (astia::u16 section : sections) {
+            u8  nvm[64]{};
+            u16 nvm_length = 0;
+            u16 nvm_status = 0;
+
+            if (read_nvm(section, 0, 2048, span<u8>(nvm, sizeof nvm), nvm_length,
+                         nvm_status))
+                logs::info("nvm %u status=%x length=%u first=%x %x %x %x",
+                           static_cast<unsigned>(section),
+                           static_cast<unsigned>(nvm_status),
+                           static_cast<unsigned>(nvm_length),
+                           static_cast<unsigned>(nvm[0]), static_cast<unsigned>(nvm[1]),
+                           static_cast<unsigned>(nvm[2]), static_cast<unsigned>(nvm[3]));
+            else
+                logs::info("nvm %u read failed", static_cast<unsigned>(section));
+
+            astia::log::flush();
         }
-        else {
+
+        if (false) {
             logs::info("scd_base before=%x after=%x",
                        static_cast<unsigned>(_tx.scd_base_before()),
                        static_cast<unsigned>(_tx.scd_base()));
@@ -440,10 +456,12 @@ namespace astia::intel8265 {
     }
 
     bool driver::collect_alive(alive_data& out) {
-        rx_packet packet;
+        rx_packet      packet;
+        const span<u8> scratch(static_cast<u8*>(_rx_scratch.data()),
+                               _rx_scratch.pages() * astia::mm::heap::page_bytes);
 
         for (u32 attempt = 0; attempt < 2000; ++attempt) {
-            if (!_rx.next(packet)) {
+            if (!_rx.next_frame(scratch, packet)) {
                 _link.delay(100);
 
                 continue;
@@ -461,8 +479,11 @@ namespace astia::intel8265 {
 
             _rx.release();
 
-            if (parsed)
+            if (parsed) {
+                _tx.reclaim();
+
                 return true;
+            }
         }
 
         return false;
@@ -484,10 +505,12 @@ namespace astia::intel8265 {
         if (!_tx.send(hcmd_nvm_access, 0, span<const u8>(request, sizeof request)))
             return false;
 
-        rx_packet packet;
+        rx_packet      packet;
+        const span<u8> scratch(static_cast<u8*>(_rx_scratch.data()),
+                               _rx_scratch.pages() * astia::mm::heap::page_bytes);
 
         for (u32 attempt = 0; attempt < 2000; ++attempt) {
-            if (!_rx.next(packet)) {
+            if (!_rx.next_frame(scratch, packet)) {
                 _link.delay(100);
 
                 continue;
@@ -512,8 +535,11 @@ namespace astia::intel8265 {
 
             _rx.release();
 
-            if (matched)
+            if (matched) {
+                _tx.reclaim();
+
                 return true;
+            }
         }
 
         return false;
@@ -527,6 +553,7 @@ namespace astia::intel8265 {
         }
 
         _keep_warm.release();
+        _rx_scratch.release();
         _rx_dma.release();
         (void) _bar.release();
 

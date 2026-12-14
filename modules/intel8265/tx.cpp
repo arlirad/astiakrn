@@ -77,6 +77,27 @@ namespace astia::intel8265 {
         return true;
     }
 
+    void tx_queue::reclaim() {
+        _read_ptr = (_read_ptr + 1) & (slots - 1);
+
+        // Drop the byte-count entries of the reclaimed TFD.
+        const usz bc_index = queue_id * bc_entries + _read_ptr;
+
+        _bc_host[bc_index * 4]     = 0;
+        _bc_host[bc_index * 4 + 1] = 0;
+
+        const usz bc_dup = queue_id * bc_entries + 256 + _read_ptr;
+
+        _bc_host[bc_dup * 4]     = 0;
+        _bc_host[bc_dup * 4 + 1] = 0;
+
+        if (!_link.grab_nic_access())
+            return;
+
+        _link.write_prph(scd_queue_rdptr(queue_id), _read_ptr);
+        _link.release_nic_access();
+    }
+
     bool tx_queue::init() {
         span<u8> tfd_host;
 

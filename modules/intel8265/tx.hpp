@@ -44,10 +44,14 @@ namespace astia::intel8265 {
         /// `payload` follows the 4-byte command header in the buffer.
         bool send(u8 cmd, u8 group, span<const u8> payload);
 
+        /// Release the TFD the firmware has finished with.
+        void reclaim();
+
         private:
         transport&   _link;
         dma_regions& _dma;
         u32          _write_ptr       = 0;
+        u32          _read_ptr        = 0;
         u32          _scd_base        = 0;
         u32          _scd_base_before = 0;
         span<u8>     _tfd_host;
