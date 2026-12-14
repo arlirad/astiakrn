@@ -4,6 +4,7 @@
 #include <astia/hw/driver.hpp>
 #include <astia/hw/pci.hpp>
 
+#include "alive.hpp"
 #include "dma.hpp"
 #include "platform.hpp"
 #include "rx.hpp"
@@ -75,6 +76,9 @@ namespace astia::intel8265 {
 
         private:
         void detach();
+        bool collect_alive(alive_data& out);
+        bool read_nvm(u16 section, u16 offset, u16 length, span<u8> out, u16& returned,
+                      u16& status);
 
         astia::hw::pci_mmio_region _bar;
         astia::hw::pci_device*     _pci        = nullptr;

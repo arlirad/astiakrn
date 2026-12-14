@@ -63,6 +63,7 @@ namespace astia::intel8265 {
         bool allocate();
         void fill_rbds();
         bool program_hardware();
+        bool publish_write_pointer();
 
         transport&   _link;
         dma_regions& _dma;

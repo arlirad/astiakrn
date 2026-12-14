@@ -105,6 +105,8 @@ namespace {
         }
 
         check(status_zeroed, "status block is cleared");
+        check(hardware.registers[fh_rscsr_chnl0_wptr / 4] == 248,
+              "255 buffers are advertised, rounded down to 248");
     }
 
     void test_receive() {
