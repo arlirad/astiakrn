@@ -479,11 +479,8 @@ namespace astia::intel8265 {
 
             _rx.release();
 
-            if (parsed) {
-                _tx.reclaim();
-
+            if (parsed)
                 return true;
-            }
         }
 
         return false;
@@ -502,8 +499,11 @@ namespace astia::intel8265 {
         request[6] = static_cast<u8>(length);
         request[7] = static_cast<u8>(length >> 8);
 
-        if (!_tx.send(hcmd_nvm_access, 0, span<const u8>(request, sizeof request)))
+        if (!_tx.send(hcmd_nvm_access, 0, span<const u8>(request, sizeof request))) {
+            logs::info("nvm send failed for section %u", static_cast<unsigned>(section));
+
             return false;
+        }
 
         rx_packet      packet;
         const span<u8> scratch(static_cast<u8*>(_rx_scratch.data()),
@@ -541,6 +541,11 @@ namespace astia::intel8265 {
                 return true;
             }
         }
+
+        logs::info("nvm no response for section %u closed=%u read=%u",
+                   static_cast<unsigned>(section),
+                   static_cast<unsigned>(_rx.closed_index()),
+                   static_cast<unsigned>(_rx.read_index()));
 
         return false;
     }
