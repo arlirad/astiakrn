@@ -34,7 +34,25 @@ namespace astia::intel8265 {
 
         fill_rbds();
 
-        return program_hardware();
+        if (!program_hardware())
+            return false;
+
+        // One RBD stays reserved so empty and full rings differ, exactly
+        // like iwl_rxq_space() in iwlwifi: 255 buffers are available and the
+        // device sees the write pointer rounded down to a multiple of 8.
+        _write = rx_queue_size - 1;
+
+        return publish_write_pointer();
+    }
+
+    bool rx_queue::publish_write_pointer() {
+        if (!_link.grab_nic_access())
+            return false;
+
+        _link.write(fh_rscsr_chnl0_wptr, _write & ~u32{7});
+        _link.release_nic_access();
+
+        return true;
     }
 
     bool rx_queue::next(rx_packet& packet) {
@@ -44,7 +62,7 @@ namespace astia::intel8265 {
 
         const u8* buffer = _buffers_host.data() + _read * rx_buffer_bytes;
 
-        const u32 length = read_le32(buffer);
+        const u32 length = read_le32(buffer) & fh_frame_size_mask;
 
         if (length < 8 || length > rx_buffer_bytes)
             return false;

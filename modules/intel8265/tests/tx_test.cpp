@@ -6,6 +6,7 @@
 
 namespace {
     using astia::span;
+    using astia::u16;
     using astia::u32;
     using astia::u64;
     using astia::u8;
@@ -59,6 +60,7 @@ namespace {
         hardware.registers[hbus_targ_prph_rdat / 4] = 0x1000;
 
         check(queue.init(), "command queue initializes");
+        check(queue.start(0x1000), "command queue starts");
 
         const u64 tfd_device = dma.base + tx_queue::region_tfd * fake_dma::slot_bytes;
         const u64 bc_device  = dma.base + tx_queue::region_bc * fake_dma::slot_bytes;
@@ -91,6 +93,49 @@ namespace {
               "window size and frame limit are programmed");
     }
 
+    astia::u32 read_le32(const u8* data) {
+        return static_cast<u32>(data[0]) | (static_cast<u32>(data[1]) << 8) |
+               (static_cast<u32>(data[2]) << 16) | (static_cast<u32>(data[3]) << 24);
+    }
+
+    void test_send() {
+        fake_platform hardware;
+        fake_dma      dma;
+        transport     link(hardware);
+        tx_queue      queue(link, dma);
+
+        hardware.registers[hbus_targ_prph_rdat / 4] = 0x1000;
+
+        check(queue.init(), "command queue initializes for send");
+
+        const u8 payload[] = {0xaa, 0xbb, 0xcc};
+
+        check(queue.send(0x3, 0, span<const u8>(payload, sizeof payload)),
+              "echo command is queued");
+
+        const u8* command = dma.storage + tx_queue::region_cmd * fake_dma::slot_bytes;
+
+        check(command[0] == 0x3 && command[1] == 0, "command header is written");
+        check(command[2] == 0 && command[3] == 0, "sequence starts at zero");
+        check(command[4] == 0xaa && command[6] == 0xcc, "payload is copied");
+
+        const u8* tfd = dma.storage + tx_queue::region_tfd * fake_dma::slot_bytes;
+
+        const u64 cmd_device = dma.base + tx_queue::region_cmd * fake_dma::slot_bytes;
+        const u16 hi_n_len   = static_cast<u16>(tfd[8]) | (static_cast<u16>(tfd[9]) << 8);
+
+        check(tfd[3] == 1, "one TB in the TFD");
+        check(read_le32(tfd + 4) == static_cast<u32>(cmd_device), "TB low address");
+        check((hi_n_len & 0xf) == (static_cast<u32>(cmd_device >> 32) & 0xf),
+              "TB high address");
+        check((hi_n_len >> 4) == sizeof payload + 4, "TB length");
+        check(hardware.registers[hbus_targ_wrptr / 4] == 1, "scheduler is kicked");
+
+        check(queue.send(0x3, 0, span<const u8>()), "second command is queued");
+        check(hardware.registers[hbus_targ_wrptr / 4] == 2, "write pointer advances");
+        check((tfd + tx_queue::tfd_bytes)[3] == 1, "the next TFD is used");
+    }
+
     void test_failure() {
         fake_platform hardware;
         fake_dma      dma;
@@ -107,6 +152,7 @@ namespace {
 
 int main() {
     test_init();
+    test_send();
     test_failure();
 
     if (failures != 0) {
