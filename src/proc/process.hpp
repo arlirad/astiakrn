@@ -739,6 +739,10 @@ namespace astia::proc {
         /// instruction will now succeed.
         bool cow_fault(u64 addr, bool write);
 
+        /// True when a ring-3 fault at `addr` lands in a mapping that lies
+        /// past the end of its file: that fault is a SIGBUS, not a SIGSEGV.
+        bool fault_is_bus(u64 addr);
+
         private:
         void notify_parent_of_state_change(signal_info info = {});
         void deliver_signal_wake(const signal_wake& entry);
@@ -776,7 +780,8 @@ namespace astia::proc {
                              mm::phys_region*                region,
                              const mm::shptr<fs::open_file>& file, u64 file_offset,
                              u64& base_out, usz region_page = 0, bool shared = false,
-                             bool stack = false, u64 fixed_base = 0, bool cow = false);
+                             bool stack = false, u64 fixed_base = 0, bool cow = false,
+                             bool beyond_eof = false);
 
         bool grow_stack(mmap_region* vma, u64 addr, bool write);
         bool materialize_lazy_page(mmap_region* vma, u64 virt, usz backing_page,
