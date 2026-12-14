@@ -2380,8 +2380,14 @@ namespace astia::fs {
         if (operation.instance()->read_only())
             co_return -EROFS;
 
-        auto result = co_await operation.instance()->mkdir(
-            relative_path(*operation.entry(), resolved), attributes);
+        const char* relative = relative_path(*operation.entry(), resolved);
+
+        // The mount root already exists; a filesystem cannot express it as a
+        // parent entry plus a name, so answer EEXIST before dispatching.
+        if (string_equal(relative, "/"))
+            co_return -EEXIST;
+
+        auto result = co_await operation.instance()->mkdir(relative, attributes);
 
         co_return result ? result.value : static_cast<long>(error_errno(result.error));
     }
@@ -2408,8 +2414,14 @@ namespace astia::fs {
         if (operation.instance()->read_only())
             co_return -EROFS;
 
-        auto result = co_await operation.instance()->mkfifo(
-            relative_path(*operation.entry(), resolved), attributes);
+        const char* relative = relative_path(*operation.entry(), resolved);
+
+        // The mount root already exists; a filesystem cannot express it as a
+        // parent entry plus a name, so answer EEXIST before dispatching.
+        if (string_equal(relative, "/"))
+            co_return -EEXIST;
+
+        auto result = co_await operation.instance()->mkfifo(relative, attributes);
 
         co_return result ? result.value : static_cast<long>(error_errno(result.error));
     }
@@ -2437,8 +2449,15 @@ namespace astia::fs {
         if (operation.instance()->read_only())
             co_return -EROFS;
 
-        auto result = co_await operation.instance()->symlink(
-            target, relative_path(*operation.entry(), resolved), attributes);
+        const char* relative = relative_path(*operation.entry(), resolved);
+
+        // The mount root already exists; a filesystem cannot express it as a
+        // parent entry plus a name, so answer EEXIST before dispatching.
+        if (string_equal(relative, "/"))
+            co_return -EEXIST;
+
+        auto result =
+            co_await operation.instance()->symlink(target, relative, attributes);
 
         co_return result ? result.value : static_cast<long>(error_errno(result.error));
     }
