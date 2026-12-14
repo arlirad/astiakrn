@@ -226,90 +226,192 @@ namespace astia::intel8265 {
                    static_cast<unsigned>(parsed.init.count));
         astia::log::flush();
 
-        const bool alive = _link.wait_alive();
+        _link.write(csr_int, 0xffffffff);
 
-        logs::info("alive=%d gp1=%x gp2=%x int=%x", alive ? 1 : 0,
-                   static_cast<unsigned>(_link.read(csr_ucode_drv_gp1)),
-                   static_cast<unsigned>(_link.read(csr_ucode_drv_gp2)),
-                   static_cast<unsigned>(_link.read(csr_int)));
+        if (!_link.wait_alive()) {
+            logs::error("INIT firmware did not signal ALIVE");
+            detach();
+
+            co_return -EIO;
+        }
+
+        // iwlwifi programs the scheduler from the ALIVE ISR, before the
+        // notification is processed.  SCD_SRAM_BASE_ADDR is still valid at
+        // that point, so read and apply it here rather than after the RX
+        // round trip.
+        astia::u32 early_scd_base = 0;
+
+        if (_link.grab_nic_access()) {
+            early_scd_base = _link.read_prph(scd_sram_base_addr);
+
+            _link.release_nic_access();
+        }
+
+        if (!_tx.start(early_scd_base)) {
+            logs::error("command queue start failed");
+            detach();
+
+            co_return -EIO;
+        }
+
+        alive_data init_alive;
+
+        const bool init_ok =
+            collect_alive(init_alive) && init_alive.status == alive_status_ok;
+
+        logs::info("init alive status=%x lmac=%u.%u error_tbl=%x scd=%x",
+                   static_cast<unsigned>(init_alive.status),
+                   static_cast<unsigned>(init_alive.lmac_major),
+                   static_cast<unsigned>(init_alive.lmac_minor),
+                   static_cast<unsigned>(init_alive.error_event_table),
+                   static_cast<unsigned>(init_alive.scd_base));
         astia::log::flush();
 
-        if (alive) {
-            rx_packet packet;
+        if (init_alive.error_event_table != 0 && _link.grab_nic_access()) {
+            astia::u32 words[16]{};
 
-            bool received = _rx.next(packet);
-
-            for (astia::u32 attempt = 0; attempt < 100 && !received; ++attempt) {
-                _link.delay(100);
-
-                received = _rx.next(packet);
+            if (_link.read_mem(init_alive.error_event_table, words, 16)) {
+                for (astia::usz index = 0; index < 16; ++index) {
+                    logs::info("err[%u]=%x", static_cast<unsigned>(index),
+                               static_cast<unsigned>(words[index]));
+                }
             }
 
-            if (received) {
-                logs::info("rx cmd=%x group=%x len=%u", packet.cmd, packet.group,
-                           static_cast<unsigned>(packet.length));
+            _link.release_nic_access();
+            astia::log::flush();
+        }
 
-                for (astia::usz index = 0; index < packet.payload_length && index < 8;
-                     ++index) {
-                    logs::info("  payload[%u]=%x", static_cast<unsigned>(index),
-                               static_cast<unsigned>(packet.payload[index]));
+        // Clear interrupt latches left from the INIT ALIVE before probing
+        // the command path, so the status after a send is meaningful.
+        _link.write(csr_fh_int_status, _link.read(csr_fh_int_status));
+        _link.write(csr_int, 0xffffffff);
+
+        u8  nvm[64]{};
+        u16 nvm_length = 0;
+        u16 nvm_status = 0;
+
+        if (read_nvm(nvm_section_sw, 0, static_cast<u16>(sizeof nvm),
+                     span<u8>(nvm, sizeof nvm), nvm_length, nvm_status)) {
+            logs::info("nvm sw status=%x length=%u first=%x %x %x %x",
+                       static_cast<unsigned>(nvm_status),
+                       static_cast<unsigned>(nvm_length), static_cast<unsigned>(nvm[0]),
+                       static_cast<unsigned>(nvm[1]), static_cast<unsigned>(nvm[2]),
+                       static_cast<unsigned>(nvm[3]));
+        }
+        else {
+            logs::info("scd_base before=%x after=%x",
+                       static_cast<unsigned>(_tx.scd_base_before()),
+                       static_cast<unsigned>(_tx.scd_base()));
+
+            if (_link.grab_nic_access()) {
+                astia::u32 context[2]{};
+
+                (void) _link.read_mem(_tx.scd_base() + scd_context_queue_offset(0),
+                                      context, 2);
+                logs::info("scd rdptr=%x wrptr=%x",
+                           static_cast<unsigned>(_link.read_prph(scd_queue_rdptr(0))),
+                           static_cast<unsigned>(_link.read_prph(scd_queue_wrptr(0))));
+                logs::info("scd en=%x active=%x ctx=%x %x cbbc=%x",
+                           static_cast<unsigned>(_link.read_prph(scd_en_ctrl)),
+                           static_cast<unsigned>(_link.read_prph(scd_active)),
+                           static_cast<unsigned>(context[0]),
+                           static_cast<unsigned>(context[1]),
+                           static_cast<unsigned>(_link.read(fh_mem_cbbc_queue(0))));
+                _link.release_nic_access();
+            }
+
+            logs::info("nvm sw read failed wrptr=%x fh=%x int=%x tssr=%x fh_err=%x",
+                       static_cast<unsigned>(_link.read(hbus_targ_wrptr)),
+                       static_cast<unsigned>(_link.read(csr_fh_int_status)),
+                       static_cast<unsigned>(_link.read(csr_int)),
+                       static_cast<unsigned>(_link.read(fh_tssr_tx_status_reg)),
+                       static_cast<unsigned>(_link.read(fh_tssr_tx_error_reg)));
+
+            if (_link.grab_nic_access()) {
+                logs::info("scd queue status=%x", static_cast<unsigned>(_link.read_prph(
+                                                      scd_queue_status_bits(0))));
+                _link.release_nic_access();
+            }
+        }
+
+        astia::log::flush();
+
+        const astia::u8 echo_payload[] = {0x41, 0x42, 0x43};
+
+        if (_tx.send(0x3, 0, span<const u8>(echo_payload, sizeof echo_payload))) {
+            rx_packet response;
+
+            bool replied = false;
+
+            for (astia::u32 attempt = 0; attempt < 2000 && !replied; ++attempt) {
+                if (!_rx.next(response)) {
+                    _link.delay(100);
+
+                    continue;
+                }
+
+                if (response.cmd == 0x3) {
+                    replied = true;
+
+                    logs::info("echo reply len=%u first=%x",
+                               static_cast<unsigned>(response.length),
+                               static_cast<unsigned>(response.payload[0]));
                 }
 
                 _rx.release();
             }
-            else {
-                logs::info("no rx frame: closed=%u buffer0=%x int=%x fh=%x",
-                           static_cast<unsigned>(_rx.closed_index()),
-                           static_cast<unsigned>(_rx.buffer_word(0)),
-                           static_cast<unsigned>(_link.read(csr_int)),
-                           static_cast<unsigned>(_link.read(csr_fh_int_status)));
 
-                astia::usz busy       = 0;
-                astia::usz first_busy = 0;
-                astia::u32 first_word = 0;
-
-                for (astia::usz index = 0; index < rx_queue_size; ++index) {
-                    const astia::u32 word = _rx.buffer_word(index);
-                    if (word == 0)
-                        continue;
-
-                    if (busy == 0) {
-                        first_busy = index;
-                        first_word = word;
-                    }
-
-                    ++busy;
-                }
-
-                logs::info("rx buffers busy=%u first=%u word=%x rssr=%x",
-                           static_cast<unsigned>(busy), static_cast<unsigned>(first_busy),
-                           static_cast<unsigned>(first_word),
-                           static_cast<unsigned>(_link.read(fh_mem_rssr_rx_status_reg)));
-
-                logs::info("dma rbd=%llx stts=%llx buf=%llx",
-                           static_cast<unsigned long long>(_rx.rbd_address()),
-                           static_cast<unsigned long long>(_rx.status_address()),
-                           static_cast<unsigned long long>(_rx.buffers_address()));
-
-                if (_link.grab_nic_access()) {
-                    logs::info(
-                        "cpu1=%x cpu2=%x pd=%x sec=%x",
-                        static_cast<unsigned>(_link.read_prph(prph_sb_cpu1_status)),
-                        static_cast<unsigned>(_link.read_prph(prph_sb_cpu2_status)),
-                        static_cast<unsigned>(_link.read_prph(prph_arc1_pd_status)),
-                        static_cast<unsigned>(_link.read_prph(prph_secondary_state)));
-                    _link.release_nic_access();
-                }
-
-                logs::info("rx regs rdptr=%x wptr=%x rbd_base=%x stts=%x cfg=%x",
-                           static_cast<unsigned>(_link.read(fh_rscsr_chnl0_rdptr)),
-                           static_cast<unsigned>(_link.read(fh_rscsr_chnl0_wptr)),
-                           static_cast<unsigned>(_link.read(fh_rscsr_chnl0_rbdcb_base)),
-                           static_cast<unsigned>(_link.read(fh_rscsr_chnl0_stts_wptr)),
-                           static_cast<unsigned>(_link.read(fh_mem_rcsr_chnl0_config)));
-            }
-
+            logs::info("echo replied=%d", replied ? 1 : 0);
             astia::log::flush();
+        }
+
+        if (!init_ok) {
+            logs::error("INIT ALIVE notification invalid");
+            detach();
+
+            co_return -EIO;
+        }
+
+        // The runtime image continues from the transport state INIT left.
+        _link.write(csr_int, 0xffffffff);
+        _link.enable_fw_load();
+
+        if (!loader.load(parsed.runtime)) {
+            logs::error("runtime firmware upload failed");
+            detach();
+
+            co_return -EIO;
+        }
+
+        logs::info("runtime firmware uploaded sections=%u",
+                   static_cast<unsigned>(parsed.runtime.count));
+        astia::log::flush();
+
+        if (!_link.wait_alive()) {
+            logs::error("runtime firmware did not signal ALIVE");
+            detach();
+
+            co_return -EIO;
+        }
+
+        alive_data runtime_alive;
+
+        const bool runtime_ok =
+            collect_alive(runtime_alive) && runtime_alive.status == alive_status_ok;
+
+        logs::info("runtime alive status=%x lmac=%u.%u error_tbl=%x scd=%x",
+                   static_cast<unsigned>(runtime_alive.status),
+                   static_cast<unsigned>(runtime_alive.lmac_major),
+                   static_cast<unsigned>(runtime_alive.lmac_minor),
+                   static_cast<unsigned>(runtime_alive.error_event_table),
+                   static_cast<unsigned>(runtime_alive.scd_base));
+        astia::log::flush();
+
+        if (!runtime_ok) {
+            logs::error("runtime ALIVE notification invalid");
+            detach();
+
+            co_return -EIO;
         }
 
         if (!astia::wifi::register_device(_radio)) {
@@ -335,6 +437,86 @@ namespace astia::intel8265 {
         detach();
 
         co_return astia::error_t::enone;
+    }
+
+    bool driver::collect_alive(alive_data& out) {
+        rx_packet packet;
+
+        for (u32 attempt = 0; attempt < 2000; ++attempt) {
+            if (!_rx.next(packet)) {
+                _link.delay(100);
+
+                continue;
+            }
+
+            const bool is_alive = packet.cmd == 1 && packet.group == 0;
+            const bool parsed =
+                is_alive &&
+                parse_alive(span<const u8>(packet.payload, packet.payload_length), out);
+
+            logs::info("rx cmd=%x group=%x len=%u", static_cast<unsigned>(packet.cmd),
+                       static_cast<unsigned>(packet.group),
+                       static_cast<unsigned>(packet.length));
+            astia::log::flush();
+
+            _rx.release();
+
+            if (parsed)
+                return true;
+        }
+
+        return false;
+    }
+
+    bool driver::read_nvm(u16 section, u16 offset, u16 length, span<u8> out,
+                          u16& returned, u16& status) {
+        u8 request[8]{};
+
+        request[0] = 0;
+        request[1] = 0;
+        request[2] = static_cast<u8>(section);
+        request[3] = static_cast<u8>(section >> 8);
+        request[4] = static_cast<u8>(offset);
+        request[5] = static_cast<u8>(offset >> 8);
+        request[6] = static_cast<u8>(length);
+        request[7] = static_cast<u8>(length >> 8);
+
+        if (!_tx.send(hcmd_nvm_access, 0, span<const u8>(request, sizeof request)))
+            return false;
+
+        rx_packet packet;
+
+        for (u32 attempt = 0; attempt < 2000; ++attempt) {
+            if (!_rx.next(packet)) {
+                _link.delay(100);
+
+                continue;
+            }
+
+            bool matched = packet.cmd == hcmd_nvm_access && packet.group == 0;
+
+            if (matched && packet.payload_length >= 8) {
+                returned = static_cast<u16>(packet.payload[4]) |
+                           static_cast<u16>(packet.payload[5]) << 8;
+                status = static_cast<u16>(packet.payload[6]) |
+                         static_cast<u16>(packet.payload[7]) << 8;
+
+                const usz copied = packet.payload_length - 8 < out.size()
+                                       ? packet.payload_length - 8
+                                       : out.size();
+
+                for (usz index = 0; index < copied; ++index) {
+                    out[index] = packet.payload[8 + index];
+                }
+            }
+
+            _rx.release();
+
+            if (matched)
+                return true;
+        }
+
+        return false;
     }
 
     void driver::detach() {
