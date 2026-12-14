@@ -45,7 +45,7 @@ namespace {
         sqe.length    = length;
         sqe.user_data = user_data;
 
-        return aio::dispatch::submit_io(slot, ring, sqe, io::direction::input, false);
+        return aio::registry::dispatch(slot, ring, sqe);
     }
 
     bool cancel(aio::ring::ring_slot& slot, astia_rings* ring, u64 target,
@@ -60,11 +60,6 @@ namespace {
     }
 
     void recycle(aio::ring::ring_slot& slot) {
-        for (u32 i = 0; i < aio::ring::parked_operation_slots; ++i) {
-            if (slot.park[i].used)
-                slot.park[i].entries.release();
-        }
-
         aio::test_support::release_parked(slot);
     }
 } // namespace
@@ -98,18 +93,24 @@ ASTIA_TEST(aio_cancel_releases_device_file_pending_entries) {
 
         ASTIA_CHECK(submit_parked_read(slot, &capture.ring, fd, buffer, sizeof buffer,
                                        user_data));
-        ASTIA_CHECK(slot.park[0].used);
-        ASTIA_CHECK(!slot.park[0].done);
+        ASTIA_CHECK(slot.detached_head != nullptr);
         ASTIA_CHECK(file.pending_requests() == 1);
 
+        // The cancel SQE completes itself first; the target's -ECANCELED is
+        // published when its parked request is re-driven and observes it.
         ASTIA_CHECK(cancel(slot, &capture.ring, user_data, 0x5000u + i));
+        ASTIA_CHECK(capture.count() == 1);
+        ASTIA_CHECK(capture.user_data(0) == 0x5000u + i);
+        ASTIA_CHECK(capture.result(0) == 0);
+
+        file.pending().service();
+
         ASTIA_CHECK(capture.count() == 2);
-        ASTIA_CHECK(capture.user_data(0) == user_data);
-        ASTIA_CHECK(capture.result(0) == -ECANCELED);
+        ASTIA_CHECK(capture.user_data(1) == user_data);
+        ASTIA_CHECK(capture.result(1) == -ECANCELED);
 
         capture.consume(capture.count());
 
-        ASTIA_CHECK(slot.park[0].done);
         ASTIA_CHECK(file.pending_requests() == 0);
 
         recycle(slot);
@@ -119,11 +120,11 @@ ASTIA_TEST(aio_cancel_releases_device_file_pending_entries) {
     // saturating at -EBUSY.
     ASTIA_CHECK(
         submit_parked_read(slot, &capture.ring, fd, buffer, sizeof buffer, 0x6000));
-    ASTIA_CHECK(slot.park[0].used);
-    ASTIA_CHECK(!slot.park[0].done);
+    ASTIA_CHECK(slot.detached_head != nullptr);
     ASTIA_CHECK(file.pending_requests() == 1);
 
     ASTIA_CHECK(cancel(slot, &capture.ring, 0x6000, 0x7000));
+    file.pending().service();
     capture.consume(capture.count());
 
     ASTIA_CHECK(file.pending_requests() == 0);
