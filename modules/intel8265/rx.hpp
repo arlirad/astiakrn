@@ -50,9 +50,11 @@ namespace astia::intel8265 {
         /// Diagnostics: the index the firmware last closed and one word of a
         /// receive buffer.
         u32 closed_index() const;
+
         u32 read_index() const {
             return _read;
         }
+
         u32 buffer_word(usz index) const;
 
         u64 rbd_address() const {

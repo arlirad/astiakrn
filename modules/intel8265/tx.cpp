@@ -59,8 +59,7 @@ namespace astia::intel8265 {
         _bc_host[bc_dup * 4]     = static_cast<u8>(bc_entry);
         _bc_host[bc_dup * 4 + 1] = static_cast<u8>(bc_entry >> 8);
 
-        const u32 address =
-            static_cast<u32>(_cmd_device + _write_ptr * cmd_slot_bytes);
+        const u32 address = static_cast<u32>(_cmd_device + _write_ptr * cmd_slot_bytes);
         const u32 hi      = (static_cast<u32>(_cmd_device >> 32) & dma_hi_mask) |
                        (static_cast<u32>(length) << 4);
 

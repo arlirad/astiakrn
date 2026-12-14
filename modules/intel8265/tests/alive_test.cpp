@@ -21,11 +21,11 @@ namespace {
     void test_parse() {
         u8 payload[52]{};
 
-        payload[0] = 0xfe;
-        payload[1] = 0xca;
-        payload[4] = 36;
-        payload[8] = 0x44;
-        payload[9] = 0xe8;
+        payload[0]  = 0xfe;
+        payload[1]  = 0xca;
+        payload[4]  = 36;
+        payload[8]  = 0x44;
+        payload[9]  = 0xe8;
         payload[10] = 0xc8;
         payload[20] = 0x6c;
         payload[21] = 0x3a;
@@ -48,8 +48,9 @@ namespace {
     }
 
     void test_short() {
-        const u8    payload[10]{};
-        alive_data  data;
+        const u8 payload[10]{};
+
+        alive_data data;
 
         check(!parse_alive(span<const u8>(payload, sizeof payload), data),
               "a short alive payload is rejected");
