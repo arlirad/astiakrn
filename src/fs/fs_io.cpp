@@ -372,7 +372,10 @@ namespace astia::fs {
 
                     const long result = target->submit(request);
 
-                    if (result == 0 && !request.complete()) {
+                    // 0 means accepted but not finished; -EBUSY means the
+                    // device has no slot yet.  Both hand the request to the
+                    // target's readiness path, which re-drives it in order.
+                    if ((result == 0 || result == -EBUSY) && !request.complete()) {
                         request.end_device();
 
                         if (!target->pending().park(request)) {
