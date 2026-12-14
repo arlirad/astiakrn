@@ -71,9 +71,9 @@ namespace astia::io::aio::operations {
             astia_stat result{};
 
             auto publish = [&view](const astia_stat& value) -> long {
-                if (!memory::copy_out_for(
-                        proc::current_process(),
-                        span<u8>::bytes(view.out(), sizeof value), &value))
+                if (!memory::copy_out_for(proc::current_process(),
+                                          span<u8>::bytes(view.out(), sizeof value),
+                                          &value))
                     return -EFAULT;
 
                 return 0;
