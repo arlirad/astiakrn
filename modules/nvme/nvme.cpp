@@ -1312,7 +1312,9 @@ namespace {
             astia::u64             physical = 0;
             astia::proc::user_pin* token    = nullptr;
 
-            if (!astia::proc::pin_user_write(buffer, length, &physical, &token)) {
+            // The block cache hands this path kernel buffers as well as
+            // user ranges; the range check keeps the two apart.
+            if (!astia::proc::pin_user_write(buffer, length, &physical, &token, true)) {
                 end_sync(cid);
 
                 return -14;
@@ -1360,7 +1362,7 @@ namespace {
                 sync_request* done = find_sync(cid);
 
                 if (done == nullptr ||
-                    !astia::proc::copy_out(buffer, length, done->bounce.data()))
+                    !astia::proc::copy_out(buffer, length, done->bounce.data(), true))
                     result = -14;
             }
 
@@ -1386,7 +1388,7 @@ namespace {
             astia::u64             physical = 0;
             astia::proc::user_pin* token    = nullptr;
 
-            if (!astia::proc::pin_user_read(buffer, length, &physical, &token)) {
+            if (!astia::proc::pin_user_read(buffer, length, &physical, &token, true)) {
                 end_sync(cid);
 
                 return -14;
@@ -1613,9 +1615,6 @@ namespace {
         }
 
         long submit(astia::io::request& request) override {
-            const long valid = validate_request(request);
-            if (valid != 0)
-                return valid;
             if (request.device_state() == this) {
                 _value.owner->poll_async(request);
 
@@ -1630,6 +1629,12 @@ namespace {
             }
             if (request.device_state() != nullptr)
                 return -16;
+            const long cached = serve_cached(request);
+            if (cached != 0)
+                return cached;
+            const long valid = validate_request(request);
+            if (valid != 0)
+                return valid;
             request.device_state(this);
             const int result = _value.owner->submit_async(_value, request);
             if (result < 0) {

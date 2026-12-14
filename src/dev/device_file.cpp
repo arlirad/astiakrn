@@ -22,7 +22,25 @@ namespace astia::dev {
         owner_release_hook = release;
     }
 
+    core::task<i64> device_file::sync(core::cltoken) {
+        device* value = begin_operation();
+        if (value == nullptr)
+            co_return -ENODEV;
+
+        const long result = value->flush();
+
+        end_operation();
+
+        co_return result;
+    }
+
     device_file::~device_file() {
+        // Last close: give the device a chance to write back buffered data
+        // before its object can go away.
+        if (owner_ &&
+            !astia::atomic_ref<bool>(detached_).load(astia::memory_order::acquire))
+            (void) owner_->flush();
+
         // The device object may be the last reference to module-instantiated
         // code; destroy it while the image reference is still held.
         owner_ = {};
@@ -361,7 +379,6 @@ namespace astia::dev {
     mm::shptr<device_file> make_device_file(const mm::shptr<device>& device,
                                             hw::owner_id             owner) {
         auto file = mm::share<device_file>(device);
-
         if (!file)
             return {};
 

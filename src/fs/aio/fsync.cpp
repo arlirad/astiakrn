@@ -14,7 +14,9 @@ namespace astia::io::aio::operations {
             if (!handle)
                 co_return -EBADF;
 
-            if (!handle->mode().is_regular())
+            const auto mode = handle->mode();
+
+            if (!mode.is_regular() && !mode.is_block_device())
                 co_return -EINVAL;
 
             co_return static_cast<i32>(handle->sync());
