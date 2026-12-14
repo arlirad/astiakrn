@@ -3,7 +3,9 @@
 
 #include "test.hpp"
 
+#include <atomic>
 #include <cstring>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -39,8 +41,8 @@ namespace {
         writable_blkdev() : blkdev("writable", 128, 2), storage_(128, 0) {}
 
         std::vector<astia::u8> storage_;
-        unsigned               read_calls_  = 0;
-        unsigned               write_calls_ = 0;
+        std::atomic<unsigned>  read_calls_{0};
+        std::atomic<unsigned>  write_calls_{0};
 
         private:
         long read_blocks(void* buffer, astia::u32 length, astia::u64 offset) override {
@@ -206,4 +208,63 @@ ASTIA_TEST(blkdev_submit_writes_partial_request_through_the_cache) {
     ASTIA_CHECK(device.storage_[3] == 'p');
     ASTIA_CHECK(device.storage_[4] == 'q');
     ASTIA_CHECK(device.storage_[5] == 'r');
+}
+
+ASTIA_TEST(blkdev_concurrent_partial_writes_on_one_block) {
+    writable_blkdev device;
+
+    std::atomic<bool> failed{false};
+
+    auto writer = [&device, &failed](unsigned offset, char value) {
+        for (unsigned i = 0; i < 2000; ++i) {
+            if (device.write(&value, 1, offset) != 1)
+                failed = true;
+        }
+    };
+
+    std::thread first(writer, 0, 'a');
+    std::thread second(writer, 1, 'b');
+
+    first.join();
+    second.join();
+
+    ASTIA_CHECK(!failed.load());
+
+    device.flush();
+
+    ASTIA_CHECK(device.storage_[0] == 'a');
+    ASTIA_CHECK(device.storage_[1] == 'b');
+}
+
+ASTIA_TEST(blkdev_concurrent_writes_across_cache_capacity) {
+    writable_blkdev device;
+
+    constexpr unsigned workers_count = 8;
+    constexpr unsigned blocks        = 64;
+
+    std::atomic<bool>        failed{false};
+    std::vector<std::thread> workers;
+
+    for (unsigned worker = 0; worker < workers_count; ++worker) {
+        workers.emplace_back([&device, &failed, worker] {
+            for (unsigned block = worker; block < blocks; block += workers_count) {
+                const char value = static_cast<char>(block + 1);
+
+                if (device.write(&value, 1, block * 2) != 1)
+                    failed = true;
+            }
+        });
+    }
+
+    for (std::thread& worker : workers) {
+        worker.join();
+    }
+
+    ASTIA_CHECK(!failed.load());
+
+    device.flush();
+
+    for (unsigned block = 0; block < blocks; ++block) {
+        ASTIA_CHECK(device.storage_[block * 2] == static_cast<astia::u8>(block + 1));
+    }
 }
