@@ -86,6 +86,7 @@ namespace astia::intel8265 {
         pcie_platform              _platform;
         transport                  _link{_platform};
         astia::mm::dma_buffer      _keep_warm;
+        astia::mm::dma_buffer      _rx_scratch;
         kernel_dma_regions         _rx_dma;
         rx_queue                   _rx{_link, _rx_dma};
         tx_queue                   _tx{_link, _rx_dma};

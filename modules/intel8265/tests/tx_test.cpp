@@ -134,6 +134,10 @@ namespace {
         check(queue.send(0x3, 0, span<const u8>()), "second command is queued");
         check(hardware.registers[hbus_targ_wrptr / 4] == 2, "write pointer advances");
         check((tfd + tx_queue::tfd_bytes)[3] == 1, "the next TFD is used");
+
+        queue.reclaim();
+        check(hardware.prph_value(scd_queue_rdptr(tx_queue::queue_id)) == 1,
+              "reclaim advances the scheduler read pointer");
     }
 
     void test_failure() {

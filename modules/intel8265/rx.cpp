@@ -85,10 +85,55 @@ namespace astia::intel8265 {
     }
 
     void rx_queue::release() {
+        advance();
+    }
+
+    void rx_queue::advance() {
         _read  = (_read + 1) % rx_queue_size;
         _write = (_write + 1) % rx_queue_size;
 
         _link.write(fh_rscsr_chnl0_wptr, _write & ~u32{7});
+    }
+
+    bool rx_queue::next_frame(span<u8> out, rx_packet& packet) {
+        const u32 closed = read_le16(_status_host.data()) & 0xfff;
+        if (closed == _read)
+            return false;
+
+        const u8* first = _buffers_host.data() + _read * rx_buffer_bytes;
+
+        const u32 length = read_le32(first) & fh_frame_size_mask;
+
+        if (length < 8 || length > out.size())
+            return false;
+
+        usz copied = 0;
+
+        while (copied < length) {
+            const u8* buffer = _buffers_host.data() + _read * rx_buffer_bytes;
+
+            const usz remaining = length - copied;
+            const usz chunk = remaining < rx_buffer_bytes ? remaining : rx_buffer_bytes;
+
+            for (usz index = 0; index < chunk; ++index) {
+                out[copied + index] = buffer[index];
+            }
+
+            copied += chunk;
+
+            advance();
+
+            if (copied < length && (read_le16(_status_host.data()) & 0xfff) == _read)
+                return false;
+        }
+
+        packet.cmd            = out[4];
+        packet.group          = out[5];
+        packet.length         = static_cast<u16>(length);
+        packet.payload        = out.data() + 8;
+        packet.payload_length = length - 8;
+
+        return true;
     }
 
     bool rx_queue::allocate() {

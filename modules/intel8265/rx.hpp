@@ -39,6 +39,11 @@ namespace astia::intel8265 {
         /// the ring is empty.
         bool next(rx_packet& packet);
 
+        /// Copy the next frame into `out`, following it across as many RBs as
+        /// its length needs, and consume those RBs.  `packet.payload` points
+        /// into `out`.
+        bool next_frame(span<u8> out, rx_packet& packet);
+
         /// Return the buffer described by the last next() to the ring.
         void release();
 
@@ -61,6 +66,7 @@ namespace astia::intel8265 {
 
         private:
         bool allocate();
+        void advance();
         void fill_rbds();
         bool program_hardware();
         bool publish_write_pointer();
