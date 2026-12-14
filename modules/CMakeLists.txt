@@ -29,6 +29,7 @@ add_subdirectory(tcp)
 add_subdirectory(eth)
 add_subdirectory(ext4)
 add_subdirectory(fat32)
+add_subdirectory(intel8265)
 add_subdirectory(wifi)
 
 if(ASTIA_BUILD_TESTS)
@@ -43,6 +44,11 @@ if(ASTIA_BUILD_TESTS)
             nvme_async_target
             virtio_blk_unit_target
             wifi_unit_target
+            intel8265_unit_target
+            intel8265_transport_unit_target
+            intel8265_firmware_loader_unit_target
+            intel8265_rx_unit_target
+            intel8265_tx_unit_target
             virtio_blk_teardown_target
             virtio_blk_start_target
             virtio_blk_async_error_target

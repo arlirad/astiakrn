@@ -19,7 +19,7 @@ namespace astia::wifi {
             if (source == nullptr)
                 return;
 
-            while (length + 1 < capacity && source[length] != '\0') {
+            while (static_cast<usz>(length) + 1 < capacity && source[length] != '\0') {
                 destination[length] = source[length];
 
                 ++length;
