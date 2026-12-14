@@ -3,3 +3,4 @@ __pycache__/
 
 # Fallback for build-<name> artifacts created before the source-tree guard.
 /build-*/
+.ccache/
