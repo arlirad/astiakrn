@@ -2456,7 +2456,8 @@ namespace astia::fs {
         if (string_equal(relative, "/"))
             co_return -EEXIST;
 
-        auto result = co_await operation.instance()->symlink(target, relative, attributes);
+        auto result =
+            co_await operation.instance()->symlink(target, relative, attributes);
 
         co_return result ? result.value : static_cast<long>(error_errno(result.error));
     }
