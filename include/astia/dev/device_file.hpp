@@ -11,7 +11,8 @@ namespace astia::dev {
                         public fs::readable,
                         public fs::writable,
                         public fs::pollable,
-                        public fs::ioctlable {
+                        public fs::ioctlable,
+                        public fs::syncable {
         public:
         constexpr explicit device_file(device* device) : borrowed_(device) {}
 
@@ -45,6 +46,10 @@ namespace astia::dev {
             return *this;
         }
 
+        optional<fs::syncable&> as_syncable() override {
+            return *this;
+        }
+
         void detach();
         /// Release this file's parked-entry bookkeeping for `request`.  The
         /// engine calls it from the cancellation itself, so a cancelled
@@ -64,6 +69,7 @@ namespace astia::dev {
         u32             poll(u32 events, u32 flags) override;
         core::task<i64> ioctl(u64 request, void* argp, usz size,
                               core::cltoken token) override;
+        core::task<i64> sync(core::cltoken token) override;
         long            acquire_controlling_terminal(i32 group) override;
         long            size() const override;
         u32             block_size() const override;

@@ -118,6 +118,9 @@ add_library(astia_test_support STATIC
         support/interrupts_host.cpp
         support/platform_host.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/io/request_queue.cpp
+        # arch layout constants referenced by inline kernel headers (e.g.
+        # kernel_span_ok's kernel_base) that tests include.
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp
         support/task_runtime_host.cpp
 )
 set_source_files_properties(support/main.cpp
@@ -831,10 +834,12 @@ target_include_directories(astia_pseudo_test PRIVATE ${ASTIA_KERNEL_SOURCE_DIR}/
 
 astia_add_host_test(astia_blkdev_test
         blkdev_test.cpp
+        support/interrupts_host.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp)
 target_include_directories(astia_blkdev_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev)
+target_link_libraries(astia_blkdev_test PRIVATE Threads::Threads)
 
 astia_add_host_test(astia_device_class_names_test
         device_class_names_test.cpp)
