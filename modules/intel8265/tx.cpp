@@ -15,15 +15,16 @@ namespace astia::intel8265 {
     } // namespace
 
     namespace {
-        constexpr usz cmd_buffer_bytes = 1024;
+        constexpr usz cmd_slot_bytes   = 256;
+        constexpr usz cmd_buffer_bytes = tx_queue::slots * cmd_slot_bytes;
         constexpr u32 dma_hi_mask      = 0xf;
     } // namespace
 
     bool tx_queue::send(u8 cmd, u8 group, span<const u8> payload) {
-        if (_cmd_host.empty() || payload.size() + 4 > _cmd_host.size())
+        if (_cmd_host.empty() || payload.size() + 4 > cmd_slot_bytes)
             return false;
 
-        u8* header = _cmd_host.data();
+        u8* header = _cmd_host.data() + _write_ptr * cmd_slot_bytes;
 
         header[0] = cmd;
         header[1] = group;
@@ -58,7 +59,8 @@ namespace astia::intel8265 {
         _bc_host[bc_dup * 4]     = static_cast<u8>(bc_entry);
         _bc_host[bc_dup * 4 + 1] = static_cast<u8>(bc_entry >> 8);
 
-        const u32 address = static_cast<u32>(_cmd_device);
+        const u32 address =
+            static_cast<u32>(_cmd_device + _write_ptr * cmd_slot_bytes);
         const u32 hi      = (static_cast<u32>(_cmd_device >> 32) & dma_hi_mask) |
                        (static_cast<u32>(length) << 4);
 

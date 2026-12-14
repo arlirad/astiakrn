@@ -94,6 +94,20 @@ astia_add_host_unit(
 
 add_custom_target(intel8265_tx_unit_target ALL DEPENDS ${ASTIA_INTEL8265_TX_UNIT})
 
+set(ASTIA_INTEL8265_ALIVE_UNIT ${CMAKE_CURRENT_BINARY_DIR}/intel8265_alive_unit)
+
+astia_add_host_unit(
+        OUTPUT ${ASTIA_INTEL8265_ALIVE_UNIT}
+        COMPILE_OPTIONS
+                -std=c++20 -Wall -Wextra -Werror -pedantic
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${CMAKE_CURRENT_SOURCE_DIR}
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/alive_test.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/alive.cpp
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/alive.hpp)
+
+add_custom_target(intel8265_alive_unit_target ALL DEPENDS ${ASTIA_INTEL8265_ALIVE_UNIT})
+
 if(ASTIA_BUILD_TESTS)
     add_test(NAME intel8265_unit COMMAND ${ASTIA_INTEL8265_UNIT})
     astia_add_test_label(intel8265_unit "module;intel8265;host;deterministic")
@@ -118,6 +132,10 @@ if(ASTIA_BUILD_TESTS)
     add_test(NAME intel8265_tx_unit COMMAND ${ASTIA_INTEL8265_TX_UNIT})
     astia_add_test_label(intel8265_tx_unit "module;intel8265;host;deterministic")
     astia_add_test_label(intel8265_tx_unit "sanitizer-host")
+
+    add_test(NAME intel8265_alive_unit COMMAND ${ASTIA_INTEL8265_ALIVE_UNIT})
+    astia_add_test_label(intel8265_alive_unit "module;intel8265;host;deterministic")
+    astia_add_test_label(intel8265_alive_unit "sanitizer-host")
 endif()
 
 # The PCI driver is compiled by a literal add_custom_command: the kernel
