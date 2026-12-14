@@ -118,6 +118,9 @@ add_library(astia_test_support STATIC
         support/interrupts_host.cpp
         support/platform_host.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/io/request_queue.cpp
+        # arch layout constants referenced by inline kernel headers (e.g.
+        # kernel_span_ok's kernel_base) that tests include.
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp
         support/task_runtime_host.cpp
 )
 set_source_files_properties(support/main.cpp
