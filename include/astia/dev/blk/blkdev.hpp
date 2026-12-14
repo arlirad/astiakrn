@@ -15,7 +15,7 @@ namespace astia::dev::blk {
     ///
     /// Raw device files accept arbitrary byte ranges while the hardware
     /// underneath moves whole blocks.  The byte-range merging lives in the
-    /// shared block_cache (block_cache.hpp): every device, and every open of
+    /// shared cache (cache.hpp): every device, and every open of
     /// it, sees one coherent cache with one capacity limit.
     class blkdev : public device {
         public:
@@ -80,7 +80,7 @@ namespace astia::dev::blk {
         }
 
         private:
-        friend class block_cache;
+        friend class cache;
 
         long validate_bounds(const void* buffer, u32 length, u64 offset) const;
         long validate(const void* buffer, u32 length, u64 offset) const;

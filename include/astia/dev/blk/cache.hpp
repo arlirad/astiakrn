@@ -30,13 +30,13 @@ namespace astia::dev::blk {
     /// all devices: the capacity is the single place the memory budget is
     /// enforced, and entries are keyed by device so a device's flush never
     /// touches another's blocks.
-    class block_cache {
+    class cache {
         public:
-        block_cache()                              = default;
-        block_cache(const block_cache&)            = delete;
-        block_cache& operator=(const block_cache&) = delete;
+        cache()                        = default;
+        cache(const cache&)            = delete;
+        cache& operator=(const cache&) = delete;
 
-        static block_cache& shared();
+        static cache& shared();
 
         /// Cached blocks across all devices.
         static constexpr usz capacity = 64;

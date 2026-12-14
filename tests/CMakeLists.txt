@@ -385,7 +385,7 @@ astia_add_test_label(astia_atomic_test "deterministic;core")
 astia_add_host_test(astia_partition_test
         partition_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/partitions.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/block_cache.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp)
 target_compile_options(astia_partition_test PRIVATE -ffunction-sections -fdata-sections)
@@ -680,7 +680,7 @@ astia_add_host_test(astia_aio_filesystem_test
 astia_add_host_test(astia_aio_device_file_cancel_test
         aio_device_file_cancel_test.cpp ${ASTIA_AIO_REGISTRY_TEST_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/block_cache.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp)
 astia_add_host_test(astia_aio_readiness_test
@@ -839,7 +839,7 @@ astia_add_host_test(astia_blkdev_test
         support/interrupts_host.cpp
         support/resume_queue_host.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/block_cache.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp)
 target_include_directories(astia_blkdev_test PRIVATE
@@ -852,7 +852,7 @@ astia_add_host_test(astia_device_class_names_test
 astia_add_host_test(astia_device_test
         device_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/block_cache.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/fs_io.cpp
@@ -1436,7 +1436,7 @@ add_executable(astia_initrd_fs_test
         support/device_ready_host.cpp
         support/pty_vfs_host.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/block_cache.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -1511,7 +1511,7 @@ astia_add_arena_test(astia_module_device_file_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mod/exports.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/driver.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/block_cache.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -1935,7 +1935,7 @@ astia_add_arena_test(astia_ext4_vfs_test
         ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/module_main.cpp
         ${ASTIA_MODULES_SOURCE_DIR}/devfs/devfs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/block_cache.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -1962,7 +1962,7 @@ astia_add_arena_test(astia_fat_vfs_test
         ${ASTIA_MODULES_SOURCE_DIR}/fat32/module_main.cpp
         ${ASTIA_MODULES_SOURCE_DIR}/devfs/devfs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/block_cache.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -2014,7 +2014,7 @@ add_executable(astia_ext4_rw_vfs_test
         ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/reader.cpp
         ${ASTIA_MODULES_SOURCE_DIR}/devfs/devfs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/block_cache.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -2065,7 +2065,7 @@ add_executable(astia_ext4_sparse_test
         ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/reader.cpp
         ${ASTIA_MODULES_SOURCE_DIR}/devfs/devfs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/block_cache.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -2202,7 +2202,7 @@ astia_add_arena_test(astia_devfs_tty_test
         devfs_tty_test.cpp
         ${ASTIA_MODULES_SOURCE_DIR}/devfs/devfs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/block_cache.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -2223,7 +2223,7 @@ astia_add_arena_test(astia_devfs_device_permissions_test
         devfs_device_permissions_test.cpp
         ${ASTIA_MODULES_SOURCE_DIR}/devfs/devfs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/block_cache.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -2276,7 +2276,7 @@ target_include_directories(astia_pty_vfs_test PRIVATE ${ASTIA_KERNEL_SOURCE_DIR}
 astia_add_arena_test(astia_tmpfs_readdir_test
         tmpfs_readdir_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/block_cache.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -2294,7 +2294,7 @@ astia_add_test_label(astia_tmpfs_readdir_test "sanitizer-host-partial")
 astia_add_arena_test(astia_fs_mount_rename_test
         fs_mount_rename_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/block_cache.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -2307,7 +2307,7 @@ target_link_libraries(astia_fs_mount_rename_test PRIVATE fs)
 astia_add_arena_test(astia_fs_pivot_root_test
         fs_pivot_root_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/block_cache.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -2325,7 +2325,7 @@ astia_add_test_label(astia_fs_mount_rename_test "sanitizer-host-partial")
 astia_add_arena_test(astia_tmpfs_timestamps_test
         tmpfs_timestamps_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/block_cache.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -2343,7 +2343,7 @@ astia_add_test_label(astia_tmpfs_timestamps_test "sanitizer-host-partial")
 astia_add_arena_test(astia_tmpfs_ownership_test
         tmpfs_ownership_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/block_cache.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -2361,7 +2361,7 @@ astia_add_test_label(astia_tmpfs_ownership_test "sanitizer-host-partial")
 astia_add_arena_test(astia_overlay_fs_test
         overlay_fs_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/block_cache.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -2379,7 +2379,7 @@ astia_add_test_label(astia_overlay_fs_test "sanitizer-host-partial")
 astia_add_arena_test(astia_tmpfs_create_test
         tmpfs_create_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/block_cache.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -2397,7 +2397,7 @@ astia_add_test_label(astia_tmpfs_create_test "sanitizer-host-partial")
 astia_add_arena_test(astia_tmpfs_sparse_test
         tmpfs_sparse_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/block_cache.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -2415,7 +2415,7 @@ astia_add_test_label(astia_tmpfs_sparse_test "sanitizer-host-partial")
 astia_add_arena_test(astia_tmpfs_shared_memory_test
         tmpfs_shared_memory_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/block_cache.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp

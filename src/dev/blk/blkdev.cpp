@@ -1,10 +1,10 @@
 #include <astia/api/errno.h>
 #include <astia/dev/blk/blkdev.hpp>
-#include <astia/dev/blk/block_cache.hpp>
+#include <astia/dev/blk/cache.hpp>
 
 namespace astia::dev::blk {
     blkdev::~blkdev() {
-        block_cache::shared().release(*this);
+        cache::shared().release(*this);
     }
 
     long blkdev::write_blocks(const void*, u32, u64) {
@@ -40,7 +40,7 @@ namespace astia::dev::blk {
         if (length == 0)
             return 0;
 
-        return block_cache::shared().read(*this, buffer, length, offset);
+        return cache::shared().read(*this, buffer, length, offset);
     }
 
     long blkdev::write(const void* buffer, u32 length, u64 offset) {
@@ -51,7 +51,7 @@ namespace astia::dev::blk {
         if (length == 0)
             return 0;
 
-        return block_cache::shared().write(*this, buffer, length, offset);
+        return cache::shared().write(*this, buffer, length, offset);
     }
 
     long blkdev::submit(io::request& request) {
@@ -67,16 +67,16 @@ namespace astia::dev::blk {
     }
 
     long blkdev::serve_cached(io::request& request) {
-        return block_cache::shared().serve(*this, request);
+        return cache::shared().serve(*this, request);
     }
 
     long blkdev::flush() {
-        return block_cache::shared().flush(*this);
+        return cache::shared().flush(*this);
     }
 
     void blkdev::configure_geometry(u64 size_bytes, u32 block_size) {
         if (block_size != block_size_)
-            block_cache::shared().configure(*this);
+            cache::shared().configure(*this);
 
         size_bytes_ = size_bytes;
         block_size_ = block_size;

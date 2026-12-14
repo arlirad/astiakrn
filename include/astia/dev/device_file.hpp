@@ -1,7 +1,7 @@
 #pragma once
 
 #include <astia/core/spinlock.hpp>
-#include <astia/dev/blk/block_cache.hpp>
+#include <astia/dev/blk/cache.hpp>
 #include <astia/dev/device.hpp>
 #include <astia/fs.hpp>
 #include <astia/hw/driver.hpp>

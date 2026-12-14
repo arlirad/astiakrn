@@ -315,7 +315,7 @@ namespace astia::dev {
 
                 cache_io io(*this, where.offset - position);
 
-                auto result = co_await blk::block_cache::shared().read_async(
+                auto result = co_await blk::cache::shared().read_async(
                     *where.device, entry.data, static_cast<u32>(entry.length),
                     where.offset, io, token);
 
@@ -380,7 +380,7 @@ namespace astia::dev {
 
                 cache_io io(*this, where.offset - position);
 
-                auto result = co_await blk::block_cache::shared().write_async(
+                auto result = co_await blk::cache::shared().write_async(
                     *where.device, entry.data, static_cast<u32>(entry.length),
                     where.offset, io, token);
 

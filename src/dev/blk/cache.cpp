@@ -2,7 +2,7 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/dev/blk/blkdev.hpp>
-#include <astia/dev/blk/block_cache.hpp>
+#include <astia/dev/blk/cache.hpp>
 
 #include <new>
 
@@ -14,14 +14,14 @@ namespace astia::dev::blk {
             }
         }
 
-        constinit block_cache shared_cache;
+        constinit cache shared_cache;
     } // namespace
 
-    block_cache& block_cache::shared() {
+    cache& cache::shared() {
         return shared_cache;
     }
 
-    long block_cache::read(blkdev& device, void* buffer, u32 length, u64 offset) {
+    long cache::read(blkdev& device, void* buffer, u32 length, u64 offset) {
         const u32 block_size = device.block_size();
         if (block_size == 0)
             return -EINVAL;
@@ -40,7 +40,7 @@ namespace astia::dev::blk {
         return transfer(device, buffer, length, offset, false);
     }
 
-    long block_cache::write(blkdev& device, const void* buffer, u32 length, u64 offset) {
+    long cache::write(blkdev& device, const void* buffer, u32 length, u64 offset) {
         const u32 block_size = device.block_size();
         if (block_size == 0)
             return -EINVAL;
@@ -59,7 +59,7 @@ namespace astia::dev::blk {
         return transfer(device, const_cast<void*>(buffer), length, offset, true);
     }
 
-    bool block_cache::overlapping(blkdev& device, u64 offset, u32 length) const {
+    bool cache::overlapping(blkdev& device, u64 offset, u32 length) const {
         const u32 block_size = device.block_size();
 
         if (block_size == 0 || length == 0)
@@ -79,7 +79,7 @@ namespace astia::dev::blk {
         return false;
     }
 
-    long block_cache::serve(blkdev& device, io::request& request) {
+    long cache::serve(blkdev& device, io::request& request) {
         // The cache's own block I/O must not re-enter it: the entry it is
         // loading or writing back is busy and would spin forever.
         if (request.uncached() || !device.cache_enabled_)
@@ -120,8 +120,8 @@ namespace astia::dev::blk {
         return transfer(device, buffer, length, offset, write);
     }
 
-    long block_cache::transfer(blkdev& device, void* buffer, u32 length, u64 offset,
-                               bool write) {
+    long cache::transfer(blkdev& device, void* buffer, u32 length, u64 offset,
+                         bool write) {
         auto* bytes = static_cast<u8*>(buffer);
 
         const u32 block_size = device.block_size();
@@ -198,7 +198,7 @@ namespace astia::dev::blk {
         return static_cast<long>(length);
     }
 
-    long block_cache::acquire(blkdev& device, u64 index, cached_block*& entry) {
+    long cache::acquire(blkdev& device, u64 index, cached_block*& entry) {
         const u32 block_size = device.block_size();
 
         while (true) {
@@ -311,7 +311,7 @@ namespace astia::dev::blk {
         }
     }
 
-    long block_cache::write_back(cached_block& entry) {
+    long cache::write_back(cached_block& entry) {
         blkdev* device = entry.device;
 
         const u64 block      = entry.block;
@@ -334,14 +334,14 @@ namespace astia::dev::blk {
         return 0;
     }
 
-    void block_cache::drop(cached_block& entry) {
+    void cache::drop(cached_block& entry) {
         entry.device = nullptr;
         entry.block  = no_block;
         entry.valid  = false;
         entry.dirty  = false;
     }
 
-    long block_cache::flush(blkdev& device) {
+    long cache::flush(blkdev& device) {
         while (true) {
             cached_block* target = nullptr;
 
@@ -382,7 +382,7 @@ namespace astia::dev::blk {
         }
     }
 
-    long block_cache::flush_overlapping(blkdev& device, u64 offset, u32 length) {
+    long cache::flush_overlapping(blkdev& device, u64 offset, u32 length) {
         if (length == 0)
             return 0;
 
@@ -438,7 +438,7 @@ namespace astia::dev::blk {
         }
     }
 
-    void block_cache::release(blkdev& device) {
+    void cache::release(blkdev& device) {
         (void) flush(device);
 
         while (true) {
@@ -468,7 +468,7 @@ namespace astia::dev::blk {
         }
     }
 
-    void block_cache::configure(blkdev& device) {
+    void cache::configure(blkdev& device) {
         (void) flush(device);
 
         arch::interrupt_spinlock_guard guard(_lock);
@@ -479,9 +479,8 @@ namespace astia::dev::blk {
         }
     }
 
-    core::task<long> block_cache::read_async(blkdev& device, void* buffer, u32 length,
-                                             u64 offset, block_io& io,
-                                             core::cltoken token) {
+    core::task<long> cache::read_async(blkdev& device, void* buffer, u32 length,
+                                       u64 offset, block_io& io, core::cltoken token) {
         const u32 block_size = device.block_size();
 
         if (block_size == 0 || offset > device.size_bytes() ||
@@ -515,9 +514,8 @@ namespace astia::dev::blk {
         co_return result.value;
     }
 
-    core::task<long> block_cache::write_async(blkdev& device, const void* buffer,
-                                              u32 length, u64 offset, block_io& io,
-                                              core::cltoken token) {
+    core::task<long> cache::write_async(blkdev& device, const void* buffer, u32 length,
+                                        u64 offset, block_io& io, core::cltoken token) {
         const u32 block_size = device.block_size();
 
         if (block_size == 0 || offset > device.size_bytes() ||
@@ -551,9 +549,9 @@ namespace astia::dev::blk {
         co_return result.value;
     }
 
-    core::task<long> block_cache::transfer_async(blkdev& device, void* buffer, u32 length,
-                                                 u64 offset, bool write, block_io& io,
-                                                 core::cltoken token) {
+    core::task<long> cache::transfer_async(blkdev& device, void* buffer, u32 length,
+                                           u64 offset, bool write, block_io& io,
+                                           core::cltoken token) {
         auto* bytes = static_cast<u8*>(buffer);
 
         const u32 block_size = device.block_size();
@@ -642,9 +640,8 @@ namespace astia::dev::blk {
         co_return static_cast<long>(length);
     }
 
-    core::task<long> block_cache::acquire_async(blkdev& device, u64 index,
-                                                cached_block*& entry, block_io& io,
-                                                core::cltoken token) {
+    core::task<long> cache::acquire_async(blkdev& device, u64 index, cached_block*& entry,
+                                          block_io& io, core::cltoken token) {
         const u32 block_size = device.block_size();
 
         while (true) {
@@ -783,8 +780,8 @@ namespace astia::dev::blk {
         }
     }
 
-    core::task<long> block_cache::write_back_async(cached_block& entry, block_io& io,
-                                                   core::cltoken token) {
+    core::task<long> cache::write_back_async(cached_block& entry, block_io& io,
+                                             core::cltoken token) {
         const u64 block      = entry.block;
         const u32 block_size = entry.block_size;
 
@@ -805,9 +802,9 @@ namespace astia::dev::blk {
         co_return 0;
     }
 
-    core::task<long> block_cache::flush_overlapping_async(blkdev& device, u64 offset,
-                                                          u32 length, block_io& io,
-                                                          core::cltoken token) {
+    core::task<long> cache::flush_overlapping_async(blkdev& device, u64 offset,
+                                                    u32 length, block_io& io,
+                                                    core::cltoken token) {
         if (length == 0)
             co_return 0;
 
