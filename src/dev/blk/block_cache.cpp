@@ -1,0 +1,876 @@
+#include <astia/api/errno.h>
+#include <astia/arch/cpu.hpp>
+#include <astia/arch/spinlock_guard.hpp>
+#include <astia/dev/blk/blkdev.hpp>
+#include <astia/dev/blk/block_cache.hpp>
+
+#include <new>
+
+namespace astia::dev::blk {
+    namespace {
+        void copy_bytes(u8* destination, const u8* source, u32 length) {
+            for (u32 i = 0; i < length; ++i) {
+                destination[i] = source[i];
+            }
+        }
+
+        constinit block_cache shared_cache;
+    } // namespace
+
+    block_cache& block_cache::shared() {
+        return shared_cache;
+    }
+
+    long block_cache::read(blkdev& device, void* buffer, u32 length, u64 offset) {
+        const u32 block_size = device.block_size();
+        if (block_size == 0)
+            return -EINVAL;
+
+        if ((offset % block_size) == 0 && (length % block_size) == 0) {
+            const long flushed = flush_overlapping(device, offset, length);
+            if (flushed < 0)
+                return flushed;
+
+            return device.read_blocks(buffer, length, offset);
+        }
+
+        if (!device.cache_enabled_)
+            return -EINVAL;
+
+        return transfer(device, buffer, length, offset, false);
+    }
+
+    long block_cache::write(blkdev& device, const void* buffer, u32 length, u64 offset) {
+        const u32 block_size = device.block_size();
+        if (block_size == 0)
+            return -EINVAL;
+
+        if ((offset % block_size) == 0 && (length % block_size) == 0) {
+            const long flushed = flush_overlapping(device, offset, length);
+            if (flushed < 0)
+                return flushed;
+
+            return device.write_blocks(buffer, length, offset);
+        }
+
+        if (!device.cache_enabled_)
+            return -EINVAL;
+
+        return transfer(device, const_cast<void*>(buffer), length, offset, true);
+    }
+
+    bool block_cache::overlapping(blkdev& device, u64 offset, u32 length) const {
+        const u32 block_size = device.block_size();
+
+        if (block_size == 0 || length == 0)
+            return false;
+
+        const u64 first = offset / block_size;
+        const u64 last  = (offset + length - 1) / block_size;
+
+        arch::interrupt_spinlock_guard guard(_lock);
+
+        for (const cached_block& entry : _blocks) {
+            if (entry.device == &device && (entry.valid || entry.busy) &&
+                entry.block >= first && entry.block <= last)
+                return true;
+        }
+
+        return false;
+    }
+
+    long block_cache::serve(blkdev& device, io::request& request) {
+        // The cache's own block I/O must not re-enter it: the entry it is
+        // loading or writing back is busy and would spin forever.
+        if (request.uncached() || !device.cache_enabled_)
+            return 0;
+
+        const u32 block_size = device.block_size();
+        if (block_size == 0)
+            return -EINVAL;
+
+        if (request.length() == 0)
+            return 0;
+
+        const bool write = request.direction() == io::direction::output;
+
+        void* buffer = write ? const_cast<void*>(request.buffer()) : request.buffer();
+
+        const u64  offset  = request.offset();
+        const u32  length  = request.length();
+        const bool aligned = (offset % block_size) == 0 && (length % block_size) == 0;
+
+        // submit() must not block, and both the read-modify-write merge and
+        // the write-back of overlapping dirty blocks do synchronous device
+        // I/O.  From interrupt context, refuse instead of deadlocking on a
+        // completion this context may be the only one able to deliver.
+        if (arch::cpu::in_interrupt()) {
+            if (!aligned || overlapping(device, offset, length))
+                return -EAGAIN;
+
+            return 0;
+        }
+
+        if (aligned) {
+            const long flushed = flush_overlapping(device, offset, length);
+
+            return flushed < 0 ? flushed : 0;
+        }
+
+        return transfer(device, buffer, length, offset, write);
+    }
+
+    long block_cache::transfer(blkdev& device, void* buffer, u32 length, u64 offset,
+                               bool write) {
+        auto* bytes = static_cast<u8*>(buffer);
+
+        const u32 block_size = device.block_size();
+
+        u32 done = 0;
+
+        while (done < length) {
+            const u64 position = offset + done;
+            const u64 index    = position / block_size;
+            const u32 in_block = static_cast<u32>(position % block_size);
+            const u32 left     = length - done;
+            const u32 room     = block_size - in_block;
+            const u32 chunk    = left < room ? left : room;
+
+            // A full block needs no read-modify-write: drop overlapping
+            // copies and send the whole block straight to the device.
+            if (write && in_block == 0 && chunk == block_size) {
+                const long flushed = flush_overlapping(device, position, chunk);
+                if (flushed < 0)
+                    return done == 0 ? flushed : static_cast<long>(done);
+
+                const long written = device.write_blocks(bytes + done, chunk, position);
+                if (written < 0)
+                    return done == 0 ? written : static_cast<long>(done);
+
+                done += chunk;
+
+                continue;
+            }
+
+            cached_block* entry = nullptr;
+
+            const long loaded = acquire(device, index, entry);
+            if (loaded < 0)
+                return done == 0 ? loaded : static_cast<long>(done);
+
+            bool copied = false;
+
+            {
+                arch::interrupt_spinlock_guard guard(_lock);
+
+                // The entry may have been evicted between acquire and here;
+                // retry rather than copy the wrong block.
+                if (entry->device == &device && entry->block == index && entry->valid &&
+                    !entry->busy) {
+                    if (write) {
+                        copy_bytes(entry->data + in_block, bytes + done, chunk);
+
+                        entry->dirty = true;
+                    }
+                    else {
+                        copy_bytes(bytes + done, entry->data + in_block, chunk);
+                    }
+
+                    copied = true;
+                }
+            }
+
+            if (!copied)
+                continue;
+
+            // Keep partial-block writes write-through: the merged block goes
+            // back immediately, so no stale copy outlives the operation that
+            // produced it.
+            if (write) {
+                const long flushed = flush_overlapping(device, position, chunk);
+                if (flushed < 0)
+                    return done == 0 ? flushed : static_cast<long>(done);
+            }
+
+            done += chunk;
+        }
+
+        return static_cast<long>(length);
+    }
+
+    long block_cache::acquire(blkdev& device, u64 index, cached_block*& entry) {
+        const u32 block_size = device.block_size();
+
+        while (true) {
+            enum class step : u8 { none, load, write_back };
+
+            step          todo   = step::none;
+            cached_block* target = nullptr;
+
+            {
+                arch::interrupt_spinlock_guard guard(_lock);
+
+                cached_block* found = nullptr;
+
+                for (cached_block& candidate : _blocks) {
+                    if (candidate.device == &device && candidate.block == index &&
+                        (candidate.valid || candidate.busy)) {
+                        found = &candidate;
+
+                        break;
+                    }
+                }
+
+                if (found != nullptr && !found->busy) {
+                    found->stamp = ++_clock;
+
+                    entry = found;
+
+                    return 0;
+                }
+
+                if (found == nullptr) {
+                    cached_block* victim = nullptr;
+
+                    for (cached_block& candidate : _blocks) {
+                        if (candidate.busy)
+                            continue;
+
+                        if (victim == nullptr || candidate.stamp < victim->stamp)
+                            victim = &candidate;
+                    }
+
+                    if (victim != nullptr) {
+                        victim->busy = true;
+                        target       = victim;
+
+                        if (victim->valid && victim->dirty) {
+                            todo = step::write_back;
+                        }
+                        else {
+                            victim->valid  = false;
+                            victim->dirty  = false;
+                            victim->device = nullptr;
+                            victim->block  = no_block;
+                            todo           = step::load;
+                        }
+                    }
+                }
+            }
+
+            if (todo == step::write_back) {
+                const long result = write_back(*target);
+                if (result < 0)
+                    return result;
+
+                continue;
+            }
+
+            if (todo == step::load) {
+                if (target->data == nullptr || target->block_size != block_size) {
+                    delete[] target->data;
+
+                    target->data       = new (std::nothrow) u8[block_size];
+                    target->block_size = block_size;
+                }
+
+                if (target->data == nullptr) {
+                    arch::interrupt_spinlock_guard guard(_lock);
+
+                    target->busy = false;
+
+                    return -ENOMEM;
+                }
+
+                const long result =
+                    device.read_blocks(target->data, block_size, index * block_size);
+
+                arch::interrupt_spinlock_guard guard(_lock);
+
+                target->busy = false;
+
+                if (result < 0) {
+                    target->device = nullptr;
+                    target->block  = no_block;
+
+                    return result;
+                }
+
+                target->device = &device;
+                target->block  = index;
+                target->valid  = true;
+                target->dirty  = false;
+                target->stamp  = ++_clock;
+
+                entry = target;
+
+                return 0;
+            }
+
+            arch::cpu::relax();
+        }
+    }
+
+    long block_cache::write_back(cached_block& entry) {
+        blkdev* device = entry.device;
+
+        const u64 block      = entry.block;
+        const u32 block_size = entry.block_size;
+
+        const long result =
+            device->write_blocks(entry.data, block_size, block * block_size);
+
+        arch::interrupt_spinlock_guard guard(_lock);
+
+        entry.busy = false;
+
+        // A failed write-back keeps the block dirty: it is still the only
+        // copy of the data and the next flush must retry it.
+        if (result < 0)
+            return result;
+
+        drop(entry);
+
+        return 0;
+    }
+
+    void block_cache::drop(cached_block& entry) {
+        entry.device = nullptr;
+        entry.block  = no_block;
+        entry.valid  = false;
+        entry.dirty  = false;
+    }
+
+    long block_cache::flush(blkdev& device) {
+        while (true) {
+            cached_block* target = nullptr;
+
+            bool wait = false;
+
+            {
+                arch::interrupt_spinlock_guard guard(_lock);
+
+                for (cached_block& entry : _blocks) {
+                    if (entry.device != &device || !entry.valid || !entry.dirty)
+                        continue;
+
+                    if (entry.busy) {
+                        wait = true;
+
+                        continue;
+                    }
+
+                    entry.busy = true;
+                    target     = &entry;
+
+                    break;
+                }
+
+                if (target == nullptr && !wait)
+                    return 0;
+            }
+
+            if (target == nullptr) {
+                arch::cpu::relax();
+
+                continue;
+            }
+
+            const long result = write_back(*target);
+            if (result < 0)
+                return result;
+        }
+    }
+
+    long block_cache::flush_overlapping(blkdev& device, u64 offset, u32 length) {
+        if (length == 0)
+            return 0;
+
+        const u32 block_size = device.block_size();
+        if (block_size == 0)
+            return -EINVAL;
+
+        const u64 first = offset / block_size;
+        const u64 last  = (offset + length - 1) / block_size;
+
+        while (true) {
+            cached_block* target = nullptr;
+
+            bool wait = false;
+
+            {
+                arch::interrupt_spinlock_guard guard(_lock);
+
+                for (cached_block& entry : _blocks) {
+                    if (entry.device != &device || !(entry.valid || entry.busy) ||
+                        entry.block < first || entry.block > last)
+                        continue;
+
+                    if (entry.busy) {
+                        wait = true;
+
+                        continue;
+                    }
+
+                    if (entry.dirty) {
+                        entry.busy = true;
+                        target     = &entry;
+
+                        break;
+                    }
+
+                    drop(entry);
+                }
+
+                if (target == nullptr && !wait)
+                    return 0;
+            }
+
+            if (target == nullptr) {
+                arch::cpu::relax();
+
+                continue;
+            }
+
+            const long result = write_back(*target);
+            if (result < 0)
+                return result;
+        }
+    }
+
+    void block_cache::release(blkdev& device) {
+        (void) flush(device);
+
+        while (true) {
+            bool wait = false;
+
+            {
+                arch::interrupt_spinlock_guard guard(_lock);
+
+                for (cached_block& entry : _blocks) {
+                    if (entry.device != &device)
+                        continue;
+
+                    if (entry.busy) {
+                        wait = true;
+
+                        continue;
+                    }
+
+                    drop(entry);
+                }
+
+                if (!wait)
+                    return;
+            }
+
+            arch::cpu::relax();
+        }
+    }
+
+    void block_cache::configure(blkdev& device) {
+        (void) flush(device);
+
+        arch::interrupt_spinlock_guard guard(_lock);
+
+        for (cached_block& entry : _blocks) {
+            if (entry.device == &device && !entry.busy)
+                drop(entry);
+        }
+    }
+
+    core::task<long> block_cache::read_async(blkdev& device, void* buffer, u32 length,
+                                             u64 offset, block_io& io,
+                                             core::cltoken token) {
+        const u32 block_size = device.block_size();
+
+        if (block_size == 0 || offset > device.size_bytes() ||
+            length > device.size_bytes() - offset)
+            co_return -EINVAL;
+
+        if (length == 0)
+            co_return 0;
+
+        if ((offset % block_size) == 0 && (length % block_size) == 0) {
+            auto flushed =
+                co_await flush_overlapping_async(device, offset, length, io, token);
+            if (!flushed)
+                co_return static_cast<long>(error_errno(flushed.error));
+
+            if (flushed.value < 0)
+                co_return flushed.value;
+
+            auto result = co_await io.read_block(buffer, length, offset, token);
+            if (!result)
+                co_return static_cast<long>(error_errno(result.error));
+
+            co_return static_cast<long>(result.value);
+        }
+
+        auto result =
+            co_await transfer_async(device, buffer, length, offset, false, io, token);
+        if (!result)
+            co_return static_cast<long>(error_errno(result.error));
+
+        co_return result.value;
+    }
+
+    core::task<long> block_cache::write_async(blkdev& device, const void* buffer,
+                                              u32 length, u64 offset, block_io& io,
+                                              core::cltoken token) {
+        const u32 block_size = device.block_size();
+
+        if (block_size == 0 || offset > device.size_bytes() ||
+            length > device.size_bytes() - offset)
+            co_return -EINVAL;
+
+        if (length == 0)
+            co_return 0;
+
+        if ((offset % block_size) == 0 && (length % block_size) == 0) {
+            auto flushed =
+                co_await flush_overlapping_async(device, offset, length, io, token);
+            if (!flushed)
+                co_return static_cast<long>(error_errno(flushed.error));
+
+            if (flushed.value < 0)
+                co_return flushed.value;
+
+            auto result = co_await io.write_block(buffer, length, offset, token);
+            if (!result)
+                co_return static_cast<long>(error_errno(result.error));
+
+            co_return static_cast<long>(result.value);
+        }
+
+        auto result = co_await transfer_async(device, const_cast<void*>(buffer), length,
+                                              offset, true, io, token);
+        if (!result)
+            co_return static_cast<long>(error_errno(result.error));
+
+        co_return result.value;
+    }
+
+    core::task<long> block_cache::transfer_async(blkdev& device, void* buffer, u32 length,
+                                                 u64 offset, bool write, block_io& io,
+                                                 core::cltoken token) {
+        auto* bytes = static_cast<u8*>(buffer);
+
+        const u32 block_size = device.block_size();
+
+        u32 done = 0;
+
+        while (done < length) {
+            if (token.canceled())
+                co_return done == 0 ? -ECANCELED : static_cast<long>(done);
+
+            const u64 position = offset + done;
+            const u64 index    = position / block_size;
+            const u32 in_block = static_cast<u32>(position % block_size);
+            const u32 left     = length - done;
+            const u32 room     = block_size - in_block;
+            const u32 chunk    = left < room ? left : room;
+
+            if (write && in_block == 0 && chunk == block_size) {
+                auto flushed =
+                    co_await flush_overlapping_async(device, position, chunk, io, token);
+                if (!flushed)
+                    co_return done == 0 ? static_cast<long>(error_errno(flushed.error))
+                                        : static_cast<long>(done);
+
+                if (flushed.value < 0)
+                    co_return done == 0 ? flushed.value : static_cast<long>(done);
+
+                auto written =
+                    co_await io.write_block(bytes + done, chunk, position, token);
+                if (!written)
+                    co_return done == 0 ? static_cast<long>(error_errno(written.error))
+                                        : static_cast<long>(done);
+
+                done += chunk;
+
+                continue;
+            }
+
+            cached_block* entry = nullptr;
+
+            auto loaded = co_await acquire_async(device, index, entry, io, token);
+
+            if (!loaded)
+                co_return static_cast<long>(error_errno(loaded.error));
+
+            if (loaded.value < 0)
+                co_return done == 0 ? loaded.value : static_cast<long>(done);
+
+            bool copied = false;
+
+            {
+                arch::interrupt_spinlock_guard guard(_lock);
+
+                if (entry->device == &device && entry->block == index && entry->valid &&
+                    !entry->busy) {
+                    if (write) {
+                        copy_bytes(entry->data + in_block, bytes + done, chunk);
+
+                        entry->dirty = true;
+                    }
+                    else {
+                        copy_bytes(bytes + done, entry->data + in_block, chunk);
+                    }
+
+                    copied = true;
+                }
+            }
+
+            if (!copied)
+                continue;
+
+            if (write) {
+                auto flushed =
+                    co_await flush_overlapping_async(device, position, chunk, io, token);
+                if (!flushed)
+                    co_return done == 0 ? static_cast<long>(error_errno(flushed.error))
+                                        : static_cast<long>(done);
+
+                if (flushed.value < 0)
+                    co_return done == 0 ? flushed.value : static_cast<long>(done);
+            }
+
+            done += chunk;
+        }
+
+        co_return static_cast<long>(length);
+    }
+
+    core::task<long> block_cache::acquire_async(blkdev& device, u64 index,
+                                                cached_block*& entry, block_io& io,
+                                                core::cltoken token) {
+        const u32 block_size = device.block_size();
+
+        while (true) {
+            if (token.canceled())
+                co_return -ECANCELED;
+
+            enum class step : u8 { none, load, write_back, wait };
+
+            step          todo   = step::none;
+            cached_block* target = nullptr;
+
+            u64 generation = 0;
+
+            {
+                arch::interrupt_spinlock_guard guard(_lock);
+
+                generation = _waiters.generation();
+
+                cached_block* found = nullptr;
+
+                for (cached_block& candidate : _blocks) {
+                    if (candidate.device == &device && candidate.block == index &&
+                        (candidate.valid || candidate.busy)) {
+                        found = &candidate;
+
+                        break;
+                    }
+                }
+
+                if (found != nullptr && !found->busy) {
+                    found->stamp = ++_clock;
+
+                    entry = found;
+
+                    co_return 0;
+                }
+
+                if (found != nullptr) {
+                    todo = step::wait;
+                }
+                else {
+                    cached_block* victim = nullptr;
+
+                    for (cached_block& candidate : _blocks) {
+                        if (candidate.busy)
+                            continue;
+
+                        if (victim == nullptr || candidate.stamp < victim->stamp)
+                            victim = &candidate;
+                    }
+
+                    if (victim == nullptr) {
+                        todo = step::wait;
+                    }
+                    else {
+                        victim->busy = true;
+                        target       = victim;
+
+                        if (victim->valid && victim->dirty) {
+                            todo = step::write_back;
+                        }
+                        else {
+                            victim->valid  = false;
+                            victim->dirty  = false;
+                            victim->device = nullptr;
+                            victim->block  = no_block;
+                            todo           = step::load;
+                        }
+                    }
+                }
+            }
+
+            if (todo == step::wait) {
+                auto result = co_await _waiters.wait(0, generation, token);
+                if (!result)
+                    co_return -ECANCELED;
+
+                continue;
+            }
+
+            if (todo == step::write_back) {
+                auto result = co_await write_back_async(*target, io, token);
+                if (!result)
+                    co_return static_cast<long>(error_errno(result.error));
+
+                if (result.value < 0)
+                    co_return result.value;
+
+                continue;
+            }
+
+            if (todo == step::load) {
+                if (target->data == nullptr || target->block_size != block_size) {
+                    delete[] target->data;
+
+                    target->data       = new (std::nothrow) u8[block_size];
+                    target->block_size = block_size;
+                }
+
+                if (target->data == nullptr) {
+                    arch::interrupt_spinlock_guard guard(_lock);
+
+                    target->busy = false;
+
+                    _waiters.wake();
+
+                    co_return -ENOMEM;
+                }
+
+                auto result = co_await io.read_block(target->data, block_size,
+                                                     index * block_size, token);
+
+                arch::interrupt_spinlock_guard guard(_lock);
+
+                target->busy = false;
+
+                _waiters.wake();
+
+                if (!result) {
+                    target->device = nullptr;
+                    target->block  = no_block;
+
+                    co_return static_cast<long>(error_errno(result.error));
+                }
+
+                target->device = &device;
+                target->block  = index;
+                target->valid  = true;
+                target->dirty  = false;
+                target->stamp  = ++_clock;
+
+                entry = target;
+
+                co_return 0;
+            }
+        }
+    }
+
+    core::task<long> block_cache::write_back_async(cached_block& entry, block_io& io,
+                                                   core::cltoken token) {
+        const u64 block      = entry.block;
+        const u32 block_size = entry.block_size;
+
+        auto result =
+            co_await io.write_block(entry.data, block_size, block * block_size, token);
+
+        arch::interrupt_spinlock_guard guard(_lock);
+
+        entry.busy = false;
+
+        _waiters.wake();
+
+        if (!result)
+            co_return static_cast<long>(error_errno(result.error));
+
+        drop(entry);
+
+        co_return 0;
+    }
+
+    core::task<long> block_cache::flush_overlapping_async(blkdev& device, u64 offset,
+                                                          u32 length, block_io& io,
+                                                          core::cltoken token) {
+        if (length == 0)
+            co_return 0;
+
+        const u32 block_size = device.block_size();
+        if (block_size == 0)
+            co_return -EINVAL;
+
+        const u64 first = offset / block_size;
+        const u64 last  = (offset + length - 1) / block_size;
+
+        while (true) {
+            if (token.canceled())
+                co_return -ECANCELED;
+
+            cached_block* target = nullptr;
+
+            u64  generation = 0;
+            bool any_busy   = false;
+
+            {
+                arch::interrupt_spinlock_guard guard(_lock);
+
+                generation = _waiters.generation();
+
+                for (cached_block& entry : _blocks) {
+                    if (entry.device != &device || !(entry.valid || entry.busy) ||
+                        entry.block < first || entry.block > last)
+                        continue;
+
+                    if (entry.busy) {
+                        any_busy = true;
+
+                        continue;
+                    }
+
+                    if (entry.dirty) {
+                        entry.busy = true;
+                        target     = &entry;
+
+                        break;
+                    }
+
+                    drop(entry);
+                }
+
+                if (target == nullptr && !any_busy)
+                    co_return 0;
+            }
+
+            if (target == nullptr) {
+                auto result = co_await _waiters.wait(0, generation, token);
+                if (!result)
+                    co_return -ECANCELED;
+
+                continue;
+            }
+
+            auto result = co_await write_back_async(*target, io, token);
+            if (!result)
+                co_return static_cast<long>(error_errno(result.error));
+
+            if (result.value < 0)
+                co_return result.value;
+        }
+    }
+} // namespace astia::dev::blk

@@ -33,6 +33,13 @@ namespace astia::dev::blk {
             enable_cache(false);
         }
 
+        physical_location locate(u64 offset) override {
+            if (offset > ~u64{0} - _offset)
+                return {};
+
+            return _parent.locate(_offset + offset);
+        }
+
         u32 poll(u32 events, u32 flags) override {
             return _parent.poll(events, flags);
         }

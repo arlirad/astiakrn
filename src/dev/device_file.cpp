@@ -255,14 +255,164 @@ namespace astia::dev {
         notify_quiescent();
     }
 
+    core::task<i64> device_file::cache_io::read_block(void* buffer, u32 length,
+                                                      u64 offset, core::cltoken token) {
+        fs::buffer entry{buffer, length};
+
+        auto result = co_await file.submit_readv(
+            span<const fs::buffer>(&entry, 1), offset - base, token, false, false, true);
+
+        if (!result)
+            co_return result.error;
+
+        co_return result.value;
+    }
+
+    core::task<i64> device_file::cache_io::write_block(const void* buffer, u32 length,
+                                                       u64 offset, core::cltoken token) {
+        fs::buffer entry{const_cast<void*>(buffer), length};
+
+        auto result =
+            co_await file.submit_writev(span<const fs::buffer>(&entry, 1), offset - base,
+                                        token, false, nullptr, false, true);
+
+        if (!result)
+            co_return result.error;
+
+        co_return result.value;
+    }
+
+    /// Block devices merge byte ranges through the shared cache as coroutines:
+    /// a cache miss or write-back awaits the device queue instead of blocking
+    /// inside submit().  Other device classes keep the plain vector path.
     core::task<i64> device_file::readv(span<const fs::buffer> buffers, u64 offset,
                                        core::cltoken token, bool nonblock) {
-        return submit_readv(buffers, offset, token, nonblock);
+        device* value = begin_operation();
+        if (value == nullptr)
+            co_return -ENODEV;
+
+        i64 total = 0;
+
+        if ((value->flags() & dv_block) != 0) {
+            auto& block_device = *static_cast<blk::blkdev*>(value);
+
+            for (usz i = 0; i < buffers.size(); ++i) {
+                const fs::buffer& entry = buffers[i];
+
+                if (entry.length == 0)
+                    continue;
+
+                const u64 position = offset + static_cast<u64>(total);
+
+                const blk::physical_location where = block_device.locate(position);
+
+                if (where.device == nullptr) {
+                    if (total == 0)
+                        total = -EINVAL;
+
+                    break;
+                }
+
+                cache_io io(*this, where.offset - position);
+
+                auto result = co_await blk::block_cache::shared().read_async(
+                    *where.device, entry.data, static_cast<u32>(entry.length),
+                    where.offset, io, token);
+
+                if (!result) {
+                    if (total == 0)
+                        total = error_errno(result.error);
+
+                    break;
+                }
+
+                if (result.value < 0) {
+                    if (total == 0)
+                        total = result.value;
+
+                    break;
+                }
+
+                total += result.value;
+
+                if (static_cast<usz>(result.value) < entry.length)
+                    break;
+            }
+        }
+        else {
+            auto result = co_await submit_readv(buffers, offset, token, nonblock);
+
+            total = result ? result.value : error_errno(result.error);
+        }
+
+        end_operation();
+
+        co_return total;
     }
 
     core::task<i64> device_file::writev(span<const fs::buffer> buffers, u64 offset,
                                         core::cltoken token, bool nonblock) {
-        return submit_writev(buffers, offset, token, nonblock);
+        device* value = begin_operation();
+        if (value == nullptr)
+            co_return -ENODEV;
+
+        i64 total = 0;
+
+        if ((value->flags() & dv_block) != 0) {
+            auto& block_device = *static_cast<blk::blkdev*>(value);
+
+            for (usz i = 0; i < buffers.size(); ++i) {
+                const fs::buffer& entry = buffers[i];
+
+                if (entry.length == 0)
+                    continue;
+
+                const u64 position = offset + static_cast<u64>(total);
+
+                const blk::physical_location where = block_device.locate(position);
+
+                if (where.device == nullptr) {
+                    if (total == 0)
+                        total = -EINVAL;
+
+                    break;
+                }
+
+                cache_io io(*this, where.offset - position);
+
+                auto result = co_await blk::block_cache::shared().write_async(
+                    *where.device, entry.data, static_cast<u32>(entry.length),
+                    where.offset, io, token);
+
+                if (!result) {
+                    if (total == 0)
+                        total = error_errno(result.error);
+
+                    break;
+                }
+
+                if (result.value < 0) {
+                    if (total == 0)
+                        total = result.value;
+
+                    break;
+                }
+
+                total += result.value;
+
+                if (static_cast<usz>(result.value) < entry.length)
+                    break;
+            }
+        }
+        else {
+            auto result = co_await submit_writev(buffers, offset, token, nonblock);
+
+            total = result ? result.value : error_errno(result.error);
+        }
+
+        end_operation();
+
+        co_return total;
     }
 
     long device_file::submit(io::request& request) {

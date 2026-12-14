@@ -1,5 +1,6 @@
 add_library(dev STATIC
         device.cpp
+        blk/block_cache.cpp
         blk/blkdev.cpp
         blk/partitions.cpp
         device_file.cpp
