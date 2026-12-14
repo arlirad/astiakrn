@@ -1,4 +1,5 @@
 #include <astia/api/errno.h>
+#include <astia/arch/cpu.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/dev/blk/blkdev.hpp>
 
@@ -120,8 +121,16 @@ namespace astia::dev::blk {
         const u32  length  = request.length();
         const bool aligned = (offset % block_size_) == 0 && (length % block_size_) == 0;
 
-        if (!aligned)
+        if (!aligned) {
+            // The merge needs synchronous block I/O.  The ring may submit
+            // from interrupt context, where waiting on the same device can
+            // deadlock (its completion could only be delivered by the
+            // interrupt we are in); refuse there instead of blocking.
+            if (arch::cpu::in_interrupt())
+                return -EAGAIN;
+
             return cached_transfer(buffer, length, offset, write);
+        }
 
         const long flushed = flush_overlapping(offset, length);
 
