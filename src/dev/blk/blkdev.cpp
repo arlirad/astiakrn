@@ -55,6 +55,19 @@ namespace astia::dev::blk {
     }
 
     long blkdev::submit(io::request& request) {
+        if (request.uncached()) {
+            // The cache's own block I/O: go straight to the raw transfer so
+            // it can never re-enter the cache that issued it.
+            const long result =
+                request.direction() == io::direction::input
+                    ? read_blocks(request.buffer(), request.length(), request.offset())
+                    : write_blocks(request.buffer(), request.length(), request.offset());
+            if (result == 0)
+                request.complete(true);
+
+            return result;
+        }
+
         const long served = serve_cached(request);
         if (served != 0)
             return served;
