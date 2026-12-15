@@ -1281,9 +1281,9 @@ ASTIA_TEST(pci_extended_capability_chain_with_bad_pointer_keeps_device) {
                 static_cast<astia::u8>(value >> (index * 8));
     };
 
-    store(0x00, 0xa0ed8086u); // vendor 8086, device a0ed (xHCI)
-    store(0x04, 0x00100000u); // status: capability list bit, command 0
-    store(0x08, 0x0c033000u); // class 0c:03:30
+    store(0x00, 0xa0ed8086u);         // vendor 8086, device a0ed (xHCI)
+    store(0x04, 0x00100000u);         // status: capability list bit, command 0
+    store(0x08, 0x0c033000u);         // class 0c:03:30
     ecam_memory[delta + 0x0e] = 0x80; // multifunction header
 
     // The extended capability chain: AER at 0x100 -> L1SS at 0x200 ->
