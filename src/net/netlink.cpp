@@ -8,6 +8,7 @@
 #include <astia/fs/socketer.hpp>
 #include <astia/hw/driver.hpp>
 #include <astia/init.hpp>
+#include <astia/log.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/net/address_helper.hpp>
 #include <astia/net/control.hpp>
@@ -894,11 +895,15 @@ namespace astia::net {
 
         constinit netlink_socketer factory;
 
-        core::task<void> step_netlink(astia::init::context&) {
-            co_return (astia::fs::register_socketer(factory) &&
-                       astia::core::register_handler_domain(netlink_domain_entry))
+        core::task<void> step_netlink_domain(astia::init::context&) {
+            co_return astia::core::register_handler_domain(netlink_domain_entry)
                 ? astia::error_t::enone
                 : astia::error_t::eio;
+        }
+
+        core::task<void> step_netlink(astia::init::context&) {
+            co_return astia::fs::register_socketer(factory) ? astia::error_t::enone
+                                                            : astia::error_t::eio;
         }
     } // namespace
 
@@ -916,4 +921,7 @@ namespace astia::net {
     }
 } // namespace astia::net
 
+// The handler domain is a static table: modules may register their message
+// types while loading, which happens in the devices phase.
+ASTIA_INIT_STEP(memory, netlink_domain, astia::net::step_netlink_domain)
 ASTIA_INIT_STEP(subsystems, netlink, astia::net::step_netlink, "fs")

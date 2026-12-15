@@ -75,8 +75,11 @@ typedef struct astia_wifi_connect {
     char     passphrase[ASTIA_WIFI_PASSPHRASE_MAX];
 } astia_wifi_connect;
 
+/* Netlink group (nl_groups bit) the EAPOL event is delivered on. */
+#define ASTIA_WIFI_EAPOL_GROUP 1
+
 /* Largest EAPOL frame carried over the ABI. */
-#define ASTIA_WIFI_EAPOL_MAX 256
+#define ASTIA_WIFI_EAPOL_MAX 248
 
 /* One EAPOL frame, an ASTIA_NL_WIFI_EAPOL event row or the body of
  * ASTIA_NL_WIFI_EAPOL_SEND. */

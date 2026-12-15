@@ -2,6 +2,7 @@
 
 #include <astia/api/errno.h>
 #include <astia/api/wifi.h>
+#include <astia/log.hpp>
 #include <astia/net/netlink.hpp>
 
 #include "wifi.hpp"
@@ -12,6 +13,7 @@ namespace astia::wifi {
         // payload to the filler.
         static_assert(sizeof(astia_wifi_device) <= astia::net::netlink_payload_max);
         static_assert(sizeof(astia_wifi_bss) <= astia::net::netlink_payload_max);
+        static_assert(sizeof(astia_wifi_eapol) <= astia::net::netlink_payload_max);
 
         void copy_text(const char* source, char* destination, usz capacity, u8& length) {
             length = 0;
@@ -197,7 +199,8 @@ namespace astia::wifi {
         };
 
         struct eapol_event : astia::net::handler<eapol_event, ASTIA_NL_WIFI_EAPOL,
-                                                 astia::net::message_kind::event> {
+                                                 astia::net::message_kind::event,
+                                                 ASTIA_WIFI_EAPOL_GROUP> {
             static usz event(const void* value, span<u8> payload) {
                 if (value == nullptr)
                     return 0;
@@ -245,8 +248,12 @@ namespace astia::wifi {
         };
 
         for (const astia::net::netlink_descriptor* descriptor : descriptors) {
-            if (!astia::net::register_netlink_handler(*descriptor))
+            if (!astia::net::register_netlink_handler(*descriptor)) {
+                astia::log::context<"wifi">::error("netlink type %u rejected",
+                                                   static_cast<unsigned>(descriptor->id));
+
                 return false;
+            }
         }
 
         return true;
