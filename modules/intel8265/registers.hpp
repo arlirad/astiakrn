@@ -125,6 +125,8 @@ namespace astia::intel8265 {
 
     // Peripheral registers touched while loading uCode.
     inline constexpr u32 prph_wfpm_gp2          = 0xa030b4;
+    inline constexpr u32 prph_wfmp_mac_addr_0   = 0xa03080;
+    inline constexpr u32 prph_wfmp_mac_addr_1   = 0xa03084;
     inline constexpr u32 prph_release_cpu_reset = 0x300c;
     inline constexpr u32 prph_sb_cpu1_status    = 0xa01e30;
     inline constexpr u32 prph_sb_cpu2_status    = 0xa01e34;
@@ -138,6 +140,7 @@ namespace astia::intel8265 {
     inline constexpr u32 scd_dram_base_addr = 0xa02c08;
     inline constexpr u32 scd_sram_base_addr = 0xa02c00;
     inline constexpr u32 scd_txfact         = 0xa02c10;
+    inline constexpr u32 scd_active         = 0xa02c14;
     inline constexpr u32 scd_aggr_sel       = 0xa02e48;
     inline constexpr u32 scd_en_ctrl        = 0xa02e54;
 
@@ -161,6 +164,11 @@ namespace astia::intel8265 {
                             : scd_sram_base_addr + 0x2b4 + (channel - 20) * 4;
     }
 
+    constexpr u32 scd_queue_wrptr(u32 channel) {
+        return channel < 20 ? scd_sram_base_addr + 0x18 + channel * 4
+                            : scd_sram_base_addr + 0x284 + (channel - 20) * 4;
+    }
+
     constexpr u32 scd_queue_status_bits(u32 channel) {
         return channel < 20 ? scd_sram_base_addr + 0x10c + channel * 4
                             : scd_sram_base_addr + 0x334 + (channel - 20) * 4;
@@ -173,6 +181,8 @@ namespace astia::intel8265 {
     }
 
     inline constexpr u32 fh_tx_chicken_bits_reg       = fh_mem_lower_bound + 0xe98;
+    inline constexpr u32 fh_tssr_tx_status_reg        = fh_mem_lower_bound + 0xeb0;
+    inline constexpr u32 fh_tssr_tx_error_reg         = fh_mem_lower_bound + 0xeb8;
     inline constexpr u32 fh_tx_chicken_scd_auto_retry = 0x00000002;
     inline constexpr u32 fh_tx_credit_enable          = 0x00000008;
     inline constexpr u32 scd_gp_ctrl_auto_active      = 0x00040000;
@@ -180,8 +190,14 @@ namespace astia::intel8265 {
 
     // RX DMA registers (iwl-fh.h), BAR0 offsets.
     inline constexpr u32 fh_mem_rssr_rx_status_reg = 0x1c44;
-    inline constexpr u32 fh_mem_rscsr_chnl0        = fh_mem_lower_bound + 0xbc0;
-    inline constexpr u32 fh_mem_rcsr_chnl0         = fh_mem_lower_bound + 0xc00;
+    inline constexpr u32 fh_frame_size_mask        = 0x00003fff;
+
+    // Legacy host commands used during INIT.
+    inline constexpr u8  hcmd_nvm_access    = 0x88;
+    inline constexpr u8  hcmd_echo          = 0x03;
+    inline constexpr u16 nvm_section_sw     = 1;
+    inline constexpr u32 fh_mem_rscsr_chnl0 = fh_mem_lower_bound + 0xbc0;
+    inline constexpr u32 fh_mem_rcsr_chnl0  = fh_mem_lower_bound + 0xc00;
 
     inline constexpr u32 fh_rscsr_chnl0_stts_wptr  = fh_mem_rscsr_chnl0;
     inline constexpr u32 fh_rscsr_chnl0_rbdcb_base = fh_mem_rscsr_chnl0 + 0x004;
