@@ -5,8 +5,6 @@
 #include <new>
 
 namespace astia::fs::filesystems {
-    using tmpfs_detail::copy_parent;
-    using tmpfs_detail::copy_path;
     using tmpfs_detail::oflag_access;
     using tmpfs_detail::oflag_creat;
     using tmpfs_detail::oflag_directory;
@@ -15,10 +13,19 @@ namespace astia::fs::filesystems {
     using tmpfs_detail::oflag_readonly;
     using tmpfs_detail::oflag_trunc;
     using tmpfs_detail::oflag_write;
-    using tmpfs_detail::parent_of;
     using tmpfs_detail::set_error;
 
     namespace {
+        u32 text_length(const char* text) {
+            u32 length = 0;
+
+            while (text[length] != '\0') {
+                ++length;
+            }
+
+            return length;
+        }
+
         long immediate_io(tmpfs_file& file, const void* buffer, u32 length, u64 offset,
                           io::direction direction) {
             io::operation operation(const_cast<void*>(buffer), length, offset, direction);
@@ -98,8 +105,15 @@ namespace astia::fs::filesystems {
         const u32 capacity = node_capacity();
 
         for (u32 i = 0; i < capacity; ++i) {
-            if (!at(i).used)
-                return &at(i);
+            entry& value = at(i);
+
+            if (value.used)
+                continue;
+
+            value      = entry{};
+            value.self = i + 1;
+
+            return &value;
         }
 
         if (!_growable)
@@ -115,7 +129,12 @@ namespace astia::fs::filesystems {
 
         _capacity = capacity + chunk_entries;
 
-        return &at(capacity);
+        entry& value = at(capacity);
+
+        value      = entry{};
+        value.self = capacity + 1;
+
+        return &value;
     }
 
     mm::shptr<open_file> tmpfs_mount::open_sync(const char* path, u32 flags,
@@ -161,15 +180,13 @@ namespace astia::fs::filesystems {
 
         mm::shptr<tmpfs_file> existing;
 
-        bool published = false;
-
         {
             core::spinlock_guard guard(_namespace_lock);
 
-            for (u32 i = 0; i < node_capacity(); ++i) {
-                if (!at(i).used || !string_equal(at(i).path, path))
-                    continue;
+            entry* found = lookup_locked(path);
 
+            // The mount root is not a table entry; it is served by the VFS.
+            if (found != nullptr && found != &root_locked()) {
                 /* Permission selection is performed by the process/VFS ABI
                    boundary, where real/effective and supplementary credentials
                    are available.  Do not accidentally re-apply owner bits here. */
@@ -179,9 +196,7 @@ namespace astia::fs::filesystems {
                     return {};
                 }
 
-                existing = at(i).target;
-
-                break;
+                existing = found->target;
             }
         }
 
@@ -197,14 +212,6 @@ namespace astia::fs::filesystems {
 
         if ((flags & oflag_creat) == 0) {
             set_error(error, -ENOENT);
-
-            return {};
-        }
-
-        char parent[path_max]{};
-
-        if (!copy_parent(parent, path)) {
-            set_error(error, -ENAMETOOLONG);
 
             return {};
         }
@@ -227,47 +234,51 @@ namespace astia::fs::filesystems {
         if (attributes != nullptr)
             (void) file->chown(uid, gid);
 
+        bool published = false;
+
         {
             core::spinlock_guard guard(_namespace_lock);
 
             /* Recheck after the allocation: creation remains one atomic
                namespace publication, without holding the lock over it. */
-            for (u32 i = 0; i < node_capacity(); ++i) {
-                if (at(i).used && string_equal(at(i).path, path)) {
-                    if (at(i).directory) {
-                        set_error(error, -EISDIR);
+            entry* found = lookup_locked(path);
 
-                        return {};
-                    }
+            if (found != nullptr && found != &root_locked()) {
+                if (found->directory) {
+                    set_error(error, -EISDIR);
 
-                    if ((flags & oflag_creat) != 0 && (flags & oflag_excl) != 0) {
-                        set_error(error, -EEXIST);
-
-                        return {};
-                    }
-
-                    existing = at(i).target;
-
-                    break;
+                    return {};
                 }
+
+                if ((flags & oflag_creat) != 0 && (flags & oflag_excl) != 0) {
+                    set_error(error, -EEXIST);
+
+                    return {};
+                }
+
+                existing = found->target;
             }
 
             if (!existing) {
-                if (node_type_unlocked(parent) != directory_dir) {
+                char name[path_max]{};
+
+                entry* parent = parent_of_locked(path, name, sizeof name);
+
+                if (parent == nullptr || !parent->directory) {
                     set_error(error, -ENOENT);
 
                     return {};
                 }
 
-                entry* slot = allocate_entry_locked();
-                if (slot == nullptr) {
-                    set_error(error, -ENOSPC);
+                if (!fits_locked(*parent, name)) {
+                    set_error(error, -ENAMETOOLONG);
 
                     return {};
                 }
 
-                if (!copy_path(slot->path, path)) {
-                    set_error(error, -ENAMETOOLONG);
+                entry* slot = publish_locked(*parent, name);
+                if (slot == nullptr) {
+                    set_error(error, -ENOSPC);
 
                     return {};
                 }
@@ -275,7 +286,6 @@ namespace astia::fs::filesystems {
                 slot->mode      = mode;
                 slot->target    = file;
                 slot->directory = false;
-                slot->used      = true;
                 published       = true;
             }
         }
@@ -344,36 +354,30 @@ namespace astia::fs::filesystems {
         // and no pathname operation can redirect the ownership afterwards.
         (void) file->chown(attributes.uid, attributes.gid);
 
-        {
-            core::spinlock_guard guard(_namespace_lock);
+        core::spinlock_guard guard(_namespace_lock);
 
-            for (u32 i = 0; i < node_capacity(); ++i) {
-                if (at(i).used && string_equal(at(i).path, path))
-                    return -EEXIST;
-            }
+        if (lookup_locked(path) != nullptr)
+            return -EEXIST;
 
-            char parent[path_max]{};
+        char name[path_max]{};
 
-            if (!copy_parent(parent, path))
-                return -ENAMETOOLONG;
+        entry* parent = parent_of_locked(path, name, sizeof name);
 
-            if (node_type_unlocked(parent) != directory_dir)
-                return -ENOENT;
+        if (parent == nullptr || !parent->directory)
+            return -ENOENT;
 
-            entry* slot = allocate_entry_locked();
-            if (slot == nullptr)
-                return -ENOSPC;
+        if (!fits_locked(*parent, name))
+            return -ENAMETOOLONG;
 
-            if (!copy_path(slot->path, path))
-                return -ENAMETOOLONG;
+        entry* slot = publish_locked(*parent, name);
+        if (slot == nullptr)
+            return -ENOSPC;
 
-            slot->used      = true;
-            slot->directory = true;
-            slot->mode      = node_mode;
-            slot->target    = file;
+        slot->directory = true;
+        slot->mode      = node_mode;
+        slot->target    = file;
 
-            return 0;
-        }
+        return 0;
     }
 
     long tmpfs_mount::mkfifo_sync(const char*                path,
@@ -395,47 +399,36 @@ namespace astia::fs::filesystems {
         // path in open_node().
         (void) file->chown(attributes.uid, attributes.gid);
 
-        {
-            core::spinlock_guard guard(_namespace_lock);
+        core::spinlock_guard guard(_namespace_lock);
 
-            for (u32 i = 0; i < node_capacity(); ++i) {
-                if (at(i).used && string_equal(at(i).path, path))
-                    return -EEXIST;
-            }
+        if (lookup_locked(path) != nullptr)
+            return -EEXIST;
 
-            char parent[path_max]{};
+        char name[path_max]{};
 
-            if (!copy_parent(parent, path))
-                return -ENAMETOOLONG;
+        entry* parent = parent_of_locked(path, name, sizeof name);
 
-            if (node_type_unlocked(parent) != directory_dir)
-                return -ENOENT;
+        if (parent == nullptr || !parent->directory)
+            return -ENOENT;
 
-            entry* slot = allocate_entry_locked();
-            if (slot == nullptr)
-                return -ENOSPC;
+        if (!fits_locked(*parent, name))
+            return -ENAMETOOLONG;
 
-            if (!copy_path(slot->path, path))
-                return -ENAMETOOLONG;
+        entry* slot = publish_locked(*parent, name);
+        if (slot == nullptr)
+            return -ENOSPC;
 
-            slot->used      = true;
-            slot->directory = false;
-            slot->mode      = node_mode;
-            slot->target    = file;
+        slot->directory = false;
+        slot->mode      = node_mode;
+        slot->target    = file;
 
-            return 0;
-        }
+        return 0;
     }
 
     long tmpfs_mount::symlink_sync(const char* target, const char* path,
                                    const creation_attributes& attributes) {
         if (target == nullptr || path == nullptr || path[0] != '/' || target[0] == '\0')
             return -EINVAL;
-
-        char parent[path_max]{};
-
-        if (!copy_parent(parent, path))
-            return -ENAMETOOLONG;
 
         u32 n = 0;
 
@@ -461,29 +454,30 @@ namespace astia::fs::filesystems {
         if (immediate_io(*file, target, n, 0, io::direction::output) != (long) n)
             return -ENOSPC;
 
-        {
-            core::spinlock_guard guard(_namespace_lock);
+        core::spinlock_guard guard(_namespace_lock);
 
-            if (node_type_unlocked(path) != directory_unknown)
-                return -EEXIST;
+        if (lookup_locked(path) != nullptr)
+            return -EEXIST;
 
-            if (node_type_unlocked(parent) != directory_dir)
-                return -ENOENT;
+        char name[path_max]{};
 
-            entry* slot = allocate_entry_locked();
-            if (slot == nullptr)
-                return -ENOSPC;
+        entry* parent = parent_of_locked(path, name, sizeof name);
 
-            if (!copy_path(slot->path, path))
-                return -ENAMETOOLONG;
+        if (parent == nullptr || !parent->directory)
+            return -ENOENT;
 
-            slot->used      = true;
-            slot->directory = false;
-            slot->mode      = node_mode;
-            slot->target    = file;
+        if (!fits_locked(*parent, name))
+            return -ENAMETOOLONG;
 
-            return 0;
-        }
+        entry* slot = publish_locked(*parent, name);
+        if (slot == nullptr)
+            return -ENOSPC;
+
+        slot->directory = false;
+        slot->mode      = node_mode;
+        slot->target    = file;
+
+        return 0;
     }
 
     long tmpfs_mount::readlink_sync(const char* path, char* buffer, u32 capacity) const {
@@ -495,16 +489,15 @@ namespace astia::fs::filesystems {
         {
             core::spinlock_guard guard(_namespace_lock);
 
-            for (u32 i = 0; i < node_capacity(); ++i) {
-                if (at(i).used && string_equal(at(i).path, path)) {
-                    if (!at(i).mode.is_symlink())
-                        return -EINVAL;
+            const entry* found = lookup_locked(path);
 
-                    file = at(i).target;
+            if (found == nullptr)
+                return -ENOENT;
 
-                    break;
-                }
-            }
+            if (!found->mode.is_symlink())
+                return -EINVAL;
+
+            file = found->target;
         }
 
         if (file)
@@ -520,7 +513,12 @@ namespace astia::fs::filesystems {
 
         core::spinlock_guard guard(_namespace_lock);
 
-        return read_directory_locked(path, index, name, capacity, type, inode);
+        entry* found = lookup_locked(path);
+
+        if (found == nullptr || !found->directory)
+            return -ENOTDIR;
+
+        return read_directory_locked(*found, index, name, capacity, type, inode);
     }
 
     long tmpfs_mount::read_directory_node_sync(u64 inode, u64 index, char* name,
@@ -531,147 +529,51 @@ namespace astia::fs::filesystems {
 
         core::spinlock_guard guard(_namespace_lock);
 
-        char path[path_max]{};
+        entry* found = inode == 0 ? &root_locked() : entry_for_inode_locked(inode);
 
-        const long rc = path_for_inode_locked(inode, path, sizeof path);
-        if (rc < 0)
-            return rc;
+        if (found == nullptr)
+            return -ENOENT;
 
-        return read_directory_locked(path, index, name, capacity, type, out_inode);
-    }
-
-    long tmpfs_mount::read_directory_locked(const char* path, u64 index, char* name,
-                                            u32 capacity, file_type* type, u64* inode) {
-        char selected[path_max]{};
-
-        file_type selected_type{};
-
-        u64 selected_inode = 0;
-
-        bool found = false;
-
-        if (node_type_unlocked(path) != directory_dir)
+        if (!found->directory)
             return -ENOTDIR;
 
-        u32 path_len = 0;
+        return read_directory_locked(*found, index, name, capacity, type, out_inode);
+    }
 
-        while (path[path_len] != '\0') {
-            ++path_len;
-        }
-
+    long tmpfs_mount::read_directory_locked(entry& directory_entry, u64 index, char* name,
+                                            u32 capacity, file_type* type, u64* inode) {
         u64 ordinal = 0;
 
-        for (u32 i = 0; i < node_capacity(); ++i) {
-            if (!at(i).used)
+        for (u32 current = directory_entry.first_child; current != no_node;
+             current     = node(current).next_sibling) {
+            entry& value = node(current);
+
+            if (ordinal++ != index)
                 continue;
 
-            const char* full = at(i).path;
+            u32 length = 0;
 
-            u32 start = path_len == 1 ? 1 : path_len + 1;
-
-            if (path_len != 1) {
-                bool prefix = true;
-
-                for (u32 j = 0; j < path_len; ++j) {
-                    if (full[j] != path[j])
-                        prefix = false;
-                }
-
-                if (!prefix || full[path_len] != '/')
-                    continue;
+            while (value.name[length] != '\0') {
+                ++length;
             }
-
-            u32 end = start;
-
-            while (full[end] != '\0' && full[end] != '/') {
-                ++end;
-            }
-
-            if (end == start)
-                continue;
-
-            bool duplicate = false;
-
-            for (u32 p = 0; p < i && !duplicate; ++p) {
-                if (!at(p).used)
-                    continue;
-
-                const char* prior = at(p).path;
-
-                u32 prior_start = path_len == 1 ? 1 : path_len + 1;
-
-                if (path_len != 1) {
-                    bool prior_prefix = true;
-
-                    for (u32 j = 0; j < path_len; ++j) {
-                        if (prior[j] != path[j])
-                            prior_prefix = false;
-                    }
-
-                    if (!prior_prefix || prior[path_len] != '/')
-                        continue;
-                }
-
-                u32 prior_end = prior_start;
-
-                while (prior[prior_end] != '\0' && prior[prior_end] != '/') {
-                    ++prior_end;
-                }
-
-                if (prior_end - prior_start == end - start) {
-                    duplicate = true;
-
-                    for (u32 j = 0; j < end - start; ++j) {
-                        if (prior[prior_start + j] != full[start + j])
-                            duplicate = false;
-                    }
-                }
-            }
-
-            if (duplicate || ordinal++ != index)
-                continue;
-
-            const u32 length = end - start;
 
             if (length + 1 > capacity)
                 return -ENAMETOOLONG;
 
-            for (u32 j = 0; j < length; ++j) {
-                selected[j] = full[start + j];
-            }
-
-            selected[length] = '\0';
-            selected_type =
-                end < path_max && full[end] != '\0'
-                    ? directory_dir
-                    : (at(i).directory ? directory_dir
-                                       : (at(i).mode.is_symlink()
-                                              ? directory_lnk
-                                              : (at(i).mode.is_fifo() ? directory_fifo
-                                                                      : directory_reg)));
-            selected_inode = at(i).target ? at(i).target->inode() : 0;
-            found          = true;
-
-            break;
-        }
-
-        if (found) {
-            mark_directory_accessed_locked(path);
-
-            u32 length = 0;
-
-            while (selected[length] != '\0') {
-                ++length;
-            }
-
             for (u32 i = 0; i <= length; ++i) {
-                name[i] = selected[i];
+                name[i] = value.name[i];
             }
 
-            *type = selected_type;
+            *type = value.directory
+                        ? directory_dir
+                        : (value.mode.is_symlink()
+                               ? directory_lnk
+                               : (value.mode.is_fifo() ? directory_fifo : directory_reg));
+
+            mark_directory_accessed_locked(directory_entry);
 
             if (inode != nullptr)
-                *inode = selected_inode;
+                *inode = value.target ? value.target->inode() : 0;
 
             return 1;
         }
@@ -698,38 +600,29 @@ namespace astia::fs::filesystems {
 
         mm::shptr<tmpfs_file> file;
 
-        bool found = false;
-
         {
             core::spinlock_guard guard(_namespace_lock);
 
-            for (u32 i = 0; i < node_capacity(); ++i) {
-                if (!at(i).used || !string_equal(at(i).path, path))
-                    continue;
+            entry* found = lookup_locked(path);
 
-                if (inode != 0 && (!at(i).target || at(i).target->inode() != inode))
-                    return -EAGAIN;
+            if (found == nullptr)
+                return -ENOENT;
 
-                if (at(i).directory != directory)
-                    return directory ? -ENOTDIR : -EISDIR;
+            if (inode != 0 && (!found->target || found->target->inode() != inode))
+                return -EAGAIN;
 
-                if (directory) {
-                    for (u32 j = 0; j < node_capacity(); ++j) {
-                        if (at(j).used && parent_of(path, at(j).path))
-                            return -ENOTEMPTY;
-                    }
-                }
+            if (found->directory != directory)
+                return directory ? -ENOTDIR : -EISDIR;
 
-                file  = at(i).target;
-                at(i) = entry{};
-                found = true;
+            if (directory && found->first_child != no_node)
+                return -ENOTEMPTY;
 
-                break;
-            }
+            file = found->target;
+
+            detach_locked(*found);
+
+            *found = entry{};
         }
-
-        if (!found)
-            return -ENOENT;
 
         if (file)
             file->drop_link();
@@ -756,229 +649,173 @@ namespace astia::fs::filesystems {
         if (string_equal(old_path, "/"))
             return -EBUSY;
 
-        char* parent = _path_scratch;
+        char source_name[path_max]{};
 
-        if (!copy_path(parent, old_path))
-            return -ENAMETOOLONG;
+        entry* source_parent =
+            parent_of_locked(old_path, source_name, sizeof source_name);
 
-        u32 end = 0;
-
-        while (parent[end] != '\0') {
-            ++end;
-        }
-
-        while (end > 1 && parent[end - 1] != '/') {
-            --end;
-        }
-
-        parent[end > 1 ? end - 1 : 1] = '\0';
-
-        if (node_type_unlocked(parent) != directory_dir)
+        if (source_parent == nullptr || !source_parent->directory)
             return -ENOENT;
 
-        if (!copy_path(parent, new_path))
-            return -ENAMETOOLONG;
-
-        end = 0;
-
-        while (parent[end] != '\0') {
-            ++end;
-        }
-
-        while (end > 1 && parent[end - 1] != '/') {
-            --end;
-        }
-
-        parent[end > 1 ? end - 1 : 1] = '\0';
-
-        if (node_type_unlocked(parent) != directory_dir)
+        entry* source = find_child(*source_parent, source_name);
+        if (source == nullptr)
             return -ENOENT;
 
-        u32 source = node_capacity();
-        u32 target = node_capacity();
-
-        for (u32 i = 0; i < node_capacity(); ++i) {
-            if (at(i).used && string_equal(at(i).path, old_path))
-                source = i;
-
-            if (at(i).used && string_equal(at(i).path, new_path))
-                target = i;
-        }
-
-        if (source == node_capacity())
-            return -ENOENT;
-
-        if (inode != 0 && (!at(source).target || at(source).target->inode() != inode))
+        if (inode != 0 && (!source->target || source->target->inode() != inode))
             return -EAGAIN;
 
         if (string_equal(old_path, new_path))
             return 0;
 
-        if (at(source).directory && parent_of(old_path, new_path))
-            return -EINVAL;
+        char target_name[path_max]{};
 
-        if (target != node_capacity()) {
-            if (at(source).directory != at(target).directory)
-                return at(source).directory ? -ENOTDIR : -EISDIR;
+        entry* target_parent =
+            parent_of_locked(new_path, target_name, sizeof target_name);
 
-            if (at(target).directory) {
-                for (u32 i = 0; i < node_capacity(); ++i) {
-                    if (at(i).used && parent_of(new_path, at(i).path))
-                        return -ENOTEMPTY;
-                }
+        if (target_parent == nullptr || !target_parent->directory)
+            return -ENOENT;
+
+        // A directory cannot move inside itself.
+        if (source->directory) {
+            entry* walk = target_parent;
+
+            while (true) {
+                if (walk == source)
+                    return -EINVAL;
+
+                if (walk->parent == no_node)
+                    break;
+
+                walk = &node(walk->parent);
             }
         }
 
-        const u32 old_len = [&] {
-            u32 n = 0;
+        entry* target = find_child(*target_parent, target_name);
 
-            while (old_path[n]) {
-                ++n;
-            }
+        // Different spellings of the same pathname ("/a" and "//a") name the
+        // same node: nothing to move.
+        if (target == source)
+            return 0;
 
-            return n;
-        }();
-        const u32 new_len = [&] {
-            u32 n = 0;
+        if (target != nullptr) {
+            if (source->directory != target->directory)
+                return source->directory ? -ENOTDIR : -EISDIR;
 
-            while (new_path[n]) {
-                ++n;
-            }
+            if (target->directory && target->first_child != no_node)
+                return -ENOTEMPTY;
+        }
 
-            return n;
-        }();
+        if (!fits_locked(*target_parent, target_name))
+            return -ENAMETOOLONG;
 
-        for (u32 i = 0; i < node_capacity(); ++i) {
-            if (!at(i).used)
-                continue;
+        // The whole subtree keeps its relative shape, so only its deepest
+        // descendant can overflow the path limit.
+        if (source->directory && source->first_child != no_node) {
+            u32 deepest = 0;
+            u32 extra   = 0;
 
-            bool match = string_equal(at(i).path, old_path);
+            const entry* walk = source;
 
-            if (!match && at(source).directory)
-                match = parent_of(old_path, at(i).path);
+            while (true) {
+                if (extra > deepest)
+                    deepest = extra;
 
-            if (!match)
-                continue;
+                if (walk->first_child != no_node) {
+                    walk = &node(walk->first_child);
+                    extra += 1 + text_length(walk->name);
 
-            const u32 suffix     = old_len;
-            const u32 suffix_len = [&] {
-                u32 n = 0;
-
-                while (at(i).path[suffix + n]) {
-                    ++n;
+                    continue;
                 }
 
-                return n;
-            }();
+                while (walk != source && walk->next_sibling == no_node) {
+                    extra -= 1 + text_length(walk->name);
+                    walk = &node(walk->parent);
+                }
 
-            if (new_len + suffix_len >= path_max)
+                if (walk == source)
+                    break;
+
+                extra -= 1 + text_length(walk->name);
+                walk = &node(walk->next_sibling);
+                extra += 1 + text_length(walk->name);
+            }
+
+            if (path_length_locked(*target_parent) + 1 + text_length(target_name) +
+                    deepest >=
+                path_max)
                 return -ENAMETOOLONG;
         }
 
-        if (target != node_capacity()) {
-            if (at(target).target)
-                at(target).target->drop_link();
+        if (target != nullptr) {
+            if (target->target)
+                target->target->drop_link();
 
-            at(target) = entry{};
+            detach_locked(*target);
+
+            *target = entry{};
         }
 
-        for (u32 i = 0; i < node_capacity(); ++i) {
-            if (!at(i).used)
-                continue;
+        detach_locked(*source);
 
-            bool match = string_equal(at(i).path, old_path);
+        u32 length = 0;
 
-            if (!match && at(source).directory)
-                match = parent_of(old_path, at(i).path);
+        while (target_name[length] != '\0' && length + 1 < path_max) {
+            source->name[length] = target_name[length];
 
-            if (!match)
-                continue;
-
-            for (u32 j = 0; j < new_len; ++j) {
-                parent[j] = new_path[j];
-            }
-
-            u32 suffix   = old_len;
-            u32 position = new_len;
-
-            while (at(i).path[suffix]) {
-                parent[position++] = at(i).path[suffix++];
-            }
-
-            parent[position] = '\0';
-
-            copy_path(at(i).path, parent);
+            ++length;
         }
+
+        source->name[length] = '\0';
+
+        attach_locked(*target_parent, *source);
 
         return 0;
     }
 
     long tmpfs_mount::link_sync(const char* old_path, const char* new_path) {
-        {
-            core::spinlock_guard guard(_namespace_lock);
+        core::spinlock_guard guard(_namespace_lock);
 
-            if (old_path == nullptr || new_path == nullptr)
-                return -EINVAL;
+        if (old_path == nullptr || new_path == nullptr)
+            return -EINVAL;
 
-            const file_type source_type = node_type_unlocked(old_path);
+        entry* source = lookup_locked(old_path);
+        if (source == nullptr)
+            return -ENOENT;
 
-            if (source_type != directory_reg && source_type != directory_lnk)
-                return source_type == directory_dir ? -EPERM : -ENOENT;
+        const file_type source_type =
+            source->directory
+                ? directory_dir
+                : (source->mode.is_symlink()
+                       ? directory_lnk
+                       : (source->mode.is_fifo() ? directory_fifo : directory_reg));
 
-            if (node_type_unlocked(new_path) != directory_unknown)
-                return -EEXIST;
+        if (source_type != directory_reg && source_type != directory_lnk)
+            return source_type == directory_dir ? -EPERM : -ENOENT;
 
-            char* parent = _path_scratch;
+        if (lookup_locked(new_path) != nullptr)
+            return -EEXIST;
 
-            if (!copy_path(parent, new_path))
-                return -ENAMETOOLONG;
+        char name[path_max]{};
 
-            u32 end = 0;
+        entry* parent = parent_of_locked(new_path, name, sizeof name);
 
-            while (parent[end]) {
-                ++end;
-            }
+        if (parent == nullptr || !parent->directory)
+            return -ENOENT;
 
-            while (end > 1 && parent[end - 1] != '/') {
-                --end;
-            }
+        if (!fits_locked(*parent, name))
+            return -ENAMETOOLONG;
 
-            parent[end > 1 ? end - 1 : 1] = '\0';
+        entry* slot = publish_locked(*parent, name);
+        if (slot == nullptr)
+            return -ENOSPC;
 
-            if (node_type_unlocked(parent) != directory_dir)
-                return -ENOENT;
+        slot->directory = false;
+        slot->mode      = source->mode;
+        slot->target    = source->target;
 
-            u32 source = node_capacity();
+        source->target->add_link();
 
-            for (u32 i = 0; i < node_capacity(); ++i) {
-                if (at(i).used && string_equal(at(i).path, old_path))
-                    source = i;
-            }
-
-            if (source == node_capacity())
-                return -ENOENT;
-
-            entry* slot = allocate_entry_locked();
-            if (slot == nullptr)
-                return -ENOSPC;
-
-            slot->used      = true;
-            slot->directory = false;
-            slot->mode      = at(source).mode;
-            slot->target    = at(source).target;
-
-            if (!copy_path(slot->path, new_path)) {
-                slot->used    = false;
-                slot->path[0] = '\0';
-                slot->target  = {};
-
-                return -ENAMETOOLONG;
-            }
-
-            at(source).target->add_link();
-
-            return 0;
-        }
+        return 0;
     }
 
     fs::mount* tmpfs::mount(const char* source) const {
