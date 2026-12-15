@@ -546,8 +546,12 @@ namespace astia::io::aio::ring {
                 ++index;
             }
 
-            if (index == slot_count)
+            if (index >= slot_count)
                 return -ENFILE;
+
+            // index is below slot_count (<= 64); the mask spells the bound out
+            // so the shift is provably in range for the analyser.
+            const u64 ring_bit = u64{1} << (index & 63u);
 
             slot_ptr = mm::share<ring_slot>();
             if (!slot_ptr)
@@ -556,7 +560,7 @@ namespace astia::io::aio::ring {
             if (!g_rings.insert(index, 0, slot_ptr))
                 return -ENOMEM;
 
-            g_ring_ids.fetch_or(u64{1} << index, memory_order::acq_rel);
+            g_ring_ids.fetch_or(ring_bit, memory_order::acq_rel);
         }
 
         ring_slot& slot = *slot_ptr;
