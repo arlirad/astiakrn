@@ -1267,13 +1267,15 @@ ASTIA_TEST(pci_extended_capability_chain_with_bad_pointer_keeps_device) {
 
     // Absent functions read all ones, as the real ECAM decode does; the
     // zeroed fixture memory would otherwise look like a bus of devices.
-    for (auto& byte : ecam_memory)
+    for (auto& byte : ecam_memory) {
         byte = 0xff;
+    }
 
     const astia::u64 delta = 1ull << 15; // device 1, function 0
 
-    for (unsigned offset = 0; offset < 0x40; ++offset)
+    for (unsigned offset = 0; offset < 0x40; ++offset) {
         ecam_memory[delta + offset] = 0;
+    }
 
     ecam_memory[delta + 0x0e] = 0x80; // multifunction header
 
