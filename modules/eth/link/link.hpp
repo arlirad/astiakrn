@@ -9,6 +9,15 @@
 #include "../types/mac.hpp"
 
 namespace astia::eth {
+#ifdef ASTIA_HOST_TEST
+    namespace test_hooks {
+        /// Runs right after a TX slot is claimed and before it is filled, so
+        /// a host test can interleave a detach with the send.
+        extern void (*slot_acquired)(void*);
+        extern void* slot_acquired_context;
+    } // namespace test_hooks
+#endif
+
     /// Ethernet II implementation of net::link: framing, minimum-size padding,
     /// EtherType demux, and the canonical protocol translation.
     class link final : public net::link {
@@ -56,7 +65,11 @@ namespace astia::eth {
 
         static void reclaim(void* owner, const net::tx_request* request, int status);
 
-        mutable core::spinlock  _bind_lock{};
+        mutable core::spinlock _bind_lock{};
+        /// Serializes slot claim/fill/submit against detach's buffer
+        /// release: a sender never writes into a slot being freed.
+        core::spinlock          _tx_lock{};
+        bool                    _tx_closed = false;
         mm::shweak<net::netdev> _dev{};
         mac                     _mac{};
         net::address            _address{};
