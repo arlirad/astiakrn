@@ -375,7 +375,8 @@ namespace astia::hw {
                  step < resource_limits::abi::pci_extended_capability_count &&
                  offset != 0;
                  ++step) {
-                if (offset < ext_cap_start || offset > ext_cap_end || (offset & 3u) != 0) {
+                if (offset < ext_cap_start || offset > ext_cap_end ||
+                    (offset & 3u) != 0) {
                     logs::error("extended capability list invalid at %x", offset);
 
                     break;
