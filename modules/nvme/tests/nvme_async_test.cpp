@@ -6,6 +6,25 @@
 #include "../nvme.cpp"
 }
 
+namespace astia::arch {
+    // Host stand-ins: no interrupt gate, so poll_io keeps its polling path.
+    void cpu::halt() {}
+
+    void cpu::interrupts() {}
+
+    void cpu::nointerrupts() {}
+
+    void cpu::relax() noexcept {}
+
+    bool cpu::check_interrupts() {
+        return false;
+    }
+
+    bool cpu::in_interrupt() {
+        return false;
+    }
+} // namespace astia::arch
+
 namespace {
     bool woken = false;
 
