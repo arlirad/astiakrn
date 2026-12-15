@@ -1824,6 +1824,22 @@ astia_add_test_label(astia_heap_slab_test "deterministic;mm")
 astia_add_host_test(astia_bit_test bit_test.cpp)
 astia_add_test_label(astia_bit_test "deterministic;core")
 
+astia_add_host_test(astia_input_keymap_test
+        input_keymap_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/input/keymap.cpp)
+target_include_directories(astia_input_keymap_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/input)
+astia_add_test_label(astia_input_keymap_test "deterministic;input;host")
+
+astia_add_host_test(astia_input_device_test
+        input_device_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/input/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/input/keymap.cpp
+        support/timer_host.cpp)
+target_include_directories(astia_input_device_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/input)
+astia_add_test_label(astia_input_device_test "deterministic;input;host")
+
 # Manual allocation benchmark; disabled in CTest, run directly with setarch -R.
 astia_add_arena_test(astia_heap_bench
         heap_bench.cpp
