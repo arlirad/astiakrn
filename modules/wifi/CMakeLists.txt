@@ -4,6 +4,8 @@ set(ASTIA_WIFI_SOURCES
         core.cpp
         hwsim.cpp
         netlink.cpp
+        wpa2.cpp
+        aes.cpp
         ${CMAKE_SOURCE_DIR}/modules/intel8265/transport.cpp
         ${CMAKE_SOURCE_DIR}/modules/intel8265/firmware_loader.cpp
         ${CMAKE_SOURCE_DIR}/modules/intel8265/firmware.cpp
@@ -87,8 +89,28 @@ astia_add_host_unit(
 
 add_custom_target(wifi_unit_target ALL DEPENDS ${ASTIA_WIFI_UNIT})
 
+set(ASTIA_WIFI_WPA2_UNIT ${CMAKE_CURRENT_BINARY_DIR}/wifi_wpa2_unit)
+
+astia_add_host_unit(
+        OUTPUT ${ASTIA_WIFI_WPA2_UNIT}
+        COMPILE_OPTIONS
+                -std=c++20 -Wall -Wextra -Werror -pedantic
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${CMAKE_CURRENT_SOURCE_DIR}
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/wpa2_test.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/wpa2.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/aes.cpp
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/wpa2.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/aes.hpp)
+
+add_custom_target(wifi_wpa2_unit_target ALL DEPENDS ${ASTIA_WIFI_WPA2_UNIT})
+
 if(ASTIA_BUILD_TESTS)
     add_test(NAME wifi_unit COMMAND ${ASTIA_WIFI_UNIT})
     astia_add_test_label(wifi_unit "module;wifi;host;deterministic")
     astia_add_test_label(wifi_unit "sanitizer-host")
+
+    add_test(NAME wifi_wpa2_unit COMMAND ${ASTIA_WIFI_WPA2_UNIT})
+    astia_add_test_label(wifi_wpa2_unit "module;wifi;host;deterministic")
+    astia_add_test_label(wifi_wpa2_unit "sanitizer-host")
 endif()
