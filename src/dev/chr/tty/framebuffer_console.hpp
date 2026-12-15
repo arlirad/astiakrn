@@ -4,47 +4,39 @@
 #include <astia/dev/mmio.hpp>
 #include <astia/gfx/device.hpp>
 
-#include "../../console.hpp"
 #include "framebuffer_renderer.hpp"
+#include "psf_font.hpp"
 
 namespace astia::dev {
-    class framebuffer_console final : public console_backend {
+    /// Owns the graphical text surface: the scanout, the font and the pan
+    /// callback.  Each virtual terminal attaches its own renderer to the same
+    /// canvas; only the visible one writes pixels.
+    class framebuffer_console {
         public:
         bool initialize(const boot::framebuffer_info& info);
 
-        bool write_byte(u8 byte) override {
-            return _renderer.write_byte(byte);
+        bool available() const {
+            return _ready;
         }
 
-        void flush() override {
+        /// Attach a renderer in linear mode (no ring aperture), so several
+        /// terminals can share the surface without fighting over the pan.
+        bool attach(framebuffer_renderer& renderer) const;
+
+        void flush() {
             (void) _scanout.flush();
-        }
-
-        bool window_size(u32& columns, u32& rows) const override {
-            if (!_renderer.ready())
-                return false;
-
-            columns = _renderer.columns();
-            rows    = _renderer.rows();
-
-            return true;
         }
 
         /// Renderer pan callback: byte offset from the top of the surface.
         void pan(usz offset);
 
-        bool available() const {
-            return _renderer.ready();
-        }
-
         private:
-        gfx::scanout         _scanout{};
-        psf_font             _font{};
-        framebuffer_renderer _renderer{};
+        gfx::scanout _scanout{};
+        psf_font     _font{};
+        u32          _visible_height = 0;
+        bool         _ready          = false;
     };
 
-    framebuffer_console* framebuffer_console_backend();
+    framebuffer_console* framebuffer_console_display();
     bool                 framebuffer_console_init(const boot::boot_info* info);
-    /// Route diagnostic console bytes to the framebuffer once it is mapped.
-    bool framebuffer_console_activate();
 } // namespace astia::dev

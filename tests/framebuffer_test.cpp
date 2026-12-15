@@ -77,6 +77,33 @@ ASTIA_TEST(framebuffer_renderer_draws_glyph_pixels_and_palette_colours) {
     ASTIA_CHECK(renderer.foreground() == 4);
 }
 
+ASTIA_TEST(framebuffer_renderer_hidden_keeps_its_grid_and_repaints_when_shown) {
+    fixture                          fixture;
+    astia::dev::psf_font             font;
+    astia::dev::framebuffer_renderer renderer;
+    astia::u8                        pixels[16 * 64]{};
+
+    ASTIA_CHECK(font.load({fixture.bytes, sizeof(fixture.bytes)}));
+    ASTIA_CHECK(attach(renderer, info(), pixels, font));
+
+    // attach() draws the cursor; start from a blank surface.
+    for (auto& byte : pixels) {
+        byte = 0;
+    }
+
+    renderer.set_visible(false);
+
+    ASTIA_CHECK(renderer.write_byte('A'));
+    ASTIA_CHECK(pixel(pixels, 0, 0)[0] == 0);
+
+    renderer.set_visible(true);
+
+    ASTIA_CHECK(renderer.visible());
+    ASTIA_CHECK(pixel(pixels, 0, 0)[0] == 170);
+    ASTIA_CHECK(renderer.write_byte('A'));
+    ASTIA_CHECK(pixel(pixels, 8, 0)[0] == 170);
+}
+
 ASTIA_TEST(framebuffer_renderer_tracks_cursor_and_scrolls_cells) {
     fixture                          fixture;
     astia::dev::psf_font             font;
