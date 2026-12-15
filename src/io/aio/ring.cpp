@@ -72,6 +72,7 @@ namespace astia::io::aio::ring {
             }
 
             slot.next_owner = head;
+
             slot.owner->set_aio_ring_head(&slot);
         }
 
@@ -85,6 +86,7 @@ namespace astia::io::aio::ring {
 
             if (head == &slot) {
                 slot.owner->set_aio_ring_head(slot.next_owner);
+
                 slot.next_owner = nullptr;
 
                 return;
@@ -513,7 +515,8 @@ namespace astia::io::aio::ring {
         ring_guard pool_guard(g_ring_pool_lock);
 
         ring_slot* slot_ptr = nullptr;
-        u32        index    = 0;
+
+        u32 index = 0;
 
         g_rings.for_each([&](u32 key, u32, ring_slot* const& candidate) {
             if (slot_ptr != nullptr || candidate == nullptr)
@@ -533,8 +536,9 @@ namespace astia::io::aio::ring {
             // the boot.
             const u64 ids = g_ring_ids.load(memory_order::acquire);
 
-            while (index < slot_count && (ids & (u64{1} << index)) != 0)
+            while (index < slot_count && (ids & (u64{1} << index)) != 0) {
                 ++index;
+            }
 
             if (index == slot_count)
                 return -ENFILE;
