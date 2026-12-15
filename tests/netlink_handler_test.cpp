@@ -1,5 +1,6 @@
 #include <astia/core/handler.hpp>
 #include <astia/net/netlink.hpp>
+#include <astia/net/netlink_abi.hpp>
 
 #include "support/test.hpp"
 
@@ -65,7 +66,7 @@ namespace {
     };
 
     struct push_event
-        : astia::net::handler<push_event, 0x1236, astia::net::message_kind::event> {
+        : astia::net::handler<push_event, 0x1236, astia::net::message_kind::event, 3> {
         static astia::usz event(const void* value, astia::span<astia::u8> payload) {
             if (value == nullptr || payload.empty())
                 return 0;
@@ -73,6 +74,13 @@ namespace {
             payload[0] = *static_cast<const astia::u8*>(value);
 
             return 1;
+        }
+    };
+
+    struct oversized_group : astia::net::handler<oversized_group, 0x1237,
+                                                 astia::net::message_kind::event, 32> {
+        static astia::usz event(const void*, astia::span<astia::u8>) {
+            return 0;
         }
     };
 } // namespace
@@ -191,4 +199,35 @@ ASTIA_TEST(netlink_event_handler_publishes_only_event) {
     ASTIA_CHECK(push_event::descriptor.entry.event(
                     &value, astia::span<astia::u8>(payload, sizeof payload)) == 1);
     ASTIA_CHECK(payload[0] == 9);
+}
+
+ASTIA_TEST(netlink_bind_address_decodes_groups) {
+    astia_sockaddr address{};
+
+    address.family = static_cast<astia::u32>(astia::net::address_family::netlink);
+
+    astia::u32 groups = 1;
+
+    ASTIA_CHECK(astia::net::netlink_groups(address, groups));
+    ASTIA_CHECK(groups == 0);
+
+    astia_sockaddr_nl value{};
+
+    value.nl_family = static_cast<unsigned short>(astia::net::address_family::netlink);
+    value.nl_groups = 0x5;
+
+    __builtin_memcpy(address.data, &value, sizeof value);
+
+    address.len = sizeof value;
+
+    ASTIA_CHECK(astia::net::netlink_groups(address, groups));
+    ASTIA_CHECK(groups == 0x5);
+
+    address.len = sizeof value - 1;
+
+    ASTIA_CHECK(!astia::net::netlink_groups(address, groups));
+
+    address.family = 1;
+
+    ASTIA_CHECK(!astia::net::netlink_groups(address, groups));
 }

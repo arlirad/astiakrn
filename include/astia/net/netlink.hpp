@@ -26,14 +26,20 @@ namespace astia::net {
         event,   ///< Kernel-pushed message; never a request type.
     };
 
+    /// Event group indexes a socket can subscribe to.  A handler's `group`
+    /// is one bit of the `nl_groups` mask passed to bind().
+    inline constexpr u8 netlink_group_count = 32;
+
     /// Entry points of one message type.  Exactly the callback named by
-    /// `kind` is set; the others are null.
+    /// `kind` is set; the others are null.  `group` selects the subscription
+    /// bit of an event and is zero for request and dump types.
     struct netlink_entry {
         message_kind kind = message_kind::request;
 
         i32 (*fill)(usz index, span<u8> payload)          = nullptr;
         i32 (*mutate)(span<const u8> body)                = nullptr;
         usz (*event)(const void* value, span<u8> payload) = nullptr;
+        u8 group                                          = 0;
     };
 
     /// Handler domain of netlink message types.  Open: modules may add their
@@ -57,7 +63,7 @@ namespace astia::net {
                        value.event == nullptr;
             case message_kind::event:
                 return value.event != nullptr && value.fill == nullptr &&
-                       value.mutate == nullptr;
+                       value.mutate == nullptr && value.group < netlink_group_count;
             }
 
             return false;
@@ -75,10 +81,11 @@ namespace astia::net {
     ///     };
     ///
     /// A callback the kind does not use may be omitted.
-    template <typename Derived, u16 Type, message_kind Kind>
+    template <typename Derived, u16 Type, message_kind Kind, u8 Group = 0>
     struct handler {
         static constexpr u16          type_value = Type;
         static constexpr message_kind kind       = Kind;
+        static constexpr u8           group      = Group;
 
         static i32 fill_thunk(usz index, span<u8> payload) noexcept {
             if constexpr (requires { Derived::fill(index, payload); })
@@ -113,6 +120,15 @@ namespace astia::net {
     /// registered, or the table is full.  Registration normally happens while
     /// a module initializes, before any socket can race with it.
     bool register_netlink_handler(const netlink_descriptor& value);
+
+    /// Serialize `value` through the event handler registered for `type` and
+    /// deliver it to every socket subscribed to that handler's group.  False
+    /// when `type` is not an event handler or nobody was subscribed.
+    ///
+    /// May run from interrupt context: the socket queues are guarded by
+    /// interrupt-safe locks and the waiters are woken through the resume
+    /// queue.
+    bool broadcast_netlink_event(u16 type, const void* value);
 
     /// Drop the registration for `type`, if any.
     void unregister_netlink_handler(u16 type);
