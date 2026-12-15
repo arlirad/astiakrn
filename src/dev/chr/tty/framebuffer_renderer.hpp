@@ -132,6 +132,7 @@ namespace astia::dev {
         u8              _foreground           = 7;
         u8              _background           = 0;
         bool            _cursor_drawn         = false;
+        bool            _wrap_pending         = false;
         bool            _visible              = true;
         bool            _cursor_visible       = true;
         u32             _scroll_top           = 0;
