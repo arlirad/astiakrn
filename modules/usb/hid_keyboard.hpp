@@ -1,5 +1,8 @@
 #pragma once
 
+#include <astia/input/event.hpp>
+#include <astia/input/key.hpp>
+
 #include "usb_protocol.hpp"
 
 #include <stddef.h>
@@ -14,6 +17,10 @@ namespace astia::usb::hid {
     constexpr uint8_t usage_error_undefined = 3;
     constexpr uint8_t usage_left_control    = 0xe0;
     constexpr uint8_t usage_right_gui       = 0xe7;
+
+    using astia::input::event_sink;
+    using astia::input::key;
+    using astia::input::key_event;
 
     enum class report_status : uint8_t { accepted, malformed, rollover, error };
 
@@ -56,363 +63,210 @@ namespace astia::usb::hid {
         return report_status::accepted;
     }
 
-    struct input_sink {
-        void* context               = nullptr;
-        bool (*put)(void*, uint8_t) = nullptr;
+    /// HID usage id to the input core's common key identity. This is the USB
+    /// mapper: it owns nothing beyond the boot-keyboard usage page.
+    inline key key_for_usage(uint8_t usage) {
+        if (usage >= 0x04 && usage <= 0x1d)
+            return static_cast<key>(static_cast<uint16_t>(key::a) + usage - 0x04);
 
-        bool write(uint8_t value) const {
-            return put != nullptr && put(context, value);
-        }
-    };
+        if (usage >= 0x1e && usage <= 0x27) {
+            const uint8_t index = usage - 0x1e;
 
-    class keymap {
-        static bool alpha(uint8_t usage) {
-            return usage >= 0x04 && usage <= 0x1d;
-        }
-
-        static uint8_t alpha_byte(uint8_t usage, uint8_t modifiers, bool caps) {
-            const bool shift = (modifiers & ((1u << 1) | (1u << 5))) != 0;
-            const bool upper = shift != caps;
-
-            return static_cast<uint8_t>((upper ? 'A' : 'a') + usage - 0x04);
+            // Usages 0x1e..0x27 are the digits 1..9 then 0.
+            return index == 9
+                       ? key::digit_0
+                       : static_cast<key>(static_cast<uint16_t>(key::digit_1) + index);
         }
 
-        static bool shifted_digit(uint8_t usage, uint8_t& value) {
-            static constexpr char shifted[] = "!@#$%^&*()";
-
-            if (usage < 0x1e || usage > 0x27)
-                return false;
-
-            const unsigned index = usage - 0x1e;
-
-            value = shifted[index];
-
-            return true;
+        switch (usage) {
+        case 0x28:
+            return key::enter;
+        case 0x29:
+            return key::escape;
+        case 0x2a:
+            return key::backspace;
+        case 0x2b:
+            return key::tab;
+        case 0x2c:
+            return key::space;
+        case 0x2d:
+            return key::minus;
+        case 0x2e:
+            return key::equals;
+        case 0x2f:
+            return key::left_bracket;
+        case 0x30:
+            return key::right_bracket;
+        case 0x31:
+            return key::backslash;
+        case 0x33:
+            return key::semicolon;
+        case 0x34:
+            return key::quote;
+        case 0x35:
+            return key::backtick;
+        case 0x36:
+            return key::comma;
+        case 0x37:
+            return key::period;
+        case 0x38:
+            return key::slash;
+        case 0x39:
+            return key::caps_lock;
+        case 0x3a:
+            return key::f1;
+        case 0x3b:
+            return key::f2;
+        case 0x3c:
+            return key::f3;
+        case 0x3d:
+            return key::f4;
+        case 0x3e:
+            return key::f5;
+        case 0x3f:
+            return key::f6;
+        case 0x40:
+            return key::f7;
+        case 0x41:
+            return key::f8;
+        case 0x42:
+            return key::f9;
+        case 0x43:
+            return key::f10;
+        case 0x44:
+            return key::f11;
+        case 0x45:
+            return key::f12;
+        case 0x46:
+            return key::print_screen;
+        case 0x47:
+            return key::scroll_lock;
+        case 0x48:
+            return key::pause;
+        case 0x49:
+            return key::insert;
+        case 0x4a:
+            return key::home;
+        case 0x4b:
+            return key::page_up;
+        case 0x4c:
+            return key::delete_key;
+        case 0x4d:
+            return key::end;
+        case 0x4e:
+            return key::page_down;
+        case 0x4f:
+            return key::right;
+        case 0x50:
+            return key::left;
+        case 0x51:
+            return key::down;
+        case 0x52:
+            return key::up;
+        case 0x53:
+            return key::num_lock;
+        case 0x54:
+            return key::keypad_divide;
+        case 0x55:
+            return key::keypad_multiply;
+        case 0x56:
+            return key::keypad_minus;
+        case 0x57:
+            return key::keypad_plus;
+        case 0x58:
+            return key::keypad_enter;
+        case 0x59:
+            return key::keypad_1;
+        case 0x5a:
+            return key::keypad_2;
+        case 0x5b:
+            return key::keypad_3;
+        case 0x5c:
+            return key::keypad_4;
+        case 0x5d:
+            return key::keypad_5;
+        case 0x5e:
+            return key::keypad_6;
+        case 0x5f:
+            return key::keypad_7;
+        case 0x60:
+            return key::keypad_8;
+        case 0x61:
+            return key::keypad_9;
+        case 0x62:
+            return key::keypad_0;
+        case 0x63:
+            return key::keypad_decimal;
+        case 0x65:
+            return key::application;
+        default:
+            return key::none;
         }
+    }
 
-        static bool plain_digit(uint8_t usage, uint8_t& value) {
-            static constexpr char digits[] = "1234567890";
-
-            if (usage < 0x1e || usage > 0x27)
-                return false;
-
-            value = digits[usage - 0x1e];
-
-            return true;
+    /// HID modifier bit to the common key identity, left and right distinct.
+    inline key key_for_modifier_bit(uint8_t bit) {
+        switch (bit) {
+        case 0:
+            return key::left_ctrl;
+        case 1:
+            return key::left_shift;
+        case 2:
+            return key::left_alt;
+        case 3:
+            return key::left_gui;
+        case 4:
+            return key::right_ctrl;
+        case 5:
+            return key::right_shift;
+        case 6:
+            return key::right_alt;
+        case 7:
+            return key::right_gui;
+        default:
+            return key::none;
         }
-
-        static bool control(uint8_t usage, uint8_t modifiers, uint8_t& value) {
-            if ((modifiers & ((1u << 0) | (1u << 4))) == 0)
-                return false;
-
-            if (alpha(usage)) {
-                value = static_cast<uint8_t>(usage - 0x04 + 1);
-
-                return true;
-            }
-
-            if (usage == 0x2c) {
-                value = 0;
-
-                return true;
-            }
-
-            if (usage == 0x2f) {
-                value = 0x1b;
-
-                return true;
-            }
-
-            if (usage == 0x30) {
-                value = 0x1c;
-
-                return true;
-            }
-
-            if (usage == 0x31) {
-                value = 0x1d;
-
-                return true;
-            }
-
-            if (usage == 0x32) {
-                value = 0x1e;
-
-                return true;
-            }
-
-            return false;
-        }
-
-        static bool sequence(uint8_t usage, const uint8_t*& data, uint8_t& length) {
-            static constexpr uint8_t up[]        = {0x1b, '[', 'A'};
-            static constexpr uint8_t down[]      = {0x1b, '[', 'B'};
-            static constexpr uint8_t right[]     = {0x1b, '[', 'C'};
-            static constexpr uint8_t left[]      = {0x1b, '[', 'D'};
-            static constexpr uint8_t home[]      = {0x1b, '[', 'H'};
-            static constexpr uint8_t end[]       = {0x1b, '[', 'F'};
-            static constexpr uint8_t insert[]    = {0x1b, '[', '2', '~'};
-            static constexpr uint8_t erase[]     = {0x1b, '[', '3', '~'};
-            static constexpr uint8_t page_up[]   = {0x1b, '[', '5', '~'};
-            static constexpr uint8_t page_down[] = {0x1b, '[', '6', '~'};
-            static constexpr uint8_t f1[]        = {0x1b, 'O', 'P'};
-            static constexpr uint8_t f2[]        = {0x1b, 'O', 'Q'};
-            static constexpr uint8_t f3[]        = {0x1b, 'O', 'R'};
-            static constexpr uint8_t f4[]        = {0x1b, 'O', 'S'};
-            static constexpr uint8_t f5[]        = {0x1b, '[', '1', '5', '~'};
-            static constexpr uint8_t f6[]        = {0x1b, '[', '1', '7', '~'};
-            static constexpr uint8_t f7[]        = {0x1b, '[', '1', '8', '~'};
-            static constexpr uint8_t f8[]        = {0x1b, '[', '1', '9', '~'};
-            static constexpr uint8_t f9[]        = {0x1b, '[', '2', '0', '~'};
-            static constexpr uint8_t f10[]       = {0x1b, '[', '2', '1', '~'};
-            static constexpr uint8_t f11[]       = {0x1b, '[', '2', '3', '~'};
-            static constexpr uint8_t f12[]       = {0x1b, '[', '2', '4', '~'};
-
-            switch (usage) {
-            case 0x4f:
-                data   = right;
-                length = sizeof right;
-
-                return true;
-            case 0x50:
-                data   = left;
-                length = sizeof left;
-
-                return true;
-            case 0x51:
-                data   = down;
-                length = sizeof down;
-
-                return true;
-            case 0x52:
-                data   = up;
-                length = sizeof up;
-
-                return true;
-            case 0x4a:
-                data   = home;
-                length = sizeof home;
-
-                return true;
-            case 0x4d:
-                data   = end;
-                length = sizeof end;
-
-                return true;
-            case 0x49:
-                data   = insert;
-                length = sizeof insert;
-
-                return true;
-            case 0x4c:
-                data   = erase;
-                length = sizeof erase;
-
-                return true;
-            case 0x4b:
-                data   = page_up;
-                length = sizeof page_up;
-
-                return true;
-            case 0x4e:
-                data   = page_down;
-                length = sizeof page_down;
-
-                return true;
-            case 0x3a:
-                data   = f1;
-                length = sizeof f1;
-
-                return true;
-            case 0x3b:
-                data   = f2;
-                length = sizeof f2;
-
-                return true;
-            case 0x3c:
-                data   = f3;
-                length = sizeof f3;
-
-                return true;
-            case 0x3d:
-                data   = f4;
-                length = sizeof f4;
-
-                return true;
-            case 0x3e:
-                data   = f5;
-                length = sizeof f5;
-
-                return true;
-            case 0x3f:
-                data   = f6;
-                length = sizeof f6;
-
-                return true;
-            case 0x40:
-                data   = f7;
-                length = sizeof f7;
-
-                return true;
-            case 0x41:
-                data   = f8;
-                length = sizeof f8;
-
-                return true;
-            case 0x42:
-                data   = f9;
-                length = sizeof f9;
-
-                return true;
-            case 0x43:
-                data   = f10;
-                length = sizeof f10;
-
-                return true;
-            case 0x44:
-                data   = f11;
-                length = sizeof f11;
-
-                return true;
-            case 0x45:
-                data   = f12;
-                length = sizeof f12;
-
-                return true;
-            default:
-                return false;
-            }
-        }
-
-        public:
-        bool emit(uint8_t usage, uint8_t modifiers, input_sink sink,
-                  bool caps = false) const {
-            if (usage == 0 || usage <= 3)
-                return false;
-
-            if (usage >= usage_left_control && usage <= usage_right_gui)
-                return true;
-
-            if (usage == 0x39)
-                return true;
-
-            if (sink.put == nullptr)
-                return false;
-
-            uint8_t value = 0;
-
-            if (control(usage, modifiers, value))
-                return sink.write(value);
-
-            if (alpha(usage))
-                return sink.write(alpha_byte(usage, modifiers, caps));
-
-            if (plain_digit(usage, value)) {
-                if ((modifiers & ((1u << 1) | (1u << 5))) != 0)
-                    return shifted_digit(usage, value) && sink.write(value);
-
-                return sink.write(value);
-            }
-
-            switch (usage) {
-            case 0x28:
-                return sink.write('\r');
-            case 0x29:
-                return sink.write(0x1b);
-            case 0x2a:
-                return sink.write(0x7f);
-            case 0x2b:
-                return sink.write('\t');
-            case 0x2c:
-                return sink.write(' ');
-            case 0x2d:
-                value = (modifiers & ((1u << 1) | (1u << 5))) ? '_' : '-';
-
-                return sink.write(value);
-            case 0x2e:
-                value = (modifiers & ((1u << 1) | (1u << 5))) ? '+' : '=';
-
-                return sink.write(value);
-            case 0x2f:
-                value = (modifiers & ((1u << 1) | (1u << 5))) ? '{' : '[';
-
-                return sink.write(value);
-            case 0x30:
-                value = (modifiers & ((1u << 1) | (1u << 5))) ? '}' : ']';
-
-                return sink.write(value);
-            case 0x31:
-                value = (modifiers & ((1u << 1) | (1u << 5))) ? '|' : '\\';
-
-                return sink.write(value);
-            case 0x33:
-                value = (modifiers & ((1u << 1) | (1u << 5))) ? ':' : ';';
-
-                return sink.write(value);
-            case 0x34:
-                value = (modifiers & ((1u << 1) | (1u << 5))) ? '"' : '\'';
-
-                return sink.write(value);
-            case 0x35:
-                value = (modifiers & ((1u << 1) | (1u << 5))) ? '~' : '`';
-
-                return sink.write(value);
-            case 0x36:
-                value = (modifiers & ((1u << 1) | (1u << 5))) ? '<' : ',';
-
-                return sink.write(value);
-            case 0x37:
-                value = (modifiers & ((1u << 1) | (1u << 5))) ? '>' : '.';
-
-                return sink.write(value);
-            case 0x38:
-                value = (modifiers & ((1u << 1) | (1u << 5))) ? '?' : '/';
-
-                return sink.write(value);
-            default:
-                break;
-            }
-
-            const uint8_t* bytes = nullptr;
-            uint8_t        count = 0;
-
-            if (sequence(usage, bytes, count)) {
-                bool accepted = true;
-
-                if ((modifiers & ((1u << 2) | (1u << 6))) != 0)
-                    accepted = sink.write(0x1b);
-
-                for (uint8_t i = 0; accepted && i < count; ++i) {
-                    accepted = sink.write(bytes[i]);
-                }
-
-                return accepted;
-            }
-
-            return false;
-        }
-    };
-
+    }
+
+    /// Boot-protocol report decoder. It emits one event per changed key or
+    /// modifier bit, press and release, and leaves locks, layout and repeat to
+    /// the input core.
     class boot_keyboard {
         bool    previous_[256]{};
         uint8_t modifiers_    = 0;
-        bool    caps_lock_    = false;
         bool    synchronized_ = true;
-        keymap  map_{};
-
-        static bool contains(const bool* keys, uint8_t usage) {
-            return keys[usage];
-        }
 
         public:
-        report_status receive(const uint8_t* data, uint32_t length, input_sink sink) {
-            boot_report         report{};
+        report_status receive(const uint8_t* data, uint32_t length, event_sink sink) {
+            boot_report report{};
+
             const report_status status = decode_boot_report(data, length, report);
 
             if (status != report_status::accepted) {
                 synchronized_ = false;
 
+                // A rollover or error report means the held-key picture is
+                // gone: let the consumer forget it before the next report.
+                sink.desync();
+
                 return status;
+            }
+
+            bool accepted = true;
+
+            const uint8_t changed = static_cast<uint8_t>(modifiers_ ^ report.modifiers);
+
+            for (unsigned bit = 0; bit < 8; ++bit) {
+                if ((changed & (1u << bit)) == 0)
+                    continue;
+
+                const key mapped = key_for_modifier_bit(static_cast<uint8_t>(bit));
+
+                if (mapped == key::none)
+                    continue;
+
+                accepted = sink.write({mapped, (report.modifiers & (1u << bit)) != 0}) &&
+                           accepted;
             }
 
             bool current[256]{};
@@ -422,45 +276,33 @@ namespace astia::usb::hid {
                     current[usage] = true;
             }
 
-            bool accepted = true;
+            if (!synchronized_) {
+                for (bool& value : previous_) {
+                    value = false;
+                }
 
-            if (synchronized_) {
-                for (unsigned usage = 4; usage < 256; ++usage) {
-                    if (previous_[usage] &&
-                        !contains(current, static_cast<uint8_t>(usage)))
-                        previous_[usage] = false;
-                }
-            }
-            else {
-                for (unsigned usage = 4; usage < 256; ++usage) {
-                    previous_[usage] = false;
-                }
+                synchronized_ = true;
             }
 
             for (unsigned usage = 4; usage < 256; ++usage) {
-                if (current[usage] && !previous_[usage]) {
-                    if (usage == 0x39)
-                        caps_lock_ = !caps_lock_;
+                if (current[usage] == previous_[usage])
+                    continue;
 
-                    accepted = accepted && map_.emit(static_cast<uint8_t>(usage),
-                                                     report.modifiers, sink, caps_lock_);
-                }
+                const key mapped = key_for_usage(static_cast<uint8_t>(usage));
+
+                if (mapped != key::none)
+                    accepted = sink.write({mapped, current[usage]}) && accepted;
 
                 previous_[usage] = current[usage];
             }
 
-            modifiers_    = report.modifiers;
-            synchronized_ = true;
+            modifiers_ = report.modifiers;
 
             return accepted ? report_status::accepted : report_status::error;
         }
 
         uint8_t modifiers() const {
             return modifiers_;
-        }
-
-        bool caps_lock() const {
-            return caps_lock_;
         }
 
         bool synchronized() const {
@@ -508,7 +350,7 @@ namespace astia::usb::hid {
         const interface_model* interface_ = nullptr;
         const endpoint_model*  endpoint_  = nullptr;
         transport              transport_{};
-        input_sink             sink_{};
+        event_sink             sink_{};
         boot_keyboard          decoder_{};
         uint8_t                report_[8]{};
         uint8_t                interface_number_ = 0;
@@ -529,7 +371,7 @@ namespace astia::usb::hid {
 
         public:
         bool discover(const device_model& device, const interface_model& interface,
-                      uint8_t slot, transport transport, input_sink sink) {
+                      uint8_t slot, transport transport, event_sink sink) {
             const endpoint_model* interrupt = interrupt_in_endpoint(interface);
 
             if (!is_boot_keyboard(interface) || !interface.hid.present ||

@@ -12,6 +12,9 @@ using namespace astia::usb::hid;
 using namespace astia::usb::xhci;
 using namespace astia::usb::xhci;
 
+using astia::input::event_sink;
+using astia::input::key;
+
 namespace {
     bool match(const device_model&, const interface_model& interface) {
         return interface.interface_class == 8;
@@ -26,18 +29,28 @@ namespace {
     void unbind(void*) {}
 
     struct keyboard_capture {
-        uint8_t  bytes[128]{};
-        unsigned length = 0;
+        astia::input::key_event events[128]{};
+        unsigned                length = 0;
+        unsigned                resets = 0;
 
-        static bool put(void* value, uint8_t byte) {
+        static bool put(void* value, astia::input::key_event event) {
             auto& capture = *static_cast<keyboard_capture*>(value);
 
-            if (capture.length == sizeof capture.bytes)
+            if (capture.length == sizeof capture.events / sizeof capture.events[0])
                 return false;
 
-            capture.bytes[capture.length++] = byte;
+            capture.events[capture.length++] = event;
 
             return true;
+        }
+
+        static void reset(void* value) {
+            ++static_cast<keyboard_capture*>(value)->resets;
+        }
+
+        bool at(unsigned index, astia::input::key code, bool pressed) const {
+            return index < length && events[index].code == code &&
+                   events[index].pressed == pressed;
         }
     };
 
@@ -410,47 +423,60 @@ int main() {
 
     keyboard_capture capture{};
 
-    input_sink sink{&capture, keyboard_capture::put};
+    event_sink sink{&capture, keyboard_capture::put, keyboard_capture::reset};
 
     boot_keyboard decoder;
     const uint8_t empty_report[8]{};
 
     assert(decoder.receive(empty_report, sizeof empty_report, sink) ==
            report_status::accepted);
+    assert(capture.length == 0);
 
     const uint8_t a_report[8] = {0, 0, 4, 0, 0, 0, 0, 0};
 
     assert(decoder.receive(a_report, sizeof a_report, sink) == report_status::accepted);
-    assert(capture.length == 1 && capture.bytes[0] == 'a');
+    assert(capture.length == 1 && capture.at(0, key::a, true));
     assert(decoder.receive(a_report, sizeof a_report, sink) == report_status::accepted);
     assert(capture.length == 1);
     assert(decoder.receive(empty_report, sizeof empty_report, sink) ==
            report_status::accepted);
+    assert(capture.length == 2 && capture.at(1, key::a, false));
 
     const uint8_t shift_a[8] = {2, 0, 4, 0, 0, 0, 0, 0};
 
     assert(decoder.receive(shift_a, sizeof shift_a, sink) == report_status::accepted);
-    assert(capture.length == 2 && capture.bytes[1] == 'A');
+    assert(capture.length == 4);
+    assert(capture.at(2, key::left_shift, true));
+    assert(capture.at(3, key::a, true));
     assert(decoder.receive(empty_report, sizeof empty_report, sink) ==
            report_status::accepted);
+    assert(capture.length == 6);
+    assert(capture.at(4, key::left_shift, false));
+    assert(capture.at(5, key::a, false));
 
     const uint8_t ctrl_a[8] = {1, 0, 4, 0, 0, 0, 0, 0};
 
     assert(decoder.receive(ctrl_a, sizeof ctrl_a, sink) == report_status::accepted);
-    assert(capture.length == 3 && capture.bytes[2] == 1);
+    assert(capture.length == 8);
+    assert(capture.at(6, key::left_ctrl, true));
+    assert(capture.at(7, key::a, true));
 
     const uint8_t rollover[8] = {0, 0, 1, 1, 1, 1, 1, 1};
 
     assert(decoder.receive(rollover, sizeof rollover, sink) == report_status::rollover);
     assert(!decoder.synchronized());
+    assert(capture.resets == 1);
     assert(decoder.receive(a_report, sizeof a_report, sink) == report_status::accepted);
-    assert(capture.length == 4 && capture.bytes[3] == 'a');
+    assert(capture.length == 10);
+    assert(capture.at(8, key::left_ctrl, false));
+    assert(capture.at(9, key::a, true));
     assert(decoder.receive(rollover, 7, sink) == report_status::malformed);
 
     const uint8_t error_report[8] = {0, 0, 2, 0, 0, 0, 0, 0};
 
     assert(decoder.receive(error_report, sizeof error_report, sink) ==
            report_status::error);
+    assert(capture.resets == 3);
 
     device_model   keyboard_device_model{};
     fake_transport fake{};
@@ -481,7 +507,7 @@ int main() {
 
     assert(keyboard.interrupt_complete(fake.interrupt, 8, 8));
     assert(capture.length == before_keyboard + 1 &&
-           capture.bytes[before_keyboard] == 'b');
+           capture.at(before_keyboard, key::b, true));
     assert(keyboard.stop());
 
     interrupt_transfer_engine<1> interrupt_engine;
