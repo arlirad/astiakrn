@@ -105,6 +105,8 @@ namespace {
         }
 
         check(status_zeroed, "status block is cleared");
+        check(hardware.registers[fh_rscsr_chnl0_wptr / 4] == 248,
+              "255 buffers are advertised, rounded down to 248");
     }
 
     void test_receive() {
@@ -145,6 +147,39 @@ namespace {
               "write pointer is updated");
     }
 
+    void test_receive_spanning() {
+        fake_platform hardware;
+        fake_rx_dma   dma;
+        transport     link(hardware);
+        rx_queue      queue(link, dma);
+
+        check(queue.init(), "RX queue initializes for a large frame");
+
+        u8* status = dma.storage + fake_rx_dma::slot_bytes;
+
+        status[0] = 2;
+
+        const u32 length = rx_buffer_bytes + 8;
+
+        u8* first  = dma.storage + 2 * fake_rx_dma::slot_bytes;
+        u8* second = first + rx_buffer_bytes;
+
+        first[0]  = static_cast<u8>(length);
+        first[1]  = static_cast<u8>(length >> 8);
+        first[4]  = 0x42;
+        second[0] = 0x99;
+
+        astia::u8 buffer[rx_buffer_bytes * 2]{};
+        rx_packet packet;
+
+        check(queue.next_frame(span<u8>(buffer, sizeof buffer), packet),
+              "a frame spanning two RBs is reassembled");
+        check(packet.cmd == 0x42, "header comes from the first RB");
+        check(packet.payload_length == length - 8, "total length is used");
+        check(packet.payload[rx_buffer_bytes - 8] == 0x99,
+              "continuation bytes follow the first RB");
+    }
+
     void test_failure() {
         fake_platform hardware;
         fake_rx_dma   dma;
@@ -162,6 +197,7 @@ namespace {
 int main() {
     test_init();
     test_receive();
+    test_receive_spanning();
     test_failure();
 
     if (failures != 0) {
