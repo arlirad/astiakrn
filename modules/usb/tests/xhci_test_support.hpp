@@ -286,6 +286,14 @@ namespace astia::dev {
     bool tty_input_write(u8) {
         return true;
     }
+
+    u32 tty_terminal_count() {
+        return 0;
+    }
+
+    bool tty_switch_terminal(u32) {
+        return false;
+    }
 } // namespace astia::dev
 
 namespace astia::hw {

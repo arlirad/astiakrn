@@ -29,4 +29,12 @@ namespace astia::dev {
     bool tty_input_write(u8 byte) {
         return virtual_tty_forward_input(byte);
     }
+
+    u32 tty_terminal_count() {
+        return virtual_terminal_count();
+    }
+
+    bool tty_switch_terminal(u32 index) {
+        return virtual_terminal_switch(index);
+    }
 } // namespace astia::dev

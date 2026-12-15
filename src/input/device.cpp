@@ -5,7 +5,6 @@
 #include <astia/dev/tty_input.hpp>
 #include <astia/input/device.hpp>
 
-#include "chr/tty/virtual_terminal.hpp"
 #include "keymap.hpp"
 #include "repeat.hpp"
 
@@ -21,7 +20,7 @@ namespace astia::input {
 
             const u32 candidate = static_cast<u32>(code) - static_cast<u32>(key::f1);
 
-            if (candidate >= astia::dev::virtual_terminal_count())
+            if (candidate >= astia::dev::tty_terminal_count())
                 return false;
 
             index = candidate;
@@ -253,7 +252,7 @@ namespace astia::input {
         }
 
         if (switch_to != no_terminal) {
-            (void) astia::dev::virtual_terminal_switch(switch_to);
+            (void) astia::dev::tty_switch_terminal(switch_to);
 
             return true;
         }
