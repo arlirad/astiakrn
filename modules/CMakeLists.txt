@@ -37,6 +37,7 @@ add_subdirectory(nvme)
 add_subdirectory(virtio-blk)
 add_subdirectory(usb)
 add_subdirectory(rtl8139)
+add_subdirectory(rtl8168)
 add_subdirectory(ps2-keyboard)
 add_subdirectory(ip)
 add_subdirectory(udp)
@@ -76,6 +77,8 @@ if(ASTIA_BUILD_TESTS)
             rtl8139_unit_target
             rtl8139_teardown_target
             rtl8139_start_target
+            rtl8168_unit_target
+            rtl8168_module
             ps2_controller_unit_target
             ps2_scancode_unit_target
             ps2_keyboard_unit_target
