@@ -4,6 +4,7 @@
 #include <astia/error.hpp>
 #include <astia/fs/socket.hpp>
 #include <astia/fs/socketer.hpp>
+#include <astia/hw/driver.hpp>
 #include <astia/init.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/net/address_helper.hpp>
@@ -33,6 +34,25 @@ namespace astia::net {
         // table under the socket lock.  Entries are values, never instances,
         // so a handler owns no state the registry would have to destroy.
         constinit core::handler_registry<netlink_domain, handler_capacity> handlers;
+
+        constexpr u32 netlink_domain_tag = 0x4E4C; // 'N' 'L'
+
+        bool install_netlink_handler(const void* descriptor, core::owner_id owner) {
+            return handlers.install(*static_cast<const netlink_descriptor*>(descriptor),
+                                    owner);
+        }
+
+        usz count_netlink_handlers(core::owner_id owner) {
+            return handlers.count_owner(owner);
+        }
+
+        void uninstall_netlink_handlers(core::owner_id owner) {
+            (void) handlers.uninstall_owner(owner);
+        }
+
+        constinit core::handler_domain netlink_domain_entry{
+            netlink_domain_tag, "netlink", &install_netlink_handler,
+            &count_netlink_handlers, &uninstall_netlink_handlers};
 
         void copy_bounded(char (&destination)[ASTIA_NL_IFNAME_MAX], const char* source) {
             u32 index = 0;
@@ -370,9 +390,8 @@ namespace astia::net {
 
                 const span<const u8> body(payload.data() + sizeof(header), body_length);
 
-                if (const netlink_descriptor* found = handlers.find(header.type);
-                    found != nullptr) {
-                    const netlink_entry& entry = found->entry;
+                if (const auto found = handlers.find(header.type); found) {
+                    const netlink_entry& entry = found.value->entry;
 
                     if (entry.kind == message_kind::dump) {
                         _dump       = dump_kind::family;
@@ -722,13 +741,16 @@ namespace astia::net {
         constinit netlink_socketer factory;
 
         core::task<void> step_netlink(astia::init::context&) {
-            co_return (astia::fs::register_socketer(factory)) ? astia::error_t::enone
-                                                              : astia::error_t::eio;
+            co_return (astia::fs::register_socketer(factory) &&
+                       astia::core::register_handler_domain(netlink_domain_entry))
+                ? astia::error_t::enone
+                : astia::error_t::eio;
         }
     } // namespace
 
     bool register_netlink_handler(const netlink_descriptor& value) {
-        return handlers.install(value);
+        return core::install_handler(netlink_domain_tag, &value,
+                                     hw::current_owner().token);
     }
 
     void unregister_netlink_handler(u16 type) {
