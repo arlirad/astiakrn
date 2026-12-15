@@ -29,8 +29,6 @@ namespace astia::dev {
         console_backend* _backend    = nullptr;
     };
 
-    inline constexpr char virtual_tty_path[] = "/dev/ttv0";
-
     bool virtual_tty_init();
     bool virtual_tty_forward_input(u8 byte);
     bool virtual_tty_usb_input(const void* buffer, u32 length);

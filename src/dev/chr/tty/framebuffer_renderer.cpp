@@ -129,6 +129,19 @@ namespace astia::dev {
         _cursor_drawn  = false;
     }
 
+    void framebuffer_renderer::set_visible(bool visible) {
+        if (_visible == visible)
+            return;
+
+        _visible      = visible;
+        _cursor_drawn = false;
+
+        if (visible) {
+            repaint();
+            show_cursor();
+        }
+    }
+
     u32 framebuffer_renderer::ring_row(u32 row) const {
         if (_ring_rows == 0)
             return row;
@@ -166,7 +179,7 @@ namespace astia::dev {
     }
 
     void framebuffer_renderer::pixel(u32 x, u32 y, u32 value) const {
-        if (x >= _canvas.width || y >= _canvas.height)
+        if (!_visible || x >= _canvas.width || y >= _canvas.height)
             return;
 
         const bool packed = _canvas.format == boot::framebuffer_pixel_format::rgb888 ||
@@ -280,7 +293,7 @@ namespace astia::dev {
 
     void framebuffer_renderer::copy_pixel_rows(u32 destination_y, u32 source_y,
                                                u32 rows) {
-        if (rows == 0)
+        if (!_visible || rows == 0)
             return;
 
         const usz bytes = static_cast<usz>(rows) * _canvas.pitch;
