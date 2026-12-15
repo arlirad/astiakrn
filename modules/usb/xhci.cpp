@@ -1392,7 +1392,7 @@ namespace astia::usb::xhci {
 
                 uint64_t       command_address = 0;
                 const uint32_t control         = trb_type_bits(trb_type::address_device) |
-                                                 (block_address ? address_bsr : 0u);
+                                         (block_address ? address_bsr : 0u);
 
                 if (!enqueue_command(slot, input_memory_.physical(), control,
                                      command_address) ||
@@ -1599,8 +1599,8 @@ namespace astia::usb::xhci {
                     keyboard_packet_size_ == 0 || interrupt_memory_.data() == nullptr)
                     return false;
 
-                auto*           buffer = static_cast<uint8_t*>(interrupt_memory_.data()) +
-                                         astia::mm::page_size;
+                auto* buffer = static_cast<uint8_t*>(interrupt_memory_.data()) +
+                               astia::mm::page_size;
                 transfer_handle handle{};
 
                 if (!interrupt_.submit(buffer, keyboard_buffer_physical_,
