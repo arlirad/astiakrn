@@ -2,6 +2,7 @@
 
 #include <astia/api/errno.h>
 #include <astia/common.hpp>
+#include <astia/core/handler.hpp>
 #include <astia/span.hpp>
 
 namespace astia::net {
@@ -9,55 +10,110 @@ namespace astia::net {
      * Extension point for subsystem-owned netlink message types.
      *
      * The core keeps the framing (header, bounded payload, dump termination,
-     * ERROR replies) and a bounded table of families.  A module registers one
-     * object per message type: a dump filler, a mutation handler, or both.
+     * ERROR replies) and a bounded registry of handlers.  A subsystem derives
+     * one handler per message type: a dump filler, a request mutator, or an
+     * event serializer.  Registration is a value, not an object, so a handler
+     * has no instance state of its own and the registry can be validated.
      */
 
-    /// Largest payload the core hands to a dump filler.
+    /// Largest payload the core hands to a dump filler or event serializer.
     inline constexpr usz netlink_payload_max = 256;
 
-    /// One message type owned by a subsystem.
-    ///
-    /// A family is an object, like the other kernel extension points
-    /// (`fs::socketer`, `hw::driver`): the core stores its address in a
-    /// bounded table and calls through it.  Override `type()` and one or both
-    /// of `fill()`/`mutate()`.
-    class netlink_family {
-        public:
-        virtual ~netlink_family() = default;
+    /// What the core does with one message type.
+    enum class message_kind : u8 {
+        request, ///< One mutate() call carrying the request body.
+        dump,    ///< fill() rows until it returns 0, then DONE.
+        event,   ///< Kernel-pushed message; never a request type.
+    };
 
-        /// Message type this family serves.  Must be non-zero and unique.
-        virtual u16 type() const = 0;
+    /// Entry points of one message type.  Exactly the callback named by
+    /// `kind` is set; the others are null.
+    struct netlink_entry {
+        message_kind kind = message_kind::request;
 
-        /// True when the type streams dump rows through `fill()`.
-        virtual bool dumping() const {
+        i32 (*fill)(usz index, span<u8> payload)          = nullptr;
+        i32 (*mutate)(span<const u8> body)                = nullptr;
+        usz (*event)(const void* value, span<u8> payload) = nullptr;
+    };
+
+    /// Handler domain of netlink message types.  Open: modules may add their
+    /// own types at runtime, so validity is per entry and uniqueness is
+    /// enforced by the registry.
+    struct netlink_domain {
+        using id_type    = u16;
+        using entry_type = netlink_entry;
+
+        static constexpr bool valid_id(id_type value) {
+            return value != 0;
+        }
+
+        static constexpr bool valid_entry(const entry_type& value) {
+            switch (value.kind) {
+            case message_kind::request:
+                return value.mutate != nullptr && value.fill == nullptr &&
+                       value.event == nullptr;
+            case message_kind::dump:
+                return value.fill != nullptr && value.mutate == nullptr &&
+                       value.event == nullptr;
+            case message_kind::event:
+                return value.event != nullptr && value.fill == nullptr &&
+                       value.mutate == nullptr;
+            }
+
             return false;
-        }
-
-        /// Write the payload of dump row `index` into `payload`.  Return the
-        /// payload length, or 0 to end the dump.
-        virtual i32 fill(usz index, span<u8> payload) {
-            (void) index;
-            (void) payload;
-
-            return 0;
-        }
-
-        /// Handle a non-dump request.  Returns 0 for success or a negative
-        /// errno; the core answers with an ERROR message carrying the code.
-        virtual i32 mutate(span<const u8> body) {
-            (void) body;
-
-            return -EOPNOTSUPP;
         }
     };
 
-    /// Register one message type.  Registration normally happens while a module
-    /// initializes, before any socket can race with it.  False when the family
-    /// is null, its type is zero, the type is already taken, or the table is
-    /// full.
-    bool register_netlink_family(netlink_family& family);
+    using netlink_descriptor = core::handler_descriptor<netlink_domain>;
 
-    /// Drop the registration for `family`, if any.
-    void unregister_netlink_family(netlink_family& family);
+    /// CRTP base for one message type.  `Kind` selects which callback the
+    /// entry publishes; `Derived` provides it:
+    ///
+    ///     struct device_list : handler<device_list, ASTIA_NL_WIFI_GET_DEVICES,
+    ///                                  message_kind::dump> {
+    ///         static i32 fill(usz index, span<u8> payload) { ... }
+    ///     };
+    ///
+    /// A callback the kind does not use may be omitted.
+    template <typename Derived, u16 Type, message_kind Kind>
+    struct handler {
+        static constexpr u16          type_value = Type;
+        static constexpr message_kind kind       = Kind;
+
+        static i32 fill_thunk(usz index, span<u8> payload) noexcept {
+            if constexpr (requires { Derived::fill(index, payload); })
+                return Derived::fill(index, payload);
+            else
+                return 0;
+        }
+
+        static i32 mutate_thunk(span<const u8> body) noexcept {
+            if constexpr (requires { Derived::mutate(body); })
+                return Derived::mutate(body);
+            else
+                return -EOPNOTSUPP;
+        }
+
+        static usz event_thunk(const void* value, span<u8> payload) noexcept {
+            if constexpr (requires { Derived::event(value, payload); })
+                return Derived::event(value, payload);
+            else
+                return 0;
+        }
+
+        static constexpr netlink_entry entry{
+            Kind, Kind == message_kind::dump ? &fill_thunk : nullptr,
+            Kind == message_kind::request ? &mutate_thunk : nullptr,
+            Kind == message_kind::event ? &event_thunk : nullptr};
+
+        static constexpr netlink_descriptor descriptor{Type, entry};
+    };
+
+    /// Register one message type.  False when the type is zero, already
+    /// registered, or the table is full.  Registration normally happens while
+    /// a module initializes, before any socket can race with it.
+    bool register_netlink_handler(const netlink_descriptor& value);
+
+    /// Drop the registration for `type`, if any.
+    void unregister_netlink_handler(u16 type);
 } // namespace astia::net

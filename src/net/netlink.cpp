@@ -27,18 +27,12 @@ namespace astia::net {
 
         enum class dump_kind : u8 { none, links, addresses, routes, family };
 
-        constexpr usz family_capacity = 8;
+        constexpr usz handler_capacity = 16;
 
-        netlink_family* families[family_capacity]{};
-
-        netlink_family* find_family(u16 type) {
-            for (netlink_family* family : families) {
-                if (family != nullptr && family->type() == type)
-                    return family;
-            }
-
-            return nullptr;
-        }
+        // Registration happens at boot or module init; dispatch reads the
+        // table under the socket lock.  Entries are values, never instances,
+        // so a handler owns no state the registry would have to destroy.
+        constinit core::handler_registry<netlink_domain, handler_capacity> handlers;
 
         void copy_bounded(char (&destination)[ASTIA_NL_IFNAME_MAX], const char* source) {
             u32 index = 0;
@@ -376,21 +370,27 @@ namespace astia::net {
 
                 const span<const u8> body(payload.data() + sizeof(header), body_length);
 
-                if (netlink_family* family = find_family(header.type);
-                    family != nullptr) {
-                    if (family->dumping()) {
-                        _dump        = dump_kind::family;
-                        _dump_family = family;
-                        _dump_type   = header.type;
-                        _dump_index  = 0;
-                        _dump_seq    = header.seq;
+                if (const netlink_descriptor* found = handlers.find(header.type);
+                    found != nullptr) {
+                    const netlink_entry& entry = found->entry;
+
+                    if (entry.kind == message_kind::dump) {
+                        _dump       = dump_kind::family;
+                        _dump_entry = entry;
+                        _dump_type  = header.type;
+                        _dump_index = 0;
+                        _dump_seq   = header.seq;
 
                         return 0;
                     }
 
-                    const i32 result = family->mutate(body);
+                    if (entry.kind == message_kind::request) {
+                        const i32 result = entry.mutate(body);
 
-                    return queue_error(header.seq, result, header.length);
+                        return queue_error(header.seq, result, header.length);
+                    }
+
+                    return queue_error(header.seq, -EOPNOTSUPP, header.length);
                 }
 
                 switch (header.type) {
@@ -608,11 +608,11 @@ namespace astia::net {
                                              _dump_seq);
                     }
                 }
-                else if (_dump == dump_kind::family && _dump_family != nullptr) {
+                else if (_dump == dump_kind::family && _dump_entry.fill != nullptr) {
                     u8 payload[netlink_payload_max];
 
-                    const i32 length = _dump_family->fill(
-                        _dump_index, span<u8>(payload, sizeof payload));
+                    const i32 length =
+                        _dump_entry.fill(_dump_index, span<u8>(payload, sizeof payload));
 
                     if (length > 0) {
                         ++_dump_index;
@@ -694,9 +694,9 @@ namespace astia::net {
             u32       _dump_route   = 0;
             u32       _dump_seq     = 0;
 
-            netlink_family* _dump_family = nullptr;
-            u16             _dump_type   = 0;
-            usz             _dump_index  = 0;
+            netlink_entry _dump_entry{};
+            u16           _dump_type  = 0;
+            usz           _dump_index = 0;
         };
 
         class netlink_socketer final : public fs::socketer {
@@ -727,27 +727,12 @@ namespace astia::net {
         }
     } // namespace
 
-    bool register_netlink_family(netlink_family& family) {
-        if (family.type() == 0 || find_family(family.type()) != nullptr)
-            return false;
-
-        for (netlink_family*& entry : families) {
-            if (entry != nullptr)
-                continue;
-
-            entry = &family;
-
-            return true;
-        }
-
-        return false;
+    bool register_netlink_handler(const netlink_descriptor& value) {
+        return handlers.install(value);
     }
 
-    void unregister_netlink_family(netlink_family& family) {
-        for (netlink_family*& entry : families) {
-            if (entry == &family)
-                entry = nullptr;
-        }
+    void unregister_netlink_handler(u16 type) {
+        (void) handlers.uninstall(type);
     }
 } // namespace astia::net
 
