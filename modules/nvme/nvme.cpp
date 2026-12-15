@@ -1,3 +1,4 @@
+#include <astia/arch/cpu.hpp>
 #include <astia/atomic.hpp>
 #include <astia/core/name.hpp>
 #include <astia/core/task.hpp>
@@ -1109,7 +1110,9 @@ namespace {
 
             unsigned dw3 = 0;
 
-            while (peek_io_completion(100000, dw3)) {
+            // The interrupt is the wake: drain what is posted, then leave.
+            // Spinning here only delays the handler's return.
+            while (peek_io_completion(1, dw3)) {
                 consume_io_completion(dw3);
             }
         }
@@ -1268,29 +1271,72 @@ namespace {
             return false;
         }
 
+        /// One pass over the completion queue for a synchronous request.
+        bool service_once(unsigned short cid, unsigned& status) {
+            if (!begin_service())
+                return false;
+
+            service_guard guard{servicing_cq};
+
+            if (take_sync_completion(cid, status))
+                return true;
+
+            unsigned dw3 = 0;
+
+            if (peek_io_completion(1, dw3))
+                consume_io_completion(dw3);
+
+            return take_sync_completion(cid, status);
+        }
+
         unsigned poll_io(unsigned short cid) {
             unsigned status = 0;
 
-            for (unsigned spin = 0; spin < timeout_spins; ++spin) {
-                if (begin_service()) {
-                    service_guard guard{servicing_cq};
+            // Fast window: poll the queue directly.  A fast device answers
+            // here and the request costs no interrupt round trip.
+            constexpr unsigned poll_window = 4096;
 
-                    if (take_sync_completion(cid, status))
+            for (unsigned spin = 0; spin < poll_window; ++spin) {
+                if (service_once(cid, status))
+                    return status;
+
+                astia::arch::cpu::relax();
+            }
+
+            // Slow window: wait for the completion interrupt when it can be
+            // delivered here.  cli / check / sti;hlt keeps the wakeup from
+            // being lost between the check and the halt.
+            if (msix_active && astia::arch::cpu::check_interrupts() &&
+                !astia::arch::cpu::in_interrupt()) {
+                // Each halt returns on the next interrupt: the completion
+                // itself, or the periodic LAPIC tick that bounds the wait
+                // when the completion is routed elsewhere.  A short window
+                // keeps a dead device on the same timeout budget as before.
+                constexpr unsigned halt_window = 32;
+
+                for (unsigned spin = 0; spin < halt_window; ++spin) {
+                    astia::arch::cpu::nointerrupts();
+
+                    const bool done = take_sync_completion(cid, status);
+
+                    astia::arch::cpu::interrupts();
+
+                    if (done)
                         return status;
 
-                    unsigned dw3 = 0;
+                    astia::arch::cpu::halt();
 
-                    if (peek_io_completion(1, dw3))
-                        consume_io_completion(dw3);
-
-                    if (take_sync_completion(cid, status))
+                    if (service_once(cid, status))
                         return status;
                 }
+            }
 
-                if (interrupt_pending)
-                    interrupt_pending = false;
+            // Last resort: keep polling until the timeout.
+            for (unsigned spin = 0; spin < timeout_spins; ++spin) {
+                if (service_once(cid, status))
+                    return status;
 
-                asm volatile("pause");
+                astia::arch::cpu::relax();
             }
 
             (void) timeout_sync(cid);
