@@ -25,6 +25,16 @@ namespace astia::fs::filesystems {
         return _pipe.submit(request);
     }
 
+    core::task<i64> tmpfs_fifo::readv(span<const buffer> buffers, u64 offset,
+                                      core::cltoken token, bool nonblock) {
+        return submit_readv(buffers, offset, token, nonblock);
+    }
+
+    core::task<i64> tmpfs_fifo::writev(span<const buffer> buffers, u64 offset,
+                                       core::cltoken token, bool nonblock) {
+        return submit_writev(buffers, offset, token, nonblock);
+    }
+
     long tmpfs_fifo::read_ready(void* buffer, u32 length, u64) {
         return _pipe.read(buffer, length);
     }
