@@ -542,7 +542,7 @@ namespace astia::io::aio::ring {
                 continue;
 
             if (slot_ptr == nullptr) {
-                // A ring slot is ~900 KiB of parked-operation tables.
+                // A ring slot is ~20 KiB of parked-operation tables.
                 // Allocate it for rings that actually exist instead of
                 // reserving slot_count of them in BSS; the slot is reused
                 // for the rest of the boot.
