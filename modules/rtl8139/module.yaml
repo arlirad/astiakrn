@@ -1,0 +1,6 @@
+name: rtl8139
+load: rtl8139.km
+match:
+  - bus: pci
+    vendor: 0x10ec
+    device: 0x8139
