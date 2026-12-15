@@ -414,7 +414,6 @@ namespace astia::net {
                     }
 
                     const auto woken = co_await _waiters.wait(POLLIN, generation, token);
-
                     if (!woken) {
                         result.length = -error_errno(woken.error);
 

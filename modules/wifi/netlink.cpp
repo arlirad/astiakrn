@@ -195,13 +195,53 @@ namespace astia::wifi {
                 return mutate_disconnect(body);
             }
         };
+
+        struct eapol_event : astia::net::handler<eapol_event, ASTIA_NL_WIFI_EAPOL,
+                                                 astia::net::message_kind::event> {
+            static usz event(const void* value, span<u8> payload) {
+                if (value == nullptr)
+                    return 0;
+
+                const astia_wifi_eapol& frame =
+                    *static_cast<const astia_wifi_eapol*>(value);
+
+                if (payload.size() < sizeof frame)
+                    return 0;
+
+                __builtin_memcpy(payload.data(), &frame, sizeof frame);
+
+                return sizeof frame;
+            }
+        };
+
+        struct eapol_send : astia::net::handler<eapol_send, ASTIA_NL_WIFI_EAPOL_SEND,
+                                                astia::net::message_kind::request> {
+            static i32 mutate(span<const u8> body) {
+                if (body.size() < sizeof(astia_wifi_eapol))
+                    return -EINVAL;
+
+                astia_wifi_eapol frame{};
+
+                __builtin_memcpy(&frame, body.data(), sizeof frame);
+
+                if (frame.length > ASTIA_WIFI_EAPOL_MAX)
+                    return -EINVAL;
+
+                device* entry = device_at(frame.index);
+                if (entry == nullptr)
+                    return -ENODEV;
+
+                return entry->eapol(frame.frame, frame.length) ? 0 : -EIO;
+            }
+        };
     } // namespace
 
     bool netlink_init() {
         const astia::net::netlink_descriptor* const descriptors[] = {
             &device_list::descriptor,        &scan_results::descriptor,
             &scan_request::descriptor,       &connect_request::descriptor,
-            &disconnect_request::descriptor,
+            &disconnect_request::descriptor, &eapol_event::descriptor,
+            &eapol_send::descriptor,
         };
 
         for (const astia::net::netlink_descriptor* descriptor : descriptors) {

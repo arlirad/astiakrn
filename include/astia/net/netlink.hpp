@@ -132,4 +132,9 @@ namespace astia::net {
 
     /// Drop the registration for `type`, if any.
     void unregister_netlink_handler(u16 type);
+
+    /// Push an event of `type` to every open netlink socket.  The type must be
+    /// registered with message_kind::event; `value` is handed to its
+    /// serializer.  Returns how many sockets the message was queued on.
+    usz emit_netlink_event(u16 type, const void* value);
 } // namespace astia::net

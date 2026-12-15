@@ -161,6 +161,19 @@ namespace {
         check(length == 16, "RFC 3394 unwrap length");
         check(equals_hex(out, sizeof out, "00112233445566778899aabbccddeeff"),
               "RFC 3394 unwrap vector");
+
+        u8 plain[16];
+        u8 rewrapped[24];
+
+        parse_hex("00112233445566778899aabbccddeeff", plain, sizeof plain);
+
+        const usz wrapped_length = aes_wrap(kek, span<const u8>(plain, sizeof plain),
+                                            rewrapped, sizeof rewrapped);
+
+        check(wrapped_length == sizeof rewrapped, "RFC 3394 wrap length");
+        check(equals_hex(rewrapped, sizeof rewrapped,
+                         "1fa68b0a8112b447aef34bd8fb5a7b829d3e862371d2cfe5"),
+              "RFC 3394 wrap vector");
     }
 
     void test_eapol() {
