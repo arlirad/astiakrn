@@ -66,7 +66,8 @@ namespace astia::fs {
 
         core::task<i64> submit_batch(file* node, span<const buffer_at> entries,
                                      io::direction direction, bool nonblock,
-                                     core::cltoken token, const void* call_context);
+                                     core::cltoken token, const void* call_context,
+                                     bool uncached);
 
         /// Pipelined form of submit_vector for nodes whose entries are
         /// independent (regular files and block devices): each window is
@@ -76,7 +77,7 @@ namespace astia::fs {
         core::task<i64> submit_pipelined(file* node, span<const buffer> buffers,
                                          u64 offset, io::direction direction,
                                          bool nonblock, core::cltoken token,
-                                         const void* call_context) {
+                                         const void* call_context, bool uncached) {
             constexpr usz window = 16;
 
             i64 total = 0;
@@ -100,9 +101,9 @@ namespace astia::fs {
                     requested += static_cast<i64>(buffers[base + i].length);
                 }
 
-                auto result =
-                    co_await submit_batch(node, span<const buffer_at>(entries, count),
-                                          direction, nonblock, token, call_context);
+                auto result = co_await submit_batch(
+                    node, span<const buffer_at>(entries, count), direction, nonblock,
+                    token, call_context, uncached);
                 if (!result) {
                     if (total != 0)
                         co_return total;
@@ -125,7 +126,7 @@ namespace astia::fs {
         core::task<i64> submit_vector(file* node, span<const buffer> buffers, u64 offset,
                                       io::direction direction, bool nonblock,
                                       core::cltoken token, const void* call_context,
-                                      bool include_empty) {
+                                      bool include_empty, bool uncached) {
             const file_mode mode = node->mode();
 
             // A regular file or block device has no stream ordering to
@@ -134,8 +135,9 @@ namespace astia::fs {
             // bytes consumed or written past a short entry would be lost or
             // duplicated when the caller retries.
             if (!include_empty && (mode.is_regular() || mode.is_block_device())) {
-                auto pipelined = co_await submit_pipelined(
-                    node, buffers, offset, direction, nonblock, token, call_context);
+                auto pipelined =
+                    co_await submit_pipelined(node, buffers, offset, direction, nonblock,
+                                              token, call_context, uncached);
                 if (!pipelined)
                     co_return pipelined.error;
 
@@ -194,6 +196,7 @@ namespace astia::fs {
                     &proc::current_process != nullptr ? proc::current_process() : nullptr;
 
                 request.nonblock(nonblock);
+                request.uncached(uncached);
                 request.call_context(call_context);
                 request.wake_handler_set(wake_file, node);
                 request.owner(caller == nullptr ? io::submitter{}
@@ -281,7 +284,8 @@ namespace astia::fs {
         /// requests and the bookkeeping on the coroutine frame.
         core::task<i64> submit_batch(file* node, span<const buffer_at> entries,
                                      io::direction direction, bool nonblock,
-                                     core::cltoken token, const void* call_context) {
+                                     core::cltoken token, const void* call_context,
+                                     bool uncached) {
             constexpr usz window = 16;
 
             i64 total = 0;
@@ -358,6 +362,7 @@ namespace astia::fs {
                     auto& request = operation->request();
 
                     request.nonblock(nonblock);
+                    request.uncached(uncached);
                     request.call_context(call_context);
                     request.wake_handler_set(wake_file, node);
                     request.owner(caller == nullptr
@@ -475,30 +480,31 @@ namespace astia::fs {
 
     core::task<i64> submit_read_batch(file& node, span<const buffer_at> entries,
                                       core::cltoken token, bool nonblock,
-                                      const void* call_context) {
+                                      const void* call_context, bool uncached) {
         return submit_batch(&node, entries, io::direction::input, nonblock, token,
-                            call_context);
+                            call_context, uncached);
     }
 
     core::task<i64> submit_write_batch(file& node, span<const buffer_at> entries,
                                        core::cltoken token, bool nonblock,
-                                       const void* call_context) {
+                                       const void* call_context, bool uncached) {
         return submit_batch(&node, entries, io::direction::output, nonblock, token,
-                            call_context);
+                            call_context, uncached);
     }
 
     core::task<i64> file::submit_readv(span<const buffer> buffers, u64 offset,
                                        core::cltoken token, bool nonblock,
-                                       bool include_empty) {
+                                       bool include_empty, bool uncached) {
         return submit_vector(this, buffers, offset, io::direction::input, nonblock, token,
-                             nullptr, include_empty);
+                             nullptr, include_empty, uncached);
     }
 
     core::task<i64> file::submit_writev(span<const buffer> buffers, u64 offset,
                                         core::cltoken token, bool nonblock,
-                                        const void* call_context, bool include_empty) {
+                                        const void* call_context, bool include_empty,
+                                        bool uncached) {
         return submit_vector(this, buffers, offset, io::direction::output, nonblock,
-                             token, call_context, include_empty);
+                             token, call_context, include_empty, uncached);
     }
 
     core::task<i64> open_file::readv(span<const buffer> buffers, u64 offset,
