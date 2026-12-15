@@ -3,7 +3,6 @@ include(${ASTIA_KERNEL_SOURCE_DIR}/cmake/AstiaCTest.cmake)
 set(ASTIA_PS2_SOURCES
         ps2_controller.cpp
         scancode.cpp
-        keymap.cpp
         ps2_keyboard.cpp
         module_main.cpp)
 
@@ -11,12 +10,15 @@ set(ASTIA_PS2_ABI_HEADERS
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/core/task.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/dev/capabilities.hpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/dev/tty_input.hpp)
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/input/device.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/input/event.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/input/key.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/mapping.hpp)
 
 set(ASTIA_PS2_LOCAL_HEADERS
+        ${CMAKE_CURRENT_SOURCE_DIR}/mapping.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/ps2_controller.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/scancode.hpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/keymap.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/ps2_keyboard.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/ps2_fake_8042.hpp)
 
@@ -94,7 +96,6 @@ astia_ps2_add_unit(ps2_keyboard_unit
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/ps2_keyboard_test.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/ps2_controller.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/scancode.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/keymap.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/ps2_keyboard.cpp)
 add_dependencies(ps2_keyboard_unit_target ps2_keyboard_module)
 

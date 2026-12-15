@@ -12,10 +12,16 @@ import os
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 
 qemu, iso, log = sys.argv[1:4]
-qmp_path = log + ".qmp"
+qmp_dir = "/tmp/opencode"
+if not os.path.isdir(qmp_dir):
+    qmp_dir = tempfile.gettempdir()
+# The QMP socket lives in a short path: a unix socket address is limited to
+# 108 bytes and build trees can nest deeper than that.
+qmp_path = os.path.join(qmp_dir, "astia-ps2-qmp-%d.sock" % os.getpid())
 timeout = float(os.environ.get("ASTIA_PS2_TIMEOUT", "60"))
 
 for path in (log, qmp_path):

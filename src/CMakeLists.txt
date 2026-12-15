@@ -60,6 +60,7 @@ if (ARCH STREQUAL "aarch64")
     add_subdirectory(hw)
     add_subdirectory(gfx)
     add_subdirectory(dev)
+    add_subdirectory(input)
     add_subdirectory(log)
     add_subdirectory(initrd)
     add_subdirectory(mod)
@@ -82,6 +83,7 @@ if (ARCH STREQUAL "aarch64")
             hw
             gfx
             dev
+            input
             log
             elf
             initrd
@@ -120,6 +122,7 @@ add_subdirectory(util)
 add_subdirectory(hw)
 add_subdirectory(gfx)
 add_subdirectory(dev)
+add_subdirectory(input)
 add_subdirectory(log)
 add_subdirectory(initrd)
 add_subdirectory(mod)
@@ -145,6 +148,7 @@ set(_astia_kernel_libs
         hw
         gfx
         dev
+        input
         log
         elf
         initrd

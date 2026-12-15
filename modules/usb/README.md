@@ -8,7 +8,10 @@ generation-checked transfer lifetime, standard setup requests, and a fixed-size
 interface driver registry. `hid_keyboard.hpp` selects HID boot keyboard
 interfaces, requests boot protocol, decodes eight-byte boot reports, rejects
 malformed and rollover reports without inventing key events, and maps usage
-transitions to tty bytes and ANSI controls.
+and modifier-bit transitions to normalized press/release events for the kernel
+input core. The core owns the US layout, lock state, xterm chord encoding and
+typematic repeat (`docs/7/input.md`); the USB module registers one input device
+for the keyboard and resets it when a report loses synchronization.
 
 `xhci.hpp` exposes setup-packet, TRB, control-ring, interrupt-ring, bulk
 endpoint rings, asynchronous cancellation, deferred interrupt, and enumeration
