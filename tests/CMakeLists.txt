@@ -1845,7 +1845,8 @@ astia_add_host_test(astia_input_device_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/input/keymap.cpp
         support/timer_host.cpp)
 target_include_directories(astia_input_device_test PRIVATE
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/input)
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/input
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev)
 astia_add_test_label(astia_input_device_test "deterministic;input;host")
 
 # Manual allocation benchmark; disabled in CTest, run directly with setarch -R.
