@@ -159,84 +159,53 @@ namespace astia::wifi {
             return entry->connect(ssid, secret) ? 0 : -EACCES;
         }
 
-        class device_list final : public astia::net::netlink_family {
-            public:
-            u16 type() const override {
-                return ASTIA_NL_WIFI_GET_DEVICES;
-            }
-
-            bool dumping() const override {
-                return true;
-            }
-
-            i32 fill(usz index, span<u8> payload) override {
+        struct device_list : astia::net::handler<device_list, ASTIA_NL_WIFI_GET_DEVICES,
+                                                 astia::net::message_kind::dump> {
+            static i32 fill(usz index, span<u8> payload) {
                 return fill_device(index, payload);
             }
         };
 
-        class scan_results final : public astia::net::netlink_family {
-            public:
-            u16 type() const override {
-                return ASTIA_NL_WIFI_GET_SCAN;
-            }
-
-            bool dumping() const override {
-                return true;
-            }
-
-            i32 fill(usz index, span<u8> payload) override {
+        struct scan_results : astia::net::handler<scan_results, ASTIA_NL_WIFI_GET_SCAN,
+                                                  astia::net::message_kind::dump> {
+            static i32 fill(usz index, span<u8> payload) {
                 return fill_bss(index, payload);
             }
         };
 
-        class scan_request final : public astia::net::netlink_family {
-            public:
-            u16 type() const override {
-                return ASTIA_NL_WIFI_SCAN;
-            }
-
-            i32 mutate(span<const u8> body) override {
+        struct scan_request : astia::net::handler<scan_request, ASTIA_NL_WIFI_SCAN,
+                                                  astia::net::message_kind::request> {
+            static i32 mutate(span<const u8> body) {
                 return mutate_scan(body);
             }
         };
 
-        class connect_request final : public astia::net::netlink_family {
-            public:
-            u16 type() const override {
-                return ASTIA_NL_WIFI_CONNECT;
-            }
-
-            i32 mutate(span<const u8> body) override {
+        struct connect_request
+            : astia::net::handler<connect_request, ASTIA_NL_WIFI_CONNECT,
+                                  astia::net::message_kind::request> {
+            static i32 mutate(span<const u8> body) {
                 return mutate_connect(body);
             }
         };
 
-        class disconnect_request final : public astia::net::netlink_family {
-            public:
-            u16 type() const override {
-                return ASTIA_NL_WIFI_DISCONNECT;
-            }
-
-            i32 mutate(span<const u8> body) override {
+        struct disconnect_request
+            : astia::net::handler<disconnect_request, ASTIA_NL_WIFI_DISCONNECT,
+                                  astia::net::message_kind::request> {
+            static i32 mutate(span<const u8> body) {
                 return mutate_disconnect(body);
             }
         };
-
-        device_list        device_list_family;
-        scan_results       scan_results_family;
-        scan_request       scan_request_family;
-        connect_request    connect_request_family;
-        disconnect_request disconnect_request_family;
     } // namespace
 
     bool netlink_init() {
-        astia::net::netlink_family* const families[] = {
-            &device_list_family,     &scan_results_family,       &scan_request_family,
-            &connect_request_family, &disconnect_request_family,
+        const astia::net::netlink_descriptor* const descriptors[] = {
+            &device_list::descriptor,        &scan_results::descriptor,
+            &scan_request::descriptor,       &connect_request::descriptor,
+            &disconnect_request::descriptor,
         };
 
-        for (astia::net::netlink_family* family : families) {
-            if (!astia::net::register_netlink_family(*family))
+        for (const astia::net::netlink_descriptor* descriptor : descriptors) {
+            if (!astia::net::register_netlink_handler(*descriptor))
                 return false;
         }
 
