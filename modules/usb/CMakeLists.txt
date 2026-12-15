@@ -6,7 +6,9 @@ set(ASTIA_USB_DMA_UNIT ${CMAKE_CURRENT_BINARY_DIR}/usb_dma_unit)
 set(ASTIA_USB_MMIO_WIDTH_UNIT ${CMAKE_CURRENT_BINARY_DIR}/usb_mmio_width_unit)
 
 set(ASTIA_USB_ABI_HEADERS
-        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/dev/tty_input.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/input/device.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/input/event.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/input/key.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/proc/thread.hpp)
 
@@ -98,6 +100,8 @@ astia_add_host_unit(
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
                 
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/xhci_dma_test.cpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/src/input/device.cpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/src/input/keymap.cpp
         LINK_OPTIONS -Wl,--gc-sections
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/xhci_test_support.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/xhci.cpp
@@ -111,7 +115,9 @@ astia_add_host_unit(
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/proc/thread.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/mm/dma_buffer.hpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/hw/pci.hpp
-                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/dev/tty_input.hpp)
+                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/input/device.hpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/input/event.hpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/input/key.hpp)
 
 add_custom_target(usb_dma_unit_target ALL DEPENDS ${ASTIA_USB_DMA_UNIT})
 

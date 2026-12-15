@@ -8,9 +8,9 @@
 #include <astia/core/spinlock.hpp>
 #include <astia/core/task.hpp>
 #include <astia/core/timer.hpp>
-#include <astia/dev/tty_input.hpp>
 #include <astia/hw/pci.hpp>
 #include <astia/hw/usb.hpp>
+#include <astia/input/device.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/dma_buffer.hpp>
 #include <astia/module.hpp>
@@ -159,10 +159,6 @@ namespace astia::usb::xhci {
             return event.status.get() & 0x00ffffffu;
         }
 
-        bool keyboard_tty_put(void*, uint8_t value) {
-            return astia::dev::tty_input_write(value);
-        }
-
         class exclusive_scope {
             bool& active_;
 
@@ -242,19 +238,34 @@ namespace astia::usb::xhci {
             uint16_t                   original_command_   = 0;
             uint16_t                   original_msix_      = 0;
 
-            astia::core::spinlock keyboard_lock_{};
-            hid::input_sink       keyboard_sink_{nullptr, keyboard_tty_put};
-            hid::boot_keyboard    keyboard_{};
-            uint8_t               keyboard_endpoint_id_     = 0;
-            uint16_t              keyboard_packet_size_     = 0;
-            uint64_t              keyboard_ring_physical_   = 0;
-            uint64_t              keyboard_buffer_physical_ = 0;
-            unsigned              keyboard_enqueue_         = 0;
-            bool                  keyboard_cycle_           = true;
-            transfer_handle       keyboard_transfer_{};
-            bool                  keyboard_active_           = false;
-            bool                  keyboard_transfer_pending_ = false;
-            bool                  keyboard_polling_          = false;
+            astia::core::spinlock       keyboard_lock_{};
+            astia::input::device_handle keyboard_input_{};
+
+            static bool keyboard_input_put(void* context, astia::input::key_event event) {
+                auto* self = static_cast<controller*>(context);
+
+                return astia::input::submit(self->keyboard_input_, event);
+            }
+
+            static void keyboard_input_reset(void* context) {
+                auto* self = static_cast<controller*>(context);
+
+                astia::input::reset_device(self->keyboard_input_);
+            }
+
+            astia::input::event_sink keyboard_sink_{this, keyboard_input_put,
+                                                    keyboard_input_reset};
+            hid::boot_keyboard       keyboard_{};
+            uint8_t                  keyboard_endpoint_id_     = 0;
+            uint16_t                 keyboard_packet_size_     = 0;
+            uint64_t                 keyboard_ring_physical_   = 0;
+            uint64_t                 keyboard_buffer_physical_ = 0;
+            unsigned                 keyboard_enqueue_         = 0;
+            bool                     keyboard_cycle_           = true;
+            transfer_handle          keyboard_transfer_{};
+            bool                     keyboard_active_           = false;
+            bool                     keyboard_transfer_pending_ = false;
+            bool                     keyboard_polling_          = false;
             astia::mm::shptr<astia::hw::usb_device>   usb_node_{};
             astia::mm::shptr<astia::hw::usb_function> function_node_{};
             astia::hw::device_handle                  active_function_{};
@@ -1381,7 +1392,7 @@ namespace astia::usb::xhci {
 
                 uint64_t       command_address = 0;
                 const uint32_t control         = trb_type_bits(trb_type::address_device) |
-                                         (block_address ? address_bsr : 0u);
+                                                 (block_address ? address_bsr : 0u);
 
                 if (!enqueue_command(slot, input_memory_.physical(), control,
                                      command_address) ||
@@ -1588,8 +1599,8 @@ namespace astia::usb::xhci {
                     keyboard_packet_size_ == 0 || interrupt_memory_.data() == nullptr)
                     return false;
 
-                auto* buffer = static_cast<uint8_t*>(interrupt_memory_.data()) +
-                               astia::mm::page_size;
+                auto*           buffer = static_cast<uint8_t*>(interrupt_memory_.data()) +
+                                         astia::mm::page_size;
                 transfer_handle handle{};
 
                 if (!interrupt_.submit(buffer, keyboard_buffer_physical_,
@@ -2859,6 +2870,12 @@ namespace astia::usb::xhci {
                     keyboard_transfer_         = {};
                     keyboard_                  = {};
                     interrupt_                 = {};
+
+                    if (keyboard_input_.valid()) {
+                        astia::input::close_device(keyboard_input_);
+
+                        keyboard_input_ = {};
+                    }
                 }
 
                 (void) astia::core::detail::quiesce_timer(this);
@@ -2918,10 +2935,25 @@ namespace astia::usb::xhci {
                 {
                     astia::arch::interrupt_spinlock_guard guard(keyboard_lock_);
 
+                    if (!keyboard_input_.valid())
+                        keyboard_input_ = astia::input::open_device();
+                    else
+                        astia::input::reset_device(keyboard_input_);
+
+                    if (!keyboard_input_.valid()) {
+                        hid_logs::info("input unavailable");
+
+                        return -19;
+                    }
+
                     keyboard_active_ = true;
 
                     if (!submit_keyboard_transfer_locked()) {
                         keyboard_active_ = false;
+
+                        astia::input::close_device(keyboard_input_);
+
+                        keyboard_input_ = {};
 
                         hid_logs::info("report submit failed");
 
@@ -2929,8 +2961,11 @@ namespace astia::usb::xhci {
                     }
                 }
 
-                if (!start_keyboard_polling())
+                if (!start_keyboard_polling()) {
+                    deactivate_keyboard();
+
                     return -110;
+                }
 
                 hid_logs::info("ready");
 
