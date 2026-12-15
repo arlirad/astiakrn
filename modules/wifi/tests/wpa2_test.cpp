@@ -42,7 +42,7 @@ namespace {
     void parse_hex(const char* text, u8* out, usz length) {
         for (usz index = 0; index < length; ++index) {
             out[index] = static_cast<u8>(hex_digit(text[index * 2]) << 4 |
-                                        hex_digit(text[index * 2 + 1]));
+                                         hex_digit(text[index * 2 + 1]));
         }
     }
 
@@ -126,6 +126,7 @@ namespace {
                           span<const u8>(bssid, 6), span<const u8>(sta, 6), second),
               "short nonce is rejected");
     }
+
     void test_aes() {
         u8 key[aes_key_bytes];
         u8 plain[aes_block_bytes];
@@ -136,13 +137,11 @@ namespace {
         parse_hex("00112233445566778899aabbccddeeff", plain, sizeof plain);
 
         aes_encrypt(key, plain, cipher);
-        check(equals_hex(cipher, sizeof cipher,
-                         "69c4e0d86a7b0430d8cdb78070b4c55a"),
+        check(equals_hex(cipher, sizeof cipher, "69c4e0d86a7b0430d8cdb78070b4c55a"),
               "AES-128 FIPS-197 encryption");
 
         aes_decrypt(key, cipher, roundtrip);
-        check(equals_hex(roundtrip, sizeof roundtrip,
-                         "00112233445566778899aabbccddeeff"),
+        check(equals_hex(roundtrip, sizeof roundtrip, "00112233445566778899aabbccddeeff"),
               "AES-128 decryption");
     }
 
@@ -155,13 +154,14 @@ namespace {
         parse_hex("1fa68b0a8112b447aef34bd8fb5a7b829d3e862371d2cfe5", wrapped,
                   sizeof wrapped);
 
-        const usz length = aes_unwrap(kek, span<const u8>(wrapped, sizeof wrapped),
-                                      out, sizeof out);
+        const usz length =
+            aes_unwrap(kek, span<const u8>(wrapped, sizeof wrapped), out, sizeof out);
 
         check(length == 16, "RFC 3394 unwrap length");
         check(equals_hex(out, sizeof out, "00112233445566778899aabbccddeeff"),
               "RFC 3394 unwrap vector");
     }
+
     void test_eapol() {
         u8 kck[eapol_mic_bytes];
 
@@ -172,17 +172,19 @@ namespace {
         key.key_info   = key_info_pairwise | key_info_mic | key_info_secure;
         key.key_length = 16;
 
-        for (usz index = 0; index < 8; ++index)
+        for (usz index = 0; index < 8; ++index) {
             key.replay[index] = static_cast<u8>(index + 1);
+        }
 
-        for (usz index = 0; index < eapol_nonce_bytes; ++index)
+        for (usz index = 0; index < eapol_nonce_bytes; ++index) {
             key.nonce[index] = static_cast<u8>(index);
+        }
 
         const u8 data[] = {0xdd, 0x0e, 0x00, 0x0f, 0xac, 0x04};
         u8       frame[160];
 
-        const usz length = build_eapol_key(key, span<const u8>(data, sizeof data),
-                                          frame, sizeof frame);
+        const usz length =
+            build_eapol_key(key, span<const u8>(data, sizeof data), frame, sizeof frame);
 
         check(length == eapol_data_offset + sizeof data, "eapol frame length");
 
@@ -207,10 +209,12 @@ namespace {
 
         u8 tampered[160];
 
-        for (usz index = 0; index < length; ++index)
+        for (usz index = 0; index < length; ++index) {
             tampered[index] = frame[index];
+        }
 
         tampered[20] ^= 0x80;
+
         eapol_mic(kck, tampered, length);
 
         bool differs = false;

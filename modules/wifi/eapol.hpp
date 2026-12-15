@@ -13,14 +13,14 @@ namespace astia::wifi {
      *                 data[]
      */
     inline constexpr usz eapol_header_bytes   = 4;
-    inline constexpr usz eapol_key_body_bytes  = 95;
-    inline constexpr usz eapol_nonce_bytes     = 32;
-    inline constexpr usz eapol_mic_bytes       = 16;
-    inline constexpr usz eapol_mic_offset      = 81;
-    inline constexpr usz eapol_data_offset     = 99;
+    inline constexpr usz eapol_key_body_bytes = 95;
+    inline constexpr usz eapol_nonce_bytes    = 32;
+    inline constexpr usz eapol_mic_bytes      = 16;
+    inline constexpr usz eapol_mic_offset     = 81;
+    inline constexpr usz eapol_data_offset    = 99;
 
-    inline constexpr u8 eapol_type_key      = 3;
-    inline constexpr u8 key_descriptor_rsn  = 2;
+    inline constexpr u8 eapol_type_key     = 3;
+    inline constexpr u8 key_descriptor_rsn = 2;
 
     enum key_info_mask : u16 {
         key_info_version   = 0x0007,
@@ -46,8 +46,7 @@ namespace astia::wifi {
 
     /// Build a frame with the MIC field zeroed.  Returns the frame length,
     /// or 0 when `capacity` is too small.
-    usz build_eapol_key(const eapol_key& key, span<const u8> data, u8* out,
-                       usz capacity);
+    usz build_eapol_key(const eapol_key& key, span<const u8> data, u8* out, usz capacity);
 
     /// Zero the MIC field, compute HMAC-SHA1 over the frame with KCK and
     /// store the first 16 bytes back into the frame.
