@@ -70,35 +70,6 @@ namespace astia::fs {
 
         class unix_file;
 
-        enum { accept_waiter_limit = 8 };
-
-        enum class accept_waiter_state : u8 {
-            free,
-            waiting,
-            delivering,
-        };
-
-        struct accept_waiter {
-            accept_waiter*        next = nullptr;
-            core::completion<u8>  done{};
-            core::completion<u8>* wake  = nullptr;
-            u32                   refs  = 0;
-            accept_waiter_state   state = accept_waiter_state::free;
-        };
-
-        class accept_scope final {
-            public:
-            accept_scope(unix_file& owner, accept_waiter* value);
-            ~accept_scope();
-
-            accept_scope(const accept_scope&)            = delete;
-            accept_scope& operator=(const accept_scope&) = delete;
-
-            private:
-            unix_file*     _owner = nullptr;
-            accept_waiter* _value = nullptr;
-        };
-
         bool path(const astia_sockaddr& a, char* out) {
             if (a.family != AF_UNIX || a.len < 3 || a.len > sizeof(a.data) + 2)
                 return false;
@@ -746,8 +717,6 @@ namespace astia::fs {
                         1u, astia::memory_order::acq_rel) != 1)
                     return;
 
-                cancel_accept_waiters();
-
                 bool                 bound;
                 mm::shptr<unix_file> peer;
                 mm::shptr<unix_file> target;
@@ -767,6 +736,8 @@ namespace astia::fs {
                     channel             = _ch;
                     side                = _side;
                 }
+                cancel_accept_waiters();
+
                 if (bound)
                     unregister_unix_path(this);
                 if (channel) {
@@ -1483,17 +1454,14 @@ namespace astia::fs {
                     co_return result;
                 }
 
-                core::completion<u8>* wake =
-                    token.source() != nullptr ? token.source()->wake_signal() : nullptr;
-
-                bool waited = false;
-
                 while (true) {
                     if (token.canceled()) {
                         result.fd = -ECANCELED;
 
                         co_return result;
                     }
+
+                    const u64 generation = _accept_waiters.generation();
 
                     auto*                current = proc::current_process();
                     mm::shptr<open_file> pending;
@@ -1527,6 +1495,11 @@ namespace astia::fs {
 
                             installed_fd = installed.value.value;
                         }
+                        else if (_closed) {
+                            result.fd = -ECANCELED;
+
+                            co_return result;
+                        }
                     }
 
                     if (pending) {
@@ -1539,51 +1512,9 @@ namespace astia::fs {
                         co_return result;
                     }
 
-                    accept_waiter* node = acquire_accept_waiter();
-                    if (!node) {
-                        result.fd = -EAGAIN;
-
-                        co_return result;
-                    }
-
-                    core::completion<u8>* signal = wake != nullptr ? wake : &node->done;
-
-                    if (wake != nullptr && waited) {
-                        if (!wake->rearm()) {
-                            release_accept_waiter(node);
-
-                            if (token.canceled()) {
-                                result.fd = -ECANCELED;
-
-                                co_return result;
-                            }
-
-                            continue;
-                        }
-
-                        if (token.canceled()) {
-                            release_accept_waiter(node);
-
-                            result.fd = -ECANCELED;
-
-                            co_return result;
-                        }
-                    }
-
-                    if (!arm_accept_waiter(node, signal)) {
-                        release_accept_waiter(node);
-
-                        continue;
-                    }
-
-                    if (wake != nullptr)
-                        waited = true;
-
-                    accept_scope scope(*this, node);
-
-                    const auto woke = co_await *signal;
-
-                    if (!woke.has_value) {
+                    const auto woke =
+                        co_await _accept_waiters.wait(POLLIN, generation, token);
+                    if (!woke) {
                         result.fd = -ECANCELED;
 
                         co_return result;
@@ -1591,123 +1522,12 @@ namespace astia::fs {
                 }
             }
 
-            accept_waiter* acquire_accept_waiter() {
-                core::spinlock_guard guard(_lock);
-
-                for (accept_waiter& value : _accept_waiters) {
-                    if (value.refs != 0)
-                        continue;
-
-                    new (&value.done) core::completion<u8>();
-
-                    value.next  = nullptr;
-                    value.wake  = &value.done;
-                    value.refs  = 1;
-                    value.state = accept_waiter_state::free;
-
-                    return &value;
-                }
-
-                return nullptr;
-            }
-
-            bool arm_accept_waiter(accept_waiter* value, core::completion<u8>* signal) {
-                core::spinlock_guard guard(_lock);
-
-                if (_queue_count != 0)
-                    return false;
-
-                value->next     = _accept_waiting;
-                value->wake     = signal;
-                _accept_waiting = value;
-                value->state    = accept_waiter_state::waiting;
-
-                return true;
-            }
-
-            void release_accept_waiter(accept_waiter* value) {
-                if (value == nullptr)
-                    return;
-
-                core::spinlock_guard guard(_lock);
-
-                if (value->refs == 0)
-                    return;
-
-                --value->refs;
-
-                if (value->refs != 0)
-                    return;
-
-                if (value->state == accept_waiter_state::waiting) {
-                    accept_waiter** link = &_accept_waiting;
-
-                    while (*link != nullptr) {
-                        if (*link == value) {
-                            *link = value->next;
-
-                            break;
-                        }
-
-                        link = &(*link)->next;
-                    }
-                }
-
-                value->next  = nullptr;
-                value->state = accept_waiter_state::free;
-            }
-
             void wake_accept_one() {
-                accept_waiter*        value  = nullptr;
-                core::completion<u8>* signal = nullptr;
-
-                {
-                    core::spinlock_guard guard(_lock);
-
-                    if (_accept_waiting == nullptr)
-                        return;
-
-                    value           = _accept_waiting;
-                    _accept_waiting = value->next;
-                    signal          = value->wake;
-
-                    value->next  = nullptr;
-                    value->state = accept_waiter_state::delivering;
-
-                    ++value->refs;
-                }
-
-                signal->complete_deferred(1);
-                release_accept_waiter(value);
+                _accept_waiters.wake(POLLIN);
             }
 
             void cancel_accept_waiters() {
-                accept_waiter* value = nullptr;
-
-                {
-                    core::spinlock_guard guard(_lock);
-
-                    value           = _accept_waiting;
-                    _accept_waiting = nullptr;
-
-                    for (accept_waiter* cursor = value; cursor != nullptr;
-                         cursor                = cursor->next) {
-                        cursor->state = accept_waiter_state::delivering;
-
-                        ++cursor->refs;
-                    }
-                }
-
-                while (value != nullptr) {
-                    accept_waiter* next = value->next;
-
-                    value->next = nullptr;
-
-                    value->wake->fail_deferred(error_t::ecanceled);
-                    release_accept_waiter(value);
-
-                    value = next;
-                }
+                _accept_waiters.wake();
             }
 
             private:
@@ -1740,10 +1560,11 @@ namespace astia::fs {
             astia_sockaddr          _bound_addr{};
             mm::shptr<open_file>    _queue[socket_backlog_capacity]{};
             u32                     _queue_head{}, _queue_tail{}, _queue_count{};
-            accept_waiter           _accept_waiters[accept_waiter_limit]{};
-            accept_waiter*          _accept_waiting = nullptr;
-            u32                     _opens{1};
-            mm::shweak<unix_file>   _self;
+            /// Blocked accept() callers; woken by a queued connection and by
+            /// close (the loop then observes _closed).
+            core::wait_queue      _accept_waiters;
+            u32                   _opens{1};
+            mm::shweak<unix_file> _self;
 
             unix_dgram_view  _dgram_view{*this};
             unix_stream_view _stream_view{*this};
@@ -1771,14 +1592,6 @@ namespace astia::fs {
 
         optional<pollable&> unix_stream_view::as_pollable() {
             return _owner.as_pollable();
-        }
-
-        accept_scope::accept_scope(unix_file& owner, accept_waiter* value)
-            : _owner(&owner), _value(value) {}
-
-        accept_scope::~accept_scope() {
-            if (_owner != nullptr)
-                _owner->release_accept_waiter(_value);
         }
 
         long unix_dgram_view::bind(const astia_sockaddr& address, const char* canonical) {
