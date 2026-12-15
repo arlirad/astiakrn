@@ -163,11 +163,13 @@ namespace astia::io::aio::ring {
         bool                 notify_pending;
         u32                  notify_signaled;
         u32                  pool_index;
-        bool                 kernel_buffers;
-        atomic<u64>          armed_mask;
-        atomic<u64>          signal_mask;
-        parked_op            park[parked_slot_count];
-        parked_cleanup       cleanup;
+        /// Next ring owned by the same process; guarded by the owner lock.
+        ring_slot*     next_owner = nullptr;
+        bool           kernel_buffers;
+        atomic<u64>    armed_mask;
+        atomic<u64>    signal_mask;
+        parked_op      park[parked_slot_count];
+        parked_cleanup cleanup;
         alignas(mm::page_size) u8 map[mapping_pages * mm::page_size];
     };
 
@@ -206,8 +208,10 @@ namespace astia::io::aio::ring {
             slot.pending_detached[index] = {};
     }
 
-    extern ring_slot* g_slots[slot_count];
-    extern ring_lock  g_ring_pool_lock;
+    /// The ring registered under `index`, or nullptr.  Readers walk the
+    /// RCU registry, so the lookup is lock-free.
+    ring_slot*       slot_at(u32 index);
+    extern ring_lock g_ring_pool_lock;
 
     astia_rings* rings_of(const ring_slot& slot);
     ring_slot*   slot_of(const astia_rings* ring);

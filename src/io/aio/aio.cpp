@@ -173,7 +173,7 @@ namespace astia::io::aio {
                     continue;
 
                 ring_guard pool_guard(g_ring_pool_lock);
-                ring_slot* slot_ptr = g_slots[i];
+                ring_slot* slot_ptr = ring::slot_at(i);
 
                 if (slot_ptr == nullptr || !slot_ptr->used)
                     continue;
@@ -206,7 +206,7 @@ namespace astia::io::aio {
         void reclaim_detached_slots() {
             for (u32 i = 0; i < kernel_ring_slot_count; ++i) {
                 ring_guard pool_guard(g_ring_pool_lock);
-                ring_slot* slot = g_slots[i];
+                ring_slot* slot = ring::slot_at(i);
 
                 if (slot == nullptr || !slot->used || !slot->detached_reclaim)
                     continue;
@@ -256,7 +256,7 @@ namespace astia::io::aio {
             // pool lock for every (ring, slot) pair made an empty submit walk
             // 1024 lock acquisitions before doing any work.
             ring_guard pool_guard(g_ring_pool_lock);
-            ring_slot* slot_ptr = g_slots[i];
+            ring_slot* slot_ptr = ring::slot_at(i);
 
             if (slot_ptr == nullptr || !slot_ptr->used || !slot_ptr->owner)
                 continue;
@@ -303,7 +303,7 @@ namespace astia::io::aio {
 
         for (u32 j = 0; j < count; ++j) {
             ring_guard pool_guard(g_ring_pool_lock);
-            ring_slot* slot_ptr = g_slots[indices[j]];
+            ring_slot* slot_ptr = ring::slot_at(indices[j]);
 
             if (slot_ptr == nullptr || !slot_ptr->used || slot_ptr->owner.get() != owner)
                 continue;
@@ -356,7 +356,7 @@ namespace astia::io::aio {
             rings &= rings - 1;
 
             ring_guard pool_guard(g_ring_pool_lock);
-            ring_slot* slot_ptr = g_slots[index];
+            ring_slot* slot_ptr = ring::slot_at(index);
 
             if (slot_ptr == nullptr || !slot_ptr->used)
                 continue;
@@ -426,7 +426,7 @@ namespace astia::io::aio {
 
         for (u32 i = 0; i < kernel_ring_slot_count; ++i) {
             ring_guard pool_guard(g_ring_pool_lock);
-            ring_slot* slot = g_slots[i];
+            ring_slot* slot = ring::slot_at(i);
 
             if (slot == nullptr || !slot->used || slot->owner.get() != owner)
                 continue;
@@ -471,7 +471,7 @@ namespace astia::io::aio {
 
         for (u32 i = 0; i < kernel_ring_slot_count; ++i) {
             ring_guard pool_guard(g_ring_pool_lock);
-            ring_slot* slot = g_slots[i];
+            ring_slot* slot = ring::slot_at(i);
 
             if (slot == nullptr || !slot->used || slot->owner.get() != owner)
                 continue;
