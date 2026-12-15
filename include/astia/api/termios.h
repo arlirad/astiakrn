@@ -15,9 +15,9 @@
 extern "C" {
 #endif
 
-#define NCCS 11
+#define NCCS 32
 
-/* c_cc indexes */
+/* c_cc indexes (glibc numbering) */
 #define VINTR 0
 #define VQUIT 1
 #define VERASE 2
@@ -29,6 +29,12 @@ extern "C" {
 #define VSTART 8
 #define VSTOP 9
 #define VSUSP 10
+#define VEOL 11
+#define VREPRINT 12
+#define VDISCARD 13
+#define VWERASE 14
+#define VLNEXT 15
+#define VEOL2 16
 
 typedef unsigned int  tcflag_t;
 typedef unsigned char cc_t;
@@ -95,6 +101,7 @@ struct astia_tty_name {
 #define CREAD 0x000080
 #define PARENB 0x000100
 #define PARODD 0x000200
+#define HUPCL 0x000400
 #define CLOCAL 0x000800
 
 /* c_lflag */
@@ -108,6 +115,7 @@ struct astia_tty_name {
 #define NOFLSH 0x000080
 #define TOSTOP 0x000100
 #define ECHOCTL 0x000200
+#define ECHOPRT 0x000400
 #define ECHOKE 0x000800
 #define PENDIN 0x004000
 #define IEXTEN 0x008000
