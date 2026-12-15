@@ -5,6 +5,7 @@ add_library(net STATIC
         ${ASTIA_NET_AIO_SOURCES}
         net.cpp
         control.cpp
+        devd.cpp
         netlink.cpp
         route.cpp
         address_helper.cpp
