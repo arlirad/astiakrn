@@ -1,4 +1,5 @@
 #include "aes.hpp"
+#include "eapol.hpp"
 #include "wpa2.hpp"
 
 #include <cstdio>
@@ -161,6 +162,66 @@ namespace {
         check(equals_hex(out, sizeof out, "00112233445566778899aabbccddeeff"),
               "RFC 3394 unwrap vector");
     }
+    void test_eapol() {
+        u8 kck[eapol_mic_bytes];
+
+        parse_hex("00112233445566778899aabbccddeeff", kck, sizeof kck);
+
+        eapol_key key;
+
+        key.key_info   = key_info_pairwise | key_info_mic | key_info_secure;
+        key.key_length = 16;
+
+        for (usz index = 0; index < 8; ++index)
+            key.replay[index] = static_cast<u8>(index + 1);
+
+        for (usz index = 0; index < eapol_nonce_bytes; ++index)
+            key.nonce[index] = static_cast<u8>(index);
+
+        const u8 data[] = {0xdd, 0x0e, 0x00, 0x0f, 0xac, 0x04};
+        u8       frame[160];
+
+        const usz length = build_eapol_key(key, span<const u8>(data, sizeof data),
+                                          frame, sizeof frame);
+
+        check(length == eapol_data_offset + sizeof data, "eapol frame length");
+
+        eapol_mic(kck, frame, length);
+
+        eapol_key parsed;
+
+        check(parse_eapol_key(span<const u8>(frame, length), parsed),
+              "eapol frame parses");
+        check(parsed.key_info == key.key_info, "key info roundtrip");
+        check(parsed.data.size() == sizeof data && parsed.data[5] == 0x04,
+              "key data roundtrip");
+
+        bool nonce_equal = true;
+
+        for (usz index = 0; index < eapol_nonce_bytes; ++index) {
+            if (parsed.nonce[index] != key.nonce[index])
+                nonce_equal = false;
+        }
+
+        check(nonce_equal, "nonce roundtrip");
+
+        u8 tampered[160];
+
+        for (usz index = 0; index < length; ++index)
+            tampered[index] = frame[index];
+
+        tampered[20] ^= 0x80;
+        eapol_mic(kck, tampered, length);
+
+        bool differs = false;
+
+        for (usz index = 0; index < eapol_mic_bytes; ++index) {
+            if (tampered[eapol_mic_offset + index] != frame[eapol_mic_offset + index])
+                differs = true;
+        }
+
+        check(differs, "mic depends on the frame");
+    }
 } // namespace
 
 int main() {
@@ -170,6 +231,7 @@ int main() {
     test_ptk();
     test_aes();
     test_unwrap();
+    test_eapol();
 
     if (failures != 0) {
         std::printf("%d failure(s)\n", failures);
