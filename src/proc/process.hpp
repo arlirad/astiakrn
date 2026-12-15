@@ -743,6 +743,17 @@ namespace astia::proc {
         /// past the end of its file: that fault is a SIGBUS, not a SIGSEGV.
         bool fault_is_bus(u64 addr);
 
+        /// Head of the AIO ring list owned by this process.  The AIO
+        /// subsystem links its ring entries through this opaque pointer, so
+        /// proc does not have to know about ring internals.
+        void* aio_ring_head() const {
+            return _aio_rings;
+        }
+
+        void set_aio_ring_head(void* head) {
+            _aio_rings = head;
+        }
+
         private:
         void notify_parent_of_state_change(signal_info info = {});
         void deliver_signal_wake(const signal_wake& entry);
@@ -827,7 +838,10 @@ namespace astia::proc {
         mm::shptr<thread> _threads[max_threads_per_process];
         u32               _thread_count = 0;
         using child_list                = rcu::vector<mm::shptr<process>, 4>;
-        child_list             _children;
+        child_list _children;
+        /// AIO rings owned by this process, linked through ring_slot.  The
+        /// AIO subsystem owns the list and guards it with its own lock.
+        void*                  _aio_rings = nullptr;
         waiter_registry        _waiters{};
         signal_waiter_registry _signal_waiters{};
         fd_table               _descriptors;
