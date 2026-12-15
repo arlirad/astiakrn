@@ -1275,16 +1275,18 @@ ASTIA_TEST(pci_extended_capability_chain_with_bad_pointer_keeps_device) {
     for (unsigned offset = 0; offset < 0x40; ++offset)
         ecam_memory[delta + offset] = 0;
 
+    ecam_memory[delta + 0x0e] = 0x80; // multifunction header
+
     const auto store = [&](astia::u16 offset, astia::u32 value) {
-        for (unsigned index = 0; index < 4; ++index)
+        for (unsigned index = 0; index < 4; ++index) {
             ecam_memory[delta + offset + index] =
                 static_cast<astia::u8>(value >> (index * 8));
+        }
     };
 
-    store(0x00, 0xa0ed8086u);         // vendor 8086, device a0ed (xHCI)
-    store(0x04, 0x00100000u);         // status: capability list bit, command 0
-    store(0x08, 0x0c033000u);         // class 0c:03:30
-    ecam_memory[delta + 0x0e] = 0x80; // multifunction header
+    store(0x00, 0xa0ed8086u); // vendor 8086, device a0ed (xHCI)
+    store(0x04, 0x00100000u); // status: capability list bit, command 0
+    store(0x08, 0x0c033000u); // class 0c:03:30
 
     // The extended capability chain: AER at 0x100 -> L1SS at 0x200 ->
     // 0x942, an unaligned pointer no header can legally hold.  A malformed
