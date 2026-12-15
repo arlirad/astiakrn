@@ -1,12 +1,22 @@
 #include <astia/api/errno.h>
 #include <astia/dev/driver.hpp>
 #include <astia/error.hpp>
+#include <astia/hw/device_event.hpp>
 
 // Hardware-layer implementation.
 namespace astia::hw {
     namespace {
         owner_resolver       owner_hook = nullptr;
         owner_lifetime_hooks lifetime_hooks{};
+
+        device_event_listener device_listeners[device_event_listener_capacity]{};
+
+        void publish_device_event(const device_event& value) {
+            for (device_event_listener listener : device_listeners) {
+                if (listener != nullptr)
+                    listener(value);
+            }
+        }
 
         bool retain_owner_token(owner_id owner, void** token) {
             if (token == nullptr)
@@ -508,6 +518,13 @@ namespace astia::hw {
             co_return 0;
         }
 
+        // No driver took the device: release the claim before running
+        // listeners, which may take their own locks or load a driver.
+        claim.release();
+
+        if (last_error == -ENODEV)
+            publish_device_event({device_event_kind::available, device.get()});
+
         co_return last_error;
     }
 
@@ -659,5 +676,33 @@ namespace astia::hw {
         static driver_registry value;
 
         return value;
+    }
+
+    bool register_device_event_listener(device_event_listener listener) {
+        if (listener == nullptr)
+            return false;
+
+        for (device_event_listener entry : device_listeners) {
+            if (entry == listener)
+                return false;
+        }
+
+        for (device_event_listener& entry : device_listeners) {
+            if (entry != nullptr)
+                continue;
+
+            entry = listener;
+
+            return true;
+        }
+
+        return false;
+    }
+
+    void unregister_device_event_listener(device_event_listener listener) {
+        for (device_event_listener& entry : device_listeners) {
+            if (entry == listener)
+                entry = nullptr;
+        }
     }
 } // namespace astia::hw

@@ -55,6 +55,16 @@ namespace astia::hw {
         return pci != nullptr && device().bdf == pci->device().bdf;
     }
 
+    void pci_device_info::describe(hw::device_attribute_sink& sink) const {
+        hw::device::describe(sink);
+
+        (void) sink.number("vendor", value_.vendor_id, 4);
+        (void) sink.number("device", value_.device_id, 4);
+        (void) sink.number("class", value_.class_code, 2);
+        (void) sink.number("subclass", value_.subclass, 2);
+        (void) sink.number("prog-if", value_.programming_interface, 2);
+    }
+
     namespace {
         constexpr u16 command_status_offset = 0x04;
         constexpr u16 header_offset         = 0x0e;
