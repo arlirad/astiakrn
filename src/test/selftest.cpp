@@ -880,7 +880,7 @@ namespace astia::test {
             astia_rings* extra = nullptr;
 
             if (sys::io_setup(1, 0, &extra) != -ENFILE || extra != nullptr) {
-                logs::error("aio capacity fail (seventeenth ring)");
+                logs::error("aio capacity fail (ring beyond the limit)");
 
                 for (astia_rings* ring : rings) {
                     (void) sys::io_destroy(ring);

@@ -537,7 +537,7 @@ namespace astia::io::aio::ring {
 
         if (!slot_ptr) {
             // No reusable ring: claim the next id and allocate one.  A ring
-            // slot is ~900 KiB of parked-operation tables, so it is allocated
+            // slot is ~20 KiB of parked-operation tables, so it is allocated
             // only for rings that actually exist and reused for the rest of
             // the boot.
             const u64 ids = g_ring_ids.load(memory_order::acquire);
