@@ -44,6 +44,7 @@ if(ASTIA_BUILD_TESTS)
             nvme_async_target
             virtio_blk_unit_target
             wifi_unit_target
+            wifi_wpa2_unit_target
             intel8265_unit_target
             intel8265_transport_unit_target
             intel8265_firmware_loader_unit_target
