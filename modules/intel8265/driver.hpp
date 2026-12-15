@@ -77,8 +77,10 @@ namespace astia::intel8265 {
         private:
         void detach();
         bool collect_alive(alive_data& out);
-        bool read_nvm(u16 section, u16 offset, u16 length, span<u8> out, u16& returned,
+        bool read_nvm(u16 section, u16 offset, u16 length, span<u8> out,
+                      u16& response_offset, u16& returned, u16& section_size,
                       u16& status);
+        bool read_nvm_section(u16 section, span<u8> out, u32& total);
 
         astia::hw::pci_mmio_region _bar;
         astia::hw::pci_device*     _pci        = nullptr;
@@ -87,6 +89,7 @@ namespace astia::intel8265 {
         transport                  _link{_platform};
         astia::mm::dma_buffer      _keep_warm;
         astia::mm::dma_buffer      _rx_scratch;
+        astia::mm::dma_buffer      _nvm_data;
         kernel_dma_regions         _rx_dma;
         rx_queue                   _rx{_link, _rx_dma};
         tx_queue                   _tx{_link, _rx_dma};

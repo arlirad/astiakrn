@@ -89,23 +89,68 @@ namespace astia::intel8265 {
     }
 
     void rx_queue::advance() {
-        _read  = (_read + 1) % rx_queue_size;
-        _write = (_write + 1) % rx_queue_size;
+        _read     = (_read + 1) % rx_queue_size;
+        _read_seq = (_read_seq + 1) & 0xfff;
+        _write    = (_write + 1) % rx_queue_size;
 
         _link.write(fh_rscsr_chnl0_wptr, _write & ~u32{7});
     }
 
     bool rx_queue::next_frame(span<u8> out, rx_packet& packet) {
-        const u32 closed = read_le16(_status_host.data()) & 0xfff;
-        if (closed == _read)
+        // The firmware's closed counter is 12 bits and monotonic; compare it
+        // with our own sequence counter so a wrapped ring cannot look like a
+        // huge backlog.
+        const u32 closed    = read_le16(_status_host.data()) & 0xfff;
+        const u32 available = (closed - _read_seq) & 0xfff;
+
+        const auto record = [this, closed](rx_event_kind kind, u32 length, u16 needed) {
+            if (_event_count != 0) {
+                const rx_event& last = _events[_event_count - 1];
+
+                if (last.kind == kind && last.read == _read_seq &&
+                    last.closed == closed && last.length == length)
+                    return;
+            }
+
+            if (_event_count == event_max)
+                return;
+
+            rx_event& event = _events[_event_count++];
+
+            event.read   = _read_seq;
+            event.closed = closed;
+            event.length = length;
+            event.needed = needed;
+            event.kind   = kind;
+        };
+
+        if (available == 0) {
+            record(rx_event_kind::empty, 0, 0);
+
             return false;
+        }
 
         const u8* first = _buffers_host.data() + _read * rx_buffer_bytes;
 
         const u32 length = read_le32(first) & fh_frame_size_mask;
 
-        if (length < 8 || length > out.size())
+        if (length < 8 || length > out.size()) {
+            record(rx_event_kind::invalid, length, 0);
+
             return false;
+        }
+
+        // Do not start consuming RBs the firmware has not closed yet: a frame
+        // arrives asynchronously across its buffers.
+        const usz needed = (length + rx_buffer_bytes - 1) / rx_buffer_bytes;
+
+        if (available < needed) {
+            record(rx_event_kind::waiting, length, static_cast<u16>(needed));
+
+            return false;
+        }
+
+        record(rx_event_kind::consumed, length, static_cast<u16>(needed));
 
         usz copied = 0;
 
@@ -122,9 +167,6 @@ namespace astia::intel8265 {
             copied += chunk;
 
             advance();
-
-            if (copied < length && (read_le16(_status_host.data()) & 0xfff) == _read)
-                return false;
         }
 
         packet.cmd            = out[4];

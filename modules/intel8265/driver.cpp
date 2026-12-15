@@ -21,6 +21,11 @@ namespace astia::intel8265 {
         constexpr astia::u16 intel_vendor  = 0x8086;
         constexpr astia::u16 wireless_8265 = 0x24fd;
 
+        astia::u16 le16(const astia::u8* data) {
+            return static_cast<astia::u16>(data[0]) | static_cast<astia::u16>(data[1])
+                                                          << 8;
+        }
+
         constexpr char       firmware_path[]    = "/firmware/iwlwifi-8265-36.ucode";
         constexpr astia::usz firmware_max_bytes = 4 * 1024 * 1024;
 
@@ -149,7 +154,7 @@ namespace astia::intel8265 {
         logs::info("command queue ready");
         astia::log::flush();
 
-        if (!_rx_scratch.allocate(16, true)) {
+        if (!_nvm_data.allocate(16, true) || !_rx_scratch.allocate(16, true)) {
             logs::error("rx scratch allocation failed");
             detach();
 
@@ -166,8 +171,10 @@ namespace astia::intel8265 {
         _link.write(fh_kw_mem_addr, static_cast<astia::u32>(_keep_warm.physical() >> 4));
 
         if (_link.grab_nic_access()) {
-            _link.write_prph(scd_gp_ctrl,
-                             scd_gp_ctrl_auto_active | scd_gp_ctrl_enable_31q);
+            // Set bits only: the hardware already enables FIFO bits here.
+            _link.write_prph(scd_gp_ctrl, _link.read_prph(scd_gp_ctrl) |
+                                              scd_gp_ctrl_auto_active |
+                                              scd_gp_ctrl_enable_31q);
             _link.release_nic_access();
         }
 
@@ -274,6 +281,22 @@ namespace astia::intel8265 {
                    static_cast<unsigned>(init_alive.scd_base));
         astia::log::flush();
 
+        if (_link.grab_nic_access()) {
+            const astia::u32 mac0 = _link.read_prph(prph_wfmp_mac_addr_0);
+            const astia::u32 mac1 = _link.read_prph(prph_wfmp_mac_addr_1);
+
+            _link.release_nic_access();
+
+            const astia::u8* a = reinterpret_cast<const astia::u8*>(&mac0);
+            const astia::u8* b = reinterpret_cast<const astia::u8*>(&mac1);
+
+            logs::info("mac %x:%x:%x:%x:%x:%x", static_cast<unsigned>(a[3]),
+                       static_cast<unsigned>(a[2]), static_cast<unsigned>(a[1]),
+                       static_cast<unsigned>(a[0]), static_cast<unsigned>(b[1]),
+                       static_cast<unsigned>(b[0]));
+            astia::log::flush();
+        }
+
         if (init_alive.error_event_table != 0 && _link.grab_nic_access()) {
             astia::u32 words[16]{};
 
@@ -293,23 +316,96 @@ namespace astia::intel8265 {
         _link.write(csr_fh_int_status, _link.read(csr_fh_int_status));
         _link.write(csr_int, 0xffffffff);
 
-        const astia::u16 sections[] = {1, 3, 4, 5, 11, 12};
+        _rx.reset_events();
+
+        const astia::u16 sections[] = {10};
+        const astia::u8  mac[]      = {0xf8, 0x34, 0x41, 0x26, 0x4a, 0x58};
 
         for (astia::u16 section : sections) {
-            u8  nvm[64]{};
-            u16 nvm_length = 0;
-            u16 nvm_status = 0;
+            const span<u8> section_data(static_cast<u8*>(_nvm_data.data()),
+                                        _nvm_data.pages() * astia::mm::heap::page_bytes);
+            astia::u32     total = 0;
 
-            if (read_nvm(section, 0, 2048, span<u8>(nvm, sizeof nvm), nvm_length,
-                         nvm_status))
-                logs::info("nvm %u status=%x length=%u first=%x %x %x %x",
-                           static_cast<unsigned>(section),
-                           static_cast<unsigned>(nvm_status),
-                           static_cast<unsigned>(nvm_length),
-                           static_cast<unsigned>(nvm[0]), static_cast<unsigned>(nvm[1]),
-                           static_cast<unsigned>(nvm[2]), static_cast<unsigned>(nvm[3]));
-            else
+            if (!read_nvm_section(section, section_data, total)) {
                 logs::info("nvm %u read failed", static_cast<unsigned>(section));
+                astia::log::flush();
+
+                continue;
+            }
+
+            logs::info(
+                "nvm %u total=%u head=%x %x %x %x %x %x %x %x %x %x %x %x %x %x %x %x",
+                static_cast<unsigned>(section), static_cast<unsigned>(total),
+                static_cast<unsigned>(section_data[0]),
+                static_cast<unsigned>(section_data[1]),
+                static_cast<unsigned>(section_data[2]),
+                static_cast<unsigned>(section_data[3]),
+                static_cast<unsigned>(section_data[4]),
+                static_cast<unsigned>(section_data[5]),
+                static_cast<unsigned>(section_data[6]),
+                static_cast<unsigned>(section_data[7]),
+                static_cast<unsigned>(section_data[8]),
+                static_cast<unsigned>(section_data[9]),
+                static_cast<unsigned>(section_data[10]),
+                static_cast<unsigned>(section_data[11]),
+                static_cast<unsigned>(section_data[12]),
+                static_cast<unsigned>(section_data[13]),
+                static_cast<unsigned>(section_data[14]),
+                static_cast<unsigned>(section_data[15]));
+
+            bool found = false;
+
+            for (astia::usz index = 0; index + sizeof mac <= total && !found; ++index) {
+                bool equal = true;
+
+                for (astia::usz byte = 0; byte < sizeof mac; ++byte) {
+                    if (section_data[index + byte] != mac[byte])
+                        equal = false;
+                }
+
+                found = equal;
+            }
+
+            logs::info("nvm %u mac found=%d", static_cast<unsigned>(section),
+                       found ? 1 : 0);
+            astia::log::flush();
+        }
+
+        for (astia::usz index = 0; index < 6; ++index) {
+            logs::info("buf%u=%x", static_cast<unsigned>(index),
+                       static_cast<unsigned>(_rx.buffer_word(index)));
+        }
+
+        astia::log::flush();
+
+        for (astia::usz index = 0; index < _rx.event_count(); ++index) {
+            const rx_event& event = _rx.events()[index];
+
+            logs::info(
+                "rxev kind=%u read=%u closed=%u len=%u need=%u",
+                static_cast<unsigned>(event.kind), static_cast<unsigned>(event.read),
+                static_cast<unsigned>(event.closed), static_cast<unsigned>(event.length),
+                static_cast<unsigned>(event.needed));
+        }
+
+        astia::log::flush();
+
+        {
+            const span<u8> scratch(static_cast<u8*>(_rx_scratch.data()),
+                                   _rx_scratch.pages() * astia::mm::heap::page_bytes);
+            rx_packet      extra;
+
+            while (_rx.next_frame(scratch, extra)) {
+                logs::info("pkt cmd=%x group=%x len=%u", static_cast<unsigned>(extra.cmd),
+                           static_cast<unsigned>(extra.group),
+                           static_cast<unsigned>(extra.length));
+
+                for (astia::usz index = 0; index < extra.payload_length && index < 12;
+                     ++index) {
+                    logs::info("  d[%u]=%x", static_cast<unsigned>(index),
+                               static_cast<unsigned>(extra.payload[index]));
+                }
+            }
 
             astia::log::flush();
         }
@@ -373,8 +469,6 @@ namespace astia::intel8265 {
                                static_cast<unsigned>(response.length),
                                static_cast<unsigned>(response.payload[0]));
                 }
-
-                _rx.release();
             }
 
             logs::info("echo replied=%d", replied ? 1 : 0);
@@ -477,8 +571,6 @@ namespace astia::intel8265 {
                        static_cast<unsigned>(packet.length));
             astia::log::flush();
 
-            _rx.release();
-
             if (parsed)
                 return true;
         }
@@ -487,11 +579,10 @@ namespace astia::intel8265 {
     }
 
     bool driver::read_nvm(u16 section, u16 offset, u16 length, span<u8> out,
-                          u16& returned, u16& status) {
+                          u16& response_offset, u16& returned, u16& section_size,
+                          u16& status) {
         u8 request[8]{};
 
-        request[0] = 0;
-        request[1] = 0;
         request[2] = static_cast<u8>(section);
         request[3] = static_cast<u8>(section >> 8);
         request[4] = static_cast<u8>(offset);
@@ -499,11 +590,8 @@ namespace astia::intel8265 {
         request[6] = static_cast<u8>(length);
         request[7] = static_cast<u8>(length >> 8);
 
-        if (!_tx.send(hcmd_nvm_access, 0, span<const u8>(request, sizeof request))) {
-            logs::info("nvm send failed for section %u", static_cast<unsigned>(section));
-
+        if (!_tx.send(hcmd_nvm_access, 0, span<const u8>(request, sizeof request)))
             return false;
-        }
 
         rx_packet      packet;
         const span<u8> scratch(static_cast<u8*>(_rx_scratch.data()),
@@ -516,38 +604,82 @@ namespace astia::intel8265 {
                 continue;
             }
 
-            bool matched = packet.cmd == hcmd_nvm_access && packet.group == 0;
+            const bool matched = packet.cmd == hcmd_nvm_access && packet.group == 0;
+            if (!matched)
+                continue;
 
-            if (matched && packet.payload_length >= 8) {
-                returned = static_cast<u16>(packet.payload[4]) |
-                           static_cast<u16>(packet.payload[5]) << 8;
-                status = static_cast<u16>(packet.payload[6]) |
-                         static_cast<u16>(packet.payload[7]) << 8;
-
-                const usz copied = packet.payload_length - 8 < out.size()
-                                       ? packet.payload_length - 8
-                                       : out.size();
-
-                for (usz index = 0; index < copied; ++index) {
-                    out[index] = packet.payload[8 + index];
-                }
-            }
-
-            _rx.release();
-
-            if (matched) {
+            if (packet.payload_length < 8) {
                 _tx.reclaim();
 
-                return true;
+                return false;
             }
+
+            response_offset = le16(packet.payload);
+            returned        = le16(packet.payload + 2);
+            section_size    = le16(packet.payload + 4);
+            status          = le16(packet.payload + 6);
+
+            const usz data   = packet.payload_length - 8;
+            const usz copied = data < out.size() ? data : out.size();
+
+            for (usz index = 0; index < copied; ++index) {
+                out[index] = packet.payload[8 + index];
+            }
+
+            _tx.reclaim();
+
+            return true;
         }
 
-        logs::info("nvm no response for section %u closed=%u read=%u",
-                   static_cast<unsigned>(section),
-                   static_cast<unsigned>(_rx.closed_index()),
-                   static_cast<unsigned>(_rx.read_index()));
+        if (_link.grab_nic_access()) {
+            logs::info("nvm fail scd sts=%x rd=%x wr=%x",
+                       static_cast<unsigned>(_link.read_prph(scd_queue_status_bits(0))),
+                       static_cast<unsigned>(_link.read_prph(scd_queue_rdptr(0))),
+                       static_cast<unsigned>(_link.read_prph(scd_queue_wrptr(0))));
+            _link.release_nic_access();
+        }
 
         return false;
+    }
+
+    bool driver::read_nvm_section(u16 section, span<u8> out, u32& total) {
+        u32 position = 0;
+
+        total = 0;
+
+        for (u32 guard = 0; guard < 1024; ++guard) {
+            if (position >= out.size())
+                break;
+
+            // Only the first command after a scheduler start is served by
+            // this firmware; restart the queue before every chunk.
+            (void) _tx.start(_tx.scd_base());
+
+            const usz room    = out.size() - position;
+            const u16 request = room < 2048 ? static_cast<u16>(room) : 2048;
+
+            u16 response_offset = 0;
+            u16 returned        = 0;
+            u16 section_size    = 0;
+            u16 status          = 0;
+
+            if (!read_nvm(section, static_cast<u16>(position), request,
+                          span<u8>(out.data() + position, room), response_offset,
+                          returned, section_size, status))
+                break;
+
+            if (status != 0 || returned == 0)
+                break;
+
+            if (section_size != 0)
+                total = section_size;
+
+            position = static_cast<u32>(response_offset) + returned;
+        }
+
+        total = position;
+
+        return position != 0;
     }
 
     void driver::detach() {
@@ -558,6 +690,7 @@ namespace astia::intel8265 {
         }
 
         _keep_warm.release();
+        _nvm_data.release();
         _rx_scratch.release();
         _rx_dma.release();
         (void) _bar.release();
