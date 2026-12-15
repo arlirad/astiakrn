@@ -298,12 +298,30 @@ namespace astia::fs::filesystems {
         long readlink_sync(const char* path, char* buffer, u32 capacity) const override;
 
         private:
+        /// One namespace node.  Links store `index + 1` (`no_node` is 0),
+        /// so the zero image of a static mount already describes an empty
+        /// root and needs no constructor.
+        struct entry {
+            bool                  used      = false;
+            bool                  directory = false;
+            file_mode             mode{};
+            u32                   self         = no_node;
+            u32                   parent       = no_node;
+            u32                   first_child  = no_node;
+            u32                   last_child   = no_node;
+            u32                   next_sibling = no_node;
+            mm::shptr<tmpfs_file> target;
+            char                  name[path_max]{};
+        };
+
         file_type node_type_unlocked(const char* path) const;
-        long read_directory_locked(const char* path, u64 index, char* name, u32 capacity,
-                                   file_type* type, u64* inode);
+        long      read_directory_locked(entry& directory_entry, u64 index, char* name,
+                                        u32 capacity, file_type* type, u64* inode);
+        /// First directory entry whose file has `inode`, or nullptr.
+        entry* entry_for_inode_locked(u64 inode);
         /// POSIX readdir marks the listed directory's access time.  Callers
         /// hold _namespace_lock; the node's own lock is taken after it.
-        void mark_directory_accessed_locked(const char* path);
+        void mark_directory_accessed_locked(entry& value);
         long path_for_inode_locked(u64 inode, char* buffer, u32 capacity) const;
         mm::shptr<open_file> open_node(const char* path, u32 flags, u64 inode,
                                        const creation_attributes* attributes,
@@ -313,14 +331,6 @@ namespace astia::fs::filesystems {
         mm::shptr<open_file> open_existing(const mm::shptr<tmpfs_file>& node, u32 flags);
         long                 unlink_node(const char* path, bool directory, u64 inode);
         long rename_node(const char* old_path, const char* new_path, u64 inode);
-
-        struct entry {
-            bool                  used      = false;
-            bool                  directory = false;
-            file_mode             mode{};
-            char                  path[path_max]{};
-            mm::shptr<tmpfs_file> target;
-        };
 
         /// Entries past the inline budget live in fixed-size chunks.  The
         /// table grows one chunk at a time, so it never needs a
@@ -343,6 +353,25 @@ namespace astia::fs::filesystems {
         /// only by allocatable memory.
         bool _growable = true;
 
+        entry&       root_locked() const;
+        entry&       node(u32 encoded);
+        const entry& node(u32 encoded) const;
+        entry*       find_child(entry& parent, const char* name);
+        const entry* find_child(const entry& parent, const char* name) const;
+        entry*       lookup_locked(const char* path);
+        const entry* lookup_locked(const char* path) const;
+        /// Parent directory of `path` plus its final component name.
+        entry* parent_of_locked(const char* path, char* name, u32 capacity);
+        void   attach_locked(entry& parent, entry& child);
+        void   detach_locked(entry& child);
+        u32    path_length_locked(const entry& value) const;
+        bool   build_path_locked(const entry& value, char* buffer, u32 capacity) const;
+        /// Whether `name` under `parent` still fits the path_max contract.
+        bool fits_locked(const entry& parent, const char* name) const;
+        /// Allocate `name` under `parent`; nullptr when the node budget is
+        /// exhausted.
+        entry* publish_locked(entry& parent, const char* name);
+
         /// First free entry, growing the table when the current one is full.
         /// Callers hold _namespace_lock; returns nullptr when the table is
         /// fixed or the growing allocation failed.
@@ -351,6 +380,8 @@ namespace astia::fs::filesystems {
         /// Append one chunk to the table.  False when either allocation
         /// fails; the table is then unchanged.
         bool append_chunk();
+
+        static constexpr u32 no_node = 0;
 
         entry& at(u32 index) {
             if (index < tmpfs_default_entries)
@@ -374,12 +405,12 @@ namespace astia::fs::filesystems {
             return _capacity != 0 ? _capacity : tmpfs_default_entries;
         }
 
+        /// The mount root.  A static mount only ever sees the zero image,
+        /// so its name and mode are stamped on first use.
+        mutable entry _root{};
         // The mount root has no entry; stamp it on first lookup once a clock
         // exists so stat("/tmp") reports a stable creation time.
         mutable file_timestamps _root_times{};
-        // rename/link run entirely under _namespace_lock and share this
-        // scratch so their 4096-byte working path stays off the kernel stack.
-        char _path_scratch[path_max]{};
         // Namespace lock protects entry publication and path identity.
         // Callers may then acquire a file lock, never the reverse.
         mutable core::spinlock _namespace_lock;

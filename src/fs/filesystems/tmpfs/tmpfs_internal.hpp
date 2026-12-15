@@ -63,62 +63,6 @@ namespace astia::fs::filesystems::tmpfs_detail {
         return true;
     }
 
-    inline bool copy_path(char* dst, const char* src) {
-        if (src == nullptr || src[0] != '/')
-            return false;
-
-        u32 i = 0;
-
-        for (; src[i] != '\0' && i + 1 < path_max; ++i) {
-            dst[i] = src[i];
-        }
-
-        if (src[i] != '\0')
-            return false;
-
-        dst[i] = '\0';
-
-        return true;
-    }
-
-    /// Copy the parent directory of `path` into `out`.
-    inline bool copy_parent(char* out, const char* path) {
-        if (!copy_path(out, path))
-            return false;
-
-        u32 end = 0;
-
-        while (out[end] != '\0') {
-            ++end;
-        }
-
-        while (end > 1 && out[end - 1] != '/') {
-            --end;
-        }
-
-        out[end > 1 ? end - 1 : 1] = '\0';
-
-        return true;
-    }
-
-    inline bool parent_of(const char* parent, const char* path) {
-        u32 n = 0;
-
-        while (parent[n] != '\0') {
-            ++n;
-        }
-
-        if (n == 1)
-            return path[0] == '/';
-
-        for (u32 i = 0; i < n; ++i) {
-            if (parent[i] != path[i])
-                return false;
-        }
-
-        return path[n] == '/';
-    }
-
     inline bool access_allowed(file_mode mode, uid_t owner, gid_t group, uid_t euid,
                                gid_t egid, permission_bits want, bool privileged) {
         if (privileged)
