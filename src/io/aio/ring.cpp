@@ -23,8 +23,8 @@ namespace astia::io::aio::ring {
         /// Ring registry: id -> slot.  Ids are the index into the per-ring
         /// bitmaps, so a slot keeps its id for the rest of the boot and is
         /// reused once it is free.  The tree gives lock-free readers.
-        rcu::tree<u32, ring_slot*> g_rings;
-        atomic<u64>                g_ring_ids{0};
+        rcu::tree<u32, mm::shptr<ring_slot>> g_rings;
+        atomic<u64>                          g_ring_ids{0};
 
         constexpr u32 waiter_index_buckets = resource_limits::queue::aio_waiter_buckets;
         constexpr u16 waiter_index_none    = 0xffff;
@@ -120,7 +120,7 @@ namespace astia::io::aio::ring {
         u32 count = 0;
 
         for (ring_slot* slot = static_cast<ring_slot*>(owner->aio_ring_head());
-             slot != nullptr && count < capacity; slot = slot->next_owner) {
+             slot && count < capacity; slot = slot->next_owner) {
             out[count++] = static_cast<u8>(slot->pool_index);
         }
 
@@ -274,24 +274,24 @@ namespace astia::io::aio::ring {
         return reinterpret_cast<astia_rings*>(const_cast<u8*>(slot.map));
     }
 
-    ring_slot* slot_at(u32 index) {
+    mm::shptr<ring_slot> slot_at(u32 index) {
         if (index >= slot_count)
-            return nullptr;
+            return {};
 
-        const optional<ring_slot*> found = g_rings.retain(index);
+        const optional<mm::shptr<ring_slot>> found = g_rings.retain(index);
 
-        return found ? found.value : nullptr;
+        return found ? found.value : mm::shptr<ring_slot>{};
     }
 
-    ring_slot* slot_of(const astia_rings* ring) {
+    mm::shptr<ring_slot> slot_of(const astia_rings* ring) {
         const u64 address = reinterpret_cast<u64>(ring);
 
         proc::process* caller = proc::current_process();
 
-        ring_slot* found = nullptr;
+        mm::shptr<ring_slot> found;
 
-        g_rings.for_each([&](u32, u32, ring_slot* const& slot) {
-            if (found != nullptr || slot == nullptr || !slot->used)
+        g_rings.for_each([&](u32, u32, mm::shptr<ring_slot> const& slot) {
+            if (found || !slot || !slot->used)
                 return;
 
             if (((caller == nullptr || !caller->memory_space().attached()) &&
@@ -470,18 +470,17 @@ namespace astia::io::aio::ring {
     }
 
     bool cq_post(astia_rings* ring, u64 user_data, i32 result) {
-        ring_slot* storage = nullptr;
+        mm::shptr<ring_slot> storage;
 
-        g_rings.for_each([&](u32, u32, ring_slot* const& slot) {
-            if (storage == nullptr && slot != nullptr && slot->used &&
-                rings_of(*slot) == ring)
+        g_rings.for_each([&](u32, u32, mm::shptr<ring_slot> const& slot) {
+            if (!storage && slot && slot->used && rings_of(*slot) == ring)
                 storage = slot;
         });
 
-        if (storage == nullptr)
+        if (!storage)
             storage = slot_of(ring);
 
-        if (storage == nullptr)
+        if (!storage)
             return false;
 
         return cq_post(*storage, user_data, result);
@@ -499,6 +498,13 @@ namespace astia::io::aio::ring {
         return slot.layout.cq_pending(slot.map) <= slot.layout.cq_entries - count;
     }
 
+    void retire(u32 index) {
+        mm::shptr<ring_slot> removed;
+
+        if (g_rings.remove(index, removed))
+            g_ring_ids.fetch_and(~(u64{1} << index), memory_order::acq_rel);
+    }
+
     long setup(u32 entries, u32 flags, astia_rings** out) {
         if (out == nullptr || flags != 0 || entries == 0 ||
             entries > kernel_ring_max_entries)
@@ -514,12 +520,12 @@ namespace astia::io::aio::ring {
 
         ring_guard pool_guard(g_ring_pool_lock);
 
-        ring_slot* slot_ptr = nullptr;
+        mm::shptr<ring_slot> slot_ptr;
 
         u32 index = 0;
 
-        g_rings.for_each([&](u32 key, u32, ring_slot* const& candidate) {
-            if (slot_ptr != nullptr || candidate == nullptr)
+        g_rings.for_each([&](u32 key, u32, mm::shptr<ring_slot> const& candidate) {
+            if (slot_ptr || !candidate)
                 return;
 
             if (candidate->used || candidate->reclaiming.load(memory_order::acquire))
@@ -529,7 +535,7 @@ namespace astia::io::aio::ring {
             index    = key;
         });
 
-        if (slot_ptr == nullptr) {
+        if (!slot_ptr) {
             // No reusable ring: claim the next id and allocate one.  A ring
             // slot is ~900 KiB of parked-operation tables, so it is allocated
             // only for rings that actually exist and reused for the rest of
@@ -543,20 +549,12 @@ namespace astia::io::aio::ring {
             if (index == slot_count)
                 return -ENFILE;
 
-            slot_ptr = new (std::nothrow) ring_slot{};
-            if (slot_ptr == nullptr)
+            slot_ptr = mm::share<ring_slot>();
+            if (!slot_ptr)
                 return -ENOMEM;
 
-            // Value-initialisation already zeroes the slot; spell it out so
-            // the static analyser does not treat heap-backed members as
-            // indeterminate when the slot is cleared below.
-            __builtin_memset(static_cast<void*>(slot_ptr), 0, sizeof *slot_ptr);
-
-            if (!g_rings.insert(index, 0, slot_ptr)) {
-                delete slot_ptr;
-
+            if (!g_rings.insert(index, 0, slot_ptr))
                 return -ENOMEM;
-            }
 
             g_ring_ids.fetch_or(u64{1} << index, memory_order::acq_rel);
         }
@@ -643,10 +641,10 @@ namespace astia::io::aio::ring {
     }
 
     long destroy(astia_rings* ring) {
-        ring_guard pool_guard(g_ring_pool_lock);
-        ring_slot* slot = slot_of(ring);
+        ring_guard           pool_guard(g_ring_pool_lock);
+        mm::shptr<ring_slot> slot = slot_of(ring);
 
-        if (slot == nullptr || !ring_layout_ok(*slot, ring))
+        if (!slot || !ring_layout_ok(*slot, ring))
             return -EINVAL;
 
         ring_guard ring_lock_guard(slot->lock);
