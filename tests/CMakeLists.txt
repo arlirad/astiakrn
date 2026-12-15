@@ -2635,8 +2635,11 @@ if (ARCH STREQUAL "x86_64")
                 ${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
                 ${ASTIA_KERNEL_SOURCE_DIR}/include
         )
+        # The only consumers are the native fixtures, linked as -pie; under
+        # TSan the non-PIE objects carry R_X86_64_32 relocations against
+        # .rodata and the link fails.  Build the archive as PIE.
         target_compile_options(astia_userspace_utils PRIVATE
-                -ffreestanding -fno-pic -fno-pie -fno-stack-protector
+                -ffreestanding -fPIE -fno-stack-protector
                 -fno-asynchronous-unwind-tables -mno-red-zone -fno-builtin
         )
 
