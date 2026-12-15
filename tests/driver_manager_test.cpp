@@ -1,5 +1,6 @@
 #include <astia/api/errno.h>
 #include <astia/dev/driver.hpp>
+#include <astia/hw/device_event.hpp>
 
 #include "support/task_host.hpp"
 #include "support/test.hpp"
@@ -7,6 +8,7 @@
 #include <atomic>
 #include <barrier>
 #include <coroutine>
+#include <cstring>
 #include <thread>
 
 namespace {
@@ -48,6 +50,79 @@ namespace {
         astia::mm::shptr<test_info> info(new test_info(value));
 
         return device_candidate(static_cast<astia::mm::shptr<test_info>&&>(info));
+    }
+
+    struct recording_sink final : astia::hw::device_attribute_sink {
+        struct pair {
+            char key[16]{};
+            char value[32]{};
+        };
+
+        static constexpr astia::usz capacity = 8;
+
+        pair       entries[capacity]{};
+        astia::usz count = 0;
+
+        bool attribute(const char* key, const char* value) override {
+            if (count == capacity)
+                return false;
+
+            store(key, entries[count].key, sizeof entries[count].key);
+            store(value, entries[count].value, sizeof entries[count].value);
+            ++count;
+
+            return true;
+        }
+
+        bool number(const char* key, astia::u64 value, astia::u8 digits) override {
+            char       text[24]{};
+            astia::usz at = 0;
+
+            text[at++] = '0';
+            text[at++] = 'x';
+
+            for (astia::u8 i = digits; i != 0; --i) {
+                const astia::u8 nibble =
+                    static_cast<astia::u8>((value >> ((i - 1) * 4)) & 0xf);
+
+                text[at++] = nibble < 10 ? static_cast<char>('0' + nibble)
+                                         : static_cast<char>('a' + nibble - 10);
+            }
+
+            text[at] = '\0';
+
+            return attribute(key, text);
+        }
+
+        const char* find(const char* key) const {
+            for (astia::usz index = 0; index < count; ++index) {
+                if (std::strcmp(entries[index].key, key) == 0)
+                    return entries[index].value;
+            }
+
+            return nullptr;
+        }
+
+        private:
+        static void store(const char* source, char* destination, astia::usz size) {
+            astia::usz index = 0;
+
+            while (index + 1 < size && source[index] != '\0') {
+                destination[index] = source[index];
+
+                ++index;
+            }
+
+            destination[index] = '\0';
+        }
+    };
+
+    astia::u32                   recorded_event_value = 0;
+    astia::hw::device_event_kind recorded_event_kind{};
+
+    void record_device_event(const astia::hw::device_event& value) {
+        recorded_event_value = static_cast<const test_info*>(value.target)->value();
+        recorded_event_kind  = value.kind;
     }
 
     class test_product final : public astia::hw::product {
@@ -395,6 +470,38 @@ namespace {
         marker_state& state_;
     };
 } // namespace
+
+ASTIA_TEST(driver_manager_publishes_a_device_no_driver_took) {
+    using namespace astia::hw;
+
+    driver_registry manager;
+    device_handle   bound{};
+
+    recorded_event_value = 0;
+
+    ASTIA_CHECK(register_device_event_listener(&record_device_event));
+    ASTIA_CHECK(!register_device_event_listener(&record_device_event));
+
+    ASTIA_CHECK(bind_sync(manager, typed_device(41), bound) == -ENODEV);
+    ASTIA_CHECK(!bound.valid());
+    ASTIA_CHECK(recorded_event_kind == device_event_kind::available);
+    ASTIA_CHECK(recorded_event_value == 41);
+
+    unregister_device_event_listener(&record_device_event);
+    ASTIA_CHECK(!register_device_event_listener(nullptr));
+}
+
+ASTIA_TEST(device_identity_describes_bus_and_path) {
+    test_info      info(7);
+    recording_sink sink;
+
+    info.describe(sink);
+
+    ASTIA_CHECK(sink.find("bus") != nullptr);
+    ASTIA_CHECK(std::strcmp(sink.find("bus"), "unknown") == 0);
+    ASTIA_CHECK(sink.find("path") != nullptr);
+    ASTIA_CHECK(std::strcmp(sink.find("path"), "device") == 0);
+}
 
 ASTIA_TEST(driver_manager_registers_driver_with_owner) {
     using namespace astia::hw;
