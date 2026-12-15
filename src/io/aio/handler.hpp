@@ -3,6 +3,7 @@
 #include <astia/api/aio.h>
 #include <astia/common.hpp>
 #include <astia/core/cancellation.hpp>
+#include <astia/core/handler.hpp>
 #include <astia/core/task.hpp>
 #include <astia/mapping.hpp>
 
@@ -121,12 +122,6 @@ namespace astia::io::aio {
     inline const aio_result aio_result::retry{aio_result::state::retry};
     inline const aio_result aio_result::pending{aio_result::state::pending};
 
-    struct operation_descriptor {
-        opcode operation;
-        core::task<aio_result> (*invoke)(ring::ring_slot&, astia_rings*, astia_sqe,
-                                         core::cltoken) noexcept;
-    };
-
     /// Typed access to the generic SQE slots.  A handler that needs the
     /// per-op meaning of the fields derives a view in its own translation
     /// unit and names them there; the 48-byte ABI stays untouched.
@@ -164,45 +159,68 @@ namespace astia::io::aio {
         }
     };
 
+    /// Handler domain of AIO opcodes: one dense slot per ABI opcode and a
+    /// complete manifest - every opcode must have an entry.
+    struct aio_domain {
+        using id_type    = opcode;
+        using entry_type = core::task<aio_result> (*)(ring::ring_slot&, astia_rings*,
+                                                      astia_sqe, core::cltoken) noexcept;
+
+        static constexpr usz  capacity = opcode_count;
+        static constexpr bool complete = true;
+
+        static constexpr usz slot(id_type value) {
+            return static_cast<usz>(value);
+        }
+
+        static constexpr bool valid_id(id_type value) {
+            return valid_opcode(value);
+        }
+
+        static constexpr bool valid_entry(const entry_type& value) {
+            return value != nullptr;
+        }
+
+        /// Build the descriptor of one handler.  Defined below, after the
+        /// domain is complete.
+        template <typename Derived, opcode Op, typename View>
+        static constexpr auto make();
+    };
+
+    using operation_descriptor = core::handler_descriptor<aio_domain>;
+
+    namespace detail {
+        template <typename Derived, typename View>
+        core::task<aio_result> invoke_view(ring::ring_slot& slot, astia_rings* ring,
+                                           astia_sqe sqe, core::cltoken token) noexcept {
+            return Derived::invoke(slot, ring, View{sqe}, token);
+        }
+    } // namespace detail
+
+    template <typename Derived, opcode Op, typename View>
+    constexpr auto aio_domain::make() {
+        static_assert(valid_opcode(Op));
+        static_assert(std::is_base_of_v<op_view, View>);
+
+        return core::handler_descriptor<aio_domain>{Op,
+                                                    &detail::invoke_view<Derived, View>};
+    }
+
     template <typename Derived, opcode Opcode, typename View = op_view>
     struct handler {
         static constexpr opcode opcode_value = Opcode;
 
-        static core::task<aio_result> thunk(ring::ring_slot& slot, astia_rings* ring,
-                                            astia_sqe sqe, core::cltoken token) noexcept {
-            static_assert(Derived::opcode_value == Opcode);
-            static_assert(valid_opcode(Opcode));
-            static_assert(std::is_base_of_v<op_view, View>);
-
-            return Derived::invoke(slot, ring, View{sqe}, token);
-        }
-
-        static constexpr operation_descriptor descriptor{Opcode, &handler::thunk};
+        static constexpr operation_descriptor descriptor =
+            aio_domain::make<Derived, Opcode, View>();
     };
 
     constexpr bool validate_manifest(const operation_descriptor* entries, usz count) {
         if (entries == nullptr || count != opcode_count)
             return false;
 
-        bool seen[opcode_count]{};
+        core::handler_table<aio_domain> table;
 
-        for (usz i = 0; i < count; ++i) {
-            const operation_descriptor& entry = entries[i];
-
-            const u32 value = static_cast<u32>(entry.operation);
-
-            if (!valid_opcode(entry.operation) || entry.invoke == nullptr || seen[value])
-                return false;
-
-            seen[value] = true;
-        }
-
-        for (bool present : seen) {
-            if (!present)
-                return false;
-        }
-
-        return true;
+        return table.build(entries, count);
     }
 
     bool validate_descriptors(const operation_descriptor* entries, usz count);

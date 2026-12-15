@@ -272,4 +272,106 @@ namespace astia::core {
         owner_id   _owners[Capacity]{};
         bool       _used[Capacity]{};
     };
+
+    /// Dense handler table indexed by `Domain::slot(id)`.
+    ///
+    /// Domains with a dense id space (syscalls, AIO opcodes) use this instead
+    /// of the sparse registry: one flat array, O(1) lookup, optional
+    /// completeness.  The domain provides `capacity`, `slot()`, `complete`,
+    /// `valid_id()` and `valid_entry()`.
+    template <typename Domain>
+    class handler_table {
+        public:
+        using descriptor = handler_descriptor<Domain>;
+        using id_type    = typename Domain::id_type;
+
+        static constexpr usz capacity = Domain::capacity;
+
+        /// Install one descriptor.  False when the id is invalid, the entry
+        /// is malformed or the slot is already taken.
+        constexpr bool install(const descriptor& value) {
+            if (!Domain::valid_id(value.id) || !Domain::valid_entry(value.entry))
+                return false;
+
+            const usz slot = Domain::slot(value.id);
+
+            if (slot >= capacity || _used[slot])
+                return false;
+
+            _entries[slot] = value;
+            _used[slot]    = true;
+
+            return true;
+        }
+
+        /// Install a whole manifest.  A closed domain additionally requires
+        /// every slot.  A failed manifest leaves the table empty.
+        constexpr bool build(const descriptor* entries, usz count) {
+            if (entries == nullptr && count != 0)
+                return false;
+
+            for (usz index = 0; index < count; ++index) {
+                if (!install(entries[index])) {
+                    clear();
+
+                    return false;
+                }
+            }
+
+            if constexpr (Domain::complete) {
+                for (bool used : _used) {
+                    if (!used) {
+                        clear();
+
+                        return false;
+                    }
+                }
+            }
+
+            _ready = true;
+
+            return true;
+        }
+
+        /// Mark the table usable after direct install() calls (host tests
+        /// that bypass link-section discovery).
+        constexpr void seal() {
+            _ready = true;
+        }
+
+        constexpr void clear() {
+            for (usz index = 0; index < capacity; ++index) {
+                _entries[index] = {};
+                _used[index]    = false;
+            }
+
+            _ready = false;
+        }
+
+        constexpr const descriptor* find(id_type id) const {
+            const usz slot = Domain::slot(id);
+
+            return slot < capacity && _used[slot] ? &_entries[slot] : nullptr;
+        }
+
+        constexpr bool ready() const {
+            return _ready;
+        }
+
+        constexpr usz size() const {
+            usz total = 0;
+
+            for (bool used : _used) {
+                if (used)
+                    ++total;
+            }
+
+            return total;
+        }
+
+        private:
+        descriptor _entries[capacity]{};
+        bool       _used[capacity]{};
+        bool       _ready = false;
+    };
 } // namespace astia::core

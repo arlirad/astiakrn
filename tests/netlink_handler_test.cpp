@@ -9,8 +9,35 @@ namespace {
         using id_type    = astia::u16;
         using entry_type = int (*)(int);
 
+        static constexpr astia::usz capacity = 4;
+        static constexpr bool       complete = false;
+
+        static constexpr astia::usz slot(id_type value) {
+            return value;
+        }
+
         static constexpr bool valid_id(id_type value) {
             return value != 0;
+        }
+
+        static constexpr bool valid_entry(const entry_type& value) {
+            return value != nullptr;
+        }
+    };
+
+    struct complete_domain {
+        using id_type    = astia::u16;
+        using entry_type = int (*)(int);
+
+        static constexpr astia::usz capacity = 3;
+        static constexpr bool       complete = true;
+
+        static constexpr astia::usz slot(id_type value) {
+            return value;
+        }
+
+        static constexpr bool valid_id(id_type value) {
+            return value < capacity;
         }
 
         static constexpr bool valid_entry(const entry_type& value) {
@@ -128,6 +155,55 @@ ASTIA_TEST(handler_registry_uninstalls_by_id_and_owner) {
     ASTIA_CHECK(registry.uninstall(3));
     ASTIA_CHECK(!registry.uninstall(3));
     ASTIA_CHECK(!registry.find(1));
+}
+
+ASTIA_TEST(handler_table_installs_by_slot) {
+    astia::core::handler_table<mock_domain> table;
+
+    ASTIA_CHECK(!table.ready());
+    ASTIA_CHECK(table.install({1, &double_value}));
+    ASTIA_CHECK(!table.install({1, &triple_value}));
+    ASTIA_CHECK(!table.install({0, &double_value}));
+    ASTIA_CHECK(!table.install({5, &double_value}));
+
+    ASTIA_CHECK(table.find(1)->entry(4) == 8);
+    ASTIA_CHECK(table.find(2) == nullptr);
+
+    table.seal();
+
+    ASTIA_CHECK(table.ready());
+    table.clear();
+    ASTIA_CHECK(!table.ready());
+    ASTIA_CHECK(table.find(1) == nullptr);
+}
+
+ASTIA_TEST(handler_table_requires_a_complete_manifest) {
+    const astia::core::handler_descriptor<complete_domain> entries[] = {
+        {0, &double_value}, {1, &triple_value}, {2, &double_value}};
+
+    astia::core::handler_table<complete_domain> table;
+
+    ASTIA_CHECK(table.build(entries, 3));
+    ASTIA_CHECK(table.ready());
+    ASTIA_CHECK(table.size() == 3);
+    ASTIA_CHECK(table.find(1)->entry(3) == 9);
+
+    const astia::core::handler_descriptor<complete_domain> incomplete[] = {
+        {0, &double_value}};
+
+    astia::core::handler_table<complete_domain> second;
+
+    ASTIA_CHECK(!second.build(incomplete, 1));
+    ASTIA_CHECK(!second.ready());
+    ASTIA_CHECK(second.find(0) == nullptr);
+
+    astia::core::handler_descriptor<complete_domain> duplicate[] = {
+        {0, &double_value}, {0, &triple_value}, {2, &double_value}};
+
+    astia::core::handler_table<complete_domain> third;
+
+    ASTIA_CHECK(!third.build(duplicate, 3));
+    ASTIA_CHECK(third.size() == 0);
 }
 
 ASTIA_TEST(handler_manifest_validates_ids_and_entries) {
