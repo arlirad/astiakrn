@@ -176,7 +176,9 @@ int main() {
     assert(request.poll_wakeup());
     request.poll_wakeup(false);
     assert(!request.poll_wakeup());
-    request.generation(17);
+
+    request.device().generation = 17;
+
     request.wake_handler_set(count_wake, nullptr);
 
     wake_count = 0;

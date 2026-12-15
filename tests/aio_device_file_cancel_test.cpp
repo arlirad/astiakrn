@@ -28,7 +28,7 @@ namespace {
         }
 
         long submit(io::request& request) override {
-            request.device_state(this);
+            request.device().owner = this;
             request.stage(1);
 
             return 0;

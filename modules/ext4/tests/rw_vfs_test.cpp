@@ -176,10 +176,11 @@ namespace {
             if (!_parking)
                 return astia::dev::blk::blkdev::submit(request);
 
-            if (request.device_state() == nullptr) {
+            if (request.device().owner == nullptr) {
                 ++parking_events;
 
-                request.device_state(this);
+                request.device().owner = this;
+
                 request.park_device();
 
                 return 0;
