@@ -138,6 +138,25 @@ namespace astia::io {
 
     class request {
         public:
+        /// Transport state owned by the hardware driver on the other side of
+        /// a submission: the device object that holds the request, the park
+        /// generation used to match wakeups, and whether a window device has
+        /// already translated the offset.  Files that never reach a device
+        /// (sockets, pipes, ttys) leave it untouched.
+        struct device_state {
+            void* owner          = nullptr;
+            u64   generation     = 0;
+            bool  offset_applied = false;
+        };
+
+        device_state& device() {
+            return _device;
+        }
+
+        const device_state& device() const {
+            return _device;
+        }
+
         request(const request&)            = delete;
         request& operator=(const request&) = delete;
         request(request&&)                 = delete;
@@ -170,14 +189,6 @@ namespace astia::io {
 
         u64 user_data() const {
             return _user_data;
-        }
-
-        u64 generation() const {
-            return _generation;
-        }
-
-        void generation(u64 value) {
-            _generation = value;
         }
 
         astia::io::direction direction() const {
@@ -318,14 +329,6 @@ namespace astia::io {
 
         /// Device-private, and safe to hold across a park — unlike anything
         /// on the submitting stack, which is long gone by resume time.
-        void* device_state() const {
-            return _device_state;
-        }
-
-        void device_state(void* value) {
-            _device_state = value;
-        }
-
         /// Per-call state the submitting file attaches to this request.  The
         /// engine never inspects it; it rides along while the request is
         /// parked, so a re-drive sees the call that submitted it instead of
@@ -367,9 +370,9 @@ namespace astia::io {
             _buffer                = buffer;
             _length                = length;
             _offset                = offset;
-            _device_state          = nullptr;
+            _device.owner          = nullptr;
             _call_context          = nullptr;
-            _device_offset_applied = false;
+            _device.offset_applied = false;
             _complete              = false;
             _timeout_expired       = false;
             _poll_wakeup           = false;
@@ -379,20 +382,16 @@ namespace astia::io {
         /// address space once.  Re-drives of the same parked request must not
         /// add the base again.
         bool apply_device_offset(u64 base) {
-            if (_device_offset_applied)
+            if (_device.offset_applied)
                 return false;
 
             if (base > ~u64{0} - _offset)
                 return false;
 
             _offset += base;
-            _device_offset_applied = true;
+            _device.offset_applied = true;
 
             return true;
-        }
-
-        bool device_offset_applied() const {
-            return _device_offset_applied;
         }
 
         bool timeout_set() const {
@@ -448,7 +447,7 @@ namespace astia::io {
         }
 
         bool wake(u64 generation) const {
-            if (_generation != generation)
+            if (_device.generation != generation)
                 return false;
 
             wake();
@@ -498,14 +497,12 @@ namespace astia::io {
         }
 
         private:
-        void*                _buffer                  = nullptr;
-        u32                  _length                  = 0;
-        u64                  _offset                  = 0;
-        u64                  _user_data               = 0;
-        u64                  _generation              = 0;
-        void*                _device_state            = nullptr;
+        void*                _buffer    = nullptr;
+        u32                  _length    = 0;
+        u64                  _offset    = 0;
+        u64                  _user_data = 0;
+        device_state         _device;
         const void*          _call_context            = nullptr;
-        bool                 _device_offset_applied   = false;
         astia::io::direction _direction               = astia::io::direction::input;
         bool                 _nonblock                = false;
         bool                 _uncached                = false;
@@ -670,7 +667,7 @@ namespace astia::io {
 
             _request._user_data         = user_data;
             _request._direction         = direction;
-            _request._generation        = 0;
+            _request._device            = {};
             _request._stage             = 0;
             _request._timeout_set       = false;
             _request._timeout_ns        = 0;

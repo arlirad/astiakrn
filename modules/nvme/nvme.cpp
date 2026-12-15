@@ -241,7 +241,7 @@ namespace {
             pending.hardware_done       = true;
             pending.completion_observed = true;
 
-            if (pending.request != nullptr && pending.request->device_state() != nullptr)
+            if (pending.request != nullptr && pending.request->device().owner != nullptr)
                 pending.request->wake();
         }
 
@@ -504,7 +504,7 @@ namespace {
                 found.completion_observed = true;
 
                 if (found.request != nullptr) {
-                    if (found.request->device_state() != nullptr)
+                    if (found.request->device().owner != nullptr)
                         found.request->wake();
                 }
                 else if (!found.quarantined) {
@@ -564,7 +564,7 @@ namespace {
                 pending.hardware_done = true;
 
                 if (pending.request != nullptr &&
-                    pending.request->device_state() != nullptr)
+                    pending.request->device().owner != nullptr)
                     pending.request->wake();
             }
         }
@@ -1037,7 +1037,7 @@ namespace {
             }
 
             if (retain && (found->hardware_done || found->quarantined) &&
-                found->request != nullptr && found->request->device_state() != nullptr)
+                found->request != nullptr && found->request->device().owner != nullptr)
                 found->request->wake();
 
             return 0;
@@ -1066,7 +1066,7 @@ namespace {
                         quarantine(pending);
 
                         if (pending.request != nullptr &&
-                            pending.request->device_state() != nullptr)
+                            pending.request->device().owner != nullptr)
                             pending.request->wake();
                     }
                 }
@@ -1661,7 +1661,7 @@ namespace {
         }
 
         long submit(astia::io::request& request) override {
-            if (request.device_state() == this) {
+            if (request.device().owner == this) {
                 _value.owner->poll_async(request);
 
                 long result = 0;
@@ -1669,11 +1669,11 @@ namespace {
                 if (!_value.owner->complete_async(request, result))
                     return 0;
 
-                request.device_state(nullptr);
+                request.device().owner = nullptr;
 
                 return result;
             }
-            if (request.device_state() != nullptr)
+            if (request.device().owner != nullptr)
                 return -16;
             const long cached = serve_cached(request);
             if (cached != 0)
@@ -1681,10 +1681,10 @@ namespace {
             const long valid = validate_request(request);
             if (valid != 0)
                 return valid;
-            request.device_state(this);
-            const int result = _value.owner->submit_async(_value, request);
+            request.device().owner = this;
+            const int result       = _value.owner->submit_async(_value, request);
             if (result < 0) {
-                request.device_state(nullptr);
+                request.device().owner = nullptr;
 
                 return result;
             }
