@@ -4,7 +4,6 @@
 #include <astia/api/vt.h>
 #include <astia/atomic.hpp>
 #include <astia/core/name.hpp>
-#include <astia/dev/chr/chrdev.hpp>
 #include <astia/fs.hpp>
 #include <astia/mm/shptr.hpp>
 
@@ -17,7 +16,6 @@
 
 namespace astia::dev {
     namespace {
-        class active_tty_device;
         class vt_backend;
 
         struct vt_slot {
@@ -25,15 +23,14 @@ namespace astia::dev {
             device_file* file    = nullptr;
             vt_backend*  backend = nullptr;
             char         name[16]{};
+            char         path[32]{};
         };
 
         struct vt_manager {
-            vt_slot            slots[virtual_terminal_limit]{};
-            u32                count        = 0;
-            u32                active       = 0;
-            bool               initialized  = false;
-            active_tty_device* control      = nullptr;
-            device_file*       control_file = nullptr;
+            vt_slot slots[virtual_terminal_limit]{};
+            u32     count       = 0;
+            u32     active      = 0;
+            bool    initialized = false;
         };
 
         constinit vt_manager manager;
@@ -120,87 +117,6 @@ namespace astia::dev {
 
         constinit active_console console_router;
 
-        /// `/dev/tty0`: reads and writes follow the active VT, and the VT
-        /// ioctls switch it.
-        class active_tty_device final : public chrdev {
-            public:
-            active_tty_device() : chrdev("tty0", dv_char | dv_tty | dv_sync) {}
-
-            long read(void* buffer, u32 length, u64 offset) override {
-                virtual_tty* tty = active_tty();
-
-                return tty != nullptr ? tty->read(buffer, length, offset) : -ENODEV;
-            }
-
-            long write(const void* buffer, u32 length, u64 offset) override {
-                virtual_tty* tty = active_tty();
-
-                return tty != nullptr ? tty->write(buffer, length, offset) : -ENODEV;
-            }
-
-            long submit(io::request& request) override {
-                virtual_tty* tty = active_tty();
-
-                return tty != nullptr ? tty->submit(request) : -ENODEV;
-            }
-
-            u32 poll(u32 events, u32 flags) override {
-                virtual_tty* tty = active_tty();
-
-                return tty != nullptr ? tty->poll(events, flags) : 0;
-            }
-
-            long ioctl(u64 request, void* argument, usz size) override {
-                if (request == VT_ACTIVATE || request == VT_WAITACTIVE) {
-                    if (argument == nullptr || size < sizeof(int))
-                        return -EINVAL;
-
-                    int number = *static_cast<int*>(argument);
-                    if (number == 0)
-                        number = static_cast<int>(virtual_terminal_active()) + 1;
-
-                    if (number < 1 || static_cast<u32>(number - 1) >= manager.count)
-                        return -EINVAL;
-
-                    return virtual_terminal_switch(static_cast<u32>(number - 1))
-                               ? 0
-                               : -EINVAL;
-                }
-
-                if (request == VT_GETSTATE) {
-                    if (argument == nullptr || size < sizeof(struct vt_stat))
-                        return -EINVAL;
-
-                    auto* state = static_cast<struct vt_stat*>(argument);
-
-                    state->v_active =
-                        static_cast<unsigned short>(virtual_terminal_active() + 1);
-                    state->v_signal = 0;
-                    state->v_state  = static_cast<unsigned short>(
-                        manager.count >= 16 ? 0xffff : (1u << manager.count) - 1);
-
-                    return 0;
-                }
-
-                virtual_tty* tty = active_tty();
-
-                return tty != nullptr ? tty->ioctl(request, argument, size) : -ENODEV;
-            }
-
-            long acquire_controlling_terminal(i32 group) override {
-                virtual_tty* tty = active_tty();
-
-                return tty != nullptr ? tty->acquire_controlling_terminal(group)
-                                      : -ENODEV;
-            }
-
-            long flush() override {
-                virtual_tty* tty = active_tty();
-
-                return tty != nullptr ? tty->flush() : -ENODEV;
-            }
-        };
-
         bool register_node(const char* name, fs::file* file) {
             fs::device_node_descriptor descriptor{};
 
@@ -253,6 +169,38 @@ namespace astia::dev {
         return true;
     }
 
+    long virtual_terminal_ioctl(u64 request, void* argument, usz size) {
+        if (request == VT_ACTIVATE || request == VT_WAITACTIVE) {
+            if (argument == nullptr || size < sizeof(int))
+                return -EINVAL;
+
+            int number = *static_cast<int*>(argument);
+            if (number == 0)
+                number = static_cast<int>(virtual_terminal_active()) + 1;
+
+            if (number < 1 || static_cast<u32>(number - 1) >= manager.count)
+                return -EINVAL;
+
+            return virtual_terminal_switch(static_cast<u32>(number - 1)) ? 0 : -EINVAL;
+        }
+
+        if (request == VT_GETSTATE) {
+            if (argument == nullptr || size < sizeof(struct vt_stat))
+                return -EINVAL;
+
+            auto* state = static_cast<struct vt_stat*>(argument);
+
+            state->v_active = static_cast<unsigned short>(virtual_terminal_active() + 1);
+            state->v_signal = 0;
+            state->v_state  = static_cast<unsigned short>(
+                manager.count >= 16 ? 0xffff : (1u << manager.count) - 1);
+
+            return 0;
+        }
+
+        return -ENOTTY;
+    }
+
     bool virtual_terminal_input(u8 byte) {
         virtual_tty* tty = active_tty();
 
@@ -298,6 +246,22 @@ namespace astia::dev {
 
             slot.name[used] = '\0';
 
+            const char prefix[] = "/dev/";
+            size_t     length   = 0;
+
+            while (length + 1 < sizeof slot.path && prefix[length] != '\0') {
+                slot.path[length] = prefix[length];
+
+                ++length;
+            }
+
+            for (size_t index = 0;
+                 length + 1 < sizeof slot.path && slot.name[index] != '\0'; ++index) {
+                slot.path[length++] = slot.name[index];
+            }
+
+            slot.path[length] = '\0';
+
             slot.tty = new (std::nothrow) virtual_tty(slot.name);
 
             if (slot.tty == nullptr)
@@ -326,21 +290,6 @@ namespace astia::dev {
         manager.count       = wanted;
         manager.initialized = true;
 
-        if (display != nullptr) {
-            manager.control = new (std::nothrow) active_tty_device;
-
-            if (manager.control == nullptr)
-                return false;
-
-            manager.control_file = new (std::nothrow) device_file(manager.control);
-
-            if (manager.control_file == nullptr)
-                return false;
-
-            if (!register_node("tty0", manager.control_file))
-                return false;
-        }
-
         if (manager.slots[0].backend != nullptr)
             manager.slots[0].backend->set_visible(true);
 
@@ -354,13 +303,10 @@ namespace astia::dev {
         if (!framebuffer_console_enabled())
             return true;
 
-        if (manager.control == nullptr)
-            return false;
-
         if (!select_console_backend(&console_router))
             return false;
 
-        return select_console_path("/dev/tty0");
+        return select_console_path(manager.slots[0].path);
     }
 
     bool virtual_terminal_bind_serial(console_backend* backend) {
