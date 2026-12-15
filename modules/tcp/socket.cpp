@@ -224,53 +224,6 @@ namespace astia::tcp {
                 return ready & (events | POLLHUP | POLLERR);
             }
 
-            long submit(io::request& request) override {
-                if (_connection == nullptr)
-                    return -ENOTCONN;
-
-                if (request.direction() == io::direction::output) {
-                    const i64 sent = _owner.try_send(
-                        *_connection,
-                        span<const u8>(static_cast<const u8*>(request.buffer()),
-                                       request.length()));
-                    if (sent != 0)
-                        return static_cast<long>(sent);
-
-                    // No send window right now: park a blocking writer until
-                    // the ACK path reports it ready again.
-                    if (request.nonblock())
-                        return -EAGAIN;
-
-                    request.stage(1);
-
-                    return 0;
-                }
-
-                const i64 received = _owner.try_receive(
-                    *_connection,
-                    span<u8>(static_cast<u8*>(request.buffer()), request.length()));
-
-                if (received >= 0)
-                    return static_cast<long>(received);
-
-                if (received != -EAGAIN)
-                    return static_cast<long>(received);
-
-                if (_connection->state == connection_state::closed ||
-                    _connection->state == connection_state::close_wait) {
-                    request.complete(true);
-
-                    return 0;
-                }
-
-                if (request.nonblock())
-                    return -EAGAIN;
-
-                request.stage(1);
-
-                return 0;
-            }
-
             long setsockopt(u32 level, u32 name, span<const u8> value) override {
                 u32 setting = 0;
 
