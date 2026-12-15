@@ -7,6 +7,7 @@ set(ASTIA_WIFI_SOURCES
         wpa2.cpp
         aes.cpp
         eapol.cpp
+        handshake.cpp
         ${CMAKE_SOURCE_DIR}/modules/intel8265/transport.cpp
         ${CMAKE_SOURCE_DIR}/modules/intel8265/firmware_loader.cpp
         ${CMAKE_SOURCE_DIR}/modules/intel8265/firmware.cpp
@@ -102,6 +103,7 @@ astia_add_host_unit(
                 ${CMAKE_CURRENT_SOURCE_DIR}/wpa2.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/aes.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/eapol.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/handshake.cpp
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/wpa2.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/aes.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/eapol.hpp)
