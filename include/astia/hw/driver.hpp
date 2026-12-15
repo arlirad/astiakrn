@@ -229,6 +229,15 @@ namespace astia::hw {
             return _device_count;
         }
 
+        /// Devices waiting for a driver.
+        u32 pending_count() const;
+
+        /// Retry every device no driver could take.  A module load calls this
+        /// after its entrypoint registered new drivers, so a device that was
+        /// waiting for that module binds without a second request.  Returns
+        /// the number bound, or the first unexpected driver error.
+        core::task<i64> rebind_pending();
+
         private:
         /// Binding lifecycle.  `claiming` is a device id reserved by one
         /// bind_device() before it suspends in probe/start; `detaching` is
@@ -339,15 +348,21 @@ namespace astia::hw {
                             mm::shptr<device_info>& device);
         void restore_binding(binding& value);
 
+        void remember_pending_locked(mm::shptr<device_info> device);
+        bool forget_pending_locked(const mm::shptr<device_info>& device);
+        void prune_pending_locked();
+
         core::task<i64> release_binding(binding& value);
         core::task<i64> release_bindings(release_scope scope,
                                          owner_id      owner = kernel_owner);
 
-        registration           _drivers[max_drivers]{};
-        binding                _bindings[max_devices]{};
-        mutable core::spinlock _lock{};
-        u32                    _driver_count = 0;
-        u32                    _device_count = 0; // bound + claiming
+        registration            _drivers[max_drivers]{};
+        binding                 _bindings[max_devices]{};
+        mm::shweak<device_info> _pending[max_devices]{};
+        u32                     _pending_count = 0;
+        mutable core::spinlock  _lock{};
+        u32                     _driver_count = 0;
+        u32                     _device_count = 0; // bound + claiming
     };
 
     driver_registry& drivers();
