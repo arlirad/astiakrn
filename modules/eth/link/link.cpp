@@ -1,5 +1,6 @@
 #include "link.hpp"
 
+#include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
 #include <astia/mapping.hpp>
 #include <astia/net/protocol.hpp>
@@ -8,6 +9,13 @@
 #include "mapping.hpp"
 
 namespace astia::eth {
+#ifdef ASTIA_HOST_TEST
+    namespace test_hooks {
+        void (*slot_acquired)(void*) = nullptr;
+        void* slot_acquired_context  = nullptr;
+    } // namespace test_hooks
+#endif
+
     bool link::attach(net::netdev& device, const mm::shptr<net::netdev>& reference) {
         if (!reference)
             return false;
@@ -44,6 +52,12 @@ namespace astia::eth {
 
         core::spinlock_guard guard(_bind_lock);
 
+        {
+            arch::interrupt_spinlock_guard tx_guard(_tx_lock);
+
+            _tx_closed = false;
+        }
+
         _state = binding_state::bound;
 
         return true;
@@ -59,16 +73,24 @@ namespace astia::eth {
             _state = binding_state::detaching;
         }
 
-        // Reclaim queued requests while this module is still mapped; their
-        // callbacks point into link::reclaim.
-        if (auto device = _dev.lock())
-            device->tx().reset();
+        // Senders claim, fill and submit a slot under this lock, so no send
+        // can be between those steps while the buffers are released below.
+        {
+            arch::interrupt_spinlock_guard guard(_tx_lock);
 
-        for (tx_slot& slot : _tx) {
-            slot.buffer.release();
+            _tx_closed = true;
 
-            slot.owner = nullptr;
-            slot.used  = false;
+            // Reclaim queued requests while this module is still mapped;
+            // their callbacks point into link::reclaim.
+            if (auto device = _dev.lock())
+                device->tx().reset();
+
+            for (tx_slot& slot : _tx) {
+                slot.buffer.release();
+
+                slot.owner = nullptr;
+                slot.used  = false;
+            }
         }
 
         clear_addresses();
@@ -167,55 +189,68 @@ namespace astia::eth {
         if (total > max_frame || total > static_cast<usz>(device->mtu().value) + 14)
             co_return error_t::e2big;
 
-        tx_slot* slot = acquire_slot();
-        if (slot == nullptr)
-            co_return error_t::eagain;
+        {
+            arch::interrupt_spinlock_guard guard(_tx_lock);
 
-        ethernet_header header{};
+            // detach() holds this lock while it releases the slot buffers.
+            if (_tx_closed)
+                co_return error_t::enodev;
 
-        header.destination = mac::from(dst.bytes);
-        header.source      = _mac;
+            tx_slot* slot = acquire_slot();
+            if (slot == nullptr)
+                co_return error_t::eagain;
 
-        header.protocol = native.value;
+#ifdef ASTIA_HOST_TEST
+            if (test_hooks::slot_acquired != nullptr)
+                test_hooks::slot_acquired(test_hooks::slot_acquired_context);
+#endif
 
-        u8* bytes = slot->buffer.as<u8>();
+            ethernet_header header{};
 
-        if (bytes == nullptr) {
-            release_slot(*slot);
+            header.destination = mac::from(dst.bytes);
+            header.source      = _mac;
 
-            co_return error_t::enomem;
-        }
+            header.protocol = native.value;
 
-        const auto* header_bytes = reinterpret_cast<const u8*>(&header);
+            u8* bytes = slot->buffer.as<u8>();
 
-        for (u32 i = 0; i < sizeof header; ++i) {
-            bytes[i] = header_bytes[i];
-        }
+            if (bytes == nullptr) {
+                release_slot(*slot);
 
-        for (u32 i = 0; i < payload.size(); ++i) {
-            bytes[14 + i] = payload[i];
-        }
+                co_return error_t::enomem;
+            }
 
-        u32 length = static_cast<u32>(total);
+            const auto* header_bytes = reinterpret_cast<const u8*>(&header);
 
-        while (length < min_frame) {
-            bytes[length++] = 0;
-        }
+            for (u32 i = 0; i < sizeof header; ++i) {
+                bytes[i] = header_bytes[i];
+            }
 
-        net::tx_request request{};
+            for (u32 i = 0; i < payload.size(); ++i) {
+                bytes[14 + i] = payload[i];
+            }
 
-        request.data     = bytes;
-        request.physical = slot->buffer.physical();
-        request.length   = length;
-        request.cookie   = slot;
-        request.reclaim  = &link::reclaim;
+            u32 length = static_cast<u32>(total);
 
-        const int result = device->tx().submit(request);
+            while (length < min_frame) {
+                bytes[length++] = 0;
+            }
 
-        if (result < 0) {
-            release_slot(*slot);
+            net::tx_request request{};
 
-            co_return error_from_errno(result);
+            request.data     = bytes;
+            request.physical = slot->buffer.physical();
+            request.length   = length;
+            request.cookie   = slot;
+            request.reclaim  = &link::reclaim;
+
+            const int result = device->tx().submit(request);
+
+            if (result < 0) {
+                release_slot(*slot);
+
+                co_return error_from_errno(result);
+            }
         }
 
         co_return error_t::enone;

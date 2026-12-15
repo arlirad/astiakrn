@@ -8,12 +8,14 @@
 #include <atomic>
 #include <barrier>
 #include <cassert>
+#include <chrono>
 #include <functional>
 #include <thread>
 
 namespace astia::mm {
     namespace {
-        u8 dma_storage[4096]{};
+        u8  dma_storage[4096]{};
+        u32 dma_release_count = 0;
     }
 
     dma_buffer::dma_buffer(dma_buffer&& other) noexcept {
@@ -47,6 +49,9 @@ namespace astia::mm {
     }
 
     void dma_buffer::release() {
+        if (_address != nullptr)
+            ++dma_release_count;
+
         _physical = 0;
         _address  = nullptr;
         _pages    = 0;
@@ -310,6 +315,94 @@ namespace {
 
         assert(!astia::net::resolve_link(fresh));
     }
+
+    void test_detach_waits_for_inflight_send() {
+        astia::eth::driver driver;
+        astia::net::netdev device("eth0");
+
+        make_device(device, mac_a);
+        device.add_link_flags(astia::net::link_up);
+
+        // The link keeps only a weak reference, so the strong one must stay
+        // alive for the whole send.
+        auto reference = astia::mm::shptr<astia::net::netdev>::borrowed(&device);
+        auto created   = driver.create(device, reference);
+
+        while (!created.done()) {
+            created.resume();
+        }
+
+        assert(!created.failed());
+        assert(created.value() != nullptr);
+
+        auto link = *created.value();
+
+        struct send_window {
+            std::atomic<bool> entered{false};
+            std::atomic<bool> detach_started{false};
+            std::atomic<bool> detach_done{false};
+            std::atomic<bool> released{false};
+        } window;
+
+        astia::eth::test_hooks::slot_acquired_context = &window;
+        astia::eth::test_hooks::slot_acquired         = [](void* context) {
+            auto& state = *static_cast<send_window*>(context);
+
+            const u32 before = astia::mm::dma_release_count;
+
+            state.entered.store(true);
+
+            while (!state.detach_started.load()) {
+                std::this_thread::yield();
+            }
+
+            // detach() may finish only after this send leaves the critical
+            // section.  Give it every chance to run: if it released the slot
+            // buffers now, we would fill freed DMA memory.
+            for (u32 spin = 0; spin < 200 && !state.detach_done.load(); ++spin) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+
+            if (astia::mm::dma_release_count != before)
+                state.released.store(true);
+        };
+
+        std::thread detached([&] {
+            while (!window.entered.load()) {
+                std::this_thread::yield();
+            }
+
+            window.detach_started.store(true);
+
+            static_cast<astia::eth::link&>(*link).detach();
+
+            window.detach_done.store(true);
+        });
+
+        const u8 payload[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+
+        // A named address: send() is a coroutine and must not read a
+        // temporary of the caller's full expression after resuming.
+        const astia::net::address destination =
+            astia::net::address::from_packet(mac_b, 6);
+
+        auto task = link->send(destination, astia::net::protocol_id::ipv4,
+                               astia::span<const u8>(payload, sizeof payload), {});
+
+        while (!task.done()) {
+            task.resume();
+        }
+
+        detached.join();
+
+        assert(!window.released.load());
+        assert(window.detach_done.load());
+
+        astia::eth::test_hooks::slot_acquired         = nullptr;
+        astia::eth::test_hooks::slot_acquired_context = nullptr;
+
+        assert(!link->local_address().valid());
+    }
 } // namespace
 
 int main() {
@@ -328,6 +421,7 @@ int main() {
     test_concurrent_same_link();
     test_concurrent_slot_claim();
     test_reused_slot_generations();
+    test_detach_waits_for_inflight_send();
 
     return 0;
 }
