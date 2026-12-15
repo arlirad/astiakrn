@@ -78,6 +78,11 @@ namespace astia::tcp {
         endpoint         local{};
         endpoint         remote{};
 
+        /// SO_REUSEADDR of the socket that created (or parented) this TCB.
+        /// A new binding may share the port with a non-listening TCB only
+        /// when both sides carry it.
+        bool reuse_address = false;
+
         net::link_ref egress{};
         net::address  link_destination{};
         net::address  source{};
@@ -279,11 +284,22 @@ namespace astia::tcp {
 
         /// Register a passive opener on `local` (port must be non-zero).
         /// `backlog` caps unaccepted children; zero is rounded up to one.
-        connection* listen(endpoint local, u32 backlog = connection::default_backlog);
+        /// `reuse_address` is the socket's SO_REUSEADDR; `self` is the
+        /// caller's own listener, if it is already listening, so a repeated
+        /// listen() updates the backlog instead of conflicting with itself.
+        connection* listen(endpoint local, u32 backlog = connection::default_backlog,
+                           bool reuse_address = false, connection* self = nullptr);
 
         /// Allocate a TCB and send SYN.  The caller supplies the resolved
         /// egress path because routing/ARP live outside TCP.
-        connection* connect(endpoint local, endpoint remote, route path);
+        connection* connect(endpoint local, endpoint remote, route path,
+                            bool reuse_address = false);
+
+        /// Whether a socket binding `local` would conflict with an existing
+        /// TCB, following the SO_REUSEADDR rules: the port may be shared
+        /// with a non-listening TCB only when both sides set the option, and
+        /// a listening socket owns its port.
+        bool port_in_use(const endpoint& local, bool reuse_address) const;
 
         /// First established child of `listener`, or nullptr.
         connection* accept(connection& listener);
@@ -346,6 +362,8 @@ namespace astia::tcp {
         connection* allocate();
         connection* find_exact(const endpoint& local, const endpoint& remote);
         connection* find_listener(const endpoint& local);
+
+        bool port_in_use_locked(const endpoint& local, bool reuse_address) const;
 
         void handle(connection& value, const net::protocol_packet& packet,
                     const tcp_header& header, net::packet_view payload);

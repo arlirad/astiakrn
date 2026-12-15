@@ -117,7 +117,7 @@ namespace astia::fs {
             core::task<i64>     sendmsg(span<const u8>                 data,
                                         const astia_sockaddr*          destination,
                                         const mm::shptr<unix_control>& control,
-                                        core::cltoken                  token = {},
+                                        const ip_pktinfo& ip, core::cltoken token = {},
                                         bool nonblock = false) override;
             core::task<message> recvmsg(span<u8> data, core::cltoken token = {}) override;
 
@@ -1635,7 +1635,8 @@ namespace astia::fs {
         core::task<i64> unix_dgram_view::sendmsg(span<const u8>        data,
                                                  const astia_sockaddr* destination,
                                                  const mm::shptr<unix_control>& control,
-                                                 core::cltoken token, bool nonblock) {
+                                                 const ip_pktinfo&, core::cltoken token,
+                                                 bool nonblock) {
             return _owner.sendmsg_async(data, destination, control, token, nonblock);
         }
 
