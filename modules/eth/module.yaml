@@ -1,0 +1,4 @@
+name: eth
+# No device match: loaded explicitly by its consumer (protocol stack or
+# mount type), never by devd.
+autoload: false
