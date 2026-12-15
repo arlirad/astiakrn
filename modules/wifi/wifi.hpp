@@ -42,6 +42,15 @@ namespace astia::wifi {
 
         virtual bool disconnect()      = 0;
         virtual bool connected() const = 0;
+
+        /// Deliver an EAPOL frame from the supplicant.  Drivers without a
+        /// supplicant exchange reject it.
+        virtual bool eapol(const u8* frame, usz length) {
+            (void) frame;
+            (void) length;
+
+            return false;
+        }
     };
 
     bool    register_device(device& value);
