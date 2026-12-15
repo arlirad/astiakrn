@@ -111,7 +111,7 @@ namespace astia::net {
         static constexpr netlink_entry entry{
             Kind, Kind == message_kind::dump ? &fill_thunk : nullptr,
             Kind == message_kind::request ? &mutate_thunk : nullptr,
-            Kind == message_kind::event ? &event_thunk : nullptr};
+            Kind == message_kind::event ? &event_thunk : nullptr, Group};
 
         static constexpr netlink_descriptor descriptor{Type, entry};
     };
