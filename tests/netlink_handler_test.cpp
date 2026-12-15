@@ -25,6 +25,26 @@ namespace {
         return value * 3;
     }
 
+    using mock_descriptor = astia::core::handler_descriptor<mock_domain>;
+
+    astia::core::handler_registry<mock_domain, 4> mock_registry;
+
+    bool install_mock(const void* descriptor, astia::core::owner_id owner) {
+        return mock_registry.install(*static_cast<const mock_descriptor*>(descriptor),
+                                     owner);
+    }
+
+    astia::usz count_mock(astia::core::owner_id owner) {
+        return mock_registry.count_owner(owner);
+    }
+
+    void uninstall_mock(astia::core::owner_id owner) {
+        (void) mock_registry.uninstall_owner(owner);
+    }
+
+    astia::core::handler_domain mock_domain_entry{0x4D4B, "mock", &install_mock,
+                                                  &count_mock, &uninstall_mock};
+
     struct dump_rows
         : astia::net::handler<dump_rows, 0x1234, astia::net::message_kind::dump> {
         static astia::i32 fill(astia::usz index, astia::span<astia::u8> payload) {
@@ -61,16 +81,18 @@ ASTIA_TEST(handler_registry_installs_and_finds) {
     astia::core::handler_registry<mock_domain, 4> registry;
 
     ASTIA_CHECK(registry.count() == 0);
-    ASTIA_CHECK(registry.find(1) == nullptr);
+    ASTIA_CHECK(!registry.find(1));
 
     ASTIA_CHECK(registry.install({1, &double_value}));
-    ASTIA_CHECK(registry.install({2, &triple_value}));
+    ASTIA_CHECK(registry.install({2, &triple_value}, 7));
     ASTIA_CHECK(registry.count() == 2);
 
-    const auto* found = registry.find(2);
+    const auto found = registry.find(2);
 
-    ASTIA_CHECK(found != nullptr);
-    ASTIA_CHECK(found->entry(5) == 15);
+    ASTIA_CHECK(found);
+    ASTIA_CHECK(found.value->entry(5) == 15);
+    ASTIA_CHECK(found.owner == 7);
+    ASTIA_CHECK(registry.find(1).owner == astia::core::kernel_owner);
 }
 
 ASTIA_TEST(handler_registry_refuses_duplicates_and_invalid_entries) {
@@ -85,36 +107,54 @@ ASTIA_TEST(handler_registry_refuses_duplicates_and_invalid_entries) {
     ASTIA_CHECK(registry.count() == 2);
 }
 
-ASTIA_TEST(handler_registry_uninstalls) {
-    astia::core::handler_registry<mock_domain, 2> registry;
+ASTIA_TEST(handler_registry_uninstalls_by_id_and_owner) {
+    astia::core::handler_registry<mock_domain, 4> registry;
 
-    ASTIA_CHECK(registry.install({1, &double_value}));
-    ASTIA_CHECK(registry.uninstall(1));
-    ASTIA_CHECK(!registry.uninstall(1));
-    ASTIA_CHECK(registry.find(1) == nullptr);
-    ASTIA_CHECK(registry.install({1, &triple_value}));
-    ASTIA_CHECK(registry.find(1)->entry(2) == 6);
+    ASTIA_CHECK(registry.install({1, &double_value}, 7));
+    ASTIA_CHECK(registry.install({2, &triple_value}, 7));
+    ASTIA_CHECK(registry.install({3, &double_value}, 8));
+    ASTIA_CHECK(registry.count_owner(7) == 2);
+    ASTIA_CHECK(registry.uninstall_owner(7) == 2);
+    ASTIA_CHECK(registry.count_owner(7) == 0);
+    ASTIA_CHECK(registry.count() == 1);
+    ASTIA_CHECK(registry.uninstall(3));
+    ASTIA_CHECK(!registry.uninstall(3));
+    ASTIA_CHECK(!registry.find(1));
 }
 
 ASTIA_TEST(handler_manifest_validates_ids_and_entries) {
-    using descriptor = astia::core::handler_descriptor<mock_domain>;
-
-    const descriptor good[] = {{1, &double_value}, {2, &triple_value}};
+    const mock_descriptor good[] = {{1, &double_value}, {2, &triple_value}};
 
     ASTIA_CHECK(astia::core::valid_manifest(good, 2));
 
-    const descriptor duplicate[] = {{1, &double_value}, {1, &triple_value}};
+    const mock_descriptor duplicate[] = {{1, &double_value}, {1, &triple_value}};
 
     ASTIA_CHECK(!astia::core::valid_manifest(duplicate, 2));
 
-    const descriptor zero[] = {{0, &double_value}};
+    const mock_descriptor zero[] = {{0, &double_value}};
 
     ASTIA_CHECK(!astia::core::valid_manifest(zero, 1));
 
-    const descriptor empty[] = {{1, nullptr}};
+    const mock_descriptor empty[] = {{1, nullptr}};
 
     ASTIA_CHECK(!astia::core::valid_manifest(empty, 1));
     ASTIA_CHECK(astia::core::valid_manifest<mock_domain>(nullptr, 0));
+}
+
+ASTIA_TEST(handler_domain_registry_dispatches_to_its_domain) {
+    ASTIA_CHECK(astia::core::register_handler_domain(mock_domain_entry));
+    ASTIA_CHECK(!astia::core::register_handler_domain(mock_domain_entry));
+
+    const mock_descriptor descriptor{1, &double_value};
+
+    ASTIA_CHECK(astia::core::install_handler(mock_domain_entry.tag, &descriptor, 7));
+    ASTIA_CHECK(!astia::core::install_handler(0xFFFF, &descriptor, 7));
+    ASTIA_CHECK(astia::core::handlers_owned_by(7) == 1);
+    ASTIA_CHECK(astia::core::uninstall_handlers(7));
+    ASTIA_CHECK(astia::core::handlers_owned_by(7) == 0);
+
+    astia::core::unregister_handler_domain(mock_domain_entry);
+    ASTIA_CHECK(!astia::core::install_handler(mock_domain_entry.tag, &descriptor, 7));
 }
 
 ASTIA_TEST(netlink_dump_handler_publishes_only_fill) {
