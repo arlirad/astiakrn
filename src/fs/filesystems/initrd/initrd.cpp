@@ -1,6 +1,7 @@
 #include "initrd.hpp"
 
 #include <astia/api/errno.h>
+#include <astia/mapping.hpp>
 #include <astia/mm/heap.hpp>
 #include <astia/mm/share.hpp>
 
@@ -19,14 +20,55 @@ namespace astia::fs::filesystems {
                 return *this;
             }
 
+            // The image is memory: nothing can park, so the vector
+            // operations copy straight out of it instead of building an
+            // io::request per buffer to reach read_ready().
             core::task<i64> readv(span<const buffer> buffers, u64 offset,
                                   core::cltoken token, bool nonblock) override {
-                return submit_readv(buffers, offset, token, nonblock);
+                (void) nonblock;
+
+                i64 total = 0;
+
+                for (usz i = 0; i < buffers.size(); ++i) {
+                    const buffer& entry = buffers[i];
+
+                    if (entry.length == 0)
+                        continue;
+
+                    if (token.canceled()) {
+                        if (total != 0)
+                            co_return total;
+
+                        co_return error_t::ecanceled;
+                    }
+
+                    const long moved =
+                        read_ready(entry.data, static_cast<u32>(entry.length),
+                                   offset + static_cast<u64>(total));
+                    if (moved < 0) {
+                        if (total != 0)
+                            co_return total;
+
+                        co_return error_from_errno(-moved);
+                    }
+
+                    total += moved;
+
+                    if (static_cast<usz>(moved) < entry.length)
+                        break;
+                }
+
+                co_return total;
             }
 
-            core::task<i64> writev(span<const buffer> buffers, u64 offset,
-                                   core::cltoken token, bool nonblock) override {
-                return submit_writev(buffers, offset, token, nonblock);
+            core::task<i64> writev(span<const buffer> buffers, u64, core::cltoken,
+                                   bool) override {
+                for (usz i = 0; i < buffers.size(); ++i) {
+                    if (buffers[i].length != 0)
+                        co_return error_t::erofs;
+                }
+
+                co_return i64{0};
             }
 
             long read_ready(void* buffer, u32 length, u64 offset) override {
