@@ -11,6 +11,22 @@
 namespace astia::input {
     namespace {
         constexpr u32 max_devices = 4;
+        constexpr u32 no_terminal = ~u32{0};
+
+        /// Ctrl+Alt+F1..F12 switches virtual terminals; F1 is ttv0.
+        bool terminal_hotkey(key code, u32& index) {
+            if (code < key::f1 || code > key::f12)
+                return false;
+
+            const u32 candidate = static_cast<u32>(code) - static_cast<u32>(key::f1);
+
+            if (candidate >= astia::dev::tty_terminal_count())
+                return false;
+
+            index = candidate;
+
+            return true;
+        }
 
         enum class slot_state : u8 {
             free,
@@ -181,6 +197,8 @@ namespace astia::input {
 
         byte_sequence output{};
 
+        u32 switch_to = no_terminal;
+
         {
             arch::interrupt_spinlock_guard guard(registry_lock);
 
@@ -220,11 +238,23 @@ namespace astia::input {
                 return true;
 
             device->held[index] = true;
-            output              = translate(event.code, device->mods);
 
-            device->repeat.press(event.code, arch::timer_ns());
+            if (device->mods.ctrl() && device->mods.alt())
+                (void) terminal_hotkey(event.code, switch_to);
 
-            (void) arm_repeat(*device, typematic::delay_ns);
+            if (switch_to == no_terminal) {
+                output = translate(event.code, device->mods);
+
+                device->repeat.press(event.code, arch::timer_ns());
+
+                (void) arm_repeat(*device, typematic::delay_ns);
+            }
+        }
+
+        if (switch_to != no_terminal) {
+            (void) astia::dev::tty_switch_terminal(switch_to);
+
+            return true;
         }
 
         return emit(output);
