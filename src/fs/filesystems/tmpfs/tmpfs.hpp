@@ -226,9 +226,8 @@ namespace astia::fs::filesystems {
         u32  poll(u32 events, u32 flags) override;
         void close(u32 flags) override;
         void duplicate(u32 flags) override;
-        long submit(io::request& request) override;
-        // A FIFO parks on the pipe, so it keeps the request engine even
-        // though its parent file copies in memory.
+        // A FIFO parks on its pipe, so its vector I/O waits there instead
+        // of copying through the parent file's page store.
         core::task<i64> readv(span<const buffer> buffers, u64 offset, core::cltoken token,
                               bool nonblock) override;
         core::task<i64> writev(span<const buffer> buffers, u64 offset,
