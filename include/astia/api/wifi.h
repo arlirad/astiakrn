@@ -32,6 +32,8 @@ enum {
     ASTIA_NL_WIFI_EAPOL = 69,
     /* Request: hand an EAPOL frame to the driver, body astia_wifi_eapol. */
     ASTIA_NL_WIFI_EAPOL_SEND = 70,
+    /* Request: install a key, body astia_wifi_key. */
+    ASTIA_NL_WIFI_SET_KEY = 71,
 };
 
 /* Cipher reported for a BSS. */
@@ -89,6 +91,23 @@ typedef struct astia_wifi_eapol {
     uint8_t  reserved[2];
     uint8_t  frame[ASTIA_WIFI_EAPOL_MAX];
 } astia_wifi_eapol;
+
+/* Key kinds installed after the handshake. */
+enum {
+    ASTIA_WIFI_KEY_PAIRWISE = 0,
+    ASTIA_WIFI_KEY_GROUP    = 1,
+};
+
+#define ASTIA_WIFI_KEY_MAX 32
+
+/* Request body of ASTIA_NL_WIFI_SET_KEY. */
+typedef struct astia_wifi_key {
+    uint32_t index;
+    uint8_t  kind;
+    uint8_t  length;
+    uint8_t  reserved[2];
+    uint8_t  key[ASTIA_WIFI_KEY_MAX];
+} astia_wifi_key;
 
 #ifdef __cplusplus
 }
