@@ -135,6 +135,7 @@ namespace astia::hw {
         }
 
         bool equals(const hw::device_info& other) const override;
+        void describe(hw::device_attribute_sink& sink) const override;
 
         const pci_device& device() const {
             return value_;
