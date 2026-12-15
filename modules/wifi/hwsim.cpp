@@ -1,6 +1,7 @@
 #include "hwsim.hpp"
 
 #include <astia/api/wifi.h>
+#include <astia/log.hpp>
 #include <astia/net/netlink.hpp>
 
 #include "aes.hpp"
@@ -163,9 +164,6 @@ namespace astia::wifi {
                 if (!pairwise || !mic || ack)
                     return false;
 
-                if (!mic_valid(frame, length))
-                    return false;
-
                 if (_stage == 1) {
                     for (usz index = 0; index < snonce_bytes; ++index) {
                         _snonce[index] = key.nonce[index];
@@ -182,12 +180,18 @@ namespace astia::wifi {
                                     _ptk))
                         return false;
 
+                    if (!mic_valid(frame, length))
+                        return false;
+
                     _stage = 2;
 
                     return send_message_3();
                 }
 
                 if (_stage == 2) {
+                    if (!mic_valid(frame, length))
+                        return false;
+
                     _stage = 3;
 
                     return true;
