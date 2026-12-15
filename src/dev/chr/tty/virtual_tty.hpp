@@ -11,6 +11,7 @@ namespace astia::dev {
         constexpr explicit virtual_tty(const char* name) : tty(name, dv_char | dv_sync) {}
 
         long write(const void* buf, u32 len, u64 off) override;
+        long ioctl(u64 request, void* argp, usz size) override;
         u32  poll(u32 events, u32 flags) override;
 
         bool inject_input(u8 byte);

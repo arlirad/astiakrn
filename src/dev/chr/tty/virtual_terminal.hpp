@@ -21,8 +21,13 @@ namespace astia::dev {
     /// Bind the serial backend to the first VT (the AArch64 console path).
     bool virtual_terminal_bind_serial(console_backend* backend);
 
-    /// Switch display, input and `/dev/tty0` to slot `index` (0-based).
+    /// Switch display, input and `/dev/ttyN` to slot `index` (0-based).
     bool virtual_terminal_switch(u32 index);
+
+    /// Handle the VT ioctls shared by every `/dev/ttvN`: VT_ACTIVATE,
+    /// VT_WAITACTIVE and VT_GETSTATE.  Returns -ENOTTY for anything else so the
+    /// caller can fall back to the tty's own ioctls.
+    long virtual_terminal_ioctl(u64 request, void* argument, usz size);
 
     u32 virtual_terminal_count();
     u32 virtual_terminal_active();
