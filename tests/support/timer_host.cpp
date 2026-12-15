@@ -86,6 +86,12 @@ namespace astia::core::detail {
 
         return false;
     }
+
+    bool quiesce_timer(void* owner) {
+        // Host callbacks run synchronously from timer_advance(), so disarming
+        // is enough: no callback can be running concurrently.
+        return disarm_timer(owner);
+    }
 } // namespace astia::core::detail
 
 namespace astia::test {
