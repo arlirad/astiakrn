@@ -21,18 +21,14 @@ namespace astia::fs::filesystems {
         _pipe.open_endpoint(pipe_read_endpoint(flags), pipe_write_endpoint(flags));
     }
 
-    long tmpfs_fifo::submit(io::request& request) {
-        return _pipe.submit(request);
-    }
-
-    core::task<i64> tmpfs_fifo::readv(span<const buffer> buffers, u64 offset,
+    core::task<i64> tmpfs_fifo::readv(span<const buffer> buffers, u64,
                                       core::cltoken token, bool nonblock) {
-        return submit_readv(buffers, offset, token, nonblock);
+        return _pipe.read_vector(buffers, token, nonblock);
     }
 
-    core::task<i64> tmpfs_fifo::writev(span<const buffer> buffers, u64 offset,
+    core::task<i64> tmpfs_fifo::writev(span<const buffer> buffers, u64,
                                        core::cltoken token, bool nonblock) {
-        return submit_writev(buffers, offset, token, nonblock);
+        return _pipe.write_vector(buffers, token, nonblock);
     }
 
     long tmpfs_fifo::read_ready(void* buffer, u32 length, u64) {

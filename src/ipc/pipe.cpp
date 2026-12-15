@@ -33,22 +33,14 @@ namespace astia::fs {
                 return file_mode(file_type::fifo, default_file_permissions);
             }
 
-            core::task<i64> readv(span<const buffer> buffers, u64 offset,
-                                  core::cltoken token, bool nonblock) override {
-                return submit_readv(buffers, offset, token, nonblock);
+            core::task<i64> readv(span<const buffer> buffers, u64, core::cltoken token,
+                                  bool nonblock) override {
+                return _buffer.read_vector(buffers, token, nonblock);
             }
 
-            core::task<i64> writev(span<const buffer> buffers, u64 offset,
-                                   core::cltoken token, bool nonblock) override {
-                return submit_writev(buffers, offset, token, nonblock);
-            }
-
-            long read_ready(void* buffer, u32 length, u64) override {
-                return _buffer.read(buffer, length);
-            }
-
-            long write_ready(const void* buffer, u32 length, u64) override {
-                return _buffer.write(buffer, length, true);
+            core::task<i64> writev(span<const buffer> buffers, u64, core::cltoken token,
+                                   bool nonblock) override {
+                return _buffer.write_vector(buffers, token, nonblock);
             }
 
             u32 poll(u32 events, u32 flags) override {
@@ -64,10 +56,6 @@ namespace astia::fs {
             void duplicate(u32 flags) override {
                 _buffer.open_endpoint(pipe_read_endpoint(flags),
                                       pipe_write_endpoint(flags));
-            }
-
-            long submit(io::request& request) override {
-                return _buffer.submit(request);
             }
 
             private:
