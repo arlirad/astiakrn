@@ -255,36 +255,15 @@ namespace astia::dev {
         notify_quiescent();
     }
 
-    core::task<i64> device_file::cache_io::read_block(void* buffer, u32 length,
-                                                      u64 offset, core::cltoken token) {
-        fs::buffer entry{buffer, length};
+    blk::physical_location device_file::locate(u64 offset) const {
+        device* value = device_instance();
 
-        auto result = co_await file.submit_readv(
-            span<const fs::buffer>(&entry, 1), offset - base, token, false, false, true);
+        if (value == nullptr || (value->flags() & dv_block) == 0)
+            return {};
 
-        if (!result)
-            co_return result.error;
-
-        co_return result.value;
+        return static_cast<blk::blkdev*>(value)->locate(offset);
     }
 
-    core::task<i64> device_file::cache_io::write_block(const void* buffer, u32 length,
-                                                       u64 offset, core::cltoken token) {
-        fs::buffer entry{const_cast<void*>(buffer), length};
-
-        auto result =
-            co_await file.submit_writev(span<const fs::buffer>(&entry, 1), offset - base,
-                                        token, false, nullptr, false, true);
-
-        if (!result)
-            co_return result.error;
-
-        co_return result.value;
-    }
-
-    /// Block devices merge byte ranges through the shared cache as coroutines:
-    /// a cache miss or write-back awaits the device queue instead of blocking
-    /// inside submit().  Other device classes keep the plain vector path.
     core::task<i64> device_file::readv(span<const fs::buffer> buffers, u64 offset,
                                        core::cltoken token, bool nonblock) {
         device* value = begin_operation();
@@ -313,11 +292,10 @@ namespace astia::dev {
                     break;
                 }
 
-                cache_io io(*this, where.offset - position);
+                auto adapter = blk::cache::shared().for_device(*this, position);
 
-                auto result = co_await blk::cache::shared().read_async(
-                    *where.device, entry.data, static_cast<u32>(entry.length),
-                    where.offset, io, token);
+                auto result = co_await adapter.read(
+                    entry.data, static_cast<u32>(entry.length), token);
 
                 if (!result) {
                     if (total == 0)
@@ -378,11 +356,10 @@ namespace astia::dev {
                     break;
                 }
 
-                cache_io io(*this, where.offset - position);
+                auto adapter = blk::cache::shared().for_device(*this, position);
 
-                auto result = co_await blk::cache::shared().write_async(
-                    *where.device, entry.data, static_cast<u32>(entry.length),
-                    where.offset, io, token);
+                auto result = co_await adapter.write(
+                    entry.data, static_cast<u32>(entry.length), token);
 
                 if (!result) {
                     if (total == 0)

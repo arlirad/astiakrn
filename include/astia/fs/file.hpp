@@ -206,8 +206,10 @@ namespace astia::fs {
     /// directly, without going through a file contract.
     core::task<i64> submit_read_batch(file& node, span<const buffer_at> entries,
                                       core::cltoken token, bool nonblock,
-                                      const void* call_context = nullptr);
+                                      const void* call_context = nullptr,
+                                      bool        uncached     = false);
     core::task<i64> submit_write_batch(file& node, span<const buffer_at> entries,
                                        core::cltoken token, bool nonblock,
-                                       const void* call_context = nullptr);
+                                       const void* call_context = nullptr,
+                                       bool        uncached     = false);
 } // namespace astia::fs
