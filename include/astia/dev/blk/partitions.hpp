@@ -56,7 +56,7 @@ namespace astia::dev::blk {
             // Only the first submission carries a partition-relative offset.
             // A parked re-drive already holds the translated parent offset and
             // must not be validated against the partition's own size again.
-            if (!request.device_offset_applied()) {
+            if (!request.device().offset_applied) {
                 // Byte-granular requests are legal here: the parent's cache
                 // serves them, so only the partition bounds matter.
                 const long valid = validate_bounds_request(request);
