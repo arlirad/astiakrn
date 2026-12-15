@@ -199,6 +199,16 @@ namespace astia::io {
             return _nonblock;
         }
 
+        /// Internal block I/O issued by the block cache itself: the device
+        /// must not consult that cache again for it.
+        bool uncached() const {
+            return _uncached;
+        }
+
+        void uncached(bool value) {
+            _uncached = value;
+        }
+
         void nonblock(bool value) {
             _nonblock = value;
         }
@@ -498,6 +508,7 @@ namespace astia::io {
         bool                 _device_offset_applied   = false;
         astia::io::direction _direction               = astia::io::direction::input;
         bool                 _nonblock                = false;
+        bool                 _uncached                = false;
         bool                 _updates_position        = true;
         bool                 _append_reserved         = false;
         u32                  _append_length           = 0;
@@ -665,6 +676,7 @@ namespace astia::io {
             _request._timeout_ns        = 0;
             _request._poll_interval_set = false;
             _request._poll_interval_ns  = 0;
+            _request._uncached          = false;
             _request._updates_position  = true;
             _request._append_reserved   = false;
             _request._append_length     = 0;

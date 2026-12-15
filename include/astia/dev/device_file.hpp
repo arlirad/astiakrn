@@ -1,6 +1,8 @@
 #pragma once
 
 #include <astia/core/spinlock.hpp>
+#include <astia/dev/blk/blkdev.hpp>
+#include <astia/dev/blk/cache.hpp>
 #include <astia/dev/device.hpp>
 #include <astia/fs.hpp>
 #include <astia/hw/driver.hpp>
@@ -102,6 +104,10 @@ namespace astia::dev {
 
             return value != nullptr ? value->name() : nullptr;
         }
+
+        /// Physical location of an offset within this file, when the
+        /// wrapped device is a block device.
+        blk::physical_location locate(u64 offset) const;
 
         private:
         friend mm::shptr<device_file> make_device_file(const mm::shptr<device>& device,
