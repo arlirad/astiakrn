@@ -28,6 +28,10 @@ enum {
     ASTIA_NL_WIFI_GET_SCAN    = 66,
     ASTIA_NL_WIFI_CONNECT     = 67,
     ASTIA_NL_WIFI_DISCONNECT  = 68,
+    /* Event: an EAPOL frame from the AP, serialized as astia_wifi_eapol. */
+    ASTIA_NL_WIFI_EAPOL = 69,
+    /* Request: hand an EAPOL frame to the driver, body astia_wifi_eapol. */
+    ASTIA_NL_WIFI_EAPOL_SEND = 70,
 };
 
 /* Cipher reported for a BSS. */
@@ -70,6 +74,18 @@ typedef struct astia_wifi_connect {
     char     ssid[ASTIA_WIFI_SSID_MAX];
     char     passphrase[ASTIA_WIFI_PASSPHRASE_MAX];
 } astia_wifi_connect;
+
+/* Largest EAPOL frame carried over the ABI. */
+#define ASTIA_WIFI_EAPOL_MAX 256
+
+/* One EAPOL frame, an ASTIA_NL_WIFI_EAPOL event row or the body of
+ * ASTIA_NL_WIFI_EAPOL_SEND. */
+typedef struct astia_wifi_eapol {
+    uint32_t index;
+    uint16_t length;
+    uint8_t  reserved[2];
+    uint8_t  frame[ASTIA_WIFI_EAPOL_MAX];
+} astia_wifi_eapol;
 
 #ifdef __cplusplus
 }

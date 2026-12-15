@@ -53,7 +53,7 @@ int main() {
     check(!sim.connected(), "starts disconnected");
     check(!sim.connect("missing", nullptr), "unknown ssid is refused");
     check(!sim.connect("astia-secure", nullptr), "wpa2 without secret is refused");
-    check(sim.connect("astia-secure", "secret"), "wpa2 with secret connects");
+    check(sim.connect("astia-secure", "secret123"), "wpa2 with secret connects");
     check(sim.connected(), "connected after connect");
     check(sim.disconnect(), "disconnect succeeds");
     check(!sim.connected(), "disconnected after disconnect");
