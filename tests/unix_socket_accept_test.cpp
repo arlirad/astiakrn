@@ -72,7 +72,7 @@ namespace {
         if (!ops)
             return -1;
 
-        return drive_task(ops->sendmsg(span<const u8>{}, nullptr, {}));
+        return drive_task(ops->sendmsg(span<const u8>{}, nullptr, {}, {}));
     }
 
     fs::message receive_datagram(fs::open_file& socket, span<u8> output) {

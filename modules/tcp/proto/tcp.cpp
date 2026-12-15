@@ -377,7 +377,8 @@ namespace astia::tcp {
         return false;
     }
 
-    connection* tcp_protocol::listen(endpoint local, u32 backlog) {
+    connection* tcp_protocol::listen(endpoint local, u32 backlog, bool reuse_address,
+                                     connection* self) {
         state_scope scope(*this);
 
         if (!local.valid())
@@ -389,35 +390,40 @@ namespace astia::tcp {
         if (backlog > max_connections - 1)
             backlog = max_connections - 1;
 
-        for (connection& value : _connections) {
-            if (!value.used || value.state != connection_state::listen)
-                continue;
+        // A repeated listen() on the same socket only updates the backlog.
+        if (self != nullptr && self->used && self->state == connection_state::listen &&
+            self->local.port.value() == local.port.value() &&
+            self->local.host == local.host) {
+            self->backlog = static_cast<u8>(backlog);
 
-            if (value.local.port.value() == local.port.value() &&
-                value.local.host == local.host) {
-                value.backlog = static_cast<u8>(backlog);
-
-                return &value;
-            }
+            return self;
         }
+
+        if (port_in_use_locked(local, reuse_address))
+            return nullptr;
 
         connection* value = allocate();
         if (value == nullptr)
             return nullptr;
 
-        value->state   = connection_state::listen;
-        value->local   = local;
-        value->window  = 4096;
-        value->backlog = static_cast<u8>(backlog);
+        value->state         = connection_state::listen;
+        value->local         = local;
+        value->window        = 4096;
+        value->backlog       = static_cast<u8>(backlog);
+        value->reuse_address = reuse_address;
 
         return value;
     }
 
-    connection* tcp_protocol::connect(endpoint local, endpoint remote, route path) {
+    connection* tcp_protocol::connect(endpoint local, endpoint remote, route path,
+                                      bool reuse_address) {
         state_scope scope(*this);
 
         if (!local.valid() || !remote.valid() || !path.egress || !is_ipv4(path.source) ||
             !is_ipv4(path.destination) || !path.link_destination.valid())
+            return nullptr;
+
+        if (port_in_use_locked(local, reuse_address))
             return nullptr;
 
         connection* value = allocate();
@@ -431,6 +437,7 @@ namespace astia::tcp {
         value->link_destination = path.link_destination;
         value->source           = path.source;
         value->destination      = path.destination;
+        value->reuse_address    = reuse_address;
         value->snd_una          = next_isn();
         value->snd_nxt          = value->snd_una;
         value->rcv_nxt          = 0;
@@ -531,7 +538,47 @@ namespace astia::tcp {
 
             return true;
         }
+
+        /// Addresses collide when they are equal, and a wildcard collides
+        /// with everything (inet_rcv_saddr_equal with match_wildcard).
+        bool hosts_overlap(const net::address& first, const net::address& second) {
+            if (wildcard_host(first) || wildcard_host(second))
+                return true;
+
+            return first == second;
+        }
     } // namespace
+
+    bool tcp_protocol::port_in_use_locked(const endpoint& local,
+                                          bool            reuse_address) const {
+        if (local.port.value() == 0)
+            return false;
+
+        for (const connection& value : _connections) {
+            if (!value.used || value.local.port.value() != local.port.value())
+                continue;
+
+            if (!hosts_overlap(value.local.host, local.host))
+                continue;
+
+            // SO_REUSEADDR waives the conflict with a non-listening TCB
+            // (TIME_WAIT, established, ...) only when both sides carry it.
+            // A listening socket always owns its port.
+            if (reuse_address && value.reuse_address &&
+                value.state != connection_state::listen)
+                continue;
+
+            return true;
+        }
+
+        return false;
+    }
+
+    bool tcp_protocol::port_in_use(const endpoint& local, bool reuse_address) const {
+        arch::interrupt_spinlock_guard guard(_state_lock);
+
+        return port_in_use_locked(local, reuse_address);
+    }
 
     connection* tcp_protocol::find_listener(const endpoint& local) {
         for (connection& value : _connections) {
@@ -633,6 +680,7 @@ namespace astia::tcp {
             value->peer_window      = scaled_window(*value, header.window);
             value->last_peer_window = header.window;
             value->parent           = static_cast<u16>(listener - _connections);
+            value->reuse_address    = listener->reuse_address;
 
             if (value->ts_enabled && options.timestamp) {
                 value->ts_recent       = options.tsval;
@@ -745,7 +793,8 @@ namespace astia::tcp {
             value->ts_recent_valid = true;
         }
 
-        value->parent = static_cast<u16>(listener - _connections);
+        value->parent        = static_cast<u16>(listener - _connections);
+        value->reuse_address = listener->reuse_address;
 
         notify(*listener, event_child);
 

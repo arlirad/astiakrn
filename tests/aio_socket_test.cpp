@@ -361,7 +361,8 @@ namespace {
 
         astia::core::task<i64> sendmsg(astia::span<const u8>, const astia_sockaddr*,
                                        const astia::mm::shptr<astia::fs::unix_control>&,
-                                       astia::core::cltoken, bool) override {
+                                       const astia::fs::ip_pktinfo&, astia::core::cltoken,
+                                       bool) override {
             co_return -EOPNOTSUPP;
         }
 

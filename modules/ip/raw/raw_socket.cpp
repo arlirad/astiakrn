@@ -5,6 +5,7 @@
 #include <astia/net/builder.hpp>
 #include <astia/net/checksum.hpp>
 #include <astia/net/neighbour.hpp>
+#include <astia/net/registry.hpp>
 #include <astia/net/route.hpp>
 
 #include "../headers/ipv4.hpp"
@@ -183,7 +184,14 @@ namespace astia::ip {
 
     core::task<i64> raw_socket::sendto(span<const u8>        data,
                                        const astia_sockaddr& destination,
-                                       core::cltoken         token, bool) {
+                                       core::cltoken token, bool nonblock) {
+        return send_datagram(data, destination, token, nonblock, nullptr);
+    }
+
+    core::task<i64> raw_socket::send_datagram(span<const u8>        data,
+                                              const astia_sockaddr& destination,
+                                              core::cltoken         token, bool,
+                                              const fs::ip_pktinfo* ip) {
         if (token.canceled())
             co_return -ECANCELED;
 
@@ -251,9 +259,35 @@ namespace astia::ip {
         if (!decision || decision.value.reject)
             co_return -ENETUNREACH;
 
-        net::link_lease egress = net::resolve_link(decision.value.egress);
+        net::link_ref handle = decision.value.egress;
+
+        if (ip != nullptr && ip->ifindex != 0) {
+            net::netdev* device = net::devices().at(ip->ifindex - 1);
+
+            if (device == nullptr || device->attached() == nullptr)
+                co_return -ENODEV;
+
+            handle = net::link_ref::of(*device->attached());
+        }
+
+        net::link_lease egress = net::resolve_link(handle);
         if (!egress)
             co_return -ENODEV;
+
+        net::address source = _bound ? _local : decision.value.source;
+
+        if (ip != nullptr && ip->spec_dst != 0) {
+            u8 bytes[4];
+
+            __builtin_memcpy(bytes, &ip->spec_dst, sizeof bytes);
+
+            if (!egress->contains_address(net::protocol_id::ipv4,
+                                          span<const u8>(bytes, sizeof bytes)))
+                co_return -EADDRNOTAVAIL;
+
+            source = net::address::from_address(net::address_family::inet, bytes,
+                                                sizeof bytes);
+        }
 
         net::address link_destination{};
 
@@ -278,7 +312,7 @@ namespace astia::ip {
         }
         else {
             const auto resolved = co_await net::discover(
-                decision.value.egress, net::protocol_id::ipv4,
+                handle, net::protocol_id::ipv4,
                 span<const u8>(decision.value.next_hop.bytes, 4), token);
             if (!resolved)
                 co_return error_errno(resolved.error);
@@ -293,13 +327,12 @@ namespace astia::ip {
 
             auto* header = reinterpret_cast<ipv4_header*>(header_bytes);
 
-            *header              = {};
-            header->version_ihl  = 0x45;
-            header->total_length = static_cast<u16>(builder.length());
-            header->ttl          = header_ttl;
-            header->protocol     = static_cast<ip_protocol>(_protocol);
-            header->source =
-                ipv4_address::from_bytes((_bound ? _local : decision.value.source).bytes);
+            *header                = {};
+            header->version_ihl    = 0x45;
+            header->total_length   = static_cast<u16>(builder.length());
+            header->ttl            = header_ttl;
+            header->protocol       = static_cast<ip_protocol>(_protocol);
+            header->source         = ipv4_address::from_bytes(source.bytes);
             header->destination    = ipv4_address::from_bytes(header_destination.bytes);
             header->checksum_value = 0;
             header->checksum_value =
@@ -371,14 +404,16 @@ namespace astia::ip {
     core::task<i64> raw_socket::sendmsg(span<const u8>                     data,
                                         const astia_sockaddr*              destination,
                                         const mm::shptr<fs::unix_control>& control,
-                                        core::cltoken token, bool nonblock) {
+                                        const fs::ip_pktinfo& ip, core::cltoken token,
+                                        bool nonblock) {
         if (control)
             co_return -EOPNOTSUPP;
 
         if (destination == nullptr)
             co_return -EINVAL;
 
-        const auto sent = co_await sendto(data, *destination, token, nonblock);
+        const auto sent =
+            co_await send_datagram(data, *destination, token, nonblock, &ip);
 
         co_return sent ? sent.value : error_errno(sent.error);
     }
