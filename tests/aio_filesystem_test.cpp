@@ -3001,6 +3001,34 @@ ASTIA_TEST(aio_filesystem_statx_fstat_uses_handle_device) {
     ASTIA_CHECK(stat.ino == 123);
 }
 
+ASTIA_TEST(aio_filesystem_statx_fstat_unseekable_reports_zero_size) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    auto* node = new aio_test::fake_file;
+
+    // A tty, pipe or socket has no byte size: the base file reports ESPIPE,
+    // which fstat must treat as metadata (st_size 0), not an error.
+    node->size_value = -ESPIPE;
+
+    const i32 fd = install_descriptor(aio_test::make_open_file(node));
+
+    astia_stat           stat{};
+    cq_capture           capture;
+    aio::ring::ring_slot slot{};
+    astia_sqe            sqe = sqe_for(OP_STATX, fd);
+
+    sqe.offset = reinterpret_cast<u64>(&stat);
+    sqe.length = sizeof(stat);
+
+    ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
+    ASTIA_CHECK(capture.result(0) == 0);
+    ASTIA_CHECK(stat.size == 0);
+    ASTIA_CHECK(stat.blocks == 0);
+}
+
 ASTIA_TEST(aio_filesystem_statx_fstat_path_only_handle_uses_node_identity) {
     using namespace aio::test_support;
 
