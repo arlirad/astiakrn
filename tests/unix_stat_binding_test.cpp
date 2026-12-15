@@ -191,7 +191,7 @@ namespace {
         sqe.length   = sizeof *out;
         sqe.op_flags = flags;
 
-        auto task = aio::operations::statx_descriptor.invoke(slot, nullptr, sqe, {});
+        auto task = aio::operations::statx_descriptor.entry(slot, nullptr, sqe, {});
 
         while (!task.done()) {
             ASTIA_CHECK(task.resume());

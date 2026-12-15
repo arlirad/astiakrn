@@ -50,8 +50,8 @@ namespace {
 
     static_assert(fake_read::opcode_value == aio::opcode::read);
     static_assert(fake_cancel::opcode_value == aio::opcode::cancel);
-    static_assert(fake_read::descriptor.operation == aio::opcode::read);
-    static_assert(fake_cancel::descriptor.operation == aio::opcode::cancel);
+    static_assert(fake_read::descriptor.id == aio::opcode::read);
+    static_assert(fake_cancel::descriptor.id == aio::opcode::cancel);
     static_assert(aio::valid_opcode(aio::opcode::getsockopt));
     static_assert(!aio::valid_opcode(aio::opcode::count));
     static_assert(!aio::valid_descriptors(duplicate));
@@ -442,10 +442,10 @@ ASTIA_TEST(aio_production_handler_crtp_descriptors_are_stable) {
     constexpr aio::operation_descriptor read   = fake_read::descriptor;
     constexpr aio::operation_descriptor cancel = fake_cancel::descriptor;
 
-    ASTIA_CHECK(read.operation == aio::opcode::read);
-    ASTIA_CHECK(cancel.operation == aio::opcode::cancel);
-    ASTIA_CHECK(read.invoke != nullptr);
-    ASTIA_CHECK(cancel.invoke != nullptr);
+    ASTIA_CHECK(read.id == aio::opcode::read);
+    ASTIA_CHECK(cancel.id == aio::opcode::cancel);
+    ASTIA_CHECK(read.entry != nullptr);
+    ASTIA_CHECK(cancel.entry != nullptr);
 }
 
 ASTIA_TEST(aio_production_handler_rejects_duplicate_descriptors) {
@@ -455,7 +455,7 @@ ASTIA_TEST(aio_production_handler_rejects_duplicate_descriptors) {
         malformed[i] = aio::registry::entries()[i];
     }
 
-    malformed[1].operation = malformed[0].operation;
+    malformed[1].id = malformed[0].id;
 
     ASTIA_CHECK(!aio::validate_descriptors(malformed, aio::opcode_count));
     ASTIA_CHECK(
@@ -472,7 +472,7 @@ ASTIA_TEST(aio_production_registry_dispatches_every_operation_to_cq) {
         aio::ring::ring_slot slot{};
         astia_sqe            sqe{};
 
-        sqe.op = static_cast<std::uint32_t>(aio::registry::entries()[i].operation);
+        sqe.op = static_cast<std::uint32_t>(aio::registry::entries()[i].id);
 
         ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
         ASTIA_CHECK(capture.count() == 1);
