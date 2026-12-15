@@ -84,6 +84,7 @@ astia_add_host_unit(
                 -std=c++20 -Wall -Wextra -Werror -pedantic
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${CMAKE_CURRENT_SOURCE_DIR}
+        COMPILE_OPTIONS -DASTIA_WIFI_HOST_TEST=1
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/wifi_test.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/netlink_stub.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/core.cpp

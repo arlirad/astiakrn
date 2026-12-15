@@ -148,6 +148,25 @@ namespace astia::wifi {
                 return connected_;
             }
 
+            bool set_key(u8 kind, const u8* key, usz length) override {
+                if (key == nullptr || length == 0 || length > sizeof _group_key)
+                    return false;
+
+                u8* destination =
+                    kind == ASTIA_WIFI_KEY_GROUP ? _group_key : _pairwise_key;
+
+                for (usz index = 0; index < length; ++index)
+                    destination[index] = key[index];
+
+#if !defined(ASTIA_WIFI_HOST_TEST)
+                astia::log::context<"hwsim">::info("key installed kind=%u len=%u",
+                                                   static_cast<unsigned>(kind),
+                                                   static_cast<unsigned>(length));
+#endif
+
+                return true;
+            }
+
             bool eapol(const u8* frame, usz length) override {
                 if (frame == nullptr || _stage == 0)
                     return false;
@@ -318,6 +337,8 @@ namespace astia::wifi {
             u8   _snonce[32]{};
             u8   _ptk[48]{};
             u8   _gtk[32]{};
+            u8   _pairwise_key[32]{};
+            u8   _group_key[32]{};
             u8   _stage     = 0;
             bool connected_ = false;
             bool scanned_   = false;

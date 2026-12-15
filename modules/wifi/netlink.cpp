@@ -217,6 +217,29 @@ namespace astia::wifi {
             }
         };
 
+        struct set_key_request
+            : astia::net::handler<set_key_request, ASTIA_NL_WIFI_SET_KEY,
+                                  astia::net::message_kind::request> {
+            static i32 mutate(span<const u8> body) {
+                if (body.size() < sizeof(astia_wifi_key))
+                    return -EINVAL;
+
+                astia_wifi_key request{};
+
+                __builtin_memcpy(&request, body.data(), sizeof request);
+
+                if (request.length > ASTIA_WIFI_KEY_MAX)
+                    return -EINVAL;
+
+                device* entry = device_at(request.index);
+                if (entry == nullptr)
+                    return -ENODEV;
+
+                return entry->set_key(request.kind, request.key, request.length) ? 0
+                                                                                 : -EIO;
+            }
+        };
+
         struct eapol_send : astia::net::handler<eapol_send, ASTIA_NL_WIFI_EAPOL_SEND,
                                                 astia::net::message_kind::request> {
             static i32 mutate(span<const u8> body) {
@@ -244,7 +267,7 @@ namespace astia::wifi {
             &device_list::descriptor,        &scan_results::descriptor,
             &scan_request::descriptor,       &connect_request::descriptor,
             &disconnect_request::descriptor, &eapol_event::descriptor,
-            &eapol_send::descriptor,
+            &eapol_send::descriptor,         &set_key_request::descriptor,
         };
 
         for (const astia::net::netlink_descriptor* descriptor : descriptors) {

@@ -43,6 +43,15 @@ namespace astia::wifi {
         virtual bool disconnect()      = 0;
         virtual bool connected() const = 0;
 
+        /// Install a pairwise or group key negotiated by the supplicant.
+        virtual bool set_key(u8 kind, const u8* key, usz length) {
+            (void) kind;
+            (void) key;
+            (void) length;
+
+            return false;
+        }
+
         /// Deliver an EAPOL frame from the supplicant.  Drivers without a
         /// supplicant exchange reject it.
         virtual bool eapol(const u8* frame, usz length) {
