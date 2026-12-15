@@ -38,6 +38,21 @@ namespace {
 } // namespace
 
 namespace astia::dev {
+    astia::u32 switched_terminal = ~astia::u32{0};
+    astia::u32 switch_count      = 0;
+
+    astia::u32 virtual_terminal_count() {
+        return 4;
+    }
+
+    bool virtual_terminal_switch(astia::u32 index) {
+        switched_terminal = index;
+
+        ++switch_count;
+
+        return true;
+    }
+
     bool tty_input_write(u8 byte) {
         if (captured_length < sizeof captured)
             captured[captured_length] = byte;
@@ -312,5 +327,33 @@ ASTIA_TEST(input_device_meta_prefix) {
                                "a"));
 
     release_key(device, key::left_alt);
+    close_device(device);
+}
+
+ASTIA_TEST(input_device_ctrl_alt_function_switches_terminal) {
+    astia::test::timer_reset();
+    clear_capture();
+
+    astia::dev::switch_count = 0;
+
+    device_handle device = open_device();
+
+    press_key(device, key::left_ctrl);
+    press_key(device, key::left_alt);
+    press_key(device, key::f2);
+
+    ASTIA_CHECK(astia::dev::switch_count == 1);
+    ASTIA_CHECK(astia::dev::switched_terminal == 1);
+    ASTIA_CHECK(captured_length == 0);
+
+    release_key(device, key::f2);
+    release_key(device, key::left_alt);
+    release_key(device, key::left_ctrl);
+
+    // Without the modifiers the function key still reaches the terminal.
+    press_key(device, key::f2);
+    ASTIA_CHECK(capture_equals("\x1bOQ"));
+
+    release_key(device, key::f2);
     close_device(device);
 }
