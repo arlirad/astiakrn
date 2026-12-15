@@ -4,8 +4,8 @@
 #include <astia/span.hpp>
 
 namespace astia::wifi {
-    inline constexpr usz snonce_bytes  = 32;
-    inline constexpr usz gtk_max_bytes = 32;
+    inline constexpr usz snonce_bytes    = 32;
+    inline constexpr usz gtk_max_bytes   = 32;
     inline constexpr usz eapol_frame_max = 512;
 
     enum class handshake_step : u8 {
@@ -46,14 +46,14 @@ namespace astia::wifi {
         }
 
         private:
-        u8  _pmk[32]{};
-        u8  _sta[6]{};
-        u8  _bssid[6]{};
-        u8  _snonce[snonce_bytes]{};
-        u8  _ptk[48]{};
-        u8  _replay[8]{};
-        u8  _gtk[gtk_max_bytes]{};
-        usz _gtk_length = 0;
-        handshake_step _step = handshake_step::idle;
+        u8             _pmk[32]{};
+        u8             _sta[6]{};
+        u8             _bssid[6]{};
+        u8             _snonce[snonce_bytes]{};
+        u8             _ptk[48]{};
+        u8             _replay[8]{};
+        u8             _gtk[gtk_max_bytes]{};
+        usz            _gtk_length = 0;
+        handshake_step _step       = handshake_step::idle;
     };
 } // namespace astia::wifi

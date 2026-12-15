@@ -227,10 +227,11 @@ namespace {
 
         check(differs, "mic depends on the frame");
     }
+
     void test_handshake() {
         u8 pmk[pmk_bytes];
 
-        (void)derive_pmk(bytes("password", 8), bytes("IEEE", 4), pmk);
+        (void) derive_pmk(bytes("password", 8), bytes("IEEE", 4), pmk);
 
         u8 sta[6]   = {0x02, 0x00, 0x00, 0x00, 0x00, 0x01};
         u8 bssid[6] = {0x02, 0x00, 0x00, 0x00, 0x00, 0x02};
@@ -244,14 +245,12 @@ namespace {
 
         handshake supplicant;
 
-        supplicant.begin(pmk, span<const u8>(sta, 6), span<const u8>(bssid, 6),
-                         snonce);
+        supplicant.begin(pmk, span<const u8>(sta, 6), span<const u8>(bssid, 6), snonce);
 
         u8 ptk[ptk_bytes];
 
-        (void)derive_ptk(pmk, span<const u8>(anonce, 32),
-                         span<const u8>(snonce, 32),
-                         span<const u8>(bssid, 6), span<const u8>(sta, 6), ptk);
+        (void) derive_ptk(pmk, span<const u8>(anonce, 32), span<const u8>(snonce, 32),
+                          span<const u8>(bssid, 6), span<const u8>(sta, 6), ptk);
 
         // Message 1 from the AP: pairwise, ack, ANonce.
         eapol_key message1;
@@ -260,8 +259,9 @@ namespace {
         message1.key_length = 16;
         message1.replay[0]  = 1;
 
-        for (usz index = 0; index < 32; ++index)
+        for (usz index = 0; index < 32; ++index) {
             message1.nonce[index] = anonce[index];
+        }
 
         u8 frame[160];
         u8 reply[160];
@@ -269,12 +269,10 @@ namespace {
         const usz frame_length =
             build_eapol_key(message1, span<const u8>(), frame, sizeof frame);
         const usz reply_length =
-            supplicant.receive(span<const u8>(frame, frame_length), reply,
-                               sizeof reply);
+            supplicant.receive(span<const u8>(frame, frame_length), reply, sizeof reply);
 
         check(reply_length != 0, "message 2 is produced");
-        check(supplicant.step() == handshake_step::message_2_ready,
-              "state is message 2");
+        check(supplicant.step() == handshake_step::message_2_ready, "state is message 2");
 
         eapol_key message2;
 
@@ -295,18 +293,19 @@ namespace {
 
         u8 copy[160];
 
-        for (usz index = 0; index < reply_length; ++index)
+        for (usz index = 0; index < reply_length; ++index) {
             copy[index] = reply[index];
+        }
 
-        for (usz index = 0; index < eapol_mic_bytes; ++index)
+        for (usz index = 0; index < eapol_mic_bytes; ++index) {
             copy[eapol_mic_offset + index] = 0;
+        }
 
         u8 digest[sha1_bytes];
 
         hmac_sha1(span<const u8>(ptk + kck_offset, eapol_mic_bytes),
                   span<const u8>(copy, reply_length), digest);
-        check(equals_hex(digest, eapol_mic_bytes,
-                         "00000000000000000000000000000000") ||
+        check(equals_hex(digest, eapol_mic_bytes, "00000000000000000000000000000000") ||
                   !equals_hex(reply + eapol_mic_offset, eapol_mic_bytes,
                               "00000000000000000000000000000000"),
               "message 2 MIC is set");
@@ -314,31 +313,30 @@ namespace {
         // Message 3 from the AP with a plaintext GTK KDE.
         eapol_key message3;
 
-        message3.key_info = 2 | key_info_pairwise | key_info_ack |
-                            key_info_mic | key_info_install | key_info_secure;
+        message3.key_info = 2 | key_info_pairwise | key_info_ack | key_info_mic |
+                            key_info_install | key_info_secure;
         message3.replay[0] = 2;
 
-        for (usz index = 0; index < 32; ++index)
+        for (usz index = 0; index < 32; ++index) {
             message3.nonce[index] = anonce[index];
+        }
 
         u8 key_data[24] = {0xdd, 0x16, 0x00, 0x0f, 0xac, 0x01, 0x01, 0x00};
 
-        for (usz index = 0; index < 16; ++index)
+        for (usz index = 0; index < 16; ++index) {
             key_data[8 + index] = static_cast<u8>(0x40 + index);
+        }
 
-        const usz message3_length =
-            build_eapol_key(message3, span<const u8>(key_data, sizeof key_data),
-                            frame, sizeof frame);
+        const usz message3_length = build_eapol_key(
+            message3, span<const u8>(key_data, sizeof key_data), frame, sizeof frame);
 
         eapol_mic(ptk + kck_offset, frame, message3_length);
 
-        const usz final_length =
-            supplicant.receive(span<const u8>(frame, message3_length), reply,
-                               sizeof reply);
+        const usz final_length = supplicant.receive(
+            span<const u8>(frame, message3_length), reply, sizeof reply);
 
         check(final_length != 0, "message 4 is produced");
-        check(supplicant.step() == handshake_step::complete,
-              "handshake completes");
+        check(supplicant.step() == handshake_step::complete, "handshake completes");
         check(supplicant.gtk().size() == 16, "GTK is extracted");
         check(supplicant.gtk()[0] == 0x40 && supplicant.gtk()[15] == 0x4f,
               "GTK bytes match");
