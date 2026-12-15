@@ -43,9 +43,14 @@ namespace astia::udp {
     /// One receive.  `length` is the number of payload bytes copied into the
     /// caller's buffer (or a negative errno); `datagram_length` is the full
     /// datagram size, so a short buffer can report that it truncated.
+    /// `destination` is the IPv4 address the datagram was addressed to and
+    /// `ifindex` the one-based interface it arrived on (0 when unknown).
     struct receive_result {
-        i64 length          = 0;
-        u32 datagram_length = 0;
+        i64          length          = 0;
+        u32          datagram_length = 0;
+        net::address destination{};
+        net::address spec_dst{};
+        u32          ifindex = 0;
     };
 
     /// One UDP socket.  Every operation that can wait on the network is a
@@ -126,15 +131,19 @@ namespace astia::udp {
             datagram*    next = nullptr;
             net::address source_host{};
             net::port    source_port{};
-            u32          length = 0;
-            u8*          data   = nullptr;
+            net::address destination{};
+            net::address spec_dst{};
+            u32          ifindex = 0;
+            u32          length  = 0;
+            u8*          data    = nullptr;
         };
 
         void reset(udp_protocol& owner);
         void release();
 
         void deliver(const net::address& source_host, net::port source_port,
-                     net::packet_view payload);
+                     const net::address& destination, const net::address& spec_dst,
+                     u32 ifindex, net::packet_view payload);
 
         bool      push(datagram* value);
         datagram* pop();

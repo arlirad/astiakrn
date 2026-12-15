@@ -18,6 +18,16 @@ namespace astia::io {
 namespace astia::fs {
     struct unix_control;
 
+    /// IP-level ancillary data: the receiving interface, the local address
+    /// the kernel picked, and the packet's destination address (IPv4, in
+    /// network byte order).  A sendmsg control message carries only the
+    /// first two.
+    struct ip_pktinfo {
+        u32 ifindex  = 0;
+        u32 spec_dst = 0;
+        u32 addr     = 0;
+    };
+
     /// Result of one receive: data length (negative errno on failure), the
     /// sender/peer address, and any passed control message.  A datagram
     /// socket that truncated the copy reports the full datagram length in
@@ -28,6 +38,8 @@ namespace astia::fs {
         mm::shptr<unix_control> control{};
         u32                     flags           = 0;
         u32                     datagram_length = 0;
+        ip_pktinfo              pktinfo{};
+        bool                    has_pktinfo = false;
     };
 
     /// Result of one accept: an installed descriptor or negative errno, plus
@@ -309,7 +321,7 @@ namespace astia::fs {
         virtual core::task<i64>     sendmsg(span<const u8>                 data,
                                             const astia_sockaddr*          destination,
                                             const mm::shptr<unix_control>& control,
-                                            core::cltoken                  token = {},
+                                            const ip_pktinfo& ip, core::cltoken token = {},
                                             bool nonblock = false)                   = 0;
         virtual core::task<message> recvmsg(span<u8> data, core::cltoken token = {}) = 0;
     };

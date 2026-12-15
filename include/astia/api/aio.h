@@ -271,6 +271,14 @@ typedef struct astia_cmsghdr {
     int32_t  cmsg_type;
 } astia_cmsghdr;
 
+/* IP_PKTINFO ancillary payload (SOL_IP / IP_PKTINFO), the same layout as
+ * Linux's struct in_pktinfo.  Addresses are IPv4 in network byte order. */
+typedef struct astia_in_pktinfo {
+    int32_t  ipi_ifindex;
+    uint32_t ipi_spec_dst;
+    uint32_t ipi_addr;
+} astia_in_pktinfo;
+
 typedef struct astia_msghdr {
     void*    control;
     uint32_t controllen;
@@ -293,6 +301,7 @@ ASTIA_STATIC_ASSERT(offsetof(astia_stat, rdev) == 96, "stat rdev ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_spawn) == 40, "spawn ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_sockaddr) == 128, "sockaddr ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_cmsghdr) == 16, "cmsghdr ABI");
+ASTIA_STATIC_ASSERT(sizeof(astia_in_pktinfo) == 12, "in_pktinfo ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_msghdr) == 32, "msghdr ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_reg_buf) == 16, "reg_buf ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_rings) == 64, "rings header ABI");
@@ -447,6 +456,7 @@ enum {
     IP_TTL             = 2,
     IP_HDRINCL         = 3,
     IP_OPTIONS         = 4,
+    IP_PKTINFO         = 8,
     IP_MULTICAST_IF    = 32,
     IP_MULTICAST_TTL   = 33,
     IP_MULTICAST_LOOP  = 34,
