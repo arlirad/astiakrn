@@ -135,9 +135,14 @@ namespace {
         check(hardware.registers[hbus_targ_wrptr / 4] == 2, "write pointer advances");
         check((tfd + tx_queue::tfd_bytes)[3] == 1, "the next TFD is used");
 
+        const u8* bc = dma.storage + tx_queue::region_bc * fake_dma::slot_bytes;
+
+        check(bc[(tx_queue::queue_id * tx_queue::bc_entries + 0) * 4] != 0,
+              "the queued command has a byte-count entry");
+
         queue.reclaim();
-        check(hardware.prph_value(scd_queue_rdptr(tx_queue::queue_id)) == 1,
-              "reclaim advances the scheduler read pointer");
+        check(bc[(tx_queue::queue_id * tx_queue::bc_entries + 0) * 4] == 0,
+              "reclaim clears the byte-count entry");
     }
 
     void test_failure() {

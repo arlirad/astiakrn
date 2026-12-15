@@ -79,7 +79,12 @@ namespace astia::intel8265 {
     }
 
     void tx_queue::reclaim() {
-        _read_ptr = (_read_ptr + 1) & (slots - 1);
+        // Free the TFD the firmware finished with, like iwl_txq_free_tfd().
+        u8* tfd = _tfd_host.data() + _read_ptr * tfd_bytes;
+
+        for (usz index = 0; index < tfd_bytes; ++index) {
+            tfd[index] = 0;
+        }
 
         // Drop the byte-count entries of the reclaimed TFD.
         const usz bc_index = queue_id * bc_entries + _read_ptr;
@@ -92,11 +97,10 @@ namespace astia::intel8265 {
         _bc_host[bc_dup * 4]     = 0;
         _bc_host[bc_dup * 4 + 1] = 0;
 
-        if (!_link.grab_nic_access())
-            return;
+        _read_ptr = (_read_ptr + 1) & (slots - 1);
 
-        _link.write_prph(scd_queue_rdptr(queue_id), _read_ptr);
-        _link.release_nic_access();
+        // The scheduler read pointer is hardware-owned; the driver only
+        // tracks its own read index and clears the byte-count entries.
     }
 
     bool tx_queue::init() {
@@ -138,6 +142,9 @@ namespace astia::intel8265 {
     }
 
     bool tx_queue::start(u32 scd_base) {
+        _write_ptr = 0;
+        _read_ptr  = 0;
+
         if (!_link.grab_nic_access())
             return false;
 

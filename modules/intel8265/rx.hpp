@@ -19,6 +19,22 @@ namespace astia::intel8265 {
         usz       payload_length = 0;
     };
 
+    /// One recorded call of rx_queue::next_frame(), for bring-up logs.
+    enum class rx_event_kind : u8 {
+        empty,
+        invalid,
+        waiting,
+        consumed,
+    };
+
+    struct rx_event {
+        u32           read   = 0;
+        u32           closed = 0;
+        u32           length = 0;
+        u16           needed = 0;
+        rx_event_kind kind   = rx_event_kind::empty;
+    };
+
     /// The 8000-family receive queue: one RBD ring, one status block and a
     /// pool of receive buffers, all in device-visible memory.  This mirrors
     /// iwl_pcie_rx_init() for devices without multi-queue RX.
@@ -50,6 +66,20 @@ namespace astia::intel8265 {
         /// Diagnostics: the index the firmware last closed and one word of a
         /// receive buffer.
         u32 closed_index() const;
+
+        static constexpr usz event_max = 32;
+
+        const rx_event* events() const {
+            return _events;
+        }
+
+        usz event_count() const {
+            return _event_count;
+        }
+
+        void reset_events() {
+            _event_count = 0;
+        }
 
         u32 read_index() const {
             return _read;
@@ -86,6 +116,9 @@ namespace astia::intel8265 {
         span<u8> _buffers_host;
         u64      _buffers_device = 0;
         u32      _read           = 0;
+        u32      _read_seq       = 0;
         u32      _write          = 0;
+        rx_event _events[event_max]{};
+        usz      _event_count = 0;
     };
 } // namespace astia::intel8265

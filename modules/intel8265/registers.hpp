@@ -125,6 +125,8 @@ namespace astia::intel8265 {
 
     // Peripheral registers touched while loading uCode.
     inline constexpr u32 prph_wfpm_gp2          = 0xa030b4;
+    inline constexpr u32 prph_wfmp_mac_addr_0   = 0xa03080;
+    inline constexpr u32 prph_wfmp_mac_addr_1   = 0xa03084;
     inline constexpr u32 prph_release_cpu_reset = 0x300c;
     inline constexpr u32 prph_sb_cpu1_status    = 0xa01e30;
     inline constexpr u32 prph_sb_cpu2_status    = 0xa01e34;
