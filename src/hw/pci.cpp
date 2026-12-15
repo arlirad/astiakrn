@@ -349,8 +349,11 @@ namespace astia::hw {
                      step < resource_limits::abi::pci_capability_count && pointer != 0;
                      ++step) {
                     if (pointer < 0x40 || pointer > 0xfc || (pointer & 3u) != 0 ||
-                        visited[pointer])
-                        return false;
+                        visited[pointer]) {
+                        logs::error("capability list invalid at %x", pointer);
+
+                        break;
+                    }
 
                     visited[pointer] = true;
 
@@ -358,8 +361,11 @@ namespace astia::hw {
                     u8 next = 0;
 
                     if (!read_byte(device.bdf, pointer, id) ||
-                        !read_byte(device.bdf, static_cast<u16>(pointer + 1), next))
-                        return false;
+                        !read_byte(device.bdf, static_cast<u16>(pointer + 1), next)) {
+                        logs::error("capability list read failed at %x", pointer);
+
+                        break;
+                    }
 
                     if (device.capability_count <
                         resource_limits::abi::pci_capability_count)
@@ -379,13 +385,20 @@ namespace astia::hw {
                  step < resource_limits::abi::pci_extended_capability_count &&
                  offset != 0;
                  ++step) {
-                if (offset < ext_cap_start || offset > ext_cap_end || (offset & 3u) != 0)
-                    return false;
+                if (offset < ext_cap_start || offset > ext_cap_end ||
+                    (offset & 3u) != 0) {
+                    logs::error("extended capability list invalid at %x", offset);
+
+                    break;
+                }
 
                 const u32 slot = (offset - ext_cap_start) / 4;
 
-                if (visited[slot])
-                    return false;
+                if (visited[slot]) {
+                    logs::error("extended capability list loops at %x", offset);
+
+                    break;
+                }
 
                 visited[slot] = true;
 
