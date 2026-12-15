@@ -5,7 +5,7 @@
 #include <astia/input/key.hpp>
 
 namespace astia::ps2 {
-    /// The PS/2 mapper's vocabulary is the input core's common key identity:
+    /// The PS/2 decoder's vocabulary is the input core's common key identity:
     /// this driver owns the set-2 to logical-key mapping, nothing else.
     using key       = astia::input::key;
     using key_event = astia::input::key_event;
