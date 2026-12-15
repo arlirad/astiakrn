@@ -426,7 +426,8 @@ namespace astia::net {
             core::task<i64> sendmsg(span<const u8>                     data,
                                     const astia_sockaddr*              destination,
                                     const mm::shptr<fs::unix_control>& control,
-                                    core::cltoken token, bool nonblock) override {
+                                    const fs::ip_pktinfo&, core::cltoken token,
+                                    bool nonblock) override {
                 if (control)
                     co_return -EOPNOTSUPP;
 

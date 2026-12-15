@@ -252,7 +252,10 @@ namespace astia::udp {
         source.port = value->source_port;
 
         const receive_result result{.length          = static_cast<i64>(copied),
-                                    .datagram_length = value->length};
+                                    .datagram_length = value->length,
+                                    .destination     = value->destination,
+                                    .spec_dst        = value->spec_dst,
+                                    .ifindex         = value->ifindex};
 
         delete[] value->data;
         delete value;
@@ -267,7 +270,8 @@ namespace astia::udp {
     }
 
     void socket::deliver(const net::address& source_host, net::port source_port,
-                         net::packet_view payload) {
+                         const net::address& destination, const net::address& spec_dst,
+                         u32 ifindex, net::packet_view payload) {
         if (payload.length > net::datagram_capacity)
             return;
 
@@ -285,6 +289,9 @@ namespace astia::udp {
 
         value->source_host = source_host;
         value->source_port = source_port;
+        value->destination = destination;
+        value->spec_dst    = spec_dst;
+        value->ifindex     = ifindex;
         value->length      = payload.length;
 
         if (payload.length != 0 &&

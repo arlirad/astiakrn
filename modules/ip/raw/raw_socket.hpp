@@ -53,11 +53,18 @@ namespace astia::ip {
                                          core::cltoken token = {}) override;
         core::task<i64> sendmsg(span<const u8> data, const astia_sockaddr* destination,
                                 const mm::shptr<fs::unix_control>& control,
-                                core::cltoken token = {}, bool nonblock = false) override;
+                                const fs::ip_pktinfo& ip, core::cltoken token = {},
+                                bool nonblock = false) override;
         core::task<fs::message> recvmsg(span<u8> data, core::cltoken token = {}) override;
 
         optional<fs::pollable&> as_pollable() override;
         u32                     poll(u32 events, u32 flags) override;
+
+        private:
+        core::task<i64> send_datagram(span<const u8>        data,
+                                      const astia_sockaddr& destination,
+                                      core::cltoken token, bool nonblock,
+                                      const fs::ip_pktinfo* ip);
 
         private:
         struct datagram {

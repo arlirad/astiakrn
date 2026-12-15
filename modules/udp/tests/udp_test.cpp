@@ -222,6 +222,10 @@ namespace {
         assert(std::memcmp(payload, "hello", 5) == 0);
         assert(source.host == address_of(source_ip));
         assert(source.port.value() == 1234);
+        assert(received.destination == address_of(local_ip));
+        assert(received.spec_dst == address_of(local_ip));
+        // The capture link is not a registered device, so it has no wire index.
+        assert(received.ifindex == 0);
 
         assert(socket->try_receive(span<u8>(payload, sizeof payload), source).length ==
                -EAGAIN);
