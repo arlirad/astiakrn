@@ -79,6 +79,8 @@ class rtl8168 final : public astia::net::netdev, public astia::dev::irqable {
 
     astia::rtl8168::chip _chip = astia::rtl8168::chip::unknown;
 
+    static inline bool (*_reset_hook)() = nullptr;
+
     astia::core::spinlock  _process{};
     u32                    _tx_next    = 0;
     u32                    _rx_cursor  = 0;
@@ -114,6 +116,8 @@ class rtl8168 final : public astia::net::netdev, public astia::dev::irqable {
     bool start_auto_negotiation();
 
     bool wait_for_link(u64 timeout_ns);
+
+    int arp_probe(u32 target_ip);
 
     bool phy_write(u8 mii_register, u16 value);
 
