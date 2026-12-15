@@ -41,11 +41,11 @@ namespace astia::dev {
     astia::u32 switched_terminal = ~astia::u32{0};
     astia::u32 switch_count      = 0;
 
-    astia::u32 virtual_terminal_count() {
+    astia::u32 tty_terminal_count() {
         return 4;
     }
 
-    bool virtual_terminal_switch(astia::u32 index) {
+    bool tty_switch_terminal(astia::u32 index) {
         switched_terminal = index;
 
         ++switch_count;
