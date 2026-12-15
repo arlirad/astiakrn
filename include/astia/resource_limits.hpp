@@ -42,8 +42,11 @@ namespace astia::resource_limits {
     }
 
     namespace queue {
-        inline constexpr u32 aio_waiter_buckets    = 32;
-        inline constexpr u32 aio_ring_slots        = abi::aio_ring_slots;
+        inline constexpr u32 aio_waiter_buckets = 32;
+        // Rings are owned by their process and reclaimed with it, so the
+        // queue capacity follows the process limit instead of the smaller
+        // ABI hint.
+        inline constexpr u32 aio_ring_slots        = policy::process_count;
         inline constexpr u32 aio_ring_entries      = abi::aio_ring_entries;
         inline constexpr u32 aio_parked_operations = abi::aio_parked_operations;
         inline constexpr u32 scheduler_runnable    = 32;
