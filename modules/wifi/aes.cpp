@@ -246,6 +246,65 @@ namespace astia::wifi {
         }
     }
 
+    usz aes_wrap(const u8 kek[aes_key_bytes], span<const u8> key, u8* out, usz capacity) {
+        if (key.size() < 16 || key.size() % 8 != 0 || capacity < key.size() + 8)
+            return 0;
+
+        const usz blocks = key.size() / 8;
+
+        u8 a[8] = {0xa6, 0xa6, 0xa6, 0xa6, 0xa6, 0xa6, 0xa6, 0xa6};
+
+        u8 r[64 * 8];
+
+        if (blocks * 8 > sizeof r)
+            return 0;
+
+        for (usz index = 0; index < blocks * 8; ++index) {
+            r[index] = key[index];
+        }
+
+        for (u32 round = 0; round < 6; ++round) {
+            for (usz block = 1; block <= blocks; ++block) {
+                const u32 t = round * static_cast<u32>(blocks) + static_cast<u32>(block);
+                u8        input[16];
+                u8        output[16];
+
+                for (usz index = 0; index < 8; ++index) {
+                    input[index] = a[index];
+                }
+
+                for (usz index = 0; index < 8; ++index) {
+                    input[8 + index] = r[(block - 1) * 8 + index];
+                }
+
+                aes_encrypt(kek, input, output);
+
+                for (usz index = 0; index < 8; ++index) {
+                    a[index] = output[index];
+                }
+
+                a[7] ^= static_cast<u8>(t);
+                a[6] ^= static_cast<u8>(t >> 8);
+                a[5] ^= static_cast<u8>(t >> 16);
+                a[4] ^= static_cast<u8>(t >> 24);
+
+                for (usz index = 0; index < 8; ++index) {
+                    r[(block - 1) * 8 + index] = output[8 + index];
+                }
+            }
+        }
+
+        for (usz index = 0; index < 8; ++index) {
+            out[index] = a[index];
+        }
+
+        for (usz index = 0; index < blocks * 8; ++index) {
+            out[8 + index] = r[index];
+        }
+
+        return key.size() + 8;
+    }
+
     usz aes_unwrap(const u8 kek[aes_key_bytes], span<const u8> wrapped, u8* out,
                    usz capacity) {
         if (wrapped.size() < 16 || wrapped.size() % 8 != 0)

@@ -85,8 +85,13 @@ astia_add_host_unit(
                 -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
                 -I${CMAKE_CURRENT_SOURCE_DIR}
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/wifi_test.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/netlink_stub.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/core.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/hwsim.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/wpa2.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/aes.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/eapol.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/handshake.cpp
         DEPENDS ${ASTIA_WIFI_LOCAL_HEADERS})
 
 add_custom_target(wifi_unit_target ALL DEPENDS ${ASTIA_WIFI_UNIT})
