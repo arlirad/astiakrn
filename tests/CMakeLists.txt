@@ -54,6 +54,20 @@ add_test(NAME astia_filesystem_sources_guard_unit
 set_tests_properties(astia_filesystem_sources_guard_unit PROPERTIES
         LABELS "build;deterministic")
 
+# Module manifests are the only source of the devd device index, so a broken
+# one must fail here rather than at runtime on a device nobody tested.
+add_test(NAME astia_devd_manifests_validate
+        COMMAND ${Python3_EXECUTABLE}
+                ${ASTIA_SOURCE_TREE_ROOT}/tools/devd_manifest.py
+                --modules ${ASTIA_KERNEL_SOURCE_DIR}/modules --check)
+set_tests_properties(astia_devd_manifests_validate PROPERTIES
+        LABELS "build;deterministic")
+add_test(NAME astia_devd_manifest_guard_unit
+        COMMAND ${Python3_EXECUTABLE}
+                ${ASTIA_SOURCE_TREE_ROOT}/tools/test_devd_manifest.py)
+set_tests_properties(astia_devd_manifest_guard_unit PROPERTIES
+        LABELS "build;deterministic")
+
 # The depfile guard registers here, not in modules/, because this directory is
 # processed after the top-level enable_testing(); add_test in modules/ runs
 # before it and never reaches CTest.  The ordering itself is tracked in #37.

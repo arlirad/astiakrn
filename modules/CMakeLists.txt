@@ -16,6 +16,21 @@ if(ASTIA_BUILD_TESTS AND NOT ASTIA_MODULE_QEMU)
             "Astia modules: qemu-system-x86_64 not found; skipping module QEMU tests")
 endif()
 
+# Per-module manifests are validated and compiled into the index devd reads
+# at runtime; devd itself never parses YAML.
+file(GLOB _astia_module_manifests CONFIGURE_DEPENDS
+        ${CMAKE_CURRENT_SOURCE_DIR}/*/module.yaml)
+add_custom_command(
+        OUTPUT ${CMAKE_BINARY_DIR}/modules/devd.index
+        COMMAND ${Python3_EXECUTABLE}
+                ${ASTIA_KERNEL_SOURCE_DIR}/tools/devd_manifest.py
+                --modules ${CMAKE_CURRENT_SOURCE_DIR}
+                --output ${CMAKE_BINARY_DIR}/modules/devd.index
+        DEPENDS ${_astia_module_manifests}
+                ${ASTIA_KERNEL_SOURCE_DIR}/tools/devd_manifest.py
+        COMMENT "Generating devd module index")
+add_custom_target(devd_index ALL DEPENDS ${CMAKE_BINARY_DIR}/modules/devd.index)
+
 add_subdirectory(tests)
 add_subdirectory(devfs)
 add_subdirectory(nvme)
