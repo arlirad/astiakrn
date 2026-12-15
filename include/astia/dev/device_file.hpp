@@ -1,6 +1,7 @@
 #pragma once
 
 #include <astia/core/spinlock.hpp>
+#include <astia/dev/blk/blkdev.hpp>
 #include <astia/dev/blk/cache.hpp>
 #include <astia/dev/device.hpp>
 #include <astia/fs.hpp>
@@ -104,22 +105,11 @@ namespace astia::dev {
             return value != nullptr ? value->name() : nullptr;
         }
 
+        /// Physical location of an offset within this file, when the
+        /// wrapped device is a block device.
+        blk::physical_location locate(u64 offset) const;
+
         private:
-        /// Awaitable block I/O for the coroutine cache: submits through this
-        /// file, shifting the cache's physical offsets back to file offsets
-        /// (a partition window shifts them by its base).
-        struct cache_io final : blk::block_io {
-            cache_io(device_file& owner, u64 shift) : file(owner), base(shift) {}
-
-            core::task<i64> read_block(void* buffer, u32 length, u64 offset,
-                                       core::cltoken token) override;
-            core::task<i64> write_block(const void* buffer, u32 length, u64 offset,
-                                        core::cltoken token) override;
-
-            device_file& file;
-            u64          base;
-        };
-
         friend mm::shptr<device_file> make_device_file(const mm::shptr<device>& device,
                                                        hw::owner_id             owner);
 

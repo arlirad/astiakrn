@@ -5,21 +5,16 @@
 #include <astia/core/wait_queue.hpp>
 #include <astia/io.hpp>
 
+namespace astia::dev {
+    class device_file;
+}
+
+namespace astia::fs {
+    class file;
+}
+
 namespace astia::dev::blk {
     class blkdev;
-
-    /// The aligned block I/O a cache miss or write-back needs.  The file that
-    /// runs the cache coroutine provides it, so the transfer can await the
-    /// device queue instead of blocking inside submit().
-    class block_io {
-        public:
-        virtual ~block_io() = default;
-
-        virtual core::task<i64> read_block(void* buffer, u32 length, u64 offset,
-                                           core::cltoken token)  = 0;
-        virtual core::task<i64> write_block(const void* buffer, u32 length, u64 offset,
-                                            core::cltoken token) = 0;
-    };
 
     /// The write-back cache shared by every block device.
     ///
@@ -32,6 +27,31 @@ namespace astia::dev::blk {
     /// touches another's blocks.
     class cache {
         public:
+        /// Coroutine view of one device through one file.  The file supplies
+        /// the request queue, so a miss or a write-back can await the device
+        /// instead of blocking inside submit().  Obtain it from
+        /// for_device(); it is a stack handle and owns no cache state.
+        class adapter {
+            public:
+            core::task<long> read(void* buffer, u32 length, core::cltoken token = {});
+            core::task<long> write(const void* buffer, u32 length,
+                                   core::cltoken token = {});
+
+            private:
+            friend class cache;
+
+            adapter(cache& owner, blkdev* device, fs::file& target, u64 base,
+                    u64 device_offset)
+                : _owner(owner), _device(device), _target(target), _base(base),
+                  _device_offset(device_offset) {}
+
+            cache&    _owner;
+            blkdev*   _device;
+            fs::file& _target;
+            u64       _base;
+            u64       _device_offset;
+        };
+
         cache()                        = default;
         cache(const cache&)            = delete;
         cache& operator=(const cache&) = delete;
@@ -40,6 +60,11 @@ namespace astia::dev::blk {
 
         /// Cached blocks across all devices.
         static constexpr usz capacity = 64;
+
+        /// Adapter for one offset of a device file: resolves the physical
+        /// device and offset (a partition window shifts them) and hides the
+        /// resulting translation from the caller.
+        adapter for_device(device_file& file, u64 file_offset);
 
         /// Read or write a byte range.  Aligned ranges go straight to the
         /// device after any overlapping cached block is written back;
@@ -53,14 +78,6 @@ namespace astia::dev::blk {
         /// must hand it to the device, and -errno on failure.  Refused from
         /// interrupt context when serving would do device I/O.
         long serve(blkdev& device, io::request& request);
-
-        /// Coroutine forms used by the file path: the same byte-range
-        /// merging, but a miss or write-back is awaited through `io` instead
-        /// of blocking inside submit().
-        core::task<long> read_async(blkdev& device, void* buffer, u32 length, u64 offset,
-                                    block_io& io, core::cltoken token);
-        core::task<long> write_async(blkdev& device, const void* buffer, u32 length,
-                                     u64 offset, block_io& io, core::cltoken token);
 
         /// Write every dirty block of `device` back to it.
         long flush(blkdev& device);
@@ -91,21 +108,27 @@ namespace astia::dev::blk {
             bool    busy       = false;
         };
 
-        long transfer(blkdev& device, void* buffer, u32 length, u64 offset, bool write);
-        long acquire(blkdev& device, u64 index, cached_block*& entry);
-        bool overlapping(blkdev& device, u64 offset, u32 length) const;
-
+        core::task<long> read_async(blkdev& device, void* buffer, u32 length, u64 offset,
+                                    fs::file& io, u64 base, core::cltoken token);
+        core::task<long> write_async(blkdev& device, const void* buffer, u32 length,
+                                     u64 offset, fs::file& io, u64 base,
+                                     core::cltoken token);
         core::task<long> transfer_async(blkdev& device, void* buffer, u32 length,
-                                        u64 offset, bool write, block_io& io,
+                                        u64 offset, bool write, fs::file& io, u64 base,
                                         core::cltoken token);
         core::task<long> acquire_async(blkdev& device, u64 index, cached_block*& entry,
-                                       block_io& io, core::cltoken token);
-        core::task<long> flush_overlapping_async(blkdev& device, u64 offset, u32 length,
-                                                 block_io& io, core::cltoken token);
-        core::task<long> write_back_async(cached_block& entry, block_io& io,
+                                       fs::file& io, u64 base, core::cltoken token);
+        core::task<long> write_back_async(cached_block& entry, fs::file& io, u64 base,
                                           core::cltoken token);
-        long             write_back(cached_block& entry);
-        void             drop(cached_block& entry);
+        core::task<long> flush_overlapping_async(blkdev& device, u64 offset, u32 length,
+                                                 fs::file& io, u64 base,
+                                                 core::cltoken token);
+
+        long transfer(blkdev& device, void* buffer, u32 length, u64 offset, bool write);
+        long acquire(blkdev& device, u64 index, cached_block*& entry);
+        long write_back(cached_block& entry);
+        void drop(cached_block& entry);
+        bool overlapping(blkdev& device, u64 offset, u32 length) const;
 
         mutable core::spinlock _lock;
         core::wait_queue       _waiters;

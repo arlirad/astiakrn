@@ -480,16 +480,16 @@ namespace astia::fs {
 
     core::task<i64> submit_read_batch(file& node, span<const buffer_at> entries,
                                       core::cltoken token, bool nonblock,
-                                      const void* call_context) {
+                                      const void* call_context, bool uncached) {
         return submit_batch(&node, entries, io::direction::input, nonblock, token,
-                            call_context, false);
+                            call_context, uncached);
     }
 
     core::task<i64> submit_write_batch(file& node, span<const buffer_at> entries,
                                        core::cltoken token, bool nonblock,
-                                       const void* call_context) {
+                                       const void* call_context, bool uncached) {
         return submit_batch(&node, entries, io::direction::output, nonblock, token,
-                            call_context, false);
+                            call_context, uncached);
     }
 
     core::task<i64> file::submit_readv(span<const buffer> buffers, u64 offset,

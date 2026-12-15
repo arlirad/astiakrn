@@ -3,6 +3,8 @@
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/dev/blk/blkdev.hpp>
 #include <astia/dev/blk/cache.hpp>
+#include <astia/dev/device_file.hpp>
+#include <astia/fs/file.hpp>
 
 #include <new>
 
@@ -20,6 +22,42 @@ namespace astia::dev::blk {
     cache& cache::shared() {
         return shared_cache;
     }
+
+    namespace {
+        core::task<i64> submit_block_read(fs::file& target, u64 base, void* buffer,
+                                          u32 length, u64 offset, core::cltoken token) {
+            if (offset < base)
+                co_return static_cast<i64>(-EINVAL);
+
+            fs::buffer_at entry{buffer, length, offset - base};
+
+            auto result = co_await fs::submit_read_batch(
+                target, span<const fs::buffer_at>(&entry, 1), token, false, nullptr,
+                true);
+
+            if (!result)
+                co_return static_cast<i64>(error_errno(result.error));
+
+            co_return result.value;
+        }
+
+        core::task<i64> submit_block_write(fs::file& target, u64 base, const void* buffer,
+                                           u32 length, u64 offset, core::cltoken token) {
+            if (offset < base)
+                co_return static_cast<i64>(-EINVAL);
+
+            fs::buffer_at entry{const_cast<void*>(buffer), length, offset - base};
+
+            auto result = co_await fs::submit_write_batch(
+                target, span<const fs::buffer_at>(&entry, 1), token, false, nullptr,
+                true);
+
+            if (!result)
+                co_return static_cast<i64>(error_errno(result.error));
+
+            co_return result.value;
+        }
+    } // namespace
 
     long cache::read(blkdev& device, void* buffer, u32 length, u64 offset) {
         const u32 block_size = device.block_size();
@@ -483,7 +521,8 @@ namespace astia::dev::blk {
     }
 
     core::task<long> cache::read_async(blkdev& device, void* buffer, u32 length,
-                                       u64 offset, block_io& io, core::cltoken token) {
+                                       u64 offset, fs::file& io, u64 base,
+                                       core::cltoken token) {
         const u32 block_size = device.block_size();
 
         if (block_size == 0 || offset > device.size_bytes() ||
@@ -495,22 +534,23 @@ namespace astia::dev::blk {
 
         if ((offset % block_size) == 0 && (length % block_size) == 0) {
             auto flushed =
-                co_await flush_overlapping_async(device, offset, length, io, token);
+                co_await flush_overlapping_async(device, offset, length, io, base, token);
             if (!flushed)
                 co_return static_cast<long>(error_errno(flushed.error));
 
             if (flushed.value < 0)
                 co_return flushed.value;
 
-            auto result = co_await io.read_block(buffer, length, offset, token);
+            auto result =
+                co_await submit_block_read(io, base, buffer, length, offset, token);
             if (!result)
                 co_return static_cast<long>(error_errno(result.error));
 
             co_return static_cast<long>(result.value);
         }
 
-        auto result =
-            co_await transfer_async(device, buffer, length, offset, false, io, token);
+        auto result = co_await transfer_async(device, buffer, length, offset, false, io,
+                                              base, token);
         if (!result)
             co_return static_cast<long>(error_errno(result.error));
 
@@ -518,7 +558,8 @@ namespace astia::dev::blk {
     }
 
     core::task<long> cache::write_async(blkdev& device, const void* buffer, u32 length,
-                                        u64 offset, block_io& io, core::cltoken token) {
+                                        u64 offset, fs::file& io, u64 base,
+                                        core::cltoken token) {
         const u32 block_size = device.block_size();
 
         if (block_size == 0 || offset > device.size_bytes() ||
@@ -530,14 +571,15 @@ namespace astia::dev::blk {
 
         if ((offset % block_size) == 0 && (length % block_size) == 0) {
             auto flushed =
-                co_await flush_overlapping_async(device, offset, length, io, token);
+                co_await flush_overlapping_async(device, offset, length, io, base, token);
             if (!flushed)
                 co_return static_cast<long>(error_errno(flushed.error));
 
             if (flushed.value < 0)
                 co_return flushed.value;
 
-            auto result = co_await io.write_block(buffer, length, offset, token);
+            auto result =
+                co_await submit_block_write(io, base, buffer, length, offset, token);
             if (!result)
                 co_return static_cast<long>(error_errno(result.error));
 
@@ -545,7 +587,7 @@ namespace astia::dev::blk {
         }
 
         auto result = co_await transfer_async(device, const_cast<void*>(buffer), length,
-                                              offset, true, io, token);
+                                              offset, true, io, base, token);
         if (!result)
             co_return static_cast<long>(error_errno(result.error));
 
@@ -553,7 +595,7 @@ namespace astia::dev::blk {
     }
 
     core::task<long> cache::transfer_async(blkdev& device, void* buffer, u32 length,
-                                           u64 offset, bool write, block_io& io,
+                                           u64 offset, bool write, fs::file& io, u64 base,
                                            core::cltoken token) {
         auto* bytes = static_cast<u8*>(buffer);
 
@@ -573,8 +615,8 @@ namespace astia::dev::blk {
             const u32 chunk    = left < room ? left : room;
 
             if (write && in_block == 0 && chunk == block_size) {
-                auto flushed =
-                    co_await flush_overlapping_async(device, position, chunk, io, token);
+                auto flushed = co_await flush_overlapping_async(device, position, chunk,
+                                                                io, base, token);
                 if (!flushed)
                     co_return done == 0 ? static_cast<long>(error_errno(flushed.error))
                                         : static_cast<long>(done);
@@ -582,8 +624,8 @@ namespace astia::dev::blk {
                 if (flushed.value < 0)
                     co_return done == 0 ? flushed.value : static_cast<long>(done);
 
-                auto written =
-                    co_await io.write_block(bytes + done, chunk, position, token);
+                auto written = co_await submit_block_write(io, base, bytes + done, chunk,
+                                                           position, token);
                 if (!written)
                     co_return done == 0 ? static_cast<long>(error_errno(written.error))
                                         : static_cast<long>(done);
@@ -595,7 +637,7 @@ namespace astia::dev::blk {
 
             cached_block* entry = nullptr;
 
-            auto loaded = co_await acquire_async(device, index, entry, io, token);
+            auto loaded = co_await acquire_async(device, index, entry, io, base, token);
 
             if (!loaded)
                 co_return static_cast<long>(error_errno(loaded.error));
@@ -627,8 +669,8 @@ namespace astia::dev::blk {
                 continue;
 
             if (write) {
-                auto flushed =
-                    co_await flush_overlapping_async(device, position, chunk, io, token);
+                auto flushed = co_await flush_overlapping_async(device, position, chunk,
+                                                                io, base, token);
                 if (!flushed)
                     co_return done == 0 ? static_cast<long>(error_errno(flushed.error))
                                         : static_cast<long>(done);
@@ -644,7 +686,7 @@ namespace astia::dev::blk {
     }
 
     core::task<long> cache::acquire_async(blkdev& device, u64 index, cached_block*& entry,
-                                          block_io& io, core::cltoken token) {
+                                          fs::file& io, u64 base, core::cltoken token) {
         const u32 block_size = device.block_size();
 
         while (true) {
@@ -729,7 +771,7 @@ namespace astia::dev::blk {
             }
 
             if (todo == step::write_back) {
-                auto result = co_await write_back_async(*target, io, token);
+                auto result = co_await write_back_async(*target, io, base, token);
                 if (!result)
                     co_return static_cast<long>(error_errno(result.error));
 
@@ -757,8 +799,8 @@ namespace astia::dev::blk {
                     co_return -ENOMEM;
                 }
 
-                auto result = co_await io.read_block(target->data, block_size,
-                                                     index * block_size, token);
+                auto result = co_await submit_block_read(
+                    io, base, target->data, block_size, index * block_size, token);
 
                 arch::interrupt_spinlock_guard guard(_lock);
 
@@ -786,13 +828,13 @@ namespace astia::dev::blk {
         }
     }
 
-    core::task<long> cache::write_back_async(cached_block& entry, block_io& io,
+    core::task<long> cache::write_back_async(cached_block& entry, fs::file& io, u64 base,
                                              core::cltoken token) {
         const u64 block      = entry.block;
         const u32 block_size = entry.block_size;
 
-        auto result =
-            co_await io.write_block(entry.data, block_size, block * block_size, token);
+        auto result = co_await submit_block_write(io, base, entry.data, block_size,
+                                                  block * block_size, token);
 
         arch::interrupt_spinlock_guard guard(_lock);
 
@@ -809,7 +851,7 @@ namespace astia::dev::blk {
     }
 
     core::task<long> cache::flush_overlapping_async(blkdev& device, u64 offset,
-                                                    u32 length, block_io& io,
+                                                    u32 length, fs::file& io, u64 base,
                                                     core::cltoken token) {
         if (length == 0)
             co_return 0;
@@ -868,12 +910,47 @@ namespace astia::dev::blk {
                 continue;
             }
 
-            auto result = co_await write_back_async(*target, io, token);
+            auto result = co_await write_back_async(*target, io, base, token);
             if (!result)
                 co_return static_cast<long>(error_errno(result.error));
 
             if (result.value < 0)
                 co_return result.value;
         }
+    }
+
+    cache::adapter cache::for_device(device_file& file, u64 file_offset) {
+        const physical_location where = file.locate(file_offset);
+
+        if (where.device == nullptr)
+            return adapter(*this, nullptr, file, 0, 0);
+
+        return adapter(*this, where.device, file, where.offset - file_offset,
+                       where.offset);
+    }
+
+    core::task<long> cache::adapter::read(void* buffer, u32 length, core::cltoken token) {
+        if (_device == nullptr)
+            co_return -EINVAL;
+
+        auto result = co_await _owner.read_async(*_device, buffer, length, _device_offset,
+                                                 _target, _base, token);
+        if (!result)
+            co_return static_cast<long>(error_errno(result.error));
+
+        co_return result.value;
+    }
+
+    core::task<long> cache::adapter::write(const void* buffer, u32 length,
+                                           core::cltoken token) {
+        if (_device == nullptr)
+            co_return -EINVAL;
+
+        auto result = co_await _owner.write_async(*_device, buffer, length,
+                                                  _device_offset, _target, _base, token);
+        if (!result)
+            co_return static_cast<long>(error_errno(result.error));
+
+        co_return result.value;
     }
 } // namespace astia::dev::blk
