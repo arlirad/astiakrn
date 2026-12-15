@@ -78,6 +78,7 @@ if(ASTIA_BUILD_TESTS)
             rtl8139_teardown_target
             rtl8139_start_target
             rtl8168_unit_target
+            rtl8168_start_target
             rtl8168_module
             ps2_controller_unit_target
             ps2_scancode_unit_target

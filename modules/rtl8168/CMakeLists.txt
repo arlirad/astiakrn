@@ -71,8 +71,29 @@ astia_add_host_unit(
 
 add_custom_target(rtl8168_unit_target ALL DEPENDS ${ASTIA_RTL8168_UNIT})
 
+set(ASTIA_RTL8168_START_UNIT ${CMAKE_CURRENT_BINARY_DIR}/rtl8168_start_unit)
+astia_add_host_unit(
+        OUTPUT ${ASTIA_RTL8168_START_UNIT}
+        COMPILE_OPTIONS
+                -std=c++20 -Wall -Wextra -Werror -pedantic
+                -ffunction-sections -fdata-sections
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${CMAKE_CURRENT_SOURCE_DIR}
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/rtl8168_start_test.cpp
+        LINK_OPTIONS -Wl,--gc-sections
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/rtl8168.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/rtl8168.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/rtl8168_protocol.hpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/netdev.hpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/mm/dma_buffer.hpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/hw/pci.hpp)
+add_custom_target(rtl8168_start_target ALL DEPENDS ${ASTIA_RTL8168_START_UNIT})
+
 if(ASTIA_BUILD_TESTS)
     add_test(NAME rtl8168_protocol_unit COMMAND ${ASTIA_RTL8168_UNIT})
     astia_add_test_label(rtl8168_protocol_unit "module;rtl8168;host;deterministic")
     astia_add_test_label(rtl8168_protocol_unit "sanitizer-host")
+    add_test(NAME rtl8168_start_unit COMMAND ${ASTIA_RTL8168_START_UNIT})
+    astia_add_test_label(rtl8168_start_unit "module;rtl8168;host;deterministic;start")
+    astia_add_test_label(rtl8168_start_unit "sanitizer-host")
 endif()
