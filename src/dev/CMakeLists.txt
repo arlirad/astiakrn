@@ -10,6 +10,7 @@ add_library(dev STATIC
         chr/tty/pty_vfs.cpp
         chr/tty/virtual_tty.cpp
         chr/tty/virtual_tty_register.cpp
+        chr/tty/virtual_terminal.cpp
         chr/tty/psf_font.cpp
         chr/tty/framebuffer_renderer.cpp
         chr/tty/framebuffer_console.cpp
