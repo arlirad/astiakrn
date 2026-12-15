@@ -1308,7 +1308,11 @@ namespace {
             // being lost between the check and the halt.
             if (msix_active && astia::arch::cpu::check_interrupts() &&
                 !astia::arch::cpu::in_interrupt()) {
-                constexpr unsigned halt_window = 4096;
+                // Each halt returns on the next interrupt: the completion
+                // itself, or the periodic LAPIC tick that bounds the wait
+                // when the completion is routed elsewhere.  A short window
+                // keeps a dead device on the same timeout budget as before.
+                constexpr unsigned halt_window = 32;
 
                 for (unsigned spin = 0; spin < halt_window; ++spin) {
                     astia::arch::cpu::nointerrupts();
