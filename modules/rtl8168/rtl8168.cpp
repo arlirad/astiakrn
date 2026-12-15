@@ -77,6 +77,9 @@ bool rtl8168::physical_address_ok(u64 physical) const {
 }
 
 bool rtl8168::reset_hardware() {
+    if (_reset_hook != nullptr)
+        return _reset_hook();
+
     _registers.ref(_registers.command) = astia::rtl8168::command_reset;
 
     for (u32 spin = 0; spin < 1000000; ++spin) {
@@ -268,17 +271,9 @@ bool rtl8168::wait_phy_idle(u32 offset) {
 }
 
 bool rtl8168::phy_write(u8 mii_register, u16 value) {
-    if (_chip == astia::rtl8168::chip::rtl8168h) {
-        _registers.ref(_registers.gphy_ocp) =
-            astia::rtl8168::phy_ocp_write_value(mii_register, value);
-
-        const bool done = wait_phy_idle(0xb8);
-
-        phy_settle();
-
-        return done;
-    }
-
+    // The classic PHYAR window answers on both generations.  The 8168G/H
+    // OCP path (GPHY_OCP) additionally needs the paged-access bring-up, so it
+    // stays in the protocol header for later.
     _registers.ref(_registers.phy_access) =
         astia::rtl8168::phyar_write_value(mii_register, value);
 
@@ -290,20 +285,6 @@ bool rtl8168::phy_write(u8 mii_register, u16 value) {
 }
 
 u16 rtl8168::phy_read(u8 mii_register) {
-    if (_chip == astia::rtl8168::chip::rtl8168h) {
-        _registers.ref(_registers.gphy_ocp) =
-            astia::rtl8168::phy_ocp_read_value(mii_register);
-
-        if (!wait_phy_idle(0xb8))
-            return 0xffffu;
-
-        const u16 value = static_cast<u16>(_registers.ref(_registers.gphy_ocp) & 0xffffu);
-
-        phy_settle();
-
-        return value;
-    }
-
     _registers.ref(_registers.phy_access) =
         astia::rtl8168::phyar_read_value(mii_register);
 
@@ -365,6 +346,131 @@ bool rtl8168::wait_for_link(u64 timeout_ns) {
     }
 
     return link_up();
+}
+
+int rtl8168::arp_probe(u32 target_ip) {
+    // The descriptor block has a spare tail after both rings; use it as the
+    // DMA source of the probe frame instead of allocating another buffer.
+    constexpr u32 frame_offset = tx_descriptor_bytes + rx_descriptor_bytes;
+    constexpr u32 frame_length = 42;
+
+    auto* frame = static_cast<astia::u8*>(_descriptor_dma.data()) + frame_offset;
+
+    const u32 mac_low  = _registers.ref(_registers.id0);
+    const u16 mac_high = _registers.ref(_registers.id4);
+
+    for (u32 index = 0; index < 6; ++index) {
+        frame[index] = 0xff;
+    } // broadcast
+
+    for (u32 index = 0; index < 6; ++index) {
+        const astia::u8 value =
+            index < 4 ? static_cast<astia::u8>(mac_low >> (8 * index))
+                      : static_cast<astia::u8>(mac_high >> (8 * (index - 4)));
+
+        frame[6 + index]  = value; // source
+        frame[22 + index] = value; // sender hardware address
+    }
+
+    frame[12] = 0x08;
+    frame[13] = 0x06; // ARP
+
+    const auto store16 = [&](u32 offset, u16 value) {
+        frame[offset]     = static_cast<astia::u8>(value);
+        frame[offset + 1] = static_cast<astia::u8>(value >> 8);
+    };
+
+    store16(14, 1);      // ethernet
+    store16(16, 0x0800); // ipv4
+
+    frame[18] = 6;
+    frame[19] = 4;
+
+    store16(20, 1); // request
+
+    for (u32 index = 0; index < 4; ++index) {
+        frame[28 + index] = 0;
+    } // sender protocol address 0.0.0.0 (probe)
+
+    for (u32 index = 0; index < 6; ++index) {
+        frame[32 + index] = 0;
+    }
+
+    for (u32 index = 0; index < 4; ++index) {
+        frame[38 + index] = static_cast<astia::u8>(target_ip >> (8 * (3 - index)));
+    }
+
+    auto* tx_ring = tx_descriptors();
+
+    const u32 tx_index = _tx_next;
+
+    tx_ring[tx_index].address_low  = low32(_descriptor_dma.physical() + frame_offset);
+    tx_ring[tx_index].address_high = high32(_descriptor_dma.physical() + frame_offset);
+    tx_ring[tx_index].opts2        = 0;
+
+    astia::atomic_thread_fence(astia::memory_order::seq_cst);
+
+    tx_ring[tx_index].opts1 = astia::rtl8168::tx_descriptor_opts1(frame_length);
+
+    _registers.ref(_registers.tx_poll) = astia::rtl8168::tx_poll_normal_priority;
+
+    bool replied = false;
+
+    for (u32 spin = 0; spin < 10000 && !replied; ++spin) {
+        auto* rx_ring = rx_descriptors();
+
+        for (u32 drained = 0; drained < rx_ring_limit; ++drained) {
+            const u32 index = _rx_cursor;
+
+            asm volatile("" ::: "memory");
+
+            const u32 opts1 = rx_ring[index].opts1.get();
+
+            if (!astia::rtl8168::descriptor_completed(opts1))
+                break;
+
+            astia::atomic_thread_fence(astia::memory_order::seq_cst);
+
+            const u32 length = astia::rtl8168::rx_length(opts1);
+
+            if (!astia::rtl8168::rx_failed(opts1) && length >= frame_length) {
+                const astia::u8* data = rx_buffer(index);
+
+                const bool is_arp   = data[12] == 0x08 && data[13] == 0x06;
+                const bool is_reply = is_arp && data[20] == 0x02 && data[21] == 0x00;
+                const bool from_target =
+                    is_arp && ((static_cast<astia::u32>(data[28]) << 24) |
+                               (static_cast<astia::u32>(data[29]) << 16) |
+                               (static_cast<astia::u32>(data[30]) << 8) |
+                               static_cast<astia::u32>(data[31])) == target_ip;
+
+                if (is_reply && from_target)
+                    replied = true;
+            }
+
+            ++_rx_packets;
+            dispatch_rx(index, length);
+
+            rx_ring[index].opts1 = astia::rtl8168::rx_descriptor_opts1(
+                astia::rtl8168::rx_buffer_size,
+                index + 1 == astia::rtl8168::rx_descriptor_count);
+            _rx_cursor = (index + 1u) % astia::rtl8168::rx_descriptor_count;
+        }
+
+        for (u32 wait = 0; wait < 5000; ++wait) {
+            asm volatile("pause");
+        }
+    }
+
+    const bool transmitted =
+        astia::rtl8168::descriptor_completed(tx_ring[tx_index].opts1);
+
+    tx_ring[tx_index] = {};
+
+    rtl8168_logs::info("arp probe %x: tx done=%d reply=%d", target_ip,
+                       transmitted ? 1 : 0, replied ? 1 : 0);
+
+    return replied ? 0 : -5;
 }
 
 bool rtl8168::link_up() {
@@ -811,6 +917,9 @@ int rtl8168::selftest() {
     rtl8168_logs::info("rx packets=%u dropped=%u bmsr=%x anlpar=%x link=%d", _rx_packets,
                        _rx_dropped, phy_read(astia::rtl8168::mii_bmsr),
                        phy_read(astia::rtl8168::mii_anlpar), linked ? 1 : 0);
+
+    if (linked)
+        (void) arp_probe(192u << 24 | 168u << 16 | 0u << 8 | 1u); // 192.168.0.1
 
     // The PHY must answer a standard MII identification read.
     const u16 phy_id = phy_read(astia::rtl8168::mii_phyid2);
