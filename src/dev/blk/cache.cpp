@@ -64,7 +64,16 @@ namespace astia::dev::blk {
         if (block_size == 0)
             return -EINVAL;
 
-        if ((offset % block_size) == 0 && (length % block_size) == 0) {
+        const bool aligned = (offset % block_size) == 0 && (length % block_size) == 0;
+
+        // The merge and the write-back do synchronous block I/O.  Interrupt
+        // context cannot wait for a completion it may have to deliver
+        // itself; refuse there instead of blocking.
+        if (arch::cpu::in_interrupt() &&
+            (!aligned || overlapping(device, offset, length)))
+            return -EAGAIN;
+
+        if (aligned) {
             const long flushed = flush_overlapping(device, offset, length);
             if (flushed < 0)
                 return flushed;
@@ -83,7 +92,14 @@ namespace astia::dev::blk {
         if (block_size == 0)
             return -EINVAL;
 
-        if ((offset % block_size) == 0 && (length % block_size) == 0) {
+        const bool aligned = (offset % block_size) == 0 && (length % block_size) == 0;
+
+        // As in read(): no synchronous device I/O from interrupt context.
+        if (arch::cpu::in_interrupt() &&
+            (!aligned || overlapping(device, offset, length)))
+            return -EAGAIN;
+
+        if (aligned) {
             const long flushed = flush_overlapping(device, offset, length);
             if (flushed < 0)
                 return flushed;
