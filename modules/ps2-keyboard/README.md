@@ -1,8 +1,9 @@
 # PS/2 keyboard module
 
 This module owns the first 8042 keyboard port, decodes untranslated set-2
-scan codes, applies a private US layout and modifier/lock state, and forwards
-mapped terminal bytes through `astia::module::tty_input_write` into ttv0.
+scan codes into the input core's device-neutral key events, and submits them
+through `astia::input::submit()`. The kernel input core owns the US layout,
+modifier and lock state, typematic repeat and the tty sink into ttv0.
 
 It is loaded as an ET_REL member of the boot initrd. There is no kernel init
 step and no `hw::drivers` or filesystem registration for this device.
@@ -23,8 +24,8 @@ kernel owns the lifetime reference:
 - If the claim fails, no reference or handler is retained. If bring-up fails
   after the claim, `route.release()` masks IRQ1, retries unregistering the
   route, drops the kernel's reference, and the image is left clean.
-- All controller, decoder, keymap and modifier state is `static constinit`
-  and lives for the system lifetime.
+- All controller and decoder state is `static constinit`, as is the input
+  device handle, and it lives for the system lifetime.
 
 The module never releases the route because IRQ1 remains registered for the
 system lifetime. Close waiters that become ready in interrupt context are
@@ -75,21 +76,25 @@ address space active.
 ## Input scope
 
 The decoder covers set-2 make/break, `E0`/`E1` prefixes, Pause, PrintScreen,
-fake shifts and error recovery. The keymap covers US letters, digits,
-punctuation, modifiers, caps lock, terminal control bytes, navigation,
-function keys and the keypad.
+fake shifts and error recovery, and maps them onto the input core's logical key
+IDs (`astia::input::key`). Modifiers are reported as ordinary press/release
+events, left and right distinct; caps lock is reported as a lock key and
+toggled by the core.
 
-Backspace maps to `0x7f`, Enter to `CR`, and Ctrl combinations to their
-control bytes. Dead keys, international layouts and media keys are out of
+The module emits events only. Layout, caps/num lock interpretation, keypad
+overlay, terminal control bytes, navigation and function-key sequences, xterm
+modifier chords and typematic repeat all belong to the input core
+(`docs/7/input.md`). Dead keys, international layouts and media keys are out of
 scope for this slice.
 
 ## Tests
 
 Host units cover the fake 8042 controller ordering/configuration/self-test,
 ACK/RESEND/BAT ordering and bounds, protocol-response separation, the guarded
-port window, set-2 decoding, keymap/modifier behavior and error recovery.
+port window, set-2 decoding, normalized event emission and error recovery.
+Keymap and repeat behavior is covered by the kernel input tests.
 `tests/check-imports.sh` validates that the module imports only the approved
-public platform/sink/log symbols.
+public platform, input and log symbols.
 
 `astia_ps2_keyboard_qemu` builds a GRUB Multiboot2 ISO with the module and a
 ttv0 reader in the initrd, boots it with `qemu-system-x86_64`, waits for the

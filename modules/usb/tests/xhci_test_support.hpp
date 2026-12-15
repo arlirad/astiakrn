@@ -244,6 +244,10 @@ namespace astia::core {
             return false;
         }
 
+        bool disarm_timer(void*) {
+            return false;
+        }
+
         bool quiesce_timer(void*) {
             return false;
         }
@@ -270,6 +274,10 @@ namespace astia::arch {
     }
 
     u64 timer_ticks() {
+        return 0;
+    }
+
+    u64 timer_ns() {
         return 0;
     }
 } // namespace astia::arch
