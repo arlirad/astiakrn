@@ -1,3 +1,4 @@
+#include "mapping.hpp"
 #include "scancode.hpp"
 #include "support/test.hpp"
 #include <initializer_list>
@@ -21,6 +22,13 @@ namespace {
         }
 
         return events;
+    }
+
+    key map_set2(astia::u8 value, bool extended) {
+        using astia::ps2::set2_code;
+        using set2_mapper = astia::mapper<key, set2_code>;
+
+        return set2_mapper::from(set2_code{value, extended}).value_or(key::none);
     }
 } // namespace
 
@@ -289,4 +297,23 @@ ASTIA_TEST(set2_error_recovery_never_leaves_break_state) {
 
     ASTIA_CHECK(events.size() == 1);
     ASTIA_CHECK(events[0].code == key::a && events[0].pressed);
+}
+
+ASTIA_TEST(set2_mapper_covers_normal_extended_and_aliases) {
+    using astia::ps2::set2_code;
+    using set2_mapper = astia::mapper<key, set2_code>;
+
+    ASTIA_CHECK(map_set2(0x1C, false) == key::a);
+    ASTIA_CHECK(map_set2(0x75, false) == key::keypad_8);
+    ASTIA_CHECK(map_set2(0x75, true) == key::up);
+    ASTIA_CHECK(map_set2(0x1C, true) == key::keypad_enter);
+
+    // The keypad navigation aliases are intentional: with NumLock off the
+    // keypad sends the same extended codes as the navigation cluster.
+    ASTIA_CHECK(map_set2(0x47, true) == key::home);
+    ASTIA_CHECK(map_set2(0x6C, true) == key::home);
+
+    const set2_code unmapped{0xE0, false};
+
+    ASTIA_CHECK(!set2_mapper::from(unmapped));
 }

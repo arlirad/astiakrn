@@ -9,6 +9,7 @@ set(ASTIA_USB_ABI_HEADERS
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/input/device.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/input/event.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/input/key.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/mapping.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/proc/thread.hpp)
 
@@ -31,6 +32,7 @@ astia_add_module_object(
                 ${CMAKE_CURRENT_SOURCE_DIR}/ncm.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/xhci.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/mmio_width.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/mapping.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/usb_bus.hpp
                 ${ASTIA_USB_ABI_HEADERS}
         COMMENT "Compiling USB xHCI foundation loadable module")
@@ -58,6 +60,7 @@ astia_add_module_object(
                 ${CMAKE_CURRENT_SOURCE_DIR}/ncm.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/xhci.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/mmio_width.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/mapping.hpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/usb_bus.hpp
                 ${ASTIA_USB_ABI_HEADERS}
         COMMENT "Compiling USB xHCI rollback test module")

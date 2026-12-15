@@ -12,8 +12,12 @@ using namespace astia::usb::hid;
 using namespace astia::usb::xhci;
 using namespace astia::usb::xhci;
 
+using astia::mapper;
 using astia::input::event_sink;
 using astia::input::key;
+
+using modifier_mapper = mapper<key, modifier_bit>;
+using usage_mapper    = mapper<key, usage>;
 
 namespace {
     bool match(const device_model&, const interface_model& interface) {
@@ -420,6 +424,43 @@ int main() {
     assert(
         parse_configuration_descriptor(bad_hid, sizeof bad_hid, malformed_configuration)
             .error == parse_error::bad_length);
+
+    assert(usage_mapper::from(usage{0x04}).value_or(key::none) == key::a);
+    assert(usage_mapper::from(usage{0x1e}).value_or(key::none) == key::digit_1);
+    assert(usage_mapper::from(usage{0x27}).value_or(key::none) == key::digit_0);
+    assert(usage_mapper::from(usage{0x28}).value_or(key::none) == key::enter);
+    assert(usage_mapper::from(usage{0x4f}).value_or(key::none) == key::right);
+    assert(usage_mapper::from(usage{0x62}).value_or(key::none) == key::keypad_0);
+    assert(!usage_mapper::from(usage{0x00}));
+
+    // Every supported usage maps to a distinct logical key: the keypad and
+    // the main keys stay separate.
+    for (unsigned code = 0; code < 256; ++code) {
+        const key mapped =
+            usage_mapper::from(usage{static_cast<uint8_t>(code)}).value_or(key::none);
+
+        if (mapped == key::none)
+            continue;
+
+        for (unsigned other = code + 1; other < 256; ++other) {
+            const key other_mapped =
+                usage_mapper::from(usage{static_cast<uint8_t>(other)})
+                    .value_or(key::none);
+
+            if (other_mapped == key::none)
+                continue;
+
+            assert(other_mapped != mapped);
+        }
+    }
+
+    assert(modifier_mapper::from(modifier_bit{0}).value_or(key::none) == key::left_ctrl);
+    assert(modifier_mapper::from(modifier_bit{1}).value_or(key::none) == key::left_shift);
+    assert(modifier_mapper::from(modifier_bit{2}).value_or(key::none) == key::left_alt);
+    assert(modifier_mapper::from(modifier_bit{4}).value_or(key::none) == key::right_ctrl);
+    assert(modifier_mapper::from(modifier_bit{5}).value_or(key::none) ==
+           key::right_shift);
+    assert(!modifier_mapper::from(modifier_bit{8}));
 
     keyboard_capture capture{};
 

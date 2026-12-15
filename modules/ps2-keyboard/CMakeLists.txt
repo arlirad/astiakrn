@@ -12,9 +12,11 @@ set(ASTIA_PS2_ABI_HEADERS
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/dev/capabilities.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/input/device.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/input/event.hpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/input/key.hpp)
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/input/key.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/mapping.hpp)
 
 set(ASTIA_PS2_LOCAL_HEADERS
+        ${CMAKE_CURRENT_SOURCE_DIR}/mapping.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/ps2_controller.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/scancode.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/ps2_keyboard.hpp
