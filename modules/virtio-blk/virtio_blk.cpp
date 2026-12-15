@@ -670,7 +670,7 @@ namespace {
             if (!quiesce_safe) {
                 quarantine(pending, pending.request);
 
-                if (pending.io != nullptr && pending.io->device_state() != nullptr)
+                if (pending.io != nullptr && pending.io->device().owner != nullptr)
                     pending.io->wake();
 
                 return;
@@ -679,7 +679,7 @@ namespace {
             pending.hardware_done = true;
 
             if (pending.io != nullptr) {
-                if (pending.io->device_state() != nullptr)
+                if (pending.io->device().owner != nullptr)
                     pending.io->wake();
             }
             else {
@@ -929,7 +929,7 @@ namespace {
             if (!pending.hardware_done)
                 quarantine(pending, pending.request);
 
-            if (pending.io != nullptr && pending.io->device_state() != nullptr)
+            if (pending.io != nullptr && pending.io->device().owner != nullptr)
                 pending.io->wake();
 
             return 0;
@@ -1236,7 +1236,7 @@ namespace {
                         pending.hardware_done = true;
 
                         if (pending.io != nullptr &&
-                            pending.io->device_state() != nullptr)
+                            pending.io->device().owner != nullptr)
                             pending.io->wake();
                     }
                 }
@@ -1262,7 +1262,7 @@ namespace {
                 else
                     quarantine(pending, pending.request);
 
-                if (pending.io->device_state() != nullptr)
+                if (pending.io->device().owner != nullptr)
                     pending.io->wake();
 
                 return 0;
@@ -1313,7 +1313,7 @@ namespace {
                 pending.completed     = true;
                 pending.hardware_done = true;
 
-                if (pending.io->device_state() != nullptr)
+                if (pending.io->device().owner != nullptr)
                     pending.io->wake();
 
                 return 0;
@@ -1323,7 +1323,7 @@ namespace {
             pending.completed     = true;
             pending.hardware_done = true;
 
-            if (pending.io->device_state() != nullptr)
+            if (pending.io->device().owner != nullptr)
                 pending.io->wake();
 
             return 0;
@@ -1357,7 +1357,7 @@ namespace {
             }
 
             if (retain && (pending.hardware_done || pending.quarantined) &&
-                pending.io->device_state() != nullptr)
+                pending.io->device().owner != nullptr)
                 pending.io->wake();
 
             return 0;
@@ -1383,7 +1383,7 @@ namespace {
 
         long resume_async(astia::io::request& io) {
             if (poll_async(io) < 0) {
-                io.device_state(nullptr);
+                io.device().owner = nullptr;
 
                 return -5;
             }
@@ -1393,7 +1393,7 @@ namespace {
             if (!complete_async(io, result))
                 return 0;
 
-            io.device_state(nullptr);
+            io.device().owner = nullptr;
 
             return result;
         }
@@ -1433,15 +1433,15 @@ namespace {
             const long valid = validate_request(request);
             if (valid != 0)
                 return valid;
-            if (request.device_state() == this)
+            if (request.device().owner == this)
                 return _owner.resume_async(request);
 
-            if (request.device_state() != nullptr)
+            if (request.device().owner != nullptr)
                 return -16;
-            request.device_state(this);
-            const int result = _owner.submit_async(request);
+            request.device().owner = this;
+            const int result       = _owner.submit_async(request);
             if (result < 0) {
-                request.device_state(nullptr);
+                request.device().owner = nullptr;
 
                 return result;
             }
