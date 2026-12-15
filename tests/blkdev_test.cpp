@@ -1,4 +1,5 @@
 #include <astia/api/errno.h>
+#include <astia/arch/cpu.hpp>
 #include <astia/dev/blk/blkdev.hpp>
 
 #include "test.hpp"
@@ -267,4 +268,26 @@ ASTIA_TEST(blkdev_concurrent_writes_across_cache_capacity) {
     for (unsigned block = 0; block < blocks; ++block) {
         ASTIA_CHECK(device.storage_[block * 2] == static_cast<astia::u8>(block + 1));
     }
+}
+
+ASTIA_TEST(blkdev_refuses_unaligned_io_in_interrupt_context) {
+    writable_blkdev device;
+
+    char buffer[1] = {'a'};
+
+    astia::arch::cpu::interrupt_enter();
+
+    const long refused_write = device.write(buffer, sizeof buffer, 1);
+    const long refused_read  = device.read(buffer, sizeof buffer, 1);
+
+    astia::arch::cpu::interrupt_exit();
+
+    ASTIA_CHECK(refused_write == -EAGAIN);
+    ASTIA_CHECK(refused_read == -EAGAIN);
+
+    // Interrupt context never started the merge: the same request is served
+    // once the interrupt returns.
+    ASTIA_CHECK(device.write(buffer, sizeof buffer, 1) == 1);
+    ASTIA_CHECK(device.read(buffer, sizeof buffer, 1) == 1);
+    ASTIA_CHECK(device.storage_[1] == 'a');
 }
