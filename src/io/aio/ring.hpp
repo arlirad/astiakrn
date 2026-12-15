@@ -210,12 +210,12 @@ namespace astia::io::aio::ring {
 
     /// The ring registered under `index`, or nullptr.  Readers walk the
     /// RCU registry, so the lookup is lock-free.
-    ring_slot*       slot_at(u32 index);
-    extern ring_lock g_ring_pool_lock;
+    mm::shptr<ring_slot> slot_at(u32 index);
+    extern ring_lock     g_ring_pool_lock;
 
-    astia_rings* rings_of(const ring_slot& slot);
-    ring_slot*   slot_of(const astia_rings* ring);
-    bool         ring_layout_ok(const ring_slot& slot, const astia_rings* ring);
+    astia_rings*         rings_of(const ring_slot& slot);
+    mm::shptr<ring_slot> slot_of(const astia_rings* ring);
+    bool                 ring_layout_ok(const ring_slot& slot, const astia_rings* ring);
 
     long map_ring_for_user(ring_slot& slot, u32 index, proc::process* owner, u64* out);
     void unmap_ring_user(ring_slot& slot, proc::process* owner);
@@ -324,6 +324,10 @@ namespace astia::io::aio::ring {
     void publish_waiter_hint(const ring_slot& slot, u32 park_index, const fs::file* key);
     void snapshot_waiters(const fs::file* key,
                           bool (&indexed)[slot_count][parked_slot_count]);
+
+    /// Drop a cleared ring from the registry and release its id; the
+    /// slot is freed once its last reference goes.  Caller holds the pool lock.
+    void retire(u32 index);
 
     long setup(u32 entries, u32 flags, astia_rings** out);
     long destroy(astia_rings* ring);
