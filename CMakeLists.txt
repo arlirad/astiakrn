@@ -100,8 +100,8 @@ if (NOT CMAKE_BUILD_TYPE)
 endif ()
 
 # Architecture selection
-set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, mips, riscv64")
-set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 mips riscv64)
+set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, mips, mips64, riscv64")
+set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 mips mips64 riscv64)
 
 # Platform/Boot selection (can be overridden)
 set(PLATFORM "virt" CACHE STRING "Target platform: virt, pc")
@@ -126,6 +126,12 @@ elseif (ARCH STREQUAL "mips")
         message(FATAL_ERROR
                 "Unsupported MIPS kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
                 "the supported MIPS target is ARCH=mips, PLATFORM=malta, BOOT=malta")
+    endif ()
+elseif (ARCH STREQUAL "mips64")
+    if (NOT PLATFORM STREQUAL "malta" OR NOT BOOT STREQUAL "malta")
+        message(FATAL_ERROR
+                "Unsupported MIPS64 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
+                "the supported MIPS64 target is ARCH=mips64, PLATFORM=malta, BOOT=malta")
     endif ()
 elseif (NOT ARCH STREQUAL "x86_64" OR NOT BOOT STREQUAL "virt")
     message(FATAL_ERROR

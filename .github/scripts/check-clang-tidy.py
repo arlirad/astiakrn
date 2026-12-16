@@ -17,9 +17,14 @@ UNSUPPORTED_PREFIXES = (
     "src/arch/aarch64/",
     "src/boot/aarch64-virt/",
     "src/plat/aarch64-virt/",
+    # The CI compile database is the x86_64 kernel configuration, so the
+    # standalone MIPS Malta bring-up sources have no entries either.
     "src/arch/mips/",
     "src/boot/mips-malta/",
     "src/plat/mips-malta/",
+    "src/arch/mips64/",
+    "src/boot/malta/",
+    "src/plat/malta/",
     "src/arch/riscv64/",
     "src/boot/riscv64-virt/",
     "src/plat/riscv64-virt/",
