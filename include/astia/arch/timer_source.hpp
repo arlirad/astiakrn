@@ -32,13 +32,17 @@ namespace astia::arch {
             /// their own registers.
             void* context = nullptr;
             /// Monotonic counter in the port's normalized units.  It never
-            /// resets the underlying hardware counter.
+            /// resets the underlying hardware counter.  It must return one
+            /// consistent value: a 32-bit port reading a wider counter retries
+            /// high/low/high instead of returning a torn read.
             u64 (*counter)(void* context) = nullptr;
             /// One-shot arm for `relative_ticks` (> 0).  May reload the counter
             /// and may acknowledge the interrupt, so callers re-read counter()
             /// afterwards.  Runs with the timer interrupt masked or in exception
             /// context: it must not lock or allocate.  nullptr = no one-shot.
             /// A port must not treat 0 as disarm; the policy never passes 0.
+            /// It writes only bits inside counter_mask: a compare register may
+            /// carry a control bit outside the count field.
             void (*arm)(void* context, u64 relative_ticks) = nullptr;
             /// Optional acknowledgement for read-to-ack sources.  When the port
             /// needs it, call it before arm().
