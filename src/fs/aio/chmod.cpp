@@ -24,9 +24,10 @@ namespace astia::io::aio::operations {
     };
 
     struct chmod : handler<chmod, opcode::chmod, chmod_view> {
-        static core::task<aio_result>
-        invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               chmod_view view, [[maybe_unused]] core::cltoken token) noexcept {
+        static core::task<aio_result> invoke([[maybe_unused]] ring::ring_slot& slot,
+                                             [[maybe_unused]] astia_rings*     ring,
+                                             chmod_view                        view,
+                                             core::cltoken token) noexcept {
             auto* current = proc::current_process();
             if (current == nullptr)
                 co_return -ESRCH;
@@ -99,7 +100,8 @@ namespace astia::io::aio::operations {
 
             fs::events::chmod_checked::emit(resolved);
 
-            auto result = co_await fs::chmod_verified(resolved, checked, requested.value);
+            auto result =
+                co_await fs::chmod_verified(resolved, checked, requested.value, token);
 
             co_return static_cast<i32>(result ? result.value : error_errno(result.error));
         }
