@@ -79,6 +79,7 @@ namespace astia::intel8265 {
         bool collect_alive(alive_data& out);
         void log_device_state(const char* tag);
         void log_power_state(const char* tag);
+        void log_scd_state(const char* tag);
         bool read_nvm(u16 section, u16 offset, u16 length, span<u8> out,
                       u16& response_offset, u16& returned, u16& section_size,
                       u16& status);
