@@ -1,0 +1,120 @@
+#include <astia/arch/page_map.hpp>
+#include <astia/boot/armv7/fdt.hpp>
+#include <astia/common.hpp>
+
+#include "../../dev/console.hpp"
+#include "board.hpp"
+#include "cpu.hpp"
+#include "gicv2.hpp"
+#include "mmu.hpp"
+#include "pl011.hpp"
+
+extern "C" char __vector_table[];
+
+extern "C" void kmain_entry(void* start_info);
+
+namespace {
+    using namespace astia::plat::armv7_virt;
+
+    constexpr astia::u32 pl011_tx_full   = 1u << 5;
+    constexpr astia::u32 pl011_fr_offset = 0x18;
+
+    class pl011_console_backend final : public astia::dev::console_backend {
+        public:
+        explicit pl011_console_backend(astia::u64 base) : base_(base) {}
+
+        bool write_byte(astia::u8 byte) override {
+            auto* data = reinterpret_cast<volatile astia::u32*>(base_);
+            auto* status =
+                reinterpret_cast<volatile astia::u32*>(base_ + pl011_fr_offset);
+
+            for (astia::u32 spin = 0; spin < 1000000; ++spin) {
+                if ((*status & pl011_tx_full) == 0)
+                    break;
+            }
+
+            *data = byte;
+
+            return true;
+        }
+
+        private:
+        astia::u64 base_ = 0;
+    };
+
+    pl011_console_backend console_backend{pl011_base};
+
+    /// True only when the hint points into RAM and the FDT magic is there.
+    bool fdt_at(astia::u64 address) {
+        if (address == 0 || (address & 7u) != 0 || address < ram_base ||
+            address >= ram_base + ram_window)
+            return false;
+
+        const auto* bytes = reinterpret_cast<const astia::u8*>(address);
+
+        const astia::u64 magic = (static_cast<astia::u64>(bytes[0]) << 24) |
+                                 (static_cast<astia::u64>(bytes[1]) << 16) |
+                                 (static_cast<astia::u64>(bytes[2]) << 8) |
+                                 static_cast<astia::u64>(bytes[3]);
+
+        return magic == 0xd00dfeedull;
+    }
+} // namespace
+
+// Generic kernel entry for the ARMv7 port: prepare the boot environment the
+// generic graph assumes, then hand over to kmain_entry.  The path grows
+// toward the full init sequence; reaching kmain is the first milestone.
+extern "C" [[noreturn]] void
+astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_id, astia::u32 entry_r0) {
+    (void) machine_id;
+    (void) entry_r0;
+
+    const astia::u64 dtb_base = fdt_at(dtb_hint) ? dtb_hint : ram_base;
+
+    astia::boot::armv7::virt::boot_info info{};
+
+    const astia::boot::armv7::fdt::error parse_error = astia::boot::armv7::fdt::parse(
+        reinterpret_cast<const astia::u8*>(dtb_base), 0x100000,
+        astia::boot::armv7::fdt::console_policy{pl011_base,
+                                                static_cast<astia::u32>(pl011_size)},
+        info);
+
+    if (parse_error != astia::boot::armv7::fdt::error::none) {
+        while (true) {
+            astia::arch::armv7::cpu::halt();
+        }
+    }
+
+    astia::plat::armv7_virt::pl011_uart console{info.console.base};
+
+    console.initialize(static_cast<astia::u32>(pl011_clock));
+
+    // Identity-map every device section below RAM and the RAM window above it.
+    if (!astia::arch::armv7::mmu::enable_identity(
+            static_cast<astia::u32>(ram_base),
+            static_cast<astia::u32>(ram_base + ram_window))) {
+        while (true) {
+            astia::arch::armv7::cpu::halt();
+        }
+    }
+
+    astia::arch::armv7::cpu::install_vector_base(__vector_table);
+
+    if (!astia::arch::armv7::gicv2::initialize(
+            static_cast<astia::u32>(info.gic_distributor.base),
+            static_cast<astia::u32>(info.gic_cpu_interface.base))) {
+        while (true) {
+            astia::arch::armv7::cpu::halt();
+        }
+    }
+
+    (void) astia::dev::register_console("/dev/ttyS0", &console_backend);
+
+    console.write_line("ASTIA ARMV7 GENERIC: ENTERING KMAIN");
+
+    kmain_entry(nullptr);
+
+    while (true) {
+        astia::arch::armv7::cpu::halt();
+    }
+}

@@ -17,14 +17,16 @@ set(ASTIA_DEVFS_MODULE_BLOB ${CMAKE_CURRENT_BINARY_DIR}/devfs_resident_blob.cpp)
 if(EXISTS "${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp")
     set(ASTIA_DEVFS_MODULE_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/devfs_resident.o)
 
+    # A custom command passes each variable as one argument: split the flag
+    # string so the compiler sees the individual options.
+    separate_arguments(_astia_mod_cxx_flags NATIVE_COMMAND "${CMAKE_CXX_FLAGS}")
+
     add_custom_command(
             OUTPUT ${ASTIA_DEVFS_MODULE_OBJECT}
             COMMAND ${CMAKE_CXX_COMPILER}
-                    -std=c++20 -ffreestanding -fno-builtin -fno-pic -fno-pie
-                    -fno-exceptions -fno-rtti -fno-threadsafe-statics
-                    -fno-stack-protector -fno-omit-frame-pointer
+                    -std=c++20
+                    ${_astia_mod_cxx_flags}
                     ${_astia_mod_arch_flags}
-                    -fno-asynchronous-unwind-tables -fno-use-cxa-atexit
                     -Wall -Wextra -Werror -pedantic
                     -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                     
