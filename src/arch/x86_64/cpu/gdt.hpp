@@ -1,10 +1,11 @@
 #pragma once
 
+#include <astia/arch/x86/descriptor.hpp>
 #include <astia/common.hpp>
 
 namespace astia::arch::x86_64 {
-    inline constexpr u16 kernel_code_selector = 0x08;
-    inline constexpr u16 kernel_data_selector = 0x10;
+    inline constexpr u16 kernel_code_selector = x86::descriptor::kernel_code_selector;
+    inline constexpr u16 kernel_data_selector = x86::descriptor::kernel_data_selector;
     inline constexpr u16 user_data_selector   = 0x1B;
     inline constexpr u16 user_code_selector   = 0x23;
     inline constexpr u16 tss_selector         = 0x28;

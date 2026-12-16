@@ -1,4 +1,5 @@
 #include <astia/arch/entropy.hpp>
+#include <astia/arch/x86/cpuid.hpp>
 
 namespace astia::arch {
     namespace {
@@ -10,23 +11,13 @@ namespace astia::arch {
         cpu_random_capabilities cpu_random() {
             cpu_random_capabilities capabilities{};
 
-            u32 eax = 1;
-            u32 ebx = 0;
-            u32 ecx = 0;
-            u32 edx = 0;
+            const x86::cpuid_result leaf1 = x86::cpuid(1);
 
-            asm volatile("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
+            capabilities.rdrand = (leaf1.ecx & (1u << 30)) != 0;
 
-            capabilities.rdrand = (ecx & (1u << 30)) != 0;
+            const x86::cpuid_result leaf7 = x86::cpuid(7);
 
-            eax = 7;
-            ebx = 0;
-            ecx = 0;
-            edx = 0;
-
-            asm volatile("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
-
-            capabilities.rdseed = (ebx & (1u << 18)) != 0;
+            capabilities.rdseed = (leaf7.ebx & (1u << 18)) != 0;
 
             return capabilities;
         }

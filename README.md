@@ -112,6 +112,14 @@ returns before the generic kernel graph. See
 [`docs/aarch64-virt-boot.md`](../docs/aarch64-virt-boot.md) for the stage
 boundary and remaining gaps.
 
+The i686 target is the QEMU `pc` early-boot stage
+(`ARCH=i686 PLATFORM=pc BOOT=pc`), configured with
+`cmake/toolchain-i686-pc.cmake` (Clang targeting `i686-unknown-elf`, LLD). It
+builds the self-contained `astia_i686_bringup` image from `src/arch/i686`,
+`src/plat/i686-pc`, and `src/boot/i686-pc`, then returns before the generic
+kernel graph. See [`docs/i686-pc-boot.md`](../docs/i686-pc-boot.md) for the
+Multiboot1 boot-path decision, the stage scope, and remaining gaps.
+
 The separate `-DASTIA_EXPERIMENTAL_AARCH64=ON` option exposes a compile-only
 probe for the architecture stubs; it requires an AArch64 compiler in
 `ASTIA_AARCH64_CXX_COMPILER` and builds the opt-in target
