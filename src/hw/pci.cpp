@@ -690,8 +690,12 @@ namespace astia::hw {
 
                     ++found;
 
-                    mm::shptr<hw::device_info> candidate =
-                        mm::shptr<hw::device_info>::borrowed(added.get());
+                    // Owning, not borrowed: a device waiting for a driver
+                    // is kept by a weak reference, which can only track the
+                    // lifetime of a real control block.
+                    mm::shptr<hw::device_info> candidate(
+                        static_cast<mm::shptr<pci_device_info>&&>(added));
+
                     hw::device_handle handle{};
 
                     (void) co_await drivers().bind_device(

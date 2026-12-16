@@ -2782,8 +2782,7 @@ namespace astia::usb::xhci {
                 if (!function_node_)
                     return false;
 
-                auto candidate = astia::mm::shptr<astia::hw::device_info>::borrowed(
-                    function_node_.get());
+                astia::mm::shptr<astia::hw::device_info> candidate(function_node_);
 
                 const astia::i64 bound = astia::hw::drivers().bind_device_sync(
                     static_cast<astia::mm::shptr<astia::hw::device_info>&&>(candidate),
