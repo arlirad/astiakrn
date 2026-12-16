@@ -24,7 +24,12 @@ namespace astia::arch::ppc::tlb {
         constexpr u32 minimum_size_log2 = 12;
         constexpr u32 maximum_size_log2 = 30;
 
-        u32 next_entry = 0;
+        /// Software mirror of the entries this port wrote.  The e500 TLB has
+        /// no portable way to walk it back, so the registry is the authority
+        /// for "what did we map" (and the hardware is the authority for what
+        /// is live).
+        mapping installed[entry_count]{};
+        bool    installed_used[entry_count]{};
 
         u32 log2_of(u64 value) {
             u32 result = 0;
@@ -38,9 +43,6 @@ namespace astia::arch::ppc::tlb {
     } // namespace
 
     bool map(const window& value) {
-        if (next_entry >= entry_count)
-            return false;
-
         if (value.size == 0)
             return true;
 
@@ -60,7 +62,19 @@ namespace astia::arch::ppc::tlb {
             (value.physical & (value.size - 1)) != 0)
             return false;
 
-        const u32 entry = next_entry++;
+        u32 entry = entry_count;
+
+        for (u32 index = 0; index < entry_count; ++index) {
+            if (!installed_used[index]) {
+                entry = index;
+
+                break;
+            }
+        }
+
+        if (entry == entry_count)
+            return false;
+
         const u32 tsize = exponent - mas1_size_offset;
 
         write_spr<624>(mas0_tlbsel_tlb1 | (entry << mas0_esel_shift));
@@ -73,6 +87,9 @@ namespace astia::arch::ppc::tlb {
         write_spr<944>(static_cast<u32>(value.physical >> 32));
 
         asm volatile("tlbwe" : : : "memory");
+
+        installed[entry] = {value.effective, value.physical, value.size, value.device};
+        installed_used[entry] = true;
 
         return true;
     }
@@ -111,8 +128,53 @@ namespace astia::arch::ppc::tlb {
         return true;
     }
 
+    bool lookup(u64 effective, mapping& result) {
+        for (u32 index = 0; index < entry_count; ++index) {
+            if (!installed_used[index])
+                continue;
+
+            const mapping& entry = installed[index];
+
+            if (effective >= entry.effective &&
+                effective - entry.effective < entry.size) {
+                result = entry;
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    bool unmap(u64 effective) {
+        for (u32 index = 0; index < entry_count; ++index) {
+            if (!installed_used[index] || installed[index].effective != effective)
+                continue;
+
+            // MAS0 selects the entry, MAS1[V]=0 invalidates it.
+            write_spr<624>(mas0_tlbsel_tlb1 | (index << mas0_esel_shift));
+            write_spr<625>(0);
+
+            asm volatile("tlbwe" : : : "memory");
+
+            installed[index]      = {};
+            installed_used[index] = false;
+
+            return true;
+        }
+
+        return false;
+    }
+
     u32 used_entries() {
-        return next_entry;
+        u32 count = 0;
+
+        for (bool used : installed_used) {
+            if (used)
+                ++count;
+        }
+
+        return count;
     }
 
     void synchronize() {

@@ -5,25 +5,37 @@
 
 #include "board.hpp"
 #include "cpu.hpp"
+#include "early_boot.hpp"
 #include "exception.hpp"
+#include "platform.hpp"
 #include "timer.hpp"
 #include "tlb.hpp"
+
+#if defined(ASTIA_PPC_GENERIC)
+#include "console.hpp"
+#endif
 
 namespace astia::boot::ppc::fdt {
     virt::error parse(const u8* blob, u32 window_size, virt::boot_info& info);
 }
 
+extern "C" void kmain_entry(void* start_info);
+
 namespace {
     using namespace astia::plat::ppc_e500;
 
     constexpr astia::u32 dtb_window_size = 0x00200000;
-    constexpr astia::u32 proof_ticks     = 5;
 
     astia::hw::uart16550* console = nullptr;
 
+    volatile astia::u32 fault_dump[8]{};
+
+#if !defined(ASTIA_PPC_GENERIC)
+    constexpr astia::u32 proof_ticks = 5;
+
     astia::u32          timer_reload = 0;
     volatile astia::u32 timer_ticks  = 0;
-    volatile astia::u32 fault_dump[8]{};
+#endif
 
     /// Pre-console fault record: the UART is not reachable until the TLB is
     /// programmed, so an early fault leaves its cause in RAM for the monitor.
@@ -50,6 +62,7 @@ namespace {
         return astia::core::be<astia::u32>::load(bytes) == 0xd00dfeed;
     }
 
+#if !defined(ASTIA_PPC_GENERIC)
     void timer_handler(astia::arch::ppc::exception_frame&) {
         timer_ticks = timer_ticks + 1;
 
@@ -64,6 +77,7 @@ namespace {
         else
             astia::arch::ppc::timer::acknowledge(timer_reload);
     }
+#endif
 
     void fault_reporter(const astia::arch::ppc::exception_frame& frame) {
         if (console == nullptr)
@@ -91,7 +105,78 @@ namespace {
         uart.write_hex(value.size, 9);
         uart.write_line("");
     }
+
+#if defined(ASTIA_PPC_GENERIC)
+    /// Diagnostic console from the first generic-kernel instruction: the
+    /// NS16550 is already mapped, so kernel log output does not wait for the
+    /// dev subsystem's tty driver.
+    class early_console_backend final : public astia::dev::console_backend {
+        public:
+        explicit early_console_backend(astia::hw::uart16550& uart) : uart_(uart) {}
+
+        bool write_byte(astia::u8 byte) override {
+            const char text[2] = {static_cast<char>(byte), '\0'};
+
+            uart_.write(text);
+
+            return true;
+        }
+
+        private:
+        astia::hw::uart16550& uart_;
+    };
+
+    astia::boot::boot_info generic_info;
+    bool                   generic_heap_available = false;
+
+    /// Translate the ppce500 FDT handoff into the bootloader-agnostic boot
+    /// info.  The heap window is carved out of the usable RAM region so the
+    /// frame allocator and the heap never own the same frames; the DTB is
+    /// loader-owned boot data the allocator must keep.
+    void publish_generic_info(const astia::boot::ppc::virt::boot_info& info,
+                              astia::u32                               dtb_address) {
+        namespace early = astia::boot::ppc::virt::early;
+
+        generic_info = {};
+
+        const astia::u64 ram_base = info.memory[0].base;
+        const astia::u64 ram_size = info.memory[0].size;
+        const astia::u64 heap_end = early::heap_base + early::heap_bytes;
+
+        if (ram_base <= early::heap_base && heap_end <= ram_base + ram_size) {
+            generic_info.memory.try_add(ram_base, early::heap_base - ram_base,
+                                        astia::mm::memory_type::usable);
+            generic_info.memory.try_add(early::heap_base, early::heap_bytes,
+                                        astia::mm::memory_type::reserved);
+            generic_info.memory.try_add(heap_end, ram_base + ram_size - heap_end,
+                                        astia::mm::memory_type::usable);
+
+            generic_heap_available = true;
+        }
+        else {
+            generic_info.memory.try_add(ram_base, ram_size,
+                                        astia::mm::memory_type::usable);
+
+            generic_heap_available = false;
+        }
+
+        if (info.dtb_size != 0)
+            generic_info.boot_data = {dtb_address, info.dtb_size};
+    }
+#endif
 } // namespace
+
+#if defined(ASTIA_PPC_GENERIC)
+namespace astia::boot::ppc::virt::early {
+    const astia::boot::boot_info& info() {
+        return generic_info;
+    }
+
+    bool heap_available() {
+        return generic_heap_available;
+    }
+} // namespace astia::boot::ppc::virt::early
+#endif
 
 extern "C" void astia_ppc_early_main(astia::u32 dtb_hint) {
     using namespace astia::boot::ppc::virt;
@@ -200,12 +285,32 @@ extern "C" void astia_ppc_early_main(astia::u32 dtb_hint) {
     uart.write_hex(ppc_tlb::used_entries(), 2);
     uart.write_line("");
 
+    ppc_timer::set_frequency(info.timebase_hz);
+
     astia::arch::ppc::install_vectors();
     astia::arch::ppc::set_fault_reporter(fault_reporter);
+    uart.write_line("ASTIA PPC BOOT: EXCEPTION VECTORS");
+
+#if defined(ASTIA_PPC_GENERIC)
+    // Hand the NS16550 window to the platform pio bus before the generic
+    // 16550 tty driver initializes, then enter the generic kernel.
+    astia::plat::ppc_e500::set_console_base(uart_base);
+
+    publish_generic_info(info, dtb_hint);
+
+    early_console_backend early_console{uart};
+
+    astia::dev::register_console("/dev/console", &early_console);
+
+    uart.write_line("ASTIA PPC BOOT: GENERIC KERNEL");
+
+    kmain_entry(nullptr);
+
+    astia::arch::ppc::halt();
+#else
     astia::arch::ppc::set_handler(
         static_cast<astia::u32>(astia::arch::ppc::exception_number::decrementer),
         timer_handler);
-    uart.write_line("ASTIA PPC BOOT: EXCEPTION VECTORS");
 
     // Roughly 15 ms at the ppce500 timebase.  A shift avoids the 32-bit
     // divide helper in the purely diagnostic interval computation.
@@ -229,4 +334,5 @@ extern "C" void astia_ppc_early_main(astia::u32 dtb_hint) {
 
     ppc_timer::disable_external_interrupt();
     astia::arch::ppc::halt();
+#endif
 }

@@ -293,6 +293,9 @@ typedef struct astia_reg_buf {
     uint32_t resv;
 } astia_reg_buf;
 
+// The ring ABI below is the 64-bit userspace layout.  A 32-bit port compiles
+// the kernel against it but publishes no ABI (see <astia/api/syscalls.h>).
+#if !defined(ASTIA_API_32BIT)
 ASTIA_STATIC_ASSERT(sizeof(astia_timespec) == 16, "timespec ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_dirent) == 272, "dirent ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_iovec) == 16, "iovec ABI");
@@ -322,6 +325,7 @@ ASTIA_STATIC_ASSERT(offsetof(astia_sq_ring, head) == 0, "sq head line");
 ASTIA_STATIC_ASSERT(offsetof(astia_sq_ring, tail) == 64, "sq tail line");
 ASTIA_STATIC_ASSERT(offsetof(astia_cq_ring, head) == 0, "cq head line");
 ASTIA_STATIC_ASSERT(offsetof(astia_cq_ring, tail) == 64, "cq tail line");
+#endif // ASTIA_API_32BIT
 
 /* ------------------------------------------------------------------ */
 /* opcodes — append-only after the OP_SPAWN removal; this tree owns      */
