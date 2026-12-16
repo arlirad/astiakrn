@@ -130,23 +130,30 @@ namespace astia::ext4 {
 #endif
 
         core::task<long> mkdir(const char*                    path,
-                               const fs::creation_attributes& attributes) override;
+                               const fs::creation_attributes& attributes,
+                               core::cltoken                  token = {}) override;
         core::task<long> symlink(const char* target, const char* path,
-                                 const fs::creation_attributes& attributes) override;
-        core::task<long> link(const char* old_path, const char* new_path) override;
-        core::task<long> chmod(const char*          path,
-                               fs::file_permissions permissions) override;
-        core::task<long> chown(const char* path, uid_t uid, gid_t gid) override;
-        core::task<long> unlink(const char* path, bool directory) override;
-        core::task<long> unlink_verified(const char* path, bool directory,
-                                         u64 inode) override;
-        core::task<long> rename(const char* old_path, const char* new_path) override;
+                                 const fs::creation_attributes& attributes,
+                                 core::cltoken                  token = {}) override;
+        core::task<long> link(const char* old_path, const char* new_path,
+                              core::cltoken token = {}) override;
+        core::task<long> chmod(const char* path, fs::file_permissions permissions,
+                               core::cltoken token = {}) override;
+        core::task<long> chown(const char* path, uid_t uid, gid_t gid,
+                               core::cltoken token = {}) override;
+        core::task<long> unlink(const char* path, bool directory,
+                                core::cltoken token = {}) override;
+        core::task<long> unlink_verified(const char* path, bool directory, u64 inode,
+                                         core::cltoken token = {}) override;
+        core::task<long> rename(const char* old_path, const char* new_path,
+                                core::cltoken token = {}) override;
         core::task<long> rename_verified(const char* old_path, const char* new_path,
-                                         u64 inode) override;
+                                         u64 inode, core::cltoken token = {}) override;
         core::task<long> chmod_verified(const char* path, u64 inode,
-                                        fs::file_permissions permissions) override;
-        core::task<long> chown_verified(const char* path, u64 inode, uid_t uid,
-                                        gid_t gid) override;
+                                        fs::file_permissions permissions,
+                                        core::cltoken        token = {}) override;
+        core::task<long> chown_verified(const char* path, u64 inode, uid_t uid, gid_t gid,
+                                        core::cltoken token = {}) override;
         core::task<mm::shptr<fs::open_file>> open(const char* path, u32 flags,
                                                   long*         error = nullptr,
                                                   core::cltoken token = {}) override;
@@ -214,7 +221,8 @@ namespace astia::ext4 {
                                                  core::cltoken token);
         core::task<long> finish_async(long result);
         core::task<long> resolve_parent_async(const char* path, inode_record& parent,
-                                              char name[256]) const;
+                                              char          name[256],
+                                              core::cltoken token = {}) const;
         core::task<long> deinline_async(inode_record& node);
         core::task<long> do_chmod_node_async(inode_record&        node,
                                              fs::file_permissions permissions);

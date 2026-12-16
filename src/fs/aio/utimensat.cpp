@@ -70,9 +70,10 @@ namespace astia::io::aio::operations {
     };
 
     struct utimensat : handler<utimensat, opcode::utimensat, utimensat_view> {
-        static core::task<aio_result>
-        invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               utimensat_view view, [[maybe_unused]] core::cltoken token) noexcept {
+        static core::task<aio_result> invoke([[maybe_unused]] ring::ring_slot& slot,
+                                             [[maybe_unused]] astia_rings*     ring,
+                                             utimensat_view                    view,
+                                             core::cltoken token) noexcept {
             // A null path is the futimens form: dirfd is then the open file.
             const bool by_fd = view.address() == 0;
 
@@ -101,7 +102,6 @@ namespace astia::io::aio::operations {
 
             if (by_fd) {
                 auto mapped_fd = mapper<fd_t>::from(view.dirfd());
-
                 if (!mapped_fd)
                     co_return -EBADF;
 
@@ -205,7 +205,7 @@ namespace astia::io::aio::operations {
             }
 
             auto result =
-                co_await fs::touch_path(resolved, requested.value, follow_final);
+                co_await fs::touch_path(resolved, requested.value, follow_final, token);
 
             co_return static_cast<i32>(result ? result.value : error_errno(result.error));
         }

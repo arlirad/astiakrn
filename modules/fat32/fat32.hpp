@@ -608,23 +608,27 @@ namespace astia::fat {
         fs::file_timestamps node_timestamps(const char* path) const override;
 
         core::task<long> mkdir(const char*                    path,
-                               const fs::creation_attributes& attributes) override;
+                               const fs::creation_attributes& attributes,
+                               core::cltoken                  token = {}) override;
         long             mkdir_sync(const char*                    path,
                                     const fs::creation_attributes& attributes) override;
 
-        core::task<long> unlink(const char* path, bool directory) override;
-        core::task<long> unlink_verified(const char* path, bool directory,
-                                         u64 inode) override;
+        core::task<long> unlink(const char* path, bool directory,
+                                core::cltoken token = {}) override;
+        core::task<long> unlink_verified(const char* path, bool directory, u64 inode,
+                                         core::cltoken token = {}) override;
         long             unlink_sync(const char* path, bool directory) override;
 
-        core::task<long> rename(const char* old_path, const char* new_path) override;
+        core::task<long> rename(const char* old_path, const char* new_path,
+                                core::cltoken token = {}) override;
         core::task<long> rename_verified(const char* old_path, const char* new_path,
-                                         u64 inode) override;
+                                         u64 inode, core::cltoken token = {}) override;
         long             rename_sync(const char* old_path, const char* new_path) override;
 
-        core::task<long> chmod(const char*          path,
-                               fs::file_permissions permissions) override;
-        core::task<long> chown(const char* path, uid_t uid, gid_t gid) override;
+        core::task<long> chmod(const char* path, fs::file_permissions permissions,
+                               core::cltoken token = {}) override;
+        core::task<long> chown(const char* path, uid_t uid, gid_t gid,
+                               core::cltoken token = {}) override;
 
         core::task<i64> read_file_async(node_record& node, void* buffer, u32 length,
                                         u64 offset, core::cltoken token);

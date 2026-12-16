@@ -24,9 +24,10 @@ namespace astia::io::aio::operations {
     };
 
     struct renameat : handler<renameat, opcode::renameat, renameat_view> {
-        static core::task<aio_result>
-        invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               renameat_view view, [[maybe_unused]] core::cltoken token) noexcept {
+        static core::task<aio_result> invoke([[maybe_unused]] ring::ring_slot& slot,
+                                             [[maybe_unused]] astia_rings*     ring,
+                                             renameat_view                     view,
+                                             core::cltoken token) noexcept {
             char old_path[fs::path_max], new_path[fs::path_max];
 
             long old_copy_rc =
@@ -92,8 +93,8 @@ namespace astia::io::aio::operations {
 
             fs::events::rename_checked::emit(old_resolved);
 
-            auto result =
-                co_await fs::rename_path_verified(old_resolved, new_resolved, checked);
+            auto result = co_await fs::rename_path_verified(old_resolved, new_resolved,
+                                                            checked, token);
 
             co_return static_cast<i32>(result ? result.value : error_errno(result.error));
         }
