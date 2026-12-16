@@ -99,6 +99,9 @@ if (ARCH STREQUAL "i686")
             libcore_freestanding
             dbg
             -Wl,--no-whole-archive
+            # 32-bit x86 compiler runtime for 64-bit division; 8-byte atomics
+            # are provided by arch/i686/support.cpp (no libatomic).
+            gcc
     )
 
     add_executable(astiakrn kmain.cpp)

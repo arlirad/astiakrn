@@ -58,3 +58,325 @@ namespace astia::arch::i686::interrupts {
         return descriptor.limit;
     }
 } // namespace astia::arch::i686::interrupts
+
+// ---- generic interrupt contract (M1) --------------------------------------
+//
+// The full device-IRQ subsystem from the x86_64 port, reduced to the shape
+// the generic kernel links against: one binding per PIC line, an optional
+// callback list, vector registration for MSI-style users, and the timer
+// service driven by the PIT.  IOAPIC routing arrives with the APIC step.
+
+#include <astia/arch/interrupts.hpp>
+#include <astia/arch/platform.hpp>
+
+#include "gdt.hpp"
+#include "pic.hpp"
+#include "pit.hpp"
+#include "timer.hpp"
+
+namespace astia::arch {
+    namespace {
+        constexpr u32 irq_lines = 16;
+
+        constexpr u32 timer_vector = i686::interrupts::irq_vector_base;
+
+        struct line_binding {
+            irq_handler         handler         = nullptr;
+            irq_context_handler context_handler = nullptr;
+            void*               context         = nullptr;
+            irq_callback_enter  enter           = nullptr;
+            irq_callback_leave  leave           = nullptr;
+            irq_callback*       callbacks       = nullptr;
+            bool                masked          = true;
+            u32                 in_flight       = 0;
+        };
+
+        line_binding lines[irq_lines]{};
+
+        struct vector_binding {
+            interrupt_vector_handler handler = nullptr;
+            void*                    context = nullptr;
+            u32                      owner   = 0;
+            bool                     masked  = true;
+        };
+
+        vector_binding vectors[256]{};
+
+        u64  breakpoints         = 0;
+        u32  next_vector_owner   = 1;
+
+        user_fault_handler        page_fault_handler        = nullptr;
+        user_fault_signal_handler page_fault_signal_handler = nullptr;
+
+        constexpr u32 timer_frequency = 100;
+    } // namespace
+
+    bool init_interrupts() {
+        i686::gdt::install();
+
+        if (!i686::interrupts::install())
+            return false;
+
+        i686::pic::remap();
+
+        i686::pit::start(timer_frequency);
+        i686::timer_initialize(timer_frequency);
+
+        i686::pic::unmask(0);
+
+        return true;
+    }
+
+    void load_interrupts() {
+        (void) i686::interrupts::install();
+    }
+
+    u64 breakpoint_hits() {
+        return breakpoints;
+    }
+
+    bool register_user_fault_handler(user_fault_handler handler) {
+        page_fault_handler = handler;
+
+        return true;
+    }
+
+    bool register_user_fault_signal_handler(user_fault_signal_handler handler) {
+        page_fault_signal_handler = handler;
+
+        return true;
+    }
+
+    bool register_irq_handler(u8 irq, irq_handler handler) {
+        if (irq >= irq_lines || handler == nullptr || lines[irq].handler != nullptr ||
+            lines[irq].context_handler != nullptr)
+            return false;
+
+        lines[irq].handler = handler;
+
+        return true;
+    }
+
+    bool register_irq_handler(u8 irq, irq_handler handler, irq_callback_enter enter,
+                              irq_callback_leave leave, void* context) {
+        if (irq >= irq_lines || handler == nullptr || lines[irq].handler != nullptr ||
+            lines[irq].context_handler != nullptr)
+            return false;
+
+        lines[irq].handler = handler;
+        lines[irq].enter   = enter;
+        lines[irq].leave   = leave;
+        lines[irq].context = context;
+
+        return true;
+    }
+
+    bool register_irq_callback(u8 irq, irq_callback& callback) {
+        if (irq >= irq_lines || callback.handler == nullptr)
+            return false;
+
+        callback.next      = lines[irq].callbacks;
+        lines[irq].callbacks = &callback;
+
+        return true;
+    }
+
+    bool unregister_irq_callback(u8 irq, irq_callback& callback) {
+        if (irq >= irq_lines || lines[irq].in_flight != 0)
+            return false;
+
+        for (irq_callback** link = &lines[irq].callbacks; *link != nullptr;
+             link = &(*link)->next) {
+            if (*link == &callback) {
+                *link = callback.next;
+                callback.next = nullptr;
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    bool route_gsi(u8 irq, u64 ioapic_base, u8 gsi) {
+        // M3: program the IOAPIC redirection entry.  Until then the PIC
+        // line is the only route.
+        (void) irq;
+        (void) ioapic_base;
+        (void) gsi;
+
+        return false;
+    }
+
+    bool mask_irq_handler(u8 irq) {
+        if (irq >= irq_lines)
+            return false;
+
+        lines[irq].masked = true;
+        i686::pic::mask(irq);
+
+        return true;
+    }
+
+    bool unmask_irq_handler(u8 irq) {
+        if (irq >= irq_lines)
+            return false;
+
+        lines[irq].masked = false;
+        i686::pic::unmask(irq);
+
+        return true;
+    }
+
+    bool unregister_irq_handler(u8 irq) {
+        if (irq >= irq_lines || lines[irq].in_flight != 0)
+            return false;
+
+        lines[irq].handler         = nullptr;
+        lines[irq].context_handler = nullptr;
+        lines[irq].context         = nullptr;
+        lines[irq].enter           = nullptr;
+        lines[irq].leave           = nullptr;
+
+        return true;
+    }
+
+    bool register_interrupt_vector(interrupt_vector_handler handler, void* context,
+                                   interrupt_vector& route) {
+        if (handler == nullptr)
+            return false;
+
+        for (u32 vector = 0x30; vector < 0xFE; ++vector) {
+            if (vectors[vector].owner != 0)
+                continue;
+
+            vectors[vector].handler = handler;
+            vectors[vector].context = context;
+            vectors[vector].owner   = next_vector_owner++;
+            vectors[vector].masked  = false;
+
+            route.vector = vector;
+            route.owner  = vectors[vector].owner;
+
+            return true;
+        }
+
+        return false;
+    }
+
+    bool unregister_interrupt_vector(interrupt_vector route) {
+        if (route.vector >= 256 || vectors[route.vector].owner != route.owner)
+            return false;
+
+        vectors[route.vector] = {};
+
+        return true;
+    }
+
+    bool mask_interrupt_vector(interrupt_vector route) {
+        if (route.vector >= 256 || vectors[route.vector].owner != route.owner)
+            return false;
+
+        vectors[route.vector].masked = true;
+
+        return true;
+    }
+
+    bool unmask_interrupt_vector(interrupt_vector route) {
+        if (route.vector >= 256 || vectors[route.vector].owner != route.owner)
+            return false;
+
+        vectors[route.vector].masked = false;
+
+        return true;
+    }
+
+    bool interrupt_vector_message(interrupt_vector route, msi_message& message) {
+        if (route.vector >= 256 || vectors[route.vector].owner != route.owner)
+            return false;
+
+        // Traditional MSI encoding on x86: 0xFEE00000 | dest << 12 in the
+        // address, the vector in the data word.
+        message.address_low  = 0xFEE00000u;
+        message.address_high = 0;
+        message.data         = route.vector;
+
+        return true;
+    }
+
+    u64 interrupt_stack_pointer(const interrupt_frame* frame) {
+        return frame == nullptr ? 0 : frame->esp;
+    }
+
+    void interrupt_enter_signal(interrupt_frame* frame, u64 handler, u64 stack, u64 signo,
+                                u64 info, u64 context, u64 restorer) {
+        (void) signo;
+        (void) info;
+        (void) context;
+        (void) restorer;
+
+        if (frame == nullptr)
+            return;
+
+        frame->eip = static_cast<u32>(handler);
+        frame->esp = static_cast<u32>(stack);
+    }
+} // namespace astia::arch
+
+namespace astia::arch::i686::interrupts {
+    u64& breakpoint_count() {
+        return breakpoints;
+    }
+
+    bool handle_page_fault(interrupt_frame* frame) {
+        if (frame == nullptr)
+            return false;
+
+        if (page_fault_signal_handler != nullptr &&
+            page_fault_signal_handler(frame, frame->eip, frame->error))
+            return true;
+
+        if (page_fault_handler == nullptr)
+            return false;
+
+        return page_fault_handler(frame->eip, (frame->error & 0x2u) != 0);
+    }
+
+    void service_irq(u32 vector) {
+        const u32 line = vector - irq_vector_base;
+
+        if (vector == timer_vector) {
+            i686::timer_tick(false);
+        }
+        else if (line < irq_lines) {
+            auto& binding = lines[line];
+
+            ++binding.in_flight;
+
+            bool entered = true;
+
+            if (binding.enter != nullptr)
+                entered = binding.enter(binding.context);
+
+            if (entered) {
+                if (binding.handler != nullptr)
+                    binding.handler();
+
+                if (binding.context_handler != nullptr)
+                    binding.context_handler(binding.context);
+
+                for (irq_callback* callback = binding.callbacks; callback != nullptr;
+                     callback = callback->next) {
+                    callback->handler(callback->context);
+                }
+
+                if (binding.leave != nullptr)
+                    binding.leave(binding.context);
+            }
+
+            --binding.in_flight;
+        }
+
+        i686::pic::eoi(vector);
+    }
+} // namespace astia::arch::i686::interrupts

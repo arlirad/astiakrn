@@ -38,7 +38,9 @@ set_target_properties(astia_i686_bringup PROPERTIES
 if (ASTIA_I686_GENERIC)
     add_library(boot_i686_pc STATIC
             generic_init.cpp
+            generic_irq.cpp
             multiboot.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/../init.cpp
     )
 
     target_include_directories(boot_i686_pc PUBLIC
