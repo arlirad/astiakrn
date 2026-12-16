@@ -4,6 +4,9 @@
 
 namespace astia::hw::pl011 {
     namespace {
+        // The PL011 register block is accessed as 32-bit words.  Both ARM
+        // ports are little-endian; a big-endian consumer would supply its own
+        // wire type instead of core::le.
         constexpr u32 data_register             = 0x00;
         constexpr u32 integer_baud_register     = 0x24;
         constexpr u32 fractional_baud_register  = 0x28;

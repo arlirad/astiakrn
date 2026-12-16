@@ -153,16 +153,20 @@ namespace astia::hw {
         /// boot may have no armed timer, so this never depends on one.
         /// Interrupt-driven waits are a later concern.  Returns false when the
         /// limit expires.
-        bool wait_for(value_type value, value_type mask,
-                      u32 spin_limit = detail::default_spin_limit) const {
+        ///
+        /// Edge semantics: with a non-zero budget, `mask == 0` holds on the
+        /// first read; `spin_limit == 0` performs no read at all and returns
+        /// false.
+        [[nodiscard]] bool wait_for(value_type value, value_type mask,
+                                    u32 spin_limit = detail::default_spin_limit) const {
             return detail::wait_register(
                 [this] { return static_cast<value_type>(*_value); }, value, mask,
                 spin_limit);
         }
 
         /// Polled-only wait: spin until every bit in `mask` is clear.
-        bool wait_while(value_type mask,
-                        u32        spin_limit = detail::default_spin_limit) const {
+        [[nodiscard]] bool wait_while(value_type mask,
+                                      u32 spin_limit = detail::default_spin_limit) const {
             return wait_for(value_type{}, mask, spin_limit);
         }
 
@@ -279,16 +283,18 @@ namespace astia::hw {
             }
 
             /// Polled-only wait (sleep-free): spin until `mask` bits of the
-            /// port equal `value`, with the same iteration-budget contract as
-            /// reg_ref::wait_for.  Returns false when the limit expires.
-            bool wait_for(T value, T mask,
-                          u32 spin_limit = detail::default_spin_limit) const {
+            /// port equal `value`, with the same iteration-budget contract and
+            /// edge semantics as reg_ref::wait_for.  Returns false when the
+            /// limit expires.
+            [[nodiscard]] bool
+            wait_for(T value, T mask, u32 spin_limit = detail::default_spin_limit) const {
                 return detail::wait_register([this] { return static_cast<T>(*this); },
                                              value, mask, spin_limit);
             }
 
             /// Polled-only wait: spin until every bit in `mask` is clear.
-            bool wait_while(T mask, u32 spin_limit = detail::default_spin_limit) const {
+            [[nodiscard]] bool
+            wait_while(T mask, u32 spin_limit = detail::default_spin_limit) const {
                 return wait_for(T{}, mask, spin_limit);
             }
 
