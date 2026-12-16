@@ -170,7 +170,14 @@ namespace astia {
 
     /// Compiler fence with the same order vocabulary as the atomic wrappers.
     inline void atomic_thread_fence(memory_order order) noexcept {
+#if defined(__SANITIZE_THREAD__)
+        // ThreadSanitizer cannot model fences; keep the compiler barrier.
+        (void) order;
+
+        __asm__ __volatile__("" ::: "memory");
+#else
         __atomic_thread_fence(detail::atomic_order(order));
+#endif
     }
 
     /// Minimal freestanding atomic over the compiler's `__atomic` builtins.
