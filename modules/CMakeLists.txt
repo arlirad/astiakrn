@@ -43,6 +43,7 @@ add_subdirectory(ip)
 add_subdirectory(udp)
 add_subdirectory(tcp)
 add_subdirectory(eth)
+add_subdirectory(e1000e)
 add_subdirectory(ext4)
 add_subdirectory(fat32)
 add_subdirectory(intel8265)
@@ -80,6 +81,8 @@ if(ASTIA_BUILD_TESTS)
             rtl8168_unit_target
             rtl8168_start_target
             rtl8168_module
+            e1000e_unit_target
+            e1000e_module
             ps2_controller_unit_target
             ps2_scancode_unit_target
             ps2_keyboard_unit_target
