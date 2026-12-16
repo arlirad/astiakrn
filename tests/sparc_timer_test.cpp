@@ -3,7 +3,7 @@
 
 namespace {
     using namespace astia;
-    namespace timer = astia::plat::sparc_virt::timer;
+    namespace timer = astia::plat::sparc_sun4m::timer;
 } // namespace
 
 ASTIA_TEST(sparc_timer_limit_conversion) {

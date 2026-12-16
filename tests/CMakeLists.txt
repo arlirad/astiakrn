@@ -342,9 +342,9 @@ astia_add_host_test(astia_aarch64_page_map_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64/page_map.cpp)
 astia_add_host_test(astia_sparc_timer_test
         sparc_timer_test.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc-virt/timer.cpp)
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc-sun4m/timer.cpp)
 target_include_directories(astia_sparc_timer_test PRIVATE
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc-virt)
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc-sun4m)
 target_include_directories(astia_aarch64_page_map_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64)
 target_compile_definitions(astia_aarch64_page_map_test PRIVATE ASTIA_HOST_TEST=1)
