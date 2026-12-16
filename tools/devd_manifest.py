@@ -13,6 +13,8 @@ A manifest describes what the module can be loaded for:
     priority: 50          # optional, defaults to 0; higher wins a conflict
     depends:              # optional, loaded before the module
       - blk
+    provides:             # optional, capabilities other components may load
+      - fs:ext4
     match:                # required when autoload is true
       - bus: pci
         class: 0x01
@@ -46,7 +48,9 @@ from pathlib import Path
 MANIFEST_NAME = "module.yaml"
 INDEX_VERSION = "# astia devd index v1"
 
-MODULE_KEYS = frozenset({"name", "load", "autoload", "priority", "depends", "match"})
+MODULE_KEYS = frozenset(
+    {"name", "load", "autoload", "priority", "depends", "provides", "match"}
+)
 MATCH_KEYS = frozenset(
     {"bus", "vendor", "device", "class", "subclass", "prog-if", "modalias"}
 )
@@ -55,6 +59,7 @@ BUSES = frozenset({"pci", "usb", "platform"})
 NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
 LOAD_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
 MODALIAS_PATTERN = re.compile(r"^[A-Za-z0-9._:*?\[\]!+/-]+$")
+CAPABILITY_PATTERN = re.compile(r"^[A-Za-z0-9._:-]+$")
 
 U16_FIELDS = ("vendor", "device")
 U8_FIELDS = ("class", "subclass", "prog-if")
@@ -358,6 +363,23 @@ def load_manifest(path: Path) -> dict:
 
         dependencies.append(dependency)
 
+    raw_provides = data.get("provides", [])
+    if not isinstance(raw_provides, list):
+        raise ManifestError(f"{path}: provides must be a list")
+
+    provides = []
+
+    for index, value in enumerate(raw_provides):
+        capability = _string(value, f"{path}: provides[{index}]")
+
+        if not CAPABILITY_PATTERN.fullmatch(capability):
+            raise ManifestError(f"{path}: invalid capability '{capability}'")
+
+        if capability in provides:
+            raise ManifestError(f"{path}: duplicate capability '{capability}'")
+
+        provides.append(capability)
+
     raw_matches = data.get("match", [])
     if not isinstance(raw_matches, list):
         raise ManifestError(f"{path}: match must be a list")
@@ -381,6 +403,7 @@ def load_manifest(path: Path) -> dict:
         "autoload": autoload,
         "priority": priority,
         "depends": dependencies,
+        "provides": provides,
         "matches": matches,
     }
 
@@ -425,7 +448,8 @@ def render_index(modules: list) -> str:
             f"load={module['load']} "
             f"autoload={1 if module['autoload'] else 0} "
             f"priority={module['priority']} "
-            f"depends={','.join(module['depends'])}"
+            f"depends={','.join(module['depends'])} "
+            f"provides={','.join(module['provides'])}"
         )
 
         for entry in module["matches"]:
