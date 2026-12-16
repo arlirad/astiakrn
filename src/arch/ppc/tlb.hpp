@@ -1,0 +1,43 @@
+#pragma once
+
+#include <astia/common.hpp>
+
+// e500 TLB1 management.  Book E on e500 has a software-managed TLB: TLB1 is a
+// small fully-associative array of large static mappings loaded through the
+// MAS registers.  The early stage uses it to identity-map RAM and to place the
+// 36-bit CCSR window at a 32-bit effective address.
+namespace astia::arch::ppc::tlb {
+    inline constexpr u32 entry_count = 16;
+
+    /// One TLB1 window.  `effective` is the 32-bit EA, `physical` the up to
+    /// 36-bit PA.  `size` must be a power of four (4 KiB .. 1 GiB) and both
+    /// addresses must be aligned to it.
+    struct window {
+        u64  effective = 0;
+        u64  physical  = 0;
+        u64  size      = 0;
+        bool device    = false;
+        /// MAS1[TS]: true selects translation space 1 (MSR[IS|DS]=1).
+        bool address_space_one = true;
+    };
+
+    /// Install one window in the next free TLB1 entry.
+    bool map(const window& value);
+
+    /// Install [effective, effective+size) -> [physical, physical+size) as a
+    /// sequence of the largest aligned power-of-four windows.  `device`
+    /// selects cache-inhibited, guarded WIMGE attributes.
+    bool map_region(u64 effective, u64 physical, u64 size, bool device,
+                    bool address_space_one = true);
+
+    /// TLB1 entries installed so far.
+    u32 used_entries();
+
+    /// Make the TLB updates visible before the next instruction fetch.
+    void synchronize();
+
+    /// Turn on instruction and data translation (MSR[IS] and MSR[DS]).
+    /// Entries for both translation spaces must already be installed: Book E
+    /// clears MSR[IS] on exception entry, so handlers execute in space 0.
+    void enable_translation();
+} // namespace astia::arch::ppc::tlb

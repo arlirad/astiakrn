@@ -6,8 +6,8 @@
 #include "gic.hpp"
 #include "irq.hpp"
 #include "panic_format.hpp"
-#include "pl011.hpp"
 #include "psci.hpp"
+#include "serial/pl011.hpp"
 #include "smp.hpp"
 #include "timer.hpp"
 
@@ -21,7 +21,7 @@ namespace {
     using astia::u32;
     using astia::u64;
     using astia::arch::aarch64::exception_frame;
-    using astia::plat::aarch64_virt::pl011_uart;
+    using astia::hw::pl011::pl011_uart;
 
     constexpr u64 esr_ec_shift = 26;
     constexpr u64 esr_ec_mask  = 0x3f;
