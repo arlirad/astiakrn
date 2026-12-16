@@ -147,6 +147,13 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # a port means adding that directory, not editing generic headers.
 include_directories(BEFORE ${CMAKE_CURRENT_SOURCE_DIR}/include/arch/${ARCH})
 
+# Shared x86 arch headers ("x86/...") are consumed by the arch libraries and
+# by platform/boot targets that do not link the arch library directly, so the
+# directory is published build-wide for the x86 ports.
+if (ARCH STREQUAL "x86_64" OR ARCH STREQUAL "i686")
+    include_directories(BEFORE ${CMAKE_CURRENT_SOURCE_DIR}/src/arch/x86-common)
+endif ()
+
 # Modules and helper scripts outside this directory tree still need the port
 # overlay on their include path, so publish it as a build-wide variable.
 set(ASTIA_ARCH_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/include/arch/${ARCH}
