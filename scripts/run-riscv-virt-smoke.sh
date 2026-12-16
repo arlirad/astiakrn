@@ -1,124 +1,86 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-die() {
-    printf 'riscv64 virt kernel smoke: error: %s\n' "$*" >&2
-    exit 1
-}
-
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-build="${ASTIA_RISCV64_KERNEL_BUILD:-${root}/build/riscv64-virt}"
-qemu="${QEMU:-qemu-system-riscv64}"
-readelf="${READELF:-riscv64-linux-gnu-readelf}"
-cmake_bin="${CMAKE:-cmake}"
-toolchain="${root}/cmake/toolchain-riscv64-virt.cmake"
-timeout_seconds="${ASTIA_RISCV64_VIRT_TIMEOUT:-20}"
 
-if ! command -v "$readelf" >/dev/null 2>&1; then
-    readelf=readelf
+PORT_ROOT="$root"
+PORT_NAME="riscv64"
+PORT_ARCH="riscv64"
+PORT_PLATFORM="virt"
+PORT_BOOT="virt"
+PORT_TOOLCHAIN="${root}/cmake/toolchain-riscv64-virt.cmake"
+PORT_BUILD_DIR="${ASTIA_RISCV64_KERNEL_BUILD:-${root}/build/riscv64-virt}"
+PORT_TARGET="astia_riscv64_bringup"
+PORT_IMAGE="${PORT_BUILD_DIR}/src/${PORT_TARGET}"
+PORT_LOG="${PORT_BUILD_DIR}/qemu-smoke.log"
+PORT_QEMU="${QEMU:-qemu-system-riscv64}"
+PORT_QEMU_ARGS=(
+    -machine virt
+    -bios default
+    -cpu rv64
+    -m 256M
+    -smp 1
+    -nographic
+)
+PORT_READELF="${READELF:-riscv64-linux-gnu-readelf}"
+PORT_TIMEOUT="${ASTIA_RISCV64_VIRT_TIMEOUT:-20}"
+
+# shellcheck source=port-smoke-common.sh
+source "${root}/scripts/port-smoke-common.sh"
+
+if ! command -v "$PORT_READELF" >/dev/null 2>&1; then
+    PORT_READELF=readelf
 fi
 
-for tool in "$cmake_bin" "$readelf" "$qemu"; do
-    command -v "$tool" >/dev/null 2>&1 ||
-        die "required tool '$tool' is not available"
-done
+port_require_tools
+port_configure
+port_build
 
-[[ -f "$toolchain" ]] || die "missing toolchain file: $toolchain"
-
-"$cmake_bin" -S "$root" -B "$build" -G Ninja \
-    -DCMAKE_TOOLCHAIN_FILE="$toolchain" \
-    -DARCH=riscv64 \
-    -DPLATFORM=virt \
-    -DBOOT=virt \
-    -DASTIA_BUILD_TESTS=OFF \
-    -DCMAKE_BUILD_TYPE=Debug
-"$cmake_bin" --build "$build" --target astia_riscv64_bringup --parallel
-
-image="${build}/src/astia_riscv64_bringup"
-[[ -f "$image" ]] || die "build did not produce $image"
-
-header="$("$readelf" -h "$image")"
+header="$("$PORT_READELF" -h "$PORT_IMAGE")"
 grep -q 'Class:.*ELF64' <<<"$header" ||
-    die "image is not ELF64"
+    port_die "image is not ELF64"
 grep -q 'Machine:.*RISC-V' <<<"$header" ||
-    die "image is not RISC-V"
+    port_die "image is not RISC-V"
 grep -q 'Type:.*EXEC' <<<"$header" ||
-    die "image is not a static executable"
+    port_die "image is not a static executable"
 entry_address="$(awk '/Entry point address:/ { print $4 }' <<<"$header")"
 [[ "$entry_address" =~ ^0x[0-9a-fA-F]+$ ]] ||
-    die "cannot parse ELF entry point '$entry_address'"
+    port_die "cannot parse ELF entry point '$entry_address'"
 (( entry_address == 0x80200000 )) ||
-    die "unexpected ELF entry point $entry_address"
+    port_die "unexpected ELF entry point $entry_address"
 
-load_addresses="$("$readelf" -lW "$image" | awk '$1 == "LOAD" { print $4 }')"
-[[ -n "$load_addresses" ]] || die "image has no LOAD segments"
+load_addresses="$("$PORT_READELF" -lW "$PORT_IMAGE" | awk '$1 == "LOAD" { print $4 }')"
+[[ -n "$load_addresses" ]] || port_die "image has no LOAD segments"
 
 while IFS= read -r address; do
     [[ "$address" =~ ^0x[0-9a-fA-F]+$ ]] ||
-        die "cannot parse LOAD address '$address'"
+        port_die "cannot parse LOAD address '$address'"
     (( address >= 0x80200000 )) ||
-        die "LOAD segment $address overlaps the OpenSBI firmware area"
+        port_die "LOAD segment $address overlaps the OpenSBI firmware area"
 done <<<"$load_addresses"
 
-symbol_address() {
-    local symbol="$1"
-    local value
-    value="$("$readelf" -sW "$image" |
-        awk -v name="$symbol" '$8 == name { print $2; exit }')"
-    [[ "$value" =~ ^[0-9a-fA-F]+$ ]] ||
-        die "symbol '$symbol' is missing from $image"
-    printf '%s\n' "$value"
-}
-
-trap_vector="$(symbol_address __trap_vector)"
+trap_vector="$("$PORT_READELF" -sW "$PORT_IMAGE" |
+    awk '$8 == "__trap_vector" { print $2; found = 1 } END { exit !found }')"
+[[ "$trap_vector" =~ ^[0-9a-fA-F]+$ ]] ||
+    port_die "symbol '__trap_vector' is missing from $PORT_IMAGE"
 (( (0x${trap_vector} & 0x3) == 0 )) ||
-    die "trap vector 0x${trap_vector} is not 4-byte aligned"
+    port_die "trap vector 0x${trap_vector} is not 4-byte aligned"
 
-log="${build}/qemu-smoke.log"
-set +e
-timeout "$timeout_seconds" "$qemu" \
-    -machine virt \
-    -bios default \
-    -cpu rv64 \
-    -m 256M \
-    -smp 1 \
-    -nographic \
-    -kernel "$image" >"$log" 2>&1
-status=$?
-set -e
+port_run_qemu
 
-if (( status != 0 )); then
-    tail -n 40 "$log" >&2 || true
-    die "QEMU exited with status $status (expected a clean SRST shutdown)"
+port_require_marker 'ASTIA RISCV VIRT BOOT: EARLY STAGE'
+port_require_pattern '^fdt: at=0x[0-9a-f]+ size=0x[0-9a-f]+ memory=0x[0-9a-f]+\+0x[0-9a-f]+ console=/soc/serial@10000000$'
+port_require_pattern '^plic: base=0x0{8}0c000000 size=0x[0-9a-f]+ timebase=0x[0-9a-f]+$'
+port_require_marker 'ASTIA RISCV VIRT BOOT: SV39 ON'
+port_require_marker 'ASTIA RISCV VIRT BOOT: EXCEPTION VECTORS'
+port_require_marker 'ASTIA RISCV VIRT BOOT: PLIC READY'
+port_require_marker 'ASTIA RISCV VIRT BOOT: TIMER ARMED'
+port_require_marker 'ASTIA RISCV VIRT BOOT: TIMER TICK OK'
+port_require_pattern '^timer: delivered=0x0{15}5 time=0x[0-9a-f]+$'
+port_require_marker_count 'irq: timer tick=0x0000000000000005' 1
+
+if grep -qE 'fdt: error=|page-map: error|EXCEPTION HALT' "$PORT_LOG"; then
+    port_die "unexpected failure marker in the serial log"
 fi
 
-require_line() {
-    grep -qF "$1" "$log" || {
-        tail -n 40 "$log" >&2 || true
-        die "missing boot marker: $1"
-    }
-}
-
-reject_line() {
-    if grep -qF "$1" "$log"; then
-        tail -n 40 "$log" >&2
-        die "unexpected failure marker: $1"
-    fi
-}
-
-require_line 'ASTIA RISCV VIRT BOOT: EARLY STAGE'
-require_line 'fdt: at='
-require_line 'console=/soc/serial@10000000'
-require_line 'plic: base=0x000000000c000000'
-require_line 'ASTIA RISCV VIRT BOOT: SV39 ON'
-require_line 'ASTIA RISCV VIRT BOOT: EXCEPTION VECTORS'
-require_line 'ASTIA RISCV VIRT BOOT: PLIC READY'
-require_line 'ASTIA RISCV VIRT BOOT: TIMER ARMED'
-require_line 'timer: delivered=0x0000000000000005'
-require_line 'ASTIA RISCV VIRT BOOT: TIMER TICK OK'
-
-reject_line 'fdt: error='
-reject_line 'page-map: error'
-reject_line 'EXCEPTION HALT'
-
-printf 'riscv64 virt kernel smoke: passed\n'
+port_pass
