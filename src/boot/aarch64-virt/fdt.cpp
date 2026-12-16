@@ -1,8 +1,11 @@
 #include <astia/boot/aarch64/fdt.hpp>
+#include <astia/boot/fdt.hpp>
 #include <astia/core/endian.hpp>
 
 namespace astia::boot::aarch64::fdt {
     namespace {
+        namespace shared = ::astia::boot::fdt;
+
         constexpr u32 header_size      = 40;
         constexpr u32 max_depth        = 64;
         constexpr u32 max_cell_count   = 4;
@@ -13,19 +16,13 @@ namespace astia::boot::aarch64::fdt {
         constexpr usz max_memory_ranges_per_node = 4;
         constexpr usz max_register_pairs         = 2;
         constexpr usz max_console_nodes          = 8;
-        constexpr usz console_path_size          = virt::console_path_capacity;
+        constexpr u32 console_path_size          = virt::console_path_capacity;
         constexpr u32 gic_interrupt_cells        = 3;
         constexpr u32 gic_spi_intid_base         = 32;
         constexpr u32 gic_ppi_intid_base         = 16;
         constexpr u32 gic_max_spi_number         = 987;
         constexpr u32 gic_max_ppi_number         = 15;
         constexpr u32 gic_redistributor_regions  = 1;
-
-        constexpr u32 token_begin_node = 0x00000001;
-        constexpr u32 token_end_node   = 0x00000002;
-        constexpr u32 token_prop       = 0x00000003;
-        constexpr u32 token_nop        = 0x00000004;
-        constexpr u32 token_end        = 0x00000009;
 
         constexpr u32 min_version = 17;
         constexpr u32 min_compat  = 16;
@@ -54,15 +51,6 @@ namespace astia::boot::aarch64::fdt {
                 return true;
 
             return first.base < second_end && second.base < first_end;
-        }
-
-        [[nodiscard]] bool align_up4(u32 value, u32& result) {
-            if (value > 0xfffffffcU)
-                return false;
-
-            result = (value + 3U) & ~3U;
-
-            return true;
         }
 
         [[nodiscard]] bool range_fits(u32 offset, u32 size, u32 total) {
@@ -103,6 +91,25 @@ namespace astia::boot::aarch64::fdt {
             return *first == *second;
         }
 
+        [[nodiscard]] bool starts_with(const char* text, const char* prefix) {
+            while (*prefix != '\0') {
+                if (*text++ != *prefix++)
+                    return false;
+            }
+
+            return true;
+        }
+
+        [[nodiscard]] u32 text_length(const char* text) {
+            u32 length = 0;
+
+            while (text[length] != '\0') {
+                ++length;
+            }
+
+            return length;
+        }
+
         [[nodiscard]] bool value_equals_text(const u8* value, u32 length,
                                              const char* text) {
             u32 text_length = 0;
@@ -113,35 +120,6 @@ namespace astia::boot::aarch64::fdt {
 
             return length == text_length + 1 && value[text_length] == '\0' &&
                    equal_bytes(value, text_length, text);
-        }
-
-        [[nodiscard]] bool valid_name_character(u8 value) {
-            return (value >= '0' && value <= '9') || (value >= 'a' && value <= 'z') ||
-                   (value >= 'A' && value <= 'Z') || value == ',' || value == '.' ||
-                   value == '_' || value == '+' || value == '-';
-        }
-
-        [[nodiscard]] bool valid_node_name(const u8* name, u32 length) {
-            if (length == 0)
-                return false;
-
-            bool saw_unit_address = false;
-
-            for (u32 index = 0; index < length; ++index) {
-                if (name[index] == '@') {
-                    if (saw_unit_address || index == 0 || index + 1 == length)
-                        return false;
-
-                    saw_unit_address = true;
-
-                    continue;
-                }
-
-                if (!valid_name_character(name[index]))
-                    return false;
-            }
-
-            return true;
         }
 
         [[nodiscard]] bool read_string(const u8* bytes, u32 length, char* destination,
@@ -182,29 +160,6 @@ namespace astia::boot::aarch64::fdt {
             return false;
         }
 
-        [[nodiscard]] bool list_contains_text(const u8* value, u32 length,
-                                              const char* expected) {
-            u32 index = 0;
-
-            while (index < length) {
-                const u32 start = index;
-
-                while (index < length && value[index] != '\0') {
-                    ++index;
-                }
-
-                if (index == length)
-                    return false;
-
-                if (equal_bytes(value + start, index - start, expected))
-                    return true;
-
-                ++index;
-            }
-
-            return false;
-        }
-
         [[nodiscard]] bool decode_cells(const u8* value, u32 count, u64& result) {
             if (count == 0 || count > max_decode_cells)
                 return false;
@@ -219,8 +174,10 @@ namespace astia::boot::aarch64::fdt {
             return true;
         }
 
+        /// Per-open-node policy state.  The shared walker owns the path and the
+        /// inherited bus cells; this frame keeps only what the AArch64
+        /// interpreter decides about the node.
         struct node_frame {
-            u32           path_length             = 0;
             u32           address_cells           = 2;
             u32           size_cells              = 1;
             u64           register_base           = 0;
@@ -238,6 +195,10 @@ namespace astia::boot::aarch64::fdt {
             bool          is_virtio_mmio          = false;
             bool          is_pci_ecam             = false;
             bool          is_pl031                = false;
+            bool          is_chosen               = false;
+            bool          is_psci_node            = false;
+            bool          is_aliases              = false;
+            bool          is_reserved_child       = false;
             bool          has_pci_bus_range       = false;
             u32           pci_bus_start           = 0;
             u32           pci_bus_end             = 0;
@@ -266,7 +227,7 @@ namespace astia::boot::aarch64::fdt {
             u32  irq      = 0;
         };
 
-        class parser {
+        class parser final : public shared::visitor {
             public:
             parser(const u8* blob, u32 window_size, console_policy console,
                    virt::boot_info& info)
@@ -283,10 +244,10 @@ namespace astia::boot::aarch64::fdt {
                 if (status != error::none)
                     return status;
 
-                status = parse_structure();
+                const shared::error walked = shared::walk(blob_, window_, *this);
 
-                if (status != error::none)
-                    return status;
+                if (walked != shared::error::none)
+                    return translate(walked);
 
                 if (!has_memory_)
                     return error::no_memory;
@@ -304,6 +265,155 @@ namespace astia::boot::aarch64::fdt {
                 return error::none;
             }
 
+            [[nodiscard]] bool begin_node(const shared::node& value) override {
+                if (value.depth >= max_depth)
+                    return reject(error::depth_overflow);
+
+                if (value.depth == 0 && root_seen_)
+                    return reject(error::bad_structure);
+
+                node_frame& frame = frames_[value.depth];
+
+                frame                   = node_frame{};
+                frame.address_cells     = value.address_cells;
+                frame.size_cells        = value.size_cells;
+                frame.is_memory         = value.depth != 0 && path_is_memory(value.path);
+                frame.is_cpu            = value.depth != 0 && path_is_cpu(value.path);
+                frame.is_chosen         = path_is(value.path, "/chosen");
+                frame.is_psci_node      = path_is(value.path, "/psci");
+                frame.is_aliases        = path_is(value.path, "/aliases");
+                frame.is_reserved_child = path_is_reserved_child(value.path);
+
+                if (value.depth == 0) {
+                    if (value.name[0] != '\0')
+                        return reject(error::bad_name);
+
+                    root_seen_ = true;
+                }
+
+                ++depth_;
+
+                return true;
+            }
+
+            [[nodiscard]] bool property(const shared::property& value) override {
+                if (depth_ == 0)
+                    return reject(error::bad_structure);
+
+                if (value.name == nullptr || value.name[0] == '\0')
+                    return reject(error::bad_string);
+
+                const error status = parse_property(value);
+
+                if (status != error::none)
+                    return reject(status);
+
+                return true;
+            }
+
+            [[nodiscard]] bool end_node(const shared::node& value) override {
+                if (depth_ == 0)
+                    return reject(error::bad_structure);
+
+                node_frame& frame = frames_[depth_ - 1];
+
+                if (frame.is_legacy_gic && frame.is_interrupt_controller)
+                    return reject(error::bad_gic);
+
+                if (frame.is_gic) {
+                    const error status = parse_gic_node(frame);
+
+                    if (status != error::none)
+                        return reject(status);
+                }
+
+                if (frame.is_cpu && frame.enable_psci && frame.has_register) {
+                    if (info_.cpu_count >= virt::max_cpus)
+                        return reject(error::too_many_regions);
+
+                    info_.cpus[info_.cpu_count++] = {frame.register_base};
+                }
+
+                if (frame.is_virtio_mmio && frame.has_register &&
+                    frame.register_size != 0 && frame.register_size <= 0xffffffffULL) {
+                    if (info_.virtio_mmio_count >= virt::max_virtio_mmio)
+                        return reject(error::too_many_regions);
+
+                    info_.virtio_mmio[info_.virtio_mmio_count++] = {
+                        frame.register_base, static_cast<u32>(frame.register_size)};
+                }
+
+                if (frame.is_pci_ecam && frame.has_register && frame.register_size != 0) {
+                    const u32 bus_start =
+                        frame.has_pci_bus_range ? frame.pci_bus_start : 0;
+                    const u32 bus_end =
+                        frame.has_pci_bus_range ? frame.pci_bus_end : 0xff;
+
+                    if (bus_start > 0xff || bus_end > 0xff || bus_start > bus_end)
+                        return reject(error::bad_cells);
+
+                    info_.pci.base      = frame.register_base;
+                    info_.pci.size      = frame.register_size;
+                    info_.pci.bus_start = static_cast<u8>(bus_start);
+                    info_.pci.bus_end   = static_cast<u8>(bus_end);
+                    info_.pci.present   = true;
+                }
+
+                if (frame.is_memory && frame.device_type_memory) {
+                    for (u32 index = 0; index < frame.memory_range_count; ++index) {
+                        if (info_.memory.count() >= mm::memory_map::max_regions)
+                            return reject(error::too_many_regions);
+
+                        info_.memory.add(frame.memory_ranges[index].base,
+                                         frame.memory_ranges[index].size,
+                                         mm::memory_type::usable);
+
+                        has_memory_ = true;
+                    }
+                }
+
+                if (frame.is_pl031 && frame.has_register) {
+                    if (frame.register_size > 0xffffffffULL)
+                        return reject(error::too_many_regions);
+
+                    info_.rtc.base    = frame.register_base;
+                    info_.rtc.size    = static_cast<u32>(frame.register_size);
+                    info_.rtc.present = true;
+                }
+
+                if (frame.is_pl011 && frame.has_register) {
+                    if (frame.register_size > 0xffffffffULL ||
+                        console_count_ >= max_console_nodes)
+                        return reject(error::too_many_regions);
+
+                    console_candidate& candidate = consoles_[console_count_++];
+
+                    u32 index = 0;
+
+                    while (value.path[index] != '\0') {
+                        if (index + 1 >= console_path_size)
+                            return reject(error::bad_name);
+
+                        candidate.path[index] = value.path[index];
+
+                        ++index;
+                    }
+
+                    candidate.path[index] = '\0';
+                    candidate.base        = frame.register_base;
+                    candidate.size        = static_cast<u32>(frame.register_size);
+                    candidate.clock_hz    = frame.clock_hz;
+                    candidate.irq =
+                        frame.has_interrupt
+                            ? gic_intid(frame.interrupt_type, frame.interrupt_number)
+                            : 0;
+                }
+
+                --depth_;
+
+                return true;
+            }
+
             private:
             struct header {
                 u32 magic          = 0;
@@ -316,6 +426,42 @@ namespace astia::boot::aarch64::fdt {
                 u32 size_strings   = 0;
                 u32 size_structure = 0;
             };
+
+            [[nodiscard]] bool reject(error value) {
+                last_error_ = value;
+
+                return false;
+            }
+
+            [[nodiscard]] error translate(shared::error value) const {
+                switch (value) {
+                case shared::error::none:
+                    return error::none;
+                case shared::error::bad_magic:
+                    return error::bad_magic;
+                case shared::error::too_small:
+                    return error::too_small;
+                case shared::error::bad_version:
+                    return error::bad_version;
+                case shared::error::bad_bounds:
+                    return error::bad_bounds;
+                case shared::error::bad_structure:
+                    return error::bad_structure;
+                case shared::error::bad_token:
+                    return error::bad_token;
+                case shared::error::depth_overflow:
+                    return error::depth_overflow;
+                case shared::error::bad_string:
+                    return error::bad_string;
+                case shared::error::bad_name:
+                    return error::bad_name;
+                case shared::error::rejected:
+                    return last_error_ == error::none ? error::bad_structure
+                                                      : last_error_;
+                }
+
+                return error::bad_structure;
+            }
 
             [[nodiscard]] error parse_header() {
                 if (window_ < header_size)
@@ -417,158 +563,6 @@ namespace astia::boot::aarch64::fdt {
                 }
             }
 
-            [[nodiscard]] error parse_structure() {
-                u32       cursor       = header_.off_struct;
-                const u32 end          = header_.off_struct + header_.size_structure;
-                u32       token_budget = header_.size_structure / 4 + 1;
-
-                while (cursor < end) {
-                    if (token_budget == 0)
-                        return error::bad_structure;
-
-                    --token_budget;
-
-                    if (!range_fits(cursor, 4, end))
-                        return error::bad_structure;
-
-                    const u32 token = core::be<u32>::load(blob_ + cursor);
-
-                    cursor += 4;
-
-                    if (token == token_end) {
-                        if (depth_ != 0 || !root_seen_ || cursor != end)
-                            return error::bad_structure;
-
-                        return error::none;
-                    }
-
-                    if (token == token_nop)
-                        continue;
-
-                    if (token == token_begin_node) {
-                        const error status = begin_node(cursor, end);
-
-                        if (status != error::none)
-                            return status;
-
-                        continue;
-                    }
-
-                    if (token == token_end_node) {
-                        const error status = end_node();
-
-                        if (status != error::none)
-                            return status;
-
-                        continue;
-                    }
-
-                    if (token == token_prop) {
-                        const error status = property(cursor, end);
-
-                        if (status != error::none)
-                            return status;
-
-                        continue;
-                    }
-
-                    return error::bad_token;
-                }
-
-                return error::bad_structure;
-            }
-
-            [[nodiscard]] error begin_node(u32& cursor, u32 end) {
-                if (depth_ >= max_depth)
-                    return error::depth_overflow;
-
-                if (depth_ == 0 && root_seen_)
-                    return error::bad_structure;
-
-                u32 name_end = cursor;
-
-                while (name_end < end && blob_[name_end] != '\0') {
-                    ++name_end;
-                }
-
-                if (name_end == end)
-                    return error::bad_name;
-
-                const u32 name_length = name_end - cursor;
-                u32       padded      = 0;
-
-                if (!align_up4(name_end + 1, padded) || padded > end)
-                    return error::bad_structure;
-
-                node_frame& frame = frames_[depth_];
-
-                frame.path_length             = path_length_;
-                frame.address_cells           = 2;
-                frame.size_cells              = 1;
-                frame.register_base           = 0;
-                frame.register_size           = 0;
-                frame.has_register            = false;
-                frame.is_pl011                = false;
-                frame.is_pl031                = false;
-                frame.clock_hz                = 0;
-                frame.is_gic                  = false;
-                frame.is_legacy_gic           = false;
-                frame.is_interrupt_controller = false;
-                frame.device_type_memory      = false;
-                frame.is_cpu                  = false;
-                frame.enable_psci             = false;
-                frame.is_virtio_mmio          = false;
-                frame.is_pci_ecam             = false;
-                frame.has_pci_bus_range       = false;
-                frame.pci_bus_start           = 0;
-                frame.pci_bus_end             = 0;
-                frame.interrupt_cells         = 0;
-                frame.interrupt_type          = 0;
-                frame.interrupt_number        = 0;
-                frame.has_interrupt           = false;
-                frame.redistributor_regions   = gic_redistributor_regions;
-                frame.memory_range_count      = 0;
-                frame.register_count          = 0;
-                frame.register_total          = 0;
-
-                if (depth_ == 0) {
-                    if (name_length != 0)
-                        return error::bad_name;
-
-                    root_seen_   = true;
-                    path_[0]     = '/';
-                    path_[1]     = '\0';
-                    path_length_ = 1;
-                }
-                else {
-                    if (!valid_node_name(blob_ + cursor, name_length))
-                        return error::bad_name;
-
-                    const bool parent_is_root = path_length_ == 1 && path_[0] == '/';
-
-                    if (path_length_ + (parent_is_root ? 0 : 1) + name_length + 1 >
-                        console_path_size)
-                        return error::bad_name;
-
-                    if (!parent_is_root)
-                        path_[path_length_++] = '/';
-
-                    for (u32 index = 0; index < name_length; ++index) {
-                        path_[path_length_++] = static_cast<char>(blob_[cursor + index]);
-                    }
-
-                    path_[path_length_] = '\0';
-                }
-
-                cursor          = padded;
-                frame.is_memory = depth_ != 0 && path_is_memory();
-                frame.is_cpu    = depth_ != 0 && path_is_cpu();
-
-                ++depth_;
-
-                return error::none;
-            }
-
             [[nodiscard]] error parse_gic_node(const node_frame& frame) {
                 if (!frame.is_interrupt_controller ||
                     frame.interrupt_cells != gic_interrupt_cells ||
@@ -598,180 +592,23 @@ namespace astia::boot::aarch64::fdt {
                 return error::none;
             }
 
-            [[nodiscard]] error end_node() {
-                if (depth_ == 0)
-                    return error::bad_structure;
-
+            [[nodiscard]] error parse_property(const shared::property& value) {
                 node_frame& frame = frames_[depth_ - 1];
 
-                if (frame.is_legacy_gic && frame.is_interrupt_controller)
-                    return error::bad_gic;
+                const char* name = value.name;
 
-                if (frame.is_gic) {
-                    const error status = parse_gic_node(frame);
+                if (equal_text(name, "#address-cells") ||
+                    equal_text(name, "#size-cells")) {
+                    u32 ignored = 0;
 
-                    if (status != error::none)
-                        return status;
+                    return parse_cells_property(value.value, value.length, ignored);
                 }
 
-                if (frame.is_cpu && frame.enable_psci && frame.has_register) {
-                    if (info_.cpu_count >= virt::max_cpus)
-                        return error::too_many_regions;
-
-                    info_.cpus[info_.cpu_count++] = {frame.register_base};
-                }
-
-                if (frame.is_virtio_mmio && frame.has_register &&
-                    frame.register_size != 0 && frame.register_size <= 0xffffffffULL) {
-                    if (info_.virtio_mmio_count >= virt::max_virtio_mmio)
-                        return error::too_many_regions;
-
-                    info_.virtio_mmio[info_.virtio_mmio_count++] = {
-                        frame.register_base, static_cast<u32>(frame.register_size)};
-                }
-
-                if (frame.is_pci_ecam && frame.has_register && frame.register_size != 0) {
-                    const u32 bus_start =
-                        frame.has_pci_bus_range ? frame.pci_bus_start : 0;
-                    const u32 bus_end =
-                        frame.has_pci_bus_range ? frame.pci_bus_end : 0xff;
-
-                    if (bus_start > 0xff || bus_end > 0xff || bus_start > bus_end)
-                        return error::bad_cells;
-
-                    info_.pci.base      = frame.register_base;
-                    info_.pci.size      = frame.register_size;
-                    info_.pci.bus_start = static_cast<u8>(bus_start);
-                    info_.pci.bus_end   = static_cast<u8>(bus_end);
-                    info_.pci.present   = true;
-                }
-
-                if (path_is_memory() && frame.device_type_memory) {
-                    for (u32 index = 0; index < frame.memory_range_count; ++index) {
-                        if (info_.memory.count() >= mm::memory_map::max_regions)
-                            return error::too_many_regions;
-
-                        info_.memory.add(frame.memory_ranges[index].base,
-                                         frame.memory_ranges[index].size,
-                                         mm::memory_type::usable);
-
-                        has_memory_ = true;
-                    }
-                }
-
-                if (frame.is_pl031 && frame.has_register) {
-                    info_.rtc.base    = frame.register_base;
-                    info_.rtc.size    = static_cast<u32>(frame.register_size);
-                    info_.rtc.present = true;
-                }
-
-                if (frame.is_pl011 && frame.has_register) {
-                    if (frame.register_size > 0xffffffffULL ||
-                        console_count_ >= max_console_nodes)
-                        return error::too_many_regions;
-
-                    console_candidate& candidate = consoles_[console_count_++];
-
-                    for (u32 index = 0; index <= path_length_; ++index) {
-                        candidate.path[index] = path_[index];
-                    }
-
-                    candidate.base     = frame.register_base;
-                    candidate.size     = static_cast<u32>(frame.register_size);
-                    candidate.clock_hz = frame.clock_hz;
-                    candidate.irq =
-                        frame.has_interrupt
-                            ? gic_intid(frame.interrupt_type, frame.interrupt_number)
-                            : 0;
-                }
-
-                path_length_ = frame.path_length;
-                if (path_length_ < console_path_size)
-                    path_[path_length_] = '\0';
-
-                --depth_;
-
-                return error::none;
-            }
-
-            [[nodiscard]] error property(u32& cursor, u32 end) {
-                if (depth_ == 0)
-                    return error::bad_structure;
-
-                if (!range_fits(cursor, 8, end))
-                    return error::bad_bounds;
-
-                const u32 length  = core::be<u32>::load(blob_ + cursor);
-                const u32 nameoff = core::be<u32>::load(blob_ + cursor + 4);
-                const u32 value   = cursor + 8;
-
-                if (!range_fits(value, length, end))
-                    return error::bad_bounds;
-
-                u32 next = 0;
-
-                if (!align_up4(value + length, next) || next > end)
-                    return error::bad_structure;
-
-                const char* name = nullptr;
-
-                u32 name_len = 0;
-
-                if (!property_name(nameoff, name, name_len))
-                    return error::bad_string;
-
-                const error status =
-                    parse_property(name, name_len, blob_ + value, length);
-
-                if (status != error::none)
-                    return status;
-
-                cursor = next;
-
-                return error::none;
-            }
-
-            [[nodiscard]] bool property_name(u32 offset, const char*& name,
-                                             u32& length) const {
-                if (offset >= header_.size_strings)
-                    return false;
-
-                const u8* strings = blob_ + header_.off_strings + offset;
-
-                const u32 limit = header_.size_strings - offset;
-                u32       index = 0;
-
-                while (index < limit && strings[index] != '\0') {
-                    ++index;
-                }
-
-                if (index == limit || index == 0)
-                    return false;
-
-                name   = reinterpret_cast<const char*>(strings);
-                length = index;
-
-                return true;
-            }
-
-            [[nodiscard]] error parse_property(const char* name, u32 name_length,
-                                               const u8* value, u32 length) {
-                node_frame& frame = frames_[depth_ - 1];
-
-                if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
-                                "#address-cells"))
-                    return parse_cells_property(value, length, frame.address_cells);
-
-                if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
-                                "#size-cells"))
-                    return parse_cells_property(value, length, frame.size_cells);
-
-                if (path_is("/chosen")) {
-                    if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
-                                    "stdout-path") ||
-                        equal_bytes(reinterpret_cast<const u8*>(name), name_length,
-                                    "linux,stdout-path")) {
-                        if (!read_string(value, length, stdout_path_, console_path_size))
+                if (frame.is_chosen) {
+                    if (equal_text(name, "stdout-path") ||
+                        equal_text(name, "linux,stdout-path")) {
+                        if (!read_string(value.value, value.length, stdout_path_,
+                                         console_path_size))
                             return error::bad_string;
 
                         has_stdout_ = true;
@@ -779,39 +616,35 @@ namespace astia::boot::aarch64::fdt {
                         return error::none;
                     }
 
-                    if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
-                                    "bootargs")) {
-                        if (!read_string(value, length, info_.cmdline,
+                    if (equal_text(name, "bootargs")) {
+                        if (!read_string(value.value, value.length, info_.cmdline,
                                          sizeof info_.cmdline))
                             return error::bad_string;
 
                         return error::none;
                     }
 
-                    if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
-                                    "linux,initrd-start")) {
-                        if (!read_integer(value, length, info_.initrd_start))
+                    if (equal_text(name, "linux,initrd-start")) {
+                        if (!read_integer(value.value, value.length, info_.initrd_start))
                             return error::bad_cells;
 
                         return error::none;
                     }
 
-                    if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
-                                    "linux,initrd-end")) {
-                        if (!read_integer(value, length, info_.initrd_end))
+                    if (equal_text(name, "linux,initrd-end")) {
+                        if (!read_integer(value.value, value.length, info_.initrd_end))
                             return error::bad_cells;
 
                         return error::none;
                     }
 
-                    if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
-                                    "rng-seed")) {
-                        const usz count = length < sizeof info_.rng_seed
-                                              ? length
+                    if (equal_text(name, "rng-seed")) {
+                        const usz count = value.length < sizeof info_.rng_seed
+                                              ? value.length
                                               : sizeof info_.rng_seed;
 
                         for (usz index = 0; index < count; ++index) {
-                            info_.rng_seed[index] = static_cast<const u8*>(value)[index];
+                            info_.rng_seed[index] = value.value[index];
                         }
 
                         info_.rng_seed_length = static_cast<u32>(count);
@@ -820,10 +653,9 @@ namespace astia::boot::aarch64::fdt {
                     }
                 }
 
-                if (path_is("/psci")) {
-                    if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
-                                    "method")) {
-                        if (!read_string(value, length, psci_method_,
+                if (frame.is_psci_node) {
+                    if (equal_text(name, "method")) {
+                        if (!read_string(value.value, value.length, psci_method_,
                                          sizeof psci_method_))
                             return error::bad_string;
 
@@ -832,94 +664,87 @@ namespace astia::boot::aarch64::fdt {
                         return error::none;
                     }
 
-                    if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
-                                    "psci_version")) {
-                        if (length != 4)
+                    if (equal_text(name, "psci_version")) {
+                        if (value.length != 4)
                             return error::bad_cells;
 
-                        psci_version_     = core::be<u32>::load(value);
+                        psci_version_     = core::be<u32>::load(value.value);
                         has_psci_version_ = true;
 
                         return error::none;
                     }
 
-                    if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
-                                    "cpu_on")) {
-                        if (length != 4)
+                    if (equal_text(name, "cpu_on")) {
+                        if (value.length != 4)
                             return error::bad_cells;
 
-                        info_.psci.cpu_on_function = core::be<u32>::load(value);
+                        info_.psci.cpu_on_function = core::be<u32>::load(value.value);
 
                         return error::none;
                     }
                 }
 
-                if (path_is("/aliases")) {
-                    add_alias(name, name_length, value, length);
+                if (frame.is_aliases) {
+                    add_alias(name, text_length(name), value.value, value.length);
 
                     return error::none;
                 }
 
-                if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
-                                "device_type")) {
-                    frame.device_type_memory = value_equals_text(value, length, "memory");
+                if (equal_text(name, "device_type")) {
+                    frame.device_type_memory =
+                        value_equals_text(value.value, value.length, "memory");
 
                     return error::none;
                 }
 
-                if (frame.is_cpu && equal_bytes(reinterpret_cast<const u8*>(name),
-                                                name_length, "enable-method")) {
-                    frame.enable_psci = value_equals_text(value, length, "psci");
+                if (frame.is_cpu && equal_text(name, "enable-method")) {
+                    frame.enable_psci =
+                        value_equals_text(value.value, value.length, "psci");
 
                     return error::none;
                 }
 
-                if (frame.is_cpu &&
-                    equal_bytes(reinterpret_cast<const u8*>(name), name_length, "reg"))
-                    return parse_cpu_reg(value, length, frame);
+                if (frame.is_cpu && equal_text(name, "reg"))
+                    return parse_cpu_reg(value.value, value.length, frame);
 
-                if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
-                                "bus-range")) {
-                    if (length != 8)
+                if (equal_text(name, "bus-range")) {
+                    if (value.length != 8)
                         return error::bad_cells;
 
-                    frame.pci_bus_start     = core::be<u32>::load(value);
-                    frame.pci_bus_end       = core::be<u32>::load(value + 4);
+                    frame.pci_bus_start     = core::be<u32>::load(value.value);
+                    frame.pci_bus_end       = core::be<u32>::load(value.value + 4);
                     frame.has_pci_bus_range = true;
 
                     return error::none;
                 }
 
-                if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
-                                "clock-frequency")) {
-                    if (length != 4)
+                if (equal_text(name, "clock-frequency")) {
+                    if (value.length != 4)
                         return error::bad_cells;
 
-                    frame.clock_hz = core::be<u32>::load(value);
+                    frame.clock_hz = core::be<u32>::load(value.value);
 
                     return error::none;
                 }
 
-                if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
-                                "compatible")) {
-                    frame.is_pl011 = list_contains_text(value, length, "arm,pl011");
-                    frame.is_pl031 = list_contains_text(value, length, "arm,pl031");
-                    frame.is_gic   = list_contains_text(value, length, "arm,gic-v3");
+                if (equal_text(name, "compatible")) {
+                    frame.is_pl011 = shared::compatible_contains(value, "arm,pl011");
+                    frame.is_pl031 = shared::compatible_contains(value, "arm,pl031");
+                    frame.is_gic   = shared::compatible_contains(value, "arm,gic-v3");
                     frame.is_legacy_gic =
-                        list_contains_text(value, length, "arm,cortex-a15-gic") ||
-                        list_contains_text(value, length, "arm,gic-400") ||
-                        list_contains_text(value, length, "arm,gic-v2");
+                        shared::compatible_contains(value, "arm,cortex-a15-gic") ||
+                        shared::compatible_contains(value, "arm,gic-400") ||
+                        shared::compatible_contains(value, "arm,gic-v2");
                     frame.is_virtio_mmio =
-                        list_contains_text(value, length, "virtio,mmio");
+                        shared::compatible_contains(value, "virtio,mmio");
                     frame.is_pci_ecam =
-                        list_contains_text(value, length, "pci-host-ecam-generic");
+                        shared::compatible_contains(value, "pci-host-ecam-generic");
 
                     return error::none;
                 }
 
-                if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
-                                "interrupt-controller")) {
-                    if (length != 0)
+                if (equal_text(name, "interrupt-controller")) {
+                    if (value.length != 0)
                         return error::bad_cells;
 
                     frame.is_interrupt_controller = true;
@@ -927,32 +752,30 @@ namespace astia::boot::aarch64::fdt {
                     return error::none;
                 }
 
-                if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
-                                "#interrupt-cells"))
-                    return parse_cells_property(value, length, frame.interrupt_cells);
+                if (equal_text(name, "#interrupt-cells"))
+                    return parse_cells_property(value.value, value.length,
+                                                frame.interrupt_cells);
 
                 // A GIC interrupt specifier is <type number flags>.  Keep the
                 // first one; only the PL011 console consumes it, and FDT
                 // property order is arbitrary so it is resolved at node pop.
-                if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
-                                "interrupts")) {
-                    if (length < gic_interrupt_cells * 4)
+                if (equal_text(name, "interrupts")) {
+                    if (value.length < gic_interrupt_cells * 4)
                         return error::none;
 
-                    frame.interrupt_type   = core::be<u32>::load(value);
-                    frame.interrupt_number = core::be<u32>::load(value + 4);
+                    frame.interrupt_type   = core::be<u32>::load(value.value);
+                    frame.interrupt_number = core::be<u32>::load(value.value + 4);
                     frame.has_interrupt    = true;
 
                     return error::none;
                 }
 
-                if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
-                                "#redistributor-regions"))
-                    return parse_cells_property(value, length,
+                if (equal_text(name, "#redistributor-regions"))
+                    return parse_cells_property(value.value, value.length,
                                                 frame.redistributor_regions);
 
-                if (equal_bytes(reinterpret_cast<const u8*>(name), name_length, "reg"))
-                    return parse_register(value, length, frame);
+                if (equal_text(name, "reg"))
+                    return parse_register(value.value, value.length, frame);
 
                 return error::none;
             }
@@ -999,9 +822,7 @@ namespace astia::boot::aarch64::fdt {
                 if (depth_ < 2)
                     return error::none;
 
-                const node_frame& parent = frames_[depth_ - 2];
-
-                const u32 address_cells = parent.address_cells;
+                const u32 address_cells = frame.address_cells;
 
                 if (address_cells == 0 || address_cells > max_decode_cells ||
                     length != address_cells * 4)
@@ -1024,12 +845,10 @@ namespace astia::boot::aarch64::fdt {
                     return error::none;
 
                 const bool memory_node   = frame.is_memory;
-                const bool reserved_node = path_is_reserved_child();
+                const bool reserved_node = frame.is_reserved_child;
 
-                const node_frame& parent = frames_[depth_ - 2];
-
-                const u32 address_cells = parent.address_cells;
-                const u32 size_cells    = parent.size_cells;
+                const u32 address_cells = frame.address_cells;
+                const u32 size_cells    = frame.size_cells;
 
                 if (address_cells == 0 || size_cells == 0 ||
                     address_cells > max_decode_cells || size_cells > max_decode_cells)
@@ -1087,39 +906,37 @@ namespace astia::boot::aarch64::fdt {
                 return error::none;
             }
 
-            [[nodiscard]] bool path_is(const char* text) const {
-                return equal_bytes(reinterpret_cast<const u8*>(path_), path_length_,
-                                   text);
+            [[nodiscard]] bool path_is(const char* path, const char* text) const {
+                return equal_text(path, text);
             }
 
-            [[nodiscard]] bool path_is_cpu() const {
+            [[nodiscard]] bool path_is_cpu(const char* path) const {
                 constexpr const char* prefix = "/cpus/cpu@";
 
                 constexpr u32 size = 10;
 
-                return path_length_ > size &&
-                       equal_bytes(reinterpret_cast<const u8*>(path_), size, prefix);
+                return text_length(path) > size && starts_with(path, prefix);
             }
 
-            [[nodiscard]] bool path_is_memory() const {
+            [[nodiscard]] bool path_is_memory(const char* path) const {
                 constexpr const char* prefix = "/memory";
 
                 constexpr u32 size = 7;
 
-                if (path_length_ < size ||
-                    !equal_bytes(reinterpret_cast<const u8*>(path_), size, prefix))
+                const u32 length = text_length(path);
+
+                if (length < size || !starts_with(path, prefix))
                     return false;
 
-                return path_length_ == size || path_[size] == '@';
+                return length == size || path[size] == '@';
             }
 
-            [[nodiscard]] bool path_is_reserved_child() const {
+            [[nodiscard]] bool path_is_reserved_child(const char* path) const {
                 constexpr const char* prefix = "/reserved-memory/";
 
                 constexpr u32 size = 17;
 
-                return path_length_ > size &&
-                       equal_bytes(reinterpret_cast<const u8*>(path_), size, prefix);
+                return text_length(path) > size && starts_with(path, prefix);
             }
 
             [[nodiscard]] error finalize_psci() {
@@ -1220,9 +1037,7 @@ namespace astia::boot::aarch64::fdt {
             virt::boot_info&  info_;
             header            header_{};
             node_frame        frames_[max_depth]{};
-            u32               depth_       = 0;
-            u32               path_length_ = 0;
-            char              path_[console_path_size]{};
+            u32               depth_ = 0;
             alias_entry       aliases_[max_aliases]{};
             usz               alias_count_ = 0;
             console_candidate consoles_[max_console_nodes]{};
@@ -1236,6 +1051,7 @@ namespace astia::boot::aarch64::fdt {
             bool              root_seen_         = false;
             bool              has_memory_        = false;
             u32               reservation_limit_ = 0;
+            error             last_error_        = error::none;
         };
     } // namespace
 
