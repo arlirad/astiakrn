@@ -86,9 +86,25 @@ namespace astia {
     /// Kernel page geometry.  Keep the size and its low-bit mask together so
     /// generic memory code does not grow independent copies of the geometry.
     namespace mm {
-#if defined(__x86_64__)
+        // A port whose MMU page size is not the compile-time default (for
+        // example a 64-bit PowerPC or MIPS configuration with 64 KiB or
+        // 16 KiB pages) sets ASTIA_PAGE_SIZE_OVERRIDE in its build flags
+        // instead of editing this chain.
+#if defined(ASTIA_PAGE_SIZE_OVERRIDE)
+        inline constexpr usz page_size = ASTIA_PAGE_SIZE_OVERRIDE;
+#elif defined(__x86_64__)
         inline constexpr usz page_size = 4096;
 #elif defined(__aarch64__)
+        inline constexpr usz page_size = 4096;
+#elif defined(__arm__)
+        inline constexpr usz page_size = 4096;
+#elif defined(__riscv)
+        inline constexpr usz page_size = 4096;
+#elif defined(__mips__)
+        inline constexpr usz page_size = 4096;
+#elif defined(__i386__)
+        inline constexpr usz page_size = 4096;
+#elif defined(__powerpc__)
         inline constexpr usz page_size = 4096;
 #else
 #error "Astia kernel page geometry is unsupported on this target"
@@ -149,8 +165,14 @@ namespace astia {
     }
 
     /// Binary byte-size units.  `wide_bytes_t` carries the units that do not
-    /// fit a 64-bit address space (ZiB, YiB) without wrapping silently.
+    /// fit a 64-bit address space (ZiB, YiB) without wrapping silently.  32-bit
+    /// targets have no 128-bit integer type; there the widest unit is the
+    /// 64-bit one and the two 128-bit literals are not provided.
+#if defined(__SIZEOF_INT128__)
     __extension__ using wide_bytes_t = unsigned __int128;
+#else
+    using wide_bytes_t = u64;
+#endif
 
     consteval bytes_t operator""_b(unsigned long long value) {
         return static_cast<bytes_t>(value);
@@ -180,6 +202,7 @@ namespace astia {
         return static_cast<bytes_t>(wide_bytes_t{value} << 60);
     }
 
+#if defined(__SIZEOF_INT128__)
     consteval wide_bytes_t operator""_zib(unsigned long long value) {
         return wide_bytes_t{value} << 70;
     }
@@ -187,4 +210,5 @@ namespace astia {
     consteval wide_bytes_t operator""_yib(unsigned long long value) {
         return wide_bytes_t{value} << 80;
     }
+#endif
 } // namespace astia
