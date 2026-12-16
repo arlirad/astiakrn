@@ -6,6 +6,7 @@ add_library(arch_riscv64 STATIC
         cpu.cpp
         page_map.cpp
         plic.cpp
+        port.cpp
         sbi.cpp
         signal.cpp
         support.cpp
