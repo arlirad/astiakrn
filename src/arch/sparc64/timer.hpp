@@ -15,6 +15,9 @@ namespace astia::arch::sparc64::timer {
     /// Arm the compare register one interval from now.
     void arm();
 
+    [[nodiscard]] astia::u64 read_compare();
+    [[nodiscard]] astia::u64 read_softint();
+
     [[nodiscard]] astia::u64 tick_count();
     void reset_tick_count();
 

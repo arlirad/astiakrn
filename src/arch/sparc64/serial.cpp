@@ -62,8 +62,9 @@ namespace astia::arch::sparc64::serial {
         if (text == nullptr)
             return;
 
-        while (*text != '\0')
+        while (*text != '\0') {
             write(*text++);
+        }
     }
 
     void write_hex(astia::u64 value, astia::u32 digits) {

@@ -6,11 +6,21 @@
 #include "timer.hpp"
 
 extern "C" astia::u64 handoff_regs[8];
-extern "C" char       __image_end[];
 extern "C" char       astia_sparc64_trap_table[];
+extern "C" char       astia_sparc64_miss_handlers_start[];
+extern "C" char       astia_sparc64_miss_handlers_end[];
+extern "C" char       early_stack_bottom[];
+extern "C" char       early_stack_top[];
+extern "C" char       __image_end[];
+extern "C" char       __text_end[];
+extern "C" char       __rodata_start[];
+extern "C" char       __kernel_symbol_table_start[];
+extern "C" char       __data_start[];
+extern "C" char       __bss_start[];
 extern "C" astia::u64 timer_ticks;
 extern "C" astia::u64 timer_interval;
 extern "C" astia::u64 bad_trap_count;
+extern "C" astia::u64 firmware_tba;
 
 namespace {
     using namespace astia::plat::sparc64_sun4u;
@@ -21,6 +31,11 @@ namespace {
     // 10 ms at the 100 MHz %tick clock, five interrupts for the proof.
     constexpr astia::u64 timer_interval_ticks = 1000000;
     constexpr astia::u64 timer_proof_ticks    = 5;
+
+    // OpenBIOS loads the image 0x3FC04000 below its linked addresses.
+
+    // A virtual window used only to prove that the MMU translates: it is
+
 
     [[nodiscard]] astia::u64 read_pstate() {
         astia::u64 value = 0;
@@ -94,12 +109,7 @@ extern "C" void astia_sparc64_early_main() {
     serial::write_hex(serial::line_status(), 2);
     serial::write_line("");
 
-    // Everything the stage executes or touches from here on must stay in
-    // both TLBs: the trap table and handlers have no TSB miss path yet.
-    if (!mmu::lock_kernel_working_set(kernel_virtual_base,
-                                     reinterpret_cast<astia::u64>(__image_end),
-                                     kernel_virtual_base - 0x400000))
-        fail("locking the kernel TLB working set failed");
+    firmware_tba = read_tba();
 
     install_trap_table();
 
@@ -108,7 +118,7 @@ extern "C" void astia_sparc64_early_main() {
     serial::write_line("");
     serial::write_line("ASTIA SPARC64 SUN4U BRINGUP: TRAP TABLE");
 
-    serial::write_line("ASTIA SPARC64 SUN4U BRINGUP: MMU LOCKED");
+    serial::write_line("ASTIA SPARC64 SUN4U BRINGUP: MMU FIRMWARE RETAINED");
 
     timer::set_interval(timer_interval_ticks);
     timer::reset_tick_count();

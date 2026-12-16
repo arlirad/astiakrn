@@ -7,6 +7,11 @@ extern "C" astia::u64 timer_interval;
 namespace astia::arch::sparc64::timer {
     namespace {
         constexpr astia::u64 pstate_interrupt_enable = 0x2;
+
+        // %tick<63> is NPT (non-privileged trap enable), not a counter bit;
+        // %tick_cmpr<63> is INT_DIS, so the counter must be masked before it
+        // is used to form a compare value.
+        constexpr astia::u64 tick_counter_mask = 0x7fffffffffffffffull;
     } // namespace
 
     astia::u64 read_tick() {
@@ -14,7 +19,7 @@ namespace astia::arch::sparc64::timer {
 
         __asm__ volatile("rd %%tick, %0" : "=r"(value));
 
-        return value;
+        return value & tick_counter_mask;
     }
 
     void set_interval(astia::u64 ticks) {
@@ -29,6 +34,22 @@ namespace astia::arch::sparc64::timer {
         const astia::u64 next = read_tick() + timer_interval;
 
         __asm__ volatile("wr %0, %%tick_cmpr" : : "r"(next) : "memory");
+    }
+
+    astia::u64 read_compare() {
+        astia::u64 value = 0;
+
+        __asm__ volatile("rd %%tick_cmpr, %0" : "=r"(value));
+
+        return value;
+    }
+
+    astia::u64 read_softint() {
+        astia::u64 value = 0;
+
+        __asm__ volatile("rd %%softint, %0" : "=r"(value));
+
+        return value;
     }
 
     astia::u64 tick_count() {

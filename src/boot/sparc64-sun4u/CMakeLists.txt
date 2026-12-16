@@ -17,7 +17,6 @@ target_link_libraries(astia_sparc64_bringup PRIVATE
 target_link_options(astia_sparc64_bringup PRIVATE
         "-T${ASTIA_LINKER_SCRIPT}"
         "-L${ASTIA_KERNEL_SOURCE_DIR}/cmake/linker"
-        "-Wl,--gc-sections"
         "-Wl,-z,max-page-size=0x2000"
 )
 
