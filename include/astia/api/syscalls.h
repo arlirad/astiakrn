@@ -39,8 +39,11 @@
 
 #include <stdint.h>
 
-#if (!defined(__x86_64__) && !defined(__aarch64__)) || UINTPTR_MAX != UINT64_MAX
-#error "Astia userspace ABI requires a 64-bit x86_64 or aarch64 target"
+#if defined(__sparc__) && UINTPTR_MAX == UINT32_MAX
+/* SPARC V8 ILP32 ABI: pointers are 32 bits; fixed-width fields carry the
+ * on-wire widths, so the ring records keep their layout. */
+#elif (!defined(__x86_64__) && !defined(__aarch64__)) || UINTPTR_MAX != UINT64_MAX
+#error "Astia userspace ABI requires a 64-bit x86_64 or aarch64 target, or SPARC V8 ILP32"
 #endif
 
 #if defined(__cplusplus)

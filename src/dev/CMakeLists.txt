@@ -27,6 +27,18 @@ find_program(ASTIA_TTV0_OBJCOPY NAMES llvm-objcopy objcopy REQUIRED)
 if (ARCH STREQUAL "aarch64")
     set(ASTIA_TTV0_FONT_ARCH aarch64)
     set(ASTIA_TTV0_FONT_FORMAT elf64-littleaarch64)
+elseif (ARCH STREQUAL "sparc")
+    # The font object must match the kernel's ELF class and machine: the host
+    # objcopy emits x86-64 objects, which sparc-elf GNU ld rejects.  Prefer
+    # the SPARC binutils objcopy when the port toolchain provides it.
+    find_program(ASTIA_TTV0_SPARC_OBJCOPY
+            NAMES sparc-elf-objcopy
+            HINTS "$ENV{ASTIA_SPARC_BINUTILS}/bin")
+    if (ASTIA_TTV0_SPARC_OBJCOPY)
+        set(ASTIA_TTV0_OBJCOPY "${ASTIA_TTV0_SPARC_OBJCOPY}")
+    endif ()
+    set(ASTIA_TTV0_FONT_ARCH sparc)
+    set(ASTIA_TTV0_FONT_FORMAT elf32-sparc)
 else ()
     set(ASTIA_TTV0_FONT_ARCH i386:x86-64)
     set(ASTIA_TTV0_FONT_FORMAT elf64-x86-64)

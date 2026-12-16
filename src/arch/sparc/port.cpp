@@ -1,0 +1,456 @@
+// SPARC V8 architecture port for the generic kernel graph.
+//
+// Implements the context, CPU, interrupt-state and timer-hook contract on top
+// of the early-boot pieces (start.S, trap.S, window.S, mmu.cpp).  The generic
+// trap router is not wired yet: the stage dispatcher still owns trap entry,
+// and init_interrupts() reports that honestly instead of pretending.
+#include "port.hpp"
+
+#include <astia/arch/context.hpp>
+#include <astia/arch/cpu.hpp>
+#include <astia/arch/cpu_mask.hpp>
+#include <astia/arch/layout.hpp>
+#include <astia/arch/mmio.hpp>
+#include <astia/arch/platform.hpp>
+#include <astia/arch/timer.hpp>
+#include <astia/arch/tls.hpp>
+#include <astia/atomic.hpp>
+#include <astia/dev/uart_platform.hpp>
+#include <astia/mm/heap.hpp>
+
+#include "board.hpp"
+#include "context.hpp"
+#include "cpu.hpp"
+#include "intc.hpp"
+#include "mmu.hpp"
+#include "power.hpp"
+#include "timer.hpp"
+
+namespace astia::arch {
+    const char* machine_name() {
+        return "sparc";
+    }
+
+    // The SPARC thread pointer lives in %g7 (see the roadmap).  The 32-bit
+    // TLS variant/offset is still an open coordination item with the 32-bit
+    // group, so the port reports variant II (TCB after the image).
+    u64 tls_thread_pointer_offset() {
+        return 0;
+    }
+
+    // Identity-mapped 32-bit address space: the direct map starts at zero and
+    // covers the RAM the SRMMU identity map installed at boot.  The image is
+    // linked at 0x4000 (the OpenBIOS client entry).
+    const u64 kernel_base      = 0;
+    const u64 image_base       = 0x4000;
+    const u64 recursive_base   = 0;
+    const u64 direct_map_limit = 0x08000000;
+
+    mmio_window_bounds mmio_window() {
+        return {0, 0x80000000};
+    }
+
+    // No PCI host on sun4m: no high BAR window exists.
+    mmio_window_bounds pci_high_window() {
+        return {0, 0};
+    }
+
+    bool write_combining_supported() {
+        return false;
+    }
+
+    bool pci_mmio_map(u64 physical, u64 size, bool, pci_mmio_mapping& mapping) {
+        if (size == 0 || (physical & 0xfffu) != 0 || (size & 0xfffu) != 0)
+            return false;
+
+        page_map* map = kernel_page_map();
+
+        if (map == nullptr || !map->valid())
+            return false;
+
+        for (u64 address = physical; address < physical + size; address += 4096) {
+            if (!map->map_4k(address, address, mmio_device_page_flags()))
+                return false;
+        }
+
+        mapping = {physical, physical, physical, size};
+
+        return true;
+    }
+
+    void pci_mmio_unmap(u64 virtual_address, u64 size) {
+        page_map* map = kernel_page_map();
+        if (map == nullptr)
+            return;
+
+        for (u64 address = virtual_address; address < virtual_address + size;
+             address += 4096) {
+            (void) map->unmap(address);
+        }
+    }
+
+    namespace {
+        namespace sun4m     = astia::plat::sparc_sun4m;
+        namespace sparc_cpu = astia::arch::sparc::cpu;
+
+        constexpr u32 max_cpus          = astia::arch::platform::max_cpu_count;
+        constexpr u32 context_pool_size = 8;
+
+        context context_pool[context_pool_size]{};
+        bool    context_pool_used[context_pool_size]{};
+
+        /// Per-CPU scheduler state.  SPARC V8 has no per-CPU register the
+        /// kernel owns yet (SMP is out of scope), so the boot CPU is index 0.
+        struct per_cpu {
+            volatile u32       interrupt_depth = 0;
+            astia::atomic<u32> reschedule_pending{0};
+            volatile bool      should_yield     = false;
+            u32                mask_depth       = 0;
+            u32                saved_pil        = 0;
+            u64                kernel_stack_top = 0;
+        };
+
+        per_cpu            cpus[max_cpus]{};
+        ipi_targets        online_targets;
+        astia::atomic<u32> online_cpu_total{1};
+        timer_hook         tick_hook = nullptr;
+
+        /// Software tick counter advanced by the timer interrupt path.
+        volatile u64 tick_count = 0;
+
+        per_cpu& local() {
+            return cpus[0];
+        }
+
+        u32 read_pil() {
+            return sparc_cpu::read_psr() & sparc_cpu::psr_pil_mask;
+        }
+
+        void write_pil(u32 pil) {
+            u32 psr = sparc_cpu::read_psr();
+
+            sparc_cpu::write_psr((psr & ~sparc_cpu::psr_pil_mask) |
+                                 (pil & sparc_cpu::psr_pil_mask));
+        }
+    } // namespace
+
+    namespace platform {
+        u32 online_cpu_count() {
+            return online_cpu_total.load(memory_order::acquire);
+        }
+    } // namespace platform
+
+    bool init_scheduler() {
+        per_cpu& self = local();
+
+        self.interrupt_depth = 0;
+
+        self.reschedule_pending.store(0, memory_order::release);
+
+        self.should_yield     = false;
+        self.kernel_stack_top = 0;
+
+        return true;
+    }
+
+    extern "C" void astia_sparc_context_entry();
+
+    context* context_create() {
+        // The static pool serves early boot, before the heap exists.
+        if (mm::heap::ready()) {
+            if (context* value = new context{})
+                return value;
+        }
+
+        for (u32 index = 0; index < context_pool_size; ++index) {
+            if (!context_pool_used[index]) {
+                context_pool_used[index] = true;
+                context_pool[index]      = context{};
+
+                return &context_pool[index];
+            }
+        }
+
+        return nullptr;
+    }
+
+    bool context_prepare_kernel_entry(context* value, u64 stack_top, u64 entry,
+                                      u64 argument) {
+        if (value == nullptr || stack_top == 0 || entry == 0 || (stack_top & 7u) != 0)
+            return false;
+
+        *value = context{};
+
+        const u32 trampoline = reinterpret_cast<u32>(&astia_sparc_context_entry);
+
+        value->psr = sparc_cpu::read_psr();
+        value->sp  = static_cast<u32>(stack_top);
+        // context_switch returns through `jmp %o7 + 8`, the ordinary call
+        // convention: point it one instruction before the trampoline.
+        value->o7   = trampoline - 8;
+        value->i[0] = static_cast<u32>(entry);
+        value->i[1] = static_cast<u32>(argument);
+
+        return true;
+    }
+
+    bool context_prepare_kernel(context* value, u64 stack_top, u64 entry) {
+        return context_prepare_kernel_entry(value, stack_top, entry, 0);
+    }
+
+    bool context_prepare_user(context*, u64, u64, u64, u64) {
+        // User mode entry/return (PSR.S clear, user windows, TA vector) is
+        // milestone M4.
+        return false;
+    }
+
+    bool context_prepare_user_start(context*, u64, u64, u64, u64, u64, u64) {
+        return false;
+    }
+
+    bool context_prepare_fork(context*, u64, const user_context*) {
+        return false;
+    }
+
+    void context_set_fs_base(context* value, u64 fs_base) {
+        if (value != nullptr)
+            value->tp = static_cast<u32>(fs_base);
+
+        __asm__ volatile("mov %0, %%g7" : : "r"(static_cast<u32>(fs_base)) : "memory");
+    }
+
+    void context_destroy(context* value) {
+        for (u32 index = 0; index < context_pool_size; ++index) {
+            if (&context_pool[index] == value) {
+                context_pool_used[index] = false;
+                context_pool[index]      = context{};
+
+                return;
+            }
+        }
+
+        if (mm::heap::ready())
+            delete value;
+    }
+
+    void cpu::halt() {
+        while (true) {
+            __asm__ volatile("nop");
+        }
+    }
+
+    void cpu::interrupts() {
+        per_cpu& self = local();
+
+        if (self.mask_depth > 0) {
+            self.mask_depth = self.mask_depth - 1;
+
+            if (self.mask_depth == 0)
+                write_pil(self.saved_pil);
+
+            return;
+        }
+
+        sparc_cpu::enable_interrupts();
+    }
+
+    void cpu::nointerrupts() {
+        per_cpu& self = local();
+
+        if (self.mask_depth == 0)
+            self.saved_pil = read_pil();
+
+        self.mask_depth = self.mask_depth + 1;
+
+        write_pil(0xf);
+    }
+
+    void cpu::relax() noexcept {
+        __asm__ volatile("nop");
+    }
+
+    void cpu::flush_write_combining() noexcept {
+        __asm__ volatile("stbar" ::: "memory");
+    }
+
+    void cpu::store_fence() noexcept {
+        __asm__ volatile("stbar" ::: "memory");
+    }
+
+    void cpu::full_fence() noexcept {
+        __asm__ volatile("stbar" ::: "memory");
+    }
+
+    bool cpu::check_interrupts() {
+        const u32 psr = sparc_cpu::read_psr();
+
+        return (psr & sparc_cpu::psr_et) != 0 &&
+               (psr & sparc_cpu::psr_pil_mask) != sparc_cpu::psr_pil_mask;
+    }
+
+    void cpu::set_kernel_stack(u64 stack_top) {
+        local().kernel_stack_top = stack_top;
+    }
+
+    void cpu::interrupt_enter() {
+        per_cpu& state = local();
+
+        state.interrupt_depth = state.interrupt_depth + 1;
+    }
+
+    void cpu::interrupt_exit() {
+        per_cpu& state = local();
+
+        if (state.interrupt_depth != 0)
+            state.interrupt_depth = state.interrupt_depth - 1;
+
+        if (state.interrupt_depth == 0 &&
+            state.reschedule_pending.exchange(0, memory_order::acq_rel) != 0)
+            state.should_yield = true;
+    }
+
+    bool cpu::in_interrupt() {
+        return local().interrupt_depth != 0;
+    }
+
+    bool cpu::consume_should_yield() {
+        per_cpu& state = local();
+
+        const bool value = state.should_yield;
+
+        state.should_yield = false;
+
+        return value;
+    }
+
+    void cpu::request_reschedule() {
+        request_local_reschedule();
+    }
+
+    void cpu::note_online(u32 cpu_index) {
+        online_targets.mark_online(cpu_index);
+    }
+
+    void cpu::note_offline(u32 cpu_index) {
+        online_targets.mark_offline(cpu_index);
+    }
+
+    void cpu::request_local_reschedule() {
+        local().reschedule_pending.store(1, memory_order::release);
+    }
+
+    bool cpu::consume_reschedule() {
+        return local().reschedule_pending.exchange(0, memory_order::acq_rel) != 0;
+    }
+
+    u32 cpu::current_index() {
+        return 0;
+    }
+
+    bool init_interrupts() {
+        // The C++ trap router and Slavio source table are a later milestone;
+        // the stage dispatcher still handles traps.
+        return false;
+    }
+
+    u64 breakpoint_hits() {
+        return 0;
+    }
+
+    u64 timer_ticks() {
+        return tick_count;
+    }
+
+    u32 timer_hz() {
+        return 2000000; // 500 ns per Slavio counter period
+    }
+
+    u64 timer_ns() {
+        return tick_count * 500;
+    }
+
+    u32 timer_resolution_ns() {
+        return 500;
+    }
+
+    void arm_next_event(u64 deadline_ns) {
+        if (deadline_ns == 0) {
+            astia::plat::sparc_sun4m::timer::set_limit(
+                astia::plat::sparc_sun4m::system_timer_base, 0);
+
+            return;
+        }
+
+        const u64 now     = timer_ns();
+        const u64 delta   = deadline_ns > now ? deadline_ns - now : 0;
+        const u64 periods = delta / 500;
+        const u64 limit   = periods << 9;
+
+        astia::plat::sparc_sun4m::timer::set_limit(
+            astia::plat::sparc_sun4m::system_timer_base,
+            limit > astia::plat::sparc_sun4m::timer::limit_mask
+                ? astia::plat::sparc_sun4m::timer::limit_mask
+                : static_cast<u32>(limit));
+    }
+
+    timer_source current_timer_source() {
+        return timer_source::generic;
+    }
+
+    bool register_timer_hook(timer_hook hook) {
+        if (tick_hook != nullptr && tick_hook != hook)
+            return false;
+
+        tick_hook = hook;
+
+        return true;
+    }
+
+    namespace sparc {
+        void notify_timer_tick(bool from_user) {
+            tick_count = tick_count + 1;
+
+            if (tick_hook != nullptr)
+                tick_hook(from_user);
+        }
+
+        u32 timer_counter() {
+            return astia::plat::sparc_sun4m::timer::read_counter(
+                astia::plat::sparc_sun4m::system_timer_base);
+        }
+
+        void start_periodic_timer(u32 interval_ms) {
+            astia::plat::sparc_sun4m::intc::disable(
+                astia::plat::sparc_sun4m::interrupt_master_base, 0x7fffffffu);
+            astia::plat::sparc_sun4m::intc::set_target_cpu(
+                astia::plat::sparc_sun4m::interrupt_master_base, 0);
+            astia::plat::sparc_sun4m::timer::set_limit(
+                astia::plat::sparc_sun4m::system_timer_base,
+                astia::plat::sparc_sun4m::timer::limit_for_milliseconds(interval_ms));
+            astia::plat::sparc_sun4m::intc::enable(
+                astia::plat::sparc_sun4m::interrupt_master_base,
+                1u << astia::plat::sparc_sun4m::timer_irq_bit);
+        }
+
+        void stop_periodic_timer() {
+            astia::plat::sparc_sun4m::intc::disable(
+                astia::plat::sparc_sun4m::interrupt_master_base,
+                1u << astia::plat::sparc_sun4m::timer_irq_bit);
+            astia::plat::sparc_sun4m::timer::set_limit(
+                astia::plat::sparc_sun4m::system_timer_base, 0);
+        }
+    } // namespace sparc
+} // namespace astia::arch
+
+// Weakly referenced from the stage trap dispatcher: account Slavio timer
+// interrupts in the generic tick counter.
+extern "C" void astia_sparc_timer_tick() {
+    astia::arch::sparc::notify_timer_tick(false);
+}
+
+namespace astia::dev {
+    // sun4m has no 16550: the legacy byte-PIO bus and IRQ line are absent, so
+    // the UART init steps skip themselves.
+    constinit pio_bus  uart16550_platform_pio{};
+    constinit irq_line uart16550_platform_irq{};
+} // namespace astia::dev

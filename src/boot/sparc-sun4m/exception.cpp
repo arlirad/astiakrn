@@ -33,12 +33,21 @@ namespace astia::boot::sparc::sun4m::exception {
 // context.  Interrupt traps and software traps return; every other trap is
 // fatal for the stage.  The fatal path is deliberately leaf-only so it fits
 // in the remaining register windows.
+//
+// The generic kernel graph provides astia_sparc_timer_tick() to account a
+// Slavio timer interrupt; the bring-up image leaves the weak reference null
+// and keeps its proof-only behaviour.
+extern "C" void astia_sparc_timer_tick(void) __attribute__((weak));
+
 extern "C" void astia_sparc_trap_dispatch(astia::u32 pc, astia::u32 npc, astia::u32 psr,
                                           astia::u32 tbr) {
     const astia::u32 type = (tbr >> 4) & 0xff;
 
     if (type >= 0x11 && type <= 0x1f) {
         astia::boot::sparc::sun4m::irq::dispatch(type - 0x10);
+
+        if (type == 0x1a && astia_sparc_timer_tick != nullptr)
+            astia_sparc_timer_tick();
 
         return;
     }
