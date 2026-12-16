@@ -150,6 +150,20 @@ extern "C" void astia_mips64_early_main(astia::u64 argc, astia::u64 argv, astia:
         console.write_line("ASTIA MIPS64 MALTA BOOT: CONTEXT SWITCH OK");
     }
 
+    {
+        console.write_line("ASTIA MIPS64 MALTA BOOT: SYSCALL PROBE");
+
+        register u64 number __asm__("v0")   = 0x42;
+        register u64 argument __asm__("a0") = 0x1234;
+
+        __asm__ volatile("syscall" : "+r"(number) : "r"(argument) : "memory");
+
+        console.write("syscall: returned v0=0x");
+        console.write_hex(number, 8);
+        console.write_line("");
+        console.write_line("ASTIA MIPS64 MALTA BOOT: SYSCALL RETURNED");
+    }
+
     arch::mips64::timer::rearm(boot::malta::irq::timer_interval);
 
     console.write("timer: interval=0x");
