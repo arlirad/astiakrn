@@ -1,8 +1,13 @@
 #include <astia/common.hpp>
 
+#include <astia/arch/ppc64/mmu.hpp>
+
 #include "console.hpp"
 #include "fdt.hpp"
 #include "handoff.hpp"
+
+extern "C" char __image_start[];
+extern "C" char __image_end[];
 
 // ppc64 pseries bring-up.  Milestones so far: the SLOF handoff, the PAPR
 // virtual terminal, the device-tree acquisition (r3 or the OF client
@@ -172,6 +177,72 @@ extern "C" [[noreturn]] void astia_ppc64_early_main(u64 handoff_r3, u64 handoff_
     }
 
     output.write_line("ASTIA PPC64 PSERIES BOOT: HANDOFF OK");
+
+    constexpr u64 max_identity_bytes = 64 * 1024 * 1024;
+    const u64 image_end = reinterpret_cast<u64>(__image_end);
+    u64 map_end = (image_end + 0xfff) & ~0xfffULL;
+
+    if (map_end < 0x10000)
+        map_end = 0x10000;
+
+    if (info.console.kind == console_kind::uart16550 && info.console.has_reg) {
+        const u64 console_end = (info.console.base + info.console.size + 0xfff) &
+                                ~0xfffULL;
+        if (console_end > map_end)
+            map_end = console_end;
+    }
+
+    if (map_end > max_identity_bytes)
+        fail(output, "identity map exceeds the bounded 64 MiB window");
+
+    astia::arch::ppc64::identity_map identity{};
+    const auto mmu_error = astia::arch::ppc64::map_identity(
+        0, map_end, info.htab_shift, identity);
+
+    if (mmu_error != astia::arch::ppc64::mmu_error::none) {
+        output.write("mmu: error=");
+        output.write_line(astia::arch::ppc64::describe(mmu_error));
+        field(output, "mmu: h-enter-status=", identity.last_status, 16);
+        output.write_line("");
+        fail(output, "identity mapping failed");
+    }
+
+    field(output, "mmu: range=", 0, 16);
+    field(output, " end=", map_end, 16);
+    field(output, " pages=", identity.pages, 8);
+    field(output, " bytes=", identity.bytes, 8);
+    output.write_line("");
+
+    field(output, "mmu: htab-shift=", identity.htab_shift, 8);
+    field(output, " htab-size=", identity.htab_size, 16);
+    field(output, " hash-mask=", identity.hash_mask, 16);
+    field(output, " vsid=", identity.vsid, 16);
+    output.write_line("");
+
+    const astia::arch::ppc64::translation_state translation =
+        astia::arch::ppc64::enable_translation();
+
+    output.write_line("ASTIA PPC64 PSERIES BOOT: MMU ON");
+
+    field(output, "mmu: msr-before=", translation.before, 16);
+    field(output, " msr-after=", translation.after, 16);
+    field(output, " slb-esid=", astia::arch::ppc64::read_slb_esid(0), 16);
+    field(output, " slb-vsid=", astia::arch::ppc64::read_slb_vsid(0), 16);
+    output.write_line("");
+
+    const astia::arch::ppc64::alias_proof alias =
+        astia::arch::ppc64::prove_translation_alias(
+            reinterpret_cast<u64>(__image_start), info.htab_shift);
+
+    field(output, "mmu: alias-ea=", 0x10000000ULL, 16);
+    field(output, " source-value=", alias.source_value, 16);
+    field(output, " alias-value=", alias.alias_value, 16);
+    output.write_line("");
+
+    if (!alias.equal)
+        fail(output, "translation alias proof failed");
+
+    output.write_line("ASTIA PPC64 PSERIES BOOT: TRANSLATION PROVEN");
 
     halt();
 }

@@ -74,8 +74,33 @@ port_require_marker 'htab: shift=0x00000016 size=0x0000000000400000'
 port_require_marker 'timebase: frequency=0x1e848000'
 port_require_pattern '^rtas: base=0x[0-9a-f]{16} size=0x[0-9a-f]{8}$'
 port_require_marker 'ASTIA PPC64 PSERIES BOOT: HANDOFF OK'
+port_require_pattern \
+    '^mmu: range=0x0{16} end=0x[0-9a-f]{16} pages=0x[0-9a-f]{8} bytes=0x[0-9a-f]{8}$'
+port_require_pattern \
+    '^mmu: htab-shift=0x0{6}16 htab-size=0x0{10}400000 hash-mask=0x0{12}7fff vsid=0x0{12}1234$'
+port_require_marker 'ASTIA PPC64 PSERIES BOOT: MMU ON'
+port_require_pattern \
+    '^mmu: msr-before=0x[0-9a-f]{16} msr-after=0x[0-9a-f]{12}3030 slb-esid=0x0000000008000000 slb-vsid=0x0000000001234400$'
+port_require_pattern \
+    '^mmu: alias-ea=0x0{8}10000000 source-value=0x[0-9a-f]{16} alias-value=0x[0-9a-f]{16}$'
+awk '
+    /^mmu: alias-ea=/ {
+        found = 1
+        split($0, fields, " ")
+        source = fields[3]
+        alias  = fields[4]
+        sub("source-value=", "", source)
+        sub("alias-value=", "", alias)
+        if (source == alias && source != "0x0000000000000000")
+            ok = 1
+    }
+    END { exit !(found && ok) }
+' "$PORT_LOG" || port_die "translation alias did not read the same page"
+port_require_marker 'ASTIA PPC64 PSERIES BOOT: TRANSLATION PROVEN'
 port_require_ordered \
     'ASTIA PPC64 PSERIES BOOT: EARLY STAGE' \
-    'ASTIA PPC64 PSERIES BOOT: HANDOFF OK'
+    'ASTIA PPC64 PSERIES BOOT: HANDOFF OK' \
+    'ASTIA PPC64 PSERIES BOOT: MMU ON' \
+    'ASTIA PPC64 PSERIES BOOT: TRANSLATION PROVEN'
 
 port_pass
