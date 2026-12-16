@@ -53,7 +53,14 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # -mgeneral-regs-only: the kernel never uses SSE even though it is
 # enabled for userspace (init_gdt_tss sets CR4.OSFXSR so ring-3 code
 # may); kernel XMM codegen would have no state management behind it.
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-exceptions -fno-rtti -mgeneral-regs-only -Wall -Wextra -pedantic")
+# Probing keeps the flag off targets whose compiler does not implement it
+# (for example Clang's ARMv7 target).
+include(CheckCXXCompilerFlag)
+check_cxx_compiler_flag("-mgeneral-regs-only" ASTIA_COMPILER_HAS_GENERAL_REGS_ONLY)
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-exceptions -fno-rtti -Wall -Wextra -pedantic")
+if (ASTIA_COMPILER_HAS_GENERAL_REGS_ONLY)
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -mgeneral-regs-only")
+endif ()
 # operator new returns nullptr when the kernel heap is exhausted (the
 # standard one throws instead).  Clang otherwise assumes a successful
 # allocation and drops the null check before the array element constructors,
@@ -92,8 +99,8 @@ if (NOT CMAKE_BUILD_TYPE)
 endif ()
 
 # Architecture selection
-set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64")
-set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64)
+set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, i686")
+set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 i686)
 
 # Platform/Boot selection (can be overridden)
 set(PLATFORM "virt" CACHE STRING "Target platform: virt, pc")
@@ -101,7 +108,13 @@ set_property(CACHE PLATFORM PROPERTY STRINGS virt pc)
 set(BOOT "virt" CACHE STRING "Target boot: virt, pc")
 set_property(CACHE BOOT PROPERTY STRINGS virt pc)
 
-if (ARCH STREQUAL "aarch64")
+if (ARCH STREQUAL "i686")
+    if (NOT PLATFORM STREQUAL "pc" OR NOT BOOT STREQUAL "pc")
+        message(FATAL_ERROR
+                "Unsupported i686 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
+                "the supported i686 target is ARCH=i686, PLATFORM=pc, BOOT=pc")
+    endif ()
+elseif (ARCH STREQUAL "aarch64")
     if (NOT PLATFORM STREQUAL "virt" OR NOT BOOT STREQUAL "virt")
         message(FATAL_ERROR
                 "Unsupported AArch64 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
@@ -144,6 +157,13 @@ include(cmake/Compilers.cmake)
 
 # Include module CMake files
 add_subdirectory(src)
+
+# The i686 early-boot stage is self-contained (arch + platform + boot only);
+# its composition in src/CMakeLists.txt returns before the generic kernel
+# targets, so there is nothing below to configure for it.
+if (ARCH STREQUAL "i686")
+    return()
+endif ()
 
 if (ASTIA_EXPERIMENTAL_AARCH64 AND NOT ARCH STREQUAL "aarch64")
     add_subdirectory(src/arch/aarch64)
