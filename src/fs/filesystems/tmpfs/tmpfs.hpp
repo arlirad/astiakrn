@@ -2,6 +2,7 @@
 
 #include <astia/core/spinlock.hpp>
 #include <astia/fs/filesystem.hpp>
+#include <astia/fs/path_index.hpp>
 #include <astia/mm/phys_region.hpp>
 
 #include "../../../ipc/pipe_buffer.hpp"
@@ -336,6 +337,10 @@ namespace astia::fs::filesystems {
         /// table grows one chunk at a time, so it never needs a
         /// multi-megabyte contiguous block from the kernel heap.
         static constexpr u32 chunk_entries = 256;
+
+        /// Child index: (parent id, name) -> node id.  It mirrors the sibling
+        /// lists, so a component lookup is a probe instead of a walk.
+        fs::path_index _index;
 
         struct entry_chunk {
             entry values[chunk_entries];
