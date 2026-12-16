@@ -19,8 +19,11 @@ namespace astia::plat::pseries {
     }
 
     u64 put_term_char(u64 termno, const char* data, u64 count) {
-        if (data == nullptr || count == 0 || count > 16)
+        if (count > 16 || (data == nullptr && count != 0))
             return h_parameter;
+
+        if (count == 0)
+            return hcall(h_put_term_char, termno, 0, 0, 0);
 
         u64 first = 0;
         u64 second = 0;

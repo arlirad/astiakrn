@@ -1,6 +1,9 @@
 # ppc64 pseries bring-up stage.  The image is deliberately self-contained:
 # it links the arch and platform libraries only, not the generic kernel graph.
 add_executable(astia_ppc64_bringup
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp
+        handoff.cpp
+        fdt.cpp
         kmain.cpp
 )
 
@@ -13,6 +16,7 @@ target_include_directories(astia_ppc64_bringup PRIVATE
 target_link_libraries(astia_ppc64_bringup PRIVATE
         arch_ppc64
         plat_pseries
+        libcore
 )
 
 target_link_options(astia_ppc64_bringup PRIVATE
