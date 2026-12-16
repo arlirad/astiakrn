@@ -1,4 +1,6 @@
 name: ext4
+provides:
+  - fs:ext4
 # No device match: loaded explicitly by its consumer (protocol stack or
 # mount type), never by devd.
 autoload: false

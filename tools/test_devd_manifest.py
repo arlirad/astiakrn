@@ -168,6 +168,28 @@ class ManifestTest(unittest.TestCase):
 
         self.assertEqual([module["name"] for module in modules], ["a", "b"])
 
+    def test_provides_is_compiled(self):
+        write_module(self.root, "ext4",
+                     "name: ext4\nautoload: false\nprovides:\n  - fs:ext4\n")
+
+        modules = manifest.load_modules(self.root)
+
+        self.assertEqual(modules[0]["provides"], ["fs:ext4"])
+        self.assertIn("provides=fs:ext4", manifest.render_index(modules))
+
+    def test_invalid_or_duplicate_provides_is_rejected(self):
+        write_module(self.root, "ext4",
+                     "name: ext4\nautoload: false\nprovides:\n  - 'fs ext4'\n")
+
+        with self.assertRaises(manifest.ManifestError):
+            manifest.load_modules(self.root)
+
+        (self.root / "ext4" / manifest.MANIFEST_NAME).write_text(
+            "name: ext4\nautoload: false\nprovides:\n  - fs:ext4\n  - fs:ext4\n")
+
+        with self.assertRaises(manifest.ManifestError):
+            manifest.load_modules(self.root)
+
     def test_index_rendering(self):
         write_module(
             self.root,
@@ -187,7 +209,7 @@ class ManifestTest(unittest.TestCase):
         self.assertIn("# astia devd index v1\n", index)
         self.assertIn(
             "module name=virtio-blk load=virtio_blk.km autoload=1 priority=0 "
-            "depends=blk\n",
+            "depends=blk provides=\n",
             index,
         )
         self.assertIn(
