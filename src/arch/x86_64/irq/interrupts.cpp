@@ -213,26 +213,32 @@ namespace astia::arch {
         if (vector < 32) {
             // Ring-3 page faults get one repair offer first: the
             // process layer resolves copy-on-write faults (fork's
-            // shared pages).  Declined faults — genuine violations,
-            // kernel faults, every other exception — stay fatal.
-            if (vector == 14 && page_fault_resolver != nullptr && (frame->cs & 3) != 0) {
-                u64 cr2;
+            // shared pages).  Declined faults and every other user
+            // exception go to the signal path, so a bad instruction or
+            // address kills the process instead of the machine.
+            if ((frame->cs & 3) != 0) {
+                if (vector == 14 && page_fault_resolver != nullptr) {
+                    u64 cr2;
 
-                asm volatile("mov %%cr2, %0" : "=r"(cr2));
+                    asm volatile("mov %%cr2, %0" : "=r"(cr2));
 
-                if (page_fault_resolver(cr2, (frame->error & 2) != 0)) {
-                    return; // repaired: the faulting instruction re-runs
+                    if (page_fault_resolver(cr2, (frame->error & 2) != 0))
+                        return; // repaired: the faulting instruction re-runs
                 }
-            }
 
-            if (vector == 14 && page_fault_signal_handler != nullptr &&
-                (frame->cs & 3) != 0) {
-                u64 cr2;
+                if (page_fault_signal_handler != nullptr) {
+                    if (vector == 14) {
+                        u64 cr2;
 
-                asm volatile("mov %%cr2, %0" : "=r"(cr2));
+                        asm volatile("mov %%cr2, %0" : "=r"(cr2));
 
-                if (page_fault_signal_handler(frame, cr2, frame->error))
-                    return;
+                        if (page_fault_signal_handler(frame, cr2, frame->error))
+                            return;
+                    }
+                    else if (page_fault_signal_handler(frame, frame->rip, 0)) {
+                        return;
+                    }
+                }
             }
 
             fatal_exception(*frame); // [[noreturn]]
