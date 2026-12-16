@@ -2,6 +2,7 @@
 #include <astia/hw/uart16550.hpp>
 
 #include "board.hpp"
+#include "cpu.hpp"
 #include "irq.hpp"
 #include "timer.hpp"
 
@@ -84,6 +85,19 @@ extern "C" int astia_mips64_exception_entry(astia::u32 cause, astia::u64 epc,
 
     hw::uart16550 console{plat::malta::uart_base, plat::malta::uart_register_shift,
                           plat::malta::uart_access};
+
+    // Synchronous proof: a syscall returns to the instruction after it.
+    // The n64 ABI carries the syscall number in v0; the full frame hand-off
+    // to the generic syscall layer comes with M3.
+    if (code == 8) {
+        console.write("syscall: epc=0x");
+        console.write_hex(epc, 16);
+        console.write_line("");
+
+        arch::mips64::cpu::set_epc(epc + 4);
+
+        return 1;
+    }
 
     console.write("exception: code=0x");
     console.write_hex(code, 2);
