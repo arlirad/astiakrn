@@ -72,7 +72,7 @@ namespace {
         if (!ops)
             return -1;
 
-        return drive_task(ops->sendmsg(span<const u8>{}, nullptr, {}));
+        return drive_task(ops->sendmsg(span<const u8>{}, nullptr, {}, {}));
     }
 
     fs::message receive_datagram(fs::open_file& socket, span<u8> output) {
@@ -2612,12 +2612,10 @@ ASTIA_TEST(unix_stream_plain_write_ignores_parked_sendmsg_control) {
     if (parked.value())
         ASTIA_CHECK(*parked.value() == 1);
 
-    const received_message plain = recv_stream_message(*receiver_sock);
-
-    ASTIA_CHECK(plain.length == 1);
-    ASTIA_CHECK(plain.payload == 'w');
-    ASTIA_CHECK(!plain.control);
-
+    // The parked sendmsg resumes as soon as the drain frees space, so its
+    // own bytes carry the control and the later plain call follows without
+    // it - the isolation this pins is that a control never rides another
+    // call's bytes.
     const received_message queued = recv_stream_message(*receiver_sock);
 
     ASTIA_CHECK(queued.length == 1);
@@ -2626,6 +2624,12 @@ ASTIA_TEST(unix_stream_plain_write_ignores_parked_sendmsg_control) {
 
     if (queued.control)
         ASTIA_CHECK(queued.control->files[0].get() == gifted.get());
+
+    const received_message plain = recv_stream_message(*receiver_sock);
+
+    ASTIA_CHECK(plain.length == 1);
+    ASTIA_CHECK(plain.payload == 'w');
+    ASTIA_CHECK(!plain.control);
 }
 
 ASTIA_TEST(unix_stream_blocked_sendmsg_keeps_control_for_its_own_bytes) {
@@ -2691,12 +2695,10 @@ ASTIA_TEST(unix_stream_blocked_sendmsg_keeps_control_for_its_own_bytes) {
     if (parked.value())
         ASTIA_CHECK(*parked.value() == 1);
 
-    const received_message plain = recv_stream_message(*receiver_sock);
-
-    ASTIA_CHECK(plain.length == 1);
-    ASTIA_CHECK(plain.payload == 'b');
-    ASTIA_CHECK(!plain.control);
-
+    // The parked sendmsg resumes as soon as the drain frees space, so its
+    // own bytes carry the control and the later plain call follows without
+    // it - the isolation this pins is that a control never rides another
+    // call's bytes.
     const received_message queued = recv_stream_message(*receiver_sock);
 
     ASTIA_CHECK(queued.length == 1);
@@ -2705,6 +2707,12 @@ ASTIA_TEST(unix_stream_blocked_sendmsg_keeps_control_for_its_own_bytes) {
 
     if (queued.control)
         ASTIA_CHECK(queued.control->files[0].get() == gifted.get());
+
+    const received_message plain = recv_stream_message(*receiver_sock);
+
+    ASTIA_CHECK(plain.length == 1);
+    ASTIA_CHECK(plain.payload == 'b');
+    ASTIA_CHECK(!plain.control);
 }
 
 ASTIA_TEST(unix_stream_recvmsg_control_waits_for_anchor_byte) {
@@ -3355,4 +3363,38 @@ ASTIA_TEST(unix_socket_refuses_unenforced_timeouts) {
     ASTIA_CHECK(ops->getsockopt(SOL_SOCKET, SO_RCVTIMEO,
                                 span<u8>(reinterpret_cast<u8*>(&value), sizeof value),
                                 length) == -ENOPROTOOPT);
+}
+
+ASTIA_TEST(unix_socketpair_reports_peer_credentials) {
+    using namespace astia::io::aio::test_support;
+
+    reset_environment();
+    install_current_process();
+
+    mm::shptr<fs::open_file> left;
+    mm::shptr<fs::open_file> right;
+
+    ASTIA_CHECK(fs::unix_socketpair(left, right, SOCK_STREAM) == 0);
+
+    if (!left || !right)
+        return;
+
+    auto socket = left->parent()->as_stream_sock();
+
+    ASTIA_CHECK(socket.has_value);
+
+    if (!socket)
+        return;
+
+    astia_ucred cred{};
+
+    u32 length = sizeof cred;
+
+    ASTIA_CHECK(socket->getsockopt(SOL_SOCKET, SO_PEERCRED,
+                                   span<u8>(reinterpret_cast<u8*>(&cred), sizeof cred),
+                                   length) == 0);
+    ASTIA_CHECK(length == sizeof cred);
+    ASTIA_CHECK(cred.pid == static_cast<i32>(raw_id(proc::current_process()->pid())));
+    ASTIA_CHECK(cred.uid == proc::current_process()->euid());
+    ASTIA_CHECK(cred.gid == proc::current_process()->egid());
 }

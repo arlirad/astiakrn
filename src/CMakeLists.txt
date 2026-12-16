@@ -14,6 +14,7 @@ function(astia_configure_kernel target)
     target_link_libraries(${target} PRIVATE ${_astia_kernel_libs})
     target_link_options(${target} PRIVATE
             -T ${ASTIA_LINKER_SCRIPT}
+            -L ${ASTIA_KERNEL_SOURCE_DIR}/cmake/linker
     )
 endfunction()
 
@@ -67,6 +68,7 @@ if (ARCH STREQUAL "aarch64")
     add_subdirectory(hw)
     add_subdirectory(gfx)
     add_subdirectory(dev)
+    add_subdirectory(input)
     add_subdirectory(log)
     add_subdirectory(initrd)
     add_subdirectory(mod)
@@ -89,6 +91,7 @@ if (ARCH STREQUAL "aarch64")
             hw
             gfx
             dev
+            input
             log
             elf
             initrd
@@ -127,6 +130,7 @@ add_subdirectory(util)
 add_subdirectory(hw)
 add_subdirectory(gfx)
 add_subdirectory(dev)
+add_subdirectory(input)
 add_subdirectory(log)
 add_subdirectory(initrd)
 add_subdirectory(mod)
@@ -152,6 +156,7 @@ set(_astia_kernel_libs
         hw
         gfx
         dev
+        input
         log
         elf
         initrd

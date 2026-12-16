@@ -11,6 +11,7 @@ namespace astia::dev {
         constexpr explicit virtual_tty(const char* name) : tty(name, dv_char | dv_sync) {}
 
         long write(const void* buf, u32 len, u64 off) override;
+        long ioctl(u64 request, void* argp, usz size) override;
         u32  poll(u32 events, u32 flags) override;
 
         bool inject_input(u8 byte);
@@ -22,13 +23,12 @@ namespace astia::dev {
         void tty_flush_output() override;
         void tty_ready() override;
         long tty_speed(speed_t speed) override;
+        void tty_window_size(struct winsize& size) const override;
 
         private:
         fs::file*        _ready_file = nullptr;
         console_backend* _backend    = nullptr;
     };
-
-    inline constexpr char virtual_tty_path[] = "/dev/ttv0";
 
     bool virtual_tty_init();
     bool virtual_tty_forward_input(u8 byte);

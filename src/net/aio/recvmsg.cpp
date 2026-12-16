@@ -2,6 +2,7 @@
 
 #include "../../io/aio/handler.hpp"
 #include "common.hpp"
+#include "ip_control.hpp"
 
 namespace astia::io::aio::operations {
     namespace {
@@ -163,6 +164,30 @@ namespace astia::io::aio::operations {
                     co_return static_cast<i32>(built);
 
                 if (control_used != 0 &&
+                    !memory::copy_out_for(
+                        current, span<u8>(static_cast<u8*>(header.control), control_used),
+                        control))
+                    co_return -EFAULT;
+            }
+
+            if (message.has_pktinfo) {
+                u32 capacity = header.controllen;
+
+                if (capacity > fs::unix_control_max_bytes)
+                    capacity = fs::unix_control_max_bytes;
+
+                bool truncated = false;
+
+                const u32 written = fs::append_ip_pktinfo(
+                    span<u8>(control + control_used, capacity - control_used),
+                    message.pktinfo, truncated);
+
+                if (truncated)
+                    message_flags |= ASTIA_MSG_CTRUNC;
+
+                control_used += written;
+
+                if (written != 0 &&
                     !memory::copy_out_for(
                         current, span<u8>(static_cast<u8*>(header.control), control_used),
                         control))

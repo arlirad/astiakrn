@@ -6,6 +6,25 @@
 #include "../nvme.cpp"
 }
 
+namespace astia::arch {
+    // Host stand-ins: no interrupt gate, so poll_io keeps its polling path.
+    void cpu::halt() {}
+
+    void cpu::interrupts() {}
+
+    void cpu::nointerrupts() {}
+
+    void cpu::relax() noexcept {}
+
+    bool cpu::check_interrupts() {
+        return false;
+    }
+
+    bool cpu::in_interrupt() {
+        return false;
+    }
+} // namespace astia::arch
+
 namespace {
     bool woken = false;
 
@@ -69,7 +88,8 @@ namespace {
 
         woken = false;
 
-        request.device_state(&f.device);
+        request.device().owner = &f.device;
+
         request.wake_handler_set(mark_woken, nullptr);
         request.timeout_expired(true);
 
@@ -406,7 +426,8 @@ namespace {
 
         const unsigned freed_before = nvme_test::released_dma_count;
 
-        request.device_state(&f.device);
+        request.device().owner = &f.device;
+
         request.timeout_expired(true);
 
         assert(f.device.poll_async(request) == 0);
@@ -452,7 +473,8 @@ namespace {
 
         long result = 0;
 
-        request.device_state(&f.device);
+        request.device().owner = &f.device;
+
         request.timeout_expired(true);
 
         assert(f.device.poll_async(request) == 0);
@@ -569,7 +591,8 @@ namespace {
         const unsigned       freed_before = nvme_test::released_dma_count;
         long                 result       = 0;
 
-        request.device_state(&f.device);
+        request.device().owner = &f.device;
+
         request.timeout_expired(true);
 
         assert(f.device.poll_async(request) == 0);
@@ -603,12 +626,14 @@ namespace {
             f.device.io_cid  = static_cast<unsigned short>(10 + attempt);
 
             request.timeout_expired(false);
-            request.device_state(nullptr);
+
+            request.device().owner = nullptr;
 
             assert(f.device.submit_async(f.space, request) == 0);
             assert(f.device.async_requests[0].used);
 
-            request.device_state(&f.device);
+            request.device().owner = &f.device;
+
             request.timeout_expired(true);
 
             long result = 0;
@@ -764,7 +789,8 @@ namespace {
         astia::io::request    request(request_source, f.buffer, sizeof f.buffer, 0, 0,
                                       astia::io::direction::input);
 
-        request.device_state(&f.device);
+        request.device().owner = &f.device;
+
         request.wake_handler_set(mark_woken, nullptr);
 
         assert(f.device.submit_async(f.space, request) == 0);
@@ -851,7 +877,8 @@ namespace {
             f.device.failed  = false;
 
             request.timeout_expired(false);
-            request.device_state(nullptr);
+
+            request.device().owner = nullptr;
 
             assert(f.device.submit_async(f.space, request) == 0);
             assert(used_async_slots(f.device) == 1);

@@ -1,6 +1,6 @@
 #include <astia/core/task.hpp>
 #include <astia/dev/capabilities.hpp>
-#include <astia/dev/tty_input.hpp>
+#include <astia/input/device.hpp>
 #include <astia/log.hpp>
 #include <astia/module.hpp>
 
@@ -9,19 +9,20 @@
 namespace {
     using logs = astia::log::context<"ps2-keyboard">;
 
-    using astia::ps2::input_sink;
     using astia::ps2::ps2_controller;
     using astia::ps2::ps2_error;
     using astia::ps2::ps2_keyboard;
 
-    bool ttv0_put(void*, astia::u8 byte) {
-        return astia::dev::tty_input_write(byte);
+    constinit astia::input::device_handle input_device;
+
+    bool submit_event(void*, astia::input::key_event event) {
+        return astia::input::submit(input_device, event);
     }
 
-    constexpr input_sink ttv0_sink{nullptr, ttv0_put};
+    constexpr astia::input::event_sink input_sink{nullptr, submit_event};
 
     constinit ps2_controller controller{};
-    constinit ps2_keyboard   keyboard{controller, ttv0_sink};
+    constinit ps2_keyboard   keyboard{controller, input_sink};
 
     // The module owns the device identity: line 1 and the 8042 port pair.
     constinit astia::dev::irq_route route{1};
@@ -56,6 +57,12 @@ namespace {
     void shutdown() {
         (void) controller.disable_interrupt();
         (void) controller.disable_keyboard();
+
+        if (input_device.valid()) {
+            astia::input::close_device(input_device);
+
+            input_device = {};
+        }
     }
 
     astia::error_t fail(ps2_error error) {
@@ -96,6 +103,15 @@ astia::core::task<void> module_main() {
 
     if (result != ps2_error::none)
         co_return fail(result);
+
+    input_device = astia::input::open_device();
+
+    if (!input_device.valid()) {
+        logs::info("unavailable");
+        logs::info("input device denied");
+
+        co_return astia::error_t::ebusy;
+    }
 
     // PIC IRQ1 is still masked; enable the controller source before any
     // route can point at this image.

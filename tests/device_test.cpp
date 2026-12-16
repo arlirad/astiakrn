@@ -154,7 +154,7 @@ namespace {
         // fact that the engine was asked to resume it later.
         long submit(astia::io::request& request) override {
             ++parks;
-            request.device_state(this);
+            request.device().owner = this;
             request.stage(1);
 
             return 0;

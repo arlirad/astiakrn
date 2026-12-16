@@ -1,3 +1,4 @@
+#include <astia/api/vt.h>
 #include <astia/arch/cpu.hpp>
 
 #include "../src/proc/proc.hpp"
@@ -5,6 +6,7 @@
 #include "chr/tty/virtual_tty.hpp"
 #include "support/test.hpp"
 
+#include <errno.h>
 #include <poll.h>
 #include <string>
 
@@ -42,6 +44,16 @@ namespace astia::proc {
 
 namespace astia::sys {
     void io_device_ready_context(const io_device*) {}
+}
+
+namespace astia::dev {
+    astia::u64 last_vt_request = 0;
+
+    long virtual_terminal_ioctl(astia::u64 request, void*, astia::usz) {
+        last_vt_request = request;
+
+        return request == VT_ACTIVATE ? 0 : -ENOTTY;
+    }
 }
 
 namespace astia::fs {
@@ -110,6 +122,15 @@ ASTIA_TEST(virtual_tty_has_independent_state_and_console_output) {
     ASTIA_CHECK(first_open.read(result, sizeof(result), 0) == 1);
     ASTIA_CHECK(result[0] == 'a');
     ASTIA_CHECK(second_open.poll(POLLIN, 0) == 0);
+}
+
+ASTIA_TEST(virtual_tty_forwards_vt_ioctls) {
+    astia::dev::virtual_tty tty{"test-ttv"};
+
+    int number = 2;
+
+    ASTIA_CHECK(tty.ioctl(VT_ACTIVATE, &number, sizeof number) == 0);
+    ASTIA_CHECK(astia::dev::last_vt_request == VT_ACTIVATE);
 }
 
 ASTIA_TEST(virtual_tty_ioctl_owns_foreground_group) {

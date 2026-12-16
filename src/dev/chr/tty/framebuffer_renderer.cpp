@@ -75,6 +75,7 @@ namespace astia::dev {
         _scroll_base    = 0;
         _row_bytes      = static_cast<usz>(canvas.pitch) * font.glyph_height();
         _cursor_drawn   = false;
+        _wrap_pending   = false;
         _escape_state   = escape_state::normal;
         _scroll_top     = 0;
         _scroll_bottom  = _rows - 1;
@@ -127,6 +128,20 @@ namespace astia::dev {
         _pan           = nullptr;
         _pan_context   = nullptr;
         _cursor_drawn  = false;
+        _wrap_pending  = false;
+    }
+
+    void framebuffer_renderer::set_visible(bool visible) {
+        if (_visible == visible)
+            return;
+
+        _visible      = visible;
+        _cursor_drawn = false;
+
+        if (visible) {
+            repaint();
+            show_cursor();
+        }
     }
 
     u32 framebuffer_renderer::ring_row(u32 row) const {
@@ -166,7 +181,7 @@ namespace astia::dev {
     }
 
     void framebuffer_renderer::pixel(u32 x, u32 y, u32 value) const {
-        if (x >= _canvas.width || y >= _canvas.height)
+        if (!_visible || x >= _canvas.width || y >= _canvas.height)
             return;
 
         const bool packed = _canvas.format == boot::framebuffer_pixel_format::rgb888 ||
@@ -280,7 +295,7 @@ namespace astia::dev {
 
     void framebuffer_renderer::copy_pixel_rows(u32 destination_y, u32 source_y,
                                                u32 rows) {
-        if (rows == 0)
+        if (!_visible || rows == 0)
             return;
 
         const usz bytes = static_cast<usz>(rows) * _canvas.pitch;
@@ -653,6 +668,10 @@ namespace astia::dev {
     }
 
     void framebuffer_renderer::control(u8 byte) {
+        const bool pending = _wrap_pending;
+
+        _wrap_pending = false;
+
         if (byte == '\n') {
             newline();
         }
@@ -660,7 +679,7 @@ namespace astia::dev {
             _cursor_column = 0;
         }
         else if (byte == '\b') {
-            if (_cursor_column != 0)
+            if (!pending && _cursor_column != 0)
                 --_cursor_column;
         }
         else if (byte == '\t') {
@@ -685,11 +704,15 @@ namespace astia::dev {
 
     void framebuffer_renderer::newline() {
         _cursor_column = 0;
+        _wrap_pending  = false;
 
         index();
     }
 
     void framebuffer_renderer::put_character(u8 byte) {
+        if (_wrap_pending)
+            newline();
+
         if (byte < 0x20)
             byte = '?';
 
@@ -700,10 +723,13 @@ namespace astia::dev {
             cell{byte, _foreground, _background};
 
         draw_cell(_cursor_column, _cursor_row);
-        ++_cursor_column;
 
-        if (_cursor_column >= _columns)
-            newline();
+        // The cursor stays in the last column until the next character: a
+        // following CR must cancel the wrap, not start a new line.
+        if (_cursor_column + 1 >= _columns)
+            _wrap_pending = true;
+        else
+            ++_cursor_column;
     }
 
     u32 framebuffer_renderer::csi_parameter(u32 index, u32 fallback) const {
@@ -714,6 +740,8 @@ namespace astia::dev {
     }
 
     void framebuffer_renderer::csi_final(u8 byte) {
+        _wrap_pending = false;
+
         if (_csi_private && byte != 'h' && byte != 'l')
             return;
 

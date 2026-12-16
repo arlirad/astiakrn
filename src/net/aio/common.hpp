@@ -18,7 +18,6 @@ namespace astia::io::aio::operations {
     using namespace ::astia::io::aio::ring;
     using ::astia::io::aio::dispatch::file_for;
     using ::astia::io::aio::dispatch::parent_writable_sync;
-    using ::astia::io::aio::dispatch::submit_socket_request;
 
     inline constexpr usz max_operation_bytes = ASTIA_AIO_MAX_OPERATION_BYTES;
 

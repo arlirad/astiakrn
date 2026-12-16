@@ -138,6 +138,8 @@ namespace astia::io::aio::test_support {
     /// Park the next fs::node_info() on `gate`, then run to completion.
     void set_node_info_gate(astia::core::completion<long>* gate);
     void clear_node_info_gate();
+    /// Whether the node_info entry point saw a cancelled token.
+    bool node_info_token_was_canceled();
 
     bool                touch_called();
     const touch_record& last_touch();

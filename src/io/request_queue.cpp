@@ -83,6 +83,14 @@ namespace astia::io {
 
         const long result = _owner.submit(request);
 
+        // The device has no slot right now: keep the request queued and let
+        // the readiness path drive it again once a completion frees one.
+        if (result == -EBUSY && !request.complete()) {
+            request.end_device();
+
+            return false;
+        }
+
         if (result == 0 && !request.complete()) {
             request.end_device();
 

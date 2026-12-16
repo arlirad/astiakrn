@@ -47,8 +47,9 @@ namespace astia::dev {
         if (!ready)
             co_return astia::error_t::eio;
 
-        co_return (framebuffer_console_activate()) ? astia::error_t::enone
-                                                   : astia::error_t::eio;
+        // The virtual-terminal step selects the graphical backend once the
+        // ttys exist; until then diagnostics keep going to the UART.
+        co_return astia::error_t::enone;
     }
 
     static core::task<void> step_pseudo(init::context&) {

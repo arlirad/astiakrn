@@ -26,6 +26,10 @@ namespace astia::arch {
     static thread_local bool interrupts_enabled = true;
     static thread_local u32  interrupt_depth    = 0;
 
+    void arm_next_event(u64) {
+        // Host tests have no programmable comparator.
+    }
+
     void cpu::interrupts() {
         interrupts_enabled = true;
     }

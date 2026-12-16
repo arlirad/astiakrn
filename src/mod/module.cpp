@@ -13,6 +13,7 @@
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
 #include <astia/core/completion.hpp>
+#include <astia/core/handler.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/dev/device_file.hpp>
 #include <astia/elf.hpp>
@@ -1317,6 +1318,15 @@ namespace astia::mod {
             if (removed < 0 || hw::drivers().registrations_owned_by(owner) != 0)
                 co_return module_error::busy;
         }
+
+        // A handler is another raw entry point into the image, reachable
+        // from every later dispatch.  Unlike a driver registration it is
+        // not torn down here: dispatch may be running module code right
+        // now, and the handler registry has no active-reference gate to
+        // wait on.  The module must drop its handlers from the exit path
+        // before it can unload.
+        if (core::handlers_owned_by(owner.token) != 0)
+            co_return module_error::busy;
 
         while (true) {
             close_waiter* waiter = new (std::nothrow) close_waiter();
