@@ -107,3 +107,27 @@ port; SPARC consumes it instead of forking it.
 - 32-bit group: user VA layout policy, TLS variant/offset, syscall image
   struct layout, FPU state, page size, and the `wide_bytes_t` fallback.
 - arm7l owns the shared `common.hpp` architecture case chain.
+- `timer_source` v4 (astiakrn#380) is in main: the Slavio timer adopts it
+  with the normalized 22-bit counter and the timer base in its context.
+
+### 32-bit group check-in
+
+Converging on a shared *shape* with per-arch values and packing:
+
+- ARMv7 (arm7l): image 0x00010000, mmap 0x10000000, stack 0x20000000,
+  TLS/ring up to 0x38000000; TPIDRURW, variant I, offset TBD; 20-word
+  syscall image (banked sp/lr under RFEIA); soft-float; traps: 16-byte heap
+  header alignment, ABI struct-size asserts, libgcc helpers.
+- MIPS (O32): USEG [0, 0x7fffffff] (KSEG0 kernel map is outside), stack near
+  0x7fff0000; CP0 UserLocal via rdhwr $29, variant I, offset 16; per-arch
+  O32 image open to sharing; soft-float.
+- i686: image 0x08048000, 3G/1G split, mmap 0xB7FFF000, stack 0xBFFFF000;
+  %gs, variant II, offset 0; 16-word image; lazy FPU; traps: bare-metal
+  libc++ thread API, long double under -mgeneral-regs-only, LP64 asserts in
+  astia/api/aio.h, tautological u64/usz compares, freestanding <string.h>.
+- riscv32: bring-up only; plans tp, variant I, ecall a7; soft-float.
+
+SPARC notes: %g7 thread pointer, variant I; microSPARC-II has a real FPU so
+FP context is needed (eager first); the kernel identity map stays resident,
+so the user window must avoid [0, 128 MiB) and [0x70000000, 0x72000000).
+TLS offsets are a libc decision settled together at M4.
