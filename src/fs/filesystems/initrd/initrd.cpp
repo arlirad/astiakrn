@@ -276,6 +276,11 @@ namespace astia::fs::filesystems {
     }
 
     void initrd_mount::clear() {
+        delete[] _index;
+
+        _index      = nullptr;
+        _index_size = 0;
+
         delete[] _readdir_entries;
 
         _readdir_entries = nullptr;
@@ -297,11 +302,68 @@ namespace astia::fs::filesystems {
         clear();
     }
 
+    u32 initrd_mount::path_hash(const char* path, u32 length) {
+        u32 hash = 2166136261u;
+
+        for (u32 i = 0; i < length; ++i) {
+            hash ^= static_cast<u8>(path[i]);
+            hash *= 16777619u;
+        }
+
+        return hash;
+    }
+
+    bool initrd_mount::build_index() {
+        u32 size = 16;
+
+        while (size < _count * 2) {
+            size <<= 1;
+        }
+
+        _index = new (std::nothrow) u32[size];
+        if (_index == nullptr)
+            return false;
+
+        for (u32 i = 0; i < size; ++i) {
+            _index[i] = 0;
+        }
+
+        _index_size = size;
+
+        for (u32 i = 0; i < _count; ++i) {
+            u32 slot = path_hash(_entries[i].path, _entries[i].path_length) & (size - 1);
+
+            while (_index[slot] != 0) {
+                slot = (slot + 1) & (size - 1);
+            }
+
+            _index[slot] = i + 1;
+        }
+
+        return true;
+    }
+
     const initrd_mount::entry* initrd_mount::find_entry(const char* path,
                                                         u32         length) const {
-        for (u32 i = 0; i < _count; ++i) {
-            if (names_equal(_entries[i].path, _entries[i].path_length, path, length))
-                return &_entries[i];
+        if (_index == nullptr) {
+            for (u32 i = 0; i < _count; ++i) {
+                if (names_equal(_entries[i].path, _entries[i].path_length, path, length))
+                    return &_entries[i];
+            }
+
+            return nullptr;
+        }
+
+        const u32 mask = _index_size - 1;
+        u32       slot = path_hash(path, length) & mask;
+
+        while (_index[slot] != 0) {
+            const entry& candidate = _entries[_index[slot] - 1];
+
+            if (names_equal(candidate.path, candidate.path_length, path, length))
+                return &candidate;
+
+            slot = (slot + 1) & mask;
         }
 
         return nullptr;
@@ -399,6 +461,12 @@ namespace astia::fs::filesystems {
                     break;
                 }
             }
+        }
+
+        if (!build_index()) {
+            clear();
+
+            return false;
         }
 
         _attached = true;
