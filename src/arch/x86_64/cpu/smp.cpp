@@ -6,6 +6,7 @@
 #include <astia/arch/layout.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/platform.hpp>
+#include <astia/arch/x86/cpuid.hpp>
 #include <astia/atomic.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/log.hpp>
@@ -149,11 +150,7 @@ namespace astia::arch::x86_64::smp {
         }
 
         u32 cpuid_threads() {
-            u32 eax = 1, ebx = 0, ecx = 0, edx = 0;
-
-            asm volatile("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
-
-            const u32 count = (ebx >> 16) & 0xffu;
+            const u32 count = (x86::cpuid(1).ebx >> 16) & 0xffu;
 
             return count == 0 ? 1 : count;
         }
