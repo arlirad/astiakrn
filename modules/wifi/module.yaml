@@ -1,5 +1,10 @@
 name: wifi
 load: wifi.km
+depends:
+  - eth
+  - ip
+  - udp
+  - tcp
 match:
   - bus: pci
     vendor: 0x8086
