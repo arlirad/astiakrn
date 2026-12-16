@@ -90,8 +90,17 @@ namespace astia::dev {
             }
 
             fs::file_mode mode() const override {
-                return fs::file_mode(fs::file_type::character,
-                                     fs::default_character_device_permissions);
+                return fs::file_mode(fs::file_type::character, permissions_);
+            }
+
+            long chmod(fs::file_permissions permissions) override {
+                permissions_ = permissions;
+
+                return 0;
+            }
+
+            long chown(uid_t, gid_t) override {
+                return 0;
             }
 
             void duplicate(u32 flags) override {
@@ -103,7 +112,8 @@ namespace astia::dev {
             }
 
             private:
-            mm::shptr<pty> owner_;
+            mm::shptr<pty>       owner_;
+            fs::file_permissions permissions_ = fs::default_character_device_permissions;
         };
 
         class pty_master_file final : public fs::file,
@@ -159,8 +169,17 @@ namespace astia::dev {
             }
 
             fs::file_mode mode() const override {
-                return fs::file_mode(fs::file_type::character,
-                                     fs::default_character_device_permissions);
+                return fs::file_mode(fs::file_type::character, permissions_);
+            }
+
+            long chmod(fs::file_permissions permissions) override {
+                permissions_ = permissions;
+
+                return 0;
+            }
+
+            long chown(uid_t, gid_t) override {
+                return 0;
             }
 
             void duplicate(u32) override {
@@ -174,8 +193,9 @@ namespace astia::dev {
             }
 
             private:
-            mm::shptr<pty> owner_;
-            u32            refs_ = 1;
+            mm::shptr<pty>       owner_;
+            u32                  refs_        = 1;
+            fs::file_permissions permissions_ = fs::default_character_device_permissions;
         };
 
         struct pty_slot {
