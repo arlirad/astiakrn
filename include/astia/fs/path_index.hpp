@@ -50,7 +50,8 @@ namespace astia::fs {
                 if (_slots[i].key == nullptr)
                     continue;
 
-                u32 position = hash(_slots[i].key, _slots[i].length) & (capacity - 1);
+                u32 position = hash(_slots[i].prefix, _slots[i].key, _slots[i].length) &
+                               (capacity - 1);
 
                 while (slots[position].key != nullptr) {
                     position = (position + 1) & (capacity - 1);
@@ -68,8 +69,21 @@ namespace astia::fs {
             return true;
         }
 
-        /// Map `key` to `value`.  Replacing an existing key keeps its place.
         bool insert(const char* key, u32 length, u32 value) {
+            return insert(0, key, length, value);
+        }
+
+        bool find(const char* key, u32 length, u32& value) const {
+            return find(0, key, length, value);
+        }
+
+        bool erase(const char* key, u32 length) {
+            return erase(0, key, length);
+        }
+
+        /// Prefix-aware variants: the prefix scopes a name, so a filesystem
+        /// can index a child by its parent id without copying a path.
+        bool insert(u64 prefix, const char* key, u32 length, u32 value) {
             if (key == nullptr)
                 return false;
 
@@ -80,7 +94,7 @@ namespace astia::fs {
                 !reserve(_count * 2 + 8))
                 return false;
 
-            u32 position  = hash(key, length) & (_capacity - 1);
+            u32 position  = hash(prefix, key, length) & (_capacity - 1);
             u32 tombstone = ~u32{0};
 
             while (true) {
@@ -93,7 +107,7 @@ namespace astia::fs {
                         --_tombstones;
                     }
 
-                    _slots[position] = {key, length, value};
+                    _slots[position] = {prefix, key, length, value};
 
                     ++_count;
 
@@ -104,7 +118,8 @@ namespace astia::fs {
                     if (tombstone == ~u32{0})
                         tombstone = position;
                 }
-                else if (equal(current.key, current.length, key, length)) {
+                else if (current.prefix == prefix &&
+                         equal(current.key, current.length, key, length)) {
                     current.value = value;
 
                     return true;
@@ -114,11 +129,11 @@ namespace astia::fs {
             }
         }
 
-        bool find(const char* key, u32 length, u32& value) const {
+        bool find(u64 prefix, const char* key, u32 length, u32& value) const {
             if (key == nullptr || _capacity == 0)
                 return false;
 
-            u32 position = hash(key, length) & (_capacity - 1);
+            u32 position = hash(prefix, key, length) & (_capacity - 1);
 
             while (true) {
                 const slot& current = _slots[position];
@@ -137,11 +152,11 @@ namespace astia::fs {
             }
         }
 
-        bool erase(const char* key, u32 length) {
+        bool erase(u64 prefix, const char* key, u32 length) {
             if (key == nullptr || _capacity == 0)
                 return false;
 
-            u32 position = hash(key, length) & (_capacity - 1);
+            u32 position = hash(prefix, key, length) & (_capacity - 1);
 
             while (true) {
                 slot& current = _slots[position];
@@ -149,7 +164,7 @@ namespace astia::fs {
                 if (current.key == nullptr && current.length == 0)
                     return false;
 
-                if (current.key != nullptr &&
+                if (current.key != nullptr && current.prefix == prefix &&
                     equal(current.key, current.length, key, length)) {
                     current.key    = nullptr;
                     current.length = ~u32{0};
@@ -175,13 +190,19 @@ namespace astia::fs {
 
         private:
         struct slot {
+            u64         prefix = 0;
             const char* key    = nullptr;
             u32         length = 0;
             u32         value  = 0;
         };
 
-        static u32 hash(const char* key, u32 length) {
+        static u32 hash(u64 prefix, const char* key, u32 length) {
             u32 value = 2166136261u;
+
+            for (u32 i = 0; i < sizeof prefix; ++i) {
+                value ^= static_cast<u8>(prefix >> (i * 8));
+                value *= 16777619u;
+            }
 
             for (u32 i = 0; i < length; ++i) {
                 value ^= static_cast<u8>(key[i]);
