@@ -167,6 +167,8 @@ namespace astia::io::aio {
 
         snapshot_waiters(dev, indexed);
 
+        bool marked = false;
+
         for (u32 i = 0; i < kernel_ring_slot_count; ++i) {
             for (u32 p = 0; p < parked_operation_slots; ++p) {
                 if (!indexed[i][p])
@@ -188,10 +190,15 @@ namespace astia::io::aio {
 
                 if (op.used && op.type == parked_op::kind::operation && !op.done &&
                     op.handle && op.handle->parent().get() == dev &&
-                    op.operation->request().user_data() != excluded_user_data)
+                    op.operation->request().user_data() != excluded_user_data) {
                     op.device_ready = true;
+                    marked          = true;
+                }
             }
         }
+
+        if (marked)
+            ring::note_scan_pending();
 
         note_ready_file(dev);
 
@@ -250,13 +257,19 @@ namespace astia::io::aio {
 
         service_ready_files();
 
-        if (ring::parked_total.load(astia::memory_order::acquire) == 0)
+        if (!ring::take_scan_pending())
             return;
 
-        for (u32 i = 0; i < kernel_ring_slot_count; ++i) {
+        u64 rings = ring::parked_ring_bitmap();
+
+        while (rings != 0) {
+            const u32 i = static_cast<u32>(__builtin_ctzll(rings));
+
+            rings &= rings - 1;
+
             // One pool lookup per ring, not per parked slot: taking the global
             // pool lock for every (ring, slot) pair made an empty submit walk
-            // 1024 lock acquisitions before doing any work.
+            // every ring slot before doing any work.
             ring_guard           pool_guard(g_ring_pool_lock);
             mm::shptr<ring_slot> slot_ptr = ring::slot_at(i);
 
@@ -387,20 +400,29 @@ namespace astia::io::aio {
                     continue;
                 }
 
-                if (op.sleeping && now >= op.sleep_deadline)
+                bool marked = false;
+
+                if (op.sleeping && now >= op.sleep_deadline) {
                     op.sleep_ready = true;
+                    marked         = true;
+                }
 
                 if (op.timed && now >= op.timeout_deadline) {
                     op.timed = false;
+                    marked   = true;
 
                     op.operation->request().timeout_expired(true);
                 }
 
                 if (op.poll_timed && now >= op.poll_deadline) {
                     op.poll_timed = false;
+                    marked        = true;
 
                     op.operation->request().poll_wakeup(true);
                 }
+
+                if (marked)
+                    ring::note_scan_pending();
 
                 if (op.sleeping && !op.sleep_ready)
                     note(op.sleep_deadline);

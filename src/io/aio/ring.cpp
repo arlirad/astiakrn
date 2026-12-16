@@ -322,6 +322,10 @@ namespace astia::io::aio::ring {
 
             parked_total.fetch_sub(1, memory_order::release);
 
+            if (--slot.parked_ops == 0)
+                g_parked_ring_bitmap.fetch_and(~(u64{1} << slot.pool_index),
+                                               memory_order::acq_rel);
+
             op.clear();
         }
     }

@@ -159,8 +159,8 @@ namespace astia::io {
             ++_count;
 
             // The backend is not ready.  Stop here instead of immediately
-            // retrying the same entry: the readiness path re-notes the file
-            // and the next task tick drives the queue again.
+            // retrying the same entry: the device notes the file when it
+            // becomes ready and the next service pass drives the queue.
             return;
         }
     }

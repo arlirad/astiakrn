@@ -164,10 +164,13 @@ namespace astia::io::aio::ring {
         u32                  notify_signaled;
         u32                  pool_index;
         /// Next ring owned by the same process; guarded by the owner lock.
-        ring_slot*     next_owner = nullptr;
-        bool           kernel_buffers;
-        atomic<u64>    armed_mask;
-        atomic<u64>    signal_mask;
+        ring_slot*  next_owner = nullptr;
+        bool        kernel_buffers;
+        atomic<u64> armed_mask;
+        atomic<u64> signal_mask;
+        /// Parked operations on this ring; guarded by `lock`.  The global
+        /// parked bitmap mirrors whether it is nonzero.
+        u32            parked_ops;
         parked_op      park[parked_slot_count];
         parked_cleanup cleanup;
         alignas(mm::page_size) u8 map[mapping_pages * mm::page_size];
@@ -213,6 +216,29 @@ namespace astia::io::aio::ring {
     mm::shptr<ring_slot> slot_at(u32 index);
     extern ring_lock     g_ring_pool_lock;
 
+    /// Rings with parked operations are tracked as a global bitmap so the
+    /// deferred-ready scan visits only rings that can hold parked work
+    /// instead of walking every slot on each scheduler yield.
+    inline atomic<u64> g_parked_ring_bitmap{0};
+
+    inline u64 parked_ring_bitmap() {
+        return g_parked_ring_bitmap.load(memory_order::acquire);
+    }
+
+    /// Set when a parked operation may have become runnable (device readiness
+    /// or an armed deadline fired).  The deferred-ready scan runs once per
+    /// set instead of on every scheduler yield; a mark that lands during a
+    /// scan simply schedules one more.
+    inline atomic<bool> g_scan_pending{false};
+
+    inline void note_scan_pending() {
+        g_scan_pending.store(true, memory_order::release);
+    }
+
+    inline bool take_scan_pending() {
+        return g_scan_pending.exchange(false, memory_order::acq_rel);
+    }
+
     astia_rings*         rings_of(const ring_slot& slot);
     mm::shptr<ring_slot> slot_of(const astia_rings* ring);
     bool                 ring_layout_ok(const ring_slot& slot, const astia_rings* ring);
@@ -231,6 +257,10 @@ namespace astia::io::aio::ring {
             slot.park[i].used = true;
 
             parked_total.fetch_add(1, memory_order::release);
+
+            if (slot.parked_ops++ == 0)
+                g_parked_ring_bitmap.fetch_or(u64{1} << slot.pool_index,
+                                              memory_order::acq_rel);
 
             return &slot.park[i];
         }
