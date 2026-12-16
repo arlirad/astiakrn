@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/core/spinlock.hpp>
 #include <astia/fs/filesystem.hpp>
 #include <astia/span.hpp>
 
@@ -77,6 +78,15 @@ namespace astia::fs::filesystems {
         entry* _entries  = nullptr;
         u32    _count    = 0;
         u32    _capacity = 0;
+        /// One-directory readdir cache.  The archive is immutable, so the
+        /// child list of the last listed directory stays valid and every
+        /// index is served without rescanning the table.
+        core::spinlock _readdir_lock;
+        char           _readdir_path[path_max]{};
+        u32            _readdir_path_length = 0;
+        bool           _readdir_valid       = false;
+        u32*           _readdir_entries     = nullptr;
+        u32            _readdir_count       = 0;
         // An attached initrd is immutable for the lifetime of the cached
         // instance.  In particular, attach() must never clear this object
         // while open_file objects can still retain its mount pointer.
