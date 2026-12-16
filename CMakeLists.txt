@@ -100,8 +100,8 @@ if (NOT CMAKE_BUILD_TYPE)
 endif ()
 
 # Architecture selection
-set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, i686, mips, mips64, ppc, riscv64, sparc")
-set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 i686 mips mips64 ppc riscv64 sparc)
+set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, armv7, i686, mips, mips64, ppc, riscv64, sparc")
+set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 armv7 i686 mips mips64 ppc riscv64 sparc)
 
 # Platform/Boot selection (can be overridden)
 set(PLATFORM "virt" CACHE STRING "Target platform: virt, pc, e500, sun4m")
@@ -109,7 +109,13 @@ set_property(CACHE PLATFORM PROPERTY STRINGS virt pc e500 sun4m)
 set(BOOT "virt" CACHE STRING "Target boot: virt, pc, sun4m")
 set_property(CACHE BOOT PROPERTY STRINGS virt pc sun4m)
 
-if (ARCH STREQUAL "i686")
+if (ARCH STREQUAL "armv7")
+    if (NOT PLATFORM STREQUAL "virt" OR NOT BOOT STREQUAL "virt")
+        message(FATAL_ERROR
+                "Unsupported ARMv7 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
+                "the supported ARMv7 target is ARCH=armv7, PLATFORM=virt, BOOT=virt")
+    endif ()
+elseif (ARCH STREQUAL "i686")
     if (NOT PLATFORM STREQUAL "pc" OR NOT BOOT STREQUAL "pc")
         message(FATAL_ERROR
                 "Unsupported i686 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
@@ -154,7 +160,7 @@ elseif (ARCH STREQUAL "sparc")
 elseif (NOT ARCH STREQUAL "x86_64" OR NOT BOOT STREQUAL "virt")
     message(FATAL_ERROR
             "Unsupported kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
-            "the supported targets are ARCH=x86_64 and ARCH=aarch64 with BOOT=virt")
+            "the supported targets are ARCH=x86_64, ARCH=aarch64, ARCH=armv7, ARCH=mips, ARCH=mips64 and ARCH=ppc with their documented PLATFORM/BOOT")
 elseif (NOT PLATFORM STREQUAL "virt" AND NOT PLATFORM STREQUAL "pc")
     message(FATAL_ERROR
             "Unsupported x86_64 platform (PLATFORM=${PLATFORM}); use virt or pc")
