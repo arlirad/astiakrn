@@ -39,6 +39,7 @@ endif ()
 
 if (ARCH STREQUAL "aarch64")
     add_subdirectory(lib)
+    add_subdirectory(hw/serial)
     add_subdirectory(arch)
     add_subdirectory(dbg)
     add_subdirectory(plat/aarch64-virt)
