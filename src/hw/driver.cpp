@@ -453,6 +453,70 @@ namespace astia::hw {
         return false;
     }
 
+    void driver_registry::prune_pending_locked() {
+        u32 kept = 0;
+
+        for (u32 index = 0; index < _pending_count; ++index) {
+            if (_pending[index].expired())
+                continue;
+
+            if (kept != index)
+                _pending[kept] = static_cast<mm::shweak<device_info>&&>(_pending[index]);
+
+            ++kept;
+        }
+
+        for (u32 index = kept; index < _pending_count; ++index) {
+            _pending[index] = {};
+        }
+
+        _pending_count = kept;
+    }
+
+    void driver_registry::remember_pending_locked(mm::shptr<device_info> device) {
+        if (!device)
+            return;
+
+        prune_pending_locked();
+
+        for (u32 index = 0; index < _pending_count; ++index) {
+            const mm::shptr<device_info> entry = _pending[index].lock();
+
+            if (entry && entry->equals(*device))
+                return;
+        }
+
+        if (_pending_count == max_devices)
+            return;
+
+        _pending[_pending_count++] = device.weak();
+    }
+
+    bool driver_registry::forget_pending_locked(const mm::shptr<device_info>& device) {
+        if (!device)
+            return false;
+
+        for (u32 index = 0; index < _pending_count; ++index) {
+            const mm::shptr<device_info> entry = _pending[index].lock();
+
+            if (!entry || !entry->equals(*device))
+                continue;
+
+            for (u32 next = index; next + 1 < _pending_count; ++next) {
+                _pending[next] =
+                    static_cast<mm::shweak<device_info>&&>(_pending[next + 1]);
+            }
+
+            _pending[_pending_count - 1] = {};
+
+            --_pending_count;
+
+            return true;
+        }
+
+        return false;
+    }
+
     core::task<i64> driver_registry::bind_device(mm::shptr<device_info> device,
                                                  device_handle&         out) {
         out = {};
@@ -463,8 +527,15 @@ namespace astia::hw {
         binding_claim claim;
 
         const i64 claimed = claim.acquire(*this, device);
-        if (claimed < 0)
+        if (claimed < 0) {
+            if (claimed == -EEXIST) {
+                core::spinlock_guard guard(_lock);
+
+                (void) forget_pending_locked(device);
+            }
+
             co_return claimed;
+        }
 
         i64 last_error = -ENODEV;
 
@@ -515,6 +586,12 @@ namespace astia::hw {
                 co_return -ENOSPC;
             }
 
+            {
+                core::spinlock_guard guard(_lock);
+
+                (void) forget_pending_locked(device);
+            }
+
             co_return 0;
         }
 
@@ -522,10 +599,57 @@ namespace astia::hw {
         // listeners, which may take their own locks or load a driver.
         claim.release();
 
-        if (last_error == -ENODEV)
+        if (last_error == -ENODEV) {
+            {
+                core::spinlock_guard guard(_lock);
+
+                remember_pending_locked(device);
+            }
+
             publish_device_event({device_event_kind::available, device.get()});
+        }
 
         co_return last_error;
+    }
+
+    core::task<i64> driver_registry::rebind_pending() {
+        mm::shptr<device_info> devices[max_devices]{};
+
+        u32 count = 0;
+
+        {
+            core::spinlock_guard guard(_lock);
+
+            prune_pending_locked();
+
+            for (u32 index = 0; index < _pending_count; ++index) {
+                mm::shptr<device_info> entry = _pending[index].lock();
+                if (entry)
+                    devices[count++] = static_cast<mm::shptr<device_info>&&>(entry);
+            }
+        }
+
+        i64 bound = 0;
+
+        for (u32 index = 0; index < count; ++index) {
+            device_handle handle{};
+
+            const i64 result = task_error(co_await bind_device(
+                static_cast<mm::shptr<device_info>&&>(devices[index]), handle));
+
+            if (result == 0)
+                ++bound;
+            else if (result != -ENODEV && result != -EEXIST && result != -EBUSY)
+                co_return result;
+        }
+
+        co_return bound;
+    }
+
+    u32 driver_registry::pending_count() const {
+        core::spinlock_guard guard(_lock);
+
+        return _pending_count;
     }
 
     core::task<i64> driver_registry::release_binding(binding& value) {

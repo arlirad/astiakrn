@@ -292,7 +292,9 @@ ASTIA_TEST(netlink_bind_address_decodes_groups) {
     value.nl_family = static_cast<unsigned short>(astia::net::address_family::netlink);
     value.nl_groups = 0x5;
 
-    __builtin_memcpy(address.data, &value, sizeof value);
+    // libc carries the sockaddr payload without the family pair.
+    __builtin_memcpy(address.data, reinterpret_cast<const astia::u8*>(&value) + 2,
+                     sizeof value - 2);
 
     address.len = sizeof value;
 

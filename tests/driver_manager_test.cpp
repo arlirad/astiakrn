@@ -491,6 +491,41 @@ ASTIA_TEST(driver_manager_publishes_a_device_no_driver_took) {
     ASTIA_CHECK(!register_device_event_listener(nullptr));
 }
 
+ASTIA_TEST(driver_manager_rebinds_a_pending_device_when_a_driver_appears) {
+    using namespace astia::hw;
+
+    driver_registry manager;
+    device_handle   bound{};
+    typed_state     state{};
+    test_driver     driver(state);
+
+    state.match_value = 41;
+
+    // The device tree owns a real device; keep this one alive for the
+    // duration just like the registry does in the kernel.
+    astia::mm::shptr<astia::hw::device_info> device = typed_device(41);
+
+    ASTIA_CHECK(bind_sync(manager, device, bound) == -ENODEV);
+    ASTIA_CHECK(manager.pending_count() == 1);
+
+    astia::i64 rebound = -1;
+
+    ASTIA_CHECK(astia_test::run_task(manager.rebind_pending(), rebound));
+    ASTIA_CHECK(rebound == 0);
+    ASTIA_CHECK(manager.pending_count() == 1);
+
+    driver_handle registered{};
+
+    ASTIA_CHECK(manager.register_driver(driver, registered) == 0);
+
+    ASTIA_CHECK(astia_test::run_task(manager.rebind_pending(), rebound));
+    ASTIA_CHECK(rebound == 1);
+    ASTIA_CHECK(manager.pending_count() == 0);
+    ASTIA_CHECK(manager.device_count() == 1);
+
+    ASTIA_CHECK(unbind_all_sync(manager) == 1);
+}
+
 ASTIA_TEST(device_identity_describes_bus_and_path) {
     test_info      info(7);
     recording_sink sink;

@@ -5,11 +5,14 @@
 #include <astia/common.hpp>
 #include <astia/net/address.hpp>
 
+#include <stddef.h>
+
 namespace astia::net {
     /// Decode the subscription mask from a netlink bind address.
     ///
-    /// AF_NETLINK carries an `astia_sockaddr_nl` in `data` with
-    /// `len == sizeof(astia_sockaddr_nl)`; `nl_groups` is the mask of event
+    /// Like every address family, AF_NETLINK carries its `sockaddr_nl`
+    /// payload without the two family bytes: `data` starts at `nl_pad` and
+    /// `len == sizeof(astia_sockaddr_nl)`.  `nl_groups` is the mask of event
     /// groups the socket wants.  An address with `len == 0` subscribes to
     /// nothing - that is the address send()/connect() use, where only the
     /// family is meaningful.  False for a foreign family or a malformed
@@ -23,17 +26,13 @@ namespace astia::net {
         if (address.len == 0)
             return true;
 
-        if (address.len < sizeof(astia_sockaddr_nl) || address.len > sizeof(address.data))
+        if (address.len < sizeof(astia_sockaddr_nl) ||
+            address.len > sizeof(address.data) + 2)
             return false;
 
-        astia_sockaddr_nl value{};
+        constexpr usz groups_offset = offsetof(astia_sockaddr_nl, nl_groups) - 2;
 
-        __builtin_memcpy(&value, address.data, sizeof value);
-
-        if (value.nl_family != static_cast<unsigned short>(address_family::netlink))
-            return false;
-
-        groups = value.nl_groups;
+        __builtin_memcpy(&groups, address.data + groups_offset, sizeof groups);
 
         return true;
     }

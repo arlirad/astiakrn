@@ -1,5 +1,6 @@
 #include <astia/api/errno.h>
 #include <astia/api/syscalls.h>
+#include <astia/hw/driver.hpp>
 
 #include "../module.hpp"
 #include "../syscall_abi.hpp"
@@ -59,6 +60,12 @@ namespace astia::mod::syscalls {
                                       : -error_errno(started.error);
                 }
             }
+
+            // A device that no driver could take earlier may have been
+            // waiting for exactly the drivers this entrypoint registered.
+            // Retry now, while the caller's task can still suspend in a
+            // probe, so the loader does not need a second request.
+            (void) co_await hw::drivers().rebind_pending();
 
             astia_module_id id{};
 
