@@ -56,7 +56,7 @@ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-exceptions -fno-rtti -Wall -Wextra 
 # enabled for userspace (init_gdt_tss sets CR4.OSFXSR so ring-3 code
 # may); kernel XMM codegen would have no state management behind it.
 # Probing keeps the flag off targets whose compiler does not implement it
-# (for example Clang's ARMv7 target).
+# (for example Clang's ARMv7 and MIPS targets).
 include(CheckCXXCompilerFlag)
 check_cxx_compiler_flag("-mgeneral-regs-only" ASTIA_COMPILER_HAS_GENERAL_REGS_ONLY)
 if (ASTIA_COMPILER_HAS_GENERAL_REGS_ONLY)
@@ -100,12 +100,12 @@ if (NOT CMAKE_BUILD_TYPE)
 endif ()
 
 # Architecture selection
-set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, armv7")
-set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 armv7)
+set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, armv7, mips, mips64, ppc")
+set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 armv7 mips mips64 ppc)
 
 # Platform/Boot selection (can be overridden)
-set(PLATFORM "virt" CACHE STRING "Target platform: virt, pc")
-set_property(CACHE PLATFORM PROPERTY STRINGS virt pc)
+set(PLATFORM "virt" CACHE STRING "Target platform: virt, pc, e500")
+set_property(CACHE PLATFORM PROPERTY STRINGS virt pc e500)
 set(BOOT "virt" CACHE STRING "Target boot: virt, pc")
 set_property(CACHE BOOT PROPERTY STRINGS virt pc)
 
@@ -115,16 +115,34 @@ if (ARCH STREQUAL "armv7")
                 "Unsupported ARMv7 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
                 "the supported ARMv7 target is ARCH=armv7, PLATFORM=virt, BOOT=virt")
     endif ()
+elseif (ARCH STREQUAL "ppc")
+    if (NOT PLATFORM STREQUAL "e500" OR NOT BOOT STREQUAL "virt")
+        message(FATAL_ERROR
+                "Unsupported PowerPC kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
+                "the supported PowerPC target is ARCH=ppc, PLATFORM=e500, BOOT=virt")
+    endif ()
 elseif (ARCH STREQUAL "aarch64")
     if (NOT PLATFORM STREQUAL "virt" OR NOT BOOT STREQUAL "virt")
         message(FATAL_ERROR
                 "Unsupported AArch64 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
                 "the supported AArch64 target is ARCH=aarch64, PLATFORM=virt, BOOT=virt")
     endif ()
+elseif (ARCH STREQUAL "mips")
+    if (NOT PLATFORM STREQUAL "malta" OR NOT BOOT STREQUAL "malta")
+        message(FATAL_ERROR
+                "Unsupported MIPS kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
+                "the supported MIPS target is ARCH=mips, PLATFORM=malta, BOOT=malta")
+    endif ()
+elseif (ARCH STREQUAL "mips64")
+    if (NOT PLATFORM STREQUAL "malta" OR NOT BOOT STREQUAL "malta")
+        message(FATAL_ERROR
+                "Unsupported MIPS64 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
+                "the supported MIPS64 target is ARCH=mips64, PLATFORM=malta, BOOT=malta")
+    endif ()
 elseif (NOT ARCH STREQUAL "x86_64" OR NOT BOOT STREQUAL "virt")
     message(FATAL_ERROR
             "Unsupported kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
-            "the supported targets are ARCH=x86_64, ARCH=aarch64 and ARCH=armv7 with BOOT=virt")
+            "the supported targets are ARCH=x86_64, ARCH=aarch64, ARCH=armv7, ARCH=mips, ARCH=mips64 and ARCH=ppc with their documented PLATFORM/BOOT")
 elseif (NOT PLATFORM STREQUAL "virt" AND NOT PLATFORM STREQUAL "pc")
     message(FATAL_ERROR
             "Unsupported x86_64 platform (PLATFORM=${PLATFORM}); use virt or pc")

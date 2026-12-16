@@ -87,6 +87,7 @@ namespace astia {
     /// generic memory code does not grow independent copies of the geometry.
     namespace mm {
         // A port whose MMU page size is not the compile-time default (for
+        // A port whose MMU page size is not the compile-time default (for
         // example 64 KiB PowerPC or 16 KiB MIPS configurations) sets
         // ASTIA_PAGE_SIZE_OVERRIDE in its build flags instead of editing this
         // chain.  Keep the chain append-only: add new architectures after the

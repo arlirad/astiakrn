@@ -8,10 +8,10 @@
 #include "gic.hpp"
 #include "page_map_policy.hpp"
 #include "pci_config.hpp"
-#include "pl011.hpp"
 #include "port.hpp"
 #include "psci.hpp"
 #include "scheduler.hpp"
+#include "serial/pl011.hpp"
 #include "smp.hpp"
 #include "timer.hpp"
 #include "virtio_mmio.hpp"
@@ -35,7 +35,7 @@ namespace {
     using astia::arch::page_map;
     using astia::boot::aarch64::virt::boot_info;
     using astia::boot::aarch64::virt::console_source;
-    using astia::plat::aarch64_virt::pl011_uart;
+    using astia::hw::pl011::pl011_uart;
 
     namespace policy = astia::arch::aarch64::page_map_policy;
     namespace gicv3  = astia::arch::aarch64::gicv3;
