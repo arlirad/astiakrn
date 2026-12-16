@@ -20,6 +20,17 @@
 .global __mips_exception_vector
 .type __mips_exception_vector, @function
 __mips_exception_vector:
+    /* The architectural vector area only has 0x80 bytes before the cache
+       error slot at +0x200.  Keep the entry to a jump and run the frame
+       code from .text so the fixed slots stay free for later handlers. */
+    j __mips_exception_handler
+    nop
+.size __mips_exception_vector, . - __mips_exception_vector
+
+.text
+.global __mips_exception_handler
+.type __mips_exception_handler, @function
+__mips_exception_handler:
     move $k1, $sp
     lui $sp, %hi(__exception_stack_top)
     addiu $sp, $sp, %lo(__exception_stack_top)
@@ -114,7 +125,7 @@ __mips_exception_vector:
     move $sp, $k1
     eret
     nop
-.size __mips_exception_vector, . - __mips_exception_vector
+.size __mips_exception_handler, . - __mips_exception_handler
 
 .section .bss, "aw", @nobits
 .align 4

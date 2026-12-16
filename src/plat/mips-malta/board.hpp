@@ -10,6 +10,6 @@
 namespace astia::plat::mips_malta {
     constexpr u64 uart_kseg1_base = 0xbf000900;
     constexpr u64 uart_kseg0_base = 0x9f000900;
-    constexpr u64 uart_size = 0x40;
-    constexpr u64 ram_base = 0x80000000;
+    constexpr u64 uart_size       = 0x40;
+    constexpr u64 ram_base        = 0x80000000;
 } // namespace astia::plat::mips_malta
