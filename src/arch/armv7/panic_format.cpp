@@ -83,16 +83,6 @@ namespace astia::arch::armv7 {
         line.add(' ');
         line.add_hex_padded(frame.lr, 8);
         line.add("  ");
-        line.add_padded("usp:", 4);
-        line.add(' ');
-        line.add_hex_padded(frame.usr_sp, 8);
-        footer(sink, context, line);
-
-        line.add("[PANIC]  ");
-        line.add_padded("ulr:", 4);
-        line.add(' ');
-        line.add_hex_padded(frame.usr_lr, 8);
-        line.add("  ");
         line.add_padded("ttbr0:", 6);
         line.add(' ');
         line.add_hex_padded(ttbr0, 8);
@@ -119,8 +109,7 @@ namespace astia::arch {
 
         const auto& value = *static_cast<const armv7::exception_frame*>(frame);
 
-        armv7::format_panic_registers(value, value.usr_sp,
-                                      static_cast<u32>(panic_address_space_root()), 0,
-                                      sink, context);
+        armv7::format_panic_registers(
+            value, 0, static_cast<u32>(panic_address_space_root()), 0, sink, context);
     }
 } // namespace astia::arch

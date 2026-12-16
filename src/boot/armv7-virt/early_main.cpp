@@ -193,7 +193,9 @@ extern "C" void astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_i
     // Synchronous-exception proof: the SVC dispatch must run and RFEIA must
     // return to the instruction after the probe.
     console.write_line("ASTIA ARMV7 VIRT BOOT: SVC PROBE");
+
     __asm__ volatile("svc #0x42" ::: "memory");
+
     console.write_line("ASTIA ARMV7 VIRT BOOT: SVC RETURNED");
 
     // Final stage: drop to unprivileged mode; its exit SVC stops the boot.
