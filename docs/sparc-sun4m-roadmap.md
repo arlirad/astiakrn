@@ -62,6 +62,32 @@ ESCC.
 - VIVT cache maintenance on address-space switches and page-map changes.
 - Userspace build for SPARC ILP32: libc + init from the outer submodules.
 
+## Contract inventory for M2
+
+The generic graph includes these `include/astia/arch/` headers, so the SPARC
+port must provide their out-of-line definitions:
+
+| Area | SPARC must provide |
+| --- | --- |
+| `context.hpp` | opaque context, kernel/user context create/prepare/fork/destroy, `context_switch`, resume flags, FS-base hook |
+| `cpu.hpp` | halt, interrupt gate control, fences, kernel stack, interrupt depth, reschedule state, CPU online publication, current index |
+| `interrupts.hpp` | `interrupt_frame` operations, `init_interrupts`, IRQ handler/callback registration and masking, GSI routing, vector registration, MSI lookup |
+| `page_map.hpp` | page-map create/move/destroy, 4 KiB map, unmap/protect, translation/access, activation, TLB invalidation, `kernel_page_map` |
+| `timer.hpp` | tick count/frequency, monotonic time, deadline arming, timer source, hook registration |
+| `tls.hpp` | `tls_thread_pointer_offset` matching the executable's TLS variant |
+| `user_layout.hpp` | `user_layout_policy` for the 32-bit SPARC user address space |
+| `mmio.hpp`, `io.hpp`, `pci_config.hpp` | MMIO window/reservation, PIO access, PCI config (sun4m has no PCI: documented stub) |
+| `platform.hpp` | `machine_name`, `init_scheduler`, online CPU count, `debug_exit` |
+| `signal.hpp`, `entropy.hpp`, `hpet.hpp`, `layout.hpp` | signal-context capture/validate, entropy sources, HPET (absent), kernel layout constants |
+
+Overlay headers under `include/arch/sparc/astia/arch/`:
+`exception_frame.hpp`, `interrupt_frame.hpp`, `raw_syscall.h`, `signal_context.h`,
+`syscall_image.hpp`.
+
+Dependency: the ELF loader currently assumes ELF64 little-endian and knows only
+AArch64/x86-64 machines. The ELF32 class-dispatch loader is owned by the MIPS
+port; SPARC consumes it instead of forking it.
+
 ## Arch-contract gaps specific to SPARC
 
 - Register windows in the generic trap path: the current stage proves the
