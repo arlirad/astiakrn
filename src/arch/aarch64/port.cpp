@@ -391,7 +391,32 @@ namespace astia::arch {
     }
 
     void arm_next_event(u64 deadline_ns) {
-        astia::arch::aarch64::timer::arm_next_event(deadline_ns);
+        // 0 clears the event: keep the port's dedicated path because arm()
+        // never receives 0.
+        if (deadline_ns == 0) {
+            astia::arch::aarch64::timer::arm_next_event(0);
+
+            return;
+        }
+
+        const timers::timer_source source =
+            astia::arch::aarch64::timer::timer_source_descriptor();
+
+        u64 deadline_ticks = 0;
+
+        if (!timer_ns_to_ticks(deadline_ns, source.frequency_hz, deadline_ticks))
+            return;
+
+        const u64 now = source.counter(source.context);
+
+        if (timer_deadline_reached(now, deadline_ticks, source.counter_mask)) {
+            source.arm(source.context, 1);
+
+            return;
+        }
+
+        source.arm(source.context,
+                   timer_relative_ticks(now, deadline_ticks, source.counter_mask));
     }
 
     u32 timer_resolution_ns() {
