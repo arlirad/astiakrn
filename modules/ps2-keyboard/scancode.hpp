@@ -1,117 +1,14 @@
 #pragma once
 
 #include <astia/common.hpp>
+#include <astia/input/event.hpp>
+#include <astia/input/key.hpp>
 
 namespace astia::ps2 {
-    enum class key : u8 {
-        none,
-        a,
-        b,
-        c,
-        d,
-        e,
-        f,
-        g,
-        h,
-        i,
-        j,
-        k,
-        l,
-        m,
-        n,
-        o,
-        p,
-        q,
-        r,
-        s,
-        t,
-        u,
-        v,
-        w,
-        x,
-        y,
-        z,
-        digit_0,
-        digit_1,
-        digit_2,
-        digit_3,
-        digit_4,
-        digit_5,
-        digit_6,
-        digit_7,
-        digit_8,
-        digit_9,
-        backtick,
-        minus,
-        equals,
-        left_bracket,
-        right_bracket,
-        backslash,
-        semicolon,
-        quote,
-        comma,
-        period,
-        slash,
-        escape,
-        backspace,
-        tab,
-        enter,
-        space,
-        caps_lock,
-        left_shift,
-        right_shift,
-        left_ctrl,
-        right_ctrl,
-        left_alt,
-        right_alt,
-        f1,
-        f2,
-        f3,
-        f4,
-        f5,
-        f6,
-        f7,
-        f8,
-        f9,
-        f10,
-        f11,
-        f12,
-        insert,
-        delete_key,
-        home,
-        end,
-        page_up,
-        page_down,
-        up,
-        down,
-        left,
-        right,
-        keypad_0,
-        keypad_1,
-        keypad_2,
-        keypad_3,
-        keypad_4,
-        keypad_5,
-        keypad_6,
-        keypad_7,
-        keypad_8,
-        keypad_9,
-        keypad_decimal,
-        keypad_divide,
-        keypad_multiply,
-        keypad_minus,
-        keypad_plus,
-        keypad_enter,
-    };
-
-    struct key_event {
-        key  code    = key::none;
-        bool pressed = false;
-
-        constexpr bool valid() const {
-            return code != key::none;
-        }
-    };
+    /// The PS/2 decoder's vocabulary is the input core's common key identity:
+    /// this driver owns the set-2 to logical-key mapping, nothing else.
+    using key       = astia::input::key;
+    using key_event = astia::input::key_event;
 
     class set2_decoder {
         public:

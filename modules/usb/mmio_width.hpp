@@ -1,22 +1,22 @@
 #pragma once
 
 #include <astia/core/endian.hpp>
-#include <astia/dev/regs.hpp>
+#include <astia/hw/regs.hpp>
 
 #include <stdint.h>
 
 namespace astia::usb::xhci {
     struct system_mmio {
         static uint32_t read32(volatile void* base, unsigned offset) {
-            const astia::dev::regs<uint32_t> words{base};
+            const astia::hw::regs words{base};
 
-            return astia::core::le<uint32_t>(words[offset]).get();
+            return astia::core::le<uint32_t>(words.at<uint32_t>(offset)).get();
         }
 
         static void write32(volatile void* base, unsigned offset, uint32_t value) {
-            const astia::dev::regs<uint32_t> words{base};
+            const astia::hw::regs words{base};
 
-            words[offset] = astia::core::le<uint32_t>(value).get();
+            words.at<uint32_t>(offset) = astia::core::le<uint32_t>(value).get();
         }
     };
 

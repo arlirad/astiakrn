@@ -76,6 +76,18 @@ namespace astia::dev {
                 return owner_->submit(request);
             }
 
+            io::request_queue& pending() override {
+                return _target_pending;
+            }
+
+            void service_ready() override {
+                _target_pending.service();
+            }
+
+            void cancel(io::request& request) override {
+                _target_pending.cancel(request);
+            }
+
             u32 poll(u32 events, u32 flags) override {
                 return owner_->poll(events, flags);
             }
@@ -90,8 +102,17 @@ namespace astia::dev {
             }
 
             fs::file_mode mode() const override {
-                return fs::file_mode(fs::file_type::character,
-                                     fs::default_character_device_permissions);
+                return fs::file_mode(fs::file_type::character, permissions_);
+            }
+
+            long chmod(fs::file_permissions permissions) override {
+                permissions_ = permissions;
+
+                return 0;
+            }
+
+            long chown(uid_t, gid_t) override {
+                return 0;
             }
 
             void duplicate(u32 flags) override {
@@ -103,7 +124,9 @@ namespace astia::dev {
             }
 
             private:
-            mm::shptr<pty> owner_;
+            mm::shptr<pty>       owner_;
+            io::request_queue    _target_pending{*this};
+            fs::file_permissions permissions_ = fs::default_character_device_permissions;
         };
 
         class pty_master_file final : public fs::file,
@@ -149,6 +172,18 @@ namespace astia::dev {
                 return owner_->master_submit(request);
             }
 
+            io::request_queue& pending() override {
+                return _target_pending;
+            }
+
+            void service_ready() override {
+                _target_pending.service();
+            }
+
+            void cancel(io::request& request) override {
+                _target_pending.cancel(request);
+            }
+
             u32 poll(u32 events, u32) override {
                 return owner_->master_poll(events);
             }
@@ -159,8 +194,17 @@ namespace astia::dev {
             }
 
             fs::file_mode mode() const override {
-                return fs::file_mode(fs::file_type::character,
-                                     fs::default_character_device_permissions);
+                return fs::file_mode(fs::file_type::character, permissions_);
+            }
+
+            long chmod(fs::file_permissions permissions) override {
+                permissions_ = permissions;
+
+                return 0;
+            }
+
+            long chown(uid_t, gid_t) override {
+                return 0;
             }
 
             void duplicate(u32) override {
@@ -174,8 +218,10 @@ namespace astia::dev {
             }
 
             private:
-            mm::shptr<pty> owner_;
-            u32            refs_ = 1;
+            mm::shptr<pty>       owner_;
+            io::request_queue    _target_pending{*this};
+            u32                  refs_        = 1;
+            fs::file_permissions permissions_ = fs::default_character_device_permissions;
         };
 
         struct pty_slot {

@@ -4,6 +4,7 @@
 #include <astia/arch/context.hpp>
 #include <astia/arch/syscall_image.hpp>
 #include <astia/common.hpp>
+#include <astia/core/handler.hpp>
 #include <astia/core/task.hpp>
 #include <astia/error.hpp>
 #include <astia/mapping.hpp>
@@ -108,7 +109,12 @@ namespace astia::sys {
         epoll_ctl             = 88,
         epoll_wait            = 89,
         epoll_pwait           = 90,
+        clock_settime         = 91,
     };
+
+    /// The highest assigned id: the dispatch selftest probes one past it, so
+    /// every new syscall must move this forward together with the enum.
+    inline constexpr syscall_id last_assigned_syscall = syscall_id::clock_settime;
 
     /// How many registers the ABI hands every trap — and so the most
     /// arguments any handler can be given.
@@ -135,18 +141,6 @@ namespace astia::sys {
     using syscall_async_handler = core::task<i64> (*)(u64 a0, u64 a1, u64 a2, u64 a3,
                                                       u64 a4, u64 a5,
                                                       arch::syscall_return& image);
-
-    /// One of the two entry points is set: dispatch calls sync directly, or
-    /// runs async through the task runner.  `owns_cancellation` marks a
-    /// handler whose wait is not a cancellation point: a pending request
-    /// must not abort it on entry, and it stays parked until its own
-    /// completion delivers the request at the next cancellation point.
-    struct syscall_descriptor {
-        syscall_id            id;
-        syscall_sync_handler  sync;
-        syscall_async_handler async;
-        bool                  owns_cancellation = false;
-    };
 
     bool register_exit_hook(syscall_exit_hook hook);
 
@@ -305,75 +299,106 @@ namespace astia::sys {
         async,
     };
 
-    /// `OwnsCancellation` is true for an async handler whose wait is not a
-    /// cancellation point.  Such a handler keeps the pending request pending
-    /// across its wait instead of letting run_task abort it with -EINTR.
-    template <class Impl, syscall_id Id, syscall_mode Mode, bool OwnsCancellation = false>
-    struct syscall_handler;
+    /// Entry points of one syscall number.  Exactly one of `sync`/`async` is
+    /// set: dispatch calls sync directly or runs async through the task
+    /// runner.  `owns_cancellation` marks a handler whose wait is not a
+    /// cancellation point: a pending request must not abort it on entry, and
+    /// it stays parked until its own completion delivers the request at the
+    /// next cancellation point.
+    struct syscall_entry {
+        syscall_sync_handler  sync              = nullptr;
+        syscall_async_handler async             = nullptr;
+        bool                  owns_cancellation = false;
+    };
 
-    template <typename Impl, syscall_id Id, bool OwnsCancellation>
-    struct syscall_handler<Impl, Id, syscall_mode::sync, OwnsCancellation> {
-        using syscall_descriptor_marker = void;
+    /// Handler domain of syscall numbers: a dense table indexed by the ABI
+    /// number.  Not complete - an unregistered number is -ENOSYS.
+    struct syscall_domain {
+        using id_type    = syscall_id;
+        using entry_type = syscall_entry;
 
-        static constexpr syscall_id id = Id;
+        static constexpr usz  capacity = syscall_table_capacity;
+        static constexpr bool complete = false;
 
-        static i64 thunk(u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5,
-                         arch::syscall_return& image) {
+        static constexpr usz slot(id_type value) {
+            return static_cast<usz>(value);
+        }
+
+        static constexpr bool valid_id(id_type value) {
+            return static_cast<u32>(value) < syscall_table_capacity;
+        }
+
+        static constexpr bool valid_entry(const entry_type& value) {
+            return (value.sync == nullptr) != (value.async == nullptr);
+        }
+
+        /// Build the descriptor of one handler.  Defined below, after the
+        /// domain is complete.
+        template <typename Impl, syscall_id Id, syscall_mode Mode, bool OwnsCancellation>
+        static constexpr auto make();
+    };
+
+    using syscall_descriptor = core::handler_descriptor<syscall_domain>;
+
+    namespace detail {
+        template <typename Impl>
+        i64 sync_thunk(u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5,
+                       arch::syscall_return& image) {
             using function = decltype(&Impl::invoke);
             static_assert(
-                detail::typed_sync_handler<function>::value,
+                typed_sync_handler<function>::value,
                 "sync syscall handlers must return i64 from invoke(typed arguments)");
 
             const u64 arguments[syscall_argument_count]{a0, a1, a2, a3, a4, a5};
 
-            if (!detail::decoded_arguments_valid<function>::check(arguments))
+            if (!decoded_arguments_valid<function>::check(arguments))
                 return -EFAULT;
 
             return static_cast<i64>(
-                detail::typed_invoker<function>::call(&Impl::invoke, arguments, image));
+                typed_invoker<function>::call(&Impl::invoke, arguments, image));
         }
 
-        static_assert(static_cast<u32>(Id) < syscall_table_capacity,
-                      "syscall ID must fit the ABI table");
-
-        static constexpr syscall_descriptor descriptor{Id, &thunk, nullptr,
-                                                       OwnsCancellation};
-        [[gnu::used, gnu::section("astia_syscall_handlers")]]
-        inline static const syscall_descriptor* const registration{&descriptor};
-
-        // clang does not emit a `used` static data member of a class template;
-        // a used function that odr-uses it forces the section entry out.
-        [[gnu::used]] static void keep_registration() {
-            (void) registration;
-        }
-    };
-
-    template <typename Impl, syscall_id Id, bool OwnsCancellation>
-    struct syscall_handler<Impl, Id, syscall_mode::async, OwnsCancellation> {
-        using syscall_descriptor_marker = void;
-
-        static constexpr syscall_id id = Id;
-
-        static core::task<i64> thunk(u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5,
-                                     arch::syscall_return& image) {
+        template <typename Impl>
+        core::task<i64> async_thunk(u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5,
+                                    arch::syscall_return& image) {
             using function = decltype(&Impl::invoke);
-            static_assert(detail::typed_task_handler<function>::value,
+            static_assert(typed_task_handler<function>::value,
                           "async syscall handlers must return core::task<i64> from "
                           "invoke(typed arguments)");
 
             const u64 arguments[syscall_argument_count]{a0, a1, a2, a3, a4, a5};
 
-            if (!detail::decoded_arguments_valid<function>::check(arguments))
+            if (!decoded_arguments_valid<function>::check(arguments))
                 return core::task<i64>(error_t::efault);
 
-            return detail::typed_invoker<function>::call(&Impl::invoke, arguments, image);
+            return typed_invoker<function>::call(&Impl::invoke, arguments, image);
         }
+    } // namespace detail
 
+    template <typename Impl, syscall_id Id, syscall_mode Mode, bool OwnsCancellation>
+    constexpr auto syscall_domain::make() {
         static_assert(static_cast<u32>(Id) < syscall_table_capacity,
                       "syscall ID must fit the ABI table");
 
-        static constexpr syscall_descriptor descriptor{Id, nullptr, &thunk,
-                                                       OwnsCancellation};
+        if constexpr (Mode == syscall_mode::sync)
+            return syscall_descriptor{
+                Id, {&detail::sync_thunk<Impl>, nullptr, OwnsCancellation}};
+        else
+            return syscall_descriptor{
+                Id, {nullptr, &detail::async_thunk<Impl>, OwnsCancellation}};
+    }
+
+    /// CRTP handler for one syscall number.  The domain builds the descriptor;
+    /// this base publishes it into the syscall link section.
+    template <class Impl, syscall_id Id, syscall_mode Mode, bool OwnsCancellation = false>
+    struct syscall_handler {
+        using syscall_descriptor_marker = void;
+
+        static constexpr syscall_id id = Id;
+
+        static constexpr syscall_descriptor descriptor =
+            syscall_domain::make<Impl, Id, Mode, OwnsCancellation>();
+
         [[gnu::used, gnu::section("astia_syscall_handlers")]]
         inline static const syscall_descriptor* const registration{&descriptor};
 
@@ -411,13 +436,13 @@ namespace astia::sys {
 
         template <typename Descriptor>
         struct valid_descriptor_interface<
-            Descriptor,
-            decltype((void) typename Descriptor::syscall_descriptor_marker{},
-                     (void) Descriptor::descriptor.sync, (void) &Descriptor::invoke)> {
+            Descriptor, decltype((void) typename Descriptor::syscall_descriptor_marker{},
+                                 (void) Descriptor::descriptor.entry.sync,
+                                 (void) &Descriptor::invoke)> {
             static constexpr bool value =
-                std::is_same_v<decltype(Descriptor::descriptor.sync),
+                std::is_same_v<decltype(Descriptor::descriptor.entry.sync),
                                syscall_sync_handler> &&
-                std::is_same_v<decltype(Descriptor::descriptor.async),
+                std::is_same_v<decltype(Descriptor::descriptor.entry.async),
                                syscall_async_handler> &&
                 (typed_sync_handler<decltype(&Descriptor::invoke)>::value ||
                  typed_task_handler<decltype(&Descriptor::invoke)>::value);
@@ -434,10 +459,10 @@ namespace astia::sys {
             if (entry.id != id)
                 return false;
 
-            if (entry.sync != nullptr)
-                result = entry.sync(a0, a1, a2, a3, a4, a5, image);
-            else if (entry.async != nullptr)
-                result = run(entry.async(a0, a1, a2, a3, a4, a5, image));
+            if (entry.entry.sync != nullptr)
+                result = entry.entry.sync(a0, a1, a2, a3, a4, a5, image);
+            else if (entry.entry.async != nullptr)
+                result = run(entry.entry.async(a0, a1, a2, a3, a4, a5, image));
             else
                 result = -ENOSYS;
 

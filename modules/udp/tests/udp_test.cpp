@@ -222,6 +222,10 @@ namespace {
         assert(std::memcmp(payload, "hello", 5) == 0);
         assert(source.host == address_of(source_ip));
         assert(source.port.value() == 1234);
+        assert(received.destination == address_of(local_ip));
+        assert(received.spec_dst == address_of(local_ip));
+        // The capture link is not a registered device, so it has no wire index.
+        assert(received.ifindex == 0);
 
         assert(socket->try_receive(span<u8>(payload, sizeof payload), source).length ==
                -EAGAIN);
@@ -530,6 +534,34 @@ namespace {
         malformed.port = 4300;
 
         assert(drive(third->bind(malformed)) == -EINVAL);
+
+        // Port sharing is opt-in on both sides.  4200 is owned without
+        // reuse, so even a reuse request is refused.
+        astia::udp::socket* shared = protocol.create();
+
+        assert(shared != nullptr);
+        shared->set_reuse(true);
+        assert(drive(shared->bind(endpoint_of(local_ip, 4200))) == -EADDRINUSE);
+
+        // Two reuse bindings share a port; it stays reserved until the last
+        // one is destroyed.
+        assert(drive(shared->bind(endpoint_of(local_ip, 4700))) == 0);
+
+        astia::udp::socket* joined = protocol.create();
+
+        assert(joined != nullptr);
+        joined->set_reuse(true);
+        assert(drive(joined->bind(endpoint_of(local_ip, 4700))) == 0);
+
+        protocol.destroy(shared);
+
+        astia::udp::socket* blocked = protocol.create();
+
+        assert(blocked != nullptr);
+        assert(drive(blocked->bind(endpoint_of(local_ip, 4700))) == -EADDRINUSE);
+
+        protocol.destroy(blocked);
+        protocol.destroy(joined);
 
         protocol.destroy(second);
         protocol.destroy(third);

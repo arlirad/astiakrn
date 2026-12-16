@@ -178,6 +178,10 @@ endif ()
 # UEFI (UKI) boot stub.  Built independently of the kernel toolchain because
 # it is a PE32+ EFI application, not kernel code.
 option(ASTIA_BUILD_UKI "Build the standalone UEFI (UKI) boot stub" OFF)
+option(ASTIA_LOCK_DIAGNOSTICS "Report spinlocks held longer than a few milliseconds" OFF)
+if (ASTIA_LOCK_DIAGNOSTICS)
+    add_compile_definitions(ASTIA_LOCK_DIAGNOSTICS)
+endif ()
 if (ASTIA_BUILD_UKI)
     add_subdirectory(src/efi/uki)
 endif ()

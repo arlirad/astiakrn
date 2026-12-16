@@ -83,12 +83,8 @@ namespace astia::net {
             return true;
         }
 
-        u64 retry_ticks() {
-            const u32 hz = arch::timer_hz();
-            if (hz == 0)
-                return 0;
-
-            return (static_cast<u64>(discover_retry_ms) * hz + 999) / 1000;
+        u64 retry_nanoseconds() {
+            return static_cast<u64>(discover_retry_ms) * 1000000ull;
         }
 
         void reset_pending(pending_entry& entry) {
@@ -145,14 +141,14 @@ namespace astia::net {
             release_pending_ref(entry);
         }
 
-        bool arm_pending_timeout(pending_entry& entry, u64 ticks) {
+        bool arm_pending_timeout(pending_entry& entry, u64 nanoseconds) {
             {
                 detail::lock_guard guard(pending_lock);
 
                 ++entry.refs; // timeout
             }
 
-            if (core::detail::arm_timer_callback(&entry, &pending_timeout, ticks))
+            if (core::detail::arm_timer_callback(&entry, &pending_timeout, nanoseconds))
                 return true;
 
             release_pending_ref(entry);
@@ -291,7 +287,6 @@ namespace astia::net {
         // destination, but callers still expect a valid address.
         {
             link_lease attached = resolve_link(egress);
-
             if (!attached)
                 co_return error_t::enodev;
 
@@ -318,7 +313,7 @@ namespace astia::net {
         if (nonblock)
             co_return error_t::eagain;
 
-        const u64 ticks = retry_ticks();
+        const u64 timeout_ns = retry_nanoseconds();
 
         for (u32 attempt = 0; attempt <= discover_max_retransmissions; ++attempt) {
             if (token.canceled())
@@ -338,7 +333,7 @@ namespace astia::net {
 
             pending_wait wait{entry};
 
-            if (ticks == 0 || !arm_pending_timeout(*entry, ticks))
+            if (timeout_ns == 0 || !arm_pending_timeout(*entry, timeout_ns))
                 co_return error_t::eagain;
 
             const error_t emitted =

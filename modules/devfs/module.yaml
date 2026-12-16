@@ -1,0 +1,5 @@
+name: devfs
+load: devfs.o
+# Resident device namespace: the boot loader embeds and runs it before any
+# userspace exists, so devd never loads it.
+autoload: false

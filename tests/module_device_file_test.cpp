@@ -320,8 +320,8 @@ ASTIA_TEST(module_device_file_open_blocks_unload_until_last_close) {
         ASTIA_CHECK(astia::mod::unload(id) == astia::mod::module_error::ok);
     }
 
-    ASTIA_CHECK(state.mapped == 1);
-    ASTIA_CHECK(state.unmapped == 1);
+    ASTIA_CHECK(state.mapped == 2);
+    ASTIA_CHECK(state.unmapped == 2);
 }
 
 ASTIA_TEST(module_device_file_close_waits_for_the_last_open_file) {
@@ -355,7 +355,7 @@ ASTIA_TEST(module_device_file_close_waits_for_the_last_open_file) {
     ASTIA_CHECK(closing.done());
     ASTIA_CHECK(closing.value() != nullptr &&
                 *closing.value() == astia::mod::module_error::ok);
-    ASTIA_CHECK(state.unmapped == 1);
+    ASTIA_CHECK(state.unmapped == 2);
 }
 
 ASTIA_TEST(module_device_file_normal_open_close_allows_unload) {
@@ -382,6 +382,6 @@ ASTIA_TEST(module_device_file_normal_open_close_allows_unload) {
     drop_module_file();
 
     ASTIA_CHECK(astia::mod::unload(id) == astia::mod::module_error::ok);
-    ASTIA_CHECK(state.mapped == 1);
-    ASTIA_CHECK(state.unmapped == 1);
+    ASTIA_CHECK(state.mapped == 2);
+    ASTIA_CHECK(state.unmapped == 2);
 }

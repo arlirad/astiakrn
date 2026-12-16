@@ -32,24 +32,6 @@ namespace astia::ps2 {
         if (!event.valid())
             return true;
 
-        if (event.code == key::caps_lock) {
-            if (event.pressed && !_caps_down)
-                _modifiers.caps_lock = !_modifiers.caps_lock;
-
-            _caps_down = event.pressed;
-
-            return true;
-        }
-
-        if (us_keymap::is_modifier(event.code)) {
-            us_keymap::apply_modifier(event.code, event.pressed, _modifiers);
-
-            return true;
-        }
-
-        if (!event.pressed)
-            return true;
-
-        return us_keymap::emit(event.code, _modifiers, _sink);
+        return _sink.write(event);
     }
 } // namespace astia::ps2

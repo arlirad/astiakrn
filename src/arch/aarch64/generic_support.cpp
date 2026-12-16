@@ -75,11 +75,12 @@ namespace astia::arch {
         constexpr usz max_irq_routes = 256;
 
         struct irq_route {
-            irq_handler        handler = nullptr;
-            irq_callback_enter enter   = nullptr;
-            irq_callback_leave leave   = nullptr;
-            void*              context = nullptr;
-            bool               used    = false;
+            irq_handler        handler   = nullptr;
+            irq_callback*      callbacks = nullptr;
+            irq_callback_enter enter     = nullptr;
+            irq_callback_leave leave     = nullptr;
+            void*              context   = nullptr;
+            bool               used      = false;
         };
 
         irq_route irq_routes[max_irq_routes]{};
@@ -141,9 +142,51 @@ namespace astia::arch {
         if (handler == nullptr || irq_routes[irq].used)
             return false;
 
-        irq_routes[irq] = {handler, enter, leave, context, true};
+        irq_routes[irq] = {handler, nullptr, enter, leave, context, true};
 
         return true;
+    }
+
+    bool register_irq_callback(u8 irq, irq_callback& callback) {
+        if (callback.handler == nullptr || callback.next != nullptr)
+            return false;
+
+        irq_callback*& head = irq_routes[irq].callbacks;
+        if (head == nullptr) {
+            head = &callback;
+
+            return true;
+        }
+
+        for (irq_callback* node = head; node != nullptr; node = node->next) {
+            if (node == &callback)
+                return false;
+
+            if (node->next == nullptr) {
+                node->next = &callback;
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    bool unregister_irq_callback(u8 irq, irq_callback& callback) {
+        irq_callback** link = &irq_routes[irq].callbacks;
+
+        while (*link != nullptr) {
+            if (*link == &callback) {
+                *link         = callback.next;
+                callback.next = nullptr;
+
+                return true;
+            }
+
+            link = &(*link)->next;
+        }
+
+        return false;
     }
 
     bool mask_irq_handler(u8 irq) {
@@ -161,6 +204,15 @@ namespace astia::arch {
         irq_routes[irq] = {};
 
         return true;
+    }
+
+    bool route_gsi(u8 irq, u64 ioapic_base, u8 gsi) {
+        (void) irq;
+        (void) ioapic_base;
+        (void) gsi;
+
+        // AArch64 has no IOAPIC: PCI legacy INTx routing is not available.
+        return false;
     }
 
     bool register_interrupt_vector(interrupt_vector_handler, void*,

@@ -65,6 +65,7 @@ enum {
     ELOOP           = 40,
     EOVERFLOW       = 75,
     EADDRINUSE      = 98,
+    EADDRNOTAVAIL   = 99,
     ENETUNREACH     = 101,
     ENOTCONN        = 107,
     EISCONN         = 106,

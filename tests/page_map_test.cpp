@@ -284,6 +284,19 @@ ASTIA_TEST(page_map_maps_higher_half) {
     ASTIA_CHECK(pm.translate(virt) == phys);
 }
 
+ASTIA_TEST(page_map_maps_pci_high_window) {
+    auto             pm   = make_map();
+    const astia::u64 virt = 0xfffff00000000000ull; // first page of the PCI window
+    const astia::u64 phys = astia_test::arena_base + 0x500000;
+
+    ASTIA_CHECK(pm.map_4k(virt, phys, rw));
+    ASTIA_CHECK(pm.translate(virt) == phys);
+    ASTIA_CHECK(hardware_translate(pm.root(), virt) == phys);
+
+    // A 4 KiB mapping covers exactly one page.
+    ASTIA_CHECK(pm.translate(virt + 0x1000) == page_map::invalid);
+}
+
 ASTIA_TEST(page_map_rejects_misaligned_and_non_canonical) {
     auto pm = make_map();
 

@@ -4,6 +4,7 @@
 #include <astia/core/completion.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/core/task.hpp>
+#include <astia/core/wait_queue.hpp>
 #include <astia/net/address.hpp>
 #include <astia/net/builder.hpp>
 #include <astia/net/link.hpp>
@@ -34,14 +35,22 @@ namespace astia::udp {
         net::address  source{};
         net::address  destination{};
         core::cltoken token{};
+        /// Per-datagram IP parameters from the socket options.
+        u8 ttl = 64;
+        u8 tos = 0;
     };
 
     /// One receive.  `length` is the number of payload bytes copied into the
     /// caller's buffer (or a negative errno); `datagram_length` is the full
     /// datagram size, so a short buffer can report that it truncated.
+    /// `destination` is the IPv4 address the datagram was addressed to and
+    /// `ifindex` the one-based interface it arrived on (0 when unknown).
     struct receive_result {
-        i64 length          = 0;
-        u32 datagram_length = 0;
+        i64          length          = 0;
+        u32          datagram_length = 0;
+        net::address destination{};
+        net::address spec_dst{};
+        u32          ifindex = 0;
     };
 
     /// One UDP socket.  Every operation that can wait on the network is a
@@ -56,7 +65,6 @@ namespace astia::udp {
         public:
         static constexpr u32 queue_limit      = 32;
         static constexpr u32 queue_byte_limit = 64_kib;
-        static constexpr u32 waiter_limit     = 8;
 
         socket() = default;
         ~socket();
@@ -108,6 +116,11 @@ namespace astia::udp {
             return _connected;
         }
 
+        /// Set before bind(): share the port with other reuse bindings.
+        void set_reuse(bool value) {
+            _reuse = value;
+        }
+
         private:
         friend class udp_protocol;
 
@@ -118,58 +131,29 @@ namespace astia::udp {
             datagram*    next = nullptr;
             net::address source_host{};
             net::port    source_port{};
-            u32          length = 0;
-            u8*          data   = nullptr;
-        };
-
-        enum class waiter_state : u8 {
-            free,
-            waiting,
-            delivering,
-        };
-
-        struct waiter final {
-            waiter*               next = nullptr;
-            core::completion<u8>  done{};
-            core::completion<u8>* signal = nullptr;
-            u32                   refs   = 0;
-            waiter_state          state  = waiter_state::free;
-        };
-
-        /// Keeps a waiter slot alive across a suspend point and returns it to
-        /// the pool whether the coroutine resumes normally or is destroyed.
-        class wait_scope final {
-            public:
-            wait_scope(socket& owner, waiter* value);
-            ~wait_scope();
-
-            wait_scope(const wait_scope&)            = delete;
-            wait_scope& operator=(const wait_scope&) = delete;
-
-            private:
-            socket* _owner = nullptr;
-            waiter* _value = nullptr;
+            net::address destination{};
+            net::address spec_dst{};
+            u32          ifindex = 0;
+            u32          length  = 0;
+            u8*          data    = nullptr;
         };
 
         void reset(udp_protocol& owner);
         void release();
 
         void deliver(const net::address& source_host, net::port source_port,
-                     net::packet_view payload);
+                     const net::address& destination, const net::address& spec_dst,
+                     u32 ifindex, net::packet_view payload);
 
         bool      push(datagram* value);
         datagram* pop();
-
-        waiter* acquire_waiter();
-        bool    arm_waiter(waiter* value, core::completion<u8>* signal);
-        void    release_waiter(waiter* value);
-        void    wake_one();
-        void    cancel_waiters();
+        bool      released() const;
 
         udp_protocol* _owner = nullptr;
         endpoint      _local{};
         endpoint      _peer{};
         bool          _bound     = false;
+        bool          _reuse     = false;
         bool          _connected = false;
 
         mutable core::spinlock _lock{};
@@ -178,7 +162,8 @@ namespace astia::udp {
         u32                    _count = 0;
         u32                    _bytes = 0;
 
-        waiter  _waiters[waiter_limit]{};
-        waiter* _waiting = nullptr;
+        /// Blocked receivers; woken by a delivered datagram and by release.
+        core::wait_queue _waiters{};
+        bool             _released = false;
     };
 } // namespace astia::udp

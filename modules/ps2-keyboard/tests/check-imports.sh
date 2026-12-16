@@ -17,8 +17,10 @@ _ZN5astia6module13make_residentEv
 _ZN5astia3dev9irq_route5claimEPFvvE
 _ZN5astia3dev9irq_route6unmaskEv
 _ZN5astia3dev9irq_route7releaseEv
-_ZN5astia3dev15tty_input_writeEh
 _ZN5astia3dev15claim_io_windowEtt
+_ZN5astia5input11open_deviceEv
+_ZN5astia5input12close_deviceENS0_13device_handleE
+_ZN5astia5input6submitENS0_13device_handleENS0_9key_eventE
 _Znwm
 _ZdlPv
 memcpy
@@ -38,8 +40,9 @@ for required in \
     _ZN5astia3log6detail6prefixERNS1_14record_builderENS0_5levelEPKcj \
     _ZN5astia3dev9irq_route5claimEPFvvE \
     _ZN5astia3dev9irq_route6unmaskEv \
-    _ZN5astia3dev15tty_input_writeEh \
     _ZN5astia3dev15claim_io_windowEtt \
+    _ZN5astia5input11open_deviceEv \
+    _ZN5astia5input6submitENS0_13device_handleENS0_9key_eventE \
     _ZN5astia6module13make_residentEv; do
     if ! printf '%s\n' "$symbols" | grep -qxF "$required"; then
         printf 'missing required module import: %s\n' "$required" >&2
@@ -57,4 +60,4 @@ if [ "$fail" -ne 0 ]; then
     exit 1
 fi
 
-printf 'ps2-keyboard imports are limited to the normal module platform and sink API\n'
+printf 'ps2-keyboard imports are limited to the normal module platform and input API\n'
