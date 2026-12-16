@@ -34,17 +34,20 @@ fatal_stub __ppc64_vector_program, 0x700
  * stack pointer is used to save the registers the handler clobbers; SPRG0 is
  * deliberately not touched because the firmware's hypercall path owns it.
  *
- * __ppc64_dec_state layout (u64, native big-endian):
- *   0 saved r0, 8 saved r3, 16 saved r9, 24 handled count,
- *   32 interval, 40 budget.
+ * Stack frame below the interrupted SP (u64 slots):
+ *   16 saved r0, 24 saved r3, 32 saved r9, 72 saved CR.
+ * __ppc64_dec_state (u64, native big-endian):
+ *   24 handled count, 32 interval, 40 budget.
  */
     .globl __ppc64_decrementer_handler
     .type __ppc64_decrementer_handler, @function
 __ppc64_decrementer_handler:
-    stdu 1, -64(1)
+    stdu 1, -80(1)
     std 0, 16(1)
     std 3, 24(1)
     std 9, 32(1)
+    mfcr 0
+    stw 0, 72(1)
 
     lis 9, __ppc64_dec_state@h
     ori 9, 9, __ppc64_dec_state@l
@@ -68,10 +71,12 @@ __ppc64_decrementer_handler:
     andc 3, 3, 0
     mtsrr1 3
 2:
+    lwz 0, 72(1)
+    mtcrf 0xff, 0
     ld 0, 16(1)
     ld 3, 24(1)
     ld 9, 32(1)
-    addi 1, 1, 64
+    addi 1, 1, 80
     rfid
     .size __ppc64_decrementer_handler, . - __ppc64_decrementer_handler
 

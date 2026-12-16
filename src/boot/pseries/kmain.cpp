@@ -192,6 +192,13 @@ extern "C" [[noreturn]] void astia_ppc64_early_main(u64 handoff_r3, u64 handoff_
     output.write_line(resolved.termno() == requested_termno ? " console: probe=ok"
                                                             : " console: probe=fallback");
 
+    if (info.htab_shift < astia::arch::ppc64::min_htab_shift ||
+        info.htab_shift > astia::arch::ppc64::max_htab_shift) {
+        field(output, "htab: shift=", info.htab_shift, 8);
+        output.write_line("");
+        fail(output, "device-tree ibm,pft-size is out of range");
+    }
+
     field(output, "htab: shift=", info.htab_shift, 8);
     field(output, " size=", 1ULL << info.htab_shift, 16);
     output.write_line("");

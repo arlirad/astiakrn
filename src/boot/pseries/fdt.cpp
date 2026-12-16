@@ -66,11 +66,14 @@ namespace astia::boot::pseries {
             return prefix[index] == '\0';
         }
 
-        u32 count_trailing_zeros(u64 value) {
+        u32 count_leading_zeros(u64 value) {
+            if (value == 0)
+                return 64;
+
             u32 count = 0;
 
-            while (count < 64 && (value & 1) == 0) {
-                value >>= 1;
+            while ((value & (1ULL << 63)) == 0) {
+                value <<= 1;
 
                 ++count;
             }
@@ -78,26 +81,27 @@ namespace astia::boot::pseries {
             return count;
         }
 
-        u64 power_of_two_ceiling(u64 value) {
-            u64 result = 1;
-
-            while (result < value) {
-                result <<= 1;
-            }
-
-            return result;
+        u32 log2_floor(u64 value) {
+            return 63 - count_leading_zeros(value);
         }
 
         u32 htab_shift_for_memory(u64 bytes) {
             if (bytes == 0)
                 return min_htab_shift;
 
+            u32 memshift = log2_floor(bytes);
+
+            // Round up to the next power of two.  Values at or above 2^63
+            // saturate: the exponent cannot grow past 63.
+            if (memshift < 63 && bytes > (1ULL << memshift))
+                ++memshift;
+
+            if (memshift < pseries_htab_divisor_shift)
+                return min_htab_shift;
+
             // QEMU pseries sizes the HPT at 1/128 of RAM, rounded up, with the
             // architected 256 KiB minimum and a 64 TiB maximum.
-            u32 shift = count_trailing_zeros(power_of_two_ceiling(bytes));
-
-            shift -= pseries_htab_divisor_shift;
-
+            u32 shift = memshift - pseries_htab_divisor_shift;
             if (shift < min_htab_shift)
                 shift = min_htab_shift;
 
@@ -108,19 +112,20 @@ namespace astia::boot::pseries {
         }
 
         struct node_state {
-            u32       address_cells   = 2;
-            u32       size_cells      = 1;
-            bool      is_memory       = false;
-            bool      is_hvterm       = false;
-            bool      is_uart         = false;
-            bool      has_reg         = false;
-            u64       reg_base        = 0;
-            u64       reg_size        = 0;
-            const u8* reg_value       = nullptr;
-            u32       reg_length      = 0;
-            u32       reg_shift       = 0;
-            u32       reg_io_width    = 1;
-            u32       clock_frequency = 0;
+            u32       address_cells      = 2;
+            u32       size_cells         = 1;
+            bool      is_memory          = false;
+            bool      is_hvterm          = false;
+            bool      is_uart            = false;
+            bool      has_reg            = false;
+            u64       reg_base           = 0;
+            u64       reg_size           = 0;
+            const u8* reg_value          = nullptr;
+            u32       reg_length         = 0;
+            u32       reg_shift          = 0;
+            u32       reg_io_width       = 1;
+            u32       clock_frequency    = 0;
+            u32       path_length_before = 0;
         };
 
         class pseries_visitor final : public devtree::visitor {
@@ -137,7 +142,14 @@ namespace astia::boot::pseries {
                 state.address_cells = value.address_cells;
                 state.size_cells    = value.size_cells;
 
+                state.path_length_before = path_length_;
+
                 copy_text(path_, sizeof path_, value.path);
+
+                path_length_ = 0;
+
+                while (path_[path_length_] != '\0')
+                    ++path_length_;
 
                 ++depth_;
 
@@ -230,6 +242,9 @@ namespace astia::boot::pseries {
                     if (state.is_hvterm || state.is_uart)
                         append_console(value.path, state);
                 }
+
+                path_length_        = state.path_length_before;
+                path_[path_length_] = '\0';
 
                 --depth_;
 
@@ -381,7 +396,8 @@ namespace astia::boot::pseries {
             boot_info& info_;
             node_state stack_[max_depth]{};
             char       path_[console_path_capacity]{};
-            u32        depth_ = 0;
+            u32        path_length_ = 0;
+            u32        depth_       = 0;
         };
 
         bool resolve_console(boot_info& info) {

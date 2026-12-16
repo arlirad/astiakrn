@@ -9,7 +9,12 @@
 // for ESID 0, and then sets MSR[IR|DR].  This is an early-boot map, not a
 // general virtual-memory manager.
 namespace astia::arch::ppc64 {
-    constexpr u64 base_page_size  = 4096;
+    // The hash HPTE encoding below is written for the 4 KiB base page.  The
+    // kernel page geometry comes from common.hpp (the ppc64 build selects
+    // ASTIA_PAGE_SIZE_OVERRIDE=4096); derive it rather than duplicating it.
+    constexpr u64 base_page_size = astia::mm::page_size;
+    static_assert(base_page_size == 4096,
+                  "ppc64 hash-MMU HPTE encoding is implemented for 4 KiB pages");
     constexpr u32 min_htab_shift  = 18;
     constexpr u32 max_htab_shift  = 46;
     constexpr u64 slb_esid_valid  = 0x0000000008000000;
