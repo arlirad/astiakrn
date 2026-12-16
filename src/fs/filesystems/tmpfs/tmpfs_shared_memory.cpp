@@ -4,7 +4,6 @@
 
 namespace astia::fs::filesystems {
     using tmpfs_detail::access_allowed;
-    using tmpfs_detail::copy_path;
     using tmpfs_detail::oflag_creat;
     using tmpfs_detail::oflag_excl;
     using tmpfs_detail::oflag_trunc;
@@ -21,11 +20,10 @@ namespace astia::fs::filesystems {
 
         core::spinlock_guard guard(_namespace_lock);
 
-        for (u32 i = 0; i < node_capacity(); ++i) {
-            if (!at(i).used || !string_equal(at(i).path, path))
-                continue;
+        entry* found = lookup_locked(path);
 
-            if (at(i).directory)
+        if (found != nullptr && found != &root_locked()) {
+            if (found->directory)
                 return -EISDIR;
 
             if ((flags & oflag_creat) != 0 && (flags & oflag_excl) != 0)
@@ -40,18 +38,18 @@ namespace astia::fs::filesystems {
                 : access == ASTIA_AIO_O_WRONLY ? permission_bits::write
                                                : permission_bits::read;
 
-            if (!access_allowed(at(i).target->mode(), at(i).target->uid(),
-                                at(i).target->gid(), euid, egid, want, privileged))
+            if (!access_allowed(found->target->mode(), found->target->uid(),
+                                found->target->gid(), euid, egid, want, privileged))
                 return -EACCES;
 
-            result = mm::share<open_file>(at(i).target, flags);
+            result = mm::share<open_file>(found->target, flags);
             if (!result)
                 return -ENOMEM;
 
             result->set_path(path);
 
             if ((flags & oflag_trunc) != 0 && access != 0)
-                return at(i).target->truncate_ready(0);
+                return found->target->truncate_ready(0);
 
             return 0;
         }
@@ -59,9 +57,15 @@ namespace astia::fs::filesystems {
         if ((flags & oflag_creat) == 0)
             return -ENOENT;
 
-        entry* slot = allocate_entry_locked();
-        if (slot == nullptr)
-            return -ENOSPC;
+        char name[path_max]{};
+
+        entry* parent = parent_of_locked(path, name, sizeof name);
+
+        if (parent == nullptr || !parent->directory)
+            return -ENOENT;
+
+        if (!fits_locked(*parent, name))
+            return -ENAMETOOLONG;
 
         auto file = mm::shptr<tmpfs_file>(new tmpfs_file{tmpfs_initial_pages, mode});
         if (!file)
@@ -69,15 +73,18 @@ namespace astia::fs::filesystems {
 
         file->chown(euid, egid);
 
-        if (!copy_path(slot->path, path))
-            return -ENAMETOOLONG;
+        entry* slot = publish_locked(*parent, name);
+        if (slot == nullptr)
+            return -ENOSPC;
 
-        slot->used      = true;
         slot->directory = false;
         slot->mode      = mode;
         slot->target    = file;
         result          = mm::share<open_file>(file, flags);
+
         if (!result) {
+            detach_locked(*slot);
+
             *slot = entry{};
 
             return -ENOMEM;
@@ -86,8 +93,6 @@ namespace astia::fs::filesystems {
         result->set_path(path);
 
         return 0;
-
-        return -ENOSPC;
     }
 
     long tmpfs_mount::unlink_shared(const char* path, uid_t euid, bool privileged) {
@@ -99,21 +104,22 @@ namespace astia::fs::filesystems {
         {
             core::spinlock_guard guard(_namespace_lock);
 
-            for (u32 i = 0; i < node_capacity(); ++i) {
-                if (!at(i).used || !string_equal(at(i).path, path))
-                    continue;
+            entry* found = lookup_locked(path);
 
-                if (at(i).directory)
-                    return -EISDIR;
+            if (found == nullptr)
+                return -ENOENT;
 
-                if (!privileged && at(i).target->uid() != euid)
-                    return -EACCES;
+            if (found->directory)
+                return -EISDIR;
 
-                file  = at(i).target;
-                at(i) = entry{};
+            if (!privileged && found->target->uid() != euid)
+                return -EACCES;
 
-                break;
-            }
+            file = found->target;
+
+            detach_locked(*found);
+
+            *found = entry{};
         }
 
         if (!file)

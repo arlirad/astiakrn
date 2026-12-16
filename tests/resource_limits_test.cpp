@@ -12,7 +12,7 @@
 using astia::operator""_kib;
 
 ASTIA_TEST(resource_limits_publish_fixed_contracts) {
-    ASTIA_CHECK(astia::resource_limits::abi::aio_ring_slots == 16);
+    ASTIA_CHECK(astia::resource_limits::abi::aio_ring_slots == 64);
     ASTIA_CHECK(astia::resource_limits::abi::aio_ring_entries == 64);
     ASTIA_CHECK(astia::resource_limits::abi::aio_parked_operations == 64);
     ASTIA_CHECK(astia::resource_limits::abi::syscall_table_capacity == 128);

@@ -723,7 +723,7 @@ namespace astia::test {
             // unassigned, so a missing handler never falls through to a
             // neighbouring one.
             constexpr u32 first_unassigned =
-                static_cast<u32>(sys::syscall_id::epoll_pwait) + 1;
+                static_cast<u32>(sys::last_assigned_syscall) + 1;
 
             if (sys::dispatch(static_cast<sys::syscall_id>(first_unassigned), 0, 0, 0, 0,
                               0, 0, unassigned) != -ENOSYS) {
@@ -880,7 +880,7 @@ namespace astia::test {
             astia_rings* extra = nullptr;
 
             if (sys::io_setup(1, 0, &extra) != -ENFILE || extra != nullptr) {
-                logs::error("aio capacity fail (seventeenth ring)");
+                logs::error("aio capacity fail (ring beyond the limit)");
 
                 for (astia_rings* ring : rings) {
                     (void) sys::io_destroy(ring);

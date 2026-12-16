@@ -1211,6 +1211,88 @@ void test_active_close() {
     astia::net::unregister_protocol(protocol);
 }
 
+void test_reuse_address() {
+    astia::test::timer_reset();
+
+    astia::tcp::tcp_protocol protocol;
+    capture_ipv4             ipv4;
+    capture_link             link;
+
+    assert(astia::net::register_protocol(protocol));
+    assert(astia::net::register_protocol(ipv4));
+
+    astia::tcp::route path{};
+
+    path.egress           = astia::net::link_ref::of(link);
+    path.link_destination = astia::net::address::from_packet(peer_mac, 6);
+    path.source           = address_of(local_ip);
+    path.destination      = address_of(remote_ip);
+
+    // An actively closed client leaves a TIME_WAIT TCB on its local port,
+    // carrying the SO_REUSEADDR of the socket that created it.
+    auto* value = protocol.connect(endpoint_of(local_ip, 40000),
+                                   endpoint_of(remote_ip, 80), path, true);
+
+    assert(value != nullptr);
+
+    u8  segment[64]{};
+    usz length = build_segment(segment, 80, 40000, 500, value->snd_nxt,
+                               astia::tcp::flag_syn | astia::tcp::flag_ack, nullptr, 0,
+                               remote_ip, local_ip);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    assert(value->state == astia::tcp::connection_state::established);
+
+    protocol.close(*value);
+
+    length = build_segment(segment, 80, 40000, value->rcv_nxt, value->snd_nxt,
+                           astia::tcp::flag_ack, nullptr, 0, remote_ip, local_ip);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    assert(value->state == astia::tcp::connection_state::fin_wait_2);
+
+    length = build_segment(segment, 80, 40000, value->rcv_nxt, value->snd_nxt,
+                           astia::tcp::flag_fin | astia::tcp::flag_ack, nullptr, 0,
+                           remote_ip, local_ip);
+
+    receive(protocol, link, segment, length, remote_ip, local_ip);
+
+    assert(value->state == astia::tcp::connection_state::time_wait);
+
+    // TIME_WAIT frees the port only when the old TCB and the new binding
+    // both carry SO_REUSEADDR.
+    assert(protocol.port_in_use(endpoint_of(local_ip, 40000), false));
+    assert(!protocol.port_in_use(endpoint_of(local_ip, 40000), true));
+
+    assert(protocol.listen(endpoint_of(local_ip, 40000), 8, false) == nullptr);
+
+    astia::tcp::connection* listener =
+        protocol.listen(endpoint_of(local_ip, 40000), 8, true);
+
+    assert(listener != nullptr);
+
+    // A listener owns its port even when the option is set.
+    assert(protocol.listen(endpoint_of(local_ip, 40000), 8, true) == nullptr);
+
+    // A repeated listen on the same socket only updates the backlog.
+    assert(protocol.listen(endpoint_of(local_ip, 40000), 16, true, listener) == listener);
+    assert(listener->backlog == 16);
+
+    // Different specific addresses are different bindings; the wildcard
+    // covers every address and therefore conflicts.
+    assert(protocol.listen(endpoint_of(remote_ip, 40000), 8, false) != nullptr);
+
+    const u8 any_ip[4] = {0, 0, 0, 0};
+
+    assert(protocol.listen(endpoint_of(any_ip, 40000), 8, false) == nullptr);
+    assert(protocol.listen(endpoint_of(any_ip, 40000), 8, true) == nullptr);
+
+    astia::net::unregister_protocol(ipv4);
+    astia::net::unregister_protocol(protocol);
+}
+
 void test_out_of_order_reassembly() {
     astia::tcp::tcp_protocol protocol;
     capture_ipv4             ipv4;
@@ -3741,6 +3823,7 @@ int main() {
     test_reset_sends_rst();
     test_retransmit_syn_and_data();
     test_active_close();
+    test_reuse_address();
     test_out_of_order_reassembly();
     test_receive_queue_overflow();
     test_receive_queue_partial_window();

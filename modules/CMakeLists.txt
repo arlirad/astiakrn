@@ -16,19 +16,38 @@ if(ASTIA_BUILD_TESTS AND NOT ASTIA_MODULE_QEMU)
             "Astia modules: qemu-system-x86_64 not found; skipping module QEMU tests")
 endif()
 
+# Per-module manifests are validated and compiled into the index devd reads
+# at runtime; devd itself never parses YAML.
+file(GLOB _astia_module_manifests CONFIGURE_DEPENDS
+        ${CMAKE_CURRENT_SOURCE_DIR}/*/module.yaml)
+add_custom_command(
+        OUTPUT ${CMAKE_BINARY_DIR}/modules/devd.index
+        COMMAND ${Python3_EXECUTABLE}
+                ${ASTIA_KERNEL_SOURCE_DIR}/tools/devd_manifest.py
+                --modules ${CMAKE_CURRENT_SOURCE_DIR}
+                --output ${CMAKE_BINARY_DIR}/modules/devd.index
+        DEPENDS ${_astia_module_manifests}
+                ${ASTIA_KERNEL_SOURCE_DIR}/tools/devd_manifest.py
+        COMMENT "Generating devd module index")
+add_custom_target(devd_index ALL DEPENDS ${CMAKE_BINARY_DIR}/modules/devd.index)
+
 add_subdirectory(tests)
 add_subdirectory(devfs)
 add_subdirectory(nvme)
 add_subdirectory(virtio-blk)
 add_subdirectory(usb)
 add_subdirectory(rtl8139)
+add_subdirectory(rtl8168)
 add_subdirectory(ps2-keyboard)
 add_subdirectory(ip)
 add_subdirectory(udp)
 add_subdirectory(tcp)
 add_subdirectory(eth)
+add_subdirectory(e1000e)
 add_subdirectory(ext4)
 add_subdirectory(fat32)
+add_subdirectory(intel8265)
+add_subdirectory(wifi)
 
 if(ASTIA_BUILD_TESTS)
     add_custom_target(astia_module_test_binaries)
@@ -41,6 +60,14 @@ if(ASTIA_BUILD_TESTS)
             nvme_start_target
             nvme_async_target
             virtio_blk_unit_target
+            wifi_unit_target
+            wifi_wpa2_unit_target
+            intel8265_unit_target
+            intel8265_transport_unit_target
+            intel8265_firmware_loader_unit_target
+            intel8265_rx_unit_target
+            intel8265_tx_unit_target
+            intel8265_alive_unit_target
             virtio_blk_teardown_target
             virtio_blk_start_target
             virtio_blk_async_error_target
@@ -51,6 +78,12 @@ if(ASTIA_BUILD_TESTS)
             rtl8139_unit_target
             rtl8139_teardown_target
             rtl8139_start_target
+            rtl8168_unit_target
+            rtl8168_start_target
+            rtl8168_module
+            e1000e_unit_target
+            e1000e_start_target
+            e1000e_module
             ps2_controller_unit_target
             ps2_scancode_unit_target
             ps2_keyboard_unit_target

@@ -6,7 +6,7 @@
 namespace astia::resource_limits {
     namespace abi {
         inline constexpr u32 syscall_table_capacity        = 128;
-        inline constexpr u32 aio_ring_slots                = 16;
+        inline constexpr u32 aio_ring_slots                = 64;
         inline constexpr u32 aio_ring_entries              = 64;
         inline constexpr u32 aio_parked_operations         = 64;
         inline constexpr usz aio_operation_bytes           = 0x7ffff000;
@@ -38,12 +38,18 @@ namespace astia::resource_limits {
         inline constexpr u32 pci_resources            = 256;
         inline constexpr u32 registered_drivers       = 32;
         inline constexpr u32 bound_devices            = 64;
-        inline constexpr u32 init_steps               = 128;
+        /// Tracked resources (IRQ, MSI-X, MMIO, DMA, device file, async) one
+        /// driver binding can own at a time.
+        inline constexpr u32 resources_per_binding = 16;
+        inline constexpr u32 init_steps            = 128;
     }
 
     namespace queue {
-        inline constexpr u32 aio_waiter_buckets    = 32;
-        inline constexpr u32 aio_ring_slots        = abi::aio_ring_slots;
+        inline constexpr u32 aio_waiter_buckets = 32;
+        // Rings are owned by their process and reclaimed with it, so the
+        // queue capacity follows the process limit instead of the smaller
+        // ABI hint.
+        inline constexpr u32 aio_ring_slots        = policy::process_count;
         inline constexpr u32 aio_ring_entries      = abi::aio_ring_entries;
         inline constexpr u32 aio_parked_operations = abi::aio_parked_operations;
         inline constexpr u32 scheduler_runnable    = 32;

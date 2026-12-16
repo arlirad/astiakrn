@@ -138,67 +138,86 @@ namespace astia::fs {
         /// modules built against older headers keep their vtable slots.  The
         /// base implementations perform the synchronous call inline; a
         /// storage-backed filesystem overrides them and parks the operation.
+        /// `token` cancels a parked operation: a backend passes it to its
+        /// block I/O, and the base implementations stop before starting.
         ASTIA_NO_VPTR
         virtual core::task<mm::shptr<open_file>> open(const char* path, u32 flags,
-                                                      long* error = nullptr);
+                                                      long*         error = nullptr,
+                                                      core::cltoken token = {});
         ASTIA_NO_VPTR
-        virtual core::task<file_type> node_type(const char* path) const;
+        virtual core::task<file_type> node_type(const char*   path,
+                                                core::cltoken token = {}) const;
         ASTIA_NO_VPTR
-        virtual core::task<long> node_info(const char* path, node_metadata& info) const;
+        virtual core::task<long> node_info(const char* path, node_metadata& info,
+                                           core::cltoken token = {}) const;
         ASTIA_NO_VPTR
         virtual core::task<long> read_symlink(const char* path, char* buffer,
-                                              u32 capacity) const;
+                                              u32           capacity,
+                                              core::cltoken token = {}) const;
         ASTIA_NO_VPTR
         virtual core::task<long> read_directory(const char* path, u64 index, char* name,
-                                                u32 capacity, file_type* type,
-                                                u64* inode);
+                                                u32 capacity, file_type* type, u64* inode,
+                                                core::cltoken token = {});
         ASTIA_NO_VPTR
         virtual core::task<long> read_directory_node(u64 inode, u64 index, char* name,
                                                      u32 capacity, file_type* type,
-                                                     u64* out_inode);
+                                                     u64*          out_inode,
+                                                     core::cltoken token = {});
         ASTIA_NO_VPTR
         virtual core::task<long> mkdir(const char*                path,
-                                       const creation_attributes& attributes);
+                                       const creation_attributes& attributes,
+                                       core::cltoken              token = {});
         ASTIA_NO_VPTR
         virtual core::task<long> mkfifo(const char*                path,
-                                        const creation_attributes& attributes);
+                                        const creation_attributes& attributes,
+                                        core::cltoken              token = {});
         ASTIA_NO_VPTR
-        virtual core::task<long> unlink(const char* path, bool directory);
+        virtual core::task<long> unlink(const char* path, bool directory,
+                                        core::cltoken token = {});
         ASTIA_NO_VPTR
         virtual core::task<long> unlink_verified(const char* path, bool directory,
-                                                 u64 inode);
+                                                 u64 inode, core::cltoken token = {});
         ASTIA_NO_VPTR
         virtual core::task<long> symlink(const char* target, const char* path,
-                                         const creation_attributes& attributes);
+                                         const creation_attributes& attributes,
+                                         core::cltoken              token = {});
         ASTIA_NO_VPTR
-        virtual core::task<mm::shptr<open_file>>
-        open_verified(const char* path, u32 flags, u64 inode, long* error = nullptr);
+        virtual core::task<mm::shptr<open_file>> open_verified(const char* path,
+                                                               u32 flags, u64 inode,
+                                                               long* error = nullptr,
+                                                               core::cltoken token = {});
         ASTIA_NO_VPTR
         virtual core::task<mm::shptr<open_file>>
         open_creating(const char* path, u32 flags, const creation_attributes& attributes,
-                      long* error = nullptr);
+                      long* error = nullptr, core::cltoken token = {});
         ASTIA_NO_VPTR
         virtual core::task<mm::shptr<open_file>>
         open_creating_verified(const char* path, u32 flags, u64 inode,
                                const creation_attributes& attributes,
-                               long*                      error = nullptr);
+                               long* error = nullptr, core::cltoken token = {});
         ASTIA_NO_VPTR
-        virtual core::task<long> rename(const char* old_path, const char* new_path);
+        virtual core::task<long> rename(const char* old_path, const char* new_path,
+                                        core::cltoken token = {});
         ASTIA_NO_VPTR
         virtual core::task<long> rename_verified(const char* old_path,
-                                                 const char* new_path, u64 inode);
+                                                 const char* new_path, u64 inode,
+                                                 core::cltoken token = {});
         ASTIA_NO_VPTR
-        virtual core::task<long> link(const char* old_path, const char* new_path);
+        virtual core::task<long> link(const char* old_path, const char* new_path,
+                                      core::cltoken token = {});
         ASTIA_NO_VPTR
-        virtual core::task<long> chmod(const char* path, file_permissions permissions);
+        virtual core::task<long> chmod(const char* path, file_permissions permissions,
+                                       core::cltoken token = {});
         ASTIA_NO_VPTR
         virtual core::task<long> chmod_verified(const char* path, u64 inode,
-                                                file_permissions permissions);
+                                                file_permissions permissions,
+                                                core::cltoken    token = {});
         ASTIA_NO_VPTR
-        virtual core::task<long> chown(const char* path, uid_t uid, gid_t gid);
+        virtual core::task<long> chown(const char* path, uid_t uid, gid_t gid,
+                                       core::cltoken token = {});
         ASTIA_NO_VPTR
         virtual core::task<long> chown_verified(const char* path, u64 inode, uid_t uid,
-                                                gid_t gid);
+                                                gid_t gid, core::cltoken token = {});
 
         /// Drive queued device work for callers blocked in the transitional
         /// synchronous adapters.  A memory-backed mount leaves this empty; a

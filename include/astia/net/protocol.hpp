@@ -33,8 +33,10 @@ namespace astia::net {
         address     destination{};
         protocol_id upper = protocol_id::none;
         /// IP traffic class / ECN bits requested by the transport.
-        u8              traffic_class = 0;
-        packet_builder* builder       = nullptr;
+        u8 traffic_class = 0;
+        /// IP time to live; IGMP and link-local control traffic ask for 1.
+        u8              ttl     = 64;
+        packet_builder* builder = nullptr;
         core::cltoken   token{};
         u32             depth = 0;
     };
@@ -72,6 +74,10 @@ namespace astia::net {
     void unregister_protocol(protocol& value);
 
     void rx(protocol_id id, const protocol_packet& packet);
+
+    /// True when a handler is registered for `id`; the IPv4 layer uses it to
+    /// answer an unclaimed next-header with ICMP protocol unreachable.
+    bool has_protocol(protocol_id id);
 
     /// Egress: finds the protocol for `id` and awaits its `send`.
     core::task<void> tx(protocol_id id, const protocol_tx& request);

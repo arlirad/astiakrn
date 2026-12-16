@@ -21,6 +21,11 @@ namespace astia::io::aio::operations {
             if (protocol == 0)
                 return true;
 
+            // A raw socket names the IP protocol it speaks; every value is
+            // valid there and the raw factory decides what to support.
+            if (type == SOCK_RAW)
+                return true;
+
             if (type == SOCK_STREAM)
                 return protocol == protocol_tcp;
 
@@ -58,7 +63,7 @@ namespace astia::io::aio::operations {
             if (!factory)
                 co_return -EAFNOSUPPORT;
 
-            auto created = co_await factory->create(token);
+            auto created = co_await factory->create(view.aux(), token);
 
             // Release the module reference as soon as create() has returned;
             // an unload waiting on this handle can then unmap the image while

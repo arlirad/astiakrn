@@ -6,10 +6,10 @@
 #include <astia/dev/blk/partitions.hpp>
 #include <astia/dev/device_file.hpp>
 #include <astia/dev/driver.hpp>
-#include <astia/dev/regs.hpp>
 #include <astia/fs.hpp>
 #include <astia/fs/filesystem.hpp>
 #include <astia/hw/pci.hpp>
+#include <astia/hw/regs.hpp>
 #include <astia/io.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/dma_buffer.hpp>
@@ -102,16 +102,16 @@ namespace {
         public:
         constexpr mmio() = default;
 
-        explicit mmio(volatile void* base) : _bytes(base), _halves(base), _words(base) {}
+        explicit mmio(volatile void* base) : _regs(base) {}
 
         template <typename T>
         T read(unsigned offset) const {
             if constexpr (sizeof(T) == 1)
-                return _bytes[offset];
+                return _regs.at<unsigned char>(offset);
             else if constexpr (sizeof(T) == 2)
-                return astia::core::le<T>(_halves[offset]).get();
+                return astia::core::le<T>(_regs.at<uint16_t>(offset)).get();
             else if constexpr (sizeof(T) == 4)
-                return astia::core::le<T>(_words[offset]).get();
+                return astia::core::le<T>(_regs.at<uint32_t>(offset)).get();
             else
                 return static_cast<T>(read<uint32_t>(offset)) |
                        (static_cast<T>(read<uint32_t>(offset + 4)) << 32);
@@ -120,13 +120,13 @@ namespace {
         template <typename T>
         void write(unsigned offset, T value) const {
             if constexpr (sizeof(T) == 1) {
-                _bytes[offset] = value;
+                _regs.at<unsigned char>(offset) = value;
             }
             else if constexpr (sizeof(T) == 2) {
-                _halves[offset] = astia::core::le<T>(value).get();
+                _regs.at<uint16_t>(offset) = astia::core::le<T>(value).get();
             }
             else if constexpr (sizeof(T) == 4) {
-                _words[offset] = astia::core::le<T>(value).get();
+                _regs.at<uint32_t>(offset) = astia::core::le<T>(value).get();
             }
             else {
                 write<uint32_t>(offset, static_cast<uint32_t>(value));
@@ -135,13 +135,11 @@ namespace {
         }
 
         bool mapped() const {
-            return _bytes.base() != nullptr;
+            return _regs.base() != nullptr;
         }
 
         private:
-        astia::dev::regs<unsigned char> _bytes;
-        astia::dev::regs<uint16_t>      _halves;
-        astia::dev::regs<uint32_t>      _words;
+        astia::hw::regs _regs;
     };
 
     struct queue {
@@ -672,7 +670,7 @@ namespace {
             if (!quiesce_safe) {
                 quarantine(pending, pending.request);
 
-                if (pending.io != nullptr && pending.io->device_state() != nullptr)
+                if (pending.io != nullptr && pending.io->device().owner != nullptr)
                     pending.io->wake();
 
                 return;
@@ -681,7 +679,7 @@ namespace {
             pending.hardware_done = true;
 
             if (pending.io != nullptr) {
-                if (pending.io->device_state() != nullptr)
+                if (pending.io->device().owner != nullptr)
                     pending.io->wake();
             }
             else {
@@ -931,7 +929,7 @@ namespace {
             if (!pending.hardware_done)
                 quarantine(pending, pending.request);
 
-            if (pending.io != nullptr && pending.io->device_state() != nullptr)
+            if (pending.io != nullptr && pending.io->device().owner != nullptr)
                 pending.io->wake();
 
             return 0;
@@ -1238,7 +1236,7 @@ namespace {
                         pending.hardware_done = true;
 
                         if (pending.io != nullptr &&
-                            pending.io->device_state() != nullptr)
+                            pending.io->device().owner != nullptr)
                             pending.io->wake();
                     }
                 }
@@ -1264,7 +1262,7 @@ namespace {
                 else
                     quarantine(pending, pending.request);
 
-                if (pending.io->device_state() != nullptr)
+                if (pending.io->device().owner != nullptr)
                     pending.io->wake();
 
                 return 0;
@@ -1315,7 +1313,7 @@ namespace {
                 pending.completed     = true;
                 pending.hardware_done = true;
 
-                if (pending.io->device_state() != nullptr)
+                if (pending.io->device().owner != nullptr)
                     pending.io->wake();
 
                 return 0;
@@ -1325,7 +1323,7 @@ namespace {
             pending.completed     = true;
             pending.hardware_done = true;
 
-            if (pending.io->device_state() != nullptr)
+            if (pending.io->device().owner != nullptr)
                 pending.io->wake();
 
             return 0;
@@ -1359,7 +1357,7 @@ namespace {
             }
 
             if (retain && (pending.hardware_done || pending.quarantined) &&
-                pending.io->device_state() != nullptr)
+                pending.io->device().owner != nullptr)
                 pending.io->wake();
 
             return 0;
@@ -1385,7 +1383,7 @@ namespace {
 
         long resume_async(astia::io::request& io) {
             if (poll_async(io) < 0) {
-                io.device_state(nullptr);
+                io.device().owner = nullptr;
 
                 return -5;
             }
@@ -1395,7 +1393,7 @@ namespace {
             if (!complete_async(io, result))
                 return 0;
 
-            io.device_state(nullptr);
+            io.device().owner = nullptr;
 
             return result;
         }
@@ -1435,15 +1433,15 @@ namespace {
             const long valid = validate_request(request);
             if (valid != 0)
                 return valid;
-            if (request.device_state() == this)
+            if (request.device().owner == this)
                 return _owner.resume_async(request);
 
-            if (request.device_state() != nullptr)
+            if (request.device().owner != nullptr)
                 return -16;
-            request.device_state(this);
-            const int result = _owner.submit_async(request);
+            request.device().owner = this;
+            const int result       = _owner.submit_async(request);
             if (result < 0) {
-                request.device_state(nullptr);
+                request.device().owner = nullptr;
 
                 return result;
             }
@@ -1492,7 +1490,8 @@ namespace {
             return pci != nullptr && match_pci(pci->device());
         }
 
-        astia::core::task<astia::i64> probe(const astia::hw::device_info& info) override {
+        astia::core::task<astia::i64> probe(const astia::hw::device_info& info,
+                                            astia::hw::resource_scope& scope) override {
             astia::u64 token = astia::atomic_ref<astia::u64>(_teardown_token)
                                    .load(astia::memory_order::acquire);
             const astia::u64 state = teardown_state(token);
@@ -1557,6 +1556,27 @@ namespace {
             _file    = file;
             _product = block;
 
+            const auto tracked = scope.acquire(astia::hw::driver_resource_device_file,
+                                               {&virtio_driver::release_file, this});
+
+            if (!tracked) {
+                _partitions.withdraw();
+                (void) astia::fs::unregister_device_node(_handle);
+
+                _handle = {};
+
+                _file->detach();
+
+                _file    = {};
+                _product = {};
+
+                device.release();
+
+                co_return -ENOSPC;
+            }
+
+            _file_resource = tracked.value;
+
             if (_partitions.count() != 0)
                 vblk_logs::info("%s=%llu", "partitions",
                                 static_cast<unsigned long long>(_partitions.count()));
@@ -1576,7 +1596,8 @@ namespace {
             return _product;
         }
 
-        astia::core::task<void> remove(const astia::hw::device_info&) override {
+        astia::core::task<void> remove(const astia::hw::device_info&,
+                                       astia::hw::resource_scope& scope) override {
             astia::u64 expected = astia::atomic_ref<astia::u64>(_teardown_token)
                                       .load(astia::memory_order::acquire);
             const astia::u64 generation =
@@ -1594,7 +1615,11 @@ namespace {
             _partitions.withdraw();
 
             if (_file) {
-                _file->detach();
+                if (_file_resource.valid() && scope.release(_file_resource))
+                    _file_resource = {};
+                else
+                    _file->detach();
+
                 (void) astia::fs::unregister_device_node(_handle);
 
                 _handle = {};
@@ -1737,6 +1762,16 @@ namespace {
             static_cast<virtio_driver*>(context)->finish_remove(generation);
         }
 
+        /// Ledger hook: the binding owns the device file until remove() hands
+        /// the resource back.  detach() is idempotent, so a rollback after a
+        /// failed probe or a destroyed bind task also lands here.
+        static void release_file(void* context) {
+            auto* self = static_cast<virtio_driver*>(context);
+
+            if (self->_file)
+                self->_file->detach();
+        }
+
         void finish_remove(astia::u64 generation) {
             astia::u64 expected = astia::atomic_ref<astia::u64>(_teardown_token)
                                       .load(astia::memory_order::acquire);
@@ -1810,6 +1845,7 @@ namespace {
         controller                                device;
         astia::mm::shptr<astia::dev::device>      _product;
         astia::mm::shptr<astia::dev::device_file> _file;
+        astia::hw::resource_handle                _file_resource{};
         char                                      _path[32]{};
         astia::fs::device_node_handle             _handle{};
         astia::dev::blk::partition_set            _partitions{};

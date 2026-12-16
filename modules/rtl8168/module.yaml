@@ -1,0 +1,14 @@
+name: rtl8168
+load: rtl8168.km
+depends:
+  - eth
+  - ip
+  - udp
+  - tcp
+match:
+  - bus: pci
+    vendor: 0x10ec
+    device: 0x8168
+    class: 0x02
+    subclass: 0x00
+    prog-if: 0x00

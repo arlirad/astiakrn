@@ -393,7 +393,7 @@ namespace astia::proc {
                                   mm::phys_region*                region,
                                   const mm::shptr<fs::open_file>& file, u64 file_offset,
                                   u64& base_out, usz region_page, bool shared, bool stack,
-                                  u64 fixed_base, bool cow) {
+                                  u64 fixed_base, bool cow, bool beyond_eof) {
         const u64 page_bytes = mm::phys_region::frame_size;
 
         // A copy-on-write range is writable as a VMA but starts read-only in
@@ -448,7 +448,8 @@ namespace astia::proc {
                 entry->shared       = shared;
                 entry->may_write    = mapping_may_write(shared, file.get());
                 entry->stack        = stack;
-                entry->demand_zero  = !stack && region->lazy();
+                entry->demand_zero  = !stack && region->lazy() && !beyond_eof;
+                entry->beyond_eof   = beyond_eof;
                 entry->mapped_pages = stack ? 1 : pages;
                 entry->pending      = true;
                 entry->holds_ref    = true;
@@ -666,9 +667,6 @@ namespace astia::proc {
             (!has(flags, map_flags::priv) || !has(flags, map_flags::anonymous)))
             return -EINVAL;
 
-        if (has(flags, map_flags::fixed))
-            return -ENOSYS;
-
         if (!_address_space.attached() || len == 0)
             return -EINVAL;
 
@@ -682,7 +680,12 @@ namespace astia::proc {
             return -ENOMEM;
         }
 
-        const u64 want = pages * page_bytes;
+        const u64 want  = pages * page_bytes;
+        const int fixed = has(flags, map_flags::fixed);
+
+        if (fixed && (addr == 0 || (addr % page_bytes) != 0 || addr + want < addr ||
+                      addr + want > user_address_limit))
+            return -EINVAL;
 
         astia_rlimit address_limit{};
 
@@ -697,9 +700,15 @@ namespace astia::proc {
         if (region == nullptr)
             return -ENOMEM;
 
-        u64        base      = 0;
-        const bool installed = install_mapping(addr, pages, prot, region, {}, 0, base, 0,
-                                               false, has(flags, map_flags::stack));
+        if (fixed) {
+            /* MAP_FIXED replaces whatever covers the range. */
+            (void) unmap(addr, want);
+        }
+
+        u64        base = 0;
+        const bool installed =
+            install_mapping(addr, pages, prot, region, {}, 0, base, 0, false,
+                            has(flags, map_flags::stack), fixed ? addr : 0);
         if (!installed) {
             region->release();
 
@@ -712,12 +721,11 @@ namespace astia::proc {
     core::task<u64> process::map_file(fd_t fd, vaddr_t addr, bytes_t len,
                                       map_protection prot, map_flags flags,
                                       offset_t off) {
-        // File mappings: private mappings capture bytes into
-        // fresh frames at map time — snapshot semantics, the same
-        // kernel-side read the ELF loader trusts.  Writes land on the
-        // private copy; page-cache coherence and MAP_SHARED arrive
-        // with the cache and writeback.  MAP_FIXED waits for the
-        // merge/replacement rules.
+        // File mappings: private mappings capture bytes into fresh frames at
+        // map time (snapshot semantics, the same kernel-side read the ELF
+        // loader trusts); shared mappings attach to the file's frames.  A
+        // range past the end of the object is reserved but left faulting
+        // with SIGBUS, matching POSIX's whole-page rule.
         if ((!has(flags, map_flags::priv) && !has(flags, map_flags::shared)) ||
             (has(flags, map_flags::priv) && has(flags, map_flags::shared)))
             co_return -EINVAL;
@@ -727,9 +735,6 @@ namespace astia::proc {
 
         if (has(flags, map_flags::stack))
             co_return -EINVAL;
-
-        if (has(flags, map_flags::fixed))
-            co_return -ENOSYS;
 
         if (!_address_space.attached() || len == 0)
             co_return -EINVAL;
@@ -748,7 +753,12 @@ namespace astia::proc {
         if (pages > (u64{1} << 20))
             co_return -ENOMEM;
 
-        const u64 want = pages * page_bytes;
+        const u64 want  = pages * page_bytes;
+        const int fixed = has(flags, map_flags::fixed);
+
+        if (fixed && (addr == 0 || (addr % page_bytes) != 0 || addr + want < addr ||
+                      addr + want > user_address_limit))
+            co_return -EINVAL;
 
         astia_rlimit address_limit{};
 
@@ -780,9 +790,13 @@ namespace astia::proc {
             if (region == nullptr)
                 co_return -ENOMEM;
 
+            if (fixed)
+                (void) unmap(addr, want);
+
             u64 base = 0;
 
-            if (!install_mapping(addr, pages, prot, region, {}, 0, base)) {
+            if (!install_mapping(addr, pages, prot, region, {}, 0, base, 0, false, false,
+                                 fixed ? addr : 0)) {
                 region->release();
 
                 co_return -ENOMEM;
@@ -801,74 +815,156 @@ namespace astia::proc {
             access_mode == 0)
             co_return -EACCES;
 
+        // A mapping may run past the end of the object.  The pages the file
+        // backs are mapped normally; the rest reserves its address range
+        // with no PTE, so an access faults with SIGBUS (POSIX: references to
+        // whole pages past the end of the object).  Returns the tail's base,
+        // or 0 when the install failed.
+        const auto map_tail = [&](usz tail, u64 tail_offset, u64 fixed_base,
+                                  bool shared) -> u64 {
+            auto* region = mm::phys_region::create_lazy(tail);
+            if (region == nullptr)
+                return 0;
+
+            u64 base = 0;
+
+            if (!install_mapping(addr, tail, prot, region, file, tail_offset, base, 0,
+                                 shared, false, fixed_base, false, true)) {
+                region->release();
+
+                return 0;
+            }
+
+            return base;
+        };
+
         if (has(flags, map_flags::shared)) {
             auto* shared_region = file->mapping();
 
-            if (off >= static_cast<u64>(file_size) && prot != map_protection::none)
-                co_return -ENXIO;
-
-            if (shared_region == nullptr || off + want < off ||
-                off / page_bytes + pages > shared_region->pages())
+            // A backend without shared frames has no MAP_SHARED at all; it
+            // is not the same as a file whose current end is shorter than
+            // the mapping (that tail faults with SIGBUS).
+            if (shared_region == nullptr)
                 co_return -ENOSYS;
 
-            if (!shared_region->share_range(static_cast<usz>(off / page_bytes),
-                                            static_cast<usz>(pages)))
-                co_return -EAGAIN;
+            if (fixed)
+                (void) unmap(addr, want);
 
-            u64        base = 0;
-            const bool installed =
-                install_mapping(addr, pages, prot, shared_region, file, off, base,
-                                static_cast<usz>(off / page_bytes), true);
-            if (!installed) {
-                shared_region->release_range(static_cast<usz>(off / page_bytes),
-                                             static_cast<usz>(pages));
+            const usz first = static_cast<usz>(off / page_bytes);
+            const usz backed =
+                first < shared_region->pages()
+                    ? static_cast<usz>(shared_region->pages() - first < pages
+                                           ? shared_region->pages() - first
+                                           : pages)
+                    : 0;
+            const usz tail = static_cast<usz>(pages) - backed;
 
-                co_return -ENOMEM;
+            u64 base = 0;
+
+            if (backed != 0) {
+                if (!shared_region->share_range(first, backed))
+                    co_return -EAGAIN;
+
+                if (!install_mapping(addr, backed, prot, shared_region, file, off, base,
+                                     first, true, false, fixed ? addr : 0)) {
+                    shared_region->release_range(first, backed);
+
+                    co_return -ENOMEM;
+                }
             }
+
+            if (tail != 0) {
+                const u64 tail_offset = off + static_cast<u64>(backed) * page_bytes;
+                const u64 tail_base =
+                    map_tail(tail, tail_offset,
+                             backed != 0 ? base + static_cast<u64>(backed) * page_bytes
+                             : fixed     ? addr
+                                         : 0,
+                             true);
+
+                if (tail_base == 0) {
+                    if (backed != 0)
+                        (void) unmap(base, static_cast<u64>(backed) * page_bytes);
+
+                    co_return -ENOMEM;
+                }
+
+                if (backed == 0)
+                    base = tail_base;
+            }
+
+            // POSIX mmap: establishing the mapping marks the file's access
+            // time.  A shared mapping reads no file bytes, so record it here.
+            (void) file->accessed();
 
             co_return base;
         }
 
-        // Zeroed frames: the tail past EOF stays zero per POSIX.
-        auto* region = mm::phys_region::create(pages, true);
-        if (region == nullptr)
-            co_return -ENOMEM;
+        const u64 remaining =
+            off < static_cast<u64>(file_size) ? static_cast<u64>(file_size) - off : 0;
+        const u64 needed = remaining / page_bytes + (remaining % page_bytes != 0);
+        const u64 valid  = needed < pages ? needed : pages;
+        const usz tail   = static_cast<usz>(pages - valid);
 
-        bool io_ok = true;
+        if (fixed)
+            (void) unmap(addr, want);
 
-        for (u64 page = 0; page < pages && io_ok; ++page) {
-            const u64 at = off + page * page_bytes;
+        u64 base = 0;
 
-            if (at >= static_cast<u64>(file_size))
-                break;
+        if (valid != 0) {
+            auto* region = mm::phys_region::create(static_cast<usz>(valid), true);
+            if (region == nullptr)
+                co_return -ENOMEM;
 
-            u64 chunk = page_bytes;
+            bool io_ok = true;
 
-            if (static_cast<u64>(file_size) - at < chunk)
-                chunk = static_cast<u64>(file_size) - at;
+            for (u64 page = 0; page < valid && io_ok; ++page) {
+                const u64 at    = off + page * page_bytes;
+                const u64 left  = remaining - page * page_bytes;
+                const u64 chunk = left < page_bytes ? left : page_bytes;
 
-            auto got =
-                co_await file->read(span<u8>(static_cast<u8*>(region->page_direct(page)),
-                                             static_cast<usz>(chunk)),
-                                    at, {});
+                auto got = co_await file->read(
+                    span<u8>(
+                        static_cast<u8*>(region->page_direct(static_cast<usz>(page))),
+                        static_cast<usz>(chunk)),
+                    at, {});
 
-            io_ok = got && got.value >= 0 && static_cast<u64>(got.value) == chunk;
+                io_ok = got && got.value >= 0 && static_cast<u64>(got.value) == chunk;
+            }
+
+            if (!io_ok) {
+                region->release();
+
+                co_return -EIO;
+            }
+
+            if (!install_mapping(addr, static_cast<usz>(valid), prot, region, file, off,
+                                 base, 0, false, false, fixed ? addr : 0)) {
+                region->release();
+
+                co_return -ENOMEM;
+            }
         }
 
-        if (!io_ok) {
-            region->release();
+        if (tail != 0) {
+            const u64 tail_base = map_tail(tail, off + valid * page_bytes,
+                                           valid != 0 ? base + valid * page_bytes
+                                           : fixed    ? addr
+                                                      : 0,
+                                           false);
 
-            co_return -EIO;
+            if (tail_base == 0) {
+                if (valid != 0)
+                    (void) unmap(base, valid * page_bytes);
+
+                co_return -ENOMEM;
+            }
+
+            if (valid == 0)
+                base = tail_base;
         }
 
-        u64        base = 0;
-        const bool installed =
-            install_mapping(addr, pages, prot, region, file, off, base);
-        if (!installed) {
-            region->release();
-
-            co_return -ENOMEM;
-        }
+        (void) file->accessed();
 
         co_return base;
     }
@@ -1456,6 +1552,16 @@ namespace astia::proc {
                 if (end <= cursor)
                     return -EINVAL;
 
+                // Reserved past-EOF pages carry no file data: nothing to
+                // write back, and their placeholder region is not the
+                // file's mapping.
+                if (it->beyond_eof) {
+                    cursor = end;
+                    it     = it->next;
+
+                    continue;
+                }
+
                 if (it->shared) {
                     if (!it->file)
                         return -ENODEV;
@@ -1991,6 +2097,11 @@ namespace astia::proc {
             return false; // not ours, or a genuine violation
         }
 
+        // The range past the object's end is reserved but never populated:
+        // the fault is a SIGBUS, which the signal path derives from the VMA.
+        if (vma->beyond_eof)
+            return false;
+
         const bool held         = vma->holds_ref; // captured before the split
         const u64  virt         = addr & ~(page_bytes - 1);
         const u64  page         = (virt - vma->base) / page_bytes;
@@ -2098,6 +2209,7 @@ namespace astia::proc {
         middle->prot         = vma->prot;
         middle->stack        = vma->stack;
         middle->demand_zero  = vma->demand_zero;
+        middle->beyond_eof   = vma->beyond_eof;
         middle->mapped_pages = 1;
         middle->holds_ref    = true; // sole owner of the copy
         middle->backing      = copy;
@@ -2111,6 +2223,7 @@ namespace astia::proc {
             right->prot         = vma->prot;
             right->stack        = vma->stack;
             right->demand_zero  = vma->demand_zero;
+            right->beyond_eof   = vma->beyond_eof;
             right->mapped_pages = old_pages - page - 1;
             right->holds_ref    = false;
             right->backing      = vma->backing;
@@ -2172,5 +2285,19 @@ namespace astia::proc {
         }
 
         return true;
+    }
+
+    bool process::fault_is_bus(u64 addr) {
+        if (!_address_space.attached() || addr >= user_address_limit)
+            return false;
+
+        arch::interrupt_spinlock_guard guard(_mmap_lock);
+
+        for (mmap_region* it = _mmap_regions; it != nullptr; it = it->next) {
+            if (!it->pending && it->covers(addr))
+                return it->beyond_eof;
+        }
+
+        return false;
     }
 } // namespace astia::proc

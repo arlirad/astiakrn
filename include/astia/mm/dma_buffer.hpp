@@ -1,6 +1,7 @@
 #pragma once
 
 #include <astia/common.hpp>
+#include <astia/mm/mapped_range.hpp>
 
 namespace astia::mm {
     /// Owns a contiguous, kernel-mapped DMA allocation.
@@ -34,6 +35,12 @@ namespace astia::mm {
 
         u64 physical() const {
             return _physical;
+        }
+
+        /// The kernel address and the physical address as one value: CPU
+        /// code uses virt, device descriptors use phys.
+        mapped_range range() const {
+            return {_address, _physical, _pages * page_size};
         }
 
         void* data() const {

@@ -1,13 +1,14 @@
 #pragma once
 
-#include "keymap.hpp"
+#include <astia/input/event.hpp>
+
 #include "ps2_controller.hpp"
 #include "scancode.hpp"
 
 namespace astia::ps2 {
     class ps2_keyboard {
         public:
-        constexpr ps2_keyboard(ps2_controller& controller, input_sink sink)
+        constexpr ps2_keyboard(ps2_controller& controller, astia::input::event_sink sink)
             : _controller(controller), _sink(sink) {}
 
         /// Reset the keyboard and select untranslated scan-code set 2.
@@ -16,21 +17,16 @@ namespace astia::ps2 {
         /// Bounded ISR drain: never waits and never blocks the controller.
         void irq();
 
-        /// Feed one scan-code byte. Returns false only when the sink
-        /// rejected at least one emitted byte.
+        /// Feed one scan-code byte. The decoder maps it to a normalized input
+        /// event; modifiers, locks and repeat are the input core's job.
+        /// Returns false only when the event sink rejected an event.
         bool feed(u8 byte);
-
-        const modifiers& state() const {
-            return _modifiers;
-        }
 
         private:
         static constexpr u32 max_drain_bytes = 64;
 
-        ps2_controller& _controller;
-        set2_decoder    _decoder;
-        modifiers       _modifiers;
-        bool            _caps_down = false;
-        input_sink      _sink;
+        ps2_controller&          _controller;
+        set2_decoder             _decoder;
+        astia::input::event_sink _sink;
     };
 } // namespace astia::ps2

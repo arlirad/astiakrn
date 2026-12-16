@@ -221,7 +221,7 @@ namespace astia::proc {
         }
 
         core::task<i64> resolve_path(const char* path, span<char> buffer,
-                                     bool follow_final) const;
+                                     bool follow_final, core::cltoken token = {}) const;
 
         /// Resolve a path relative to dirfd, rejecting a directory descriptor
         /// whose canonical path is outside this process's root.
@@ -229,7 +229,8 @@ namespace astia::proc {
                                  bool follow_final) const;
 
         core::task<i64> resolve_path_at(fd_t dirfd, const char* path, span<char> buffer,
-                                        bool follow_final) const;
+                                        bool          follow_final,
+                                        core::cltoken token = {}) const;
 
         i64 resolve_path_at_sync(fd_t dirfd, const char* path, char* buffer, usz length,
                                  bool follow_final) const {
@@ -444,6 +445,13 @@ namespace astia::proc {
         /// shrinks at unregistration.
         bool add_child(const mm::shptr<process>& value);
         void remove_child(pid_t id);
+
+        /// Hand the children of this dying process to init, which reaps
+        /// them: nobody else could once the parent is gone.
+        void reparent_children();
+
+        /// Take the process name from an image path (its last component).
+        void set_name_from_path(const char* path);
 
         /// Visit a stable snapshot of the children.  The callback may reap a
         /// child: the snapshot keeps every entry alive until it returns.
@@ -739,6 +747,21 @@ namespace astia::proc {
         /// instruction will now succeed.
         bool cow_fault(u64 addr, bool write);
 
+        /// True when a ring-3 fault at `addr` lands in a mapping that lies
+        /// past the end of its file: that fault is a SIGBUS, not a SIGSEGV.
+        bool fault_is_bus(u64 addr);
+
+        /// Head of the AIO ring list owned by this process.  The AIO
+        /// subsystem links its ring entries through this opaque pointer, so
+        /// proc does not have to know about ring internals.
+        void* aio_ring_head() const {
+            return _aio_rings;
+        }
+
+        void set_aio_ring_head(void* head) {
+            _aio_rings = head;
+        }
+
         private:
         void notify_parent_of_state_change(signal_info info = {});
         void deliver_signal_wake(const signal_wake& entry);
@@ -776,7 +799,8 @@ namespace astia::proc {
                              mm::phys_region*                region,
                              const mm::shptr<fs::open_file>& file, u64 file_offset,
                              u64& base_out, usz region_page = 0, bool shared = false,
-                             bool stack = false, u64 fixed_base = 0, bool cow = false);
+                             bool stack = false, u64 fixed_base = 0, bool cow = false,
+                             bool beyond_eof = false);
 
         bool grow_stack(mmap_region* vma, u64 addr, bool write);
         bool materialize_lazy_page(mmap_region* vma, u64 virt, usz backing_page,
@@ -822,7 +846,10 @@ namespace astia::proc {
         mm::shptr<thread> _threads[max_threads_per_process];
         u32               _thread_count = 0;
         using child_list                = rcu::vector<mm::shptr<process>, 4>;
-        child_list             _children;
+        child_list _children;
+        /// AIO rings owned by this process, linked through ring_slot.  The
+        /// AIO subsystem owns the list and guards it with its own lock.
+        void*                  _aio_rings = nullptr;
         waiter_registry        _waiters{};
         signal_waiter_registry _signal_waiters{};
         fd_table               _descriptors;

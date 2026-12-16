@@ -487,7 +487,7 @@ ASTIA_TEST(module_lifecycle_runs_loaded_image_and_unloads_after_exit) {
     ASTIA_CHECK(module->initialized);
     ASTIA_CHECK(run_loaded_sync(module) != astia::mod::module_error::ok);
     ASTIA_CHECK(!unload_module_sync(module));
-    ASTIA_CHECK(state.unmapped == 0);
+    ASTIA_CHECK(state.unmapped == 1);
     ASTIA_CHECK(exit_loaded_sync(module));
     ASTIA_CHECK(observation.event_count == 5);
     ASTIA_CHECK(observation.events[3] == 202);
@@ -498,8 +498,8 @@ ASTIA_TEST(module_lifecycle_runs_loaded_image_and_unloads_after_exit) {
     ASTIA_CHECK(!exit_loaded_sync(module));
     ASTIA_CHECK(unload_module_sync(module));
     ASTIA_CHECK(astia::mod::count() == before);
-    ASTIA_CHECK(state.mapped == 1);
-    ASTIA_CHECK(state.unmapped == 1);
+    ASTIA_CHECK(state.mapped == 2);
+    ASTIA_CHECK(state.unmapped == 2);
 
     active_observation = nullptr;
 }
@@ -537,8 +537,8 @@ ASTIA_TEST(module_lifecycle_close_runs_finalizers) {
     ASTIA_CHECK(observation.events[3] == 202);
     ASTIA_CHECK(observation.events[4] == 201);
     ASTIA_CHECK(observation.callbacks_pinned);
-    ASTIA_CHECK(state.mapped == 1);
-    ASTIA_CHECK(state.unmapped == 1);
+    ASTIA_CHECK(state.mapped == 2);
+    ASTIA_CHECK(state.unmapped == 2);
     ASTIA_CHECK(astia::mod::count() == before);
 
     active_observation = nullptr;
@@ -667,7 +667,7 @@ ASTIA_TEST(module_lifecycle_allows_optional_exit_array) {
     ASTIA_CHECK(run_loaded_sync(module) == astia::mod::module_error::ok);
     ASTIA_CHECK(exit_loaded_sync(module));
     ASTIA_CHECK(unload_module_sync(module));
-    ASTIA_CHECK(state.unmapped == 1);
+    ASTIA_CHECK(state.unmapped == 2);
 }
 
 ASTIA_TEST(module_lifecycle_sorts_compiler_priority_sections) {
@@ -705,8 +705,8 @@ ASTIA_TEST(module_lifecycle_sorts_compiler_priority_sections) {
     ASTIA_CHECK(observation.events[6] == 201);
     ASTIA_CHECK(observation.callbacks_pinned);
     ASTIA_CHECK(unload_module_sync(module));
-    ASTIA_CHECK(state.mapped == 1);
-    ASTIA_CHECK(state.unmapped == 1);
+    ASTIA_CHECK(state.mapped == 2);
+    ASTIA_CHECK(state.unmapped == 2);
 
     active_observation = nullptr;
 }
@@ -722,8 +722,8 @@ ASTIA_TEST(module_lifecycle_rolls_back_failed_load) {
     ASTIA_CHECK(load_module_sync(blob(module_lifecycle_blob, module_lifecycle_blob_len),
                                  env) == nullptr);
     ASTIA_CHECK(astia::mod::count() == before);
-    ASTIA_CHECK(state.mapped == 1);
-    ASTIA_CHECK(state.unmapped == 1);
+    ASTIA_CHECK(state.mapped == 2);
+    ASTIA_CHECK(state.unmapped == 2);
 }
 
 ASTIA_TEST(module_lifecycle_async_open_publishes_after_complete_load) {
@@ -753,7 +753,7 @@ ASTIA_TEST(module_lifecycle_async_open_publishes_after_complete_load) {
     ASTIA_CHECK(astia::mod::unload(result->id) == astia::mod::module_error::ok);
     ASTIA_CHECK(astia::mod::lookup(result->id, info) ==
                 astia::mod::module_error::stale_id);
-    ASTIA_CHECK(state.unmapped == 1);
+    ASTIA_CHECK(state.unmapped == 2);
 }
 
 ASTIA_TEST(module_lifecycle_async_entry_suspends_and_resumes) {
@@ -845,8 +845,8 @@ ASTIA_TEST(module_lifecycle_rolls_back_unpublished_dependency_failure) {
                                             module_lifecycle_no_fini_blob_len),
                                        env, {}, stale) == astia::mod::module_error::ok);
     ASTIA_CHECK(astia::mod::unload(stale) == astia::mod::module_error::ok);
-    ASTIA_CHECK(state.mapped == 1);
-    ASTIA_CHECK(state.unmapped == 1);
+    ASTIA_CHECK(state.mapped == 2);
+    ASTIA_CHECK(state.unmapped == 2);
 
     options.dependencies = astia::span<const astia::mod::module_id>(&stale, 1);
 
@@ -858,8 +858,8 @@ ASTIA_TEST(module_lifecycle_rolls_back_unpublished_dependency_failure) {
                 astia::mod::module_error::stale_id);
     ASTIA_CHECK(!unpublished.valid());
     ASTIA_CHECK(astia::mod::count() == before);
-    ASTIA_CHECK(state.mapped == 2);
-    ASTIA_CHECK(state.unmapped == 2);
+    ASTIA_CHECK(state.mapped == 4);
+    ASTIA_CHECK(state.unmapped == 4);
 }
 
 ASTIA_TEST(module_lifecycle_rejects_stale_ids_after_slot_reuse) {
@@ -1014,7 +1014,7 @@ ASTIA_TEST(module_lifecycle_close_awaits_active_reference_drain) {
     ASTIA_CHECK(closing.value() != nullptr &&
                 *closing.value() == astia::mod::module_error::ok);
     ASTIA_CHECK(astia::mod::lookup(id, info) == astia::mod::module_error::stale_id);
-    ASTIA_CHECK(state.unmapped == 1);
+    ASTIA_CHECK(state.unmapped == 2);
 }
 
 ASTIA_TEST(module_lifecycle_close_awaits_dependent_detach) {
@@ -1575,10 +1575,10 @@ ASTIA_TEST(module_lifecycle_make_resident_marks_calling_module) {
     ASTIA_CHECK(closing.done());
     ASTIA_CHECK(closing.value() != nullptr &&
                 *closing.value() == astia::mod::module_error::resident);
-    ASTIA_CHECK(state.unmapped == 0);
+    ASTIA_CHECK(state.unmapped == 1);
     ASTIA_CHECK(astia::mod::clear_resident_for_test(id) == astia::mod::module_error::ok);
     ASTIA_CHECK(astia::mod::unload(id) == astia::mod::module_error::ok);
-    ASTIA_CHECK(state.unmapped == 1);
+    ASTIA_CHECK(state.unmapped == 2);
 }
 
 ASTIA_TEST(module_lifecycle_claim_route_guards_and_releases) {
@@ -1620,7 +1620,7 @@ ASTIA_TEST(module_lifecycle_claim_route_guards_and_releases) {
     ASTIA_CHECK(closing.done());
     ASTIA_CHECK(closing.value() != nullptr &&
                 *closing.value() == astia::mod::module_error::ok);
-    ASTIA_CHECK(state.unmapped == 1);
+    ASTIA_CHECK(state.unmapped == 2);
 }
 
 ASTIA_TEST(module_lifecycle_claim_rollback_leaves_line_unowned) {
@@ -1684,7 +1684,7 @@ ASTIA_TEST(module_lifecycle_close_waiter_defers_from_guarded_route) {
 
     ASTIA_CHECK(released);
     ASTIA_CHECK(!closing.done());
-    ASTIA_CHECK(state.unmapped == 0);
+    ASTIA_CHECK(state.unmapped == 1);
 
     astia::u32 drained = 0;
 
@@ -1701,7 +1701,7 @@ ASTIA_TEST(module_lifecycle_close_waiter_defers_from_guarded_route) {
     ASTIA_CHECK(closing.done());
     ASTIA_CHECK(closing.value() != nullptr &&
                 *closing.value() == astia::mod::module_error::ok);
-    ASTIA_CHECK(state.unmapped == 1);
+    ASTIA_CHECK(state.unmapped == 2);
 }
 
 ASTIA_TEST(module_lifecycle_close_unbinds_module_owned_drivers) {
@@ -1780,7 +1780,7 @@ ASTIA_TEST(module_lifecycle_close_unregisters_unbound_module_drivers) {
 
     // No device is bound, so only the registration points into the image.
     ASTIA_CHECK(astia::mod::unload(id) == astia::mod::module_error::busy);
-    ASTIA_CHECK(state.unmapped == 0);
+    ASTIA_CHECK(state.unmapped == 1);
 
     auto closing = astia::mod::close(id);
 
@@ -1788,7 +1788,7 @@ ASTIA_TEST(module_lifecycle_close_unregisters_unbound_module_drivers) {
     ASTIA_CHECK(closing.done());
     ASTIA_CHECK(closing.value() != nullptr &&
                 *closing.value() == astia::mod::module_error::ok);
-    ASTIA_CHECK(state.unmapped == 1);
+    ASTIA_CHECK(state.unmapped == 2);
     ASTIA_CHECK(state.registry_empty_at_unmap);
     ASTIA_CHECK(astia::hw::drivers().registrations_owned_by(owner) == 0);
     ASTIA_CHECK(!astia::hw::drivers().valid(registered));
@@ -1800,7 +1800,7 @@ ASTIA_TEST(module_lifecycle_close_unregisters_unbound_module_drivers) {
     ASTIA_CHECK(repeated.done());
     ASTIA_CHECK(repeated.value() != nullptr &&
                 *repeated.value() == astia::mod::module_error::stale_id);
-    ASTIA_CHECK(state.unmapped == 1);
+    ASTIA_CHECK(state.unmapped == 2);
     ASTIA_CHECK(registry_is_empty());
 }
 
@@ -1819,7 +1819,7 @@ ASTIA_TEST(module_lifecycle_repeated_close_is_idempotent) {
     ASTIA_CHECK(closing.done());
     ASTIA_CHECK(closing.value() != nullptr &&
                 *closing.value() == astia::mod::module_error::ok);
-    ASTIA_CHECK(state.unmapped == 1);
+    ASTIA_CHECK(state.unmapped == 2);
 
     auto repeated = astia::mod::close(id);
 
@@ -1827,7 +1827,7 @@ ASTIA_TEST(module_lifecycle_repeated_close_is_idempotent) {
     ASTIA_CHECK(repeated.done());
     ASTIA_CHECK(repeated.value() != nullptr &&
                 *repeated.value() == astia::mod::module_error::stale_id);
-    ASTIA_CHECK(state.unmapped == 1);
+    ASTIA_CHECK(state.unmapped == 2);
     ASTIA_CHECK(registry_is_empty());
 }
 
@@ -1859,7 +1859,7 @@ ASTIA_TEST(module_lifecycle_in_flight_reference_defers_unmap_with_registration) 
 
     closing.resume();
     ASTIA_CHECK(!closing.done());
-    ASTIA_CHECK(state.unmapped == 0);
+    ASTIA_CHECK(state.unmapped == 1);
     ASTIA_CHECK(astia::hw::drivers().registrations_owned_by(owner) == 0);
     ASTIA_CHECK(astia::mod::unload(id) == astia::mod::module_error::busy);
 
@@ -1868,7 +1868,7 @@ ASTIA_TEST(module_lifecycle_in_flight_reference_defers_unmap_with_registration) 
     ASTIA_CHECK(closing.done());
     ASTIA_CHECK(closing.value() != nullptr &&
                 *closing.value() == astia::mod::module_error::ok);
-    ASTIA_CHECK(state.unmapped == 1);
+    ASTIA_CHECK(state.unmapped == 2);
     ASTIA_CHECK(state.registry_empty_at_unmap);
     ASTIA_CHECK(registry_is_empty());
 }
@@ -1913,7 +1913,7 @@ ASTIA_TEST(module_lifecycle_close_keeps_module_mapped_when_remove_is_refused) {
     ASTIA_CHECK(refused.done());
     ASTIA_CHECK(refused.value() != nullptr &&
                 *refused.value() == astia::mod::module_error::busy);
-    ASTIA_CHECK(state.unmapped == 0);
+    ASTIA_CHECK(state.unmapped == 1);
     ASTIA_CHECK(driver.remove_calls == 1);
     ASTIA_CHECK(astia::hw::drivers().devices_owned_by(owner) == 1);
     ASTIA_CHECK(astia::hw::drivers().registrations_owned_by(owner) == 1);
@@ -1927,7 +1927,7 @@ ASTIA_TEST(module_lifecycle_close_keeps_module_mapped_when_remove_is_refused) {
     ASTIA_CHECK(retried.done());
     ASTIA_CHECK(retried.value() != nullptr &&
                 *retried.value() == astia::mod::module_error::ok);
-    ASTIA_CHECK(state.unmapped == 1);
+    ASTIA_CHECK(state.unmapped == 2);
     ASTIA_CHECK(driver.remove_calls == 2);
     ASTIA_CHECK(!astia::hw::drivers().valid(bound));
     ASTIA_CHECK(astia::hw::drivers().registrations_owned_by(owner) == 0);
@@ -1978,7 +1978,7 @@ ASTIA_TEST(module_lifecycle_probe_lease_keeps_image_mapped_until_completion) {
     ASTIA_CHECK(closing.done());
     ASTIA_CHECK(closing.value() != nullptr &&
                 *closing.value() == astia::mod::module_error::busy);
-    ASTIA_CHECK(state.unmapped == 0);
+    ASTIA_CHECK(state.unmapped == 1);
 
     auto parked = gate.parked.load(std::memory_order_acquire);
     if (parked)
@@ -1994,7 +1994,7 @@ ASTIA_TEST(module_lifecycle_probe_lease_keeps_image_mapped_until_completion) {
     ASTIA_CHECK(finished.done());
     ASTIA_CHECK(finished.value() != nullptr &&
                 *finished.value() == astia::mod::module_error::ok);
-    ASTIA_CHECK(state.unmapped == 1);
+    ASTIA_CHECK(state.unmapped == 2);
     ASTIA_CHECK(driver.stop_calls == 1);
     ASTIA_CHECK(driver.remove_calls == 1);
     ASTIA_CHECK(registry_is_empty());
@@ -2052,7 +2052,7 @@ ASTIA_TEST(module_lifecycle_destroyed_probe_releases_image_lease) {
     ASTIA_CHECK(closing.done());
     ASTIA_CHECK(closing.value() != nullptr &&
                 *closing.value() == astia::mod::module_error::ok);
-    ASTIA_CHECK(state.unmapped == 1);
+    ASTIA_CHECK(state.unmapped == 2);
     ASTIA_CHECK(astia::hw::drivers().registrations_owned_by(owner) == 0);
     ASTIA_CHECK(registry_is_empty());
 }
