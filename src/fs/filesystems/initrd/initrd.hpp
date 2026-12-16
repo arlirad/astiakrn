@@ -72,12 +72,19 @@ namespace astia::fs::filesystems {
         void clear();
 
         const entry* find_entry(const char* path, u32 length) const;
+        static u32   path_hash(const char* path, u32 length);
+        /// Build the open-addressed path index once the archive is parsed.
+        bool build_index();
         bool add_entry(const char* normalized, u32 length, astia::span<const u8> data,
                        file_permissions permissions, file_type type);
 
         entry* _entries  = nullptr;
         u32    _count    = 0;
         u32    _capacity = 0;
+        /// Open-addressed path index; a slot holds an entry index plus one,
+        /// zero means empty.  Valid once attach() has finished.
+        u32* _index      = nullptr;
+        u32  _index_size = 0;
         /// One-directory readdir cache.  The archive is immutable, so the
         /// child list of the last listed directory stays valid and every
         /// index is served without rescanning the table.
