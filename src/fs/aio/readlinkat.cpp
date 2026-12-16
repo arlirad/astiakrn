@@ -23,9 +23,10 @@ namespace astia::io::aio::operations {
     };
 
     struct readlinkat : handler<readlinkat, opcode::readlinkat, readlinkat_view> {
-        static core::task<aio_result>
-        invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               readlinkat_view view, [[maybe_unused]] core::cltoken token) noexcept {
+        static core::task<aio_result> invoke([[maybe_unused]] ring::ring_slot& slot,
+                                             [[maybe_unused]] astia_rings*     ring,
+                                             readlinkat_view                   view,
+                                             core::cltoken token) noexcept {
             char path[fs::path_max];
 
             long copy_rc = copy_user_string(path, sizeof path, view.path());
@@ -39,8 +40,8 @@ namespace astia::io::aio::operations {
             if (!current)
                 co_return -ESRCH;
 
-            auto resolved_result = co_await resolve_at(current, view.dirfd(), path,
-                                                       resolved, sizeof resolved, false);
+            auto resolved_result = co_await resolve_at(
+                current, view.dirfd(), path, resolved, sizeof resolved, false, token);
 
             const long resolve_rc =
                 resolved_result ? resolved_result.value
@@ -62,7 +63,8 @@ namespace astia::io::aio::operations {
                                      ? view.capacity()
                                      : static_cast<u32>(sizeof target);
 
-            auto link_result = co_await fs::read_symlink(resolved, target, capacity);
+            auto link_result =
+                co_await fs::read_symlink(resolved, target, capacity, token);
 
             const long n = link_result
                                ? link_result.value

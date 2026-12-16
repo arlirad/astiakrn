@@ -25,7 +25,8 @@ namespace astia::io::aio::dispatch {
     long resolve_at_sync(proc::process* current, i32 raw_dirfd, const char* path,
                          char* out, usz capacity, bool follow_final = true);
     core::task<long> resolve_at(proc::process* current, i32 raw_dirfd, const char* path,
-                                char* out, usz capacity, bool follow_final = true);
+                                char* out, usz capacity, bool follow_final = true,
+                                core::cltoken token = {});
     long             resolve_path_for(proc::process* current, const char* path, char* out,
                                       usz capacity, bool follow_final);
     bool             parent_writable_sync(proc::process* current, const char* path);

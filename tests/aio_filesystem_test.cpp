@@ -2888,6 +2888,54 @@ ASTIA_TEST(aio_filesystem_statx_parks_metadata_and_another_sqe_completes) {
     clear_node_info_gate();
 }
 
+ASTIA_TEST(aio_filesystem_statx_cancel_reaches_parked_metadata) {
+    using namespace aio::test_support;
+
+    reset_environment();
+    install_current_process();
+    set_node_mode(astia::fs::file_mode(astia::fs::file_type::regular));
+
+    auto* node = new aio_test::fake_file;
+
+    set_open_file(aio_test::make_open_file(node));
+
+    astia::core::completion<long> gate;
+
+    set_node_info_gate(&gate);
+
+    char path[] = "/tmp/canceled-statx";
+
+    astia_stat           out{};
+    cq_capture           first;
+    aio::ring::ring_slot first_slot{};
+    astia_sqe            statx = sqe_for(OP_STATX);
+
+    statx.address   = reinterpret_cast<u64>(path);
+    statx.offset    = reinterpret_cast<u64>(&out);
+    statx.length    = sizeof out;
+    statx.user_data = 0x1234;
+
+    ASTIA_CHECK(aio::registry::dispatch(first_slot, &first.ring, statx));
+    ASTIA_CHECK(first.count() == 0);
+
+    astia_sqe cancel_sqe{};
+
+    cancel_sqe.op        = OP_CANCEL;
+    cancel_sqe.offset    = 0x1234;
+    cancel_sqe.user_data = 0x5678;
+
+    // The same ring and slot: cancel finds its target in this slot's parked
+    // operation table.
+    ASTIA_CHECK(aio::registry::dispatch(first_slot, &first.ring, cancel_sqe));
+
+    // Resume the parked metadata read: the operation's cancellation token
+    // must have reached the filesystem entry point.
+    ASTIA_CHECK(gate.complete(0));
+    ASTIA_CHECK(node_info_token_was_canceled());
+
+    clear_node_info_gate();
+}
+
 ASTIA_TEST(aio_filesystem_statx_reports_directory_identity) {
     using namespace aio::test_support;
 

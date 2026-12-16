@@ -44,9 +44,10 @@ namespace astia::io::aio::operations {
     };
 
     struct openat : handler<openat, opcode::openat, openat_view> {
-        static core::task<aio_result>
-        invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               openat_view view, [[maybe_unused]] core::cltoken token) noexcept {
+        static core::task<aio_result> invoke([[maybe_unused]] ring::ring_slot& slot,
+                                             [[maybe_unused]] astia_rings*     ring,
+                                             openat_view                       view,
+                                             core::cltoken token) noexcept {
             // O_ACCMODE value 3 is reserved; reject it before touching the
             // pathname or the namespace so it never behaves like O_RDWR.
             const fs::access_mode access = fs::access_mode_from_flags(view.open_flags());
@@ -85,7 +86,7 @@ namespace astia::io::aio::operations {
 
             auto resolved_result = co_await resolve_at(
                 current, view.dirfd() == -1 ? AT_FDCWD : view.dirfd(), path, resolved,
-                sizeof resolved, !(exclusive || nofollow));
+                sizeof resolved, !(exclusive || nofollow), token);
 
             const long resolve_rc =
                 resolved_result ? resolved_result.value
