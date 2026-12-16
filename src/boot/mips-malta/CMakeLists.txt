@@ -2,6 +2,7 @@
 # links the arch and platform libraries only, not the generic kernel graph.
 add_executable(astia_mips_bringup
         early_main.cpp
+        exception.cpp
 )
 
 target_include_directories(astia_mips_bringup PRIVATE
@@ -20,6 +21,7 @@ target_compile_options(astia_mips_bringup PRIVATE
 target_link_options(astia_mips_bringup PRIVATE
         "-T${ASTIA_LINKER_SCRIPT}"
         "-Wl,--gc-sections"
+        "-Wl,-u,__mips_exception_vector"
         "-L${ASTIA_KERNEL_SOURCE_DIR}/cmake/linker"
 )
 

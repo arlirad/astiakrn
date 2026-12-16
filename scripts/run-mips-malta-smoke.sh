@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+PORT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+
+PORT_NAME=mips
+PORT_ARCH=mips
+PORT_PLATFORM=malta
+PORT_BOOT=malta
+PORT_TOOLCHAIN="${PORT_ROOT}/cmake/toolchain-mips-malta.cmake"
+PORT_BUILD_DIR="${ASTIA_MIPS_KERNEL_BUILD:-${PORT_ROOT}/build/mips-malta}"
+PORT_TARGET=astia_mips_bringup
+PORT_IMAGE="${PORT_BUILD_DIR}/src/astia_mips_bringup"
+PORT_LOG="${PORT_BUILD_DIR}/qemu-smoke.log"
+PORT_QEMU="${QEMU:-qemu-system-mips}"
+PORT_READELF="${READELF:-mips64-linux-gnu-readelf}"
+PORT_TIMEOUT="${ASTIA_MIPS_TIMEOUT:-20}"
+PORT_QEMU_ARGS=(
+    -M malta
+    -m 256M
+    -display none
+    -monitor none
+    -serial null
+    -serial null
+    -serial stdio
+    -no-reboot
+)
+
+# shellcheck source=port-smoke-common.sh
+source "${PORT_ROOT}/scripts/port-smoke-common.sh"
+
+port_require_tools
+port_configure
+port_build
+
+header="$("$PORT_READELF" -h "$PORT_IMAGE")"
+grep -q 'Class:.*ELF32' <<<"$header" || port_die "image is not ELF32"
+grep -q 'Data:.*big endian' <<<"$header" || port_die "image is not big-endian"
+grep -q 'Machine:.*MIPS' <<<"$header" || port_die "image is not MIPS"
+grep -q 'Type:.*EXEC' <<<"$header" || port_die "image is not a static executable"
+
+entry_address="$(awk '/Entry point address:/ { print $4 }' <<<"$header")"
+[[ "$entry_address" =~ ^0x[0-9a-fA-F]+$ ]] ||
+    port_die "cannot parse ELF entry point '$entry_address'"
+(( entry_address == 0x80100000 )) ||
+    port_die "unexpected ELF entry point $entry_address"
+
+symbol_address() {
+    local symbol="$1"
+    local value
+    value="$("$PORT_READELF" -sW "$PORT_IMAGE" |
+        awk -v name="$symbol" '$8 == name { print $2; exit }')"
+    [[ "$value" =~ ^[0-9a-fA-F]+$ ]] ||
+        port_die "symbol '$symbol' is missing from $PORT_IMAGE"
+    printf '%s\n' "$value"
+}
+
+vector_address="$(symbol_address __mips_exception_vector)"
+(( 0x${vector_address} == 0x80100180 )) ||
+    port_die "exception vector is at 0x${vector_address}, expected 0x80100180"
+
+port_run_qemu
+
+port_require_marker 'ASTIA MIPS MALTA BOOT: EARLY STAGE'
+port_require_marker 'ASTIA MIPS MALTA BOOT: TIMER ARMED'
+port_require_marker 'ASTIA MIPS MALTA BOOT: TIMER TICK OK'
+
+irq_count="$(grep -c '^irq: timer=' "$PORT_LOG" || true)"
+[[ "$irq_count" -eq 5 ]] ||
+    port_die "expected exactly 5 timer interrupt lines, found $irq_count"
+for tick in 1 2 3 4 5; do
+    port_require_pattern "^irq: timer=0x00000007 tick=0x0000000${tick} count=0x[0-9a-f]{8}$"
+done
+
+port_require_marker 'timer: delivered=0x00000005'
+port_require_marker 'ASTIA MIPS MALTA BOOT: SYSCALL PROBE'
+port_require_marker 'ASTIA MIPS MALTA BOOT: SYSCALL RETURNED'
+
+first_irq_line="$(grep -E '^irq: timer=' "$PORT_LOG" | head -n 1)"
+last_irq_line="$(grep -E '^irq: timer=' "$PORT_LOG" | tail -n 1)"
+syscall_exception_line="$(
+    grep -E '^exception: code=0x00000008 epc=0x[0-9a-f]{8} cause=0x[0-9a-f]{8}$' \
+        "$PORT_LOG" | head -n 1
+)"
+[[ -n "$syscall_exception_line" ]] ||
+    port_die "missing syscall exception line"
+
+port_require_ordered \
+    'ASTIA MIPS MALTA BOOT: TIMER ARMED' \
+    "$first_irq_line" \
+    "$last_irq_line" \
+    'ASTIA MIPS MALTA BOOT: TIMER TICK OK' \
+    'ASTIA MIPS MALTA BOOT: SYSCALL PROBE' \
+    "$syscall_exception_line" \
+    'ASTIA MIPS MALTA BOOT: SYSCALL RETURNED'
+
+port_pass
