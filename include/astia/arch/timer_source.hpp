@@ -27,28 +27,37 @@ namespace astia::arch {
             /// than the counter (a 64-bit timebase with a 32-bit decrementer).
             /// 0 = no one-shot.
             u64 max_interval_ticks = 0;
+            /// Per-instance state handed to every callback.  A global
+            /// descriptor leaves it nullptr; per-CPU instances use it to reach
+            /// their own registers.
+            void* context = nullptr;
             /// Monotonic counter in the port's normalized units.  It never
             /// resets the underlying hardware counter.
-            u64 (*counter)() = nullptr;
+            u64 (*counter)(void* context) = nullptr;
             /// One-shot arm for `relative_ticks` (> 0).  May reload the counter
             /// and may acknowledge the interrupt, so callers re-read counter()
             /// afterwards.  Runs with the timer interrupt masked or in exception
             /// context: it must not lock or allocate.  nullptr = no one-shot.
             /// A port must not treat 0 as disarm; the policy never passes 0.
-            void (*arm)(u64 relative_ticks) = nullptr;
+            void (*arm)(void* context, u64 relative_ticks) = nullptr;
             /// Optional acknowledgement for read-to-ack sources.  When the port
             /// needs it, call it before arm().
-            void (*ack)() = nullptr;
+            void (*ack)(void* context) = nullptr;
         };
     } // namespace timers
 
     namespace timer_detail {
         /// Number of bits in a contiguous width mask (~0 counts as 64).
+        /// A sparse mask is not a width and yields 0.
         constexpr u32 mask_bits(u64 mask) {
             u32 bits = 0;
 
             while (mask != 0) {
-                bits += static_cast<u32>(mask & 1);
+                if ((mask & 1) == 0)
+                    return 0;
+
+                ++bits;
+
                 mask >>= 1;
             }
 
@@ -56,8 +65,12 @@ namespace astia::arch {
         }
 
         /// Interpret the low `bits` of `value` as a two's-complement number.
+        /// No bits means no representable value.
         constexpr i64 signed_value(u64 value, u32 bits) {
-            if (bits == 0 || bits >= 64)
+            if (bits == 0)
+                return 0;
+
+            if (bits >= 64)
                 return static_cast<i64>(value);
 
             const u64 width_mask = (u64{1} << bits) - 1;
@@ -68,9 +81,16 @@ namespace astia::arch {
         }
     } // namespace timer_detail
 
+    /// True when `mask` is a usable counter width: a contiguous low mask
+    /// ((1 << bits) - 1) or ~0.
+    constexpr bool timer_mask_valid(u64 mask) {
+        return (mask & (mask + 1)) == 0;
+    }
+
     /// Wrap-safe difference a - b in the source's width: positive when a is
     /// ahead of b, negative when it is behind, unambiguous for intervals
-    /// shorter than half the range.
+    /// shorter than half the range.  `counter_mask` must satisfy
+    /// timer_mask_valid(); a degenerate mask yields a zero delta.
     constexpr i64 timer_delta(u64 a, u64 b, u64 counter_mask) {
         return timer_detail::signed_value(a - b, timer_detail::mask_bits(counter_mask));
     }
@@ -92,19 +112,21 @@ namespace astia::arch {
     }
 
     /// Largest interval the source can be armed with: the port's arm bound,
-    /// capped at half the counter range so the signed delta stays
-    /// unambiguous.  0 when the source has no one-shot.
+    /// capped at one less than half the counter range so the signed delta
+    /// stays unambiguous.  0 when the source has no one-shot.
     constexpr u64 timer_max_interval(const timers::timer_source& source) {
         if (source.arm == nullptr || source.max_interval_ticks == 0)
             return 0;
 
-        const u32 bits  = timer_detail::mask_bits(source.counter_mask);
-        const u64 half  = bits == 0    ? 0
-                          : bits >= 64 ? (u64{1} << 63)
-                                       : (u64{1} << (bits - 1));
-        const u64 bound = source.max_interval_ticks;
+        const u32 bits = timer_detail::mask_bits(source.counter_mask);
+        if (bits == 0)
+            return 0;
 
-        return bound < half ? bound : half;
+        const u64 half    = bits >= 64 ? (u64{1} << 63) : (u64{1} << (bits - 1));
+        const u64 longest = half - 1;
+        const u64 bound   = source.max_interval_ticks;
+
+        return bound < longest ? bound : longest;
     }
 
     /// Ticks to nanoseconds; false when the frequency is unknown or the
@@ -144,8 +166,8 @@ namespace astia::arch {
 
         const u64 whole_ticks  = whole * frequency;
         const u64 remainder_ns = ns % nanoseconds_per_second;
-        const u64 part         = (remainder_ns * frequency + nanoseconds_per_second - 1) /
-                                 nanoseconds_per_second;
+        const u64 scaled       = remainder_ns * frequency;
+        const u64 part = (scaled + nanoseconds_per_second - 1) / nanoseconds_per_second;
 
         if (whole_ticks > ~u64{0} - part)
             return false;
