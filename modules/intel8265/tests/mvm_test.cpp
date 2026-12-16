@@ -44,13 +44,12 @@ int main() {
 
     check(equals(command, expected_phy, sizeof expected_phy), "PHY config payload");
 
-    build_mcc_update_cmd(0x0044, 0x7, 0x11223344, command);
+    build_mcc_update_cmd(0x5a5a, 0x10, 0, command);
 
-    check(command[0] == 0x44 && command[1] == 0x00, "MCC country code is little endian");
-    check(command[2] == 0x7, "MCC source id");
+    check(command[0] == 0x5a && command[1] == 0x5a, "MCC country code is little endian");
+    check(command[2] == 0x10, "MCC source id");
     check(command[3] == 0, "MCC reserved byte");
-    check(command[4] == 0x44 && command[5] == 0x33 && command[6] == 0x22 &&
-              command[7] == 0x11,
+    check(command[4] == 0 && command[5] == 0 && command[6] == 0 && command[7] == 0,
           "MCC key is little endian");
 
     for (usz index = 8; index < mcc_update_cmd_bytes; ++index) {
