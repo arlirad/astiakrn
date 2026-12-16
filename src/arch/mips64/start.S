@@ -14,7 +14,10 @@
     .globl _start
     .ent _start
 _start:
-    /* Exception vectors first: EBase is 4 KiB aligned by the linker. */
+    /* Exception vectors first: EBase is 4 KiB aligned by the linker.
+       EBase (CP0 15, select 1) is a MIPS64r2 register; the smoke script pins
+       -cpu MIPS64R2-generic because a MIPS64r1 core such as 20Kc takes a
+       reserved-instruction exception on this write. */
     dla     $t0, __vector_table
     mtc0    $t0, $15, 1
     ehb
