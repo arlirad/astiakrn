@@ -1,6 +1,7 @@
 add_library(arch_riscv64 STATIC
         start.S
         exception.S
+        cpu.cpp
         page_map.cpp
         plic.cpp
         sbi.cpp
