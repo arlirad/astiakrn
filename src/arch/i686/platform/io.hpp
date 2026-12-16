@@ -1,9 +1,8 @@
 #pragma once
 
-#include <astia/common.hpp>
-
 #include <astia/arch/x86/io.hpp>
 #include <astia/arch/x86/msr.hpp>
+#include <astia/common.hpp>
 
 // Port I/O primitives used by the i686 drivers (PIC, PIT, serial).  The raw
 // instructions and the MSR accessors live once in src/arch/x86-common; this

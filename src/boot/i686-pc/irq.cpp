@@ -3,8 +3,8 @@
 #include <astia/hw/uart16550.hpp>
 
 #include "board.hpp"
-#include "pic.hpp"
 #include "interrupts.hpp"
+#include "pic.hpp"
 
 // Interrupt dispatch body for the i686 bring-up stage.  isr_common
 // (src/arch/i686/irq/isrs.S) saved the register frame and calls here; this
@@ -23,7 +23,7 @@ namespace {
 
     // COM1 through the shared NS16550 driver, port I/O policy.
     astia::hw::uart16550 console{com1_base, 0, astia::hw::uart_access::port_byte};
-    bool                  console_ready = false;
+    bool                 console_ready = false;
 
     void ensure_console() {
         if (console_ready)

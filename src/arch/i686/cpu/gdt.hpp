@@ -1,8 +1,7 @@
 #pragma once
 
-#include <astia/common.hpp>
-
 #include <astia/arch/x86/descriptor.hpp>
+#include <astia/common.hpp>
 
 // The flat 32-bit GDT for the early stage: a null entry, one ring-0 code
 // segment, and one ring-0 data segment, each spanning the whole 4 GiB

@@ -1,5 +1,4 @@
 #include <astia/common.hpp>
-
 #include <astia/hw/uart16550.hpp>
 
 #include "board.hpp"
@@ -26,13 +25,13 @@ namespace {
 
     constexpr u32 multiboot_boot_magic = 0x2BADB002;
 
-    constexpr u32 multiboot_flag_memory = 1u << 0;
+    constexpr u32 multiboot_flag_memory  = 1u << 0;
     constexpr u32 multiboot_flag_cmdline = 1u << 2;
-    constexpr u32 multiboot_flag_mmap = 1u << 6;
+    constexpr u32 multiboot_flag_mmap    = 1u << 6;
 
-    constexpr u32 timer_proof_ticks = 5;
+    constexpr u32 timer_proof_ticks   = 5;
     constexpr u32 cmdline_print_limit = 64;
-    constexpr u32 page_size_4m = 1u << 22;
+    constexpr u32 page_size_4m        = 1u << 22;
 
     // Multiboot1 machine state, as far as the stage reads it (the full
     // structure continues with drives, loader name, framebuffer, ...).
@@ -149,9 +148,10 @@ extern "C" void astia_i686_early_main(u32 multiboot_magic, u32 multiboot_info_ad
         const auto* cmdline = reinterpret_cast<const char*>(info.cmdline);
 
         char buffer[cmdline_print_limit + 1];
-        u32         length = 0;
+        u32  length = 0;
 
-        for (u32 index = 0; index < cmdline_print_limit && cmdline[index] != '\0'; ++index) {
+        for (u32 index = 0; index < cmdline_print_limit && cmdline[index] != '\0';
+             ++index) {
             buffer[length++] = cmdline[index];
         }
 
@@ -206,8 +206,8 @@ extern "C" void astia_i686_early_main(u32 multiboot_magic, u32 multiboot_info_ad
     console.write("pit: hz=0x");
     console.write_hex(astia::boot::i686::pc::irq::timer_hz, 8);
     console.write(" divisor=0x");
-    console.write_hex(astia::arch::i686::pit::input_hz /
-                         astia::boot::i686::pc::irq::timer_hz, 4);
+    console.write_hex(
+        astia::arch::i686::pit::input_hz / astia::boot::i686::pc::irq::timer_hz, 4);
     console.write_line("");
     console.write_line("ASTIA I686 PC BOOT: TIMER ARMED");
 

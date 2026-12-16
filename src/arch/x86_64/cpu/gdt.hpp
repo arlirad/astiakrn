@@ -1,8 +1,7 @@
 #pragma once
 
-#include <astia/common.hpp>
-
 #include <astia/arch/x86/descriptor.hpp>
+#include <astia/common.hpp>
 
 namespace astia::arch::x86_64 {
     inline constexpr u16 kernel_code_selector = x86::descriptor::kernel_code_selector;

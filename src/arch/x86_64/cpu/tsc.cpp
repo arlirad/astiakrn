@@ -1,8 +1,8 @@
+#include <astia/arch/x86/cpuid.hpp>
 #include <astia/arch/x86_64/tsc.hpp>
 #include <astia/log.hpp>
 
 #include "pit.hpp"
-#include <astia/arch/x86/cpuid.hpp>
 
 // Invariant TSC clocksource.  The LAPIC calibration window also measures
 // the TSC; when the LAPIC is unavailable, calibrate_pit() uses a PIT

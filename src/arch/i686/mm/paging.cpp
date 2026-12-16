@@ -21,12 +21,12 @@ namespace astia::arch::i686::paging {
         constexpr u32 entry_writable  = x86::paging::entry_writable;
         constexpr u32 entry_page_size = x86::paging::entry_huge;
 
-        constexpr u32 cr0_write_protect      = 1u << 16;
-        constexpr u32 cr0_paging            = 1u << 31;
-        constexpr u32 cr4_page_size_ext     = 1u << 4;
+        constexpr u32 cr0_write_protect = 1u << 16;
+        constexpr u32 cr0_paging        = 1u << 31;
+        constexpr u32 cr4_page_size_ext = 1u << 4;
 
         alignas(4096) u32 directory[table_entries]{};
-        u64                mapped = 0;
+        u64 mapped = 0;
 
         u32 read_cr4() {
             u32 value = 0;
@@ -53,12 +53,11 @@ namespace astia::arch::i686::paging {
         // Round up to whole 4 MiB pages with masks: 32-bit targets have no
         // hardware 64-bit divide and the compiler would emit a libgcc call.
         constexpr u64 page_mask = page_size_4m - 1;
-        const u32       pages =
-            static_cast<u32>(((limit + page_mask) & ~page_mask) >> 22);
+        const u32     pages = static_cast<u32>(((limit + page_mask) & ~page_mask) >> 22);
 
         for (u32 index = 0; index < pages; ++index) {
-            directory[index] = (index * page_size_4m & address_mask_4m) |
-                               entry_present | entry_writable | entry_page_size;
+            directory[index] = (index * page_size_4m & address_mask_4m) | entry_present |
+                               entry_writable | entry_page_size;
         }
 
         mapped = static_cast<u64>(pages) * page_size_4m;

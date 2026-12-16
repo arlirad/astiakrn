@@ -3,6 +3,8 @@
 #include <astia/arch/interrupt_frame.hpp>
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/spinlock_guard.hpp>
+#include <astia/arch/x86/descriptor.hpp>
+#include <astia/arch/x86/ioapic.hpp>
 #include <astia/arch/x86_64/tsc.hpp>
 #include <astia/atomic.hpp>
 #include <astia/common.hpp>
@@ -14,8 +16,6 @@
 #include "../../../dev/chr/tty/uart16550.hpp"
 #include "../../../proc/proc.hpp"
 #include "debug_exit.hpp"
-#include <astia/arch/x86/descriptor.hpp>
-#include <astia/arch/x86/ioapic.hpp>
 #include "lapic.hpp"
 #include "pic.hpp"
 #include "pit.hpp"
@@ -88,8 +88,10 @@ namespace astia::arch {
 
         static_assert(sizeof(idt_pointer) == 10);
 
-        constexpr u64 kernel_code_selector = x86::descriptor::kernel_code_selector; // boot_gdt ring0 code
-        constexpr u8  gate_type_attr = x86::descriptor::gate_64_interrupt; // ring0 interrupt gate
+        constexpr u64 kernel_code_selector =
+            x86::descriptor::kernel_code_selector; // boot_gdt ring0 code
+        constexpr u8 gate_type_attr =
+            x86::descriptor::gate_64_interrupt; // ring0 interrupt gate
 
         constexpr u32 tick_hz = 100;
 
@@ -497,8 +499,8 @@ namespace astia::arch {
 
     namespace {
         astia::hw::mmio_mapping ioapic_mapping{};
-        volatile u8*            ioapic            = nullptr;
-        u32                     ioapic_entries    = 0;
+        volatile u8*            ioapic             = nullptr;
+        u32                     ioapic_entries     = 0;
         u64                     ioapic_mapped_base = 0;
 
         bool ioapic_ready(u64 physical) {
@@ -508,7 +510,8 @@ namespace astia::arch {
             ioapic_mapping = {};
             ioapic         = nullptr;
 
-            auto mapping = astia::hw::mmio_mapping::map(physical, x86::ioapic_window_bytes);
+            auto mapping =
+                astia::hw::mmio_mapping::map(physical, x86::ioapic_window_bytes);
             if (!mapping)
                 return false;
 
