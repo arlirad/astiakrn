@@ -2,19 +2,13 @@
 
 #include <astia/common.hpp>
 
-// 4 KiB TLB entry management for the MIPS64 stage.  A MIPS TLB entry covers an
-// even/odd page pair; the software page tables decide which halves are valid.
+#include "tlb_pair.hpp"
+
+// 4 KiB TLB entry management for the MIPS64 stage, backed by the shared pair
+// allocator.  A MIPS TLB entry covers an even/odd page pair; the software page
+// tables decide which halves are valid.
 namespace astia::arch::mips64::tlb {
-    struct entry {
-        u64  virtual_page  = 0; ///< VPN2, 8 KiB aligned.
-        u64  asid          = 0;
-        u64  even_physical = 0; ///< Physical base of the even page.
-        u64  odd_physical  = 0;
-        bool even_valid    = false;
-        bool odd_valid     = false;
-        u32  cache         = 3; ///< 3 = cached write-back.
-        u32  page_mask     = 0; ///< 0 = 4 KiB pages.
-    };
+    using entry = astia::arch::mips::tlb_entry;
 
     /// Number of TLB entries reported by Config1.MMUSize.
     u32 entry_count();
@@ -28,8 +22,10 @@ namespace astia::arch::mips64::tlb {
     /// Read back one entry.  Clobbers EntryHi/EntryLo/PageMask.
     entry read(u32 index);
 
-    /// TLB probe for `virtual_address` in ASID `asid`.  On a hit the index is
-    /// returned and `index` receives it; on a miss `index` is the failing
-    /// Index value (bit 31 set) and false is returned.
-    bool probe(u64 virtual_address, u64 asid, u32& index);
+    /// TLB probe for `virtual_address` in `asid`.  On a hit the index is
+    /// returned; on a miss Index still has the failure bit set.
+    bool probe(u64 virtual_address, u32 asid, u32& index);
+
+    /// Backend the shared pair allocator drives.
+    astia::arch::mips::tlb_backend backend();
 } // namespace astia::arch::mips64::tlb
