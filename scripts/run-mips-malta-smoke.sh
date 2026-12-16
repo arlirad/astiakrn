@@ -62,6 +62,8 @@ vector_address="$(symbol_address __mips_exception_vector)"
 port_run_qemu
 
 port_require_marker 'ASTIA MIPS MALTA BOOT: EARLY STAGE'
+port_require_pattern '^uart: base=0x[0-9a-f]{8} verified=1$'
+port_require_pattern '^cp0: bev-cleared status=0x[0-9a-f]{8} cause=0x[0-9a-f]{8} ebase=0x80100000$'
 port_require_marker 'ASTIA MIPS MALTA BOOT: TIMER ARMED'
 port_require_marker 'ASTIA MIPS MALTA BOOT: TIMER TICK OK'
 

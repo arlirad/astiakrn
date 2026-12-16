@@ -52,6 +52,13 @@ _start:
     nop
 .size _start, . - _start
 
+/*
+ * The general exception vector lives at EBase + 0x180 with EBase =
+ * KERNEL_BASE (0x80100000).  port-common.ld places .vectors at
+ * ALIGN(VECTOR_ALIGN); lld rejects the non-power-of-two 0x180, so
+ * VECTOR_ALIGN is 0x80 and this padding puts .vectors at exactly 0x180.
+ * It fails loudly if .text.boot ever grows past the vector offset.
+ */
 .org 0x180
 
 .set pop
