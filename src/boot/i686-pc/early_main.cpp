@@ -1,5 +1,7 @@
 #include <astia/common.hpp>
 
+#include <astia/hw/uart16550.hpp>
+
 #include "board.hpp"
 #include "gdt.hpp"
 #include "interrupts.hpp"
@@ -7,7 +9,6 @@
 #include "paging.hpp"
 #include "pic.hpp"
 #include "pit.hpp"
-#include "serial.hpp"
 
 // i686 early-boot stage for QEMU `pc` (i440FX + PIIX).
 //
@@ -55,7 +56,11 @@ namespace {
         u32 type;
     };
 
-    serial_16550 console{com1_base};
+    // COM1 is port I/O on x86: the shared NS16550 driver with the PIO
+    // register backend and the PC crystal clock (divisor 1 at 115200).
+    using console_type = astia::hw::basic_uart16550<astia::hw::port_io_registers>;
+
+    console_type console{astia::hw::port_io_registers{com1_base}};
 
     [[noreturn]] void halt() {
         while (true) {
@@ -117,7 +122,7 @@ namespace {
 } // namespace
 
 extern "C" void astia_i686_early_main(u32 multiboot_magic, u32 multiboot_info_address) {
-    console.initialize();
+    console.initialize(com1_clock);
 
     console.write_line("ASTIA I686 PC BOOT: EARLY STAGE");
     console.write("multiboot: magic=0x");
@@ -143,13 +148,17 @@ extern "C" void astia_i686_early_main(u32 multiboot_magic, u32 multiboot_info_ad
 
     if ((info.flags & multiboot_flag_cmdline) != 0 && info.cmdline != 0) {
         const auto* cmdline = reinterpret_cast<const char*>(info.cmdline);
-
-        console.write("cmdline: ");
+        char        buffer[cmdline_print_limit + 1];
+        u32         length = 0;
 
         for (u32 index = 0; index < cmdline_print_limit && cmdline[index] != '\0'; ++index) {
-            console.write_char(cmdline[index]);
+            buffer[length++] = cmdline[index];
         }
 
+        buffer[length] = '\0';
+
+        console.write("cmdline: ");
+        console.write(buffer);
         console.write_line("");
     }
 
