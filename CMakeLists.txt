@@ -100,12 +100,12 @@ if (NOT CMAKE_BUILD_TYPE)
 endif ()
 
 # Architecture selection
-set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, i686, mips, mips64")
-set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 i686 mips mips64)
+set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, i686, mips, mips64, ppc")
+set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 i686 mips mips64 ppc)
 
 # Platform/Boot selection (can be overridden)
-set(PLATFORM "virt" CACHE STRING "Target platform: virt, pc")
-set_property(CACHE PLATFORM PROPERTY STRINGS virt pc)
+set(PLATFORM "virt" CACHE STRING "Target platform: virt, pc, e500")
+set_property(CACHE PLATFORM PROPERTY STRINGS virt pc e500)
 set(BOOT "virt" CACHE STRING "Target boot: virt, pc")
 set_property(CACHE BOOT PROPERTY STRINGS virt pc)
 
@@ -114,6 +114,12 @@ if (ARCH STREQUAL "i686")
         message(FATAL_ERROR
                 "Unsupported i686 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
                 "the supported i686 target is ARCH=i686, PLATFORM=pc, BOOT=pc")
+    endif ()
+elseif (ARCH STREQUAL "ppc")
+    if (NOT PLATFORM STREQUAL "e500" OR NOT BOOT STREQUAL "virt")
+        message(FATAL_ERROR
+                "Unsupported PowerPC kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
+                "the supported PowerPC target is ARCH=ppc, PLATFORM=e500, BOOT=virt")
     endif ()
 elseif (ARCH STREQUAL "aarch64")
     if (NOT PLATFORM STREQUAL "virt" OR NOT BOOT STREQUAL "virt")
