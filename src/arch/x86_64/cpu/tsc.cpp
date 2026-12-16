@@ -1,3 +1,4 @@
+#include <astia/arch/x86/cpuid.hpp>
 #include <astia/arch/x86_64/tsc.hpp>
 #include <astia/log.hpp>
 
@@ -15,30 +16,17 @@ namespace astia::arch::x86_64::tsc {
         u64 epoch     = 0;
 
         bool invariant_tsc() {
-            u32 eax = 0;
-            u32 ebx = 0;
-            u32 ecx = 0;
-            u32 edx = 0;
+            const x86::cpuid_result leaf1 = x86::cpuid(1);
 
-            asm volatile("cpuid"
-                         : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx)
-                         : "a"(1), "c"(0));
-
-            if ((edx & (1u << 4)) == 0) // TSC present
+            if ((leaf1.edx & (1u << 4)) == 0) // TSC present
                 return false;
 
-            asm volatile("cpuid"
-                         : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx)
-                         : "a"(0x80000000), "c"(0));
+            const x86::cpuid_result max_extended = x86::cpuid(0x80000000);
 
-            if (eax < 0x80000007)
+            if (max_extended.eax < 0x80000007)
                 return false;
 
-            asm volatile("cpuid"
-                         : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx)
-                         : "a"(0x80000007), "c"(0));
-
-            return (edx & (1u << 8)) != 0; // invariant TSC
+            return (x86::cpuid(0x80000007).edx & (1u << 8)) != 0; // invariant TSC
         }
     } // namespace
 

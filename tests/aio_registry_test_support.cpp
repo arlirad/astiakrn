@@ -280,8 +280,9 @@ namespace astia::io::aio::test_support {
         constexpr u32 deferred_resume_capacity = 32;
 
         deferred_resume         deferred_resumes[deferred_resume_capacity];
-        bool                    defer_resumes_value = false;
-        core::completion<long>* node_info_gate      = nullptr;
+        bool                    defer_resumes_value      = false;
+        core::completion<long>* node_info_gate           = nullptr;
+        bool                    node_info_token_canceled = false;
 
         u64 timer_hz_value        = 1000;
         u64 timer_ticks_value     = 0;
@@ -739,6 +740,10 @@ namespace astia::io::aio::test_support {
 
     void clear_node_info_gate() {
         detail::node_info_gate = nullptr;
+    }
+
+    bool node_info_token_was_canceled() {
+        return detail::node_info_token_canceled;
     }
 
     u32 drain_deferred_resumes() {
@@ -1341,7 +1346,8 @@ namespace astia::proc {
     }
 
     core::task<i64> process::resolve_path_at(fd_t dirfd, const char* path,
-                                             span<char> buffer, bool follow_final) const {
+                                             span<char> buffer, bool follow_final,
+                                             core::cltoken) const {
         co_return resolve_path_at_sync(dirfd, path, buffer, follow_final);
     }
 
@@ -1476,6 +1482,19 @@ namespace astia::fs {
             co_return -EINVAL;
 
         auto result = co_await contract->truncate(length, {});
+
+        co_return result ? static_cast<long>(result.value) : error_errno(result.error);
+    }
+
+    core::task<long> open_file::fallocate(u64 offset, u64 length, u32 mode) {
+        if (!_parent)
+            co_return -EBADF;
+
+        auto contract = _parent->as_truncatable();
+        if (!contract)
+            co_return -EINVAL;
+
+        auto result = co_await contract->fallocate(offset, length, mode, {});
 
         co_return result ? static_cast<long>(result.value) : error_errno(result.error);
     }
@@ -1690,15 +1709,17 @@ namespace astia::fs {
         return {};
     }
 
-    core::task<file_type> node_type(const char* path) {
+    core::task<file_type> node_type(const char* path, core::cltoken) {
         co_return node_type_sync(path);
     }
 
-    core::task<long> read_symlink(const char* path, char* buffer, u32 capacity) {
+    core::task<long> read_symlink(const char* path, char* buffer, u32 capacity,
+                                  core::cltoken) {
         co_return read_symlink_sync(path, buffer, capacity);
     }
 
-    core::task<long> node_info(const char* path, node_metadata& info) {
+    core::task<long> node_info(const char* path, node_metadata& info,
+                               core::cltoken token) {
         if (::astia::io::aio::test_support::detail::node_info_gate != nullptr) {
             auto* gate = ::astia::io::aio::test_support::detail::node_info_gate;
 
@@ -1709,6 +1730,9 @@ namespace astia::fs {
             if (!waited)
                 co_return waited.error;
         }
+
+        ::astia::io::aio::test_support::detail::node_info_token_canceled =
+            token.canceled();
 
         info.mode       = node_mode(path);
         info.type       = info.mode.type();
@@ -1722,7 +1746,8 @@ namespace astia::fs {
         co_return info.mode.exists() ? 0 : -ENOENT;
     }
 
-    core::task<mm::shptr<open_file>> open_path(const char* path, u32 flags, long* error) {
+    core::task<mm::shptr<open_file>> open_path(const char* path, u32 flags, long* error,
+                                               core::cltoken) {
         co_return open_path_sync(path, flags, error);
     }
 
@@ -2001,102 +2026,107 @@ namespace astia::fs {
     }
 
     core::task<long> read_directory(const char* path, u64 index, char* name, u32 capacity,
-                                    file_type* type, u64* inode) {
+                                    file_type* type, u64* inode, core::cltoken) {
         co_return read_directory_sync(path, index, name, capacity, type, inode);
     }
 
     core::task<long> read_directory(const mm::shptr<open_file>& directory, u64 index,
-                                    char* name, u32 capacity, file_type* type,
-                                    u64* inode) {
+                                    char* name, u32 capacity, file_type* type, u64* inode,
+                                    core::cltoken) {
         co_return read_directory_sync(directory, index, name, capacity, type, inode);
     }
 
-    core::task<node_identity> node_identity_of(const char* path) {
+    core::task<node_identity> node_identity_of(const char* path, core::cltoken) {
         co_return node_identity_of_sync(path);
     }
 
     core::task<long> make_directory(const char*                path,
-                                    const creation_attributes& attributes) {
+                                    const creation_attributes& attributes,
+                                    core::cltoken) {
         co_return make_directory_sync(path, attributes);
     }
 
-    core::task<long> make_fifo(const char* path, const creation_attributes& attributes) {
+    core::task<long> make_fifo(const char* path, const creation_attributes& attributes,
+                               core::cltoken) {
         co_return make_fifo_sync(path, attributes);
     }
 
     core::task<long> make_symlink(const char* target, const char* path,
-                                  const creation_attributes& attributes) {
+                                  const creation_attributes& attributes, core::cltoken) {
         co_return make_symlink_sync(target, path, attributes);
     }
 
-    core::task<long> remove_path(const char* path, bool directory) {
+    core::task<long> remove_path(const char* path, bool directory, core::cltoken) {
         co_return remove_path_sync(path, directory);
     }
 
     core::task<long> remove_path_verified(const char* path, bool directory,
-                                          const node_identity& expected) {
+                                          const node_identity& expected, core::cltoken) {
         co_return remove_path_verified_sync(path, directory, expected);
     }
 
     core::task<mm::shptr<open_file>> open_verified(const char* path, u32 flags,
                                                    const node_identity& expected,
-                                                   long*                error) {
+                                                   long* error, core::cltoken) {
         co_return open_verified_sync(path, flags, expected, error);
     }
 
     core::task<mm::shptr<open_file>> open_creating(const char* path, u32 flags,
                                                    const creation_attributes& attributes,
-                                                   long*                      error) {
+                                                   long* error, core::cltoken) {
         co_return open_creating_sync(path, flags, attributes, error);
     }
 
     core::task<mm::shptr<open_file>>
     open_creating_verified(const char* path, u32 flags, const node_identity& expected,
-                           const creation_attributes& attributes, long* error) {
+                           const creation_attributes& attributes, long* error,
+                           core::cltoken) {
         co_return open_creating_verified_sync(path, flags, expected, attributes, error);
     }
 
     core::task<mm::shptr<open_file>>
-    open_directory_verified(const char* path, const node_identity& expected,
-                            long* error) {
+    open_directory_verified(const char* path, const node_identity& expected, long* error,
+                            core::cltoken) {
         co_return open_directory_verified_sync(path, expected, error);
     }
 
-    core::task<long> rename_path(const char* old_path, const char* new_path) {
+    core::task<long> rename_path(const char* old_path, const char* new_path,
+                                 core::cltoken) {
         co_return rename_path_sync(old_path, new_path);
     }
 
     core::task<long> rename_path_verified(const char* old_path, const char* new_path,
-                                          const node_identity& expected) {
+                                          const node_identity& expected, core::cltoken) {
         co_return rename_path_verified_sync(old_path, new_path, expected);
     }
 
     core::task<long> link_path(const char* old_path, const char* new_path,
-                               bool follow_old) {
+                               bool follow_old, core::cltoken) {
         co_return link_path_sync(old_path, new_path, follow_old);
     }
 
-    core::task<long> chmod_path(const char* path, file_permissions permissions) {
+    core::task<long> chmod_path(const char* path, file_permissions permissions,
+                                core::cltoken) {
         co_return chmod_path_sync(path, permissions);
     }
 
     core::task<long> chmod_verified(const char* path, const node_identity& expected,
-                                    file_permissions permissions) {
+                                    file_permissions permissions, core::cltoken) {
         co_return chmod_verified_sync(path, expected, permissions);
     }
 
-    core::task<long> chown_path(const char* path, uid_t uid, gid_t gid,
-                                bool follow_final) {
+    core::task<long> chown_path(const char* path, uid_t uid, gid_t gid, bool follow_final,
+                                core::cltoken) {
         co_return chown_path_sync(path, uid, gid, follow_final);
     }
 
     core::task<long> chown_verified(const char* path, const node_identity& expected,
-                                    uid_t uid, gid_t gid) {
+                                    uid_t uid, gid_t gid, core::cltoken) {
         co_return chown_verified_sync(path, expected, uid, gid);
     }
 
     core::task<long> touch_path(const char* path, const file_timestamps& times,
-                                bool follow_final) {
+                                bool follow_final, core::cltoken) {
         co_return touch_path_sync(path, times, follow_final);
     }
 
@@ -2143,7 +2173,7 @@ namespace astia::fs {
             return SOCK_STREAM;
         }
 
-        core::task<mm::shptr<file>> create(core::cltoken) override {
+        core::task<mm::shptr<file>> create(u32, core::cltoken) override {
             auto value = ::astia::io::aio::test_support::detail::socket_value;
 
             if (!value)

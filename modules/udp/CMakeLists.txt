@@ -21,6 +21,7 @@ set(ASTIA_UDP_ABI_HEADERS
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/core/endian.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/core/spinlock.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/core/task.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/core/wait_queue.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/error.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/log.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp

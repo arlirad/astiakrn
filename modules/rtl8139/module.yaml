@@ -1,0 +1,11 @@
+name: rtl8139
+load: rtl8139.km
+depends:
+  - eth
+  - ip
+  - udp
+  - tcp
+match:
+  - bus: pci
+    vendor: 0x10ec
+    device: 0x8139

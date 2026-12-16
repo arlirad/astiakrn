@@ -132,7 +132,10 @@ namespace astia::arch::aarch64::gicv3 {
     /// distributor must already be enabled by the boot CPU, so a secondary
     /// only touches its own redistributor and the ICC_* system registers.
     error initialize_cpu(const region& redistributor, init_result& result);
-    void  trigger_self_sgi();
+    /// Configure and enable the SPI `intid` in the distributor, routed to the
+    /// CPU with `affinity`, as a level-sensitive Group 1 interrupt.
+    bool enable_spi(region distributor, u32 intid, u32 affinity);
+    void trigger_self_sgi();
     /// Send SGI `intid` to the CPU with the given affinity value.
     void send_sgi(u32 target_affinity, u32 intid);
     /// Read ICC_IAR1_EL1 without dispatching.  Pair with complete().

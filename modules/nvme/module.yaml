@@ -1,0 +1,7 @@
+name: nvme
+load: nvme.km
+match:
+  - bus: pci
+    class: 0x01
+    subclass: 0x08
+    prog-if: 0x02

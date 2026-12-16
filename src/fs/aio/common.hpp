@@ -41,6 +41,60 @@ namespace astia::io::aio::operations {
         return source.validate(capacity) ? -ENAMETOOLONG : -EFAULT;
     }
 
+    /// Copy the caller's path and resolve it in one coroutine: the 4 KiB
+    /// path buffer lives only while the resolution runs instead of in the
+    /// handler's frame for the operation's whole (parked) lifetime.
+    inline core::task<long> resolve_user_path_at(proc::process* current, i32 dirfd,
+                                                 memory::user_ptr<char> user_path,
+                                                 char* resolved, usz capacity,
+                                                 bool follow_final, core::cltoken token) {
+        char path[fs::path_max];
+
+        const long copy_rc = copy_user_string(path, sizeof path, user_path);
+        if (copy_rc < 0)
+            co_return copy_rc;
+
+        auto result = co_await resolve_at(current, dirfd, path, resolved, capacity,
+                                          follow_final, token);
+
+        co_return result ? result.value : static_cast<long>(error_errno(result.error));
+    }
+
+    /// Read a symlink and copy it to the caller.  Same reason as above: the
+    /// path-sized target buffer must not stay in the handler's frame.
+    inline core::task<long> copy_symlink_to_user(const char* path, u64 user_buffer,
+                                                 u32 user_capacity, core::cltoken token) {
+        char      target[fs::path_max]{};
+        const u32 capacity = user_capacity < sizeof target
+                                 ? user_capacity
+                                 : static_cast<u32>(sizeof target);
+
+        auto link_result = co_await fs::read_symlink(path, target, capacity, token);
+
+        const long length = link_result
+                                ? link_result.value
+                                : static_cast<long>(error_errno(link_result.error));
+        if (length < 0)
+            co_return length;
+
+        if (length != 0 &&
+            !memory::copy_out(span<u8>::bytes(user_buffer, static_cast<usz>(length)),
+                              target))
+            co_return -EFAULT;
+
+        co_return length;
+    }
+
+    /// Length of a symlink's target without keeping the buffer in the frame.
+    inline core::task<long> symlink_target_size(const char* path, core::cltoken token) {
+        char target[fs::path_max]{};
+
+        auto link_result = co_await fs::read_symlink(path, target, sizeof target, token);
+
+        co_return link_result ? link_result.value
+                              : static_cast<long>(error_errno(link_result.error));
+    }
+
     inline const char* path_only_path(const fs::open_file& handle) {
         return handle.parent() ? nullptr : handle.path();
     }

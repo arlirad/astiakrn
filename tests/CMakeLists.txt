@@ -54,6 +54,20 @@ add_test(NAME astia_filesystem_sources_guard_unit
 set_tests_properties(astia_filesystem_sources_guard_unit PROPERTIES
         LABELS "build;deterministic")
 
+# Module manifests are the only source of the devd device index, so a broken
+# one must fail here rather than at runtime on a device nobody tested.
+add_test(NAME astia_devd_manifests_validate
+        COMMAND ${Python3_EXECUTABLE}
+                ${ASTIA_SOURCE_TREE_ROOT}/tools/devd_manifest.py
+                --modules ${ASTIA_KERNEL_SOURCE_DIR}/modules --check)
+set_tests_properties(astia_devd_manifests_validate PROPERTIES
+        LABELS "build;deterministic")
+add_test(NAME astia_devd_manifest_guard_unit
+        COMMAND ${Python3_EXECUTABLE}
+                ${ASTIA_SOURCE_TREE_ROOT}/tools/test_devd_manifest.py)
+set_tests_properties(astia_devd_manifest_guard_unit PROPERTIES
+        LABELS "build;deterministic")
+
 # The depfile guard registers here, not in modules/, because this directory is
 # processed after the top-level enable_testing(); add_test in modules/ runs
 # before it and never reaches CTest.  The ordering itself is tracked in #37.
@@ -118,6 +132,9 @@ add_library(astia_test_support STATIC
         support/interrupts_host.cpp
         support/platform_host.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/io/request_queue.cpp
+        # arch layout constants referenced by inline kernel headers (e.g.
+        # kernel_span_ok's kernel_base) that tests include.
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp
         support/task_runtime_host.cpp
 )
 set_source_files_properties(support/main.cpp
@@ -308,12 +325,26 @@ astia_add_host_test(astia_uki_kernel_image_test uki_kernel_image_test.cpp
 astia_add_test_label(astia_uki_kernel_image_test "efi;uki;host;deterministic")
 astia_add_host_test(astia_aarch64_fdt_test aarch64_fdt_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/aarch64-virt/fdt.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/aarch64-virt/boot_handoff.cpp)
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/aarch64-virt/boot_handoff.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp)
 target_include_directories(astia_aarch64_fdt_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/aarch64-virt)
+astia_add_host_test(astia_fdt_walker_test fdt_walker_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp)
+astia_add_test_label(astia_fdt_walker_test "boot;fdt;host;deterministic")
+astia_add_host_test(astia_pl011_test pl011_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/serial/pl011.cpp)
+target_include_directories(astia_pl011_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/hw)
+astia_add_test_label(astia_pl011_test "hw;serial;pl011;host;deterministic")
 astia_add_host_test(astia_aarch64_page_map_test
         aarch64_page_map_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64/page_map.cpp)
+astia_add_host_test(astia_sparc_timer_test
+        sparc_timer_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc-sun4m/timer.cpp)
+target_include_directories(astia_sparc_timer_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc-sun4m)
 target_include_directories(astia_aarch64_page_map_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64)
 target_compile_definitions(astia_aarch64_page_map_test PRIVATE ASTIA_HOST_TEST=1)
@@ -382,6 +413,7 @@ astia_add_test_label(astia_atomic_test "deterministic;core")
 astia_add_host_test(astia_partition_test
         partition_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/partitions.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp)
 target_compile_options(astia_partition_test PRIVATE -ffunction-sections -fdata-sections)
@@ -391,6 +423,11 @@ astia_add_host_test(astia_sem_test sem_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
         support/resume_queue_host.cpp)
 astia_add_test_label(astia_sem_test "deterministic;core")
+astia_add_host_test(astia_wait_queue_test wait_queue_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
+        support/resume_queue_host.cpp
+        support/timer_host.cpp)
+astia_add_test_label(astia_wait_queue_test "deterministic;core")
 astia_add_host_test(astia_hook_test hook_test.cpp)
 astia_add_host_test(astia_dl_test dl_test.cpp)
 astia_add_host_test(astia_dl_address_space_test dl_address_space_test.cpp)
@@ -671,6 +708,7 @@ astia_add_host_test(astia_aio_filesystem_test
 astia_add_host_test(astia_aio_device_file_cancel_test
         aio_device_file_cancel_test.cpp ${ASTIA_AIO_REGISTRY_TEST_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp)
 astia_add_host_test(astia_aio_readiness_test
@@ -682,9 +720,13 @@ astia_add_host_test(astia_aio_deferred_lifetime_test
 astia_add_host_test(astia_aio_socket_test
         aio_socket_test.cpp ${ASTIA_AIO_REGISTRY_TEST_SOURCES})
 target_link_libraries(astia_aio_socket_test PRIVATE Threads::Threads)
+
+astia_add_host_test(astia_ip_control_test
+        ip_control_test.cpp)
 astia_add_host_test(astia_unix_socket_accept_test
         unix_socket_accept_test.cpp ${ASTIA_AIO_REGISTRY_TEST_SOURCES}
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/ipc/unix_socket.cpp)
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/ipc/unix_socket.cpp
+        support/core_timer_stub.cpp)
 target_compile_definitions(astia_unix_socket_accept_test PRIVATE
         ASTIA_AIO_TEST_REAL_UNIX_SOCKETS=1)
 astia_add_host_test(astia_unix_pathname_test
@@ -706,6 +748,7 @@ astia_add_arena_test(astia_unix_stat_binding_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp
         support/device_ready_host.cpp
         support/resume_queue_host.cpp
+        support/timer_host.cpp
         support/interrupts_host.cpp)
 target_link_libraries(astia_unix_stat_binding_test PRIVATE fs Threads::Threads)
 target_compile_options(astia_unix_stat_binding_test PRIVATE
@@ -824,10 +867,17 @@ target_include_directories(astia_pseudo_test PRIVATE ${ASTIA_KERNEL_SOURCE_DIR}/
 
 astia_add_host_test(astia_blkdev_test
         blkdev_test.cpp
+        support/interrupts_host.cpp
+        support/resume_queue_host.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp)
 target_include_directories(astia_blkdev_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev)
+target_compile_options(astia_blkdev_test PRIVATE -ffunction-sections -fdata-sections)
+target_link_options(astia_blkdev_test PRIVATE -Wl,--gc-sections)
+target_link_libraries(astia_blkdev_test PRIVATE Threads::Threads)
 
 astia_add_host_test(astia_device_class_names_test
         device_class_names_test.cpp)
@@ -835,6 +885,7 @@ astia_add_host_test(astia_device_class_names_test
 astia_add_host_test(astia_device_test
         device_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/fs/fs_io.cpp
@@ -928,6 +979,11 @@ astia_add_host_test(astia_route_test
 target_link_libraries(astia_route_test PRIVATE Threads::Threads)
 set_tests_properties(astia_route_test PROPERTIES TIMEOUT 30)
 astia_add_test_label(astia_route_test "net;host;deterministic")
+
+astia_add_host_test(astia_netlink_handler_test
+        netlink_handler_test.cpp)
+set_tests_properties(astia_netlink_handler_test PROPERTIES TIMEOUT 30)
+astia_add_test_label(astia_netlink_handler_test "net;host;deterministic")
 
 astia_add_host_test(astia_net_control_test
         net_control_test.cpp
@@ -1418,6 +1474,7 @@ add_executable(astia_initrd_fs_test
         support/device_ready_host.cpp
         support/pty_vfs_host.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -1492,6 +1549,7 @@ astia_add_arena_test(astia_module_device_file_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mod/exports.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/driver.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -1802,6 +1860,22 @@ astia_add_test_label(astia_heap_slab_test "deterministic;mm")
 astia_add_host_test(astia_bit_test bit_test.cpp)
 astia_add_test_label(astia_bit_test "deterministic;core")
 
+astia_add_host_test(astia_input_keymap_test
+        input_keymap_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/input/keymap.cpp)
+target_include_directories(astia_input_keymap_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/input)
+astia_add_test_label(astia_input_keymap_test "deterministic;input;host")
+
+astia_add_host_test(astia_input_device_test
+        input_device_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/input/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/input/keymap.cpp
+        support/timer_host.cpp)
+target_include_directories(astia_input_device_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/input)
+astia_add_test_label(astia_input_device_test "deterministic;input;host")
+
 # Manual allocation benchmark; disabled in CTest, run directly with setarch -R.
 astia_add_arena_test(astia_heap_bench
         heap_bench.cpp
@@ -1837,6 +1911,17 @@ astia_add_arena_test(astia_string_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/lib/string.cpp
         ${ASTIA_HEAP_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
+        support/interrupts_host.cpp
+)
+
+# path_index scopes names by parent id: equal names under different
+# prefixes are different keys and must never match each other.
+astia_add_arena_test(astia_path_index_test
+        path_index_test.cpp
+        ${ASTIA_HEAP_SOURCES}
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/placement_new.cpp
+        support/arena.cpp
         support/interrupts_host.cpp
 )
 
@@ -1878,6 +1963,15 @@ astia_add_arena_test(astia_pinned_buffer_test
 )
 astia_add_test_label(astia_pinned_buffer_test "mm;host;deterministic")
 
+# One value carries the kernel address and the device-visible physical address.
+astia_add_arena_test(astia_mapped_range_test
+        mapped_range_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/dma_buffer.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
+        ${ASTIA_HEAP_SOURCES}
+)
+astia_add_test_label(astia_mapped_range_test "mm;host;deterministic")
+
 # proc TLS arena: the DSO reserve is address space until a probe touches it.
 astia_add_arena_test(astia_tls_arena_test
         tls_arena_test.cpp
@@ -1915,6 +2009,7 @@ astia_add_arena_test(astia_ext4_vfs_test
         ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/module_main.cpp
         ${ASTIA_MODULES_SOURCE_DIR}/devfs/devfs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -1941,6 +2036,7 @@ astia_add_arena_test(astia_fat_vfs_test
         ${ASTIA_MODULES_SOURCE_DIR}/fat32/module_main.cpp
         ${ASTIA_MODULES_SOURCE_DIR}/devfs/devfs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -1992,6 +2088,7 @@ add_executable(astia_ext4_rw_vfs_test
         ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/reader.cpp
         ${ASTIA_MODULES_SOURCE_DIR}/devfs/devfs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -2042,6 +2139,7 @@ add_executable(astia_ext4_sparse_test
         ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/reader.cpp
         ${ASTIA_MODULES_SOURCE_DIR}/devfs/devfs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -2178,6 +2276,7 @@ astia_add_arena_test(astia_devfs_tty_test
         devfs_tty_test.cpp
         ${ASTIA_MODULES_SOURCE_DIR}/devfs/devfs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -2198,6 +2297,7 @@ astia_add_arena_test(astia_devfs_device_permissions_test
         devfs_device_permissions_test.cpp
         ${ASTIA_MODULES_SOURCE_DIR}/devfs/devfs.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -2250,6 +2350,7 @@ target_include_directories(astia_pty_vfs_test PRIVATE ${ASTIA_KERNEL_SOURCE_DIR}
 astia_add_arena_test(astia_tmpfs_readdir_test
         tmpfs_readdir_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -2267,6 +2368,7 @@ astia_add_test_label(astia_tmpfs_readdir_test "sanitizer-host-partial")
 astia_add_arena_test(astia_fs_mount_rename_test
         fs_mount_rename_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -2279,6 +2381,7 @@ target_link_libraries(astia_fs_mount_rename_test PRIVATE fs)
 astia_add_arena_test(astia_fs_pivot_root_test
         fs_pivot_root_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -2296,6 +2399,7 @@ astia_add_test_label(astia_fs_mount_rename_test "sanitizer-host-partial")
 astia_add_arena_test(astia_tmpfs_timestamps_test
         tmpfs_timestamps_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -2313,6 +2417,7 @@ astia_add_test_label(astia_tmpfs_timestamps_test "sanitizer-host-partial")
 astia_add_arena_test(astia_tmpfs_ownership_test
         tmpfs_ownership_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -2330,6 +2435,7 @@ astia_add_test_label(astia_tmpfs_ownership_test "sanitizer-host-partial")
 astia_add_arena_test(astia_overlay_fs_test
         overlay_fs_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -2347,6 +2453,7 @@ astia_add_test_label(astia_overlay_fs_test "sanitizer-host-partial")
 astia_add_arena_test(astia_tmpfs_create_test
         tmpfs_create_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -2364,6 +2471,7 @@ astia_add_test_label(astia_tmpfs_create_test "sanitizer-host-partial")
 astia_add_arena_test(astia_tmpfs_sparse_test
         tmpfs_sparse_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -2381,6 +2489,7 @@ astia_add_test_label(astia_tmpfs_sparse_test "sanitizer-host-partial")
 astia_add_arena_test(astia_tmpfs_shared_memory_test
         tmpfs_shared_memory_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/cache.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/blk/blkdev.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/dev/device_file.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
@@ -2560,8 +2669,11 @@ if (ARCH STREQUAL "x86_64")
                 ${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
                 ${ASTIA_KERNEL_SOURCE_DIR}/include
         )
+        # The only consumers are the native fixtures, linked as -pie; under
+        # TSan the non-PIE objects carry R_X86_64_32 relocations against
+        # .rodata and the link fails.  Build the archive as PIE.
         target_compile_options(astia_userspace_utils PRIVATE
-                -ffreestanding -fno-pic -fno-pie -fno-stack-protector
+                -ffreestanding -fPIE -fno-stack-protector
                 -fno-asynchronous-unwind-tables -mno-red-zone -fno-builtin
         )
 
@@ -3459,8 +3571,11 @@ if (ARCH STREQUAL "x86_64")
                 "astia: libc ok"
         )
 
+        # This test boots the whole userspace suite twice (once per boot) to
+        # compare the /dev/urandom prefix, so it needs twice the budget of a
+        # single-boot image test.
         astia_add_qemu_boot_test(astia_urandom_fresh_boot
-                TIMEOUT 360
+                TIMEOUT 720
                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_urandom_boot_test.sh
                 ${ASTIA_QEMU} $<TARGET_FILE:astiakrn_test>
                 ${_fix_dir}/boot_initrd.cpio)

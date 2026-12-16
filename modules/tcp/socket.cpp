@@ -224,57 +224,19 @@ namespace astia::tcp {
                 return ready & (events | POLLHUP | POLLERR);
             }
 
-            long submit(io::request& request) override {
-                if (_connection == nullptr)
-                    return -ENOTCONN;
-
-                if (request.direction() == io::direction::output) {
-                    const i64 sent = _owner.try_send(
-                        *_connection,
-                        span<const u8>(static_cast<const u8*>(request.buffer()),
-                                       request.length()));
-                    if (sent != 0)
-                        return static_cast<long>(sent);
-
-                    // No send window right now: park a blocking writer until
-                    // the ACK path reports it ready again.
-                    if (request.nonblock())
-                        return -EAGAIN;
-
-                    request.stage(1);
-
-                    return 0;
-                }
-
-                const i64 received = _owner.try_receive(
-                    *_connection,
-                    span<u8>(static_cast<u8*>(request.buffer()), request.length()));
-
-                if (received >= 0)
-                    return static_cast<long>(received);
-
-                if (received != -EAGAIN)
-                    return static_cast<long>(received);
-
-                if (_connection->state == connection_state::closed ||
-                    _connection->state == connection_state::close_wait) {
-                    request.complete(true);
-
-                    return 0;
-                }
-
-                if (request.nonblock())
-                    return -EAGAIN;
-
-                request.stage(1);
-
-                return 0;
-            }
-
             long setsockopt(u32 level, u32 name, span<const u8> value) override {
                 u32 setting = 0;
 
                 if (level == SOL_SOCKET) {
+                    if (name == SO_REUSEADDR) {
+                        if (fs::read_option_word(value, setting) < 0)
+                            return -EINVAL;
+
+                        _reuse_address = setting != 0;
+
+                        return 0;
+                    }
+
                     if (name != SO_KEEPALIVE)
                         return fs::socket::setsockopt(level, name, value);
 
@@ -282,6 +244,15 @@ namespace astia::tcp {
                         return -EINVAL;
 
                     _keepalive = setting != 0;
+                }
+                else if (level == IPPROTO_IP) {
+                    if (name != IP_PKTINFO)
+                        return -ENOPROTOOPT;
+
+                    if (fs::read_option_word(value, setting) < 0)
+                        return -EINVAL;
+
+                    _pktinfo = setting != 0;
                 }
                 else if (level == IPPROTO_TCP) {
                     if (fs::read_option_word(value, setting) < 0)
@@ -298,6 +269,13 @@ namespace astia::tcp {
                         break;
                     case TCP_KEEPCNT:
                         _keepalive_count = setting == 0 ? 1 : setting;
+
+                        break;
+                    case TCP_NODELAY:
+                        // Segments leave as soon as the window allows; there
+                        // is no Nagle coalescing to disable, so the option is
+                        // accepted and reported for compatibility.
+                        _nodelay = setting != 0;
 
                         break;
                     default:
@@ -330,8 +308,20 @@ namespace astia::tcp {
                         return fs::write_option_word(value, SOCK_STREAM, length);
                     case SO_KEEPALIVE:
                         return fs::write_option_word(value, _keepalive ? 1u : 0u, length);
+                    case SO_REUSEADDR:
+                        return fs::write_option_word(value, _reuse_address ? 1u : 0u,
+                                                     length);
                     default:
                         return fs::socket::getsockopt(level, name, value, length);
+                    }
+                }
+
+                if (level == IPPROTO_IP) {
+                    switch (name) {
+                    case IP_PKTINFO:
+                        return fs::write_option_word(value, _pktinfo ? 1u : 0u, length);
+                    default:
+                        return -ENOPROTOOPT;
                     }
                 }
 
@@ -343,6 +333,8 @@ namespace astia::tcp {
                         return fs::write_option_word(value, _keepalive_interval, length);
                     case TCP_KEEPCNT:
                         return fs::write_option_word(value, _keepalive_count, length);
+                    case TCP_NODELAY:
+                        return fs::write_option_word(value, _nodelay ? 1u : 0u, length);
                     default:
                         return -ENOPROTOOPT;
                     }
@@ -372,8 +364,14 @@ namespace astia::tcp {
             }
 
             long bind(const astia_sockaddr& address, const char*) override {
+                if (_bound)
+                    return -EINVAL;
+
                 if (!to_endpoint(address, _local))
                     return -EINVAL;
+
+                if (_owner.port_in_use(_local, _reuse_address))
+                    return -EADDRINUSE;
 
                 _bound = true;
 
@@ -384,7 +382,8 @@ namespace astia::tcp {
                 if (!_bound)
                     return -EINVAL;
 
-                connection* listener = _owner.listen(_local, backlog);
+                connection* listener =
+                    _owner.listen(_local, backlog, _reuse_address, _connection);
 
                 if (listener == nullptr)
                     return -EADDRINUSE;
@@ -466,6 +465,8 @@ namespace astia::tcp {
                     !path.source.valid() || !path.destination.valid())
                     co_return -ENETUNREACH;
 
+                const bool explicit_port = _bound;
+
                 if (!_bound) {
                     if (_next_port == 0)
                         _next_port = initial_port();
@@ -479,7 +480,8 @@ namespace astia::tcp {
                     _bound = true;
                 }
 
-                connection* created = _owner.connect(_local, remote, path);
+                connection* created = _owner.connect(
+                    _local, remote, path, explicit_port ? _reuse_address : true);
 
                 if (created == nullptr)
                     co_return -EADDRINUSE;
@@ -545,6 +547,22 @@ namespace astia::tcp {
                 if (result.length >= 0)
                     to_sockaddr(_connection->remote, result.source);
 
+                if (result.length >= 0 && _pktinfo) {
+                    result.has_pktinfo = true;
+
+                    if (_connection->local.host.length == 4) {
+                        __builtin_memcpy(&result.pktinfo.spec_dst,
+                                         _connection->local.host.bytes, 4);
+                        __builtin_memcpy(&result.pktinfo.addr,
+                                         _connection->local.host.bytes, 4);
+                    }
+
+                    net::link_lease lease = net::resolve_link(_connection->egress);
+
+                    if (lease)
+                        result.pktinfo.ifindex = net::devices().index_of(*lease);
+                }
+
                 co_return result;
             }
 
@@ -580,6 +598,8 @@ namespace astia::tcp {
                 _keepalive_idle     = parent._keepalive_idle;
                 _keepalive_interval = parent._keepalive_interval;
                 _keepalive_count    = parent._keepalive_count;
+                _reuse_address      = parent._reuse_address;
+                _pktinfo            = parent._pktinfo;
 
                 apply_keepalive();
             }
@@ -629,11 +649,14 @@ namespace astia::tcp {
             tcp_protocol& _owner;
             connection*   _connection         = nullptr;
             bool          _keepalive          = false;
+            bool          _nodelay            = false;
+            bool          _pktinfo            = false;
             u32           _keepalive_idle     = 7200;
             u32           _keepalive_interval = 75;
             u32           _keepalive_count    = 9;
             endpoint      _local{};
-            bool          _bound = false;
+            bool          _bound         = false;
+            bool          _reuse_address = false;
 
             /// First ephemeral port of this boot: a fixed value would reuse
             /// the same 5-tuple for every connection and collide with the

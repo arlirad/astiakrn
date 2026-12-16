@@ -32,8 +32,9 @@ namespace astia::core {
         }
     } // namespace
 
-    bool detail::arm_timer_callback(void* owner, void (*callback)(void*), u64 ticks) {
-        if (owner == nullptr || callback == nullptr || ticks == 0)
+    bool detail::arm_timer_callback(void* owner, void (*callback)(void*),
+                                    u64   nanoseconds) {
+        if (owner == nullptr || callback == nullptr || nanoseconds == 0)
             return false;
 
         if (arch::timer_hz() == 0)
@@ -45,13 +46,19 @@ namespace astia::core {
             if (entry.state != timer_state::free)
                 continue;
 
+            const u64 now = arch::timer_ns();
+
             entry.owner    = owner;
             entry.callback = callback;
-            entry.deadline = arch::timer_ticks() + ticks;
+            entry.deadline = now > ~u64{0} - nanoseconds ? ~u64{0} : now + nanoseconds;
             entry.sequence = next_sequence;
             entry.state    = timer_state::armed;
 
             next_sequence = sequence_after(next_sequence);
+
+            // Register this deadline with the comparator right away, so a
+            // short delay does not wait for the next periodic tick.
+            arch::arm_next_event(entry.deadline);
 
             return true;
         }
@@ -79,6 +86,22 @@ namespace astia::core {
         }
 
         return false;
+    }
+
+    u64 detail::earliest_timer_deadline() {
+        arch::interrupt_spinlock_guard guard(timer_lock);
+
+        u64 earliest = 0;
+
+        for (const timer_entry& entry : timers) {
+            if (entry.state != timer_state::armed)
+                continue;
+
+            if (earliest == 0 || entry.deadline < earliest)
+                earliest = entry.deadline;
+        }
+
+        return earliest;
     }
 
     bool detail::quiesce_timer(void* owner) {

@@ -2,6 +2,7 @@
 
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/platform.hpp>
+#include <astia/arch/x86/cpuid.hpp>
 #include <astia/arch/x86_64/cpu_local.hpp>
 #include <astia/mm/heap.hpp>
 
@@ -95,11 +96,31 @@ namespace astia::arch::x86_64 {
 
         auto* cpu_gdt = gdt[cpu_index];
 
+        // Long mode: code/data descriptors are mostly ignored except the L
+        // bit; the access bytes and the flags nibble (G|L) are still the
+        // shared x86 encoding.
+        constexpr u8 long_flags =
+            x86::descriptor::flags_granularity_4k | x86::descriptor::flags_long_mode;
+
+        constexpr u64 kernel_code = x86::descriptor::segment(
+            0, 0xFFFFF, x86::descriptor::access_kernel_code, long_flags);
+        constexpr u64 kernel_data = x86::descriptor::segment(
+            0, 0xFFFFF, x86::descriptor::access_kernel_data, long_flags);
+        constexpr u64 user_data = x86::descriptor::segment(
+            0, 0xFFFFF, x86::descriptor::access_user_data, long_flags);
+        constexpr u64 user_code = x86::descriptor::segment(
+            0, 0xFFFFF, x86::descriptor::access_user_code, long_flags);
+
+        static_assert(kernel_code == 0x00AF9A000000FFFFull);
+        static_assert(kernel_data == 0x00AF92000000FFFFull);
+        static_assert(user_data == 0x00AFF2000000FFFFull);
+        static_assert(user_code == 0x00AFFA000000FFFFull);
+
         cpu_gdt[0] = 0;
-        cpu_gdt[1] = 0x00AF9A000000FFFFull;
-        cpu_gdt[2] = 0x00AF92000000FFFFull;
-        cpu_gdt[3] = 0x00AFF2000000FFFFull;
-        cpu_gdt[4] = 0x00AFFA000000FFFFull;
+        cpu_gdt[1] = kernel_code;
+        cpu_gdt[2] = kernel_data;
+        cpu_gdt[3] = user_data;
+        cpu_gdt[4] = user_code;
 
         const u64 access = 0x89ull << 40;
         const u64 base   = reinterpret_cast<u64>(&task_state[cpu_index]);
@@ -148,14 +169,7 @@ namespace astia::arch::x86_64 {
         // clear, which is what page_flags::write_combining encodes.
         constexpr u32 msr_pat = 0x277;
 
-        u32 leaf = 1;
-        u32 ebx  = 0;
-        u32 ecx  = 0;
-        u32 edx  = 0;
-
-        asm volatile("cpuid" : "+a"(leaf), "=b"(ebx), "=c"(ecx), "=d"(edx));
-
-        if ((edx & (1u << 16)) != 0) {
+        if ((x86::cpuid(1).edx & (1u << 16)) != 0) {
             constexpr u64 wc_entry   = 0x01ull << 32;
             constexpr u64 entry_mask = 0xFFull << 32;
 

@@ -1255,3 +1255,58 @@ ASTIA_TEST(pci_ecam_configure_rejects_malformed_and_rolls_back) {
     ASTIA_CHECK(!astia::hw::pci_ecam_active());
     ASTIA_CHECK(ecam_unmap_calls == 1);
 }
+
+ASTIA_TEST(pci_extended_capability_chain_with_bad_pointer_keeps_device) {
+    reset_ecam_fixture();
+    astia::hw::pci_reset_config_backend();
+
+    const astia::hw::pci_ecam_window window{0xE0000000ull, 0, 0, 0};
+
+    ASTIA_CHECK(astia::hw::pci_ecam_configure(
+        astia::span<const astia::hw::pci_ecam_window>(&window, 1), map_ecam, unmap_ecam));
+
+    // Absent functions read all ones, as the real ECAM decode does; the
+    // zeroed fixture memory would otherwise look like a bus of devices.
+    for (auto& byte : ecam_memory) {
+        byte = 0xff;
+    }
+
+    const astia::u64 delta = 1ull << 15; // device 1, function 0
+
+    for (unsigned offset = 0; offset < 0x40; ++offset) {
+        ecam_memory[delta + offset] = 0;
+    }
+
+    ecam_memory[delta + 0x0e] = 0x80; // multifunction header
+
+    const auto store = [&](astia::u16 offset, astia::u32 value) {
+        for (unsigned index = 0; index < 4; ++index) {
+            ecam_memory[delta + offset + index] =
+                static_cast<astia::u8>(value >> (index * 8));
+        }
+    };
+
+    store(0x00, 0xa0ed8086u); // vendor 8086, device a0ed (xHCI)
+    store(0x04, 0x00100000u); // status: capability list bit, command 0
+    store(0x08, 0x0c033000u); // class 0c:03:30
+
+    // The extended capability chain: AER at 0x100 -> L1SS at 0x200 ->
+    // 0x942, an unaligned pointer no header can legally hold.  A malformed
+    // informational chain must not drop the device.
+    store(0x100, 0x20010001u);
+    store(0x200, 0x9421001cu);
+
+    astia::u32 enumerated = 0;
+
+    ASTIA_CHECK(astia_test::run_task(astia::hw::pci_enumerate(), enumerated));
+    ASTIA_CHECK(enumerated == 1);
+
+    const astia::hw::pci_device* device = astia::hw::pci_devices().at(0);
+
+    ASTIA_CHECK(device != nullptr);
+    ASTIA_CHECK(device->extended_count == 2);
+    ASTIA_CHECK(device->extended_capabilities[0].offset == 0x100);
+    ASTIA_CHECK(device->extended_capabilities[1].offset == 0x200);
+
+    astia::hw::pci_ecam_reset();
+}

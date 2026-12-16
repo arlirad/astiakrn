@@ -23,6 +23,11 @@ namespace astia::eth {
             return !(*this == other);
         }
 
+        /// Group bit of the first octet: multicast and broadcast frames.
+        constexpr bool multicast() const {
+            return (bytes[0] & 0x01) != 0;
+        }
+
         constexpr bool broadcast() const {
             for (u32 i = 0; i < size; ++i) {
                 if (bytes[i] != 0xff)
@@ -30,6 +35,21 @@ namespace astia::eth {
             }
 
             return true;
+        }
+
+        /// Ethernet group address for an IPv4 multicast group: the
+        /// 01:00:5e prefix and the low 23 bits of the address (RFC 1112).
+        static constexpr mac multicast(u32 group) {
+            mac result{};
+
+            result.bytes[0] = 0x01;
+            result.bytes[1] = 0x00;
+            result.bytes[2] = 0x5e;
+            result.bytes[3] = static_cast<u8>((group >> 16) & 0x7f);
+            result.bytes[4] = static_cast<u8>((group >> 8) & 0xff);
+            result.bytes[5] = static_cast<u8>(group & 0xff);
+
+            return result;
         }
 
         static constexpr mac broadcast_address() {

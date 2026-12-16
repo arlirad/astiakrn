@@ -3,6 +3,8 @@
 #include <astia/arch/interrupt_frame.hpp>
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/spinlock_guard.hpp>
+#include <astia/arch/x86/descriptor.hpp>
+#include <astia/arch/x86/ioapic.hpp>
 #include <astia/arch/x86_64/tsc.hpp>
 #include <astia/atomic.hpp>
 #include <astia/common.hpp>
@@ -86,8 +88,10 @@ namespace astia::arch {
 
         static_assert(sizeof(idt_pointer) == 10);
 
-        constexpr u64 kernel_code_selector = 0x08; // boot_gdt ring0 code segment
-        constexpr u8  gate_type_attr = 0x8E; // present, ring0, 64-bit interrupt gate
+        constexpr u64 kernel_code_selector =
+            x86::descriptor::kernel_code_selector; // boot_gdt ring0 code
+        constexpr u8 gate_type_attr =
+            x86::descriptor::gate_64_interrupt; // ring0 interrupt gate
 
         constexpr u32 tick_hz = 100;
 
@@ -103,6 +107,7 @@ namespace astia::arch {
         // owner is acknowledged and forgotten). A guarded binding enters
         // through the module's callback guard before touching module text.
         struct irq_binding {
+            irq_callback*      callbacks = nullptr;
             irq_handler        handler   = nullptr;
             irq_callback_enter enter     = nullptr;
             irq_callback_leave leave     = nullptr;
@@ -186,7 +191,7 @@ namespace astia::arch {
 
     extern "C" void interrupt_dispatch(interrupt_frame* frame) {
         using x86_64::lapic;
-        using x86_64::pic;
+        namespace pic = x86_64::pic;
 
         // Keep nesting/accounting at the dispatch boundary.  In particular,
         // handlers only raise a request; the scheduler is never entered from
@@ -212,26 +217,32 @@ namespace astia::arch {
         if (vector < 32) {
             // Ring-3 page faults get one repair offer first: the
             // process layer resolves copy-on-write faults (fork's
-            // shared pages).  Declined faults — genuine violations,
-            // kernel faults, every other exception — stay fatal.
-            if (vector == 14 && page_fault_resolver != nullptr && (frame->cs & 3) != 0) {
-                u64 cr2;
+            // shared pages).  Declined faults and every other user
+            // exception go to the signal path, so a bad instruction or
+            // address kills the process instead of the machine.
+            if ((frame->cs & 3) != 0) {
+                if (vector == 14 && page_fault_resolver != nullptr) {
+                    u64 cr2;
 
-                asm volatile("mov %%cr2, %0" : "=r"(cr2));
+                    asm volatile("mov %%cr2, %0" : "=r"(cr2));
 
-                if (page_fault_resolver(cr2, (frame->error & 2) != 0)) {
-                    return; // repaired: the faulting instruction re-runs
+                    if (page_fault_resolver(cr2, (frame->error & 2) != 0))
+                        return; // repaired: the faulting instruction re-runs
                 }
-            }
 
-            if (vector == 14 && page_fault_signal_handler != nullptr &&
-                (frame->cs & 3) != 0) {
-                u64 cr2;
+                if (page_fault_signal_handler != nullptr) {
+                    if (vector == 14) {
+                        u64 cr2;
 
-                asm volatile("mov %%cr2, %0" : "=r"(cr2));
+                        asm volatile("mov %%cr2, %0" : "=r"(cr2));
 
-                if (page_fault_signal_handler(frame, cr2, frame->error))
-                    return;
+                        if (page_fault_signal_handler(frame, cr2, frame->error))
+                            return;
+                    }
+                    else if (page_fault_signal_handler(frame, frame->rip, 0)) {
+                        return;
+                    }
+                }
             }
 
             fatal_exception(*frame); // [[noreturn]]
@@ -274,31 +285,47 @@ namespace astia::arch {
         if (vector >= pic::irq_base && vector < pic::irq_base + 16) {
             // Driver-owned lines: service first, EOI after, so the 8259
             // sees the next edge only once the device has been drained.
-            const auto         irq     = static_cast<u8>(vector - pic::irq_base);
-            irq_handler        handler = nullptr;
-            irq_callback_enter enter   = nullptr;
-            irq_callback_leave leave   = nullptr;
-            void*              context = nullptr;
+            const auto         irq       = static_cast<u8>(vector - pic::irq_base);
+            irq_callback*      callbacks = nullptr;
+            irq_handler        handler   = nullptr;
+            irq_callback_enter enter     = nullptr;
+            irq_callback_leave leave     = nullptr;
+            void*              context   = nullptr;
 
             {
                 interrupt_spinlock_guard guard(irq_lock);
 
                 irq_binding& binding = irq_handlers[irq];
 
-                if (binding.handler != nullptr && !binding.masked) {
-                    handler = binding.handler;
-                    enter   = binding.enter;
-                    leave   = binding.leave;
-                    context = binding.context;
+                if ((binding.callbacks != nullptr || binding.handler != nullptr) &&
+                    !binding.masked) {
+                    callbacks = binding.callbacks;
+                    handler   = binding.handler;
+                    enter     = binding.enter;
+                    leave     = binding.leave;
+                    context   = binding.context;
 
                     ++binding.in_flight;
                 }
             }
 
-            if (handler != nullptr) {
+            if (callbacks != nullptr || handler != nullptr) {
                 const bool entered = enter == nullptr || enter(context);
-                if (entered)
-                    handler();
+                if (entered) {
+                    if (callbacks != nullptr) {
+                        // The list belongs to the line: every registered
+                        // listener runs, in registration order, and none can
+                        // unlink while in_flight is set.
+                        for (irq_callback* node = callbacks; node != nullptr;
+                             node               = node->next) {
+                            if (node->handler != nullptr)
+                                node->handler(node->context);
+                        }
+                    }
+                    else {
+                        handler();
+                    }
+                }
 
                 if (entered && leave != nullptr)
                     leave(context);
@@ -465,34 +492,16 @@ namespace astia::arch {
         return hz == 0 ? 0 : (1'000'000'000u + hz - 1) / hz;
     }
 
+    void arm_next_event(u64) {
+        // The LAPIC timer stays periodic on this port; a one-shot deadline
+        // source is a separate change.
+    }
+
     namespace {
-        constexpr u64 ioapic_fallback = 0xFEC00000;
-        constexpr u32 ioapic_selector = 0x00;
-        constexpr u32 ioapic_window   = 0x10;
-        constexpr u32 ioapic_version  = 0x01;
-        constexpr u32 ioapic_redir    = 0x10;
-
         astia::hw::mmio_mapping ioapic_mapping{};
-        volatile u8*            ioapic         = nullptr;
-        u32                     ioapic_entries = 0;
-
-        void ioapic_select(u32 reg) {
-            *reinterpret_cast<volatile u32*>(ioapic + ioapic_selector) = reg;
-        }
-
-        u32 ioapic_read(u32 reg) {
-            ioapic_select(reg);
-
-            return *reinterpret_cast<volatile u32*>(ioapic + ioapic_window);
-        }
-
-        void ioapic_write(u32 reg, u32 value) {
-            ioapic_select(reg);
-
-            *reinterpret_cast<volatile u32*>(ioapic + ioapic_window) = value;
-        }
-
-        u64 ioapic_mapped_base = 0;
+        volatile u8*            ioapic             = nullptr;
+        u32                     ioapic_entries     = 0;
+        u64                     ioapic_mapped_base = 0;
 
         bool ioapic_ready(u64 physical) {
             if (ioapic != nullptr && ioapic_mapped_base == physical)
@@ -501,7 +510,8 @@ namespace astia::arch {
             ioapic_mapping = {};
             ioapic         = nullptr;
 
-            auto mapping = astia::hw::mmio_mapping::map(physical, 0x20);
+            auto mapping =
+                astia::hw::mmio_mapping::map(physical, x86::ioapic_window_bytes);
             if (!mapping)
                 return false;
 
@@ -509,9 +519,7 @@ namespace astia::arch {
             ioapic             = static_cast<volatile u8*>(ioapic_mapping.base());
             ioapic_mapped_base = physical;
 
-            const u32 version = ioapic_read(ioapic_version);
-
-            ioapic_entries = ((version >> 16) & 0xffu) + 1u;
+            ioapic_entries = x86::ioapic_redirection_count(ioapic);
 
             return ioapic_entries != 0;
         }
@@ -521,18 +529,18 @@ namespace astia::arch {
         if (irq >= 16 || gsi >= 0xff)
             return false;
 
-        const u64 physical = ioapic_base != 0 ? ioapic_base : ioapic_fallback;
+        const u64 physical = ioapic_base != 0 ? ioapic_base : x86::ioapic_fallback_base;
 
         if (!ioapic_ready(physical) || gsi >= ioapic_entries)
             return false;
 
         // Physical destination, fixed delivery, level-triggered active-low
         // (PCI INTx), unmasked.
-        const u32 low =
-            static_cast<u32>(x86_64::pic::irq_base + irq) | (1u << 15) | (1u << 13);
+        const x86::redirection_entry entry = x86::fixed_redirection(
+            static_cast<u8>(x86_64::pic::irq_base + irq), 0, true, true);
 
-        ioapic_write(ioapic_redir + 2u * gsi, low);
-        ioapic_write(ioapic_redir + 2u * gsi + 1u, 0);
+        if (!x86::ioapic_route(ioapic, gsi, entry))
+            return false;
 
         // The same line must not arrive through the PIC as well.
         x86_64::pic::mask(irq);
@@ -553,12 +561,74 @@ namespace astia::arch {
 
         irq_binding& binding = irq_handlers[irq];
 
-        if (binding.handler != nullptr)
+        if (binding.handler != nullptr || binding.callbacks != nullptr)
             return false;
 
-        binding = {handler, enter, leave, context, false, 0};
+        binding.handler   = handler;
+        binding.enter     = enter;
+        binding.leave     = leave;
+        binding.context   = context;
+        binding.masked    = false;
+        binding.in_flight = 0;
 
         return true;
+    }
+
+    bool register_irq_callback(u8 irq, irq_callback& callback) {
+        if (irq >= 16 || callback.handler == nullptr || callback.next != nullptr)
+            return false;
+
+        interrupt_spinlock_guard guard(irq_lock);
+
+        irq_callback*& head = irq_handlers[irq].callbacks;
+
+        if (head == nullptr) {
+            head = &callback;
+
+            return true;
+        }
+
+        for (irq_callback* node = head; node != nullptr; node = node->next) {
+            if (node == &callback)
+                return false;
+
+            if (node->next == nullptr) {
+                node->next = &callback;
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    bool unregister_irq_callback(u8 irq, irq_callback& callback) {
+        if (irq >= 16)
+            return false;
+
+        interrupt_spinlock_guard guard(irq_lock);
+
+        irq_binding& binding = irq_handlers[irq];
+
+        // A dispatch walks the list outside the lock; the in-flight count is
+        // what keeps the nodes alive until it returns.
+        if (binding.in_flight != 0)
+            return false;
+
+        irq_callback** link = &binding.callbacks;
+
+        while (*link != nullptr) {
+            if (*link == &callback) {
+                *link         = callback.next;
+                callback.next = nullptr;
+
+                return true;
+            }
+
+            link = &(*link)->next;
+        }
+
+        return false;
     }
 
     bool mask_irq_handler(u8 irq) {
@@ -570,7 +640,7 @@ namespace astia::arch {
 
             irq_binding& binding = irq_handlers[irq];
 
-            if (binding.handler == nullptr)
+            if (binding.handler == nullptr && binding.callbacks == nullptr)
                 return false;
 
             binding.masked = true;
@@ -590,7 +660,7 @@ namespace astia::arch {
 
             irq_binding& binding = irq_handlers[irq];
 
-            if (binding.handler == nullptr)
+            if (binding.handler == nullptr && binding.callbacks == nullptr)
                 return false;
 
             binding.masked = false;
@@ -612,7 +682,13 @@ namespace astia::arch {
         if (binding.in_flight != 0)
             return false;
 
-        binding = {};
+        binding.handler = nullptr;
+        binding.enter   = nullptr;
+        binding.leave   = nullptr;
+        binding.context = nullptr;
+
+        if (binding.callbacks == nullptr)
+            binding.masked = false;
 
         return true;
     }

@@ -19,6 +19,9 @@ jobs:
     timeout-minutes: 90
     env:
       LLVM_VERSION: "18"
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 2G
     steps:
       - name: Check out this component
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -32,6 +35,15 @@ jobs:
           path: astia
           submodules: false
 
+      - name: Restore compiler cache
+        uses: actions/cache@9255dc7a253b0ccc959486e2bca901246202afeb
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: ${{ runner.os }}-ccache-kernel-asan-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ runner.os }}-ccache-kernel-asan-
+            ${{ runner.os }}-ccache-kernel-
+
       - name: Expose the pinned LLVM tools
         run: echo "/usr/lib/llvm-${LLVM_VERSION}/bin" >> "$GITHUB_PATH"
 
@@ -42,7 +54,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
-            binutils clang-${LLVM_VERSION} cmake cpio e2fsprogs \
+            binutils ccache clang-${LLVM_VERSION} cmake cpio e2fsprogs \
             g++-aarch64-linux-gnu gcc-aarch64-linux-gnu gzip lld-${LLVM_VERSION} \
             llvm-${LLVM_VERSION} mtools ninja-build python3 qemu-system-x86 \
             xorriso zstd 
@@ -61,6 +73,8 @@ jobs:
             -DCMAKE_BUILD_TYPE=Debug \
             -DCMAKE_C_COMPILER=clang-${LLVM_VERSION} \
             -DCMAKE_CXX_COMPILER=clang++-${LLVM_VERSION} \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DCMAKE_C_FLAGS="-fsanitize=address,undefined" \
             -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined" \
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined -fuse-ld=lld"
@@ -79,11 +93,18 @@ jobs:
             -L '^(sanitizer-host|sanitizer-host-partial|sanitizer-host-support)$' \
             --output-on-failure --test-timeout 120 --parallel 1
 
+      - name: Report compiler cache statistics
+        if: always()
+        run: ccache --show-stats
+
   tsan:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
       GCC_VERSION: "13"
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 2G
     steps:
       - name: Check out this component
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -97,6 +118,15 @@ jobs:
           path: astia
           submodules: false
 
+      - name: Restore compiler cache
+        uses: actions/cache@9255dc7a253b0ccc959486e2bca901246202afeb
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: ${{ runner.os }}-ccache-kernel-tsan-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ runner.os }}-ccache-kernel-tsan-
+            ${{ runner.os }}-ccache-kernel-
+
       - name: Initialize the other components
         run: astia/toolchain/init-submodules.sh
 
@@ -104,7 +134,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
-            binutils cmake cpio e2fsprogs g++-${GCC_VERSION} \
+            binutils ccache cmake cpio e2fsprogs g++-${GCC_VERSION} \
             g++-aarch64-linux-gnu gcc-${GCC_VERSION} gcc-aarch64-linux-gnu gzip \
             mtools ninja-build python3 qemu-system-x86 xorriso zstd \
             
@@ -123,6 +153,8 @@ jobs:
             -DCMAKE_BUILD_TYPE=Debug \
             -DCMAKE_C_COMPILER=gcc-${GCC_VERSION} \
             -DCMAKE_CXX_COMPILER=g++-${GCC_VERSION} \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DCMAKE_C_FLAGS=-fsanitize=thread \
             -DCMAKE_CXX_FLAGS=-fsanitize=thread \
             -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=thread
@@ -139,3 +171,7 @@ jobs:
           ctest --test-dir build-tsan \
             -L '^(sanitizer-host|sanitizer-host-partial|sanitizer-host-support)$' \
             --output-on-failure --test-timeout 120 --parallel 1
+
+      - name: Report compiler cache statistics
+        if: always()
+        run: ccache --show-stats

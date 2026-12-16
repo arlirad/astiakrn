@@ -17,6 +17,95 @@ namespace astia::ip {
         bool reply_busy = false;
     } // namespace
 
+    void send_icmp_error(net::link& egress, const net::address& link_destination,
+                         const ipv4_header&      original,
+                         const net::packet_view& original_payload, icmp_type type,
+                         u8 code, u32 parameter) {
+        if (!link_destination.valid())
+            return;
+
+        const auto unusable = [](const ipv4_address& value) {
+            const u8* bytes = value.bytes();
+
+            // Unspecified, multicast and limited broadcast sources cannot
+            // receive an answer.
+            if (bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 0 && bytes[3] == 0)
+                return true;
+
+            if ((bytes[0] & 0xf0) == 0xe0)
+                return true;
+
+            return bytes[0] == 0xff && bytes[1] == 0xff && bytes[2] == 0xff &&
+                   bytes[3] == 0xff;
+        };
+
+        if (unusable(original.source) || unusable(original.destination))
+            return;
+
+        // Never answer an ICMP error with another ICMP error (RFC 1122).
+        if (original.protocol.get() == ip_protocol::icmp &&
+            original_payload.length != 0) {
+            u8 first = 0;
+
+            if (original_payload.copy_to(&first, 1)) {
+                if (first == 3 || first == 4 || first == 5 || first == 11 || first == 12)
+                    return;
+            }
+        }
+
+        u8 storage[sizeof(ipv4_header) + sizeof(icmp_header) + sizeof(ipv4_header) + 8]{};
+
+        net::packet_builder builder(storage, sizeof storage);
+
+        // Quote the IPv4 header and the first eight payload bytes, the
+        // minimum an ICMP error carries.
+        const usz quoted = original_payload.length < 8 ? original_payload.length : 8;
+
+        u8* quote = builder.prepend(sizeof(ipv4_header) + quoted);
+
+        if (quote == nullptr)
+            return;
+
+        for (usz index = 0; index < sizeof(ipv4_header); ++index) {
+            quote[index] = reinterpret_cast<const u8*>(&original)[index];
+        }
+
+        (void) original_payload.slice(0, static_cast<u32>(quoted))
+            .copy_to(quote + sizeof(ipv4_header), static_cast<u32>(quoted));
+
+        u8* message = builder.prepend(sizeof(icmp_header));
+        if (message == nullptr)
+            return;
+
+        auto* header = reinterpret_cast<icmp_header*>(message);
+
+        *header                = {};
+        header->type           = type;
+        header->code           = code;
+        header->rest           = parameter;
+        header->checksum_value = 0;
+        header->checksum_value =
+            net::internet_checksum_value(message, static_cast<usz>(builder.length()));
+
+        net::protocol_tx request{};
+
+        request.egress           = net::link_ref::of(egress);
+        request.link_destination = link_destination;
+        request.source           = net::address::from_address(
+            net::address_family::inet, original.destination.bytes(), ipv4_address::size);
+        request.destination = net::address::from_address(
+            net::address_family::inet, original.source.bytes(), ipv4_address::size);
+        request.upper   = net::protocol_id::icmp;
+        request.builder = &builder;
+
+        // RX context cannot co_await; the Ethernet link completes
+        // synchronously, so driving the chain once is enough.
+        auto operation = net::tx(net::protocol_id::ipv4, request);
+
+        if (operation.valid())
+            operation.resume();
+    }
+
     net::protocol_id icmp_protocol::id() const {
         return net::protocol_id::icmp;
     }
@@ -76,7 +165,6 @@ namespace astia::ip {
 
             const u16 mtu =
                 static_cast<u16>((static_cast<u16>(mtu_bytes[0]) << 8) | mtu_bytes[1]);
-
             if (mtu == 0)
                 return;
 
@@ -103,7 +191,6 @@ namespace astia::ip {
 
             const auto id = astia::mapper<net::protocol_id, ip_protocol>::from(
                 static_cast<ip_protocol>(protocol));
-
             if (!id)
                 return;
 

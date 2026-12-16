@@ -8,6 +8,7 @@
 #undef RENAME_EXCHANGE
 #endif
 
+#include <astia/core/resume_queue.hpp>
 #include <astia/fs.hpp>
 #include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
@@ -285,7 +286,7 @@ ASTIA_TEST(tmpfs_fifo_blocking_read_parks_until_writer_publishes) {
 
     ASTIA_CHECK(run_now(written) == static_cast<astia::i64>(sizeof record));
 
-    reader->parent()->pending().service();
+    astia::core::drain_resumes();
 
     ASTIA_CHECK(pending.done());
     ASTIA_CHECK(!pending.failed());

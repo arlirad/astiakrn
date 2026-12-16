@@ -1,6 +1,8 @@
 #pragma once
 
 #include <astia/core/spinlock.hpp>
+#include <astia/dev/blk/blkdev.hpp>
+#include <astia/dev/blk/cache.hpp>
 #include <astia/dev/device.hpp>
 #include <astia/fs.hpp>
 #include <astia/hw/driver.hpp>
@@ -11,7 +13,8 @@ namespace astia::dev {
                         public fs::readable,
                         public fs::writable,
                         public fs::pollable,
-                        public fs::ioctlable {
+                        public fs::ioctlable,
+                        public fs::syncable {
         public:
         constexpr explicit device_file(device* device) : borrowed_(device) {}
 
@@ -45,6 +48,25 @@ namespace astia::dev {
             return *this;
         }
 
+        optional<io::io_target&> as_io_target() override {
+            return *this;
+        }
+
+        // The io_target implementation: this file owns the queue its
+        // requests park in.  The base file keeps one for the classes that
+        // have not migrated yet.
+        io::request_queue& pending() override {
+            return _target_pending;
+        }
+
+        void service_ready() override {
+            _target_pending.service();
+        }
+
+        optional<fs::syncable&> as_syncable() override {
+            return *this;
+        }
+
         void detach();
         /// Release this file's parked-entry bookkeeping for `request`.  The
         /// engine calls it from the cancellation itself, so a cancelled
@@ -64,6 +86,7 @@ namespace astia::dev {
         u32             poll(u32 events, u32 flags) override;
         core::task<i64> ioctl(u64 request, void* argp, usz size,
                               core::cltoken token) override;
+        core::task<i64> sync(core::cltoken token) override;
         long            acquire_controlling_terminal(i32 group) override;
         long            size() const override;
         u32             block_size() const override;
@@ -97,6 +120,10 @@ namespace astia::dev {
             return value != nullptr ? value->name() : nullptr;
         }
 
+        /// Physical location of an offset within this file, when the
+        /// wrapped device is a block device.
+        blk::physical_location locate(u64 offset) const;
+
         private:
         friend mm::shptr<device_file> make_device_file(const mm::shptr<device>& device,
                                                        hw::owner_id             owner);
@@ -118,7 +145,8 @@ namespace astia::dev {
         mutable u64                quiescence_generation_ = 0;
         mutable bool               detached_              = false;
         void*                      image_hold_            = nullptr;
-        void (*image_release_)(void*)                     = nullptr;
+        io::request_queue          _target_pending{*this};
+        void (*image_release_)(void*) = nullptr;
 
         device* device_instance() const {
             return owner_ ? owner_.get() : borrowed_;

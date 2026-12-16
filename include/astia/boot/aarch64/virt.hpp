@@ -18,7 +18,8 @@ namespace astia::boot::aarch64::virt {
         u64            base     = 0;
         u32            size     = 0;
         u32            clock_hz = 0; ///< UART input clock from the FDT, 0 if absent.
-        console_source source   = console_source::platform_default;
+        u32            irq    = 0; ///< GIC INTID from the FDT `interrupts`, 0 if absent.
+        console_source source = console_source::platform_default;
         char           path[console_path_capacity]{};
     };
 
