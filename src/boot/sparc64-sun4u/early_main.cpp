@@ -33,9 +33,16 @@ namespace {
     constexpr astia::u64 timer_proof_ticks    = 5;
 
     // OpenBIOS loads the image 0x3FC04000 below its linked addresses.
+    constexpr astia::u64 kernel_load_delta = kernel_virtual_base - 0x400000;
 
-    // A virtual window used only to prove that the MMU translates: it is
+    // A virtual window used only to prove that the MMU translates: the port
+    // inserts its own locked TLB entry for it, pointed at the page holding
+    // mmu_proof_target, and writes through it.
+    constexpr astia::u64 proof_virtual_base = 0x50000000;
+    constexpr astia::u64 proof_value        = 0x0123456789abcdefull;
 
+    alignas(mmu::page_size_8k) volatile astia::u64 mmu_proof_target =
+        0xa5a5a5a5a5a5a5a5ull;
 
     [[nodiscard]] astia::u64 read_pstate() {
         astia::u64 value = 0;
@@ -80,6 +87,28 @@ namespace {
         serial::write_line(reason);
         timer::halt();
     }
+
+    [[nodiscard]] bool prove_translation() {
+        const astia::u64 target = reinterpret_cast<astia::u64>(&mmu_proof_target);
+        const mmu::address_range protected_range = {
+            kernel_virtual_base, reinterpret_cast<astia::u64>(__image_end)};
+        const astia::u32 index = mmu::find_replaceable_index(&protected_range, 1);
+
+        if (index >= mmu::tlb_entries)
+            return false;
+
+        if (!mmu::map(index, proof_virtual_base, target - kernel_load_delta,
+                      mmu::page_size_8k, mmu::page_kind::normal))
+            return false;
+
+        const astia::u64 page_offset = target & (mmu::page_size_8k - 1);
+        auto*            probe =
+            reinterpret_cast<volatile astia::u64*>(proof_virtual_base + page_offset);
+
+        *probe = proof_value;
+
+        return mmu_proof_target == proof_value;
+    }
 } // namespace
 
 extern "C" void astia_sparc64_early_main() {
@@ -122,7 +151,10 @@ extern "C" void astia_sparc64_early_main() {
     serial::write_line("");
     serial::write_line("ASTIA SPARC64 SUN4U BRINGUP: TRAP TABLE");
 
-    serial::write_line("ASTIA SPARC64 SUN4U BRINGUP: MMU FIRMWARE RETAINED");
+    if (!prove_translation())
+        fail("MMU translation proof failed");
+
+    serial::write_line("ASTIA SPARC64 SUN4U BRINGUP: MMU OK");
 
     timer::set_pil(0);
     timer::set_interval(timer_interval_ticks);
