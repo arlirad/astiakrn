@@ -1,14 +1,10 @@
 #include "irq.hpp"
 
 #include "board.hpp"
+#include "emergency_console.hpp"
 #include "intc.hpp"
+#include "power.hpp"
 #include "timer.hpp"
-
-// Tick storage owned by the assembly interrupt entry.
-extern "C" {
-extern volatile astia::u32 astia_sparc_timer_ticks;
-extern volatile astia::u32 astia_sparc_timer_target;
-}
 
 namespace astia::boot::sparc::virt::irq {
     namespace {
@@ -16,11 +12,49 @@ namespace astia::boot::sparc::virt::irq {
 
         // 10 ms at one 500 ns counter period.
         constexpr u32 timer_interval_ms = 10;
+        constexpr u32 cpu_timer_pil = 14;
+
+        volatile u32 delivered = 0;
+        u32 wanted = 0;
     } // namespace
 
+    void dispatch(u32 level) {
+        if (level == platform::timer_pil) {
+            auto* limit = reinterpret_cast<volatile u32*>(
+                static_cast<usz>(platform::system_timer_base));
+
+            // Reading the limit clears the condition; re-arming restarts the
+            // interval.
+            const u32 value = *limit;
+
+            delivered = delivered + 1;
+
+            if (delivered < wanted) *limit = value; else *reinterpret_cast<volatile u32*>(
+                    static_cast<usz>(platform::interrupt_master_base +
+                                     platform::intc::disable_offset)) =
+                    1u << platform::timer_irq_bit;
+
+            return;
+        }
+
+        if (level == cpu_timer_pil) {
+            // Per-CPU timer left running by the firmware: acknowledge it.
+            (void)*reinterpret_cast<volatile u32*>(
+                static_cast<usz>(platform::cpu_timer_base));
+
+            return;
+        }
+
+        emergency::put_text("\nASTIA SPARC VIRT BOOT: IRQ UNEXPECTED level=0x");
+        emergency::put_hex(level);
+        emergency::put_text("\nASTIA SPARC VIRT BOOT: IRQ HALT\n");
+
+        astia::plat::sparc_virt::power::power_down();
+    }
+
     void start_timer(u32 ticks_wanted) {
-        astia_sparc_timer_ticks  = 0;
-        astia_sparc_timer_target = ticks_wanted;
+        delivered = 0;
+        wanted    = ticks_wanted;
 
         // The firmware leaves the per-CPU timer asserting its level-14
         // input.  Reading the limit register acknowledges it.
@@ -45,6 +79,6 @@ namespace astia::boot::sparc::virt::irq {
     }
 
     u32 timer_ticks() {
-        return astia_sparc_timer_ticks;
+        return delivered;
     }
 } // namespace astia::boot::sparc::virt::irq

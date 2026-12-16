@@ -2,10 +2,13 @@
 
 #include <astia/common.hpp>
 
-// Boot-CPU interrupt support for the sun4m stage.  Interrupt entry is a
-// leaf-only assembly path (src/arch/sparc/irq_entry.S); the C side only
-// programs the Slavio timer and reads the tick count.
+// Boot-CPU interrupt dispatch for the sun4m stage.  It runs in C from the
+// common trap entry, which spills the register ring first; handlers must stay
+// shallow (the ring offers seven windows).
 namespace astia::boot::sparc::virt::irq {
+    /// Dispatch one hardware interrupt by its trap level (PSR.PIL level).
+    void dispatch(u32 level);
+
     /// Arm the Slavio system timer, unmask its source and route it to this
     /// CPU.  `ticks_wanted` bounds the proof window.
     void start_timer(u32 ticks_wanted);
