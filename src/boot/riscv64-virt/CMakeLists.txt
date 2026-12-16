@@ -5,7 +5,7 @@ add_executable(astia_riscv64_bringup
         exception.cpp
         fdt.cpp
         irq.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/uart16550.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp
 )
 
 target_include_directories(astia_riscv64_bringup PRIVATE
@@ -15,7 +15,7 @@ target_include_directories(astia_riscv64_bringup PRIVATE
 )
 
 target_link_libraries(astia_riscv64_bringup PRIVATE arch_riscv64 plat_riscv64_virt
-        libcore gcc)
+        libcore)
 
 target_compile_options(astia_riscv64_bringup PRIVATE
         $<$<COMPILE_LANGUAGE:CXX>:-ffunction-sections>
@@ -24,6 +24,7 @@ target_compile_options(astia_riscv64_bringup PRIVATE
 
 target_link_options(astia_riscv64_bringup PRIVATE
         "-T${ASTIA_LINKER_SCRIPT}"
+        "-L${ASTIA_KERNEL_SOURCE_DIR}/cmake/linker"
         "-Wl,--gc-sections"
         "-Wl,-z,max-page-size=4096"
 )

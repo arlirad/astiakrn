@@ -7,7 +7,7 @@
  * dispatcher and restores the context for sret.
  */
 
-.section .text.trap, "ax"
+.section .vectors, "ax"
 .align 4
 .global __trap_vector
 .type __trap_vector, @function

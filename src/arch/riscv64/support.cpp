@@ -14,3 +14,11 @@ void operator delete(void* pointer, astia::usz size) noexcept {
     (void) pointer;
     (void) size;
 }
+
+// Referenced by the vtable of a class with pure virtual members.  A pure
+// virtual call is a fatal kernel bug; the bring-up stage parks.
+extern "C" void __cxa_pure_virtual() {
+    while (true) {
+        __asm__ volatile("wfi");
+    }
+}

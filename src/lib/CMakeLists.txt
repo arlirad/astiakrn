@@ -1,5 +1,4 @@
 add_library(libcore STATIC
-        fdt.cpp
         memory.cpp
         string.cpp
 )
