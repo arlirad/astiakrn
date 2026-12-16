@@ -1,33 +1,11 @@
 #pragma once
 
+#include <astia/arch/ppc/exception_frame.hpp>
 #include <astia/common.hpp>
 
 // e500 exception plumbing.  vectors.S owns the assembly frame; this header is
 // the C++ view of it plus the handler registration used by the boot stage.
 namespace astia::arch::ppc {
-    /// Register image built by vectors.S.  Field order and size must match the
-    /// offsets in that file.
-    struct exception_frame {
-        u32 interrupted_stack;
-        u32 gpr0;
-        u32 exception;
-        u32 cr;
-        u32 lr;
-        u32 xer;
-        u32 gpr2;
-        u32 gpr3;
-        u32 gpr4;
-        u32 gpr5;
-        u32 gpr6;
-        u32 gpr7;
-        u32 gpr8;
-        u32 gpr9;
-        u32 gpr10;
-        u32 gpr11;
-        u32 gpr12;
-        u32 reserved[3];
-    };
-
     /// IVOR indices used by this port.
     enum class exception_number : u32 {
         critical_input      = 0,

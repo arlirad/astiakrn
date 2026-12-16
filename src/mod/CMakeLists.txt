@@ -15,6 +15,12 @@ elseif (ARCH STREQUAL "ppc64")
             --target=${ASTIA_TRIPLE} ${_astia_mod_cpu_flags}
             -nostdinc++ -isystem /usr/include/c++/16
             -isystem /usr/include/c++/16/x86_64-pc-linux-gnu)
+elseif (ARCH STREQUAL "ppc")
+    # The module compile below invokes the compiler driver directly (no CMake
+    # target plumbing), so the ppc target identity must be spelled out.
+    separate_arguments(_astia_mod_cpu_flags NATIVE_COMMAND "${ASTIA_CPU_FLAGS}")
+    set(_astia_mod_arch_flags --target=${ASTIA_TRIPLE} ${_astia_mod_cpu_flags}
+            -m${ASTIA_ENDIAN}-endian)
 elseif (CMAKE_CXX_COMPILER MATCHES "clang")
     # clang selects the target per invocation; the module custom command below
     # bypasses CMake's compiler launcher, so pass the triple explicitly.

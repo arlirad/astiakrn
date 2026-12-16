@@ -1,0 +1,117 @@
+#pragma once
+
+#include <astia/common.hpp>
+
+#include <concepts>
+
+// ppc32 syscall return image.  The Book E/EABI convention is: syscall number
+// in r0, arguments in r3..r8, return value in r3, resume point in SRR0/SRR1
+// and the interrupted stack in r1.  The layout is 22 words so it lines up
+// with the kernel's generic syscall_return prefix.
+namespace astia::arch {
+    class user_context;
+
+    /// Selects what the exit path does with the return image.
+    enum class return_mode : u32 {
+        ordinary  = 0,
+        signal    = 1,
+        sigreturn = 2,
+    };
+
+    /// Return-side register image of a ring-3 caller on ppc32.  The generic
+    /// code only selects a return path or adopts a signal context; the entry
+    /// owns the byte layout.
+    class syscall_return {
+        public:
+        static constexpr usz bytes = 22 * sizeof(u32);
+
+        void set_mode(return_mode mode) noexcept {
+            raw_.mode = static_cast<u32>(mode);
+        }
+
+        return_mode mode() const noexcept {
+            return static_cast<return_mode>(raw_.mode);
+        }
+
+        u64 stack_pointer() const noexcept {
+            return raw_.sp;
+        }
+
+        void set_resume_point(u64 srr0, u64 sp, u64 srr1) noexcept {
+            raw_.srr0 = static_cast<u32>(srr0);
+            raw_.sp   = static_cast<u32>(sp);
+            raw_.srr1 = static_cast<u32>(srr1);
+        }
+
+        void enter_signal(u64 handler, u64 stack, u64 signo, u64 info, u64 context,
+                          u64 restorer) noexcept {
+            raw_.mode   = static_cast<u32>(return_mode::signal);
+            raw_.gpr[0] = static_cast<u32>(signo);
+            raw_.gpr[1] = static_cast<u32>(info);
+            raw_.gpr[2] = static_cast<u32>(context);
+            raw_.gpr[3] = 0;
+            raw_.gpr[4] = 0;
+            raw_.gpr[5] = 0;
+            raw_.srr0   = static_cast<u32>(handler);
+            raw_.sp     = static_cast<u32>(stack);
+            raw_.srr1   = 0; // handler runs with the interrupted MSR
+
+            for (u32& value : raw_.callee) {
+                value = 0;
+            }
+
+            raw_.lr = static_cast<u32>(restorer);
+        }
+
+        i64 restore_signal(const void* storage) noexcept {
+            if (storage == nullptr)
+                return -1;
+
+            raw_      = *static_cast<const layout*>(storage);
+            raw_.mode = static_cast<u32>(return_mode::sigreturn);
+
+            return static_cast<i64>(static_cast<i32>(raw_.gpr[0]));
+        }
+
+        private:
+        struct layout {
+            u32 mode;
+            u32 gpr[6];     ///< r3..r8 (return value / syscall arguments).
+            u32 srr0;       ///< Interrupted NIP.
+            u32 srr1;       ///< Interrupted MSR.
+            u32 sp;         ///< Interrupted r1.
+            u32 callee[10]; ///< r14..r23.
+            u32 lr;
+            u32 cr;
+        };
+
+        static_assert(sizeof(layout) == bytes);
+
+        layout raw_{};
+
+        friend user_context caller_image(const syscall_return& image, u64, u64, u64, u64,
+                                         u64, u64, u64);
+        friend void capture_signal_context(void* storage, const syscall_return& image,
+                                           i64 result, u32 blocked, bool alt_stack);
+        friend void syscall_entry_capture(syscall_return& image, const u64* args,
+                                          u64 srr0, u64 srr1, u64 sp, const u64* callee,
+                                          u64 lr, u64 cr);
+        friend void syscall_entry_return(syscall_return& image, u64* args, u64& srr0,
+                                         u64& srr1, u64& sp, u64* callee, u64& lr,
+                                         u64& cr, i64 result);
+    };
+
+    static_assert(sizeof(syscall_return) == syscall_return::bytes);
+
+    template <typename Image>
+    concept syscall_return_image = requires(Image image) {
+        { image.set_mode(return_mode::ordinary) };
+        { image.mode() } -> std::same_as<return_mode>;
+        { image.stack_pointer() } -> std::convertible_to<u64>;
+        { image.set_resume_point(u64{}, u64{}, u64{}) };
+        { image.enter_signal(u64{}, u64{}, u64{}, u64{}, u64{}, u64{}) };
+        { image.restore_signal(static_cast<const void*>(nullptr)) } -> std::same_as<i64>;
+    };
+
+    static_assert(syscall_return_image<syscall_return>);
+} // namespace astia::arch

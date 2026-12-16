@@ -1,0 +1,591 @@
+// ppc32 architecture port for the generic kernel graph.
+//
+// Implements the context, CPU, platform, layout, MMIO and timer contracts on
+// Book E (e500).  Translation is the software-managed TLB in tlb.cpp and
+// page_map.cpp; interrupts are the decrementer; the console platform lives in
+// plat/ppc-e500.
+#include <astia/arch/context.hpp>
+#include <astia/arch/cpu.hpp>
+#include <astia/arch/cpu_mask.hpp>
+#include <astia/arch/interrupts.hpp>
+#include <astia/arch/layout.hpp>
+#include <astia/arch/mmio.hpp>
+#include <astia/arch/platform.hpp>
+#include <astia/arch/signal.hpp>
+#include <astia/arch/syscall_image.hpp>
+#include <astia/arch/timer.hpp>
+#include <astia/arch/tls.hpp>
+#include <astia/atomic.hpp>
+#include <astia/log.hpp>
+#include <astia/mm/heap.hpp>
+
+#include "context.hpp"
+#include "cpu.hpp"
+#include "exception.hpp"
+#include "timer.hpp"
+#include "user_image.hpp"
+
+namespace astia::arch {
+    const char* machine_name() {
+        return "powerpc";
+    }
+
+    // ppc32 ELF TLS is not implemented in M1.  Returning 0 selects the
+    // variant-II reading (no positive offset from the thread pointer) so no
+    // caller adds a bogus displacement to its thread pointer; the loader
+    // still owns the real placement when user mode lands.
+    u64 tls_thread_pointer_offset() {
+        return 0;
+    }
+
+    namespace platform {
+        u32 online_cpu_count() {
+            return 1;
+        }
+
+        void debug_exit(u32 status) {
+            (void) status;
+
+            // ppce500 has no debug-exit device wired into this port; the exit
+            // status cannot be reported, so park instead of pretending.  The
+            // panic text is still pending in the log buffer at this point,
+            // so drain it to the console before parking.
+            astia::log::flush();
+
+            cpu::nointerrupts();
+            cpu::halt();
+        }
+    } // namespace platform
+
+    namespace {
+        constexpr u32 max_cpus = platform::max_cpu_count;
+
+        /// Per-CPU state the scheduler contract reads.  The e500 port runs on
+        /// one CPU in M1; the array keeps the SMP contract shape.
+        struct per_cpu {
+            volatile u32       interrupt_depth = 0;
+            astia::atomic<u32> reschedule_pending{0};
+            volatile bool      should_yield     = false;
+            u32                kernel_stack_top = 0;
+        };
+
+        per_cpu            cpus[max_cpus]{};
+        cpu_mask           online_targets;
+        astia::atomic<u32> scheduler_online{0};
+        u32                current_cpu = 0;
+
+        per_cpu& local() {
+            return cpus[current_cpu];
+        }
+
+        // Decrementer tick service.  One periodic tick drives the generic
+        // timer hook; arm_next_event can shorten the next expiry but the
+        // periodic service re-arms on every interrupt.
+        constexpr u32 tick_hz = 100;
+
+        volatile u64 tick_count  = 0;
+        u32          tick_reload = 0;
+        bool         timer_armed = false;
+        timer_hook   tick_hook   = nullptr;
+
+        void decrementer_handler(ppc::exception_frame&) {
+            tick_count = tick_count + 1;
+
+            ppc::timer::acknowledge(tick_reload);
+
+            if (tick_hook != nullptr)
+                tick_hook(false);
+        }
+
+        /// Convert a timebase delta to nanoseconds without overflowing the
+        /// 64-bit intermediate: split the delta into whole seconds first.
+        u64 delta_to_ns(u64 ticks, u32 frequency) {
+            if (frequency == 0)
+                return 0;
+
+            const u64 seconds     = ticks / frequency;
+            const u64 remainder   = ticks % frequency;
+            const u64 nanoseconds = 1000000000ull;
+
+            return seconds * nanoseconds + (remainder * nanoseconds) / frequency;
+        }
+    } // namespace
+
+    bool init_scheduler() {
+        per_cpu& self = local();
+
+        self.interrupt_depth = 0;
+
+        self.reschedule_pending.store(0, memory_order::release);
+
+        self.should_yield     = false;
+        self.kernel_stack_top = 0;
+
+        scheduler_online.store(1, memory_order::release);
+
+        return true;
+    }
+
+    // ---- Context ---------------------------------------------------------
+
+    namespace {
+        constexpr u32 context_pool_size = 8;
+
+        context context_pool[context_pool_size]{};
+        bool    context_pool_used[context_pool_size]{};
+    } // namespace
+
+    extern "C" void astia_ppc_context_bootstrap();
+
+    context* context_create() {
+        if (mm::heap::ready()) {
+            if (context* value = new context{})
+                return value;
+        }
+
+        for (u32 index = 0; index < context_pool_size; ++index) {
+            if (!context_pool_used[index]) {
+                context_pool_used[index] = true;
+                context_pool[index]      = context{};
+
+                return &context_pool[index];
+            }
+        }
+
+        return nullptr;
+    }
+
+    bool context_prepare_kernel_entry(context* value, u64 stack_top, u64 entry,
+                                      u64 argument) {
+        if (value == nullptr || stack_top == 0 || entry == 0 || (stack_top & 15u) != 0)
+            return false;
+
+        *value = context{};
+
+        value->gpr[0] = static_cast<u32>(entry);
+        value->gpr[1] = static_cast<u32>(argument);
+        value->sp     = static_cast<u32>(stack_top);
+        value->lr     = reinterpret_cast<u32>(&astia_ppc_context_bootstrap);
+        value->msr    = ppc::read_msr() & ~ppc::msr_external_interrupt;
+
+        return true;
+    }
+
+    bool context_prepare_kernel(context* value, u64 stack_top, u64 entry) {
+        return context_prepare_kernel_entry(value, stack_top, entry, 0);
+    }
+
+    void context_set_fs_base(context* value, u64 fs_base) {
+        if (value != nullptr)
+            value->tls = static_cast<u32>(fs_base);
+    }
+
+    bool context_prepare_user(context*, u64, u64, u64, u64) {
+        // User mode (MSR[PR], TLB PID isolation, rfi entry) is not part of M1.
+        return false;
+    }
+
+    bool context_prepare_user_start(context*, u64, u64, u64, u64, u64, u64) {
+        return false;
+    }
+
+    bool context_prepare_fork(context*, u64, const user_context*) {
+        return false;
+    }
+
+    void context_destroy(context* value) {
+        for (u32 index = 0; index < context_pool_size; ++index) {
+            if (&context_pool[index] == value) {
+                context_pool_used[index] = false;
+                context_pool[index]      = context{};
+
+                return;
+            }
+        }
+
+        delete value;
+    }
+
+    // ---- User images -----------------------------------------------------
+
+    namespace {
+        static_assert(sizeof(ppc::user_image) <= max_user_context_bytes);
+
+        constexpr u32 msr_problem_state = 1u << 17;
+    } // namespace
+
+    usz user_context_bytes() {
+        return sizeof(ppc::user_image);
+    }
+
+    u64 user_context::stack_pointer() const noexcept {
+        return static_cast<const ppc::user_image*>(data())->sp;
+    }
+
+    u64 user_resume_flags() {
+        // rfi to user mode with interrupts open.
+        return msr_problem_state | ppc::msr_external_interrupt;
+    }
+
+    user_context caller_image(const syscall_return& image, u64 r3, u64 r4, u64 r5, u64 r6,
+                              u64 r7, u64 r8, u64 fs_base) {
+        (void) fs_base;
+
+        user_context result;
+
+        auto& out = *static_cast<ppc::user_image*>(result.data());
+
+        out.mode   = image.raw_.mode;
+        out.gpr[0] = static_cast<u32>(r3);
+        out.gpr[1] = static_cast<u32>(r4);
+        out.gpr[2] = static_cast<u32>(r5);
+        out.gpr[3] = static_cast<u32>(r6);
+        out.gpr[4] = static_cast<u32>(r7);
+        out.gpr[5] = static_cast<u32>(r8);
+        out.srr0   = image.raw_.srr0;
+        out.srr1   = image.raw_.srr1;
+        out.sp     = image.raw_.sp;
+
+        for (u32 index = 0; index < 10; ++index) {
+            out.callee[index] = image.raw_.callee[index];
+        }
+
+        out.lr = image.raw_.lr;
+        out.cr = image.raw_.cr;
+
+        return result;
+    }
+
+    // ---- Layout ----------------------------------------------------------
+
+    // ppc32 runs a unified 32-bit effective-address space: kernel and user
+    // share the range and are separated by translation space/PID, not by a
+    // canonical split.  The kernel image is linked at 0x01000000 and the early
+    // TLB1 windows identity-map what the kernel touches.
+    const u64 kernel_base      = 0;
+    const u64 image_base       = 0x01000000ull;
+    const u64 recursive_base   = 0;
+    const u64 direct_map_limit = 0;
+
+    // ---- MMIO ------------------------------------------------------------
+
+    namespace {
+        constexpr usz max_mmio_reservations = 64;
+        constexpr u64 page_bytes            = 4096;
+
+        struct mmio_reservation {
+            u64  base            = 0;
+            u64  size            = 0;
+            u64  virtual_address = 0;
+            bool used            = false;
+        };
+
+        mmio_reservation reservations[max_mmio_reservations]{};
+
+        bool ranges_overlap(u64 first, u64 first_size, u64 second, u64 second_size) {
+            return first < second + second_size && second < first + first_size;
+        }
+    } // namespace
+
+    mmio_window_bounds mmio_window() {
+        return {0, 0};
+    }
+
+    mmio_window_bounds pci_high_window() {
+        return {0, 0};
+    }
+
+    bool write_combining_supported() {
+        return false;
+    }
+
+    mmio_conflict_status mmio_conflict_status_of(u64 base, u64 mapped_bytes) {
+        for (const mmio_reservation& reservation : reservations) {
+            if (reservation.used &&
+                ranges_overlap(base, mapped_bytes, reservation.base, reservation.size))
+                return mmio_conflict_status::generic_owned;
+        }
+
+        return mmio_conflict_status::absent;
+    }
+
+    mmio_reserve_result mmio_reserve_generic(u64 base, u64 mapped_bytes,
+                                             u64 virtual_address) {
+        if (mapped_bytes == 0 || (base & (page_bytes - 1)) != 0 ||
+            (mapped_bytes & (page_bytes - 1)) != 0)
+            return mmio_reserve_result::invalid;
+
+        for (const mmio_reservation& reservation : reservations) {
+            if (reservation.used &&
+                ranges_overlap(base, mapped_bytes, reservation.base, reservation.size))
+                return mmio_reserve_result::busy;
+        }
+
+        for (mmio_reservation& reservation : reservations) {
+            if (!reservation.used) {
+                reservation = {base, mapped_bytes, virtual_address, true};
+
+                return mmio_reserve_result::ok;
+            }
+        }
+
+        return mmio_reserve_result::full;
+    }
+
+    bool mmio_release_generic(u64 virtual_address, u64 mapped_bytes) {
+        for (mmio_reservation& reservation : reservations) {
+            if (reservation.used && reservation.virtual_address == virtual_address &&
+                reservation.size == mapped_bytes) {
+                reservation = {};
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    bool pci_mmio_map(u64 physical, u64 size, bool, pci_mmio_mapping& mapping) {
+        if (size == 0 || (physical & (page_bytes - 1)) != 0 ||
+            (size & (page_bytes - 1)) != 0)
+            return false;
+
+        page_map* map = kernel_page_map();
+
+        if (map == nullptr || !map->valid())
+            return false;
+
+        for (u64 address = physical; address < physical + size; address += page_bytes) {
+            if (!map->map_4k(address, address, mmio_device_page_flags()))
+                return false;
+        }
+
+        mapping = {physical, physical, physical, size};
+
+        return true;
+    }
+
+    void pci_mmio_unmap(u64 virtual_address, u64 size) {
+        page_map* map = kernel_page_map();
+        if (map == nullptr)
+            return;
+
+        for (u64 address = virtual_address; address < virtual_address + size;
+             address += page_bytes) {
+            (void) map->unmap(address);
+        }
+    }
+
+    // ---- CPU -------------------------------------------------------------
+
+    void cpu::halt() {
+        while (true) {
+            asm volatile("nop");
+        }
+    }
+
+    void cpu::interrupts() {
+        ppc::timer::enable_external_interrupt();
+    }
+
+    void cpu::nointerrupts() {
+        ppc::timer::disable_external_interrupt();
+    }
+
+    void cpu::relax() noexcept {
+        asm volatile("nop");
+    }
+
+    void cpu::flush_write_combining() noexcept {
+        asm volatile("msync" : : : "memory");
+    }
+
+    void cpu::store_fence() noexcept {
+        asm volatile("msync" : : : "memory");
+    }
+
+    void cpu::full_fence() noexcept {
+        asm volatile("msync" : : : "memory");
+    }
+
+    bool cpu::check_interrupts() {
+        return (ppc::read_msr() & ppc::msr_external_interrupt) != 0;
+    }
+
+    void cpu::set_kernel_stack(u64 stack_top) {
+        local().kernel_stack_top = static_cast<u32>(stack_top);
+    }
+
+    void cpu::interrupt_enter() {
+        per_cpu& state = local();
+
+        state.interrupt_depth = state.interrupt_depth + 1;
+    }
+
+    void cpu::interrupt_exit() {
+        per_cpu& state = local();
+
+        if (state.interrupt_depth != 0)
+            state.interrupt_depth = state.interrupt_depth - 1;
+
+        if (state.interrupt_depth == 0 &&
+            state.reschedule_pending.exchange(0, memory_order::acq_rel) != 0)
+            state.should_yield = true;
+    }
+
+    bool cpu::in_interrupt() {
+        return local().interrupt_depth != 0;
+    }
+
+    bool cpu::consume_should_yield() {
+        per_cpu& state = local();
+
+        const bool value = state.should_yield;
+
+        state.should_yield = false;
+
+        return value;
+    }
+
+    void cpu::request_reschedule() {
+        request_local_reschedule();
+    }
+
+    void cpu::note_online(u32 cpu_index) {
+        online_targets.set(cpu_index);
+    }
+
+    void cpu::note_offline(u32 cpu_index) {
+        online_targets.clear(cpu_index);
+    }
+
+    void cpu::request_local_reschedule() {
+        local().reschedule_pending.store(1, memory_order::release);
+    }
+
+    bool cpu::consume_reschedule() {
+        return local().reschedule_pending.exchange(0, memory_order::acq_rel) != 0;
+    }
+
+    u32 cpu::current_index() {
+        return current_cpu;
+    }
+
+    // ---- Interrupts ------------------------------------------------------
+
+    bool init_interrupts() {
+        if (timer_armed)
+            return true;
+
+        const u32 frequency = ppc::timer::frequency();
+        if (frequency == 0)
+            return false;
+
+        ppc::install_vectors();
+        ppc::set_handler(static_cast<u32>(ppc::exception_number::decrementer),
+                         decrementer_handler);
+
+        tick_reload = frequency / tick_hz;
+        if (tick_reload == 0)
+            return false;
+
+        ppc::timer::acknowledge(tick_reload);
+        ppc::timer::enable_decrementer();
+
+        timer_armed = true;
+
+        return true;
+    }
+
+    void load_interrupts() {
+        ppc::timer::enable_external_interrupt();
+    }
+
+    u64 breakpoint_hits() {
+        return 0;
+    }
+
+    bool register_user_fault_handler(user_fault_handler) {
+        return false;
+    }
+
+    bool register_user_fault_signal_handler(user_fault_signal_handler) {
+        return false;
+    }
+
+    // ---- Timer -----------------------------------------------------------
+
+    u64 timer_ticks() {
+        return tick_count;
+    }
+
+    u32 timer_hz() {
+        return timer_armed ? tick_hz : 0;
+    }
+
+    u64 timer_ns() {
+        const u32 frequency = ppc::timer::frequency();
+
+        return delta_to_ns(ppc::timer::timebase(), frequency);
+    }
+
+    u32 timer_resolution_ns() {
+        const u32 frequency = ppc::timer::frequency();
+        if (frequency == 0)
+            return 0;
+
+        return (1000000000u + frequency - 1) / frequency;
+    }
+
+    void arm_next_event(u64 deadline_ns) {
+        if (!timer_armed || deadline_ns == 0)
+            return;
+
+        const u64 now = timer_ns();
+
+        if (deadline_ns <= now) {
+            ppc::timer::set_decrementer(1);
+
+            return;
+        }
+
+        const u32 frequency = ppc::timer::frequency();
+        const u64 delta_ns  = deadline_ns - now;
+        const u64 whole     = delta_ns / 1000000000ull;
+        const u64 fraction  = delta_ns % 1000000000ull;
+        const u64 delta_ticks =
+            whole * frequency + (fraction * frequency) / 1000000000ull;
+
+        const u32 current = ppc::timer::decrementer();
+        const u32 wanted  = delta_ticks == 0              ? 1
+                            : delta_ticks > 0x7fffffffull ? 0x7fffffffu
+                                                          : static_cast<u32>(delta_ticks);
+
+        if (current == 0 || wanted < current)
+            ppc::timer::set_decrementer(wanted);
+    }
+
+    timer_source current_timer_source() {
+        return timer_source::generic;
+    }
+
+    bool register_timer_hook(timer_hook hook) {
+        if (tick_hook != nullptr && tick_hook != hook)
+            return false;
+
+        tick_hook = hook;
+
+        return true;
+    }
+} // namespace astia::arch
+
+namespace astia::arch {
+    extern "C" void astia_ppc_context_start(void (*function)(void*), void* argument) {
+        if (function != nullptr)
+            function(argument);
+    }
+
+    extern "C" void astia_ppc_context_returned() {
+        cpu::halt();
+    }
+} // namespace astia::arch

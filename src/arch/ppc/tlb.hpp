@@ -30,6 +30,23 @@ namespace astia::arch::ppc::tlb {
     bool map_region(u64 effective, u64 physical, u64 size, bool device,
                     bool address_space_one = true);
 
+    /// One installed TLB1 window, as recorded when it was written.
+    struct mapping {
+        u64  effective = 0;
+        u64  physical  = 0;
+        u64  size      = 0;
+        bool device    = false;
+    };
+
+    /// Find the installed TLB1 window covering `effective`.  The software
+    /// registry mirrors the hardware entries the port wrote itself.
+    bool lookup(u64 effective, mapping& result);
+
+    /// Invalidate the exact window starting at `effective`.  A window that is
+    /// only covered by a larger entry cannot be split here; the caller gets
+    /// false instead of a silently wrong translation.
+    bool unmap(u64 effective);
+
     /// TLB1 entries installed so far.
     u32 used_entries();
 
