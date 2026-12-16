@@ -36,10 +36,12 @@ namespace astia::arch::mips {
         if (root_ == 0)
             return nullptr;
 
-        auto*     l1       = table(root_);
+        auto* l1 = table(root_);
+
         const u32 l1_index = static_cast<u32>(virtual_address >> level1_index_shift) &
                              (level1_entries - 1);
-        u64&      l1_entry = l1[l1_index];
+
+        u64& l1_entry = l1[l1_index];
 
         if ((l1_entry & pte_present) != 0)
             return table(l1_entry & pte_physical_mask);
@@ -48,7 +50,6 @@ namespace astia::arch::mips {
             return nullptr;
 
         const u64 l2_physical = allocator_.allocate(allocator_.context);
-
         if (l2_physical == 0)
             return nullptr;
 
@@ -71,7 +72,6 @@ namespace astia::arch::mips {
             return false;
 
         u64* l2 = level2(virtual_address, true);
-
         if (l2 == nullptr)
             return false;
 
@@ -94,7 +94,6 @@ namespace astia::arch::mips {
             return false;
 
         u64* l2 = level2(virtual_address, true);
-
         if (l2 == nullptr)
             return false;
 
@@ -118,15 +117,18 @@ namespace astia::arch::mips {
 
         const u32 l1_index = static_cast<u32>(virtual_address >> level1_index_shift) &
                              (level1_entries - 1);
-        u64&      l1_entry = table(root_)[l1_index];
+
+        u64& l1_entry = table(root_)[l1_index];
 
         if ((l1_entry & pte_present) == 0)
             return false;
 
         const u64 l2_physical = l1_entry & pte_physical_mask;
-        auto*     l2          = table(l2_physical);
-        const u32 index       = static_cast<u32>(virtual_address >> level2_index_shift) &
-                                (level2_entries - 1);
+
+        auto* l2 = table(l2_physical);
+
+        const u32 index = static_cast<u32>(virtual_address >> level2_index_shift) &
+                          (level2_entries - 1);
 
         if ((l2[index] & pte_present) == 0)
             return false;
@@ -146,7 +148,6 @@ namespace astia::arch::mips {
     bool page_table::translate(u64 virtual_address, u64& physical_address,
                                u64& flags) const {
         const u64* l2 = level2(virtual_address);
-
         if (l2 == nullptr)
             return false;
 

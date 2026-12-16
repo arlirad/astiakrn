@@ -67,9 +67,8 @@ namespace astia::arch {
         }
 
         void release_state(paddr_t root) {
-            if (map_state* state = state_of(root)) {
+            if (map_state* state = state_of(root))
                 *state = map_state{};
-            }
         }
 
         bool identity_fits(vaddr_t virt, paddr_t phys) {
@@ -130,9 +129,11 @@ namespace astia::arch {
             if (offset == 0 && entry.pages == 1)
                 return true;
 
-            const vaddr_t    base  = entry.base;
-            const paddr_t    phys  = entry.phys;
-            const u64        pages = entry.pages;
+            const vaddr_t base = entry.base;
+            const paddr_t phys = entry.phys;
+
+            const u64 pages = entry.pages;
+
             const page_flags flags = entry.flags;
 
             const u64 before = offset / page_bytes;
@@ -144,7 +145,6 @@ namespace astia::arch {
 
             if (before != 0) {
                 extent* left = append_extent(state);
-
                 if (left == nullptr)
                     return false;
 
@@ -153,7 +153,6 @@ namespace astia::arch {
 
             if (after != 0) {
                 extent* right = append_extent(state);
-
                 if (right == nullptr)
                     return false;
 
@@ -192,12 +191,12 @@ namespace astia::arch {
 
     page_map page_map::create(const page_map* parent) {
         map_state* state = alloc_state();
-
         if (state == nullptr)
             return page_map{};
 
-        const usz     index = static_cast<usz>(state - states);
-        const paddr_t root  = reinterpret_cast<paddr_t>(&root_markers[index]);
+        const usz index = static_cast<usz>(state - states);
+
+        const paddr_t root = reinterpret_cast<paddr_t>(&root_markers[index]);
 
         state->parent = parent;
 
@@ -210,7 +209,6 @@ namespace astia::arch {
                         continue;
 
                     extent* copy = append_extent(*state);
-
                     if (copy == nullptr)
                         break;
 
@@ -248,7 +246,6 @@ namespace astia::arch {
             return false;
 
         extent* entry = append_extent(*state);
-
         if (entry == nullptr)
             return false;
 
@@ -268,7 +265,6 @@ namespace astia::arch {
             return false;
 
         extent* entry = append_extent(*state);
-
         if (entry == nullptr)
             return false;
 
@@ -284,7 +280,6 @@ namespace astia::arch {
             return false;
 
         extent* entry = find_extent(*state, virt);
-
         if (entry == nullptr)
             return false;
 
@@ -317,7 +312,6 @@ namespace astia::arch {
             return false;
 
         extent* entry = find_extent(*state, virt);
-
         if (entry == nullptr)
             return false;
 
@@ -331,7 +325,6 @@ namespace astia::arch {
 
     paddr_t page_map::translate(vaddr_t virt) const {
         map_state* state = state_of(_root);
-
         if (state != nullptr) {
             if (extent* entry = find_extent(*state, virt))
                 return entry->phys + (virt - entry->base);
@@ -345,7 +338,6 @@ namespace astia::arch {
 
     bool page_map::writable(vaddr_t virt) const {
         map_state* state = state_of(_root);
-
         if (state != nullptr) {
             if (extent* entry = find_extent(*state, virt))
                 return has_flag(entry->flags, page_flags::writable);
@@ -356,7 +348,6 @@ namespace astia::arch {
 
     bool page_map::user_accessible(vaddr_t virt) const {
         map_state* state = state_of(_root);
-
         if (state != nullptr) {
             if (extent* entry = find_extent(*state, virt))
                 return has_flag(entry->flags, page_flags::user);
@@ -367,7 +358,6 @@ namespace astia::arch {
 
     bool page_map::executable(vaddr_t virt) const {
         map_state* state = state_of(_root);
-
         if (state != nullptr) {
             if (extent* entry = find_extent(*state, virt))
                 return !has_flag(entry->flags, page_flags::no_execute);
