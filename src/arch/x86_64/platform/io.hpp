@@ -5,10 +5,11 @@
 #include <astia/dev/capabilities.hpp>
 
 #include "x86/io.hpp"
+#include "x86/msr.hpp"
 
 // Port I/O and MSR primitives shared by the x86_64 device drivers (pic, pit,
-// lapic).  The raw port instructions live once in src/arch/x86-common; this
-// header re-exports them under the x86_64 spelling and adds the MSR half.
+// lapic).  The raw port instructions and the MSR accessors live once in
+// src/arch/x86-common; this header re-exports them under the x86_64 spelling.
 
 namespace astia::arch::x86_64 {
     using x86::inb;
@@ -18,22 +19,8 @@ namespace astia::arch::x86_64 {
     using x86::outb;
     using x86::outl;
     using x86::outw;
-
-    inline u64 rdmsr(u64 msr) {
-        u32 lo = 0;
-        u32 hi = 0;
-
-        asm volatile("rdmsr" : "=a"(lo), "=d"(hi) : "c"(msr));
-
-        return (static_cast<u64>(hi) << 32) | lo;
-    }
-
-    inline void wrmsr(u64 msr, u64 value) {
-        const u32 lo = static_cast<u32>(value);
-        const u32 hi = static_cast<u32>(value >> 32);
-
-        asm volatile("wrmsr" : : "a"(lo), "d"(hi), "c"(msr));
-    }
+    using x86::rdmsr;
+    using x86::wrmsr;
 } // namespace astia::arch::x86_64
 
 namespace astia::arch::x86_64 {
