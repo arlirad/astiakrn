@@ -141,7 +141,7 @@ namespace astia::fs {
                 if (current.key == nullptr && current.length == 0)
                     return false;
 
-                if (current.key != nullptr &&
+                if (current.key != nullptr && current.prefix == prefix &&
                     equal(current.key, current.length, key, length)) {
                     value = current.value;
 
