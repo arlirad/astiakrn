@@ -1,3 +1,4 @@
+#include <astia/core/resume_queue.hpp>
 #include <astia/fs.hpp>
 #include <astia/mm/heap.hpp>
 
@@ -162,7 +163,7 @@ ASTIA_TEST(pipe_blocking_small_write_parks_without_writing_partial_bytes) {
         ASTIA_CHECK(drained[i] == 0x11);
     }
 
-    endpoints.value.write->parent()->pending().service();
+    astia::core::drain_resumes();
 
     ASTIA_CHECK(pending.done());
     ASTIA_CHECK(!pending.failed());
@@ -365,7 +366,7 @@ ASTIA_TEST(pipe_blocking_read_parks_until_writer_publishes) {
     ASTIA_CHECK(fill(*endpoints.value.write, record, sizeof record) ==
                 static_cast<astia::i64>(sizeof record));
 
-    endpoints.value.read->parent()->pending().service();
+    astia::core::drain_resumes();
 
     ASTIA_CHECK(pending.done());
     ASTIA_CHECK(!pending.failed());

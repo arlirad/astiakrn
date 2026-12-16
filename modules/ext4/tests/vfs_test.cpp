@@ -391,6 +391,31 @@ ASTIA_TEST(ext4_vfs_mount_read_stat_readdir_and_lifetime) {
     ASTIA_CHECK(astia::fs::unmount_type("/tmp/ext4") == 0);
 }
 
+ASTIA_TEST(block_device_file_unaligned_read_does_not_reenter_the_cache) {
+    initialize_runtime();
+    mount_fixture(fake_device, fake_file);
+
+    auto device = astia::fs::open("/dev/fake-ext4", ASTIA_AIO_O_RDONLY);
+
+    ASTIA_CHECK(device.get() != nullptr);
+
+    if (!device)
+        return;
+
+    // Unaligned to the 512-byte device block: this goes through the shared
+    // cache's coroutine merge, whose own block read must reach the raw
+    // transfer instead of re-entering the synchronous cache at the bottom of
+    // the submit path (which would spin on the busy entry it just created).
+    u8 probe[100]{};
+
+    ASTIA_CHECK(device->read(probe, sizeof probe, 100) ==
+                static_cast<long>(sizeof probe));
+
+    device = {};
+
+    ASTIA_CHECK(astia::fs::unmount_type("/tmp/ext4") == 0);
+}
+
 ASTIA_TEST(ext4_vfs_async_mount_reads_superblock) {
     initialize_runtime();
     mount_fixture(fake_device, fake_file);

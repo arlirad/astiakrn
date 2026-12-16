@@ -4,8 +4,10 @@
 #include <astia/atomic.hpp>
 #include <astia/core/completion.hpp>
 #include <astia/core/spinlock.hpp>
+#include <astia/core/wait_queue.hpp>
 #include <astia/fs/socket.hpp>
 #include <astia/init.hpp>
+#include <astia/mapping.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/mm/shweak.hpp>
 #include <astia/resource_limits.hpp>
@@ -32,6 +34,20 @@ namespace astia::fs {
             return side == socket_side_first ? socket_side_second : socket_side_first;
         }
 
+        /// Credentials of the calling process, captured when a connection is
+        /// established so SO_PEERCRED keeps reporting them later.
+        astia_ucred current_credentials() {
+            astia_ucred cred{};
+
+            if (auto* process = proc::current_process()) {
+                cred.pid = static_cast<i32>(raw_id(process->pid()));
+                cred.uid = process->euid();
+                cred.gid = process->egid();
+            }
+
+            return cred;
+        }
+
         struct datagram {
             u32                     len{};
             astia_sockaddr          from{};
@@ -40,9 +56,10 @@ namespace astia::fs {
         };
 
         struct channel {
-            u8   data[socket_side_count][socket_stream_capacity_bytes]{};
-            u32  head[socket_side_count]{}, tail[socket_side_count]{};
-            bool closed[socket_side_count]{}, shut_rd[socket_side_count]{},
+            astia_ucred cred[socket_side_count]{};
+            u8          data[socket_side_count][socket_stream_capacity_bytes]{};
+            u32         head[socket_side_count]{}, tail[socket_side_count]{};
+            bool        closed[socket_side_count]{}, shut_rd[socket_side_count]{},
                 shut_wr[socket_side_count]{};
             mm::shptr<unix_control> control[socket_side_count]
                                            [socket_control_queue_capacity];
@@ -52,35 +69,6 @@ namespace astia::fs {
         };
 
         class unix_file;
-
-        enum { accept_waiter_limit = 8 };
-
-        enum class accept_waiter_state : u8 {
-            free,
-            waiting,
-            delivering,
-        };
-
-        struct accept_waiter {
-            accept_waiter*        next = nullptr;
-            core::completion<u8>  done{};
-            core::completion<u8>* wake  = nullptr;
-            u32                   refs  = 0;
-            accept_waiter_state   state = accept_waiter_state::free;
-        };
-
-        class accept_scope final {
-            public:
-            accept_scope(unix_file& owner, accept_waiter* value);
-            ~accept_scope();
-
-            accept_scope(const accept_scope&)            = delete;
-            accept_scope& operator=(const accept_scope&) = delete;
-
-            private:
-            unix_file*     _owner = nullptr;
-            accept_waiter* _value = nullptr;
-        };
 
         bool path(const astia_sockaddr& a, char* out) {
             if (a.family != AF_UNIX || a.len < 3 || a.len > sizeof(a.data) + 2)
@@ -129,14 +117,13 @@ namespace astia::fs {
             core::task<i64>     sendmsg(span<const u8>                 data,
                                         const astia_sockaddr*          destination,
                                         const mm::shptr<unix_control>& control,
-                                        core::cltoken                  token = {},
+                                        const ip_pktinfo& ip, core::cltoken token = {},
                                         bool nonblock = false) override;
             core::task<message> recvmsg(span<u8> data, core::cltoken token = {}) override;
 
             optional<readable&> as_readable() override;
             optional<writable&> as_writable() override;
             optional<pollable&> as_pollable() override;
-            long                submit(io::request& request) override;
 
             private:
             unix_file& _owner;
@@ -173,7 +160,6 @@ namespace astia::fs {
             optional<readable&> as_readable() override;
             optional<writable&> as_writable() override;
             optional<pollable&> as_pollable() override;
-            long                submit(io::request& request) override;
 
             private:
             unix_file& _owner;
@@ -226,26 +212,167 @@ namespace astia::fs {
                 return 0;
             }
 
-            core::task<i64> readv(span<const buffer> buffers, u64 offset,
-                                  core::cltoken token, bool nonblock) override {
-                return submit_readv(buffers, offset, token, nonblock);
+            /// One buffer of the readable path: wait for data or a datagram.
+            /// `include_empty` keeps a zero-length datagram receive meaningful.
+            core::task<i64> read_buffer_async(void* data, u32 length, bool include_empty,
+                                              core::cltoken token, bool nonblock) {
+                if (length == 0 && !include_empty)
+                    co_return i64{0};
+
+                while (true) {
+                    if (token.canceled())
+                        co_return error_t::ecanceled;
+
+                    const u64 generation = _waiters.generation();
+
+                    bool dgram = false;
+
+                    {
+                        core::spinlock_guard guard(_lock);
+
+                        dgram = _state == state::dgram;
+                    }
+
+                    if (dgram) {
+                        bool       consumed = false;
+                        const long n        = recv_dgram(
+                            astia::span<u8>(static_cast<u8*>(data), length), consumed);
+
+                        if (consumed)
+                            co_return static_cast<i64>(n);
+
+                        if (read_shut())
+                            co_return i64{0};
+
+                        if (nonblock)
+                            co_return error_t::eagain;
+                    }
+                    else {
+                        const long n = read_ready(data, length, 0);
+                        if (n > 0)
+                            co_return static_cast<i64>(n);
+
+                        if (n < 0)
+                            co_return error_from_errno(-n);
+
+                        if (stream_read_eof())
+                            co_return i64{0};
+
+                        if (nonblock)
+                            co_return error_t::eagain;
+                    }
+
+                    auto result = co_await _waiters.wait(POLLIN, generation, token);
+                    if (!result)
+                        co_return result.error;
+                }
             }
 
-            core::task<i64> writev(span<const buffer> buffers, u64 offset,
-                                   core::cltoken token, bool nonblock) override {
-                return submit_writev(buffers, offset, token, nonblock);
+            /// One buffer of the writable path: wait for space.  A datagram
+            /// sender reports a queued empty datagram as 0, while a stream
+            /// writer reports a full channel as 0 - only the latter waits.
+            core::task<i64> write_buffer_async(const void* data, u32 length,
+                                               const mm::shptr<unix_control>* control,
+                                               core::cltoken token, bool nonblock) {
+                while (true) {
+                    if (token.canceled())
+                        co_return error_t::ecanceled;
+
+                    const u64  generation = _waiters.generation();
+                    const bool dgram      = kind() == state::dgram;
+
+                    const long n = write_buffer(data, length, control);
+
+                    if (n > 0 || (dgram && n == 0))
+                        co_return static_cast<i64>(n);
+
+                    if (n < 0 && n != -EAGAIN)
+                        co_return error_from_errno(-n);
+
+                    if (nonblock)
+                        co_return error_t::eagain;
+
+                    auto result = co_await _waiters.wait(POLLOUT, generation, token);
+                    if (!result)
+                        co_return result.error;
+                }
+            }
+
+            core::task<i64> readv(span<const buffer> buffers, u64, core::cltoken token,
+                                  bool nonblock) override {
+                i64 total = 0;
+
+                for (usz i = 0; i < buffers.size(); ++i) {
+                    const buffer& entry = buffers[i];
+
+                    if (entry.length == 0)
+                        continue;
+
+                    const bool dgram = kind() == state::dgram;
+
+                    auto result = co_await read_buffer_async(
+                        entry.data, static_cast<u32>(entry.length), false, token,
+                        nonblock);
+
+                    if (!result) {
+                        if (total != 0)
+                            co_return total;
+
+                        co_return result.error;
+                    }
+
+                    total += result.value;
+
+                    // One datagram per buffer, like recv(); a short stream
+                    // read is the end of the vector.
+                    if (dgram || static_cast<u32>(result.value) < entry.length)
+                        break;
+                }
+
+                co_return total;
+            }
+
+            core::task<i64> writev(span<const buffer> buffers, u64, core::cltoken token,
+                                   bool nonblock) override {
+                i64 total = 0;
+
+                for (usz i = 0; i < buffers.size(); ++i) {
+                    const buffer& entry = buffers[i];
+
+                    if (entry.length == 0)
+                        continue;
+
+                    auto result = co_await write_buffer_async(
+                        entry.data, static_cast<u32>(entry.length), nullptr, token,
+                        nonblock);
+                    if (!result) {
+                        if (total != 0)
+                            co_return total;
+
+                        co_return result.error;
+                    }
+
+                    total += result.value;
+
+                    if (static_cast<u32>(result.value) < entry.length)
+                        break;
+                }
+
+                co_return total;
             }
 
             long read_ready(void* b, u32 n, u64) override {
-                state              kind;
-                mm::shptr<channel> channel;
-                u32                side;
+                state                kind;
+                mm::shptr<channel>   channel;
+                mm::shptr<unix_file> peer_owner;
+                u32                  side;
                 {
                     core::spinlock_guard guard(_lock);
 
-                    kind    = _state;
-                    channel = _ch;
-                    side    = _side;
+                    kind       = _state;
+                    channel    = _ch;
+                    side       = _side;
+                    peer_owner = _peer_owner;
                 }
                 if (kind == state::dgram) {
                     bool consumed = false;
@@ -297,6 +424,8 @@ namespace astia::fs {
                 // Readiness may synchronously resume a parked operation.  Never
                 // call into the AIO engine while the channel lock is held.
                 sys::io_device_ready_context(this);
+                notify(this);
+                notify(peer_owner.get());
                 return count;
             }
 
@@ -388,6 +517,8 @@ namespace astia::fs {
                 // As above, readiness callbacks must run after channel unlock.
                 if (peer_owner)
                     sys::io_device_ready_context(peer_owner.get());
+
+                notify(peer_owner.get());
 
                 return count;
             }
@@ -570,91 +701,6 @@ namespace astia::fs {
                 return result & (events | POLLERR | POLLHUP);
             }
 
-            long submit(io::request& r) override {
-                state              kind;
-                mm::shptr<channel> channel;
-                u32                side;
-                {
-                    core::spinlock_guard guard(_lock);
-
-                    kind    = _state;
-                    channel = _ch;
-                    side    = _side;
-                }
-                if (kind == state::dgram) {
-                    if (r.direction() == io::direction::output) {
-                        const auto* control =
-                            static_cast<const mm::shptr<unix_control>*>(r.call_context());
-
-                        const long n = send_dgram(
-                            astia::span<const u8>(static_cast<const u8*>(r.buffer()),
-                                                  r.length()),
-                            control != nullptr ? *control : mm::shptr<unix_control>{});
-
-                        // A full queue parks a blocking sender and fails a
-                        // non-blocking one; 0 is only a queued empty datagram.
-                        if (n == -EAGAIN && !r.nonblock()) {
-                            r.stage(1);
-
-                            return 0;
-                        }
-
-                        if (n == 0)
-                            r.complete(true);
-
-                        return n;
-                    }
-
-                    bool       consumed = false;
-                    const long n        = recv_dgram(
-                        astia::span<u8>(static_cast<u8*>(r.buffer()), r.length()),
-                        consumed);
-
-                    if (!consumed) {
-                        if (read_shut())
-                            r.complete(true);
-                        else if (r.nonblock())
-                            return -EAGAIN;
-                        else
-                            r.stage(1);
-                    }
-                    else if (n == 0) {
-                        r.complete(true);
-                    }
-
-                    return n;
-                }
-                if (r.length() == 0) {
-                    r.complete(true);
-
-                    return 0;
-                }
-                const bool input = r.direction() == io::direction::input;
-                long       n;
-                if (input)
-                    n = read_ready(r.buffer(), r.length(), 0);
-                else
-                    n = write_buffer(
-                        r.buffer(), r.length(),
-                        static_cast<const mm::shptr<unix_control>*>(r.call_context()));
-                bool read_eof = false;
-                if (channel) {
-                    core::spinlock_guard channel_guard(channel->lock);
-
-                    const u32 peer = socket_peer_side(side);
-
-                    read_eof = channel->closed[peer] || channel->shut_wr[peer] ||
-                               channel->shut_rd[side];
-                }
-                if (n == 0 && input && read_eof)
-                    r.complete(true);
-                else if (n == 0 && r.nonblock())
-                    return -EAGAIN;
-                else if (n == 0)
-                    r.stage(1);
-                return n;
-            }
-
             void duplicate(u32) override {
                 astia::atomic_ref<u32>(_opens).fetch_add(1u,
                                                          astia::memory_order::acq_rel);
@@ -670,8 +716,6 @@ namespace astia::fs {
                 if (astia::atomic_ref<u32>(_opens).fetch_sub(
                         1u, astia::memory_order::acq_rel) != 1)
                     return;
-
-                cancel_accept_waiters();
 
                 bool                 bound;
                 mm::shptr<unix_file> peer;
@@ -692,6 +736,8 @@ namespace astia::fs {
                     channel             = _ch;
                     side                = _side;
                 }
+                cancel_accept_waiters();
+
                 if (bound)
                     unregister_unix_path(this);
                 if (channel) {
@@ -705,6 +751,9 @@ namespace astia::fs {
 
                     if (peer)
                         sys::io_device_ready_context(peer.get());
+
+                    notify(peer.get());
+                    notify(this);
                 }
             }
 
@@ -793,6 +842,11 @@ namespace astia::fs {
                 core::spinlock_guard guard(_lock);
 
                 _dgram_target_owner = endpoint;
+
+                if (auto* target = static_cast<unix_file*>(endpoint.get())) {
+                    _peer_cred     = target->_owner_cred;
+                    _has_peer_cred = true;
+                }
             }
 
             void set_dgram_address() {
@@ -920,6 +974,9 @@ namespace astia::fs {
                     return -EBADF;
                 }
 
+                ch->cred[socket_side_first]  = current_credentials();
+                ch->cred[socket_side_second] = listener->_owner_cred;
+
                 attach(ch, socket_side_first, s);
                 s->attach(ch, socket_side_second, c_owner);
 
@@ -969,9 +1026,8 @@ namespace astia::fs {
                 if (queued < 0)
                     co_return queued;
 
-                buffer     entry{const_cast<u8*>(data.data()), data.size()};
-                const auto result = co_await submit_writev(
-                    span<const buffer>(&entry, 1), 0, token, nonblock, nullptr, true);
+                const auto result = co_await write_buffer_async(
+                    data.data(), static_cast<u32>(data.size()), nullptr, token, nonblock);
 
                 co_return result ? result.value : error_errno(result.error);
             }
@@ -987,10 +1043,8 @@ namespace astia::fs {
 
                 set_dgram_address();
 
-                buffer     entry{data.data(), data.size()};
-                const auto received = co_await submit_readv(span<const buffer>(&entry, 1),
-                                                            0, token, false, true);
-
+                const auto received = co_await read_buffer_async(
+                    data.data(), static_cast<u32>(data.size()), true, token, false);
                 if (!received) {
                     result.length = error_errno(received.error);
 
@@ -1021,12 +1075,9 @@ namespace astia::fs {
                 // (or a plain write) to pick up.
                 mm::shptr<unix_control> pending_control = control;
 
-                const bool dgram = kind() == state::dgram;
-
-                buffer     entry{const_cast<u8*>(data.data()), data.size()};
-                const auto result =
-                    co_await submit_writev(span<const buffer>(&entry, 1), 0, token,
-                                           nonblock, &pending_control, dgram);
+                const auto result = co_await write_buffer_async(
+                    data.data(), static_cast<u32>(data.size()), &pending_control, token,
+                    nonblock);
 
                 co_return result ? result.value : error_errno(result.error);
             }
@@ -1049,11 +1100,9 @@ namespace astia::fs {
                     co_return result;
                 }
 
-                buffer     entry{data.data(), data.size()};
                 const auto received =
-                    co_await submit_readv(span<const buffer>(&entry, 1), 0, token, false,
-                                          current == state::dgram);
-
+                    co_await read_buffer_async(data.data(), static_cast<u32>(data.size()),
+                                               current == state::dgram, token, false);
                 if (!received) {
                     result.length = error_errno(received.error);
 
@@ -1121,6 +1170,7 @@ namespace astia::fs {
                 }
 
                 sys::io_device_ready_context(target);
+                notify(target);
 
                 return static_cast<long>(payload.size());
             }
@@ -1174,6 +1224,8 @@ namespace astia::fs {
                 if (target_owner)
                     sys::io_device_ready_context(target_owner.get());
 
+                notify(target_owner.get());
+
                 return count;
             }
 
@@ -1181,10 +1233,45 @@ namespace astia::fs {
                         const mm::shptr<unix_file>& peer) {
                 core::spinlock_guard guard(_lock);
 
-                _ch         = c;
-                _side       = s;
-                _peer_owner = peer;
-                _state      = state::connected;
+                _ch            = c;
+                _side          = s;
+                _peer_owner    = peer;
+                _peer_cred     = c->cred[socket_peer_side(s)];
+                _has_peer_cred = true;
+                _state         = state::connected;
+            }
+
+            void set_owner_cred(astia_ucred cred) {
+                core::spinlock_guard guard(_lock);
+
+                _owner_cred = cred;
+            }
+
+            /// TIOCGWINSZ's socket cousin: report the credentials captured when
+            /// the connection was established.
+            long peer_cred(span<u8> value, u32& length) const {
+                core::spinlock_guard guard(_lock);
+
+                if (!_has_peer_cred)
+                    return -ENOTCONN;
+
+                length = sizeof(astia_ucred);
+
+                const u32 words[] = {static_cast<u32>(_peer_cred.pid), _peer_cred.uid,
+                                     _peer_cred.gid};
+
+                for (u32 word = 0; word < 3; ++word) {
+                    for (u32 byte = 0; byte < sizeof(u32); ++byte) {
+                        const u32 at = word * sizeof(u32) + byte;
+
+                        if (at >= value.size() || at >= length)
+                            break;
+
+                        value.data()[at] = static_cast<u8>(words[word] >> (byte * 8));
+                    }
+                }
+
+                return 0;
             }
 
             long reserve_connect() {
@@ -1239,6 +1326,38 @@ namespace astia::fs {
                 return _shut_rd;
             }
 
+            /// Whether a stream read that moved nothing is at end of file.
+            bool stream_read_eof() {
+                mm::shptr<channel> channel;
+
+                u32 side = 0;
+
+                {
+                    core::spinlock_guard guard(_lock);
+
+                    channel = _ch;
+                    side    = _side;
+                }
+
+                if (!channel)
+                    return false;
+
+                core::spinlock_guard guard(channel->lock);
+
+                const u32 peer = socket_peer_side(side);
+
+                return channel->closed[peer] || channel->shut_wr[peer] ||
+                       channel->shut_rd[side];
+            }
+
+            /// Wake coroutine readers and writers blocked on `value`.  Kept
+            /// beside the request readiness call it complements: poll and the
+            /// AIO readiness op still go through io_device_ready_context.
+            static void notify(unix_file* value) {
+                if (value != nullptr)
+                    value->_waiters.wake();
+            }
+
             void make_listener(u32 b) {
                 core::spinlock_guard guard(_lock);
 
@@ -1280,6 +1399,9 @@ namespace astia::fs {
 
                     sys::io_device_ready_context(this);
 
+                    notify(peer.get());
+                    notify(this);
+
                     return 0;
                 }
 
@@ -1298,6 +1420,9 @@ namespace astia::fs {
 
                 sys::io_device_ready_context(this);
 
+                notify(peer.get());
+                notify(this);
+
                 return 0;
             }
 
@@ -1315,6 +1440,7 @@ namespace astia::fs {
 
                 wake_accept_one();
                 sys::io_device_ready_context(this);
+                notify(this);
 
                 return true;
             }
@@ -1328,17 +1454,14 @@ namespace astia::fs {
                     co_return result;
                 }
 
-                core::completion<u8>* wake =
-                    token.source() != nullptr ? token.source()->wake_signal() : nullptr;
-
-                bool waited = false;
-
                 while (true) {
                     if (token.canceled()) {
                         result.fd = -ECANCELED;
 
                         co_return result;
                     }
+
+                    const u64 generation = _accept_waiters.generation();
 
                     auto*                current = proc::current_process();
                     mm::shptr<open_file> pending;
@@ -1372,6 +1495,11 @@ namespace astia::fs {
 
                             installed_fd = installed.value.value;
                         }
+                        else if (_closed) {
+                            result.fd = -ECANCELED;
+
+                            co_return result;
+                        }
                     }
 
                     if (pending) {
@@ -1384,51 +1512,9 @@ namespace astia::fs {
                         co_return result;
                     }
 
-                    accept_waiter* node = acquire_accept_waiter();
-                    if (!node) {
-                        result.fd = -EAGAIN;
-
-                        co_return result;
-                    }
-
-                    core::completion<u8>* signal = wake != nullptr ? wake : &node->done;
-
-                    if (wake != nullptr && waited) {
-                        if (!wake->rearm()) {
-                            release_accept_waiter(node);
-
-                            if (token.canceled()) {
-                                result.fd = -ECANCELED;
-
-                                co_return result;
-                            }
-
-                            continue;
-                        }
-
-                        if (token.canceled()) {
-                            release_accept_waiter(node);
-
-                            result.fd = -ECANCELED;
-
-                            co_return result;
-                        }
-                    }
-
-                    if (!arm_accept_waiter(node, signal)) {
-                        release_accept_waiter(node);
-
-                        continue;
-                    }
-
-                    if (wake != nullptr)
-                        waited = true;
-
-                    accept_scope scope(*this, node);
-
-                    const auto woke = co_await *signal;
-
-                    if (!woke.has_value) {
+                    const auto woke =
+                        co_await _accept_waiters.wait(POLLIN, generation, token);
+                    if (!woke) {
                         result.fd = -ECANCELED;
 
                         co_return result;
@@ -1436,129 +1522,22 @@ namespace astia::fs {
                 }
             }
 
-            accept_waiter* acquire_accept_waiter() {
-                core::spinlock_guard guard(_lock);
-
-                for (accept_waiter& value : _accept_waiters) {
-                    if (value.refs != 0)
-                        continue;
-
-                    new (&value.done) core::completion<u8>();
-
-                    value.next  = nullptr;
-                    value.wake  = &value.done;
-                    value.refs  = 1;
-                    value.state = accept_waiter_state::free;
-
-                    return &value;
-                }
-
-                return nullptr;
-            }
-
-            bool arm_accept_waiter(accept_waiter* value, core::completion<u8>* signal) {
-                core::spinlock_guard guard(_lock);
-
-                if (_queue_count != 0)
-                    return false;
-
-                value->next     = _accept_waiting;
-                value->wake     = signal;
-                _accept_waiting = value;
-                value->state    = accept_waiter_state::waiting;
-
-                return true;
-            }
-
-            void release_accept_waiter(accept_waiter* value) {
-                if (value == nullptr)
-                    return;
-
-                core::spinlock_guard guard(_lock);
-
-                if (value->refs == 0)
-                    return;
-
-                --value->refs;
-
-                if (value->refs != 0)
-                    return;
-
-                if (value->state == accept_waiter_state::waiting) {
-                    accept_waiter** link = &_accept_waiting;
-
-                    while (*link != nullptr) {
-                        if (*link == value) {
-                            *link = value->next;
-
-                            break;
-                        }
-
-                        link = &(*link)->next;
-                    }
-                }
-
-                value->next  = nullptr;
-                value->state = accept_waiter_state::free;
-            }
-
             void wake_accept_one() {
-                accept_waiter*        value  = nullptr;
-                core::completion<u8>* signal = nullptr;
-
-                {
-                    core::spinlock_guard guard(_lock);
-
-                    if (_accept_waiting == nullptr)
-                        return;
-
-                    value           = _accept_waiting;
-                    _accept_waiting = value->next;
-                    signal          = value->wake;
-
-                    value->next  = nullptr;
-                    value->state = accept_waiter_state::delivering;
-
-                    ++value->refs;
-                }
-
-                signal->complete_deferred(1);
-                release_accept_waiter(value);
+                _accept_waiters.wake(POLLIN);
             }
 
             void cancel_accept_waiters() {
-                accept_waiter* value = nullptr;
-
-                {
-                    core::spinlock_guard guard(_lock);
-
-                    value           = _accept_waiting;
-                    _accept_waiting = nullptr;
-
-                    for (accept_waiter* cursor = value; cursor != nullptr;
-                         cursor                = cursor->next) {
-                        cursor->state = accept_waiter_state::delivering;
-
-                        ++cursor->refs;
-                    }
-                }
-
-                while (value != nullptr) {
-                    accept_waiter* next = value->next;
-
-                    value->next = nullptr;
-
-                    value->wake->fail_deferred(error_t::ecanceled);
-                    release_accept_waiter(value);
-
-                    value = next;
-                }
+                _accept_waiters.wake();
             }
 
             private:
-            mm::shptr<channel>      _ch;
-            u32                     _side{};
-            mm::shptr<unix_file>    _peer_owner;
+            mm::shptr<channel>   _ch;
+            u32                  _side{};
+            mm::shptr<unix_file> _peer_owner;
+            /// Blocked readers and writers, woken by peer progress and by
+            /// shutdown/close.  Poll and the AIO readiness op still use the
+            /// request path.
+            core::wait_queue        _waiters;
             mutable core::spinlock  _lock;
             state                   _state{state::fresh};
             state                   _connect_resume{state::fresh};
@@ -1566,6 +1545,9 @@ namespace astia::fs {
             u32                     _backlog{};
             bool                    _bound{};
             mm::shptr<unix_file>    _dgram_target_owner;
+            astia_ucred             _owner_cred{};
+            astia_ucred             _peer_cred{};
+            bool                    _has_peer_cred{};
             astia_sockaddr          _dgram_out_value{};
             bool                    _dgram_out_pending{};
             mm::shptr<unix_control> _dgram_control_out;
@@ -1578,10 +1560,11 @@ namespace astia::fs {
             astia_sockaddr          _bound_addr{};
             mm::shptr<open_file>    _queue[socket_backlog_capacity]{};
             u32                     _queue_head{}, _queue_tail{}, _queue_count{};
-            accept_waiter           _accept_waiters[accept_waiter_limit]{};
-            accept_waiter*          _accept_waiting = nullptr;
-            u32                     _opens{1};
-            mm::shweak<unix_file>   _self;
+            /// Blocked accept() callers; woken by a queued connection and by
+            /// close (the loop then observes _closed).
+            core::wait_queue      _accept_waiters;
+            u32                   _opens{1};
+            mm::shweak<unix_file> _self;
 
             unix_dgram_view  _dgram_view{*this};
             unix_stream_view _stream_view{*this};
@@ -1599,10 +1582,6 @@ namespace astia::fs {
             return _owner.as_pollable();
         }
 
-        long unix_dgram_view::submit(io::request& request) {
-            return _owner.submit(request);
-        }
-
         optional<readable&> unix_stream_view::as_readable() {
             return _owner.as_readable();
         }
@@ -1613,18 +1592,6 @@ namespace astia::fs {
 
         optional<pollable&> unix_stream_view::as_pollable() {
             return _owner.as_pollable();
-        }
-
-        long unix_stream_view::submit(io::request& request) {
-            return _owner.submit(request);
-        }
-
-        accept_scope::accept_scope(unix_file& owner, accept_waiter* value)
-            : _owner(&owner), _value(value) {}
-
-        accept_scope::~accept_scope() {
-            if (_owner != nullptr)
-                _owner->release_accept_waiter(_value);
         }
 
         long unix_dgram_view::bind(const astia_sockaddr& address, const char* canonical) {
@@ -1645,6 +1612,9 @@ namespace astia::fs {
 
         long unix_dgram_view::getsockopt(u32 level, u32 name, span<u8> value,
                                          u32& length) {
+            if (level == SOL_SOCKET && name == SO_PEERCRED)
+                return _owner.peer_cred(value, length);
+
             if (level == SOL_SOCKET && (name == SO_RCVTIMEO || name == SO_SNDTIMEO))
                 return -ENOPROTOOPT;
 
@@ -1665,7 +1635,8 @@ namespace astia::fs {
         core::task<i64> unix_dgram_view::sendmsg(span<const u8>        data,
                                                  const astia_sockaddr* destination,
                                                  const mm::shptr<unix_control>& control,
-                                                 core::cltoken token, bool nonblock) {
+                                                 const ip_pktinfo&, core::cltoken token,
+                                                 bool nonblock) {
             return _owner.sendmsg_async(data, destination, control, token, nonblock);
         }
 
@@ -1712,6 +1683,9 @@ namespace astia::fs {
 
         long unix_stream_view::getsockopt(u32 level, u32 name, span<u8> value,
                                           u32& length) {
+            if (level == SOL_SOCKET && name == SO_PEERCRED)
+                return _owner.peer_cred(value, length);
+
             if (level == SOL_SOCKET && (name == SO_RCVTIMEO || name == SO_SNDTIMEO))
                 return -ENOPROTOOPT;
 
@@ -1739,6 +1713,7 @@ namespace astia::fs {
             return -ENOMEM;
 
         f->set_self(f);
+        f->set_owner_cred(current_credentials());
 
         if (type == SOCK_DGRAM)
             f->make_dgram();
@@ -1773,6 +1748,14 @@ namespace astia::fs {
             if (!ch)
                 return -ENOMEM;
 
+            const astia_ucred cred = current_credentials();
+
+            ch->cred[socket_side_first]  = cred;
+            ch->cred[socket_side_second] = cred;
+
+            a->set_owner_cred(cred);
+            b->set_owner_cred(cred);
+
             a->attach(ch, socket_side_first, b);
             b->attach(ch, socket_side_second, a);
         }
@@ -1806,7 +1789,7 @@ namespace astia::fs {
                 return Type;
             }
 
-            core::task<mm::shptr<file>> create(core::cltoken) override {
+            core::task<mm::shptr<file>> create(u32, core::cltoken) override {
                 auto value = mm::share<unix_file>();
 
                 if (!value)

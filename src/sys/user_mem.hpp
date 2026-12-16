@@ -381,12 +381,23 @@ namespace astia::sys {
     /// so that much is the caller's own promise).  Returns false, writing
     /// nothing, if the range fails validation.
     inline bool copy_out_for(proc::process* owner, span<u8> destination,
-                             const void* source) {
+                             const void* source, bool allow_kernel_buffer = false) {
         // Besides avoiding a meaningless source dereference, this keeps the
         // page walk below from turning an empty range into address-1.  Empty
         // optional output slots are valid and must be a no-op.
         if (destination.empty())
             return true;
+
+        if (allow_kernel_buffer && kernel_span_ok(destination)) {
+            auto*       to   = reinterpret_cast<u8*>(destination.address());
+            const auto* from = static_cast<const u8*>(source);
+
+            for (usz i = 0; i < destination.length(); ++i) {
+                to[i] = from[i];
+            }
+
+            return true;
+        }
 
         if (!user_span_writable_ok_for(owner, destination))
             return false;
@@ -450,8 +461,10 @@ namespace astia::sys {
         return true;
     }
 
-    inline bool copy_out(span<u8> destination, const void* source) {
-        return copy_out_for(proc::current_process(), destination, source);
+    inline bool copy_out(span<u8> destination, const void* source,
+                         bool allow_kernel_buffer = false) {
+        return copy_out_for(proc::current_process(), destination, source,
+                            allow_kernel_buffer);
     }
 
     /// Copy in from a validated user range into the kernel.

@@ -314,8 +314,8 @@ ASTIA_TEST(async_task_runner_receives_the_pending_handler) {
 }
 
 ASTIA_TEST(syscall_descriptor_carries_cancellation_ownership) {
-    ASTIA_CHECK(!async_probe::descriptor.owns_cancellation);
-    ASTIA_CHECK(owning_async_probe::descriptor.owns_cancellation);
+    ASTIA_CHECK(!async_probe::descriptor.entry.owns_cancellation);
+    ASTIA_CHECK(owning_async_probe::descriptor.entry.owns_cancellation);
 }
 
 ASTIA_TEST(dispatch_forwards_cancellation_ownership_to_the_task_runner) {

@@ -4,6 +4,11 @@ set(ASTIA_IP_SOURCES
         ip.cpp
         loopback.cpp
         proto/ipv4.cpp
+        proto/igmp.cpp
+        raw/raw_table.cpp
+        raw/raw_socket.cpp
+        raw/raw_socketer.cpp
+        proto/reassembly.cpp
         proto/icmp.cpp
         discoverers/arp.cpp
         types/address_helper.cpp)
@@ -13,9 +18,15 @@ set(ASTIA_IP_LOCAL_HEADERS
         ${CMAKE_CURRENT_SOURCE_DIR}/discoverers/arp.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/proto/icmp.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/proto/ipv4.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/proto/igmp.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/raw/raw_table.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/raw/raw_socket.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/raw/raw_socketer.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/proto/reassembly.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/proto/mapping.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/headers/arp.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/headers/ipv4.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/headers/igmp.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/headers/icmp.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/types/address.hpp
         ${CMAKE_CURRENT_SOURCE_DIR}/types/address_helper.hpp
@@ -97,10 +108,14 @@ astia_add_host_unit(
         SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/ip_test.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/loopback.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/proto/ipv4.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/proto/igmp.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/raw/raw_table.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/proto/reassembly.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/types/address_helper.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/proto/icmp.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/discoverers/arp.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/net/protocol.cpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/src/net/multicast.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/net/neighbour.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/net/net.cpp
                 ${ASTIA_KERNEL_SOURCE_DIR}/src/net/route.cpp

@@ -2,6 +2,7 @@
 # the FDT -> astia::boot::boot_info translation and the arch init steps are the
 # next step.
 add_library(boot_aarch64_virt STATIC
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp
         generic_boot.cpp
         boot_handoff.cpp
         early_boot.cpp
@@ -33,8 +34,10 @@ endif()
 
 # Bring-up self-test image: exception/FDT/GIC/timer/SMP/virtio self-checks.
 add_executable(astia_aarch64_bringup
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp
         exception.cpp
         fdt.cpp
+        freestanding_new.cpp
         kmain.cpp
         scheduler.cpp
         smp.cpp
@@ -57,6 +60,7 @@ target_compile_options(astia_aarch64_bringup PRIVATE
 
 target_link_options(astia_aarch64_bringup PRIVATE
         "-T${ASTIA_LINKER_SCRIPT}"
+        "-L${ASTIA_KERNEL_SOURCE_DIR}/cmake/linker"
         "-Wl,--gc-sections"
         "-Wl,-z,max-page-size=4096"
 )

@@ -1,3 +1,4 @@
+#include <astia/arch/cpu.hpp>
 #include <astia/atomic.hpp>
 #include <astia/core/name.hpp>
 #include <astia/core/task.hpp>
@@ -240,7 +241,7 @@ namespace {
             pending.hardware_done       = true;
             pending.completion_observed = true;
 
-            if (pending.request != nullptr && pending.request->device_state() != nullptr)
+            if (pending.request != nullptr && pending.request->device().owner != nullptr)
                 pending.request->wake();
         }
 
@@ -503,7 +504,7 @@ namespace {
                 found.completion_observed = true;
 
                 if (found.request != nullptr) {
-                    if (found.request->device_state() != nullptr)
+                    if (found.request->device().owner != nullptr)
                         found.request->wake();
                 }
                 else if (!found.quarantined) {
@@ -563,7 +564,7 @@ namespace {
                 pending.hardware_done = true;
 
                 if (pending.request != nullptr &&
-                    pending.request->device_state() != nullptr)
+                    pending.request->device().owner != nullptr)
                     pending.request->wake();
             }
         }
@@ -1036,7 +1037,7 @@ namespace {
             }
 
             if (retain && (found->hardware_done || found->quarantined) &&
-                found->request != nullptr && found->request->device_state() != nullptr)
+                found->request != nullptr && found->request->device().owner != nullptr)
                 found->request->wake();
 
             return 0;
@@ -1065,7 +1066,7 @@ namespace {
                         quarantine(pending);
 
                         if (pending.request != nullptr &&
-                            pending.request->device_state() != nullptr)
+                            pending.request->device().owner != nullptr)
                             pending.request->wake();
                     }
                 }
@@ -1109,7 +1110,9 @@ namespace {
 
             unsigned dw3 = 0;
 
-            while (peek_io_completion(100000, dw3)) {
+            // The interrupt is the wake: drain what is posted, then leave.
+            // Spinning here only delays the handler's return.
+            while (peek_io_completion(1, dw3)) {
                 consume_io_completion(dw3);
             }
         }
@@ -1268,29 +1271,72 @@ namespace {
             return false;
         }
 
+        /// One pass over the completion queue for a synchronous request.
+        bool service_once(unsigned short cid, unsigned& status) {
+            if (!begin_service())
+                return false;
+
+            service_guard guard{servicing_cq};
+
+            if (take_sync_completion(cid, status))
+                return true;
+
+            unsigned dw3 = 0;
+
+            if (peek_io_completion(1, dw3))
+                consume_io_completion(dw3);
+
+            return take_sync_completion(cid, status);
+        }
+
         unsigned poll_io(unsigned short cid) {
             unsigned status = 0;
 
-            for (unsigned spin = 0; spin < timeout_spins; ++spin) {
-                if (begin_service()) {
-                    service_guard guard{servicing_cq};
+            // Fast window: poll the queue directly.  A fast device answers
+            // here and the request costs no interrupt round trip.
+            constexpr unsigned poll_window = 4096;
 
-                    if (take_sync_completion(cid, status))
+            for (unsigned spin = 0; spin < poll_window; ++spin) {
+                if (service_once(cid, status))
+                    return status;
+
+                astia::arch::cpu::relax();
+            }
+
+            // Slow window: wait for the completion interrupt when it can be
+            // delivered here.  cli / check / sti;hlt keeps the wakeup from
+            // being lost between the check and the halt.
+            if (msix_active && astia::arch::cpu::check_interrupts() &&
+                !astia::arch::cpu::in_interrupt()) {
+                // Each halt returns on the next interrupt: the completion
+                // itself, or the periodic LAPIC tick that bounds the wait
+                // when the completion is routed elsewhere.  A short window
+                // keeps a dead device on the same timeout budget as before.
+                constexpr unsigned halt_window = 32;
+
+                for (unsigned spin = 0; spin < halt_window; ++spin) {
+                    astia::arch::cpu::nointerrupts();
+
+                    const bool done = take_sync_completion(cid, status);
+
+                    astia::arch::cpu::interrupts();
+
+                    if (done)
                         return status;
 
-                    unsigned dw3 = 0;
+                    astia::arch::cpu::halt();
 
-                    if (peek_io_completion(1, dw3))
-                        consume_io_completion(dw3);
-
-                    if (take_sync_completion(cid, status))
+                    if (service_once(cid, status))
                         return status;
                 }
+            }
 
-                if (interrupt_pending)
-                    interrupt_pending = false;
+            // Last resort: keep polling until the timeout.
+            for (unsigned spin = 0; spin < timeout_spins; ++spin) {
+                if (service_once(cid, status))
+                    return status;
 
-                asm volatile("pause");
+                astia::arch::cpu::relax();
             }
 
             (void) timeout_sync(cid);
@@ -1312,7 +1358,9 @@ namespace {
             astia::u64             physical = 0;
             astia::proc::user_pin* token    = nullptr;
 
-            if (!astia::proc::pin_user_write(buffer, length, &physical, &token)) {
+            // The block cache hands this path kernel buffers as well as
+            // user ranges; the range check keeps the two apart.
+            if (!astia::proc::pin_user_write(buffer, length, &physical, &token, true)) {
                 end_sync(cid);
 
                 return -14;
@@ -1360,7 +1408,7 @@ namespace {
                 sync_request* done = find_sync(cid);
 
                 if (done == nullptr ||
-                    !astia::proc::copy_out(buffer, length, done->bounce.data()))
+                    !astia::proc::copy_out(buffer, length, done->bounce.data(), true))
                     result = -14;
             }
 
@@ -1386,7 +1434,7 @@ namespace {
             astia::u64             physical = 0;
             astia::proc::user_pin* token    = nullptr;
 
-            if (!astia::proc::pin_user_read(buffer, length, &physical, &token)) {
+            if (!astia::proc::pin_user_read(buffer, length, &physical, &token, true)) {
                 end_sync(cid);
 
                 return -14;
@@ -1613,10 +1661,7 @@ namespace {
         }
 
         long submit(astia::io::request& request) override {
-            const long valid = validate_request(request);
-            if (valid != 0)
-                return valid;
-            if (request.device_state() == this) {
+            if (request.device().owner == this) {
                 _value.owner->poll_async(request);
 
                 long result = 0;
@@ -1624,16 +1669,22 @@ namespace {
                 if (!_value.owner->complete_async(request, result))
                     return 0;
 
-                request.device_state(nullptr);
+                request.device().owner = nullptr;
 
                 return result;
             }
-            if (request.device_state() != nullptr)
+            if (request.device().owner != nullptr)
                 return -16;
-            request.device_state(this);
-            const int result = _value.owner->submit_async(_value, request);
+            const long cached = serve_cached(request);
+            if (cached != 0)
+                return cached;
+            const long valid = validate_request(request);
+            if (valid != 0)
+                return valid;
+            request.device().owner = this;
+            const int result       = _value.owner->submit_async(_value, request);
             if (result < 0) {
-                request.device_state(nullptr);
+                request.device().owner = nullptr;
 
                 return result;
             }

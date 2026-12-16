@@ -77,9 +77,10 @@ namespace astia::proc {
         }
 
         core::task<i64> resolve_path(const char* path, span<char> buffer,
-                                     bool follow_final) const;
+                                     bool follow_final, core::cltoken token = {}) const;
         core::task<i64> resolve_path_at(const char* directory, const char* path,
-                                        span<char> buffer, bool follow_final) const;
+                                        span<char> buffer, bool follow_final,
+                                        core::cltoken token = {}) const;
 
         bool within_root(const char* path) const;
 

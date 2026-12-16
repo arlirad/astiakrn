@@ -2,11 +2,16 @@
 
 #include <astia/api/errno.h>
 #include <astia/atomic.hpp>
+#include <astia/mapping.hpp>
 
 #include "../sys/aio.hpp"
 
 namespace astia::fs {
     void pipe_buffer::signal() {
+        // Coroutine waiters re-check the ring; the owner is the poll/readiness
+        // path for the AIO ring.
+        _waiters.wake();
+
         if (_owner != nullptr)
             sys::io_device_ready_context(_owner);
     }
@@ -127,24 +132,116 @@ namespace astia::fs {
             signal();
     }
 
-    long pipe_buffer::submit(io::request& request) {
-        const bool all_or_none = request.direction() == io::direction::output &&
-                                 !request.nonblock() &&
-                                 request.length() <= capacity_bytes;
-        const long result = request.direction() == io::direction::input
-                                ? read(request.buffer(), request.length())
-                                : write(request.buffer(), request.length(), all_or_none);
+    core::task<i64> pipe_buffer::read_async(void* buffer, u32 length, core::cltoken token,
+                                            bool nonblock) {
+        while (true) {
+            if (token.canceled())
+                co_return error_t::ecanceled;
 
-        if (result == 0 && request.length() == 0)
-            request.complete(true);
-        else if (result == 0 && request.direction() == io::direction::input &&
-                 astia::atomic_ref<u32>(_writers).load(astia::memory_order::acquire) == 0)
-            request.complete(true);
-        else if (result == 0 && request.nonblock())
-            return -EAGAIN;
-        else if (result == 0)
-            request.stage(1);
+            const u64 generation = _waiters.generation();
 
-        return result;
+            const long moved = read(buffer, length);
+
+            if (moved != 0)
+                co_return static_cast<i64>(moved);
+
+            // End of file: the last writer withdrew.
+            if (astia::atomic_ref<u32>(_writers).load(astia::memory_order::acquire) == 0)
+                co_return i64{0};
+
+            if (nonblock)
+                co_return error_t::eagain;
+
+            const auto woke = co_await _waiters.wait(POLLIN, generation, token);
+            if (!woke)
+                co_return error_t::ecanceled;
+        }
+    }
+
+    core::task<i64> pipe_buffer::write_async(const void* buffer, u32 length,
+                                             bool all_or_none, core::cltoken token,
+                                             bool nonblock) {
+        while (true) {
+            if (token.canceled())
+                co_return error_t::ecanceled;
+
+            const u64 generation = _waiters.generation();
+
+            const long moved = write(buffer, length, all_or_none);
+
+            if (moved > 0)
+                co_return static_cast<i64>(moved);
+
+            if (moved < 0)
+                co_return error_from_errno(static_cast<i32>(-moved));
+
+            if (nonblock)
+                co_return error_t::eagain;
+
+            const auto woke = co_await _waiters.wait(POLLOUT, generation, token);
+            if (!woke)
+                co_return error_t::ecanceled;
+        }
+    }
+
+    core::task<i64> pipe_buffer::read_vector(span<const buffer> buffers,
+                                             core::cltoken token, bool nonblock) {
+        i64 total = 0;
+
+        for (usz i = 0; i < buffers.size(); ++i) {
+            const buffer& entry = buffers[i];
+
+            if (entry.length == 0)
+                continue;
+
+            auto result = co_await read_async(entry.data, static_cast<u32>(entry.length),
+                                              token, nonblock);
+            if (!result) {
+                if (total != 0)
+                    co_return total;
+
+                co_return result.error;
+            }
+
+            total += result.value;
+
+            if (static_cast<usz>(result.value) < entry.length)
+                break;
+        }
+
+        co_return total;
+    }
+
+    core::task<i64> pipe_buffer::write_vector(span<const buffer> buffers,
+                                              core::cltoken token, bool nonblock) {
+        i64 total = 0;
+
+        for (usz i = 0; i < buffers.size(); ++i) {
+            const buffer& entry = buffers[i];
+
+            if (entry.length == 0)
+                continue;
+
+            // A blocking record that fits waits for the whole range, so two
+            // writers can never interleave inside one write.
+            const bool all_or_none = !nonblock && entry.length <= capacity_bytes;
+
+            auto result = co_await write_async(entry.data, static_cast<u32>(entry.length),
+                                               all_or_none, token, nonblock);
+
+            if (!result) {
+                if (total != 0)
+                    co_return total;
+
+                co_return result.error;
+            }
+
+            total += result.value;
+
+            if (static_cast<usz>(result.value) < entry.length)
+                break;
+        }
+
+        co_return total;
     }
 } // namespace astia::fs

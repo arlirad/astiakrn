@@ -49,7 +49,8 @@ namespace astia::fs::path_service {
     } // namespace
 
     core::task<long> resolve_from_async(const char* root, const char* path, char* buffer,
-                                        u32 capacity, bool follow_final) {
+                                        u32 capacity, bool follow_final,
+                                        core::cltoken token) {
         if (root == nullptr || root[0] != '/' || path == nullptr || buffer == nullptr ||
             capacity == 0 || path[0] != '/')
             co_return -EINVAL;
@@ -98,6 +99,9 @@ namespace astia::fs::path_service {
         pending[plen] = '\0';
 
         while (true) {
+            if (token.canceled())
+                co_return -ECANCELED;
+
             u32 start = 0;
 
             while (start < plen && pending[start] == '/') {
@@ -162,7 +166,7 @@ namespace astia::fs::path_service {
             }
 
             if (rlen > 1) {
-                auto            parent_type = co_await fs::node_type(result);
+                auto            parent_type = co_await fs::node_type(result, token);
                 const file_type parent =
                     parent_type ? parent_type.value : directory_unknown;
 
@@ -189,7 +193,7 @@ namespace astia::fs::path_service {
             bool is_link = false;
 
             if (!last || follow_final) {
-                auto link_type = co_await fs::node_type(result);
+                auto link_type = co_await fs::node_type(result, token);
 
                 is_link = link_type && link_type.value == directory_lnk;
             }
@@ -198,7 +202,8 @@ namespace astia::fs::path_service {
                 if (++links > 16)
                     co_return -ELOOP;
 
-                auto link = co_await fs::read_symlink(result, target, sizeof target);
+                auto link =
+                    co_await fs::read_symlink(result, target, sizeof target, token);
                 if (!link)
                     co_return static_cast<long>(error_errno(link.error));
 
@@ -258,7 +263,7 @@ namespace astia::fs::path_service {
         }
 
         if (trailing_slash) {
-            auto            final      = co_await fs::node_type(result);
+            auto            final      = co_await fs::node_type(result, token);
             const file_type final_type = final ? final.value : directory_unknown;
 
             if (final_type == directory_unknown)

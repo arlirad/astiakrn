@@ -41,6 +41,16 @@ namespace astia::arch {
         return value;
     }
 
+    bool set_wall_clock(u64 stamp) {
+        if (wall_clock_base == 0)
+            return false;
+
+        // PL031: writing the data register loads the counter.
+        *reinterpret_cast<volatile u32*>(wall_clock_base) = static_cast<u32>(stamp);
+
+        return true;
+    }
+
     bool wall_clock(u64& stamp) {
         if (wall_clock_base == 0)
             return false;
