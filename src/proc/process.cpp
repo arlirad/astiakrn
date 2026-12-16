@@ -1083,6 +1083,28 @@ namespace astia::proc {
         return false;
     }
 
+    void process::set_name_from_path(const char* path) {
+        if (path == nullptr)
+            return;
+
+        const char* base = path;
+
+        for (const char* cursor = path; *cursor != '\0'; ++cursor) {
+            if (*cursor == '/')
+                base = cursor + 1;
+        }
+
+        u32 index = 0;
+
+        while (base[index] != '\0' && index + 1 < sizeof(_name)) {
+            _name[index] = base[index];
+
+            ++index;
+        }
+
+        _name[index] = '\0';
+    }
+
     void process::reparent_children() {
         const pid_t init_pid = pid_from_raw(1);
 
@@ -2005,6 +2027,10 @@ namespace astia::proc {
         _cancellation_root.cancel(core::cancel_reason::shutdown);
         _cancellation_root.reset();
         sys::io_exec_process(this);
+
+        // ps and the process registry show the executed image, not the
+        // program that forked us.
+        set_name_from_path(image_path);
 
         replace_image(staging);
         _signals.reset_caught_for_exec();
