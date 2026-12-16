@@ -1,0 +1,68 @@
+/*
+ * RISC-V cooperative context switch for the generic scheduler.
+ *
+ * The C++ side owns the layout (src/arch/riscv64/context.hpp):
+ *
+ *   0x00 ra   0x08 sp   0x10 s0 ... 0x68 s11   0x70 tp
+ *
+ * Only the callee-saved subset of the RISC-V calling convention survives a
+ * normal call; sp is switched explicitly and tp (the user thread pointer) is
+ * carried with the context.
+ */
+
+.equ CONTEXT_RA,  0x00
+.equ CONTEXT_SP,  0x08
+.equ CONTEXT_S0,  0x10
+.equ CONTEXT_TP,  0x70
+
+.section .text
+.balign 4
+.global context_switch
+.type context_switch, @function
+context_switch:
+    sd x1, CONTEXT_RA(a0)
+    sd x2, CONTEXT_SP(a0)
+    sd x8, CONTEXT_S0 + 0*8(a0)
+    sd x9, CONTEXT_S0 + 1*8(a0)
+    sd x18, CONTEXT_S0 + 2*8(a0)
+    sd x19, CONTEXT_S0 + 3*8(a0)
+    sd x20, CONTEXT_S0 + 4*8(a0)
+    sd x21, CONTEXT_S0 + 5*8(a0)
+    sd x22, CONTEXT_S0 + 6*8(a0)
+    sd x23, CONTEXT_S0 + 7*8(a0)
+    sd x24, CONTEXT_S0 + 8*8(a0)
+    sd x25, CONTEXT_S0 + 9*8(a0)
+    sd x26, CONTEXT_S0 + 10*8(a0)
+    sd x27, CONTEXT_S0 + 11*8(a0)
+    sd x4, CONTEXT_TP(a0)
+
+    ld x1, CONTEXT_RA(a1)
+    ld x2, CONTEXT_SP(a1)
+    ld x8, CONTEXT_S0 + 0*8(a1)
+    ld x9, CONTEXT_S0 + 1*8(a1)
+    ld x18, CONTEXT_S0 + 2*8(a1)
+    ld x19, CONTEXT_S0 + 3*8(a1)
+    ld x20, CONTEXT_S0 + 4*8(a1)
+    ld x21, CONTEXT_S0 + 5*8(a1)
+    ld x22, CONTEXT_S0 + 6*8(a1)
+    ld x23, CONTEXT_S0 + 7*8(a1)
+    ld x24, CONTEXT_S0 + 8*8(a1)
+    ld x25, CONTEXT_S0 + 9*8(a1)
+    ld x26, CONTEXT_S0 + 10*8(a1)
+    ld x27, CONTEXT_S0 + 11*8(a1)
+    ld x4, CONTEXT_TP(a1)
+    ret
+.size context_switch, . - context_switch
+
+/*
+ * First entry of a fresh kernel context.  context_prepare_kernel stores the
+ * entry point in s0; returning from it retires the context.
+ */
+.balign 4
+.global astia_riscv64_context_bootstrap
+.type astia_riscv64_context_bootstrap, @function
+astia_riscv64_context_bootstrap:
+    mv a0, s0
+    jalr a0
+    call astia_riscv64_context_returned
+.size astia_riscv64_context_bootstrap, . - astia_riscv64_context_bootstrap
