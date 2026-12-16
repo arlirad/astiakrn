@@ -239,14 +239,18 @@ namespace astia::fs {
     /// implementations perform the synchronous operation inline; a backend
     /// that must wait for storage overrides them and parks the operation.
     core::task<long> resolve_path_from(const char* root, const char* path, char* buffer,
-                                       u32 capacity, bool follow_final = true);
+                                       u32 capacity, bool follow_final = true,
+                                       core::cltoken token = {});
     core::task<long> resolve_path(const char* path, char* buffer, u32 capacity,
-                                  bool follow_final = true);
-    core::task<file_type> node_type(const char* path);
-    core::task<long>      read_symlink(const char* path, char* buffer, u32 capacity);
-    core::task<long>      node_info(const char* path, node_metadata& info);
+                                  bool follow_final = true, core::cltoken token = {});
+    core::task<file_type> node_type(const char* path, core::cltoken token = {});
+    core::task<long>      read_symlink(const char* path, char* buffer, u32 capacity,
+                                       core::cltoken token = {});
+    core::task<long>      node_info(const char* path, node_metadata& info,
+                                    core::cltoken token = {});
     core::task<mm::shptr<open_file>> open_path(const char* path, u32 flags = 0,
-                                               long* error = nullptr);
+                                               long*         error = nullptr,
+                                               core::cltoken token = {});
     core::task<mm::shptr<open_file>> open_verified(const char* path, u32 flags,
                                                    const node_identity& expected,
                                                    long*                error = nullptr);
@@ -278,10 +282,11 @@ namespace astia::fs {
     /// mount implementations perform the synchronous call inline; a
     /// storage-backed filesystem overrides them and parks the operation.
     core::task<long> read_directory(const char* path, u64 index, char* name, u32 capacity,
-                                    file_type* type, u64* inode);
+                                    file_type* type, u64* inode,
+                                    core::cltoken token = {});
     core::task<long> read_directory(const mm::shptr<open_file>& directory, u64 index,
-                                    char* name, u32 capacity, file_type* type,
-                                    u64* inode);
+                                    char* name, u32 capacity, file_type* type, u64* inode,
+                                    core::cltoken token = {});
     core::task<node_identity> node_identity_of(const char* path);
     core::task<long>          make_directory(const char*                path,
                                              const creation_attributes& attributes);

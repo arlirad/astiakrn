@@ -138,24 +138,31 @@ namespace astia::fs {
         /// modules built against older headers keep their vtable slots.  The
         /// base implementations perform the synchronous call inline; a
         /// storage-backed filesystem overrides them and parks the operation.
+        /// `token` cancels a parked operation: a backend passes it to its
+        /// block I/O, and the base implementations stop before starting.
         ASTIA_NO_VPTR
         virtual core::task<mm::shptr<open_file>> open(const char* path, u32 flags,
-                                                      long* error = nullptr);
+                                                      long*         error = nullptr,
+                                                      core::cltoken token = {});
         ASTIA_NO_VPTR
-        virtual core::task<file_type> node_type(const char* path) const;
+        virtual core::task<file_type> node_type(const char*   path,
+                                                core::cltoken token = {}) const;
         ASTIA_NO_VPTR
-        virtual core::task<long> node_info(const char* path, node_metadata& info) const;
+        virtual core::task<long> node_info(const char* path, node_metadata& info,
+                                           core::cltoken token = {}) const;
         ASTIA_NO_VPTR
         virtual core::task<long> read_symlink(const char* path, char* buffer,
-                                              u32 capacity) const;
+                                              u32           capacity,
+                                              core::cltoken token = {}) const;
         ASTIA_NO_VPTR
         virtual core::task<long> read_directory(const char* path, u64 index, char* name,
-                                                u32 capacity, file_type* type,
-                                                u64* inode);
+                                                u32 capacity, file_type* type, u64* inode,
+                                                core::cltoken token = {});
         ASTIA_NO_VPTR
         virtual core::task<long> read_directory_node(u64 inode, u64 index, char* name,
                                                      u32 capacity, file_type* type,
-                                                     u64* out_inode);
+                                                     u64*          out_inode,
+                                                     core::cltoken token = {});
         ASTIA_NO_VPTR
         virtual core::task<long> mkdir(const char*                path,
                                        const creation_attributes& attributes);

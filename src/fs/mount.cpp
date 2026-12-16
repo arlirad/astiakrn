@@ -14,8 +14,15 @@ namespace astia::fs {
     }
 
     ASTIA_NO_VPTR
-    core::task<mm::shptr<open_file>> mount::open(const char* path, u32 flags,
-                                                 long* error) {
+    core::task<mm::shptr<open_file>> mount::open(const char* path, u32 flags, long* error,
+                                                 core::cltoken token) {
+        if (token.canceled()) {
+            if (error != nullptr)
+                *error = -ECANCELED;
+
+            co_return {};
+        }
+
         co_return open_sync(path, flags, error);
     }
 
@@ -120,12 +127,19 @@ namespace astia::fs {
     }
 
     ASTIA_NO_VPTR
-    core::task<file_type> mount::node_type(const char* path) const {
+    core::task<file_type> mount::node_type(const char* path, core::cltoken token) const {
+        if (token.canceled())
+            co_return directory_unknown;
+
         co_return node_type_sync(path);
     }
 
     ASTIA_NO_VPTR
-    core::task<long> mount::node_info(const char* path, node_metadata& info) const {
+    core::task<long> mount::node_info(const char* path, node_metadata& info,
+                                      core::cltoken token) const {
+        if (token.canceled())
+            co_return -ECANCELED;
+
         const file_type type = node_type_sync(path);
         if (type == directory_unknown)
             co_return -ENOENT;
@@ -143,21 +157,31 @@ namespace astia::fs {
     }
 
     ASTIA_NO_VPTR
-    core::task<long> mount::read_symlink(const char* path, char* buffer,
-                                         u32 capacity) const {
+    core::task<long> mount::read_symlink(const char* path, char* buffer, u32 capacity,
+                                         core::cltoken token) const {
+        if (token.canceled())
+            co_return -ECANCELED;
+
         co_return readlink_sync(path, buffer, capacity);
     }
 
     ASTIA_NO_VPTR
     core::task<long> mount::read_directory(const char* path, u64 index, char* name,
-                                           u32 capacity, file_type* type, u64* inode) {
+                                           u32 capacity, file_type* type, u64* inode,
+                                           core::cltoken token) {
+        if (token.canceled())
+            co_return -ECANCELED;
+
         co_return read_directory_sync(path, index, name, capacity, type, inode);
     }
 
     ASTIA_NO_VPTR
     core::task<long> mount::read_directory_node(u64 inode, u64 index, char* name,
                                                 u32 capacity, file_type* type,
-                                                u64* out_inode) {
+                                                u64* out_inode, core::cltoken token) {
+        if (token.canceled())
+            co_return -ECANCELED;
+
         co_return read_directory_node_sync(inode, index, name, capacity, type, out_inode);
     }
 

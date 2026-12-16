@@ -566,7 +566,8 @@ namespace astia::fat {
         void service_io() override;
 
         core::task<mm::shptr<fs::open_file>> open(const char* path, u32 flags,
-                                                  long* error = nullptr) override;
+                                                  long*         error = nullptr,
+                                                  core::cltoken token = {}) override;
         core::task<mm::shptr<fs::open_file>>
         open_verified(const char* path, u32 flags, u64 inode,
                       long* error = nullptr) override;
@@ -583,19 +584,21 @@ namespace astia::fat {
                                            long* error = nullptr) override;
 
         core::task<long> read_directory(const char* path, u64 index, char* name,
-                                        u32 capacity, fs::file_type* type,
-                                        u64* inode) override;
+                                        u32 capacity, fs::file_type* type, u64* inode,
+                                        core::cltoken token = {}) override;
         core::task<long> read_directory_node(u64 inode, u64 index, char* name,
                                              u32 capacity, fs::file_type* type,
-                                             u64* out_inode) override;
+                                             u64*          out_inode,
+                                             core::cltoken token = {}) override;
         long read_directory_sync(const char* path, u64 index, char* name, u32 capacity,
                                  fs::file_type* type, u64* inode) override;
 
-        core::task<fs::file_type> node_type(const char* path) const override;
-        core::task<long>          node_info(const char*        path,
-                                            fs::node_metadata& info) const override;
-        core::task<long>          read_symlink(const char* path, char* buffer,
-                                               u32 capacity) const override;
+        core::task<fs::file_type> node_type(const char*   path,
+                                            core::cltoken token = {}) const override;
+        core::task<long>          node_info(const char* path, fs::node_metadata& info,
+                                            core::cltoken token = {}) const override;
+        core::task<long> read_symlink(const char* path, char* buffer, u32 capacity,
+                                      core::cltoken token = {}) const override;
 
         fs::file_mode node_mode(const char* path) const override;
         u64           node_inode(const char* path) const override;
@@ -679,7 +682,8 @@ namespace astia::fat {
                                              core::cltoken token) const;
         core::task<mm::shptr<fs::open_file>>
         open_impl(const char* path, u32 flags, u64 expected, bool verified,
-                  const fs::creation_attributes* attributes, long* error);
+                  const fs::creation_attributes* attributes, long* error,
+                  core::cltoken token);
         core::task<long> unlink_impl(const char* path, bool directory, u64 expected,
                                      bool verified, core::cltoken token);
         core::task<long> rename_impl(const char* old_path, const char* new_path,

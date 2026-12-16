@@ -23,9 +23,10 @@ namespace astia::io::aio::operations {
     };
 
     struct readdir : handler<readdir, opcode::readdir, readdir_view> {
-        static core::task<aio_result>
-        invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               readdir_view view, [[maybe_unused]] core::cltoken token) noexcept {
+        static core::task<aio_result> invoke([[maybe_unused]] ring::ring_slot& slot,
+                                             [[maybe_unused]] astia_rings*     ring,
+                                             readdir_view                      view,
+                                             core::cltoken token) noexcept {
             const bool by_handle = (view.flags() & ASTIA_AIO_READDIR_FD) != 0;
 
             char path[fs::path_max];
@@ -64,7 +65,7 @@ namespace astia::io::aio::operations {
                     co_return -ESRCH;
 
                 auto resolved_result = co_await resolve_at(
-                    current, AT_FDCWD, path, resolved, sizeof resolved, true);
+                    current, AT_FDCWD, path, resolved, sizeof resolved, true, token);
 
                 const long resolve_rc =
                     resolved_result
@@ -102,7 +103,7 @@ namespace astia::io::aio::operations {
 
                     auto read_result = co_await fs::read_directory(
                         handle, position, entry.name, sizeof entry.name, &entry_type,
-                        &entry_inode);
+                        &entry_inode, token);
 
                     const long entry_rc =
                         read_result ? read_result.value
@@ -148,10 +149,11 @@ namespace astia::io::aio::operations {
 
             if (by_handle)
                 read_result = co_await fs::read_directory(
-                    handle, index, result.name, sizeof result.name, &type, &inode);
+                    handle, index, result.name, sizeof result.name, &type, &inode, token);
             else
-                read_result = co_await fs::read_directory(
-                    resolved, index, result.name, sizeof result.name, &type, &inode);
+                read_result =
+                    co_await fs::read_directory(resolved, index, result.name,
+                                                sizeof result.name, &type, &inode, token);
 
             rc = read_result ? read_result.value
                              : static_cast<long>(error_errno(read_result.error));

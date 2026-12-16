@@ -47,9 +47,10 @@ namespace astia::io::aio::operations {
     };
 
     struct statx : handler<statx, opcode::statx, statx_view> {
-        static core::task<aio_result>
-        invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               statx_view view, [[maybe_unused]] core::cltoken token) noexcept {
+        static core::task<aio_result> invoke([[maybe_unused]] ring::ring_slot& slot,
+                                             [[maybe_unused]] astia_rings*     ring,
+                                             statx_view                        view,
+                                             core::cltoken token) noexcept {
             // Footnote ‡ of <astia/api/aio.h>: address NULL means fd is
             // the stat target (fstat), otherwise address is a pathname
             // resolved relative to the directory fd (or AT_FDCWD).
@@ -99,7 +100,7 @@ namespace astia::io::aio::operations {
                 auto resolved_rc = co_await resolve_at(
                     current, view.fd_or_dirfd() == -1 ? AT_FDCWD : view.fd_or_dirfd(),
                     path, resolved, sizeof resolved,
-                    (view.stat_flags() & STATX_NOFOLLOW) == 0);
+                    (view.stat_flags() & STATX_NOFOLLOW) == 0, token);
                 if (!resolved_rc)
                     co_return static_cast<i32>(error_errno(resolved_rc.error));
 
@@ -110,7 +111,7 @@ namespace astia::io::aio::operations {
 
                 fs::node_metadata info{};
 
-                auto info_rc = co_await fs::node_info(resolved, info);
+                auto info_rc = co_await fs::node_info(resolved, info, token);
 
                 if (!info_rc || info_rc.value < 0) {
                     // Some implicit directories have no standalone node
@@ -120,7 +121,7 @@ namespace astia::io::aio::operations {
                     fs::file_type child_type = fs::directory_unknown;
 
                     const auto listed = co_await fs::read_directory(
-                        resolved, 0, child, sizeof child, &child_type, nullptr);
+                        resolved, 0, child, sizeof child, &child_type, nullptr, token);
 
                     if (!listed || listed.value <= 0)
                         co_return !info_rc ? static_cast<i32>(error_errno(info_rc.error))
@@ -152,7 +153,7 @@ namespace astia::io::aio::operations {
                     char target[fs::path_max]{};
 
                     auto link =
-                        co_await fs::read_symlink(resolved, target, sizeof target);
+                        co_await fs::read_symlink(resolved, target, sizeof target, token);
 
                     if (!link)
                         co_return static_cast<i32>(error_errno(link.error));
@@ -180,7 +181,7 @@ namespace astia::io::aio::operations {
 
                 long open_error = 0;
 
-                auto opened = co_await fs::open_path(resolved, 0, &open_error);
+                auto opened = co_await fs::open_path(resolved, 0, &open_error, token);
 
                 if (!opened || !opened.value) {
                     // An implicit directory is still a directory even when the
@@ -190,7 +191,7 @@ namespace astia::io::aio::operations {
                     fs::file_type child_type = fs::directory_unknown;
 
                     const auto listed = co_await fs::read_directory(
-                        resolved, 0, child, sizeof child, &child_type, nullptr);
+                        resolved, 0, child, sizeof child, &child_type, nullptr, token);
 
                     if (!listed || listed.value <= 0)
                         co_return static_cast<i32>(open_error != 0 ? open_error
