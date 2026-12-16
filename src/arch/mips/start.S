@@ -52,4 +52,6 @@ _start:
     nop
 .size _start, . - _start
 
+.org 0x180
+
 .set pop
