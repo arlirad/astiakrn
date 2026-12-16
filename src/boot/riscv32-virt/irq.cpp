@@ -5,12 +5,12 @@
 #include "timer.hpp"
 
 namespace astia::boot::riscv32::virt::irq {
-    u32 timer_ticks = 0;
+    volatile u32 timer_ticks = 0;
 
     namespace {
         using namespace astia::plat::riscv32_virt;
 
-        astia::hw::uart16550* console               = nullptr;
+        astia::hw::uart16550* console              = nullptr;
         u32                   timer_interval_ticks = 0;
         u32                   plic                 = plic_base;
         u32                   plic_context         = 1;
@@ -27,7 +27,7 @@ namespace astia::boot::riscv32::virt::irq {
     }
 
     void handle_timer() {
-        ++timer_ticks;
+        timer_ticks = timer_ticks + 1;
 
         if (console != nullptr) {
             console->write("irq: timer tick=0x");

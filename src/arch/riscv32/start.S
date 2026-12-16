@@ -13,6 +13,11 @@
 .global _start
 .type _start, @function
 _start:
+    .option push
+    .option norelax
+    la gp, __global_pointer$
+    .option pop
+
     /* Only the boot hart runs the stage; the rest stay parked. */
     bnez a0, 2f
 
@@ -25,8 +30,17 @@ _start:
     j 1b
 3:
     la sp, __stack_top
+
+    /* While normal code runs, sscratch holds the trap stack top. */
+    la t0, __trap_stack_top
+    csrw sscratch, t0
+
     call astia_riscv32_early_main
 2:
+    /* Secondary harts: mask every interrupt source and park. */
+    csrw sie, zero
+    csrci sstatus, 2
+4:
     wfi
-    j 2b
+    j 4b
 .size _start, . - _start

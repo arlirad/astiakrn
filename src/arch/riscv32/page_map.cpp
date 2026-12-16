@@ -24,9 +24,8 @@ namespace astia::arch::riscv32::page_map {
         constexpr u32 device_flags =
             pte_valid | pte_read | pte_write | pte_accessed | pte_dirty;
         // Normal RAM: read/write/execute, global.
-        constexpr u32 normal_flags =
-            pte_valid | pte_read | pte_write | pte_execute | pte_global | pte_accessed |
-            pte_dirty;
+        constexpr u32 normal_flags = pte_valid | pte_read | pte_write | pte_execute |
+                                     pte_global | pte_accessed | pte_dirty;
 
         alignas(table_size) u32 root_table[entries]{};
 
@@ -39,6 +38,10 @@ namespace astia::arch::riscv32::page_map {
     } // namespace
 
     void map_megapage(u32 virtual_address, u32 physical_address, u32 flags) {
+        // A megapage leaf must be 4 MiB aligned in both dimensions.
+        if (((virtual_address | physical_address) & (megapage_size - 1)) != 0)
+            return;
+
         const u32 index = (virtual_address >> megapage_shift) & megapage_index_mask;
         const u32 ppn   = physical_address >> page_shift;
 
@@ -49,11 +52,15 @@ namespace astia::arch::riscv32::page_map {
         constexpr u64 address_space_size = u64{1} << 32;
 
         if (ram_size == 0 || ram_base % megapage_size != 0 ||
-            ram_base >= address_space_size ||
-            ram_size > address_space_size - ram_base)
+            ram_base >= address_space_size || ram_size > address_space_size - ram_base)
             return false;
 
         const u64 ram_end = ram_base + ram_size;
+
+        // Rebuild from a clean root so a second call cannot keep stale leaves.
+        for (u32 index = 0; index < entries; ++index) {
+            root_table[index] = 0;
+        }
 
         // Every device window below RAM (CLINT, PLIC, UART, PCIe) is
         // identity-mapped as device memory.

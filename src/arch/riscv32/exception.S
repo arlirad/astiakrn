@@ -2,9 +2,10 @@
  * RISC-V 32-bit supervisor trap vector and entry stub.
  *
  * stvec is programmed in direct mode: every trap enters __trap_vector with
- * sepc, scause and stval describing the interrupted context.  The stub saves
- * the full 32-bit integer register file on the supervisor stack, calls the C++
- * dispatcher and restores the context for sret.
+ * sepc, scause and stval describing the interrupted context.  The stub runs on
+ * a dedicated trap stack: sscratch holds its top while normal code runs, and
+ * the entry swaps the interrupted stack pointer into sscratch.  A trap taken
+ * while one is already being handled parks instead of recursing.
  *
  * Frame layout (144 bytes, 16-byte aligned), all words 32-bit:
  *   0..124  x0..x31 (x2 is the interrupted stack pointer)
@@ -19,13 +20,26 @@
 .global __trap_vector
 .type __trap_vector, @function
 __trap_vector:
+    /* sp <- trap stack top, sscratch <- interrupted sp. */
+    csrrw sp, sscratch, sp
+
     addi sp, sp, -144
+
+    /* Save the scratch registers before using them for the depth guard. */
+    sw x5, 20(sp)
+    sw x6, 24(sp)
+
+    la t0, __trap_depth
+    lw t1, 0(t0)
+    bnez t1, 9f
+
+    li t1, 1
+    sw t1, 0(t0)
+
     sw zero, 0(sp)
     sw x1, 4(sp)
     sw x3, 12(sp)
     sw x4, 16(sp)
-    sw x5, 20(sp)
-    sw x6, 24(sp)
     sw x7, 28(sp)
     sw x8, 32(sp)
     sw x9, 36(sp)
@@ -52,8 +66,8 @@ __trap_vector:
     sw x30, 120(sp)
     sw x31, 124(sp)
 
-    /* x2 is the interrupted stack pointer, not the frame address. */
-    addi t0, sp, 144
+    /* x2 is the interrupted stack pointer, parked in sscratch. */
+    csrr t0, sscratch
     sw t0, 8(sp)
 
     csrr t0, sepc
@@ -73,6 +87,14 @@ __trap_vector:
 
     lw t0, 128(sp)
     csrw sepc, t0
+    lw t0, 132(sp)
+    csrw sstatus, t0
+
+    /* Restore the normal-mode invariant before leaving the trap stack. */
+    la t0, __trap_depth
+    sw zero, 0(t0)
+    la t0, __trap_stack_top
+    csrw sscratch, t0
 
     lw x1, 4(sp)
     lw x3, 12(sp)
@@ -106,4 +128,20 @@ __trap_vector:
     lw x31, 124(sp)
     lw sp, 8(sp)
     sret
+
+9:
+    /* A trap while handling one: park instead of recursing. */
+    wfi
+    j 9b
 .size __trap_vector, . - __trap_vector
+
+.section .bss.trap_stack, "aw", @nobits
+.align 4
+.global __trap_depth
+__trap_depth:
+    .space 4
+.global __trap_stack
+__trap_stack:
+    .space 16384
+.global __trap_stack_top
+__trap_stack_top:

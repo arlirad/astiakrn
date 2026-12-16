@@ -35,7 +35,8 @@ namespace {
         if (static_cast<astia::u64>(address) >= window_end)
             return false;
 
-        const auto* bytes = reinterpret_cast<const astia::u8*>(static_cast<astia::usz>(address));
+        const auto* bytes =
+            reinterpret_cast<const astia::u8*>(static_cast<astia::usz>(address));
 
         const astia::u32 magic = (static_cast<astia::u32>(bytes[0]) << 24) |
                                  (static_cast<astia::u32>(bytes[1]) << 16) |
@@ -95,6 +96,9 @@ extern "C" void astia_riscv32_early_main(astia::u32 hart_id, astia::u32 dtb_hint
         astia::boot::riscv32::fdt::console_policy{
             astia::plat::riscv32_virt::uart_base,
             static_cast<astia::u32>(astia::plat::riscv32_virt::uart_size)},
+        astia::boot::riscv32::fdt::plic_policy{
+            astia::plat::riscv32_virt::plic_base,
+            static_cast<astia::u32>(astia::plat::riscv32_virt::plic_size)},
         info);
 
     if (parse_error != astia::boot::riscv32::fdt::error::none) {
@@ -152,14 +156,12 @@ extern "C" void astia_riscv32_early_main(astia::u32 hart_id, astia::u32 dtb_hint
     console.write_line("");
     console.write_line("ASTIA RISCV32 VIRT BOOT: EXCEPTION VECTORS");
 
-    const astia::u32 plic_context =
-        astia::arch::riscv32::plic::context_for_hart(hart_id);
+    const astia::u32 plic_context = astia::arch::riscv32::plic::context_for_hart(hart_id);
 
     astia::arch::riscv32::plic::initialize(static_cast<astia::u32>(info.plic.base),
-                                          plic_context);
-    astia::boot::riscv32::virt::irq::configure(&console,
-                                              static_cast<astia::u32>(info.plic.base),
-                                              plic_context);
+                                           plic_context);
+    astia::boot::riscv32::virt::irq::configure(
+        &console, static_cast<astia::u32>(info.plic.base), plic_context);
 
     console.write("plic: context=0x");
     console.write_hex(plic_context, 8);
