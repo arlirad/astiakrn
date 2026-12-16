@@ -8,20 +8,7 @@ set(ASTIA_PORT_TRIPLE riscv32-unknown-elf)
 set(ASTIA_PORT_MACHINE_FLAGS
         "-march=rv32imac_zicsr_zifencei_zicntr -mabi=ilp32 -mcmodel=medany")
 
-# 32-bit RISC-V needs the 64-bit integer helpers (__udivdi3 and friends) from
-# a compiler runtime; the installed Clang ships builtins for riscv32.
-find_program(_astia_riscv32_clang NAMES clang)
-if (_astia_riscv32_clang)
-    execute_process(
-            COMMAND ${_astia_riscv32_clang} --target=riscv32-unknown-elf
-                    -march=rv32imac_zicsr_zifencei_zicntr -mabi=ilp32
-                    -print-libgcc-file-name
-            OUTPUT_VARIABLE _astia_riscv32_runtime
-            OUTPUT_STRIP_TRAILING_WHITESPACE)
-    if (_astia_riscv32_runtime)
-        get_filename_component(ASTIA_PORT_RUNTIME_LIBRARY_DIR
-                "${_astia_riscv32_runtime}" DIRECTORY)
-    endif ()
-endif ()
+# No riscv32 compiler runtime (libgcc / compiler-rt builtins) is installed on
+# this host, so the stage must not emit calls to 64-bit division helpers.
 
 include(${CMAKE_CURRENT_LIST_DIR}/toolchain-port-common.cmake)

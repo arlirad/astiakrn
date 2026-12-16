@@ -2,9 +2,37 @@
 #include <astia/boot/riscv32/fdt.hpp>
 #include <astia/core/endian.hpp>
 
+#include "board.hpp"
+
 namespace astia::boot::riscv32::fdt {
     namespace {
-        constexpr u32 max_depth = 32;
+        constexpr u32 max_depth     = 32;
+        constexpr u32 max_node_name = 128;
+
+        constexpr u64 board_ram_base = astia::plat::riscv32_virt::ram_base;
+        constexpr u64 board_ram_end =
+            board_ram_base + astia::plat::riscv32_virt::ram_window;
+
+        /// A memory region must lie inside the board's RAM window and stay
+        /// representable in the 32-bit physical address space.
+        [[nodiscard]] bool memory_range_fits(u64 base, u64 size) {
+            if (base < board_ram_base || base >= board_ram_end || size == 0)
+                return false;
+
+            return size <= board_ram_end - base;
+        }
+
+        void copy_text(char* destination, u32 capacity, const char* source) {
+            u32 index = 0;
+
+            while (index + 1 < capacity && source[index] != '\0') {
+                destination[index] = source[index];
+
+                ++index;
+            }
+
+            destination[index] = '\0';
+        }
 
         [[nodiscard]] bool equal_text(const char* first, const char* second) {
             while (*first != '\0' && *first == *second) {
@@ -80,9 +108,10 @@ namespace astia::boot::riscv32::fdt {
 
         /// One open node: its name plus the properties that classify it.
         /// Properties may arrive in any order, so classification is deferred
-        /// to the node's end.
+        /// to the node's end.  The name is copied because the walker only
+        /// guarantees it for the duration of the callback.
         struct node_frame {
-            const char* name = "";
+            char name[max_node_name]{};
 
             const u8* reg        = nullptr;
             u32       reg_length = 0;
@@ -102,8 +131,9 @@ namespace astia::boot::riscv32::fdt {
 
         class platform_visitor final : public astia::boot::fdt::visitor {
             public:
-            platform_visitor(console_policy console, virt::boot_info& info)
-                : console_(console), info_(info) {}
+            platform_visitor(console_policy console, plic_policy plic,
+                             virt::boot_info& info)
+                : console_(console), plic_policy_(plic), info_(info) {}
 
             bool begin_node(const astia::boot::fdt::node& value) override {
                 if (depth_ >= max_depth) {
@@ -112,8 +142,8 @@ namespace astia::boot::riscv32::fdt {
                     return false;
                 }
 
-                frames_[depth_]               = node_frame{};
-                frames_[depth_].name          = value.name;
+                frames_[depth_] = node_frame{};
+                copy_text(frames_[depth_].name, max_node_name, value.name);
                 frames_[depth_].address_cells = value.address_cells;
                 frames_[depth_].size_cells    = value.size_cells;
 
@@ -185,14 +215,19 @@ namespace astia::boot::riscv32::fdt {
                 --depth_;
                 finish_node(depth_, value.path);
 
-                return true;
+                // A platform rejection stops the walk; result() reports the
+                // recorded error even though the node itself was well formed.
+                return platform_error_ == error::none;
             }
 
             /// Platform checks run after the walk; `walk_error` is the shared
             /// walker's result.
             [[nodiscard]] error result(astia::boot::fdt::error walk_error) const {
-                if (walk_error == astia::boot::fdt::error::rejected)
+                if (platform_error_ != error::none)
                     return platform_error_;
+
+                if (walk_error == astia::boot::fdt::error::rejected)
+                    return error::bad_structure;
 
                 switch (walk_error) {
                 case astia::boot::fdt::error::none:
@@ -233,6 +268,9 @@ namespace astia::boot::riscv32::fdt {
 
                 if (!found_plic_)
                     return error::no_plic;
+
+                if (plic_mismatch_)
+                    return error::bad_plic;
 
                 return error::none;
             }
@@ -287,6 +325,12 @@ namespace astia::boot::riscv32::fdt {
                 }
 
                 for (u32 index = 0; index < count; ++index) {
+                    if (!memory_range_fits(ranges[index].base, ranges[index].size)) {
+                        platform_error_ = error::bad_memory;
+
+                        return;
+                    }
+
                     info_.memory[info_.memory_count].base = ranges[index].base;
                     info_.memory[info_.memory_count].size = ranges[index].size;
 
@@ -348,6 +392,19 @@ namespace astia::boot::riscv32::fdt {
                     virt::address_range range{};
 
                     if (decode_first_range(frame, range)) {
+                        // The DTB never chooses where the stage writes: the
+                        // range must match the platform policy and fit the
+                        // 32-bit address space.
+                        const u64 end = range.base + range.size;
+
+                        if (range.base != plic_policy_.base ||
+                            range.size < plic_policy_.minimum_size ||
+                            end > (u64{1} << 32)) {
+                            plic_mismatch_ = true;
+
+                            return;
+                        }
+
                         info_.plic  = range;
                         found_plic_ = true;
                     }
@@ -360,14 +417,16 @@ namespace astia::boot::riscv32::fdt {
             }
 
             console_policy   console_;
+            plic_policy      plic_policy_;
             virt::boot_info& info_;
             node_frame       frames_[max_depth]{};
             u32              depth_            = 0;
             bool             found_console_    = false;
             bool             console_mismatch_ = false;
             bool             found_plic_       = false;
+            bool             plic_mismatch_    = false;
             bool             has_stdout_path_  = false;
-            error            platform_error_   = error::bad_structure;
+            error            platform_error_   = error::none;
             char             stdout_path_[virt::console_path_capacity]{};
         };
     } // namespace
@@ -400,20 +459,24 @@ namespace astia::boot::riscv32::fdt {
             return "too-many-regions";
         case error::no_memory:
             return "no-memory";
+        case error::bad_memory:
+            return "bad-memory";
         case error::no_console:
             return "no-console";
         case error::bad_console:
             return "bad-console";
         case error::no_plic:
             return "no-plic";
+        case error::bad_plic:
+            return "bad-plic";
         }
 
         return "unknown";
     }
 
-    error parse(const u8* blob, u32 window_size, console_policy console,
+    error parse(const u8* blob, u32 window_size, console_policy console, plic_policy plic,
                 virt::boot_info& info) {
-        platform_visitor visitor{console, info};
+        platform_visitor visitor{console, plic, info};
 
         const astia::boot::fdt::error walk_error =
             astia::boot::fdt::walk(blob, window_size, visitor);

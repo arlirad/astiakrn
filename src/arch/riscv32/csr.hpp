@@ -66,6 +66,8 @@ namespace astia::arch::riscv32::csr {
     }
 
     inline void wait_for_interrupt() {
-        __asm__ volatile("wfi");
+        // The memory clobber keeps the compiler from hoisting loads of state
+        // the interrupt handler updates across the wait.
+        __asm__ volatile("wfi" : : : "memory");
     }
 } // namespace astia::arch::riscv32::csr
