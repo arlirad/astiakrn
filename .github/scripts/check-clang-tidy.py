@@ -15,7 +15,9 @@ SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp"}
 COMPILE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx"}
 UNSUPPORTED_PREFIXES = (
     "src/arch/aarch64/",
+    "src/arch/ppc/",
     "src/boot/aarch64-virt/",
+    "src/boot/ppc-virt/",
     "src/plat/aarch64-virt/",
     # The i686 port is built by its own ARCH configure; the CI tidy job
     # configures x86_64, so these sources never appear in its compile
@@ -31,6 +33,7 @@ UNSUPPORTED_PREFIXES = (
     "src/arch/mips64/",
     "src/boot/malta/",
     "src/plat/malta/",
+    "src/plat/ppc-e500/",
 )
 UNSUPPORTED_FILES = {
     "src/gfx/aarch64_stub.cpp",
