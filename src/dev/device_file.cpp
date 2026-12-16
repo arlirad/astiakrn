@@ -224,7 +224,7 @@ namespace astia::dev {
 
     void device_file::cancel(io::request& request) {
         untrack_request(request);
-        file::cancel(request);
+        _target_pending.cancel(request);
     }
 
     u32 device_file::pending_requests() const {
