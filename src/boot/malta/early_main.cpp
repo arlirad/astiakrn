@@ -1,10 +1,10 @@
 #include <astia/common.hpp>
+#include <astia/hw/uart16550.hpp>
 
 #include "board.hpp"
 #include "cpu.hpp"
 #include "irq.hpp"
 #include "timer.hpp"
-#include "uart16550.hpp"
 
 extern "C" char __vector_table[];
 
@@ -23,13 +23,14 @@ namespace {
 
 // QEMU's Malta bootloader enters with the YAMON convention: a0 argc,
 // a1 argv, a2 envp, a3 memory size.
-extern "C" void astia_mips64_early_main(astia::u64 argc, astia::u64 argv,
-                                       astia::u64 envp, astia::u64 memsize) {
+extern "C" void astia_mips64_early_main(astia::u64 argc, astia::u64 argv, astia::u64 envp,
+                                        astia::u64 memsize) {
     using namespace astia;
 
-    plat::malta::uart16550 console{plat::malta::uart_base};
+    hw::uart16550 console{plat::malta::uart_base, plat::malta::uart_register_shift,
+                          plat::malta::uart_access};
 
-    console.initialize();
+    console.initialize(plat::malta::uart_clock);
 
     console.write_line("ASTIA MIPS64 MALTA BOOT: EARLY STAGE");
     console.write("entry: a0=0x");

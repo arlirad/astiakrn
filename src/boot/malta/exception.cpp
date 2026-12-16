@@ -1,9 +1,9 @@
 #include <astia/common.hpp>
+#include <astia/hw/uart16550.hpp>
 
 #include "board.hpp"
 #include "irq.hpp"
 #include "timer.hpp"
-#include "uart16550.hpp"
 
 namespace {
     using namespace astia;
@@ -58,7 +58,7 @@ namespace {
 // when the exception was handled and the interrupted context can resume; zero
 // makes the assembly entry halt the CPU.
 extern "C" int astia_mips64_exception_entry(astia::u32 cause, astia::u64 epc,
-                                           astia::u32 status) {
+                                            astia::u32 status) {
     using namespace astia;
 
     constexpr u32 cause_timer_interrupt = 1u << 15; // IP7
@@ -66,7 +66,8 @@ extern "C" int astia_mips64_exception_entry(astia::u32 cause, astia::u64 epc,
     if ((cause & cause_timer_interrupt) != 0) {
         boot::malta::irq::timer_ticks = boot::malta::irq::timer_ticks + 1;
 
-        plat::malta::uart16550 console{plat::malta::uart_base};
+        hw::uart16550 console{plat::malta::uart_base, plat::malta::uart_register_shift,
+                              plat::malta::uart_access};
 
         console.write("irq: timer=0x");
         console.write_hex(boot::malta::irq::timer_ticks, 8);
@@ -81,7 +82,8 @@ extern "C" int astia_mips64_exception_entry(astia::u32 cause, astia::u64 epc,
 
     const u32 code = (cause >> 2) & 0x1f;
 
-    plat::malta::uart16550 console{plat::malta::uart_base};
+    hw::uart16550 console{plat::malta::uart_base, plat::malta::uart_register_shift,
+                          plat::malta::uart_access};
 
     console.write("exception: code=0x");
     console.write_hex(code, 2);
