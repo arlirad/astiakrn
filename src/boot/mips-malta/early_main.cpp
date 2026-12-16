@@ -88,12 +88,11 @@ extern "C" void astia_mips_early_main(astia::u32 argc, char** argv, char** envp)
     console.write("timer: delivered=0x");
     console.write_hex(astia_mips_timer_ticks, 8);
     console.write_line("");
-    if (astia_mips_timer_ticks == 5) {
+
+    if (astia_mips_timer_ticks == 5)
         console.write_line("ASTIA MIPS MALTA BOOT: TIMER TICK OK");
-    }
-    else {
+    else
         console.write_line("ASTIA MIPS MALTA BOOT: TIMER TIMEOUT");
-    }
 
     console.write_line("ASTIA MIPS MALTA BOOT: SYSCALL PROBE");
     __asm__ volatile(".set push\n\t.set mips32r2\n\tsyscall\n\t.set pop" ::: "memory");
