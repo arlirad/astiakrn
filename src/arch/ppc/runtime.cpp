@@ -6,66 +6,64 @@
 // (which PPC32 expands inline) but never divide themselves.
 
 extern "C" {
-    unsigned int __udivsi3(unsigned int numerator, unsigned int denominator) {
-        if (denominator == 0)
-            return 0;
+unsigned int __udivsi3(unsigned int numerator, unsigned int denominator) {
+    if (denominator == 0)
+        return 0;
 
-        unsigned int quotient = 0;
-        unsigned long long remainder = 0;
+    unsigned int       quotient  = 0;
+    unsigned long long remainder = 0;
 
-        for (int bit = 31; bit >= 0; --bit) {
-            remainder = (remainder << 1) | ((numerator >> bit) & 1u);
-            if (remainder >= denominator) {
-                remainder -= denominator;
-                quotient |= 1u << bit;
-            }
+    for (int bit = 31; bit >= 0; --bit) {
+        remainder = (remainder << 1) | ((numerator >> bit) & 1u);
+        if (remainder >= denominator) {
+            remainder -= denominator;
+            quotient |= 1u << bit;
         }
-
-        return quotient;
     }
 
-    unsigned int __umodsi3(unsigned int numerator, unsigned int denominator) {
-        if (denominator == 0)
-            return 0;
+    return quotient;
+}
 
-        unsigned long long remainder = 0;
+unsigned int __umodsi3(unsigned int numerator, unsigned int denominator) {
+    if (denominator == 0)
+        return 0;
 
-        for (int bit = 31; bit >= 0; --bit) {
-            remainder = (remainder << 1) | ((numerator >> bit) & 1u);
-            if (remainder >= denominator)
-                remainder -= denominator;
-        }
+    unsigned long long remainder = 0;
 
-        return static_cast<unsigned int>(remainder);
+    for (int bit = 31; bit >= 0; --bit) {
+        remainder = (remainder << 1) | ((numerator >> bit) & 1u);
+        if (remainder >= denominator)
+            remainder -= denominator;
     }
 
-    int __divsi3(int numerator, int denominator) {
-        const bool negative = (numerator < 0) != (denominator < 0);
+    return static_cast<unsigned int>(remainder);
+}
 
-        unsigned int left  = numerator < 0 ? 0u - static_cast<unsigned int>(numerator)
-                                          : static_cast<unsigned int>(numerator);
-        unsigned int right = denominator < 0
-                                 ? 0u - static_cast<unsigned int>(denominator)
-                                 : static_cast<unsigned int>(denominator);
+int __divsi3(int numerator, int denominator) {
+    const bool negative = (numerator < 0) != (denominator < 0);
 
-        const unsigned int result = __udivsi3(left, right);
+    unsigned int left  = numerator < 0 ? 0u - static_cast<unsigned int>(numerator)
+                                       : static_cast<unsigned int>(numerator);
+    unsigned int right = denominator < 0 ? 0u - static_cast<unsigned int>(denominator)
+                                         : static_cast<unsigned int>(denominator);
 
-        return negative ? -static_cast<int>(result) : static_cast<int>(result);
-    }
+    const unsigned int result = __udivsi3(left, right);
 
-    int __modsi3(int numerator, int denominator) {
-        const bool negative = numerator < 0;
+    return negative ? -static_cast<int>(result) : static_cast<int>(result);
+}
 
-        unsigned int left  = numerator < 0 ? 0u - static_cast<unsigned int>(numerator)
-                                          : static_cast<unsigned int>(numerator);
-        unsigned int right = denominator < 0
-                                 ? 0u - static_cast<unsigned int>(denominator)
-                                 : static_cast<unsigned int>(denominator);
+int __modsi3(int numerator, int denominator) {
+    const bool negative = numerator < 0;
 
-        const unsigned int result = __umodsi3(left, right);
+    unsigned int left  = numerator < 0 ? 0u - static_cast<unsigned int>(numerator)
+                                       : static_cast<unsigned int>(numerator);
+    unsigned int right = denominator < 0 ? 0u - static_cast<unsigned int>(denominator)
+                                         : static_cast<unsigned int>(denominator);
 
-        return negative ? -static_cast<int>(result) : static_cast<int>(result);
-    }
+    const unsigned int result = __umodsi3(left, right);
+
+    return negative ? -static_cast<int>(result) : static_cast<int>(result);
+}
 }
 
 // The bring-up image has no heap; these weak hooks satisfy the C++ deletion
@@ -75,8 +73,7 @@ __attribute__((weak)) void operator delete(void* pointer) noexcept {
     (void) pointer;
 }
 
-__attribute__((weak)) void operator delete(void* pointer,
-                                          unsigned long size) noexcept {
+__attribute__((weak)) void operator delete(void* pointer, unsigned long size) noexcept {
     (void) pointer;
     (void) size;
 }
@@ -85,8 +82,7 @@ __attribute__((weak)) void operator delete[](void* pointer) noexcept {
     (void) pointer;
 }
 
-__attribute__((weak)) void operator delete[](void* pointer,
-                                            unsigned long size) noexcept {
+__attribute__((weak)) void operator delete[](void* pointer, unsigned long size) noexcept {
     (void) pointer;
     (void) size;
 }
@@ -94,4 +90,3 @@ __attribute__((weak)) void operator delete[](void* pointer,
 extern "C" [[noreturn]] void __cxa_pure_virtual() {
     astia::arch::ppc::halt();
 }
-

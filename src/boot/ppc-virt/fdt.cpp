@@ -143,7 +143,7 @@ namespace astia::boot::ppc::fdt {
                 if (depth_ < max_bus_depth) {
                     bus_frame& frame = buses_[depth_];
 
-                    frame = bus_frame{};
+                    frame                         = bus_frame{};
                     frame.inherited_address_cells = value.address_cells;
                     frame.inherited_size_cells    = value.size_cells;
                     frame.own_address_cells       = value.address_cells;
@@ -165,37 +165,46 @@ namespace astia::boot::ppc::fdt {
                     if (value.length >= sizeof(u32))
                         frame->own_address_cells =
                             clamp_cells(astia::core::be<u32>::load(value.value));
-                } else if (text_equals(value.name, "#size-cells")) {
+                }
+                else if (text_equals(value.name, "#size-cells")) {
                     if (value.length >= sizeof(u32))
                         frame->own_size_cells =
                             clamp_cells(astia::core::be<u32>::load(value.value));
-                } else if (text_equals(value.name, "ranges")) {
+                }
+                else if (text_equals(value.name, "ranges")) {
                     frame->ranges_data   = value.value;
                     frame->ranges_length = value.length;
                     frame->ranges_parsed = false;
-                } else if (text_equals(value.name, "reg")) {
+                }
+                else if (text_equals(value.name, "reg")) {
                     parse_reg(*frame, value);
-                } else if (text_equals(value.name, "compatible")) {
+                }
+                else if (text_equals(value.name, "compatible")) {
                     if (astia::boot::fdt::compatible_contains(value, "ns16550") ||
                         astia::boot::fdt::compatible_contains(value, "ns16550a"))
                         frame->is_uart = true;
-                } else if (text_equals(value.name, "device_type")) {
+                }
+                else if (text_equals(value.name, "device_type")) {
                     if (property_equals(value, "memory"))
                         frame->is_memory = true;
-                } else if (text_equals(value.name, "clock-frequency")) {
+                }
+                else if (text_equals(value.name, "clock-frequency")) {
                     if (value.length >= sizeof(u32))
                         frame->clock_hz = astia::core::be<u32>::load(value.value);
-                } else if (text_equals(value.name, "timebase-frequency")) {
+                }
+                else if (text_equals(value.name, "timebase-frequency")) {
                     if (value.length >= sizeof(u32))
                         info_.timebase_hz = astia::core::be<u32>::load(value.value);
-                } else if (text_equals(value.name, "model")) {
+                }
+                else if (text_equals(value.name, "model")) {
                     if (depth_ == 1)
                         copy_property_string(info_.model, sizeof(info_.model), value);
-                } else if (text_equals(value.name, "stdout-path") ||
-                           text_equals(value.name, "linux,stdout-path")) {
+                }
+                else if (text_equals(value.name, "stdout-path") ||
+                         text_equals(value.name, "linux,stdout-path")) {
                     if (path_starts_with(path_, "/chosen"))
-                        copy_property_string(info_.stdout_path,
-                                             sizeof(info_.stdout_path), value);
+                        copy_property_string(info_.stdout_path, sizeof(info_.stdout_path),
+                                             value);
                 }
 
                 return true;
@@ -213,17 +222,15 @@ namespace astia::boot::ppc::fdt {
                         // The SoC bus describes where the CCSR really lives;
                         // the UART and interrupt controller offsets are
                         // relative to it.
-                        if (frame->range_count > 0 &&
-                            frame->ranges[0].parent != 0) {
+                        if (frame->range_count > 0 && frame->ranges[0].parent != 0) {
                             info_.ccsr.base = frame->ranges[0].parent;
                             info_.ccsr.size = frame->ranges[0].size;
                         }
                     }
 
                     if (frame->is_memory || path_starts_with(path_, "/memory")) {
-                        for (u32 index = 0;
-                             index < frame->reg_count &&
-                             info_.memory_count < virt::max_memory_regions;
+                        for (u32 index = 0; index < frame->reg_count &&
+                                            info_.memory_count < virt::max_memory_regions;
                              ++index) {
                             virt::address_range entry{};
 
@@ -233,10 +240,9 @@ namespace astia::boot::ppc::fdt {
                         }
                     }
 
-                    if (frame->is_uart && info_.uart.size == 0 &&
-                        frame->reg_count > 0) {
-                        info_.uart.base = translate_to_root(frame->reg[0].base);
-                        info_.uart.size = frame->reg[0].size;
+                    if (frame->is_uart && info_.uart.size == 0 && frame->reg_count > 0) {
+                        info_.uart.base     = translate_to_root(frame->reg[0].base);
+                        info_.uart.size     = frame->reg[0].size;
                         info_.uart_clock_hz = frame->clock_hz;
                     }
                 }
@@ -289,10 +295,10 @@ namespace astia::boot::ppc::fdt {
                 if (frame.ranges_data == nullptr)
                     return;
 
-                const u32 entry_bytes = (frame.own_address_cells +
-                                         frame.inherited_address_cells +
-                                         frame.own_size_cells) *
-                                        sizeof(u32);
+                const u32 entry_bytes =
+                    (frame.own_address_cells + frame.inherited_address_cells +
+                     frame.own_size_cells) *
+                    sizeof(u32);
                 if (entry_bytes == 0)
                     return;
 
@@ -302,24 +308,23 @@ namespace astia::boot::ppc::fdt {
                        frame.range_count < max_bus_ranges) {
                     bus_range range{};
 
-                    range.child = read_cells(frame.ranges_data + offset,
-                                             frame.own_address_cells);
+                    range.child =
+                        read_cells(frame.ranges_data + offset, frame.own_address_cells);
                     offset += frame.own_address_cells * sizeof(u32);
 
                     range.parent = read_cells(frame.ranges_data + offset,
                                               frame.inherited_address_cells);
                     offset += frame.inherited_address_cells * sizeof(u32);
 
-                    range.size = read_cells(frame.ranges_data + offset,
-                                            frame.own_size_cells);
+                    range.size =
+                        read_cells(frame.ranges_data + offset, frame.own_size_cells);
                     offset += frame.own_size_cells * sizeof(u32);
 
                     frame.ranges[frame.range_count++] = range;
                 }
             }
 
-            void parse_reg(bus_frame& frame,
-                           const astia::boot::fdt::property& value) {
+            void parse_reg(bus_frame& frame, const astia::boot::fdt::property& value) {
                 node owner{};
 
                 owner.address_cells = node_address_cells_;
@@ -327,16 +332,16 @@ namespace astia::boot::ppc::fdt {
 
                 u32 count = 0;
 
-                if (astia::boot::fdt::decode_reg(owner, value, frame.reg,
-                                                max_node_regs, count))
+                if (astia::boot::fdt::decode_reg(owner, value, frame.reg, max_node_regs,
+                                                 count))
                     frame.reg_count = count;
             }
 
             virt::boot_info& info_;
             bus_frame        buses_[max_bus_depth]{};
-            u32              depth_               = 0;
-            u32              node_address_cells_  = 2;
-            u32              node_size_cells_     = 1;
+            u32              depth_              = 0;
+            u32              node_address_cells_ = 2;
+            u32              node_size_cells_    = 1;
             char             path_[virt::path_capacity]{};
         };
     } // namespace
@@ -364,16 +369,16 @@ namespace astia::boot::ppc::fdt {
 namespace astia::boot::ppc::virt {
     const char* describe(error value) {
         switch (value) {
-            case error::none:
-                return "none";
-            case error::bad_window:
-                return "bad-window";
-            case error::walk_failed:
-                return "walk-failed";
-            case error::missing_memory:
-                return "missing-memory";
-            case error::missing_console:
-                return "missing-console";
+        case error::none:
+            return "none";
+        case error::bad_window:
+            return "bad-window";
+        case error::walk_failed:
+            return "walk-failed";
+        case error::missing_memory:
+            return "missing-memory";
+        case error::missing_console:
+            return "missing-console";
         }
 
         return "unknown";

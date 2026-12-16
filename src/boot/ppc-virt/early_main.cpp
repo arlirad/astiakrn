@@ -6,8 +6,8 @@
 #include "board.hpp"
 #include "cpu.hpp"
 #include "exception.hpp"
-#include "tlb.hpp"
 #include "timer.hpp"
+#include "tlb.hpp"
 
 namespace astia::boot::ppc::fdt {
     virt::error parse(const u8* blob, u32 window_size, virt::boot_info& info);
@@ -22,8 +22,8 @@ namespace {
 
     astia::hw::uart16550* console = nullptr;
 
-    astia::u32 timer_reload = 0;
-    volatile astia::u32 timer_ticks = 0;
+    astia::u32          timer_reload = 0;
+    volatile astia::u32 timer_ticks  = 0;
     volatile astia::u32 fault_dump[8]{};
 
     /// Pre-console fault record: the UART is not reachable until the TLB is
@@ -112,13 +112,13 @@ extern "C" void astia_ppc_early_main(astia::u32 dtb_hint) {
         const auto* blob = reinterpret_cast<const astia::u8*>(dtb_hint);
 
         info.dtb_size = astia::core::be<astia::u32>::load(blob + 4);
-        parse_error = astia::boot::ppc::fdt::parse(blob, dtb_window_size, info);
+        parse_error   = astia::boot::ppc::fdt::parse(blob, dtb_window_size, info);
     }
 
     // Documented platform fallbacks: the DTB is preferred, but a diagnostic
     // must still be possible when it is missing or malformed.
     if (info.memory_count == 0) {
-        info.memory[0] = {0, fallback_ram_size};
+        info.memory[0]    = {0, fallback_ram_size};
         info.memory_count = 1;
     }
 
@@ -141,19 +141,18 @@ extern "C" void astia_ppc_early_main(astia::u32 dtb_hint) {
     // windows then serve normal execution once both MSR bits are on.
     if (!ppc_tlb::map_region(info.memory[0].base, info.memory[0].base,
                              info.memory[0].size, false, false) ||
-        !ppc_tlb::map_region(ccsr_effective, info.ccsr.base, info.ccsr.size,
-                             true, false) ||
+        !ppc_tlb::map_region(ccsr_effective, info.ccsr.base, info.ccsr.size, true,
+                             false) ||
         !ppc_tlb::map_region(info.memory[0].base, info.memory[0].base,
                              info.memory[0].size, false, true) ||
-        !ppc_tlb::map_region(ccsr_effective, info.ccsr.base, info.ccsr.size,
-                             true, true)) astia::arch::ppc::halt();
+        !ppc_tlb::map_region(ccsr_effective, info.ccsr.base, info.ccsr.size, true, true))
+        astia::arch::ppc::halt();
 
     ppc_tlb::synchronize();
     ppc_tlb::enable_translation();
 
     const astia::u32 uart_base =
-        ccsr_effective +
-        static_cast<astia::u32>(info.uart.base - info.ccsr.base);
+        ccsr_effective + static_cast<astia::u32>(info.uart.base - info.ccsr.base);
 
     astia::hw::uart16550 uart{uart_base};
 
