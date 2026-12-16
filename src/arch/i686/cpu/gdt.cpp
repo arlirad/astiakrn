@@ -1,6 +1,6 @@
 #include "gdt.hpp"
 
-#include "x86/descriptor.hpp"
+#include <astia/arch/x86/descriptor.hpp>
 
 // A 32-bit x86 GDT entry: base[31:16] limit[19:16] access flags ...
 // Only the flat ring-0 pair is built here; the full kernel grows this

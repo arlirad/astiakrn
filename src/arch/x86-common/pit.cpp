@@ -1,6 +1,6 @@
-#include "x86/pit.hpp"
+#include <astia/arch/x86/pit.hpp>
 
-#include "x86/io.hpp"
+#include <astia/arch/x86/io.hpp>
 
 // PIT channel 0 only (IRQ0).  Mode 3 runs a free-running square wave - the
 // tick interrupt; mode 0 counts one span down to 0 and stops - the

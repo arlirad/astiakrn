@@ -6,7 +6,7 @@
 #include <astia/mm/heap.hpp>
 
 #include "io.hpp"
-#include "x86/cpuid.hpp"
+#include <astia/arch/x86/cpuid.hpp>
 
 namespace astia::arch::x86_64 {
     extern "C" {

@@ -2,7 +2,7 @@
 
 #include <astia/common.hpp>
 
-#include "x86/descriptor.hpp"
+#include <astia/arch/x86/descriptor.hpp>
 
 namespace astia::arch::x86_64 {
     inline constexpr u16 kernel_code_selector = x86::descriptor::kernel_code_selector;

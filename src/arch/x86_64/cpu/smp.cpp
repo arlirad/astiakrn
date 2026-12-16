@@ -1,6 +1,6 @@
 #include "smp.hpp"
 
-#include "x86/cpuid.hpp"
+#include <astia/arch/x86/cpuid.hpp>
 
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/cpu_mask.hpp>

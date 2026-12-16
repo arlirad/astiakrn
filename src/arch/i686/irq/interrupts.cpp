@@ -1,6 +1,6 @@
 #include "interrupts.hpp"
 
-#include "x86/descriptor.hpp"
+#include <astia/arch/x86/descriptor.hpp>
 
 namespace astia::arch::i686::interrupts {
     namespace {

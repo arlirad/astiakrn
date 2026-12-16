@@ -1,6 +1,6 @@
 #pragma once
 
-#include "x86/pic.hpp"
+#include <astia/arch/x86/pic.hpp>
 
 // The shared 8259 implementation lives in src/arch/x86-common.  This alias
 // keeps the i686 spelling (i686::pic::...) used by the boot layer while there
