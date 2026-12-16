@@ -30,6 +30,14 @@ function(astia_generate_module_symbols target)
 endfunction()
 
 # Core source directories
+if (ARCH STREQUAL "armv7")
+    add_subdirectory(lib)
+    add_subdirectory(arch)
+    add_subdirectory(plat/armv7-virt)
+    add_subdirectory(boot/armv7-virt)
+    return()
+endif ()
+
 if (ARCH STREQUAL "aarch64")
     add_subdirectory(lib)
     add_subdirectory(arch)

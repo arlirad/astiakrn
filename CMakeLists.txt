@@ -50,10 +50,18 @@ set(ASTIA_TEST_FIXTURES_DIR "${CMAKE_CURRENT_BINARY_DIR}/tests/fixtures" CACHE I
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-exceptions -fno-rtti -Wall -Wextra -pedantic")
+
 # -mgeneral-regs-only: the kernel never uses SSE even though it is
 # enabled for userspace (init_gdt_tss sets CR4.OSFXSR so ring-3 code
 # may); kernel XMM codegen would have no state management behind it.
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-exceptions -fno-rtti -mgeneral-regs-only -Wall -Wextra -pedantic")
+# Probing keeps the flag off targets whose compiler does not implement it
+# (for example Clang's ARMv7 target).
+include(CheckCXXCompilerFlag)
+check_cxx_compiler_flag("-mgeneral-regs-only" ASTIA_COMPILER_HAS_GENERAL_REGS_ONLY)
+if (ASTIA_COMPILER_HAS_GENERAL_REGS_ONLY)
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -mgeneral-regs-only")
+endif ()
 # operator new returns nullptr when the kernel heap is exhausted (the
 # standard one throws instead).  Clang otherwise assumes a successful
 # allocation and drops the null check before the array element constructors,
@@ -92,8 +100,8 @@ if (NOT CMAKE_BUILD_TYPE)
 endif ()
 
 # Architecture selection
-set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64")
-set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64)
+set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, armv7")
+set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 armv7)
 
 # Platform/Boot selection (can be overridden)
 set(PLATFORM "virt" CACHE STRING "Target platform: virt, pc")
@@ -101,7 +109,13 @@ set_property(CACHE PLATFORM PROPERTY STRINGS virt pc)
 set(BOOT "virt" CACHE STRING "Target boot: virt, pc")
 set_property(CACHE BOOT PROPERTY STRINGS virt pc)
 
-if (ARCH STREQUAL "aarch64")
+if (ARCH STREQUAL "armv7")
+    if (NOT PLATFORM STREQUAL "virt" OR NOT BOOT STREQUAL "virt")
+        message(FATAL_ERROR
+                "Unsupported ARMv7 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
+                "the supported ARMv7 target is ARCH=armv7, PLATFORM=virt, BOOT=virt")
+    endif ()
+elseif (ARCH STREQUAL "aarch64")
     if (NOT PLATFORM STREQUAL "virt" OR NOT BOOT STREQUAL "virt")
         message(FATAL_ERROR
                 "Unsupported AArch64 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
@@ -110,7 +124,7 @@ if (ARCH STREQUAL "aarch64")
 elseif (NOT ARCH STREQUAL "x86_64" OR NOT BOOT STREQUAL "virt")
     message(FATAL_ERROR
             "Unsupported kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
-            "the supported targets are ARCH=x86_64 and ARCH=aarch64 with BOOT=virt")
+            "the supported targets are ARCH=x86_64, ARCH=aarch64 and ARCH=armv7 with BOOT=virt")
 elseif (NOT PLATFORM STREQUAL "virt" AND NOT PLATFORM STREQUAL "pc")
     message(FATAL_ERROR
             "Unsupported x86_64 platform (PLATFORM=${PLATFORM}); use virt or pc")
