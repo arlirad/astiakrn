@@ -90,6 +90,8 @@ namespace astia {
         inline constexpr usz page_size = 4096;
 #elif defined(__aarch64__)
         inline constexpr usz page_size = 4096;
+#elif defined(__mips__)
+        inline constexpr usz page_size = 4096;
 #else
 #error "Astia kernel page geometry is unsupported on this target"
 #endif
@@ -149,8 +151,14 @@ namespace astia {
     }
 
     /// Binary byte-size units.  `wide_bytes_t` carries the units that do not
-    /// fit a 64-bit address space (ZiB, YiB) without wrapping silently.
+    /// fit a 64-bit address space (ZiB, YiB) without wrapping silently.  32-bit
+    /// targets have no 128-bit integer type; there the widest unit is the
+    /// 64-bit one and the two 128-bit literals are not provided.
+#if defined(__SIZEOF_INT128__)
     __extension__ using wide_bytes_t = unsigned __int128;
+#else
+    using wide_bytes_t = u64;
+#endif
 
     consteval bytes_t operator""_b(unsigned long long value) {
         return static_cast<bytes_t>(value);
@@ -180,6 +188,7 @@ namespace astia {
         return static_cast<bytes_t>(wide_bytes_t{value} << 60);
     }
 
+#if defined(__SIZEOF_INT128__)
     consteval wide_bytes_t operator""_zib(unsigned long long value) {
         return wide_bytes_t{value} << 70;
     }
@@ -187,4 +196,5 @@ namespace astia {
     consteval wide_bytes_t operator""_yib(unsigned long long value) {
         return wide_bytes_t{value} << 80;
     }
+#endif
 } // namespace astia
