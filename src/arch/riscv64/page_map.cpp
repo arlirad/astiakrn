@@ -1,7 +1,765 @@
-#include "page_map.hpp"
+#include <astia/arch/page_map.hpp>
 
 #include "csr.hpp"
 
+// Sv39 implementation of the shared page_map API for the RISC-V port.
+//
+// Table frames come from one static, bounded arena during bring-up:
+// addresses are identity mapped and the generic frame allocator does not
+// exist yet when the kernel map is built.  The internals stay behind the
+// shared API so the arena can be replaced by the frame allocator for process
+// address spaces later.
+//
+// The kernel occupies the low identity-mapped half at 0x80000000, so slots
+// 0 and 1 (below 2 GiB) are the private user half and slots 2..511 are the
+// shared kernel half that a child map clones from its parent.  Devices below
+// 2 GiB are reachable from the kernel map itself; a future high-half kernel
+// split removes that overlap.
+
+namespace astia::arch {
+    namespace {
+        constexpr usz table_entries  = 512;
+        constexpr usz table_capacity = 64;
+        constexpr u64 table_bytes    = table_entries * sizeof(u64);
+
+        constexpr usz level2_shift = 30;
+        constexpr usz level1_shift = 21;
+        constexpr usz level0_shift = 12;
+
+        constexpr u64 pte_valid    = 1ull << 0;
+        constexpr u64 pte_read     = 1ull << 1;
+        constexpr u64 pte_write    = 1ull << 2;
+        constexpr u64 pte_execute  = 1ull << 3;
+        constexpr u64 pte_user     = 1ull << 4;
+        constexpr u64 pte_global   = 1ull << 5;
+        constexpr u64 pte_accessed = 1ull << 6;
+        constexpr u64 pte_dirty    = 1ull << 7;
+
+        constexpr u64 pte_address_mask = 0x003ffffffffffc00ull;
+        constexpr u64 block_1g_mask    = ~((u64{1} << level2_shift) - 1);
+        constexpr u64 block_2m_mask    = ~((u64{1} << level1_shift) - 1);
+
+        constexpr u64 max_virtual_address = (u64{1} << 39) - 1;
+        constexpr u64 satp_mode_sv39      = 8;
+
+        /// Top-level slots below 2 GiB are the private user half; the kernel
+        /// image and RAM live above them.
+        constexpr usz kernel_split_slot = 2;
+
+        struct table_arena {
+            alignas(4096) u64 entries[table_capacity][table_entries]{};
+            usz free[table_capacity]{};
+            usz free_count = 0;
+            usz used       = 0;
+        };
+
+        table_arena arena;
+
+        core::spinlock kernel_slot_lock;
+
+        [[nodiscard]] paddr_t table_frame(usz index) {
+            return reinterpret_cast<paddr_t>(arena.entries[index]);
+        }
+
+        [[nodiscard]] usz table_index(paddr_t frame) {
+            const paddr_t base = reinterpret_cast<paddr_t>(arena.entries);
+            const paddr_t end  = base + sizeof(arena.entries);
+
+            if (frame < base || frame >= end)
+                return table_capacity;
+
+            const paddr_t offset = frame - base;
+
+            if ((offset % table_bytes) != 0)
+                return table_capacity;
+
+            return offset / table_bytes;
+        }
+
+        [[nodiscard]] paddr_t alloc_table() {
+            usz index = 0;
+
+            if (arena.free_count != 0)
+                index = arena.free[--arena.free_count];
+            else if (arena.used < table_capacity)
+                index = arena.used++;
+            else
+                return 0;
+
+            u64* table = arena.entries[index];
+
+            for (usz entry = 0; entry < table_entries; ++entry) {
+                table[entry] = 0;
+            }
+
+            return table_frame(index);
+        }
+
+        void release_table(paddr_t frame) {
+            const usz index = table_index(frame);
+
+            if (index < table_capacity && arena.free_count < table_capacity)
+                arena.free[arena.free_count++] = index;
+        }
+
+        [[nodiscard]] u64* table_pointer(paddr_t phys) {
+            return reinterpret_cast<u64*>(phys);
+        }
+
+        [[nodiscard]] constexpr usz level2_index(vaddr_t virt) {
+            return (virt >> level2_shift) & (table_entries - 1);
+        }
+
+        [[nodiscard]] constexpr usz level1_index(vaddr_t virt) {
+            return (virt >> level1_shift) & (table_entries - 1);
+        }
+
+        [[nodiscard]] constexpr usz level0_index(vaddr_t virt) {
+            return (virt >> level0_shift) & (table_entries - 1);
+        }
+
+        [[nodiscard]] constexpr bool is_valid(u64 entry) {
+            return (entry & pte_valid) != 0;
+        }
+
+        [[nodiscard]] constexpr bool is_table(u64 entry) {
+            return is_valid(entry) && (entry & (pte_read | pte_write | pte_execute)) == 0;
+        }
+
+        [[nodiscard]] constexpr bool is_leaf(u64 entry) {
+            return is_valid(entry) && (entry & (pte_read | pte_execute)) != 0;
+        }
+
+        [[nodiscard]] constexpr vaddr_t entry_address(u64 entry) {
+            return entry & pte_address_mask;
+        }
+
+        [[nodiscard]] bool table_empty(const u64* table) {
+            for (usz index = 0; index < table_entries; ++index) {
+                if (is_valid(table[index]))
+                    return false;
+            }
+
+            return true;
+        }
+
+        void release_table_tree(paddr_t frame, usz level) {
+            if (level < 2) {
+                const u64* table = table_pointer(frame);
+
+                for (usz index = 0; index < table_entries; ++index) {
+                    const u64 entry = table[index];
+
+                    if (is_table(entry))
+                        release_table_tree(entry_address(entry), level + 1);
+                }
+            }
+
+            if (level > 0)
+                release_table(frame);
+        }
+
+        void release_map(paddr_t root) {
+            release_table_tree(root, 0);
+            release_table(root);
+        }
+
+        [[nodiscard]] u64* ensure_table(u64& entry) {
+            if (is_valid(entry)) {
+                if (!is_table(entry))
+                    return nullptr;
+
+                return table_pointer(entry_address(entry));
+            }
+
+            const paddr_t frame = alloc_table();
+            if (frame == 0)
+                return nullptr;
+
+            entry = (frame & pte_address_mask) | pte_valid;
+
+            return table_pointer(frame);
+        }
+
+        /// Replace a 1 GiB leaf with a level-1 table of 2 MiB leaves that
+        /// inherit the block's permission bits.
+        [[nodiscard]] bool split_1g(u64& block) {
+            const vaddr_t base = block & block_1g_mask;
+
+            const u64 inherited =
+                block & ~(block_1g_mask | pte_valid | pte_accessed | pte_dirty);
+
+            const paddr_t frame = alloc_table();
+
+            if (frame == 0)
+                return false;
+
+            u64* table = table_pointer(frame);
+
+            for (usz index = 0; index < table_entries; ++index) {
+                table[index] = (base + (index << level1_shift)) | inherited | pte_valid |
+                               pte_accessed | pte_dirty;
+            }
+
+            block = (frame & pte_address_mask) | pte_valid;
+
+            return true;
+        }
+
+        /// Replace a 2 MiB leaf with a level-0 table of 4 KiB leaves that
+        /// inherit the block's permission bits.
+        [[nodiscard]] bool split_2m(u64& block) {
+            const vaddr_t base = block & block_2m_mask;
+
+            const u64 inherited =
+                block & ~(block_2m_mask | pte_valid | pte_accessed | pte_dirty);
+
+            const paddr_t frame = alloc_table();
+
+            if (frame == 0)
+                return false;
+
+            u64* table = table_pointer(frame);
+
+            for (usz index = 0; index < table_entries; ++index) {
+                table[index] = (base + (index << level0_shift)) | inherited | pte_valid |
+                               pte_accessed | pte_dirty;
+            }
+
+            block = (frame & pte_address_mask) | pte_valid;
+
+            return true;
+        }
+
+        [[nodiscard]] constexpr u64 leaf_attributes(page_flags flags) {
+            const bool writable = has_flag(flags, page_flags::writable);
+            const bool device   = has_flag(flags, page_flags::device);
+
+            u64 attributes = pte_valid | pte_read | pte_accessed | pte_dirty;
+
+            if (writable)
+                attributes |= pte_write;
+
+            if (!has_flag(flags, page_flags::no_execute) && !device)
+                attributes |= pte_execute;
+
+            if (has_flag(flags, page_flags::user))
+                attributes |= pte_user;
+
+            if (has_flag(flags, page_flags::global))
+                attributes |= pte_global;
+
+            return attributes;
+        }
+
+        enum class leaf_level {
+            none,
+            level2_block,
+            level1_block,
+            level0_page,
+        };
+
+        [[nodiscard]] bool find_leaf(const page_map& map, vaddr_t virt, u64& leaf,
+                                     leaf_level& level, bool& root_absent) {
+            root_absent = false;
+            level       = leaf_level::none;
+
+            if (!map.valid() || virt > max_virtual_address)
+                return false;
+
+            const u64* level2 = table_pointer(map.root());
+
+            const u64 entry2 = level2[level2_index(virt)];
+
+            if (!is_valid(entry2)) {
+                root_absent = true;
+
+                return false;
+            }
+
+            if (is_leaf(entry2)) {
+                leaf  = entry2;
+                level = leaf_level::level2_block;
+
+                return true;
+            }
+
+            const u64* level1 = table_pointer(entry_address(entry2));
+
+            const u64 entry1 = level1[level1_index(virt)];
+
+            if (!is_valid(entry1))
+                return false;
+
+            if (is_leaf(entry1)) {
+                leaf  = entry1;
+                level = leaf_level::level1_block;
+
+                return true;
+            }
+
+            const u64* level0 = table_pointer(entry_address(entry1));
+
+            const u64 entry0 = level0[level0_index(virt)];
+
+            if (!is_leaf(entry0))
+                return false;
+
+            leaf  = entry0;
+            level = leaf_level::level0_page;
+
+            return true;
+        }
+
+        [[nodiscard]] constexpr vaddr_t block_offset(vaddr_t virt, leaf_level level) {
+            switch (level) {
+            case leaf_level::level2_block:
+                return virt & (block_1g_mask ^ ~u64{0});
+            case leaf_level::level1_block:
+                return virt & (block_2m_mask ^ ~u64{0});
+            case leaf_level::level0_page:
+                return virt & (mm::page_size - 1);
+            case leaf_level::none:
+                break;
+            }
+
+            return 0;
+        }
+
+        [[nodiscard]] constexpr vaddr_t block_base(u64 leaf, leaf_level level) {
+            switch (level) {
+            case leaf_level::level2_block:
+                return leaf & block_1g_mask;
+            case leaf_level::level1_block:
+                return leaf & block_2m_mask;
+            case leaf_level::level0_page:
+                return entry_address(leaf);
+            case leaf_level::none:
+                break;
+            }
+
+            return 0;
+        }
+
+        bool mmu_active = false;
+
+        page_map kernel_map_storage;
+    } // namespace
+
+    page_map::page_map(page_map&& other) noexcept
+        : _root(other._root), _parent(other._parent) {
+        migrate_registry(other);
+
+        other._root   = 0;
+        other._parent = nullptr;
+    }
+
+    page_map& page_map::operator=(page_map&& other) noexcept {
+        if (this != &other) {
+            if (valid())
+                release_map(_root);
+
+            unlink_from_parent();
+
+            _root   = other._root;
+            _parent = other._parent;
+
+            migrate_registry(other);
+
+            other._root   = 0;
+            other._parent = nullptr;
+        }
+
+        return *this;
+    }
+
+    page_map::~page_map() {
+        unlink_from_parent();
+
+        if (valid())
+            release_map(_root);
+    }
+
+    page_map page_map::create(const page_map* parent) {
+        const paddr_t frame = alloc_table();
+        if (frame == 0)
+            return page_map{};
+
+        page_map map(frame, parent);
+
+        if (parent != nullptr && parent->valid()) {
+            // Clone the kernel half; the user half stays private.  Later
+            // parent updates reach children through publish_kernel_entry.
+            u64* source      = table_pointer(parent->root());
+            u64* destination = table_pointer(frame);
+
+            for (usz slot = kernel_split_slot; slot < table_entries; ++slot) {
+                if (!is_table(source[slot])) {
+                    destination[slot] = source[slot];
+
+                    continue;
+                }
+
+                const paddr_t child = alloc_table();
+                if (child == 0) {
+                    release_map(frame);
+
+                    return page_map{};
+                }
+
+                destination[slot] = (child & pte_address_mask) | pte_valid;
+
+                const u64* from = table_pointer(entry_address(source[slot]));
+                u64*       to   = table_pointer(child);
+
+                for (usz index = 0; index < table_entries; ++index) {
+                    to[index] = from[index];
+                }
+            }
+
+            if (parent->_first_child == nullptr) {
+                const_cast<page_map*>(parent)->_first_child = &map;
+            }
+            else {
+                page_map* sibling = const_cast<page_map*>(parent)->_first_child;
+
+                while (sibling->_next_sibling != nullptr) {
+                    sibling = sibling->_next_sibling;
+                }
+
+                sibling->_next_sibling = &map;
+            }
+        }
+
+        return map;
+    }
+
+    void page_map::unlink_from_parent() {
+        if (_parent == nullptr)
+            return;
+
+        page_map** link = &const_cast<page_map*>(_parent)->_first_child;
+
+        while (*link != nullptr) {
+            if (*link == this) {
+                *link = _next_sibling;
+
+                break;
+            }
+
+            link = &(*link)->_next_sibling;
+        }
+
+        _parent       = nullptr;
+        _next_sibling = nullptr;
+    }
+
+    void page_map::migrate_registry(page_map& source) {
+        _first_child  = source._first_child;
+        _next_sibling = source._next_sibling;
+
+        for (page_map* child = _first_child; child != nullptr;
+             child           = child->_next_sibling) {
+            child->_parent = this;
+        }
+
+        if (_parent != nullptr) {
+            page_map** link = &const_cast<page_map*>(_parent)->_first_child;
+
+            while (*link != nullptr) {
+                if (*link == &source) {
+                    *link = this;
+
+                    break;
+                }
+
+                link = &(*link)->_next_sibling;
+            }
+        }
+
+        source._first_child  = nullptr;
+        source._next_sibling = nullptr;
+    }
+
+    bool page_map::slot_is_shared(usz slot) const {
+        return slot >= kernel_split_slot && _parent != nullptr;
+    }
+
+    core::spinlock& page_map::table_lock(usz slot) {
+        if (slot >= kernel_split_slot)
+            return kernel_slot_lock;
+
+        return _lock;
+    }
+
+    void page_map::publish_kernel_entry(usz slot, u64 entry) {
+        core::spinlock_guard guard(table_lock(slot));
+
+        publish_kernel_entry_locked(slot, entry);
+    }
+
+    void page_map::publish_kernel_entry_locked(usz slot, u64 entry) {
+        u64* root = table_pointer(_root);
+
+        root[slot] = entry;
+
+        for (page_map* child = _first_child; child != nullptr;
+             child           = child->_next_sibling) {
+            child->publish_kernel_entry_locked(slot, entry);
+        }
+    }
+
+    bool page_map::map_4k(vaddr_t virt, paddr_t phys, page_flags flags) {
+        if (!valid() || virt > max_virtual_address || phys > pte_address_mask)
+            return false;
+
+        u64* level2 = table_pointer(_root);
+
+        if (is_leaf(level2[level2_index(virt)])) {
+            if (!split_1g(level2[level2_index(virt)]))
+                return false;
+        }
+
+        u64* level1 = ensure_table(level2[level2_index(virt)]);
+        if (level1 == nullptr)
+            return false;
+
+        if (is_leaf(level1[level1_index(virt)])) {
+            if (!split_2m(level1[level1_index(virt)]))
+                return false;
+        }
+
+        u64* level0 = ensure_table(level1[level1_index(virt)]);
+        if (level0 == nullptr)
+            return false;
+
+        level0[level0_index(virt)] = (phys & pte_address_mask) | leaf_attributes(flags);
+
+        invalidate(virt);
+
+        return true;
+    }
+
+    bool page_map::map_2m(vaddr_t virt, paddr_t phys, page_flags flags) {
+        if (!valid() || virt > max_virtual_address || phys > pte_address_mask ||
+            (virt & (block_2m_mask ^ ~u64{0})) != 0 ||
+            (phys & (block_2m_mask ^ ~u64{0})) != 0)
+            return false;
+
+        u64* level2 = table_pointer(_root);
+
+        if (is_leaf(level2[level2_index(virt)])) {
+            if (!split_1g(level2[level2_index(virt)]))
+                return false;
+        }
+
+        u64* level1 = ensure_table(level2[level2_index(virt)]);
+        if (level1 == nullptr)
+            return false;
+
+        u64& entry = level1[level1_index(virt)];
+
+        if (is_table(entry))
+            return false;
+
+        entry = (phys & block_2m_mask) | leaf_attributes(flags);
+
+        invalidate(virt);
+
+        return true;
+    }
+
+    bool page_map::unmap(vaddr_t virt) {
+        if (!valid() || virt > max_virtual_address)
+            return false;
+
+        u64 leaf = 0;
+
+        leaf_level level = leaf_level::none;
+
+        bool root_absent = false;
+
+        if (!find_leaf(*this, virt, leaf, level, root_absent))
+            return false;
+
+        u64* level2 = table_pointer(_root);
+
+        const usz index2 = level2_index(virt);
+
+        if (level == leaf_level::level2_block) {
+            if (block_offset(virt, level) != 0)
+                return false;
+
+            level2[index2] = 0;
+
+            invalidate(virt);
+
+            return true;
+        }
+
+        u64* level1 = table_pointer(entry_address(level2[index2]));
+
+        const usz index1 = level1_index(virt);
+
+        if (level == leaf_level::level1_block) {
+            if (block_offset(virt, level) != 0) {
+                if (!split_2m(level1[index1]))
+                    return false;
+            }
+            else {
+                level1[index1] = 0;
+
+                const bool release1 = table_empty(level1);
+
+                if (release1)
+                    level2[index2] = 0;
+
+                invalidate(virt);
+
+                if (release1)
+                    release_table(reinterpret_cast<paddr_t>(level1));
+
+                return true;
+            }
+        }
+
+        u64* level0 = table_pointer(entry_address(level1[index1]));
+
+        level0[level0_index(virt)] = 0;
+
+        const bool release0 = table_empty(level0);
+
+        if (release0)
+            level1[index1] = 0;
+
+        const bool release1 = release0 && table_empty(level1);
+        if (release1)
+            level2[index2] = 0;
+
+        invalidate(virt);
+
+        if (release0)
+            release_table(reinterpret_cast<paddr_t>(level0));
+
+        if (release1)
+            release_table(reinterpret_cast<paddr_t>(level1));
+
+        return true;
+    }
+
+    bool page_map::protect_4k(vaddr_t virt, page_flags flags) {
+        if (!valid() || virt > max_virtual_address || (virt & (mm::page_size - 1)) != 0)
+            return false;
+
+        u64 leaf = 0;
+
+        leaf_level level = leaf_level::none;
+
+        bool root_absent = false;
+
+        if (!find_leaf(*this, virt, leaf, level, root_absent) ||
+            level != leaf_level::level0_page)
+            return false;
+
+        const u64* level2 = table_pointer(_root);
+
+        const u64 entry2 = level2[level2_index(virt)];
+
+        u64* level1 = table_pointer(entry_address(entry2));
+
+        const u64 entry1 = level1[level1_index(virt)];
+
+        u64* level0 = table_pointer(entry_address(entry1));
+
+        level0[level0_index(virt)] = (leaf & pte_address_mask) | leaf_attributes(flags);
+
+        invalidate(virt);
+
+        return true;
+    }
+
+    paddr_t page_map::translate(vaddr_t virt) const {
+        u64 leaf = 0;
+
+        leaf_level level = leaf_level::none;
+
+        bool root_absent = false;
+
+        if (!find_leaf(*this, virt, leaf, level, root_absent)) {
+            if (root_absent && _parent != nullptr)
+                return _parent->translate(virt);
+
+            return invalid;
+        }
+
+        return block_base(leaf, level) + block_offset(virt, level);
+    }
+
+    bool page_map::writable(vaddr_t virt) const {
+        u64 leaf = 0;
+
+        leaf_level level = leaf_level::none;
+
+        bool root_absent = false;
+
+        if (!find_leaf(*this, virt, leaf, level, root_absent))
+            return root_absent && _parent != nullptr && _parent->writable(virt);
+
+        return (leaf & pte_write) != 0;
+    }
+
+    bool page_map::user_accessible(vaddr_t virt) const {
+        u64 leaf = 0;
+
+        leaf_level level = leaf_level::none;
+
+        bool root_absent = false;
+
+        if (!find_leaf(*this, virt, leaf, level, root_absent))
+            return root_absent && _parent != nullptr && _parent->user_accessible(virt);
+
+        return (leaf & pte_user) != 0;
+    }
+
+    bool page_map::executable(vaddr_t virt) const {
+        u64 leaf = 0;
+
+        leaf_level level = leaf_level::none;
+
+        bool root_absent = false;
+
+        if (!find_leaf(*this, virt, leaf, level, root_absent))
+            return root_absent && _parent != nullptr && _parent->executable(virt);
+
+        return (leaf & pte_execute) != 0;
+    }
+
+    void page_map::activate() const {
+        if (!valid())
+            return;
+
+        const u64 satp = (satp_mode_sv39 << 60) | (_root >> 12);
+
+        riscv64::csr::write_satp(satp);
+        riscv64::csr::fence_vma();
+
+        mmu_active = true;
+    }
+
+    void page_map::invalidate(vaddr_t virt) {
+        if (!mmu_active)
+            return;
+
+        __asm__ volatile("sfence.vma %0, zero" : : "r"(virt) : "memory");
+    }
+
+    page_map* kernel_page_map() {
+        return &kernel_map_storage;
+    }
+} // namespace astia::arch
+
+// Early-boot identity map used by the RISC-V bring-up stage before the generic
+// page_map API is initialized.
 namespace astia::arch::riscv64::page_map {
     namespace {
         constexpr u64 entries             = 512;
@@ -20,10 +778,8 @@ namespace astia::arch::riscv64::page_map {
         constexpr u64 pte_accessed = 1u << 6;
         constexpr u64 pte_dirty    = 1u << 7;
 
-        // Read/write device memory (UART, PLIC, CLINT): never executable.
         constexpr u64 device_flags =
             pte_valid | pte_read | pte_write | pte_accessed | pte_dirty;
-        // Normal RAM: read/write/execute, global.
         constexpr u64 normal_flags = pte_valid | pte_read | pte_write | pte_execute |
                                      pte_global | pte_accessed | pte_dirty;
 
@@ -36,25 +792,30 @@ namespace astia::arch::riscv64::page_map {
     } // namespace
 
     void map_gigapage(u64 virtual_address, u64 physical_address, u64 flags) {
+        if (((virtual_address | physical_address) & ((u64{1} << gigapage_shift) - 1)) !=
+            0)
+            return;
+
         const u64 index = (virtual_address >> gigapage_shift) & gigapage_index_mask;
 
         root_table[index] = ((physical_address >> page_shift) << 10) | flags | pte_valid;
     }
 
     bool enable_identity(u64 ram_base, u64 ram_size) {
-        if ((ram_base % gigapage_size) != 0 || ram_size == 0)
+        if ((ram_base % (u64{1} << gigapage_shift)) != 0 || ram_size == 0)
             return false;
 
-        // Every device window below RAM (CLINT, PLIC, UART, PCIe) is
-        // identity-mapped as device memory.
-        for (u64 address = 0; address < ram_base; address += gigapage_size) {
+        if (ram_size > ~u64{0} - ram_base)
+            return false;
+
+        for (u64 address = 0; address < ram_base; address += (u64{1} << gigapage_shift)) {
             map_gigapage(address, address, device_flags);
         }
 
-        // RAM is normal memory; map every gigapage the window touches.
         const u64 ram_end = ram_base + ram_size;
 
-        for (u64 address = ram_base; address < ram_end; address += gigapage_size) {
+        for (u64 address = ram_base; address < ram_end;
+             address += (u64{1} << gigapage_shift)) {
             map_gigapage(address, address, normal_flags);
         }
 
