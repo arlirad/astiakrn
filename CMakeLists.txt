@@ -100,8 +100,8 @@ if (NOT CMAKE_BUILD_TYPE)
 endif ()
 
 # Architecture selection
-set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, mips, mips64, ppc, riscv64")
-set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 mips mips64 ppc riscv64)
+set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, i686, mips, mips64, ppc, riscv64")
+set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 i686 mips mips64 ppc riscv64)
 
 # Platform/Boot selection (can be overridden)
 set(PLATFORM "virt" CACHE STRING "Target platform: virt, pc, e500")
@@ -109,7 +109,13 @@ set_property(CACHE PLATFORM PROPERTY STRINGS virt pc e500)
 set(BOOT "virt" CACHE STRING "Target boot: virt, pc")
 set_property(CACHE BOOT PROPERTY STRINGS virt pc)
 
-if (ARCH STREQUAL "ppc")
+if (ARCH STREQUAL "i686")
+    if (NOT PLATFORM STREQUAL "pc" OR NOT BOOT STREQUAL "pc")
+        message(FATAL_ERROR
+                "Unsupported i686 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
+                "the supported i686 target is ARCH=i686, PLATFORM=pc, BOOT=pc")
+    endif ()
+elseif (ARCH STREQUAL "ppc")
     if (NOT PLATFORM STREQUAL "e500" OR NOT BOOT STREQUAL "virt")
         message(FATAL_ERROR
                 "Unsupported PowerPC kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
@@ -176,6 +182,13 @@ include(cmake/Compilers.cmake)
 
 # Include module CMake files
 add_subdirectory(src)
+
+# The i686 early-boot stage is self-contained (arch + platform + boot only);
+# its composition in src/CMakeLists.txt returns before the generic kernel
+# targets, so there is nothing below to configure for it.
+if (ARCH STREQUAL "i686")
+    return()
+endif ()
 
 if (ASTIA_EXPERIMENTAL_AARCH64 AND NOT ARCH STREQUAL "aarch64")
     add_subdirectory(src/arch/aarch64)
