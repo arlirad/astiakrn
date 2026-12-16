@@ -1,4 +1,6 @@
 name: fat32
 load: fat.km
+provides:
+  - fs:fat
 # A filesystem, not a device driver: mounted by type, never by devd.
 autoload: false
