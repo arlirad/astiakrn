@@ -206,6 +206,15 @@ namespace astia::arch {
         return true;
     }
 
+    bool route_gsi(u8 irq, u64 ioapic_base, u8 gsi) {
+        (void) irq;
+        (void) ioapic_base;
+        (void) gsi;
+
+        // AArch64 has no IOAPIC: PCI legacy INTx routing is not available.
+        return false;
+    }
+
     bool register_interrupt_vector(interrupt_vector_handler, void*,
                                    interrupt_vector& route) {
         route = {};
