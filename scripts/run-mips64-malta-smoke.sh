@@ -9,9 +9,6 @@ set -Eeuo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 
-# shellcheck source=port-smoke-common.sh
-source "${root}/scripts/port-smoke-common.sh"
-
 PORT_NAME=mips64
 PORT_ARCH=mips64
 PORT_PLATFORM=malta
@@ -24,7 +21,7 @@ PORT_IMAGE="${PORT_BUILD_DIR}/src/astia_mips64_bringup"
 PORT_LOG="${PORT_BUILD_DIR}/qemu-smoke.log"
 PORT_QEMU="${QEMU:-qemu-system-mips64}"
 PORT_READELF="${READELF:-readelf}"
-PORT_TIMEOUT="${ASTIA_MIPS64_MALTA_TIMEOUT:-20}"
+PORT_TIMEOUT="${ASTIA_MIPS64_TIMEOUT:-20}"
 
 # The Malta FPGA UART is serial_hd(2), so the first two serial ports stay
 # unconnected and the third carries the console.  The stage parks in a WAIT
@@ -41,6 +38,9 @@ PORT_QEMU_ARGS=(
     -no-reboot
     -nic none
 )
+
+# shellcheck source=port-smoke-common.sh
+source "${root}/scripts/port-smoke-common.sh"
 
 port_require_tools
 port_configure
