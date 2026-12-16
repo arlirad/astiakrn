@@ -203,6 +203,42 @@ ASTIA_TEST(aarch64_irq_handoff_not_from_handler) {
     ASTIA_CHECK(irq::stats().handoffs == 1U);
 }
 
+ASTIA_TEST(aarch64_irq_spi_route) {
+    irq::reset();
+
+    u32 calls = 0;
+
+    ASTIA_CHECK(irq::register_spi_route(6, count_route, &calls) ==
+                irq::route_error::invalid_intid);
+    ASTIA_CHECK(irq::register_spi_route(irq::first_spi_id, nullptr, nullptr) ==
+                irq::route_error::null_handler);
+    ASTIA_CHECK(irq::register_spi_route(irq::first_spi_id, count_route, &calls) ==
+                irq::route_error::none);
+    ASTIA_CHECK(irq::registered_spi(irq::first_spi_id));
+    ASTIA_CHECK(irq::register_spi_route(irq::first_spi_id, count_route, &calls) ==
+                irq::route_error::already_registered);
+
+    const irq::dispatch_result handled = irq::dispatch(irq::first_spi_id);
+
+    ASTIA_CHECK(handled.action == irq::dispatch_action::handled);
+    ASTIA_CHECK(handled.owner.callback == count_route);
+    ASTIA_CHECK(handled.owner.context == &calls);
+    ASTIA_CHECK(calls == 1U);
+
+    ASTIA_CHECK(irq::unregister_spi_route(irq::first_spi_id) == irq::route_error::none);
+    ASTIA_CHECK(!irq::registered_spi(irq::first_spi_id));
+    ASTIA_CHECK(irq::unregister_spi_route(irq::first_spi_id) ==
+                irq::route_error::not_registered);
+    ASTIA_CHECK(irq::dispatch(irq::first_spi_id).action == irq::dispatch_action::fatal);
+
+    ASTIA_CHECK(irq::register_spi_route(irq::first_spi_id + 1, count_route, &calls) ==
+                irq::route_error::none);
+
+    irq::reset();
+
+    ASTIA_CHECK(!irq::registered_spi(irq::first_spi_id + 1));
+}
+
 ASTIA_TEST(aarch64_irq_reset) {
     irq::reset();
 

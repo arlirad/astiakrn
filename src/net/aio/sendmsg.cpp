@@ -2,6 +2,7 @@
 
 #include "../../io/aio/handler.hpp"
 #include "common.hpp"
+#include "ip_control.hpp"
 
 namespace astia::io::aio::operations {
     struct sendmsg_view : op_view {
@@ -71,6 +72,7 @@ namespace astia::io::aio::operations {
             }
 
             mm::shptr<fs::unix_control> control{};
+            fs::ip_pktinfo              ip{};
 
             if (header.controllen != 0) {
                 if (header.control == nullptr ||
@@ -88,12 +90,23 @@ namespace astia::io::aio::operations {
                 if (!memory::copy_in(control_bytes, user_control))
                     co_return -EFAULT;
 
-                auto* current = proc::current_process();
-                if (!current)
-                    co_return -ESRCH;
+                const u16 family = dgram != nullptr ? dgram->family() : stream->family();
 
-                const long parsed = fs::parse_unix_control(
-                    *current, span<const u8>(control_bytes, header.controllen), control);
+                const span<const u8> bytes(control_bytes, header.controllen);
+
+                long parsed = -EOPNOTSUPP;
+
+                if (family == AF_UNIX) {
+                    auto* current = proc::current_process();
+                    if (!current)
+                        co_return -ESRCH;
+
+                    parsed = fs::parse_unix_control(*current, bytes, control);
+                }
+                else if (family == AF_INET) {
+                    parsed = fs::parse_ip_control(bytes, ip);
+                }
+
                 if (parsed < 0)
                     co_return static_cast<i32>(parsed);
             }
@@ -122,7 +135,7 @@ namespace astia::io::aio::operations {
             if (dgram)
                 result = co_await dgram->sendmsg(
                     kernel, destination != 0 ? &destination_address : nullptr, control,
-                    token, nonblock);
+                    ip, token, nonblock);
             else
                 result = co_await stream->sendmsg(kernel, control, token);
 

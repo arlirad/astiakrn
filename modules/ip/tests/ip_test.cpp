@@ -1,6 +1,7 @@
 #include <astia/core/task.hpp>
 #include <astia/net/checksum.hpp>
 #include <astia/net/link.hpp>
+#include <astia/net/multicast.hpp>
 #include <astia/net/neighbour.hpp>
 #include <astia/net/protocol.hpp>
 #include <astia/net/registry.hpp>
@@ -11,7 +12,9 @@
 #include "../headers/ipv4.hpp"
 #include "../loopback.hpp"
 #include "../proto/icmp.hpp"
+#include "../proto/igmp.hpp"
 #include "../proto/ipv4.hpp"
+#include "../raw/raw_table.hpp"
 #include "../types/address_helper.hpp"
 #include "support/timer_host.hpp"
 
@@ -119,6 +122,11 @@ namespace {
     astia::ip::ipv4_protocol  ipv4_handler{};
     astia::ip::arp_protocol   arp_handler{};
     astia::ip::arp_discoverer arp_discoverer{};
+    astia::ip::igmp_protocol  igmp_handler{};
+
+    void igmp_changed(const astia::net::multicast_change& value) {
+        igmp_handler.membership_changed(value);
+    }
 
     usz make_arp(u8* packet, u16 operation, const u8* sender_hardware,
                  const u8* sender_protocol, const u8* target_hardware,
@@ -154,13 +162,19 @@ namespace {
 
     struct capture_link final : astia::net::link {
         static constexpr u32 capture_size = 2048;
+        static constexpr u32 max_frames   = 16;
 
         u8                      capture[capture_size]{};
-        u32                     captured = 0;
-        u32                     sends    = 0;
-        astia::net::protocol_id protocol = astia::net::protocol_id::none;
+        u32                     captured  = 0;
+        u32                     sends     = 0;
+        u16                     mtu_value = astia::net::default_mtu;
+        astia::net::protocol_id protocol  = astia::net::protocol_id::none;
         astia::net::address     destination{};
         astia::net::address     address{};
+
+        u8  frames[max_frames][capture_size]{};
+        u32 frame_lengths[max_frames]{};
+        u32 frame_count = 0;
 
         astia::net::link_kind kind() const override {
             return astia::net::link_kind::ethernet;
@@ -168,6 +182,23 @@ namespace {
 
         astia::net::hardware_type hardware() const override {
             return astia::net::hardware_type::ethernet;
+        }
+
+        astia::net::mtu maximum_transfer_unit() const override {
+            return astia::net::mtu{mtu_value};
+        }
+
+        // The IPv4 group mapping an Ethernet link provides; the eth unit
+        // test covers the real implementation.
+        astia::net::address multicast_address(u32 group) const override {
+            const u8 bytes[6] = {0x01,
+                                 0x00,
+                                 0x5e,
+                                 static_cast<u8>((group >> 16) & 0x7f),
+                                 static_cast<u8>((group >> 8) & 0xff),
+                                 static_cast<u8>(group)};
+
+            return astia::net::address::from_packet(bytes, 6);
         }
 
         const astia::net::address& local_address() const override {
@@ -187,6 +218,16 @@ namespace {
                 capture[index] = payload[index];
 
             captured = static_cast<u32>(payload.size());
+
+            if (frame_count < max_frames) {
+                for (usz index = 0; index < payload.size(); ++index) {
+                    frames[frame_count][index] = payload[index];
+                }
+
+                frame_lengths[frame_count] = static_cast<u32>(payload.size());
+            }
+
+            ++frame_count;
 
             co_return astia::error_t::enone;
         }
@@ -365,20 +406,95 @@ namespace {
         assert(link.captured == 0);
     }
 
-    void test_receive_ignores_other_protocols() {
+    void test_unclaimed_protocol_reports_unreachable() {
         u8 request[datagram_size]{};
 
         capture_link link;
 
         make_echo_request(request);
 
-        request[9] = 17; // UDP, not registered in this test
+        request[9] = 132; // SCTP, not registered in this test
 
         refresh_ip_checksum(request);
 
         receive(link, request, sizeof request);
 
-        assert(link.captured == 0);
+        // The host answers with ICMP protocol unreachable, quoting the
+        // original header.
+        assert(link.protocol == astia::net::protocol_id::ipv4);
+        assert(link.captured == 20 + 8 + 20 + 8);
+        assert(internet_checksum_value(link.capture, 20) == 0);
+        assert(link.capture[20] == 3); // destination unreachable
+        assert(link.capture[21] == 2); // protocol unreachable
+        assert(internet_checksum_value(link.capture + 20, 8 + 20 + 8) == 0);
+        assert(get16(link.capture + 26) == 0); // unused
+
+        // Source and destination are swapped.
+        assert(link.capture[12] == our_ip[0] && link.capture[15] == our_ip[3]);
+        assert(link.capture[16] == 192 && link.capture[19] == 10);
+
+        // The quoted header is the original datagram's.
+        assert(link.capture[28] == 0x45);
+        assert(link.capture[37] == 132);
+    }
+
+    void test_zero_ttl_reports_time_exceeded() {
+        u8 request[datagram_size]{};
+
+        capture_link link;
+
+        make_echo_request(request);
+
+        request[8] = 0; // TTL exhausted
+
+        refresh_ip_checksum(request);
+
+        receive(link, request, sizeof request);
+
+        assert(link.protocol == astia::net::protocol_id::ipv4);
+        assert(link.capture[20] == 11); // time exceeded
+        assert(link.capture[21] == 0);
+        assert(internet_checksum_value(link.capture + 20, link.captured - 20) == 0);
+    }
+
+    void test_no_error_for_an_icmp_error() {
+        u8 request[datagram_size]{};
+
+        capture_link link;
+
+        make_echo_request(request);
+
+        request[8]  = 0; // TTL exhausted
+        request[20] = 3; // the payload is already an ICMP error
+        request[21] = 1;
+
+        refresh_ip_checksum(request);
+        refresh_icmp_checksum(request);
+
+        receive(link, request, sizeof request);
+
+        assert(link.sends == 0);
+    }
+
+    void test_no_error_for_multicast() {
+        u8 request[datagram_size]{};
+
+        capture_link link;
+
+        make_echo_request(request);
+
+        request[8]  = 0; // TTL exhausted
+        request[16] = 224;
+        request[17] = 0;
+        request[18] = 0;
+        request[19] = 1; // all-hosts
+
+        refresh_ip_checksum(request);
+
+        receive(link, request, sizeof request);
+
+        // Never answer a multicast destination.
+        assert(link.sends == 0);
     }
 
     void test_receive_rejects_bad_ip_checksum() {
@@ -395,18 +511,270 @@ namespace {
         assert(link.captured == 0);
     }
 
-    void test_receive_rejects_fragments() {
+    /// One fragment of `datagram` carrying [offset, offset + length).
+    usz make_fragment(u8* out, const u8* datagram, usz offset, usz length, bool more,
+                      u16 identification) {
+        for (usz index = 0; index < 20; ++index) {
+            out[index] = datagram[index];
+        }
+
+        put16(out + 2, static_cast<u16>(20 + length));
+        put16(out + 4, identification);
+
+        u16 flags = static_cast<u16>((offset / 8) & 0x1fff);
+
+        if (more)
+            flags |= 0x2000;
+
+        put16(out + 6, flags);
+
+        for (usz index = 0; index < length; ++index) {
+            out[20 + index] = datagram[20 + offset + index];
+        }
+
+        refresh_ip_checksum(out);
+
+        return 20 + length;
+    }
+
+    void test_receive_reassembles_out_of_order_fragments() {
         u8 request[datagram_size]{};
+        u8 first[20 + 16]{};
+        u8 second[20 + 24]{};
 
         capture_link link;
 
         make_echo_request(request);
-        put16(request + 6, 0x2000); // more fragments
-        refresh_ip_checksum(request);
+
+        const usz first_length  = make_fragment(first, request, 0, 16, true, 0x4242);
+        const usz second_length = make_fragment(second, request, 16, 24, false, 0x4242);
+
+        // The tail alone is an incomplete datagram.
+        receive(link, second, second_length);
+        assert(link.captured == 0);
+
+        receive(link, first, first_length);
+
+        assert(link.captured == datagram_size);
+        assert(link.protocol == astia::net::protocol_id::ipv4);
+        assert(link.capture[20] == 0); // echo reply for the whole datagram
+        assert(internet_checksum_value(link.capture + 20, datagram_size - 20) == 0);
+    }
+
+    void test_receive_reassembly_expires() {
+        u8 request[datagram_size]{};
+        u8 first[20 + 16]{};
+        u8 second[20 + 24]{};
+
+        capture_link link;
+
+        astia::test::timer_reset();
+
+        make_echo_request(request);
+        make_fragment(first, request, 0, 16, true, 0x5151);
+        make_fragment(second, request, 16, 24, false, 0x5151);
+
+        receive(link, first, sizeof first);
+        astia::test::timer_advance(astia::ip::reassembly_table::timeout_ticks + 1);
+        receive(link, second, sizeof second);
+
+        assert(link.captured == 0);
+
+        // A fresh set for the same key still completes.
+        receive(link, first, sizeof first);
+        receive(link, second, sizeof second);
+
+        assert(link.captured == datagram_size);
+    }
+
+    void test_receive_rejects_inconsistent_fragments() {
+        u8 request[datagram_size]{};
+        u8 first[20 + 16]{};
+        u8 last[20 + 24]{};
+
+        capture_link link;
+
+        make_echo_request(request);
+        make_fragment(first, request, 0, 16, true, 0x6161);
+        make_fragment(last, request, 16, 24, false, 0x6161);
+
+        // A non-final fragment whose payload is not a multiple of 8 is
+        // malformed and must not enter the table.
+        put16(first + 2, 20 + 15);
+        refresh_ip_checksum(first);
+
+        receive(link, first, 20 + 15);
+        receive(link, last, sizeof last);
+
+        assert(link.captured == 0);
+    }
+
+    /// An IGMP datagram (IPv4 + 8-byte message) addressed to `destination`.
+    usz make_igmp(u8* packet, u8 type, u32 group, u32 destination) {
+        fill_ipv4_header(packet, 28, 2); // IGMP
+
+        packet[8]  = 1; // IGMP travels with TTL 1
+        packet[16] = static_cast<u8>(destination >> 24);
+        packet[17] = static_cast<u8>(destination >> 16);
+        packet[18] = static_cast<u8>(destination >> 8);
+        packet[19] = static_cast<u8>(destination);
+
+        refresh_ip_checksum(packet);
+
+        packet[20] = type;
+        packet[21] = 0;
+
+        put16(packet + 22, 0);
+
+        packet[24] = static_cast<u8>(group >> 24);
+        packet[25] = static_cast<u8>(group >> 16);
+        packet[26] = static_cast<u8>(group >> 8);
+        packet[27] = static_cast<u8>(group);
+
+        put16(packet + 22, internet_checksum_value(packet + 20, 8));
+
+        return 28;
+    }
+
+    void prepare_multicast_link(capture_link& link) {
+        link.address = astia::net::address::from_packet(local_mac, 6);
+
+        (void) link.assign_address(astia::net::protocol_id::ipv4,
+                                   span<const u8>(our_ip, 4));
+
+        astia::test::timer_reset();
+        astia::net::set_multicast_change(igmp_changed);
+    }
+
+    void test_igmp_reports_join_and_leave() {
+        capture_link link;
+
+        prepare_multicast_link(link);
+
+        const u32 group = 0xef000001u; // 239.0.0.1
+
+        const astia::net::link_ref handle = astia::net::link_ref::of(link);
+
+        assert(astia::net::resolve_link(handle));
+
+        astia::net::protocol_address assigned{};
+
+        assert(link.protocol_address_at(astia::net::protocol_id::ipv4, 0, assigned));
+        assert(astia::net::join_multicast(handle, group));
+        assert(astia::net::multicast_joined(handle, group));
+        assert(astia::net::multicast_any(handle));
+
+        assert(link.protocol == astia::net::protocol_id::ipv4);
+        assert(link.captured == 28);
+        assert(link.capture[8] == 1); // TTL 1
+        assert(link.capture[9] == 2); // IGMP
+        assert(get16(link.capture + 16) == 0xef00);
+        assert(get16(link.capture + 18) == 0x0001);
+        assert(internet_checksum_value(link.capture, 20) == 0);
+        assert(link.capture[20] == 0x16); // v2 membership report
+        assert(internet_checksum_value(link.capture + 20, 8) == 0);
+        assert(get16(link.capture + 24) == 0xef00);
+        assert(get16(link.capture + 26) == 0x0001);
+
+        const astia::net::address expected_mac = link.multicast_address(group);
+
+        assert(expected_mac.valid());
+        assert(expected_mac.length == 6);
+        assert(expected_mac.bytes[0] == 0x01 && expected_mac.bytes[1] == 0x00 &&
+               expected_mac.bytes[2] == 0x5e);
+        assert(expected_mac.bytes[3] == 0x00 && expected_mac.bytes[4] == 0x00 &&
+               expected_mac.bytes[5] == 0x01);
+
+        for (u32 index = 0; index < 6; ++index) {
+            assert(link.destination.bytes[index] == expected_mac.bytes[index]);
+        }
+
+        link.sends = 0;
+
+        assert(astia::net::leave_multicast(handle, group));
+        assert(!astia::net::multicast_joined(handle, group));
+        assert(link.sends == 1);
+        assert(link.capture[20] == 0x17); // leave group
+        assert(get16(link.capture + 16) == 0xe000);
+        assert(get16(link.capture + 18) == 0x0002); // all routers
+
+        astia::net::set_multicast_change(nullptr);
+    }
+
+    void test_igmp_answers_a_query() {
+        capture_link link;
+
+        prepare_multicast_link(link);
+
+        const u32 group = 0xef000002u;
+
+        const astia::net::link_ref handle = astia::net::link_ref::of(link);
+
+        assert(astia::net::join_multicast(handle, group));
+
+        u8 query[28]{};
+
+        make_igmp(query, 0x11, 0, 0xe0000001u); // general query to all hosts
+
+        link.sends = 0;
+
+        receive(link, query, sizeof query);
+
+        assert(link.sends == 1);
+        assert(link.capture[20] == 0x16);
+        assert(get16(link.capture + 24) == 0xef00);
+        assert(get16(link.capture + 26) == 0x0002);
+
+        assert(astia::net::leave_multicast(handle, group));
+        astia::net::set_multicast_change(nullptr);
+    }
+
+    struct raw_probe final : astia::ip::raw_endpoint {
+        astia::u8  protocol = 0;
+        int        calls    = 0;
+        astia::u32 length   = 0;
+        astia::u8  first    = 0;
+
+        bool matches(astia::u8 value) const override {
+            return protocol == 0 || protocol == value;
+        }
+
+        void enqueue(const astia::ip::ipv4_header&,
+                     const astia::net::packet_view& payload) override {
+            if (payload.length != 0 && !payload.copy_to(&first, 1))
+                return;
+
+            ++calls;
+            length = payload.length;
+        }
+    };
+
+    void test_raw_endpoint_receives_matching_datagrams() {
+        u8 request[datagram_size]{};
+
+        capture_link link;
+        raw_probe    probe;
+
+        probe.protocol = 1; // ICMP
+
+        assert(astia::ip::register_raw_endpoint(probe));
+
+        make_echo_request(request);
 
         receive(link, request, sizeof request);
 
-        assert(link.captured == 0);
+        assert(probe.calls == 1);
+        assert(probe.length == datagram_size - 20);
+        assert(probe.first == 8); // echo request
+
+        // A protocol the endpoint did not ask for never reaches it.
+        probe.protocol = 6; // TCP
+
+        receive(link, request, sizeof request);
+
+        assert(probe.calls == 1);
+
+        astia::ip::unregister_raw_endpoint(probe);
     }
 
     void receive_arp(capture_link& link, const u8* message, usz length) {
@@ -640,6 +1008,118 @@ namespace {
         assert(internet_checksum_value(link.capture, 20) == 0);
     }
 
+    void test_send_fragments_to_the_mtu() {
+        capture_link link;
+
+        link.mtu_value = 100;
+
+        u8 buffer[2048]{};
+
+        astia::net::packet_builder builder(buffer, sizeof buffer);
+
+        constexpr usz payload_length = 400;
+
+        u8* payload = builder.prepend(payload_length);
+
+        assert(payload != nullptr);
+
+        for (usz index = 0; index < payload_length; ++index) {
+            payload[index] = static_cast<u8>(index);
+        }
+
+        astia::net::protocol_tx request{};
+
+        request.egress           = astia::net::link_ref::of(link);
+        request.link_destination = astia::net::address::from_packet(source_mac, 6);
+        request.source           = astia::net::address::from_address(
+            astia::net::address_family::inet, our_ip, 4);
+        request.destination = astia::net::address::from_address(
+            astia::net::address_family::inet, peer_ip, 4);
+        request.upper   = astia::net::protocol_id::udp;
+        request.builder = &builder;
+
+        auto operation = ipv4_handler.send(request);
+
+        while (!operation.done()) {
+            assert(operation.resume());
+        }
+
+        assert(operation.error() == astia::error_t::enone);
+
+        // (100 - 20) rounded down to a multiple of 8.
+        constexpr usz fragment_payload = 80;
+        constexpr usz fragments =
+            (payload_length + fragment_payload - 1) / fragment_payload;
+
+        assert(link.frame_count == fragments);
+
+        u8  rebuilt[payload_length]{};
+        u16 identification = 0;
+
+        for (u32 frame_index = 0; frame_index < fragments; ++frame_index) {
+            const u8* frame = link.frames[frame_index];
+
+            const u32 length = link.frame_lengths[frame_index];
+            const usz offset = static_cast<usz>(frame_index) * fragment_payload;
+            const usz chunk  = length - 20;
+
+            assert(get16(frame + 2) == length);
+            assert(internet_checksum_value(frame, 20) == 0);
+            assert((get16(frame + 6) & 0x1fff) == offset / 8);
+
+            if (frame_index + 1 == fragments)
+                assert((get16(frame + 6) & 0x2000) == 0);
+            else
+                assert((get16(frame + 6) & 0x2000) != 0);
+
+            if (frame_index == 0)
+                identification = get16(frame + 4);
+            else
+                assert(get16(frame + 4) == identification);
+
+            for (usz index = 0; index < chunk; ++index) {
+                rebuilt[offset + index] = frame[20 + index];
+            }
+        }
+
+        for (usz index = 0; index < payload_length; ++index) {
+            assert(rebuilt[index] == static_cast<u8>(index));
+        }
+    }
+
+    void test_send_tcp_over_mtu_fails() {
+        capture_link link;
+
+        link.mtu_value = 100;
+
+        u8 buffer[2048]{};
+
+        astia::net::packet_builder builder(buffer, sizeof buffer);
+
+        assert(builder.prepend(400) != nullptr);
+
+        astia::net::protocol_tx request{};
+
+        request.egress           = astia::net::link_ref::of(link);
+        request.link_destination = astia::net::address::from_packet(source_mac, 6);
+        request.source           = astia::net::address::from_address(
+            astia::net::address_family::inet, our_ip, 4);
+        request.destination = astia::net::address::from_address(
+            astia::net::address_family::inet, peer_ip, 4);
+        request.upper   = astia::net::protocol_id::tcp;
+        request.builder = &builder;
+
+        auto operation = ipv4_handler.send(request);
+
+        while (!operation.done()) {
+            assert(operation.resume());
+        }
+
+        // TCP owns PMTU discovery, so a datagram over the MTU is refused.
+        assert(operation.error() == astia::error_t::e2big);
+        assert(link.sends == 0);
+    }
+
     void test_icmp_frag_needed_reports_mtu() {
         constexpr usz total = 20 + 8 + 20 + 8;
 
@@ -793,6 +1273,39 @@ namespace {
 
         assert(astia::net::register_protocol(ipv4_handler));
 
+        // ICMP over loopback: the echo request comes back to the raw
+        // endpoint and the echo reply the ICMP layer builds follows it.
+        raw_probe probe;
+
+        probe.protocol = 1; // ICMP
+
+        assert(astia::ip::register_raw_endpoint(probe));
+
+        u8 echo[datagram_size]{};
+
+        make_echo_request(echo);
+
+        const u8 loopback_ip[4] = {127, 0, 0, 1};
+
+        for (usz index = 0; index < 4; ++index) {
+            echo[12 + index] = loopback_ip[index];
+            echo[16 + index] = loopback_ip[index];
+        }
+
+        refresh_ip_checksum(echo);
+
+        auto echoed = lo->send(astia::net::address{}, astia::net::protocol_id::ipv4,
+                               span<const u8>(echo, sizeof echo));
+
+        while (!echoed.done()) {
+            assert(echoed.resume());
+        }
+
+        assert(probe.calls >= 2);
+        assert(probe.first == 0); // the last datagram is the echo reply
+
+        astia::ip::unregister_raw_endpoint(probe);
+
         astia::net::unregister_address_helper(helper);
         astia::ip::remove_loopback();
     }
@@ -804,6 +1317,7 @@ int main() {
     assert(astia::net::register_protocol(ipv4_handler));
     assert(astia::net::register_protocol(icmp));
     assert(astia::net::register_protocol(arp_handler));
+    assert(astia::net::register_protocol(igmp_handler));
 
     test_build_echo_reply();
     test_builder_rejects_invalid();
@@ -811,12 +1325,22 @@ int main() {
     test_receive_rejects_truncated_padded_frame();
     test_build_echo_reply_ignores_padding();
     test_receive_ignores_foreign_destination();
-    test_receive_ignores_other_protocols();
+    test_unclaimed_protocol_reports_unreachable();
+    test_zero_ttl_reports_time_exceeded();
+    test_no_error_for_an_icmp_error();
+    test_no_error_for_multicast();
     test_receive_rejects_bad_ip_checksum();
-    test_receive_rejects_fragments();
+    test_receive_reassembles_out_of_order_fragments();
+    test_raw_endpoint_receives_matching_datagrams();
+    test_receive_reassembly_expires();
+    test_receive_rejects_inconsistent_fragments();
     test_ipv4_sets_df_for_tcp();
+    test_send_fragments_to_the_mtu();
+    test_send_tcp_over_mtu_fails();
     test_icmp_frag_needed_reports_mtu();
     test_nested_ipv4_dispatch();
+    test_igmp_reports_join_and_leave();
+    test_igmp_answers_a_query();
     test_arp_request_answer();
     test_arp_reply_learns();
     test_arp_discover_request();

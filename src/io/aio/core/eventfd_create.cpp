@@ -1,4 +1,6 @@
 #include <astia/atomic.hpp>
+#include <astia/core/wait_queue.hpp>
+#include <astia/mapping.hpp>
 
 #include "common.hpp"
 
@@ -28,14 +30,121 @@ namespace astia::io::aio::operations {
                                      fs::default_character_device_permissions);
             }
 
-            core::task<i64> readv(span<const fs::buffer> buffers, u64 offset,
+            // The counter can block (zero on read, overflow on write), so the
+            // vector operations wait on the file's own queue instead of
+            // parking io::requests.
+            core::task<i64> readv(span<const fs::buffer> buffers, u64,
                                   core::cltoken token, bool nonblock) override {
-                return submit_readv(buffers, offset, token, nonblock);
+                i64 total = 0;
+
+                for (usz i = 0; i < buffers.size(); ++i) {
+                    const fs::buffer& entry = buffers[i];
+
+                    if (entry.length == 0)
+                        continue;
+
+                    while (true) {
+                        if (token.canceled()) {
+                            if (total != 0)
+                                co_return total;
+
+                            co_return error_t::ecanceled;
+                        }
+
+                        const u64 generation = _waiters.generation();
+
+                        const long moved =
+                            read_ready(entry.data, static_cast<u32>(entry.length), 0);
+
+                        if (moved != 0) {
+                            if (moved < 0) {
+                                if (total != 0)
+                                    co_return total;
+
+                                co_return error_from_errno(static_cast<i32>(-moved));
+                            }
+
+                            total += moved;
+
+                            break;
+                        }
+
+                        if (nonblock || _nonblock) {
+                            if (total != 0)
+                                co_return total;
+
+                            co_return error_t::eagain;
+                        }
+
+                        const auto woke =
+                            co_await _waiters.wait(POLLIN, generation, token);
+                        if (!woke) {
+                            if (total != 0)
+                                co_return total;
+
+                            co_return error_t::ecanceled;
+                        }
+                    }
+                }
+
+                co_return total;
             }
 
-            core::task<i64> writev(span<const fs::buffer> buffers, u64 offset,
+            core::task<i64> writev(span<const fs::buffer> buffers, u64,
                                    core::cltoken token, bool nonblock) override {
-                return submit_writev(buffers, offset, token, nonblock);
+                i64 total = 0;
+
+                for (usz i = 0; i < buffers.size(); ++i) {
+                    const fs::buffer& entry = buffers[i];
+
+                    if (entry.length == 0)
+                        continue;
+
+                    while (true) {
+                        if (token.canceled()) {
+                            if (total != 0)
+                                co_return total;
+
+                            co_return error_t::ecanceled;
+                        }
+
+                        const u64 generation = _waiters.generation();
+
+                        const long moved =
+                            write_ready(entry.data, static_cast<u32>(entry.length), 0);
+
+                        if (moved != 0) {
+                            if (moved < 0) {
+                                if (total != 0)
+                                    co_return total;
+
+                                co_return error_from_errno(static_cast<i32>(-moved));
+                            }
+
+                            total += moved;
+
+                            break;
+                        }
+
+                        if (nonblock || _nonblock) {
+                            if (total != 0)
+                                co_return total;
+
+                            co_return error_t::eagain;
+                        }
+
+                        const auto woke =
+                            co_await _waiters.wait(POLLOUT, generation, token);
+                        if (!woke) {
+                            if (total != 0)
+                                co_return total;
+
+                            co_return error_t::ecanceled;
+                        }
+                    }
+                }
+
+                co_return total;
             }
 
             long read_ready(void* buffer, u32 length, u64) override {
@@ -45,6 +154,7 @@ namespace astia::io::aio::operations {
                 if (value == 0)
                     return 0;
                 *static_cast<u64*>(buffer) = value;
+                _waiters.wake(POLLIN | POLLOUT);
                 io_device_ready_context(this);
                 return sizeof(u64);
             }
@@ -63,6 +173,7 @@ namespace astia::io::aio::operations {
                     if (_value.compare_exchange_strong(old, old + add,
                                                        astia::memory_order::release,
                                                        astia::memory_order::relaxed)) {
+                        _waiters.wake(POLLIN | POLLOUT);
                         io_device_ready_context(this);
 
                         return sizeof(u64);
@@ -79,23 +190,10 @@ namespace astia::io::aio::operations {
                 return ready & events;
             }
 
-            long submit(::astia::io::request& request) override {
-                if (request.length() != sizeof(u64))
-                    return -EINVAL;
-                const long result =
-                    request.direction() == ::astia::io::direction::input
-                        ? read_ready(request.buffer(), request.length(), 0)
-                        : write_ready(request.buffer(), request.length(), 0);
-                if (result == 0 && _nonblock)
-                    return -EAGAIN;
-                if (result == 0)
-                    request.stage(1);
-                return result;
-            }
-
             private:
             astia::atomic<u64> _value;
             bool               _nonblock;
+            core::wait_queue   _waiters;
         };
     } // namespace
 

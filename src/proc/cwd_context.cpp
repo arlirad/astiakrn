@@ -266,7 +266,8 @@ namespace astia::proc {
     }
 
     core::task<i64> cwd_context::resolve_path(const char* path, span<char> buffer,
-                                              bool follow_final) const {
+                                              bool          follow_final,
+                                              core::cltoken token) const {
         if (path == nullptr || buffer.null() || buffer.empty() || path[0] == '\0')
             co_return -EINVAL;
 
@@ -290,7 +291,7 @@ namespace astia::proc {
 
         if (path[0] == '/') {
             auto result = co_await fs::resolve_path_from(
-                workspace->root, path, buffer.data(), buffer.size(), follow_final);
+                workspace->root, path, buffer.data(), buffer.size(), follow_final, token);
 
             co_return result ? result.value : static_cast<i64>(error_errno(result.error));
         }
@@ -339,14 +340,14 @@ namespace astia::proc {
 
         auto result = co_await fs::resolve_path_from(
             workspace->root, root_relative(workspace->root, workspace->full),
-            buffer.data(), buffer.size(), follow_final);
+            buffer.data(), buffer.size(), follow_final, token);
 
         co_return result ? result.value : static_cast<i64>(error_errno(result.error));
     }
 
     core::task<i64> cwd_context::resolve_path_at(const char* directory, const char* path,
-                                                 span<char> buffer,
-                                                 bool       follow_final) const {
+                                                 span<char> buffer, bool follow_final,
+                                                 core::cltoken token) const {
         if (path == nullptr || buffer.null() || buffer.empty())
             co_return -EINVAL;
 
@@ -354,7 +355,7 @@ namespace astia::proc {
             co_return -ENOENT;
 
         if (path[0] == '/') {
-            auto result = co_await resolve_path(path, buffer, follow_final);
+            auto result = co_await resolve_path(path, buffer, follow_final, token);
 
             co_return result ? result.value : static_cast<i64>(error_errno(result.error));
         }

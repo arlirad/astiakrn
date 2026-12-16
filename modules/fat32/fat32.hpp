@@ -566,36 +566,39 @@ namespace astia::fat {
         void service_io() override;
 
         core::task<mm::shptr<fs::open_file>> open(const char* path, u32 flags,
-                                                  long* error = nullptr) override;
+                                                  long*         error = nullptr,
+                                                  core::cltoken token = {}) override;
         core::task<mm::shptr<fs::open_file>>
-        open_verified(const char* path, u32 flags, u64 inode,
-                      long* error = nullptr) override;
+        open_verified(const char* path, u32 flags, u64 inode, long* error = nullptr,
+                      core::cltoken token = {}) override;
         core::task<mm::shptr<fs::open_file>>
         open_creating(const char* path, u32 flags,
-                      const fs::creation_attributes& attributes,
-                      long*                          error = nullptr) override;
+                      const fs::creation_attributes& attributes, long* error = nullptr,
+                      core::cltoken token = {}) override;
         core::task<mm::shptr<fs::open_file>>
         open_creating_verified(const char* path, u32 flags, u64 inode,
                                const fs::creation_attributes& attributes,
-                               long*                          error = nullptr) override;
+                               long* error = nullptr, core::cltoken token = {}) override;
 
         mm::shptr<fs::open_file> open_sync(const char* path, u32 flags,
                                            long* error = nullptr) override;
 
         core::task<long> read_directory(const char* path, u64 index, char* name,
-                                        u32 capacity, fs::file_type* type,
-                                        u64* inode) override;
+                                        u32 capacity, fs::file_type* type, u64* inode,
+                                        core::cltoken token = {}) override;
         core::task<long> read_directory_node(u64 inode, u64 index, char* name,
                                              u32 capacity, fs::file_type* type,
-                                             u64* out_inode) override;
+                                             u64*          out_inode,
+                                             core::cltoken token = {}) override;
         long read_directory_sync(const char* path, u64 index, char* name, u32 capacity,
                                  fs::file_type* type, u64* inode) override;
 
-        core::task<fs::file_type> node_type(const char* path) const override;
-        core::task<long>          node_info(const char*        path,
-                                            fs::node_metadata& info) const override;
-        core::task<long>          read_symlink(const char* path, char* buffer,
-                                               u32 capacity) const override;
+        core::task<fs::file_type> node_type(const char*   path,
+                                            core::cltoken token = {}) const override;
+        core::task<long>          node_info(const char* path, fs::node_metadata& info,
+                                            core::cltoken token = {}) const override;
+        core::task<long> read_symlink(const char* path, char* buffer, u32 capacity,
+                                      core::cltoken token = {}) const override;
 
         fs::file_mode node_mode(const char* path) const override;
         u64           node_inode(const char* path) const override;
@@ -605,23 +608,27 @@ namespace astia::fat {
         fs::file_timestamps node_timestamps(const char* path) const override;
 
         core::task<long> mkdir(const char*                    path,
-                               const fs::creation_attributes& attributes) override;
+                               const fs::creation_attributes& attributes,
+                               core::cltoken                  token = {}) override;
         long             mkdir_sync(const char*                    path,
                                     const fs::creation_attributes& attributes) override;
 
-        core::task<long> unlink(const char* path, bool directory) override;
-        core::task<long> unlink_verified(const char* path, bool directory,
-                                         u64 inode) override;
+        core::task<long> unlink(const char* path, bool directory,
+                                core::cltoken token = {}) override;
+        core::task<long> unlink_verified(const char* path, bool directory, u64 inode,
+                                         core::cltoken token = {}) override;
         long             unlink_sync(const char* path, bool directory) override;
 
-        core::task<long> rename(const char* old_path, const char* new_path) override;
+        core::task<long> rename(const char* old_path, const char* new_path,
+                                core::cltoken token = {}) override;
         core::task<long> rename_verified(const char* old_path, const char* new_path,
-                                         u64 inode) override;
+                                         u64 inode, core::cltoken token = {}) override;
         long             rename_sync(const char* old_path, const char* new_path) override;
 
-        core::task<long> chmod(const char*          path,
-                               fs::file_permissions permissions) override;
-        core::task<long> chown(const char* path, uid_t uid, gid_t gid) override;
+        core::task<long> chmod(const char* path, fs::file_permissions permissions,
+                               core::cltoken token = {}) override;
+        core::task<long> chown(const char* path, uid_t uid, gid_t gid,
+                               core::cltoken token = {}) override;
 
         core::task<i64> read_file_async(node_record& node, void* buffer, u32 length,
                                         u64 offset, core::cltoken token);
@@ -679,7 +686,8 @@ namespace astia::fat {
                                              core::cltoken token) const;
         core::task<mm::shptr<fs::open_file>>
         open_impl(const char* path, u32 flags, u64 expected, bool verified,
-                  const fs::creation_attributes* attributes, long* error);
+                  const fs::creation_attributes* attributes, long* error,
+                  core::cltoken token);
         core::task<long> unlink_impl(const char* path, bool directory, u64 expected,
                                      bool verified, core::cltoken token);
         core::task<long> rename_impl(const char* old_path, const char* new_path,

@@ -1,14 +1,20 @@
 #include <astia/api/errno.h>
 #include <astia/api/netlink.h>
+#include <astia/arch/spinlock_guard.hpp>
 #include <astia/core/spinlock.hpp>
+#include <astia/core/wait_queue.hpp>
 #include <astia/error.hpp>
 #include <astia/fs/socket.hpp>
 #include <astia/fs/socketer.hpp>
+#include <astia/hw/driver.hpp>
 #include <astia/init.hpp>
+#include <astia/log.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/net/address_helper.hpp>
 #include <astia/net/control.hpp>
 #include <astia/net/link.hpp>
+#include <astia/net/netlink.hpp>
+#include <astia/net/netlink_abi.hpp>
 #include <astia/net/registry.hpp>
 #include <astia/net/route.hpp>
 
@@ -16,15 +22,42 @@
 
 namespace astia::net {
     namespace {
-        constexpr u32 reply_depth    = 8;
-        constexpr u32 reply_capacity = 128;
+        constexpr u32 reply_depth         = 8;
+        constexpr u32 reply_capacity      = sizeof(astia_nlmsghdr) + netlink_payload_max;
+        constexpr usz subscriber_capacity = 16;
 
         struct queued_reply {
             u32 length = 0;
             u8  data[reply_capacity]{};
         };
 
-        enum class dump_kind : u8 { none, links, addresses, routes };
+        enum class dump_kind : u8 { none, links, addresses, routes, family };
+
+        constexpr usz handler_capacity = 16;
+
+        // Registration happens at boot or module init; dispatch reads the
+        // table under the socket lock.  Entries are values, never instances,
+        // so a handler owns no state the registry would have to destroy.
+        constinit core::handler_registry<netlink_domain, handler_capacity> handlers;
+
+        constexpr u32 netlink_domain_tag = 0x4E4C; // 'N' 'L'
+
+        bool install_netlink_handler(const void* descriptor, core::owner_id owner) {
+            return handlers.install(*static_cast<const netlink_descriptor*>(descriptor),
+                                    owner);
+        }
+
+        usz count_netlink_handlers(core::owner_id owner) {
+            return handlers.count_owner(owner);
+        }
+
+        void uninstall_netlink_handlers(core::owner_id owner) {
+            (void) handlers.uninstall_owner(owner);
+        }
+
+        constinit core::handler_domain netlink_domain_entry{
+            netlink_domain_tag, "netlink", &install_netlink_handler,
+            &count_netlink_handlers, &uninstall_netlink_handlers};
 
         void copy_bounded(char (&destination)[ASTIA_NL_IFNAME_MAX], const char* source) {
             u32 index = 0;
@@ -228,8 +261,31 @@ namespace astia::net {
             return full;
         }
 
-        class netlink_socket final : public fs::dgram_sock {
+        class netlink_socket;
+
+        // Sockets that asked for at least one event group.  Raw pointers are
+        // safe: the destructor removes itself under the same lock, and a
+        // broadcast holds the lock while it touches a socket.
+        core::spinlock  subscribers_lock;
+        netlink_socket* subscribers[subscriber_capacity]{};
+
+        class netlink_socket final : public fs::dgram_sock, public fs::pollable {
             public:
+            netlink_socket() = default;
+
+            ~netlink_socket() override {
+                arch::interrupt_spinlock_guard guard(subscribers_lock);
+
+                for (netlink_socket*& entry : subscribers) {
+                    if (entry == this)
+                        entry = nullptr;
+                }
+            }
+
+            optional<fs::pollable&> as_pollable() override {
+                return *this;
+            }
+
             u16 family() const override {
                 return static_cast<u16>(address_family::netlink);
             }
@@ -253,9 +309,47 @@ namespace astia::net {
             }
 
             long bind(const astia_sockaddr& address, const char*) override {
-                return address.family == static_cast<u32>(address_family::netlink)
-                           ? 0
-                           : -EAFNOSUPPORT;
+                u32 groups = 0;
+
+                if (!netlink_groups(address, groups))
+                    return address.family == static_cast<u32>(address_family::netlink)
+                               ? -EINVAL
+                               : -EAFNOSUPPORT;
+
+                arch::interrupt_spinlock_guard guard(subscribers_lock);
+
+                if (groups == 0) {
+                    if (_listed) {
+                        for (netlink_socket*& entry : subscribers) {
+                            if (entry == this)
+                                entry = nullptr;
+                        }
+
+                        _listed = false;
+                    }
+                }
+                else if (!_listed) {
+                    bool stored = false;
+
+                    for (netlink_socket*& entry : subscribers) {
+                        if (entry != nullptr)
+                            continue;
+
+                        entry  = this;
+                        stored = true;
+
+                        break;
+                    }
+
+                    if (!stored)
+                        return -ENOSPC;
+
+                    _listed = true;
+                }
+
+                _groups = groups;
+
+                return 0;
             }
 
             long connect(const astia_sockaddr& address, const char*) override {
@@ -270,7 +364,7 @@ namespace astia::net {
                 if (destination.family != static_cast<u32>(address_family::netlink))
                     co_return -EAFNOSUPPORT;
 
-                core::spinlock_guard guard(_lock);
+                arch::interrupt_spinlock_guard guard(_lock);
 
                 const long rc = handle(data);
 
@@ -283,47 +377,57 @@ namespace astia::net {
                 result.source.family = static_cast<u32>(address_family::netlink);
                 result.source.len    = 2;
 
-                if (token.canceled()) {
-                    result.length = -ECANCELED;
+                while (true) {
+                    if (token.canceled()) {
+                        result.length = -ECANCELED;
 
-                    co_return result;
-                }
-
-                core::spinlock_guard guard(_lock);
-
-                if (_dump != dump_kind::none) {
-                    result.length = static_cast<i64>(next_dump(data));
-
-                    co_return result;
-                }
-
-                if (_count != 0) {
-                    queued_reply& entry = _queue[_head];
-
-                    const usz moved =
-                        data.size() < entry.length ? data.size() : entry.length;
-
-                    for (usz index = 0; index < moved; ++index) {
-                        data[index] = entry.data[index];
+                        co_return result;
                     }
 
-                    result.length = static_cast<i64>(entry.length);
+                    const u64 generation = _waiters.generation();
 
-                    _head  = (_head + 1) % reply_depth;
-                    _count = _count - 1;
+                    {
+                        arch::interrupt_spinlock_guard guard(_lock);
 
-                    co_return result;
+                        if (_dump != dump_kind::none) {
+                            result.length = static_cast<i64>(next_dump(data));
+
+                            co_return result;
+                        }
+
+                        if (_count != 0) {
+                            queued_reply& entry = _queue[_head];
+
+                            const usz moved =
+                                data.size() < entry.length ? data.size() : entry.length;
+
+                            for (usz index = 0; index < moved; ++index) {
+                                data[index] = entry.data[index];
+                            }
+
+                            result.length = static_cast<i64>(entry.length);
+
+                            _head  = (_head + 1) % reply_depth;
+                            _count = _count - 1;
+
+                            co_return result;
+                        }
+                    }
+
+                    const auto woken = co_await _waiters.wait(POLLIN, generation, token);
+                    if (!woken) {
+                        result.length = -error_errno(woken.error);
+
+                        co_return result;
+                    }
                 }
-
-                result.length = -EAGAIN;
-
-                co_return result;
             }
 
             core::task<i64> sendmsg(span<const u8>                     data,
                                     const astia_sockaddr*              destination,
                                     const mm::shptr<fs::unix_control>& control,
-                                    core::cltoken token, bool nonblock) override {
+                                    const fs::ip_pktinfo&, core::cltoken token,
+                                    bool nonblock) override {
                 if (control)
                     co_return -EOPNOTSUPP;
 
@@ -346,6 +450,44 @@ namespace astia::net {
                 co_return received.value;
             }
 
+            u32 poll(u32 events, u32) override {
+                u32 ready = 0;
+
+                if ((events & POLLOUT) != 0)
+                    ready |= POLLOUT;
+
+                if ((events & POLLIN) != 0) {
+                    arch::interrupt_spinlock_guard guard(_lock);
+
+                    if (_count != 0 || _dump != dump_kind::none)
+                        ready |= POLLIN;
+                }
+
+                return ready;
+            }
+
+            /// Append one kernel-pushed message.  The caller holds
+            /// subscribers_lock, which keeps this socket alive.
+            bool enqueue(const queued_reply& value) {
+                arch::interrupt_spinlock_guard guard(_lock);
+
+                if (_count == reply_depth)
+                    return false;
+
+                _queue[_tail] = value;
+                _tail         = (_tail + 1) % reply_depth;
+                _count        = _count + 1;
+
+                _waiters.wake(POLLIN);
+
+                return true;
+            }
+
+            /// Subscription mask.  Guarded by subscribers_lock.
+            u32 groups() const {
+                return _groups;
+            }
+
             private:
             long handle(span<const u8> payload) {
                 if (payload.size() < sizeof(astia_nlmsghdr))
@@ -361,6 +503,28 @@ namespace astia::net {
                 const usz body_length = header.length - sizeof(header);
 
                 const span<const u8> body(payload.data() + sizeof(header), body_length);
+
+                if (const auto found = handlers.find(header.type); found) {
+                    const netlink_entry& entry = found.value->entry;
+
+                    if (entry.kind == message_kind::dump) {
+                        _dump       = dump_kind::family;
+                        _dump_entry = entry;
+                        _dump_type  = header.type;
+                        _dump_index = 0;
+                        _dump_seq   = header.seq;
+
+                        return 0;
+                    }
+
+                    if (entry.kind == message_kind::request) {
+                        const i32 result = entry.mutate(body);
+
+                        return queue_error(header.seq, result, header.length);
+                    }
+
+                    return queue_error(header.seq, -EOPNOTSUPP, header.length);
+                }
 
                 switch (header.type) {
                 case ASTIA_NL_GETLINK:
@@ -577,6 +741,19 @@ namespace astia::net {
                                              _dump_seq);
                     }
                 }
+                else if (_dump == dump_kind::family && _dump_entry.fill != nullptr) {
+                    u8 payload[netlink_payload_max];
+
+                    const i32 length =
+                        _dump_entry.fill(_dump_index, span<u8>(payload, sizeof payload));
+
+                    if (length > 0) {
+                        ++_dump_index;
+
+                        return write_message(out, _dump_type, payload,
+                                             static_cast<u32>(length), _dump_seq);
+                    }
+                }
 
                 const u32 seq = _dump_seq;
 
@@ -638,18 +815,63 @@ namespace astia::net {
                 return 0;
             }
 
-            core::spinlock _lock;
-            queued_reply   _queue[reply_depth]{};
-            u32            _head  = 0;
-            u32            _tail  = 0;
-            u32            _count = 0;
+            core::spinlock   _lock;
+            core::wait_queue _waiters;
+            queued_reply     _queue[reply_depth]{};
+            u32              _head  = 0;
+            u32              _tail  = 0;
+            u32              _count = 0;
 
             dump_kind _dump         = dump_kind::none;
             u32       _dump_device  = 0;
             u32       _dump_address = 0;
             u32       _dump_route   = 0;
             u32       _dump_seq     = 0;
+
+            netlink_entry _dump_entry{};
+            u16           _dump_type  = 0;
+            usz           _dump_index = 0;
+
+            u32  _groups = 0; ///< Guarded by subscribers_lock.
+            bool _listed = false;
         };
+
+        /// Serialize one kernel event and fan it out to the sockets that
+        /// subscribed to its group.  Interrupt-safe: every lock taken here is
+        /// an interrupt guard and the waiters are woken through the resume
+        /// queue.
+        bool broadcast_event(u16 type, const void* value) {
+            const auto found = handlers.find(type);
+
+            if (!found || found.value->entry.kind != message_kind::event)
+                return false;
+
+            u8 payload[netlink_payload_max];
+
+            const usz length =
+                found.value->entry.event(value, span<u8>(payload, sizeof payload));
+
+            if (length == 0 || length > sizeof payload)
+                return false;
+
+            queued_reply message{};
+
+            message.length = write_message(span<u8>(message.data, sizeof message.data),
+                                           type, payload, static_cast<u32>(length), 0);
+
+            const u32 group = u32{1} << (found.value->entry.group % netlink_group_count);
+
+            bool delivered = false;
+
+            arch::interrupt_spinlock_guard guard(subscribers_lock);
+
+            for (netlink_socket* socket : subscribers) {
+                if (socket != nullptr && (socket->groups() & group) != 0)
+                    delivered = socket->enqueue(message) || delivered;
+            }
+
+            return delivered;
+        }
 
         class netlink_socketer final : public fs::socketer {
             public:
@@ -661,7 +883,7 @@ namespace astia::net {
                 return SOCK_DGRAM;
             }
 
-            core::task<mm::shptr<fs::file>> create(core::cltoken) override {
+            core::task<mm::shptr<fs::file>> create(u32, core::cltoken) override {
                 auto value = mm::share<netlink_socket>();
 
                 if (!value)
@@ -673,11 +895,33 @@ namespace astia::net {
 
         constinit netlink_socketer factory;
 
+        core::task<void> step_netlink_domain(astia::init::context&) {
+            co_return astia::core::register_handler_domain(netlink_domain_entry)
+                ? astia::error_t::enone
+                : astia::error_t::eio;
+        }
+
         core::task<void> step_netlink(astia::init::context&) {
-            co_return (astia::fs::register_socketer(factory)) ? astia::error_t::enone
-                                                              : astia::error_t::eio;
+            co_return astia::fs::register_socketer(factory) ? astia::error_t::enone
+                                                            : astia::error_t::eio;
         }
     } // namespace
+
+    bool broadcast_netlink_event(u16 type, const void* value) {
+        return broadcast_event(type, value);
+    }
+
+    bool register_netlink_handler(const netlink_descriptor& value) {
+        return core::install_handler(netlink_domain_tag, &value,
+                                     hw::current_owner().token);
+    }
+
+    void unregister_netlink_handler(u16 type) {
+        (void) handlers.uninstall(type);
+    }
 } // namespace astia::net
 
+// The handler domain is a static table: modules may register their message
+// types while loading, which happens in the devices phase.
+ASTIA_INIT_STEP(memory, netlink_domain, astia::net::step_netlink_domain)
 ASTIA_INIT_STEP(subsystems, netlink, astia::net::step_netlink, "fs")

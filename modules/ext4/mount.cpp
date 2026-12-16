@@ -2903,7 +2903,8 @@ namespace astia::ext4 {
 
     core::task<mm::shptr<fs::open_file>>
     mount::open_impl(const char* path, u32 flags, u64 expected, bool verified,
-                     const fs::creation_attributes* attributes, long* error) {
+                     const fs::creation_attributes* attributes, long* error,
+                     core::cltoken token) {
         if (path == nullptr || path[0] != '/')
             co_return mm::shptr<fs::open_file>{};
 
@@ -2928,7 +2929,7 @@ namespace astia::ext4 {
 
         inode_record node;
 
-        if (task_ok(co_await lookup_async(path, node, {}))) {
+        if (task_ok(co_await lookup_async(path, node, token))) {
             if ((flags & ASTIA_AIO_O_CREAT) != 0 && (flags & ASTIA_AIO_O_EXCL) != 0)
                 co_return mm::shptr<fs::open_file>{};
 
@@ -2989,7 +2990,7 @@ namespace astia::ext4 {
 
         char name[256]{};
 
-        if (task_code(co_await resolve_parent_async(path, parent, name)) < 0) {
+        if (task_code(co_await resolve_parent_async(path, parent, name, token)) < 0) {
             if (error != nullptr)
                 *error = -ENOENT;
 
@@ -3071,34 +3072,38 @@ namespace astia::ext4 {
     }
 
     core::task<mm::shptr<fs::open_file>> mount::open(const char* path, u32 flags,
-                                                     long* error) {
-        co_return task_value(co_await open_impl(path, flags, 0, false, nullptr, error));
+                                                     long* error, core::cltoken token) {
+        co_return task_value(
+            co_await open_impl(path, flags, 0, false, nullptr, error, token));
     }
 
     core::task<mm::shptr<fs::open_file>> mount::open_verified(const char* path, u32 flags,
-                                                              u64 inode, long* error) {
+                                                              u64 inode, long* error,
+                                                              core::cltoken token) {
         co_return task_value(
-            co_await open_impl(path, flags, inode, true, nullptr, error));
+            co_await open_impl(path, flags, inode, true, nullptr, error, token));
     }
 
     core::task<mm::shptr<fs::open_file>>
     mount::open_creating(const char* path, u32 flags,
-                         const fs::creation_attributes& attributes, long* error) {
+                         const fs::creation_attributes& attributes, long* error,
+                         core::cltoken token) {
         co_return task_value(
-            co_await open_impl(path, flags, 0, false, &attributes, error));
+            co_await open_impl(path, flags, 0, false, &attributes, error, token));
     }
 
     core::task<mm::shptr<fs::open_file>>
     mount::open_creating_verified(const char* path, u32 flags, u64 inode,
-                                  const fs::creation_attributes& attributes,
-                                  long*                          error) {
+                                  const fs::creation_attributes& attributes, long* error,
+                                  core::cltoken token) {
         co_return task_value(
-            co_await open_impl(path, flags, inode, true, &attributes, error));
+            co_await open_impl(path, flags, inode, true, &attributes, error, token));
     }
 
     core::task<long> mount::read_directory_at_async(const inode_record& node, u64 index,
                                                     char* name, u32 capacity,
-                                                    fs::file_type* type, u64* inode) {
+                                                    fs::file_type* type, u64* inode,
+                                                    core::cltoken token) {
         if (!node.is_directory())
             co_return -ENOTDIR;
 
@@ -3116,7 +3121,7 @@ namespace astia::ext4 {
                 u32 dot_inode = node.number;
 
                 if (index == 1 && !task_ok(co_await directory::parent_inode_async(
-                                      _volume, node, dot_inode, {})))
+                                      _volume, node, dot_inode, token)))
                     co_return -EIO;
 
                 for (u32 i = 0; i < dot_size; ++i) {
@@ -3139,7 +3144,7 @@ namespace astia::ext4 {
         u8  entry_type  = 0;
 
         const long result = task_code(co_await directory::read_at_async(
-            _volume, node, wanted, name, capacity, entry_inode, entry_type, {}));
+            _volume, node, wanted, name, capacity, entry_inode, entry_type, token));
 
         if (result == 1) {
             *type = convert_dirent(entry_type);
@@ -3152,46 +3157,48 @@ namespace astia::ext4 {
     }
 
     core::task<long> mount::read_directory(const char* path, u64 index, char* name,
-                                           u32 capacity, fs::file_type* type,
-                                           u64* inode) {
+                                           u32 capacity, fs::file_type* type, u64* inode,
+                                           core::cltoken token) {
         inode_record node;
 
-        if (!task_ok(co_await lookup_async(path, node, {})))
+        if (!task_ok(co_await lookup_async(path, node, token)))
             co_return -ENOENT;
 
-        auto result =
-            co_await read_directory_at_async(node, index, name, capacity, type, inode);
+        auto result = co_await read_directory_at_async(node, index, name, capacity, type,
+                                                       inode, token);
 
         co_return task_code(result);
     }
 
     core::task<long> mount::read_directory_node(u64 inode_number, u64 index, char* name,
                                                 u32 capacity, fs::file_type* type,
-                                                u64* out_inode) {
+                                                u64* out_inode, core::cltoken token) {
         inode_record node;
 
-        if (!task_ok(co_await _volume.read_inode_async(inode_number, node, true, {})))
+        if (!task_ok(co_await _volume.read_inode_async(inode_number, node, true, token)))
             co_return -ENOENT;
 
         auto result = co_await read_directory_at_async(node, index, name, capacity, type,
-                                                       out_inode);
+                                                       out_inode, token);
 
         co_return task_code(result);
     }
 
-    core::task<fs::file_type> mount::node_type(const char* path) const {
+    core::task<fs::file_type> mount::node_type(const char*   path,
+                                               core::cltoken token) const {
         inode_record node;
 
-        if (!task_ok(co_await lookup_async(path, node, {})))
+        if (!task_ok(co_await lookup_async(path, node, token)))
             co_return fs::directory_unknown;
 
         co_return vfs_type(node.type());
     }
 
-    core::task<long> mount::node_info(const char* path, fs::node_metadata& info) const {
+    core::task<long> mount::node_info(const char* path, fs::node_metadata& info,
+                                      core::cltoken token) const {
         inode_record node;
 
-        if (!task_ok(co_await lookup_async(path, node, {})))
+        if (!task_ok(co_await lookup_async(path, node, token)))
             co_return -ENOENT;
 
         info.type       = vfs_type(node.type());
@@ -3206,14 +3213,14 @@ namespace astia::ext4 {
         co_return 0;
     }
 
-    core::task<long> mount::read_symlink(const char* path, char* buffer,
-                                         u32 capacity) const {
+    core::task<long> mount::read_symlink(const char* path, char* buffer, u32 capacity,
+                                         core::cltoken token) const {
         if (path == nullptr || buffer == nullptr || capacity == 0)
             co_return -EINVAL;
 
         inode_record node;
 
-        if (!task_ok(co_await lookup_async(path, node, {})))
+        if (!task_ok(co_await lookup_async(path, node, token)))
             co_return -ENOENT;
 
         if (node.type() != ext4::node_type_sync::symlink)
@@ -3258,7 +3265,8 @@ namespace astia::ext4 {
                 else {
                     u8 block[4096];
 
-                    if (!task_ok(co_await _volume.read_block_async(physical, block, {})))
+                    if (!task_ok(
+                            co_await _volume.read_block_async(physical, block, token)))
                         co_return -EIO;
 
                     for (u32 i = 0; i < amount; ++i) {
@@ -3580,13 +3588,14 @@ namespace astia::ext4 {
     }
 
     core::task<long> mount::resolve_parent_async(const char* path, inode_record& parent,
-                                                 char name[256]) const {
+                                                 char          name[256],
+                                                 core::cltoken token) const {
         char parent_path[fs::path_max]{};
 
         if (!split_parent(path, parent_path, sizeof parent_path, name, 256))
             co_return -EINVAL;
 
-        if (!task_ok(co_await lookup_async(parent_path, parent, {})))
+        if (!task_ok(co_await lookup_async(parent_path, parent, token)))
             co_return -ENOENT;
 
         if (!parent.is_directory())
@@ -3671,7 +3680,8 @@ namespace astia::ext4 {
     }
 
     core::task<long> mount::mkdir(const char*                    path,
-                                  const fs::creation_attributes& attributes) {
+                                  const fs::creation_attributes& attributes,
+                                  core::cltoken                  token) {
         if (path == nullptr || path[0] != '/')
             co_return -EINVAL;
 
@@ -3687,7 +3697,7 @@ namespace astia::ext4 {
         inode_record parent;
 
         char name[256]{};
-        long rc = task_code(co_await resolve_parent_async(path, parent, name));
+        long rc = task_code(co_await resolve_parent_async(path, parent, name, token));
 
         if (rc < 0)
             co_return task_code(co_await finish_async(rc));
@@ -3746,7 +3756,8 @@ namespace astia::ext4 {
         co_return task_code(co_await finish_async(0));
     }
 
-    core::task<long> mount::link(const char* old_path, const char* new_path) {
+    core::task<long> mount::link(const char* old_path, const char* new_path,
+                                 core::cltoken token) {
         if (old_path == nullptr || new_path == nullptr)
             co_return -EINVAL;
 
@@ -3770,7 +3781,7 @@ namespace astia::ext4 {
         inode_record parent;
 
         char name[256]{};
-        long rc = task_code(co_await resolve_parent_async(new_path, parent, name));
+        long rc = task_code(co_await resolve_parent_async(new_path, parent, name, token));
 
         if (rc < 0)
             co_return task_code(co_await finish_async(rc));
@@ -3807,7 +3818,8 @@ namespace astia::ext4 {
     }
 
     core::task<long> mount::chmod_verified(const char* path, u64 inode,
-                                           fs::file_permissions permissions) {
+                                           fs::file_permissions permissions,
+                                           core::cltoken        token) {
         if (path == nullptr)
             co_return -EINVAL;
 
@@ -3822,7 +3834,7 @@ namespace astia::ext4 {
 
         inode_record node;
 
-        if (!task_ok(co_await lookup_async(path, node, {})))
+        if (!task_ok(co_await lookup_async(path, node, token)))
             co_return task_code(co_await finish_async(-ENOENT));
 
         if (inode != 0 && node.number != inode)
@@ -3833,7 +3845,7 @@ namespace astia::ext4 {
     }
 
     core::task<long> mount::chown_verified(const char* path, u64 inode, uid_t uid,
-                                           gid_t gid) {
+                                           gid_t gid, core::cltoken token) {
         if (path == nullptr)
             co_return -EINVAL;
 
@@ -3848,7 +3860,7 @@ namespace astia::ext4 {
 
         inode_record node;
 
-        if (!task_ok(co_await lookup_async(path, node, {})))
+        if (!task_ok(co_await lookup_async(path, node, token)))
             co_return task_code(co_await finish_async(-ENOENT));
 
         if (inode != 0 && node.number != inode)
@@ -3859,7 +3871,8 @@ namespace astia::ext4 {
     }
 
     core::task<long> mount::symlink(const char* target, const char* path,
-                                    const fs::creation_attributes& attributes) {
+                                    const fs::creation_attributes& attributes,
+                                    core::cltoken                  token) {
         if (target == nullptr || path == nullptr || path[0] != '/')
             co_return -EINVAL;
 
@@ -3880,7 +3893,7 @@ namespace astia::ext4 {
         inode_record parent;
 
         char name[256]{};
-        long rc = task_code(co_await resolve_parent_async(path, parent, name));
+        long rc = task_code(co_await resolve_parent_async(path, parent, name, token));
 
         if (rc < 0)
             co_return task_code(co_await finish_async(rc));
@@ -3984,7 +3997,7 @@ namespace astia::ext4 {
         inode_record parent;
 
         char name[256]{};
-        long rc = task_code(co_await resolve_parent_async(path, parent, name));
+        long rc = task_code(co_await resolve_parent_async(path, parent, name, token));
 
         if (rc < 0)
             co_return task_code(co_await finish_async(rc));
@@ -4031,12 +4044,14 @@ namespace astia::ext4 {
             task_ok(co_await _volume.write_inode_async(parent, token)) ? 0 : -EIO));
     }
 
-    core::task<long> mount::unlink(const char* path, bool directory) {
-        co_return task_code(co_await unlink_impl(path, directory, 0, false, {}));
+    core::task<long> mount::unlink(const char* path, bool directory,
+                                   core::cltoken token) {
+        co_return task_code(co_await unlink_impl(path, directory, 0, false, token));
     }
 
-    core::task<long> mount::unlink_verified(const char* path, bool directory, u64 inode) {
-        co_return task_code(co_await unlink_impl(path, directory, inode, true, {}));
+    core::task<long> mount::unlink_verified(const char* path, bool directory, u64 inode,
+                                            core::cltoken token) {
+        co_return task_code(co_await unlink_impl(path, directory, inode, true, token));
     }
 
     core::task<long> mount::rename_impl(const char* old_path, const char* new_path,
@@ -4064,13 +4079,14 @@ namespace astia::ext4 {
 
         char old_name[256]{};
         char new_name[256]{};
-        long rc =
-            task_code(co_await resolve_parent_async(old_path, old_parent, old_name));
+        long rc = task_code(
+            co_await resolve_parent_async(old_path, old_parent, old_name, token));
 
         if (rc < 0)
             co_return task_code(co_await finish_async(rc));
 
-        rc = task_code(co_await resolve_parent_async(new_path, new_parent, new_name));
+        rc = task_code(
+            co_await resolve_parent_async(new_path, new_parent, new_name, token));
         if (rc < 0)
             co_return task_code(co_await finish_async(rc));
 
@@ -4239,16 +4255,18 @@ namespace astia::ext4 {
         co_return task_code(co_await finish_async(0));
     }
 
-    core::task<long> mount::rename(const char* old_path, const char* new_path) {
-        co_return task_code(co_await rename_impl(old_path, new_path, 0, false, {}));
+    core::task<long> mount::rename(const char* old_path, const char* new_path,
+                                   core::cltoken token) {
+        co_return task_code(co_await rename_impl(old_path, new_path, 0, false, token));
     }
 
     core::task<long> mount::rename_verified(const char* old_path, const char* new_path,
-                                            u64 inode) {
-        co_return task_code(co_await rename_impl(old_path, new_path, inode, true, {}));
+                                            u64 inode, core::cltoken token) {
+        co_return task_code(co_await rename_impl(old_path, new_path, inode, true, token));
     }
 
-    core::task<long> mount::chmod(const char* path, fs::file_permissions permissions) {
+    core::task<long> mount::chmod(const char* path, fs::file_permissions permissions,
+                                  core::cltoken token) {
         if (path == nullptr)
             co_return -EINVAL;
 
@@ -4263,14 +4281,15 @@ namespace astia::ext4 {
 
         inode_record node;
 
-        if (!task_ok(co_await lookup_async(path, node, {})))
+        if (!task_ok(co_await lookup_async(path, node, token)))
             co_return -ENOENT;
 
         co_return task_code(co_await finish_async(
             task_code(co_await do_chmod_node_async(node, permissions))));
     }
 
-    core::task<long> mount::chown(const char* path, uid_t uid, gid_t gid) {
+    core::task<long> mount::chown(const char* path, uid_t uid, gid_t gid,
+                                  core::cltoken token) {
         if (path == nullptr)
             co_return -EINVAL;
 
@@ -4285,7 +4304,7 @@ namespace astia::ext4 {
 
         inode_record node;
 
-        if (!task_ok(co_await lookup_async(path, node, {})))
+        if (!task_ok(co_await lookup_async(path, node, token)))
             co_return -ENOENT;
 
         co_return task_code(co_await finish_async(

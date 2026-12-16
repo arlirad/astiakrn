@@ -1,5 +1,6 @@
 add_library(dev STATIC
         device.cpp
+        blk/cache.cpp
         blk/blkdev.cpp
         blk/partitions.cpp
         device_file.cpp
@@ -9,6 +10,7 @@ add_library(dev STATIC
         chr/tty/pty_vfs.cpp
         chr/tty/virtual_tty.cpp
         chr/tty/virtual_tty_register.cpp
+        chr/tty/virtual_terminal.cpp
         chr/tty/psf_font.cpp
         chr/tty/framebuffer_renderer.cpp
         chr/tty/framebuffer_console.cpp
@@ -17,6 +19,7 @@ add_library(dev STATIC
         chr/tty/uart16550.cpp
         debug_exit.cpp
         init.cpp
+        pci_irq.cpp
 )
 
 find_program(ASTIA_TTV0_OBJCOPY NAMES llvm-objcopy objcopy REQUIRED)
@@ -47,3 +50,4 @@ target_include_directories(dev PUBLIC
 )
 
 target_link_libraries(dev PUBLIC libcore crypto arch_${ARCH} sys hw)
+target_link_libraries(dev PRIVATE acpi)

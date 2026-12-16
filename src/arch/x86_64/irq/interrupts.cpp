@@ -103,6 +103,7 @@ namespace astia::arch {
         // owner is acknowledged and forgotten). A guarded binding enters
         // through the module's callback guard before touching module text.
         struct irq_binding {
+            irq_callback*      callbacks = nullptr;
             irq_handler        handler   = nullptr;
             irq_callback_enter enter     = nullptr;
             irq_callback_leave leave     = nullptr;
@@ -212,26 +213,32 @@ namespace astia::arch {
         if (vector < 32) {
             // Ring-3 page faults get one repair offer first: the
             // process layer resolves copy-on-write faults (fork's
-            // shared pages).  Declined faults — genuine violations,
-            // kernel faults, every other exception — stay fatal.
-            if (vector == 14 && page_fault_resolver != nullptr && (frame->cs & 3) != 0) {
-                u64 cr2;
+            // shared pages).  Declined faults and every other user
+            // exception go to the signal path, so a bad instruction or
+            // address kills the process instead of the machine.
+            if ((frame->cs & 3) != 0) {
+                if (vector == 14 && page_fault_resolver != nullptr) {
+                    u64 cr2;
 
-                asm volatile("mov %%cr2, %0" : "=r"(cr2));
+                    asm volatile("mov %%cr2, %0" : "=r"(cr2));
 
-                if (page_fault_resolver(cr2, (frame->error & 2) != 0)) {
-                    return; // repaired: the faulting instruction re-runs
+                    if (page_fault_resolver(cr2, (frame->error & 2) != 0))
+                        return; // repaired: the faulting instruction re-runs
                 }
-            }
 
-            if (vector == 14 && page_fault_signal_handler != nullptr &&
-                (frame->cs & 3) != 0) {
-                u64 cr2;
+                if (page_fault_signal_handler != nullptr) {
+                    if (vector == 14) {
+                        u64 cr2;
 
-                asm volatile("mov %%cr2, %0" : "=r"(cr2));
+                        asm volatile("mov %%cr2, %0" : "=r"(cr2));
 
-                if (page_fault_signal_handler(frame, cr2, frame->error))
-                    return;
+                        if (page_fault_signal_handler(frame, cr2, frame->error))
+                            return;
+                    }
+                    else if (page_fault_signal_handler(frame, frame->rip, 0)) {
+                        return;
+                    }
+                }
             }
 
             fatal_exception(*frame); // [[noreturn]]
@@ -274,31 +281,47 @@ namespace astia::arch {
         if (vector >= pic::irq_base && vector < pic::irq_base + 16) {
             // Driver-owned lines: service first, EOI after, so the 8259
             // sees the next edge only once the device has been drained.
-            const auto         irq     = static_cast<u8>(vector - pic::irq_base);
-            irq_handler        handler = nullptr;
-            irq_callback_enter enter   = nullptr;
-            irq_callback_leave leave   = nullptr;
-            void*              context = nullptr;
+            const auto         irq       = static_cast<u8>(vector - pic::irq_base);
+            irq_callback*      callbacks = nullptr;
+            irq_handler        handler   = nullptr;
+            irq_callback_enter enter     = nullptr;
+            irq_callback_leave leave     = nullptr;
+            void*              context   = nullptr;
 
             {
                 interrupt_spinlock_guard guard(irq_lock);
 
                 irq_binding& binding = irq_handlers[irq];
 
-                if (binding.handler != nullptr && !binding.masked) {
-                    handler = binding.handler;
-                    enter   = binding.enter;
-                    leave   = binding.leave;
-                    context = binding.context;
+                if ((binding.callbacks != nullptr || binding.handler != nullptr) &&
+                    !binding.masked) {
+                    callbacks = binding.callbacks;
+                    handler   = binding.handler;
+                    enter     = binding.enter;
+                    leave     = binding.leave;
+                    context   = binding.context;
 
                     ++binding.in_flight;
                 }
             }
 
-            if (handler != nullptr) {
+            if (callbacks != nullptr || handler != nullptr) {
                 const bool entered = enter == nullptr || enter(context);
-                if (entered)
-                    handler();
+                if (entered) {
+                    if (callbacks != nullptr) {
+                        // The list belongs to the line: every registered
+                        // listener runs, in registration order, and none can
+                        // unlink while in_flight is set.
+                        for (irq_callback* node = callbacks; node != nullptr;
+                             node               = node->next) {
+                            if (node->handler != nullptr)
+                                node->handler(node->context);
+                        }
+                    }
+                    else {
+                        handler();
+                    }
+                }
 
                 if (entered && leave != nullptr)
                     leave(context);
@@ -465,6 +488,11 @@ namespace astia::arch {
         return hz == 0 ? 0 : (1'000'000'000u + hz - 1) / hz;
     }
 
+    void arm_next_event(u64) {
+        // The LAPIC timer stays periodic on this port; a one-shot deadline
+        // source is a separate change.
+    }
+
     namespace {
         constexpr u64 ioapic_fallback = 0xFEC00000;
         constexpr u32 ioapic_selector = 0x00;
@@ -553,12 +581,74 @@ namespace astia::arch {
 
         irq_binding& binding = irq_handlers[irq];
 
-        if (binding.handler != nullptr)
+        if (binding.handler != nullptr || binding.callbacks != nullptr)
             return false;
 
-        binding = {handler, enter, leave, context, false, 0};
+        binding.handler   = handler;
+        binding.enter     = enter;
+        binding.leave     = leave;
+        binding.context   = context;
+        binding.masked    = false;
+        binding.in_flight = 0;
 
         return true;
+    }
+
+    bool register_irq_callback(u8 irq, irq_callback& callback) {
+        if (irq >= 16 || callback.handler == nullptr || callback.next != nullptr)
+            return false;
+
+        interrupt_spinlock_guard guard(irq_lock);
+
+        irq_callback*& head = irq_handlers[irq].callbacks;
+
+        if (head == nullptr) {
+            head = &callback;
+
+            return true;
+        }
+
+        for (irq_callback* node = head; node != nullptr; node = node->next) {
+            if (node == &callback)
+                return false;
+
+            if (node->next == nullptr) {
+                node->next = &callback;
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    bool unregister_irq_callback(u8 irq, irq_callback& callback) {
+        if (irq >= 16)
+            return false;
+
+        interrupt_spinlock_guard guard(irq_lock);
+
+        irq_binding& binding = irq_handlers[irq];
+
+        // A dispatch walks the list outside the lock; the in-flight count is
+        // what keeps the nodes alive until it returns.
+        if (binding.in_flight != 0)
+            return false;
+
+        irq_callback** link = &binding.callbacks;
+
+        while (*link != nullptr) {
+            if (*link == &callback) {
+                *link         = callback.next;
+                callback.next = nullptr;
+
+                return true;
+            }
+
+            link = &(*link)->next;
+        }
+
+        return false;
     }
 
     bool mask_irq_handler(u8 irq) {
@@ -570,7 +660,7 @@ namespace astia::arch {
 
             irq_binding& binding = irq_handlers[irq];
 
-            if (binding.handler == nullptr)
+            if (binding.handler == nullptr && binding.callbacks == nullptr)
                 return false;
 
             binding.masked = true;
@@ -590,7 +680,7 @@ namespace astia::arch {
 
             irq_binding& binding = irq_handlers[irq];
 
-            if (binding.handler == nullptr)
+            if (binding.handler == nullptr && binding.callbacks == nullptr)
                 return false;
 
             binding.masked = false;
@@ -612,7 +702,13 @@ namespace astia::arch {
         if (binding.in_flight != 0)
             return false;
 
-        binding = {};
+        binding.handler = nullptr;
+        binding.enter   = nullptr;
+        binding.leave   = nullptr;
+        binding.context = nullptr;
+
+        if (binding.callbacks == nullptr)
+            binding.masked = false;
 
         return true;
     }

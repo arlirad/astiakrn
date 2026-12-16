@@ -3,6 +3,11 @@
 namespace astia::arch::aarch64::gicv3 {
     namespace {
         constexpr u64 gicd_ctlr_offset       = 0x0000;
+        constexpr u64 gicd_igroupr_offset    = 0x0080;
+        constexpr u64 gicd_isenabler_offset  = 0x0100;
+        constexpr u64 gicd_ipriorityr_offset = 0x0400;
+        constexpr u64 gicd_icfgr_offset      = 0x0c00;
+        constexpr u64 gicd_irouter_offset    = 0x6000;
         constexpr u64 gicr_typer_offset      = 0x0008;
         constexpr u64 gicr_waker_offset      = 0x0014;
         constexpr u64 gicr_igroupr0_offset   = 0x0080;
@@ -345,6 +350,46 @@ namespace astia::arch::aarch64::gicv3 {
         result.igrpen1            = static_cast<u32>(igrpen1);
 
         return error::none;
+    }
+
+    bool enable_spi(region distributor, u32 intid, u32 affinity) {
+        if (!valid_region(distributor) || intid < irq::first_spi_id ||
+            intid > irq::last_spi_id)
+            return false;
+
+        const u32 word = intid / 32;
+        const u32 bit  = intid % 32;
+
+        u32 group = read32(distributor.base, gicd_igroupr_offset + word * 4);
+
+        write32(distributor.base, gicd_igroupr_offset + word * 4, group | (1u << bit));
+
+        const u32 priority_index = intid / 4;
+        const u32 priority_shift = (intid % 4) * 8;
+        u32       priority =
+            read32(distributor.base, gicd_ipriorityr_offset + priority_index * 4);
+
+        priority =
+            (priority & ~(0xffu << priority_shift)) | (gicr_priority << priority_shift);
+
+        write32(distributor.base, gicd_ipriorityr_offset + priority_index * 4, priority);
+
+        // Level-sensitive: both config bits clear (IHI 0069G, 12.9.9).
+        const u32 config_index = intid / 16;
+        const u32 config_shift = (intid % 16) * 2;
+        u32       config = read32(distributor.base, gicd_icfgr_offset + config_index * 4);
+
+        write32(distributor.base, gicd_icfgr_offset + config_index * 4,
+                config & ~(3u << config_shift));
+
+        write32(distributor.base, gicd_irouter_offset + intid * 8, affinity);
+        write32(distributor.base, gicd_irouter_offset + intid * 8 + 4, 0);
+
+        write32(distributor.base, gicd_isenabler_offset + word * 4, 1u << bit);
+        dsb_sy();
+
+        return (read32(distributor.base, gicd_isenabler_offset + word * 4) &
+                (1u << bit)) != 0;
     }
 
     void trigger_self_sgi() {

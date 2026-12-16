@@ -68,7 +68,7 @@ endfunction()
 
 set(_owners
         "${_aio}/core|14"
-        "${_src}/fs/aio|16"
+        "${_src}/fs/aio|17"
         "${_src}/net/aio|16"
         "${_src}/io/readiness/aio|2")
 
@@ -166,7 +166,7 @@ endif ()
 
 file(READ "${_aio}/dispatch.cpp" _core_dispatch)
 foreach (_shared
-        file_for resolve_at parent_writable submit_socket_request submit_io
+        file_for resolve_at parent_writable
         publish_pending retry_pending resume_parked complete_control poll_now_ns
         dispatch_one)
     string(FIND "${_core_dispatch}" "${_shared}" _shared_offset)

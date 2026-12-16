@@ -44,23 +44,16 @@ namespace astia::io::aio::operations {
     };
 
     struct openat : handler<openat, opcode::openat, openat_view> {
-        static core::task<aio_result>
-        invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               openat_view view, [[maybe_unused]] core::cltoken token) noexcept {
+        static core::task<aio_result> invoke([[maybe_unused]] ring::ring_slot& slot,
+                                             [[maybe_unused]] astia_rings*     ring,
+                                             openat_view                       view,
+                                             core::cltoken token) noexcept {
             // O_ACCMODE value 3 is reserved; reject it before touching the
             // pathname or the namespace so it never behaves like O_RDWR.
             const fs::access_mode access = fs::access_mode_from_flags(view.open_flags());
 
             if (access == fs::access_mode::invalid)
                 co_return -EINVAL;
-
-            // The pathname is user memory: copy it into the kernel rather
-            // than letting the VFS walk a raw user pointer.
-            char path[fs::path_max];
-
-            long copy_rc = copy_user_string(path, sizeof path, view.path());
-            if (copy_rc < 0)
-                co_return static_cast<i32>(copy_rc);
 
             // A directory-only open cannot also demand creation: the create
             // branch publishes regular files, so the combination is invalid
@@ -83,18 +76,17 @@ namespace astia::io::aio::operations {
                                    (view.open_flags() & ASTIA_AIO_O_EXCL) != 0;
             const bool nofollow = (view.open_flags() & ASTIA_AIO_O_NOFOLLOW) != 0;
 
-            auto resolved_result = co_await resolve_at(
-                current, view.dirfd() == -1 ? AT_FDCWD : view.dirfd(), path, resolved,
-                sizeof resolved, !(exclusive || nofollow));
+            const auto resolved_rc = co_await resolve_user_path_at(
+                current, view.dirfd() == -1 ? AT_FDCWD : view.dirfd(), view.path(),
+                resolved, sizeof resolved, !(exclusive || nofollow), token);
+            if (!resolved_rc)
+                co_return -EIO;
 
-            const long resolve_rc =
-                resolved_result ? resolved_result.value
-                                : static_cast<long>(error_errno(resolved_result.error));
-            if (resolve_rc < 0)
-                co_return (i32) resolve_rc;
+            if (resolved_rc.value < 0)
+                co_return static_cast<i32>(resolved_rc.value);
 
             if (nofollow) {
-                auto final_type = co_await fs::node_type(resolved);
+                auto final_type = co_await fs::node_type(resolved, token);
 
                 if (final_type && final_type.value == fs::directory_lnk)
                     co_return -ELOOP;
@@ -179,8 +171,8 @@ namespace astia::io::aio::operations {
             optional<mm::shptr<fs::open_file>> opened;
 
             if (existing_mode.is_directory()) {
-                opened =
-                    co_await fs::open_directory_verified(resolved, checked, &open_error);
+                opened = co_await fs::open_directory_verified(resolved, checked,
+                                                              &open_error, token);
             }
             else if (creating) {
                 const auto requested = mapper<fs::file_permissions>::from(view.mode());
@@ -193,11 +185,11 @@ namespace astia::io::aio::operations {
                     uid_t{current->euid()}, gid_t{current->egid()}};
 
                 opened = co_await fs::open_creating_verified(
-                    resolved, view.open_flags(), checked, attributes, &open_error);
+                    resolved, view.open_flags(), checked, attributes, &open_error, token);
             }
             else {
                 opened = co_await fs::open_verified(resolved, view.open_flags(), checked,
-                                                    &open_error);
+                                                    &open_error, token);
             }
 
             mm::shptr<fs::open_file> handle =
