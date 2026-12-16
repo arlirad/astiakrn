@@ -55,8 +55,6 @@ namespace {
         u32 type;
     };
 
-    // COM1 is port I/O on x86: the shared NS16550 driver with the PIO
-    // register backend and the PC crystal clock (divisor 1 at 115200).
     // COM1 is port I/O on x86: the shared NS16550 driver with the port-byte
     // access policy and the PC crystal clock (divisor 1 at 115200).
     astia::hw::uart16550 console{com1_base, 0, astia::hw::uart_access::port_byte};
@@ -214,7 +212,9 @@ extern "C" void astia_i686_early_main(u32 multiboot_magic, u32 multiboot_info_ad
     asm volatile("sti" ::: "memory");
 
     while (astia::boot::i686::pc::irq::timer_ticks < timer_proof_ticks) {
-        asm volatile("hlt");
+        // The memory clobber forces the tick counter to be reloaded after
+        // each wakeup; the IRQ handler updates it asynchronously.
+        asm volatile("hlt" ::: "memory");
     }
 
     asm volatile("cli" ::: "memory");
