@@ -71,10 +71,31 @@ astia_add_host_unit(
 
 add_custom_target(e1000e_unit_target ALL DEPENDS ${ASTIA_E1000E_UNIT})
 
+set(ASTIA_E1000E_START_UNIT ${CMAKE_CURRENT_BINARY_DIR}/e1000e_start_unit)
+astia_add_host_unit(
+        OUTPUT ${ASTIA_E1000E_START_UNIT}
+        COMPILE_OPTIONS
+                -std=c++20 -Wall -Wextra -Werror -pedantic
+                -ffunction-sections -fdata-sections
+                -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_ARCH_INCLUDE_DIR}
+                -I${CMAKE_CURRENT_SOURCE_DIR}
+        SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/e1000e_start_test.cpp
+        LINK_OPTIONS -Wl,--gc-sections
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/e1000e.cpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/e1000e.hpp
+                ${CMAKE_CURRENT_SOURCE_DIR}/e1000e_protocol.hpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/net/netdev.hpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/mm/dma_buffer.hpp
+                ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/hw/pci.hpp)
+add_custom_target(e1000e_start_target ALL DEPENDS ${ASTIA_E1000E_START_UNIT})
+
 if(ASTIA_BUILD_TESTS)
     add_test(NAME e1000e_protocol_unit COMMAND ${ASTIA_E1000E_UNIT})
     astia_add_test_label(e1000e_protocol_unit "module;e1000e;host;deterministic")
     astia_add_test_label(e1000e_protocol_unit "sanitizer-host")
+    add_test(NAME e1000e_start_unit COMMAND ${ASTIA_E1000E_START_UNIT})
+    astia_add_test_label(e1000e_start_unit "module;e1000e;host;deterministic;start")
+    astia_add_test_label(e1000e_start_unit "sanitizer-host")
 endif()
 
 if(ASTIA_BUILD_TESTS AND ASTIA_MODULE_QEMU)
