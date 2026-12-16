@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Boot the ppc32 early-boot stage on QEMU ppce500 and assert its markers.
+set -Eeuo pipefail
+
+PORT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+
+PORT_NAME=ppc32
+PORT_ARCH=ppc
+PORT_PLATFORM=e500
+PORT_BOOT=virt
+PORT_TOOLCHAIN="${PORT_ROOT}/cmake/toolchain-ppc-e500.cmake"
+PORT_BUILD_DIR="${ASTIA_PPC_KERNEL_BUILD:-${PORT_ROOT}/build/ppc-e500}"
+PORT_TARGET=astia_ppc_bringup
+PORT_IMAGE="${PORT_BUILD_DIR}/src/astia_ppc_bringup"
+PORT_LOG="${PORT_BUILD_DIR}/qemu-smoke.log"
+PORT_TIMEOUT="${ASTIA_PPC_VIRT_TIMEOUT:-20}"
+PORT_QEMU="${QEMU:-qemu-system-ppc}"
+PORT_READELF="${READELF:-readelf}"
+PORT_QEMU_ARGS=(
+    -M ppce500
+    -m 128M
+    -display none
+    -monitor none
+    -serial stdio
+    -no-reboot
+    -nic none
+)
+
+# shellcheck source=port-smoke-common.sh
+source "${PORT_ROOT}/scripts/port-smoke-common.sh"
+
+port_require_tools
+port_configure
+port_build
+
+header="$("$PORT_READELF" -h "$PORT_IMAGE")"
+grep -q 'Class:.*ELF32' <<<"$header" || port_die "image is not ELF32"
+grep -q 'Data:.*big endian' <<<"$header" || port_die "image is not big-endian"
+grep -q 'Machine:.*PowerPC' <<<"$header" || port_die "image is not PowerPC"
+grep -q 'Type:.*EXEC' <<<"$header" || port_die "image is not a static executable"
+
+entry_address="$(awk '/Entry point address:/ { print $4 }' <<<"$header")"
+[[ "$entry_address" =~ ^0x[0-9a-fA-F]+$ ]] ||
+    port_die "cannot parse ELF entry point '$entry_address'"
+(( entry_address == 0x01000000 )) ||
+    port_die "unexpected ELF entry point $entry_address"
+
+load_addresses="$("$PORT_READELF" -lW "$PORT_IMAGE" | awk '$1 == "LOAD" { print $4 }')"
+[[ -n "$load_addresses" ]] || port_die "image has no LOAD segments"
+
+while IFS= read -r address; do
+    [[ "$address" =~ ^0x[0-9a-fA-F]+$ ]] ||
+        port_die "cannot parse LOAD address '$address'"
+    (( address >= 0x01000000 && address < 0x02800000 )) ||
+        port_die "LOAD segment $address is outside the expected low-RAM window"
+done <<<"$load_addresses"
+
+port_run_qemu
+
+port_require_marker 'ASTIA PPC BOOT: EARLY STAGE'
+port_require_marker 'ASTIA PPC BOOT: MMU ON'
+port_require_pattern '^dtb: address=0x[0-9a-f]{8} size=0x[0-9a-f]{8} parse=0x00 \(none\)$'
+port_require_pattern '^memory: base=0x[0-9a-f]{9} size=0x[0-9a-f]{9}$'
+port_require_pattern '^ccsr: base=0xfe0000000 size=0x000100000$'
+port_require_pattern '^uart: base=0xfe0004500 size=0x000000100$'
+port_require_pattern '^uart: ea=0xe0004500 clock=0x[0-9a-f]{8}$'
+port_require_pattern '^timebase: 0x[0-9a-f]{8} msr=0x00000030 tlb-entries=0x06$'
+port_require_marker 'ASTIA PPC BOOT: EXCEPTION VECTORS'
+port_require_pattern '^timer: reload=0x[0-9a-f]{8}$'
+port_require_marker 'ASTIA PPC BOOT: TIMER ARMED'
+
+port_require_ordered \
+    'ASTIA PPC BOOT: TIMER TICK 1' \
+    'ASTIA PPC BOOT: TIMER TICK 2' \
+    'ASTIA PPC BOOT: TIMER TICK 3' \
+    'ASTIA PPC BOOT: TIMER TICK 4' \
+    'ASTIA PPC BOOT: TIMER TICK 5' \
+    'ASTIA PPC BOOT: TIMER PROOF OK'
+
+! grep -Fq 'fault: exception=' "$PORT_LOG" || port_die "guest reported an exception"
+
+port_pass
