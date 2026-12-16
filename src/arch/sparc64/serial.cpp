@@ -6,17 +6,17 @@ namespace astia::arch::sparc64::serial {
     namespace {
         constexpr astia::u64 base = astia::plat::sparc64_sun4u::serial_base;
 
-        constexpr astia::u64 data_offset = 0;
-        constexpr astia::u64 line_status_offset = 5;
-        constexpr astia::u64 fifo_control_offset = 2;
-        constexpr astia::u64 line_control_offset = 3;
+        constexpr astia::u64 data_offset          = 0;
+        constexpr astia::u64 line_status_offset   = 5;
+        constexpr astia::u64 fifo_control_offset  = 2;
+        constexpr astia::u64 line_control_offset  = 3;
         constexpr astia::u64 modem_control_offset = 4;
 
         constexpr astia::u8 line_status_transmit_empty = 0x20;
 
-        constexpr astia::u8 fifo_enable_and_clear = 0x07;
+        constexpr astia::u8 fifo_enable_and_clear   = 0x07;
         constexpr astia::u8 line_control_eight_bits = 0x03;
-        constexpr astia::u8 modem_control_ready = 0x03;
+        constexpr astia::u8 modem_control_ready     = 0x03;
 
         /// ASI_PHYS_BYPASS_EC_E: physical address, non-cacheable, E-bit.
         constexpr astia::u32 bypass_asi = 0x15;

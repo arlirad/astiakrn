@@ -77,8 +77,7 @@ namespace {
     }
 
     void install_trap_table() {
-        __asm__ volatile("wrpr %0, %%tba" : : "r"(astia_sparc64_trap_table)
-                                           : "memory");
+        __asm__ volatile("wrpr %0, %%tba" : : "r"(astia_sparc64_trap_table) : "memory");
         __asm__ volatile("membar #Sync" : : : "memory");
     }
 
@@ -89,7 +88,7 @@ namespace {
     }
 
     [[nodiscard]] bool prove_translation() {
-        const astia::u64 target = reinterpret_cast<astia::u64>(&mmu_proof_target);
+        const astia::u64         target = reinterpret_cast<astia::u64>(&mmu_proof_target);
         const mmu::address_range protected_range = {
             kernel_virtual_base, reinterpret_cast<astia::u64>(__image_end)};
         const astia::u32 index = mmu::find_replaceable_index(&protected_range, 1);

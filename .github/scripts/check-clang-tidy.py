@@ -43,6 +43,9 @@ UNSUPPORTED_PREFIXES = (
     "src/arch/sparc/",
     "src/boot/sparc-sun4m/",
     "src/plat/sparc-sun4m/",
+    "src/arch/sparc64/",
+    "src/boot/sparc64-sun4u/",
+    "src/plat/sparc64-sun4u/",
 )
 UNSUPPORTED_FILES = {
     "src/gfx/aarch64_stub.cpp",

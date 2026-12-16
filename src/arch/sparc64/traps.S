@@ -2,9 +2,11 @@
  * SPARC V9 trap table for the sun4u bring-up port.
  *
  * Every entry is eight instructions (32 bytes); 512 entries therefore span
- * 16 KiB, but TBA holds TBA<63:15>, so the table is 32 KiB aligned.  Level-14
+ * 16 KiB, but TBA holds TBA<63:15>, so the table is 32 KiB aligned and the
+ * hardware indexes TL>1 traps at TBA + 0x4000.  Both halves are therefore
+ * populated: the first handles TL=1, the second parks any nested trap.  Level-14
  * interrupts are the %tick compare interrupt used by the timer proof; every
- * other trap records its trap type, prints a compact marker and parks.
+ * other TL=1 trap is delegated to the firmware handler.
  *
  * Trap handlers run with alternate globals (or MMU globals for TLB traps) and
  * no usable C environment, so they use only %g registers and the MMU-bypass
@@ -82,6 +84,17 @@ astia_sparc64_trap_table:
     TRAP_ENTRY delegate_trap
     .endr
 
+    /*
+     * Second half of the TBA region: traps taken at TL>1.  Alternate globals
+     * are already in use by the TL=1 handler, so a nested trap cannot safely
+     * delegate to firmware or handle a tick; park it with its trap state
+     * instead of corrupting the outer handler.
+     */
+    .set trap_index, 0
+    .rept 0x200
+    TRAP_ENTRY bad_trap
+    .endr
+
 /*
  * Chain to the firmware's own trap table entry for this trap type.  The
  * port owns the trap table but not yet the MMU: OpenBIOS's TLB miss and
@@ -96,31 +109,10 @@ delegate_trap:
     PUTHEX %g1
     mov   0x20, %g5
     PUTC  %g5
-    rdpr  %tpc, %l7
-    PUTHEX %l7
-    mov   0x20, %g5
-    PUTC  %g5
-
-    sethi %hi(firmware_tba), %g2
-    or    %g2, %lo(firmware_tba), %g2
-    ldx   [%g2], %g2
-    sllx  %g1, 5, %g3
-    add   %g2, %g3, %g3
-    jmp   %g3
-    nop
-
-/* Trace: 'D' plus the trap type being delegated. */
-    mov   %g1, %g2
-    mov   0x44, %g5
-    PUTC  %g5
-    PUTHEX %g2
-    mov   0x20, %g5
-    PUTC  %g5
     rdpr  %tpc, %g2
     PUTHEX %g2
     mov   0x20, %g5
     PUTC  %g5
-    mov   %g2, %g1
 
     sethi %hi(firmware_tba), %g2
     or    %g2, %lo(firmware_tba), %g2
@@ -263,6 +255,13 @@ bad_trap:
     mov   0xa, %g5
     PUTC  %g5
 
+    /* Record the trap for a debugger; the handler parks right after. */
+    sethi %hi(bad_trap_count), %g2
+    or    %g2, %lo(bad_trap_count), %g2
+    ldx   [%g2], %g3
+    add   %g3, 1, %g3
+    stx   %g3, [%g2]
+
 park:
     ba    park
     nop
@@ -271,16 +270,13 @@ park:
  * Level-14 interrupt (%tick compare or another softint source): clear the
  * TICK_INT and softint-14 pending bits, count the tick, and re-arm the
  * compare with the configured interval.
+ *
+ * This runs at TL=1 only (the TBA second half parks nested traps).  V9 does
+ * not rotate CWP on a trap, so %l0-%l7 belong to the interrupted window and
+ * must not be touched; %g1-%g7 are the alternate globals, which the hardware
+ * swaps back on retry, so they need no saving either.
  */
 tick_irq:
-    mov   %g1, %l0
-    mov   %g2, %l1
-    mov   %g3, %l2
-    mov   %g4, %l3
-    mov   %g5, %l4
-    mov   %g6, %l5
-    mov   %g7, %l6
-
     mov   1, %g2
     wr    %g2, 0, %clear_softint
     sllx  %g2, 14, %g2
@@ -302,14 +298,6 @@ tick_irq:
     sllx  %g6, 1, %g6
     srlx  %g6, 1, %g6
     wr    %g6, %tick_cmpr
-
-    mov   %l0, %g1
-    mov   %l1, %g2
-    mov   %l2, %g3
-    mov   %l3, %g4
-    mov   %l4, %g5
-    mov   %l5, %g6
-    mov   %l6, %g7
 
     retry
 
@@ -334,3 +322,5 @@ bad_trap_count:
     .globl tick_trace_count
 tick_trace_count:
     .xword 0
+
+    .section .note.GNU-stack, "", @progbits

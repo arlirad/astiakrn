@@ -104,10 +104,10 @@ set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, armv7, i68
 set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 armv7 i686 mips mips64 ppc riscv64 sparc sparc64)
 
 # Platform/Boot selection (can be overridden)
-set(PLATFORM "virt" CACHE STRING "Target platform: virt, pc, e500, sun4m")
-set_property(CACHE PLATFORM PROPERTY STRINGS virt pc e500 sun4m)
-set(BOOT "virt" CACHE STRING "Target boot: virt, pc, sun4m")
-set_property(CACHE BOOT PROPERTY STRINGS virt pc sun4m)
+set(PLATFORM "virt" CACHE STRING "Target platform: virt, pc, e500, sun4m, sun4u")
+set_property(CACHE PLATFORM PROPERTY STRINGS virt pc e500 sun4m sun4u)
+set(BOOT "virt" CACHE STRING "Target boot: virt, pc, sun4m, sun4u")
+set_property(CACHE BOOT PROPERTY STRINGS virt pc sun4m sun4u)
 
 if (ARCH STREQUAL "sparc64")
     if (NOT PLATFORM STREQUAL "sun4u" OR NOT BOOT STREQUAL "sun4u")
