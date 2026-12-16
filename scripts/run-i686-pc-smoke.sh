@@ -56,30 +56,25 @@ while IFS= read -r address; do
         port_die "LOAD segment $address overlaps the low memory area"
 done <<<"$load_addresses"
 
-# The Multiboot header must be in the first 8192 bytes of the file.  It is
-# the first thing in .text, so check the symbol sits at the image base and
-# the .text file offset is inside the window.
-symbol_address() {
-    local symbol="$1"
-    local value
-    value="$("$PORT_READELF" -sW "$PORT_IMAGE" |
-        awk -v name="$symbol" '$8 == name { print $2; exit }')"
-    [[ "$value" =~ ^[0-9a-fA-F]+$ ]] ||
-        port_die "symbol '$symbol' is missing from $PORT_IMAGE"
-    printf '0x%s\n' "$value"
-}
-
-(( $(symbol_address multiboot_header) == 0x00100000 )) ||
+# The Multiboot header must be in the first 8192 bytes of the file: the
+# shared layout places .boot.header (which keeps .multiboot) at the image
+# start, so check both the symbol address and the section's file offset.
+(( 0x$(port_symbol_address multiboot_header) == 0x00100000 )) ||
     port_die "Multiboot header is not at the image start"
 
-(( entry_address == $(symbol_address _start) )) ||
+(( entry_address == 0x$(port_symbol_address _start) )) ||
     port_die "ELF entry point $entry_address is not _start"
 
-text_offset="$("$PORT_READELF" -SW "$PORT_IMAGE" |
-    awk '$3 == ".text" { print $6; exit }')"
-[[ "$text_offset" =~ ^[0-9a-fA-F]+$ ]] || port_die "cannot find .text file offset"
-(( 0x$text_offset < 0x2000 )) ||
-    port_die ".text starts at 0x$text_offset, outside the first 8192 bytes"
+header_address="$("$PORT_READELF" -SW "$PORT_IMAGE" |
+    awk '$3 == ".boot.header" { print $5; exit }')"
+header_offset="$("$PORT_READELF" -SW "$PORT_IMAGE" |
+    awk '$3 == ".boot.header" { print $6; exit }')"
+[[ "$header_address" =~ ^[0-9a-fA-F]+$ && "$header_offset" =~ ^[0-9a-fA-F]+$ ]] ||
+    port_die "cannot find the .boot.header section"
+(( 0x$header_address == 0x00100000 )) ||
+    port_die ".boot.header is not at the image start"
+(( 0x$header_offset < 0x2000 )) ||
+    port_die ".boot.header starts at 0x$header_offset, outside the first 8192 bytes"
 
 # ---- QEMU boot ------------------------------------------------------------
 port_run_qemu
