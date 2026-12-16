@@ -180,5 +180,4 @@ namespace astia::arch::sparc64::mmu {
 
         return tlb_entries;
     }
-
 } // namespace astia::arch::sparc64::mmu
