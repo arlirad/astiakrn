@@ -96,46 +96,67 @@ namespace astia::core {
         /// condition does not block on a wake it missed.  Safe from IRQ and
         /// peer context.
         void wake(u32 events = 0) {
-            while (true) {
-                completion<u8>* ready = nullptr;
+            waiter* ready_head = nullptr;
+            waiter* ready_tail = nullptr;
 
-                {
-                    arch::interrupt_spinlock_guard guard(_lock);
+            {
+                arch::interrupt_spinlock_guard guard(_lock);
 
-                    ++_generation;
+                // One generation bump for the whole wake: it only has to
+                // differ from the value a caller sampled before checking its
+                // condition.
+                ++_generation;
 
-                    waiter* previous = nullptr;
-                    waiter* entry    = _head;
+                waiter* previous = nullptr;
+                waiter* entry    = _head;
 
-                    while (entry != nullptr) {
-                        if (events == 0 || (entry->events & events) != 0) {
-                            if (previous != nullptr)
-                                previous->next = entry->next;
-                            else
-                                _head = entry->next;
+                // One pass unlinks every matching waiter; completing them
+                // here instead would resume a coroutine that may re-enter
+                // this queue (or destroy its own waiter).
+                while (entry != nullptr) {
+                    waiter* next = entry->next;
 
-                            if (_tail == entry)
-                                _tail = previous;
+                    if (events == 0 || (entry->events & events) != 0) {
+                        if (previous != nullptr)
+                            previous->next = next;
+                        else
+                            _head = next;
 
-                            --_waiters;
+                        if (_tail == entry)
+                            _tail = previous;
 
-                            entry->reported =
-                                events == 0 ? entry->events : (events & entry->events);
-                            entry->next = nullptr;
-                            ready       = &entry->done;
+                        --_waiters;
 
-                            break;
-                        }
+                        entry->reported =
+                            events == 0 ? entry->events : (events & entry->events);
+                        entry->linked = false;
+                        entry->next   = nullptr;
 
-                        previous = entry;
-                        entry    = entry->next;
+                        if (ready_tail != nullptr)
+                            ready_tail->next = entry;
+                        else
+                            ready_head = entry;
+
+                        ready_tail = entry;
                     }
+                    else {
+                        previous = entry;
+                    }
+
+                    entry = next;
                 }
+            }
 
-                if (ready == nullptr)
-                    return;
+            // Resume outside the lock, in wake order.  A deferred resume may
+            // destroy the waiter, so the link is read before completing.
+            while (ready_head != nullptr) {
+                waiter* next = ready_head->next;
 
-                ready->complete_deferred(1);
+                ready_head->next = nullptr;
+
+                ready_head->done.complete_deferred(1);
+
+                ready_head = next;
             }
         }
 
@@ -144,6 +165,7 @@ namespace astia::core {
             waiter*        next     = nullptr;
             u32            events   = 0;
             u32            reported = 0;
+            bool           linked   = false;
             completion<u8> done{};
         };
 
@@ -182,11 +204,17 @@ namespace astia::core {
 
             ++_waiters;
 
+            value.linked = true;
+
             return true;
         }
 
         void unlink(waiter& value) {
             arch::interrupt_spinlock_guard guard(_lock);
+
+            // wake() already unlinked it: no scan needed.
+            if (!value.linked)
+                return;
 
             waiter* previous = nullptr;
             waiter* entry    = _head;
@@ -202,6 +230,8 @@ namespace astia::core {
                         _tail = previous;
 
                     --_waiters;
+
+                    value.linked = false;
 
                     return;
                 }
