@@ -272,6 +272,18 @@ struct e1000e_test_access {
     static astia::u32 rx_packets(const e1000e& value) {
         return value._rx_packets;
     }
+
+    static astia::u32 rx_dropped(const e1000e& value) {
+        return value._rx_dropped;
+    }
+
+    static astia::u32 rx_cursor(const e1000e& value) {
+        return value._rx_cursor;
+    }
+
+    static void set_rx_cursor(e1000e& value, astia::u32 cursor) {
+        value._rx_cursor = cursor;
+    }
 };
 
 namespace {
@@ -375,6 +387,96 @@ namespace {
         asm volatile("" ::: "memory");
         assert(rx[0].status == 0);
     }
+
+    void rx_ring_wrap_drains_multiple_descriptors() {
+        reset_fake();
+        make_registers();
+
+        astia::hw::pci_device device{};
+        e1000e                value{};
+
+        make_device(device);
+        e1000e_test_access::install_reset_hook();
+        assert(e1000e_test_access::probe(value, device) == 0);
+
+        // Start two slots before the ring end so the drain wraps.
+        e1000e_test_access::set_rx_cursor(value, astia::e1000e::rx_descriptor_count - 2);
+
+        auto* rx = e1000e_test_access::rx_descriptors(value);
+
+        const astia::u32 indices[] = {astia::e1000e::rx_descriptor_count - 2,
+                                      astia::e1000e::rx_descriptor_count - 1, 0, 1};
+
+        for (const astia::u32 index : indices) {
+            rx[index].length = 64;
+            rx[index].status = astia::e1000e::rx_status_descriptor_done;
+        }
+
+        e1000e_test_access::irq(value);
+
+        assert(e1000e_test_access::rx_packets(value) == 4);
+        assert(e1000e_test_access::rx_cursor(value) == 2);
+
+        for (const astia::u32 index : indices) {
+            assert(rx[index].status == 0);
+        }
+    }
+
+    void rx_error_descriptor_is_dropped_and_rearmed() {
+        reset_fake();
+        make_registers();
+
+        astia::hw::pci_device device{};
+        e1000e                value{};
+
+        make_device(device);
+        e1000e_test_access::install_reset_hook();
+        assert(e1000e_test_access::probe(value, device) == 0);
+
+        auto* rx = e1000e_test_access::rx_descriptors(value);
+
+        rx[0].length = 64;
+        rx[0].status = astia::e1000e::rx_status_descriptor_done;
+        rx[0].errors = astia::e1000e::rx_error_cxe;
+
+        e1000e_test_access::irq(value);
+
+        assert(e1000e_test_access::rx_packets(value) == 0);
+        assert(e1000e_test_access::rx_dropped(value) == 1);
+        assert(rx[0].status == 0);
+        assert(rx[0].errors == 0);
+    }
+
+    void link_change_interrupt_updates_link_flags() {
+        reset_fake();
+        make_registers();
+
+        astia::hw::pci_device device{};
+        e1000e                value{};
+
+        make_device(device);
+        e1000e_test_access::install_reset_hook();
+        assert(e1000e_test_access::probe(value, device) == 0);
+
+        value.clear_link_flags(astia::net::link_up);
+
+        // STATUS.LU set, ICR reports a link status change.
+        bar_memory[0x08] = 0x02;
+        bar_memory[0xc0] =
+            static_cast<unsigned char>(astia::e1000e::interrupt_link_status_change);
+
+        e1000e_test_access::irq(value);
+
+        assert((value.link_flags() & astia::net::link_up) != 0);
+
+        bar_memory[0x08] = 0x00;
+        bar_memory[0xc0] =
+            static_cast<unsigned char>(astia::e1000e::interrupt_link_status_change);
+
+        e1000e_test_access::irq(value);
+
+        assert((value.link_flags() & astia::net::link_up) == 0);
+    }
 } // namespace
 
 int main() {
@@ -382,6 +484,9 @@ int main() {
     wrong_pci_identity_is_rejected();
     missing_register_bar_is_rejected();
     rx_descriptor_dispatch_drains_the_ring();
+    rx_ring_wrap_drains_multiple_descriptors();
+    rx_error_descriptor_is_dropped_and_rearmed();
+    link_change_interrupt_updates_link_flags();
 
     return 0;
 }
