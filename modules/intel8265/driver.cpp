@@ -293,7 +293,14 @@ namespace astia::intel8265 {
             build_phy_cfg_cmd(0x330018, 0x88e10db, 0xb02909b, mvm_command);
             (void) send_mvm_command(hcmd_phy_cfg, 0x1,
                                     span<const u8>(mvm_command, phy_cfg_cmd_bytes));
+
+            // iwlwifi asks for the world regulatory domain ("ZZ", source 16).
+            build_mcc_update_cmd(0x5a5a, 0x10, 0, mvm_command);
+            (void) send_mvm_command(hcmd_mcc_update, 0x1,
+                                    span<const u8>(mvm_command, mcc_update_cmd_bytes));
         }
+
+        log_scd_state("after mvm");
 
         if (_link.grab_nic_access()) {
             const astia::u32 mac0 = _link.read_prph(prph_wfmp_mac_addr_0);
