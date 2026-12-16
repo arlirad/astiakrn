@@ -41,8 +41,9 @@ The stage does exactly this:
 5. Masks all Slavio sources, arms the system timer, routes it to the boot CPU
    and proves five timer interrupts, counted in a leaf-only assembly IRQ
    path.
-6. Executes a deliberate `ta 0x42`; the fatal reporter prints the decoded
-   trap state and powers the machine off.
+6. Executes a deliberate `ta 0x42` (recorded and returned from), then
+   touches an unmapped address; the fatal reporter prints the SRMMU fault
+   state and powers the machine off.
 
 Explicit non-goals for this stage: the generic kernel graph, C dispatch
 inside interrupt context, a scheduler, SMP, userspace, D-cache and I-cache
@@ -207,8 +208,10 @@ table alignment) and the serial markers:
   bases) and `HANDOFF OK`
 - `MMU ON` with `control=0x04000001 context=0x00000001`
 - `TRAPS READY`, `TIMER ARMED`, `delivered=0x00000005`, `TIMER TICK OK`
-- the deliberate trap: `EXCEPTION type=0x000000c2` with
-  `tbr=0x00005c20` and `EXCEPTION HALT`
+- the software trap: `probe: traps=0x00000001 last=0x000000c2` followed by
+  `TRAP RETURNED` (the handler resumes after the `ta`)
+- the MMU fault: `EXCEPTION type=0x00000009` with `tbr=0x00005090` and
+  `fault: sfsr=0x... sfar=0x40000000`, then `EXCEPTION HALT`
 
 The machine powers off through the Slavio power-down register, so QEMU
 exits cleanly.
