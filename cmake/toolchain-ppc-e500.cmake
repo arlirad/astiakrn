@@ -7,6 +7,7 @@
 
 set(ASTIA_PORT_ARCH ppc)
 set(ASTIA_PORT_TRIPLE powerpc-unknown-eabi)
-set(ASTIA_PORT_MACHINE_FLAGS "-m32 -mbig-endian -mno-altivec -mno-vsx")
+set(ASTIA_PORT_MACHINE_FLAGS "-m32 -mno-altivec -mno-vsx")
+set(ASTIA_PORT_ENDIAN big)
 
 include(${CMAKE_CURRENT_LIST_DIR}/toolchain-port-common.cmake)
