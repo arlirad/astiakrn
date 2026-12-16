@@ -11,7 +11,7 @@ namespace astia::arch::mips {
         if (allocator_.allocate == nullptr)
             return false;
 
-        root_ = allocator_.allocate(allocator_.context);
+        root_ = allocator_.allocate(allocator_.context, root_pages);
 
         return root_ != 0;
     }
@@ -49,7 +49,7 @@ namespace astia::arch::mips {
         if (!create_if_missing || allocator_.allocate == nullptr)
             return nullptr;
 
-        const u64 l2_physical = allocator_.allocate(allocator_.context);
+        const u64 l2_physical = allocator_.allocate(allocator_.context, 1);
         if (l2_physical == 0)
             return nullptr;
 
@@ -139,7 +139,7 @@ namespace astia::arch::mips {
             l1_entry = 0;
 
             if (allocator_.release != nullptr)
-                allocator_.release(allocator_.context, l2_physical);
+                allocator_.release(allocator_.context, l2_physical, 1);
         }
 
         return true;
