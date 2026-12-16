@@ -15,7 +15,9 @@ SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp"}
 COMPILE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx"}
 UNSUPPORTED_PREFIXES = (
     "src/arch/aarch64/",
+    "src/arch/ppc/",
     "src/boot/aarch64-virt/",
+    "src/boot/ppc-virt/",
     "src/plat/aarch64-virt/",
     # The CI compile database is the x86_64 kernel configuration, so the
     # standalone MIPS Malta bring-up sources have no entries either.
@@ -25,6 +27,7 @@ UNSUPPORTED_PREFIXES = (
     "src/arch/mips64/",
     "src/boot/malta/",
     "src/plat/malta/",
+    "src/plat/ppc-e500/",
     "src/arch/riscv64/",
     "src/boot/riscv64-virt/",
     "src/plat/riscv64-virt/",
