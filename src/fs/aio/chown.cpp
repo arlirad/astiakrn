@@ -89,7 +89,7 @@ namespace astia::io::aio::operations {
             if (current == nullptr)
                 co_return -ESRCH;
 
-            if (view.fd_or_dirfd() >= 0) {
+            if (view.address() == 0 && view.fd_or_dirfd() >= 0) {
                 auto mapped_fd = mapper<fd_t>::from(view.fd_or_dirfd());
 
                 if (!mapped_fd.has_value)
@@ -150,8 +150,9 @@ namespace astia::io::aio::operations {
             char       resolved[fs::path_max];
             const bool follow_final = (view.nofollow_flags() & STATX_NOFOLLOW) == 0;
 
-            auto resolved_result = co_await resolve_at(current, AT_FDCWD, path, resolved,
-                                                       sizeof resolved, follow_final);
+            auto resolved_result =
+                co_await resolve_at(current, view.fd_or_dirfd(), path, resolved,
+                                    sizeof resolved, follow_final);
 
             const long resolve_rc =
                 resolved_result ? resolved_result.value
