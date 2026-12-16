@@ -19,6 +19,11 @@ namespace astia::arch::mips {
 
     /// Hardware access the allocator needs, implemented per port on top of its
     /// CP0 helpers.
+    ///
+    /// Contract: `install` must program PageMask, EntryHi and BOTH EntryLo
+    /// halves, so installing a default `tlb_entry` clears the pair (V=0 in
+    /// both halves, never a stale sibling).  `probe` matches VPN2 plus ASID;
+    /// hardware-global entries match every ASID by architecture.
     struct tlb_backend {
         u32 entry_count                                       = 0;
         bool (*probe)(u64 virtual_page, u32 asid, u32& index) = nullptr;
@@ -26,11 +31,17 @@ namespace astia::arch::mips {
         void (*install)(u32 index, const tlb_entry& value)    = nullptr;
     };
 
+    /// Single-CPU allocator: it holds no lock.  SMP must add one (or give each
+    /// CPU its own instance) before the refill path and map_4k can race on one
+    /// TLB.  `cache` is tracked per pair even though EntryLo.C is per half:
+    /// both halves are always programmed with the same policy.
     class tlb_pair_allocator {
         public:
         static constexpr u32 max_entries = 64;
 
-        /// `wired` entries stay reserved for the kernel.
+        /// `wired` entries stay reserved for the kernel.  Existing valid TLB
+        /// entries above Wired are adopted into the used set, so a refill
+        /// handler that ran before initialization is not lost.
         bool initialize(const tlb_backend& backend, u32 wired);
 
         /// Map one 4 KiB page, preserving the other half of its pair.
