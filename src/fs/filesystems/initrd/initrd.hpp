@@ -1,6 +1,8 @@
 #pragma once
 
+#include <astia/core/spinlock.hpp>
 #include <astia/fs/filesystem.hpp>
+#include <astia/fs/path_index.hpp>
 #include <astia/span.hpp>
 
 #include <initrd.hpp>
@@ -57,6 +59,9 @@ namespace astia::fs::filesystems {
             astia::span<const u8> data;
             file_permissions      permissions;
             file_type             type = file_type::regular;
+            /// An earlier archive entry publishes the same child name under
+            /// the same parent; readdir skips it.
+            bool shadowed = false;
         };
 
         /// Make room for at least `needed` entries, doubling from
@@ -68,12 +73,26 @@ namespace astia::fs::filesystems {
         void clear();
 
         const entry* find_entry(const char* path, u32 length) const;
+        /// Fill the path index once the archive is parsed.
+        bool build_index();
         bool add_entry(const char* normalized, u32 length, astia::span<const u8> data,
                        file_permissions permissions, file_type type);
 
         entry* _entries  = nullptr;
         u32    _count    = 0;
         u32    _capacity = 0;
+        /// Path index mapping a name to an entry index plus one.  Filled
+        /// once attach() has parsed the archive.
+        fs::path_index _index;
+        /// One-directory readdir cache.  The archive is immutable, so the
+        /// child list of the last listed directory stays valid and every
+        /// index is served without rescanning the table.
+        core::spinlock _readdir_lock;
+        char           _readdir_path[path_max]{};
+        u32            _readdir_path_length = 0;
+        bool           _readdir_valid       = false;
+        u32*           _readdir_entries     = nullptr;
+        u32            _readdir_count       = 0;
         // An attached initrd is immutable for the lifetime of the cached
         // instance.  In particular, attach() must never clear this object
         // while open_file objects can still retain its mount pointer.
