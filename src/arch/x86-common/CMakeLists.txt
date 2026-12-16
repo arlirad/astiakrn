@@ -14,3 +14,9 @@ target_include_directories(arch_x86_common PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${ASTIA_KERNEL_SOURCE_DIR}/include
 )
+
+# The 256 per-vector ISR stubs are mechanical and identical for both x86
+# ports apart from the push mnemonic and table word width; the arch custom
+# commands call this script with their bitness.
+set(ASTIA_X86_ISR_GENERATOR "${CMAKE_CURRENT_SOURCE_DIR}/gen_isrs.sh"
+        CACHE INTERNAL "x86 ISR stub generator")

@@ -21,8 +21,8 @@ add_library(arch_i686 STATIC
 # place instead of 256 hand-written blocks.
 add_custom_command(
         OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/isrs_gen.S
-        COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/irq/gen_isrs.sh ${CMAKE_CURRENT_BINARY_DIR}/isrs_gen.S
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/irq/gen_isrs.sh
+        COMMAND sh ${ASTIA_X86_ISR_GENERATOR} 32 ${CMAKE_CURRENT_BINARY_DIR}/isrs_gen.S
+        DEPENDS ${ASTIA_X86_ISR_GENERATOR}
         COMMENT "Generating i686 ISR stubs isrs_gen.S"
         VERBATIM
 )
