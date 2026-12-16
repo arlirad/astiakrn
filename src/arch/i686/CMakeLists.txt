@@ -38,3 +38,7 @@ target_include_directories(arch_i686 PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/platform
         ${ASTIA_KERNEL_SOURCE_DIR}/include
 )
+
+target_link_libraries(arch_i686 PUBLIC
+        arch_x86_common
+)

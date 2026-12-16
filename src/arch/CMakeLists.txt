@@ -1,3 +1,7 @@
+if (ARCH STREQUAL "x86_64" OR ARCH STREQUAL "i686")
+    add_subdirectory(x86-common)
+endif ()
+
 if (ARCH STREQUAL "x86_64")
     add_subdirectory(x86_64)
 elseif (ARCH STREQUAL "i686")

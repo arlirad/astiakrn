@@ -14,6 +14,7 @@
 #include "../../../dev/chr/tty/uart16550.hpp"
 #include "../../../proc/proc.hpp"
 #include "debug_exit.hpp"
+#include "ioapic.hpp"
 #include "lapic.hpp"
 #include "pic.hpp"
 #include "pit.hpp"
@@ -466,33 +467,10 @@ namespace astia::arch {
     }
 
     namespace {
-        constexpr u64 ioapic_fallback = 0xFEC00000;
-        constexpr u32 ioapic_selector = 0x00;
-        constexpr u32 ioapic_window   = 0x10;
-        constexpr u32 ioapic_version  = 0x01;
-        constexpr u32 ioapic_redir    = 0x10;
-
         astia::hw::mmio_mapping ioapic_mapping{};
-        volatile u8*            ioapic         = nullptr;
-        u32                     ioapic_entries = 0;
-
-        void ioapic_select(u32 reg) {
-            *reinterpret_cast<volatile u32*>(ioapic + ioapic_selector) = reg;
-        }
-
-        u32 ioapic_read(u32 reg) {
-            ioapic_select(reg);
-
-            return *reinterpret_cast<volatile u32*>(ioapic + ioapic_window);
-        }
-
-        void ioapic_write(u32 reg, u32 value) {
-            ioapic_select(reg);
-
-            *reinterpret_cast<volatile u32*>(ioapic + ioapic_window) = value;
-        }
-
-        u64 ioapic_mapped_base = 0;
+        volatile u8*            ioapic            = nullptr;
+        u32                     ioapic_entries    = 0;
+        u64                     ioapic_mapped_base = 0;
 
         bool ioapic_ready(u64 physical) {
             if (ioapic != nullptr && ioapic_mapped_base == physical)
@@ -501,7 +479,7 @@ namespace astia::arch {
             ioapic_mapping = {};
             ioapic         = nullptr;
 
-            auto mapping = astia::hw::mmio_mapping::map(physical, 0x20);
+            auto mapping = astia::hw::mmio_mapping::map(physical, x86::ioapic_window_bytes);
             if (!mapping)
                 return false;
 
@@ -509,9 +487,7 @@ namespace astia::arch {
             ioapic             = static_cast<volatile u8*>(ioapic_mapping.base());
             ioapic_mapped_base = physical;
 
-            const u32 version = ioapic_read(ioapic_version);
-
-            ioapic_entries = ((version >> 16) & 0xffu) + 1u;
+            ioapic_entries = x86::ioapic_redirection_count(ioapic);
 
             return ioapic_entries != 0;
         }
@@ -521,18 +497,18 @@ namespace astia::arch {
         if (irq >= 16 || gsi >= 0xff)
             return false;
 
-        const u64 physical = ioapic_base != 0 ? ioapic_base : ioapic_fallback;
+        const u64 physical = ioapic_base != 0 ? ioapic_base : x86::ioapic_fallback_base;
 
         if (!ioapic_ready(physical) || gsi >= ioapic_entries)
             return false;
 
         // Physical destination, fixed delivery, level-triggered active-low
         // (PCI INTx), unmasked.
-        const u32 low =
-            static_cast<u32>(x86_64::pic::irq_base + irq) | (1u << 15) | (1u << 13);
+        const x86::redirection_entry entry = x86::fixed_redirection(
+            static_cast<u8>(x86_64::pic::irq_base + irq), 0, true, true);
 
-        ioapic_write(ioapic_redir + 2u * gsi, low);
-        ioapic_write(ioapic_redir + 2u * gsi + 1u, 0);
+        if (!x86::ioapic_route(ioapic, gsi, entry))
+            return false;
 
         // The same line must not arrive through the PIC as well.
         x86_64::pic::mask(irq);
