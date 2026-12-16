@@ -5,6 +5,7 @@
 #include "cpu.hpp"
 #include "irq.hpp"
 #include "timer.hpp"
+#include "tlb.hpp"
 
 extern "C" char __vector_table[];
 
@@ -65,6 +66,54 @@ extern "C" void astia_mips64_early_main(astia::u64 argc, astia::u64 argv, astia:
     }
 
     console.write_line("ASTIA MIPS64 MALTA BOOT: EXCEPTION VECTORS");
+
+    // TLB proof: map one user virtual page onto a spare RAM page and access
+    // it through the TLB.  KSEG0 keeps the kernel itself out of the TLB.
+    {
+        constexpr u64 test_virtual  = 0x10000000;
+        constexpr u64 test_physical = 0x01000000;
+        constexpr u32 test_pattern  = 0x5a5aa5a5;
+
+        arch::mips64::tlb::purge_all();
+
+        arch::mips64::tlb::entry mapping;
+        mapping.virtual_page  = test_virtual;
+        mapping.even_physical = test_physical;
+        mapping.even_valid    = true;
+
+        arch::mips64::tlb::install(0, mapping);
+
+        u32        probe_index = 0;
+        const bool found       = arch::mips64::tlb::probe(test_virtual, 0, probe_index);
+
+        auto* page = reinterpret_cast<volatile u32*>(test_virtual);
+
+        *page = test_pattern;
+
+        const u32 readback = *page;
+
+        const arch::mips64::tlb::entry installed = arch::mips64::tlb::read(0);
+
+        console.write("tlb: entries=0x");
+        console.write_hex(arch::mips64::tlb::entry_count(), 8);
+        console.write(" index=0x");
+        console.write_hex(probe_index, 8);
+        console.write(" va=0x");
+        console.write_hex(test_virtual, 8);
+        console.write(" pa=0x");
+        console.write_hex(installed.even_physical, 8);
+        console.write(" data=0x");
+        console.write_hex(readback, 8);
+        console.write_line("");
+
+        if (!found || readback != test_pattern ||
+            installed.even_physical != test_physical) {
+            console.write_line("tlb: error");
+            halt();
+        }
+
+        console.write_line("ASTIA MIPS64 MALTA BOOT: TLB MAP OK");
+    }
 
     arch::mips64::timer::rearm(boot::malta::irq::timer_interval);
 
