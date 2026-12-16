@@ -1,64 +1,25 @@
 #pragma once
 
 #include <astia/arch/io.hpp>
+#include <astia/arch/x86/io.hpp>
+#include <astia/arch/x86/msr.hpp>
 #include <astia/common.hpp>
 #include <astia/dev/capabilities.hpp>
 
-// Port I/O and MSR primitives shared by the x86_64 device drivers
-// (pic, pit, lapic). Header-only: each is one instruction.
+// Port I/O and MSR primitives shared by the x86_64 device drivers (pic, pit,
+// lapic).  The raw port instructions and the MSR accessors live once in
+// src/arch/x86-common; this header re-exports them under the x86_64 spelling.
 
 namespace astia::arch::x86_64 {
-    inline void outb(u16 port, u8 value) {
-        asm volatile("outb %0, %1" : : "a"(value), "Nd"(port) : "memory");
-    }
-
-    inline u8 inb(u16 port) {
-        u8 value = 0;
-
-        asm volatile("inb %1, %0" : "=a"(value) : "Nd"(port) : "memory");
-
-        return value;
-    }
-
-    inline void outw(u16 port, u16 value) {
-        asm volatile("outw %0, %1" : : "a"(value), "Nd"(port) : "memory");
-    }
-
-    inline u16 inw(u16 port) {
-        u16 value = 0;
-
-        asm volatile("inw %1, %0" : "=a"(value) : "Nd"(port) : "memory");
-
-        return value;
-    }
-
-    inline void outl(u16 port, u32 value) {
-        asm volatile("outl %0, %1" : : "a"(value), "Nd"(port) : "memory");
-    }
-
-    inline u32 inl(u16 port) {
-        u32 value = 0;
-
-        asm volatile("inl %1, %0" : "=a"(value) : "Nd"(port) : "memory");
-
-        return value;
-    }
-
-    inline u64 rdmsr(u64 msr) {
-        u32 lo = 0;
-        u32 hi = 0;
-
-        asm volatile("rdmsr" : "=a"(lo), "=d"(hi) : "c"(msr));
-
-        return (static_cast<u64>(hi) << 32) | lo;
-    }
-
-    inline void wrmsr(u64 msr, u64 value) {
-        const u32 lo = static_cast<u32>(value);
-        const u32 hi = static_cast<u32>(value >> 32);
-
-        asm volatile("wrmsr" : : "a"(lo), "d"(hi), "c"(msr));
-    }
+    using x86::inb;
+    using x86::inl;
+    using x86::inw;
+    using x86::io_wait;
+    using x86::outb;
+    using x86::outl;
+    using x86::outw;
+    using x86::rdmsr;
+    using x86::wrmsr;
 } // namespace astia::arch::x86_64
 
 namespace astia::arch::x86_64 {

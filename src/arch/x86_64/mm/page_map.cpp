@@ -8,6 +8,7 @@
 
 #include "smp.hpp"
 #endif
+#include <astia/arch/x86/paging.hpp>
 #include <astia/mm/frame/allocator.hpp>
 
 #ifndef ASTIA_HOST_TEST
@@ -49,18 +50,18 @@ namespace astia::arch {
 #endif
 
     namespace {
-        constexpr u64 entry_present       = 1ull << 0;
-        constexpr u64 entry_writable      = 1ull << 1;
-        constexpr u64 entry_user          = 1ull << 2;
-        constexpr u64 entry_write_through = 1ull << 3;
-        constexpr u64 entry_cache_disable = 1ull << 4;
-        constexpr u64 entry_huge          = 1ull << 7;
-        constexpr u64 entry_pat           = 1ull << 7;
-        constexpr u64 entry_global        = 1ull << 8;
-        constexpr u64 entry_no_execute    = 1ull << 63;
+        using x86::paging::entry_cache_disable;
+        using x86::paging::entry_global;
+        using x86::paging::entry_huge;
+        using x86::paging::entry_no_execute;
+        using x86::paging::entry_pat;
+        using x86::paging::entry_present;
+        using x86::paging::entry_user;
+        using x86::paging::entry_writable;
+        using x86::paging::entry_write_through;
 
         // Physical base of a table/4 KiB page lives in bits 51:12.
-        constexpr u64 address_mask = 0x000FFFFFFFFFF000ull;
+        constexpr u64 address_mask = x86::paging::address_mask_4k;
 
         // The entry field spans bits 51:12, and MAXPHYADDR is at most 52
         // bits, so no physical address may set a bit at or above 52. A wider
@@ -192,30 +193,7 @@ namespace astia::arch {
         /// convention, not a way to make an absent mapping. page_flags::device
         /// has no x86_64 encoding and is intentionally a no-op here.
         u64 to_leaf(page_flags flags) {
-            u64 bits = entry_present;
-
-            if (has_flag(flags, page_flags::writable))
-                bits |= entry_writable;
-
-            if (has_flag(flags, page_flags::user))
-                bits |= entry_user;
-
-            if (has_flag(flags, page_flags::write_through))
-                bits |= entry_write_through;
-
-            if (has_flag(flags, page_flags::cache_disable))
-                bits |= entry_cache_disable;
-
-            if (has_flag(flags, page_flags::write_combining))
-                bits |= entry_pat;
-
-            if (has_flag(flags, page_flags::global))
-                bits |= entry_global;
-
-            if (has_flag(flags, page_flags::no_execute))
-                bits |= entry_no_execute;
-
-            return bits;
+            return x86::paging::leaf_bits(flags);
         }
 
 #ifndef ASTIA_HOST_TEST
