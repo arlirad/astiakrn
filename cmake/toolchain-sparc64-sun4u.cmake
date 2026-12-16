@@ -10,6 +10,7 @@
 set(ASTIA_PORT_ARCH sparc64)
 set(ASTIA_PORT_TRIPLE sparcv9-linux-gnu)
 set(ASTIA_PORT_MACHINE_FLAGS "-mcpu=ultrasparc")
+set(ASTIA_PORT_ENDIAN big)
 
 include(${CMAKE_CURRENT_LIST_DIR}/toolchain-port-common.cmake)
 
