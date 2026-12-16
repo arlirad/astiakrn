@@ -184,16 +184,17 @@ Reading the limit register clears the interrupt, and writing it re-arms the
 next interval. The master controller's bit 31 is a global disable rather
 than a source, so masking uses `0x7fffffff`.
 
-Interrupt entry cannot call C on this target yet. SPARC V8 register-window
-spill relies on nested window-overflow traps, and QEMU refuses any trap while
+The common trap entry calls the C dispatcher. SPARC V8 register-window spill
+relies on nested window-overflow traps, and QEMU refuses any trap while
 `PSR.ET` is clear (a trap handler runs with traps disabled), aborting with
-"Error state". The interrupt path is therefore a leaf: it uses only the trap
-window's locals and globals, acknowledges the timer, counts the tick,
-re-arms, and returns through `RETT`. A C-capable IRQ path needs a full
-window flush/restore around the handler and is the next step.
+"Error state". Handlers therefore stay shallow: the free-window budget is
+one more than the depth of the interrupted call chain, and the interrupt and
+fatal paths only call leaf code (the fatal reporter is forced-inline direct
+ESCC output). A full window flush/restore around the dispatcher, which would
+lift the depth limit, is the next step.
 
-The tick counter is the assembly-owned `astia_sparc_timer_ticks`; the C side
-programs `astia_sparc_timer_target` and reads the counter.
+The ragged edge of the ring is also why `start.S` seeds every window's `%o6`
+inside the stage stack: the spill handler writes each window at that address.
 
 ## Verification
 

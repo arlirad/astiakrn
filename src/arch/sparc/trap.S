@@ -6,6 +6,12 @@
  * the hardware advances CWP and writes PC and nPC into %l1 and %l2 of the new
  * window (SPARC V8 manual, section 4.4), which is why the common entry treats
  * those two locals as the return state.
+ *
+ * A trap handler runs with traps disabled, and this platform's emulation
+ * refuses a nested window overflow from that state, so the C dispatcher
+ * reached from here must stay shallow: it gets at most as many free windows
+ * as the interrupted call chain was deep.  Interrupt and fatal handlers only
+ * call leaf code, and window overflow/underflow have their own handlers.
  */
 
         .section .trap_table, "ax"
@@ -28,22 +34,7 @@ __trap_table:
         rd      %wim, %l3
         ba      wuf_entry
         nop
-        /* 0x07-0x10 have no dedicated entry. */
-        .rept 10
-        ba      trap_common
-        nop
-        nop
-        nop
-        .endr
-        /* 0x11-0x1f: external interrupts, handled leaf-only. */
-        .rept 15
-        ba      irq_entry
-        nop
-        nop
-        nop
-        .endr
-        /* 0x20-0xff. */
-        .rept 224
+        .rept 250
         ba      trap_common
         nop
         nop
@@ -55,9 +46,12 @@ __trap_table:
         .global trap_common
 trap_common:
         /*
-         * Frame layout on the interrupted stack.  %i6 of the trap window is
-         * the interrupted %o6, so the frame cannot clobber live data.
+         * Frame on the interrupted stack: %i6 of the trap window is the
+         * interrupted %o6.  The globals and the ring state are saved here
+         * because the C dispatcher is allowed to clobber them.
          */
+        rd      %psr, %l0
+        rd      %tbr, %l3
         sub     %i6, 128, %sp
         st      %g1, [%sp + 0x00]
         st      %g2, [%sp + 0x04]
@@ -67,17 +61,16 @@ trap_common:
         st      %g6, [%sp + 0x14]
         st      %g7, [%sp + 0x18]
         st      %l0, [%sp + 0x1c]
-        rd      %tbr, %l4
-        st      %l4, [%sp + 0x20]
+        st      %l3, [%sp + 0x20]
         st      %l1, [%sp + 0x24]
         st      %l2, [%sp + 0x28]
-        rd      %y, %l5
-        st      %l5, [%sp + 0x2c]
+        rd      %y, %l4
+        st      %l4, [%sp + 0x2c]
 
         mov     %l1, %o0
         mov     %l2, %o1
         mov     %l0, %o2
-        mov     %l4, %o3
+        mov     %l3, %o3
         call    astia_sparc_trap_dispatch
         nop
 
@@ -88,15 +81,14 @@ trap_common:
         ld      [%sp + 0x10], %g5
         ld      [%sp + 0x14], %g6
         ld      [%sp + 0x18], %g7
-        ld      [%sp + 0x2c], %l5
-        wr      %l5, %y
+        ld      [%sp + 0x2c], %l4
+        wr      %l4, %y
         ld      [%sp + 0x24], %l1
         ld      [%sp + 0x28], %l2
         /*
          * Restore the interrupted PSR (condition codes, PIL, CWP) with traps
          * still disabled, then return: RETT advances CWP and re-enables
-         * traps.  An interrupt can be taken after the write; the handler has
-         * already acknowledged its source by then.
+         * traps.
          */
         ld      [%sp + 0x1c], %l0
         wr      %l0, %psr

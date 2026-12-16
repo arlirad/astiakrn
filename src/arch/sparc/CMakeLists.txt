@@ -1,7 +1,6 @@
 add_library(arch_sparc STATIC
         start.S
         trap.S
-        irq_entry.S
         window.S
         mmu.cpp
 )
