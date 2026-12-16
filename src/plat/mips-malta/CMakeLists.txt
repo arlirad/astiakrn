@@ -1,5 +1,5 @@
 add_library(plat_mips_malta STATIC
-        ns16550.cpp
+        malta_uart.cpp
 )
 target_include_directories(plat_mips_malta PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}
