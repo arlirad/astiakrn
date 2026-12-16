@@ -15,6 +15,8 @@ PORT_LOG="${PORT_BUILD_DIR}/qemu-smoke.log"
 PORT_TIMEOUT="${ASTIA_RISCV32_VIRT_TIMEOUT:-20}"
 PORT_QEMU="${QEMU:-qemu-system-riscv32}"
 PORT_READELF="${READELF:-readelf}"
+# The stage shuts down through SBI SRST, so a timeout is a real failure.
+PORT_QEMU_STRICT_EXIT=1
 PORT_QEMU_ARGS=(
     -machine virt
     -bios default
@@ -30,16 +32,10 @@ port_require_tools
 port_configure
 port_build
 
-header="$("$PORT_READELF" -h "$PORT_IMAGE")"
-grep -q 'Class:.*ELF32' <<<"$header" || port_die "image is not ELF32"
-grep -q 'Machine:.*RISC-V' <<<"$header" || port_die "image is not RISC-V"
-grep -q 'Type:.*EXEC' <<<"$header" || port_die "image is not a static executable"
-
-entry_address="$(awk '/Entry point address:/ { print $4 }' <<<"$header")"
-[[ "$entry_address" =~ ^0x[0-9a-fA-F]+$ ]] ||
-    port_die "cannot parse ELF entry point '$entry_address'"
-(( entry_address == 0x80200000 )) ||
-    port_die "unexpected ELF entry point $entry_address"
+port_require_elf_class ELF32
+port_require_elf_machine RISC-V
+port_require_elf_type EXEC
+port_require_entry 0x80200000
 
 load_addresses="$("$PORT_READELF" -lW "$PORT_IMAGE" | awk '$1 == "LOAD" { print $4 }')"
 [[ -n "$load_addresses" ]] || port_die "image has no LOAD segments"
@@ -51,17 +47,7 @@ while IFS= read -r address; do
         port_die "LOAD segment $address overlaps the OpenSBI firmware area"
 done <<<"$load_addresses"
 
-symbol_address() {
-    local symbol="$1"
-    local value
-    value="$("$PORT_READELF" -sW "$PORT_IMAGE" |
-        awk -v name="$symbol" '$8 == name { print $2; exit }')"
-    [[ "$value" =~ ^[0-9a-fA-F]+$ ]] ||
-        port_die "symbol '$symbol' is missing from $PORT_IMAGE"
-    printf '%s\n' "$value"
-}
-
-trap_vector="$(symbol_address __trap_vector)"
+trap_vector="$(port_symbol_address __trap_vector)"
 (( (0x${trap_vector} & 0x3) == 0 )) ||
     port_die "trap vector 0x${trap_vector} is not 4-byte aligned"
 
@@ -90,14 +76,8 @@ port_require_marker 'irq: timer tick=0x00000001'
 port_require_pattern '^timer: delivered=0x00000005 time=0x[0-9a-f]{16}$'
 port_require_marker 'ASTIA RISCV32 VIRT BOOT: TIMER TICK OK'
 
-if grep -qF 'fdt: error=' "$PORT_LOG"; then
-    port_die "unexpected failure marker: fdt: error="
-fi
-if grep -qF 'page-map: error' "$PORT_LOG"; then
-    port_die "unexpected failure marker: page-map: error"
-fi
-if grep -qF 'EXCEPTION HALT' "$PORT_LOG"; then
-    port_die "unexpected failure marker: EXCEPTION HALT"
-fi
+port_reject_pattern 'fdt: error='
+port_reject_pattern 'page-map: error'
+port_reject_pattern 'EXCEPTION HALT'
 
 port_pass

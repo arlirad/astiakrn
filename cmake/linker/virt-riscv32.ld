@@ -11,13 +11,3 @@ STACK_SIZE = 0x10000;
 VECTOR_ALIGN = 4;
 
 INCLUDE port-common.ld
-
-/* The shared layout keeps the target-specific attribute section out of the
-   image; RISC-V spells it .riscv.attributes. */
-SECTIONS
-{
-    /DISCARD/ :
-    {
-        *(.riscv.attributes)
-    }
-}

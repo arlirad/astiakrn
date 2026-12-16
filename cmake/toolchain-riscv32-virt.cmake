@@ -5,11 +5,8 @@
 
 set(ASTIA_PORT_ARCH riscv32)
 set(ASTIA_PORT_TRIPLE riscv32-unknown-elf)
-# The shared port linker layout has no __global_pointer$ anchor, so disable
-# the RISC-V small-data optimization: nothing lands in .sdata/.sbss and the
-# kernel never needs a gp-relative base.
 set(ASTIA_PORT_MACHINE_FLAGS
-        "-march=rv32imac_zicsr_zifencei_zicntr -mabi=ilp32 -mcmodel=medany -msmall-data-limit=0")
+        "-march=rv32imac_zicsr_zifencei_zicntr -mabi=ilp32 -mcmodel=medany")
 
 # 32-bit RISC-V needs the 64-bit integer helpers (__udivdi3 and friends) from
 # a compiler runtime; the installed Clang ships builtins for riscv32.
