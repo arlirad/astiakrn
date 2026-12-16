@@ -22,26 +22,45 @@ add_library(dev STATIC
         pci_irq.cpp
 )
 
-find_program(ASTIA_TTV0_OBJCOPY NAMES llvm-objcopy objcopy REQUIRED)
-
-if (ARCH STREQUAL "aarch64")
-    set(ASTIA_TTV0_FONT_ARCH aarch64)
-    set(ASTIA_TTV0_FONT_FORMAT elf64-littleaarch64)
+if (ARCH STREQUAL "mips")
+    # llvm-objcopy's binary input produces e_flags without EF_MIPS_ABI_O32,
+    # which lld classifies as the n64 ABI.  Emit the font through the MIPS
+    # assembler instead: .incbin keeps the _binary_* symbol names and the
+    # object carries the port's own ABI flags.
+    set(ASTIA_TTV0_FONT_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/aex2_font_psf.S)
+    file(WRITE ${ASTIA_TTV0_FONT_OBJECT}
+            "    .section .data\n"
+            "    .global _binary_aex2_font_psf_start\n"
+            "    .type _binary_aex2_font_psf_start, @object\n"
+            "_binary_aex2_font_psf_start:\n"
+            "    .incbin \"${CMAKE_CURRENT_SOURCE_DIR}/chr/tty/aex2_font.psf\"\n"
+            "    .global _binary_aex2_font_psf_end\n"
+            "_binary_aex2_font_psf_end:\n"
+            "    .global _binary_aex2_font_psf_size\n"
+            "    .set _binary_aex2_font_psf_size, _binary_aex2_font_psf_end - _binary_aex2_font_psf_start\n")
 else ()
-    set(ASTIA_TTV0_FONT_ARCH i386:x86-64)
-    set(ASTIA_TTV0_FONT_FORMAT elf64-x86-64)
+    find_program(ASTIA_TTV0_OBJCOPY NAMES llvm-objcopy objcopy REQUIRED)
+
+    if (ARCH STREQUAL "aarch64")
+        set(ASTIA_TTV0_FONT_ARCH aarch64)
+        set(ASTIA_TTV0_FONT_FORMAT elf64-littleaarch64)
+    else ()
+        set(ASTIA_TTV0_FONT_ARCH i386:x86-64)
+        set(ASTIA_TTV0_FONT_FORMAT elf64-x86-64)
+    endif ()
+
+    set(ASTIA_TTV0_FONT_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/aex2_font.psf.o)
+    add_custom_command(
+            OUTPUT ${ASTIA_TTV0_FONT_OBJECT}
+            COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_SOURCE_DIR}/chr/tty
+                    ${ASTIA_TTV0_OBJCOPY} -B ${ASTIA_TTV0_FONT_ARCH}
+                    -O ${ASTIA_TTV0_FONT_FORMAT} -I binary
+                    aex2_font.psf ${ASTIA_TTV0_FONT_OBJECT}
+            DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/chr/tty/aex2_font.psf
+            VERBATIM
+    )
 endif ()
 
-set(ASTIA_TTV0_FONT_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/aex2_font.psf.o)
-add_custom_command(
-        OUTPUT ${ASTIA_TTV0_FONT_OBJECT}
-        COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_SOURCE_DIR}/chr/tty
-                ${ASTIA_TTV0_OBJCOPY} -B ${ASTIA_TTV0_FONT_ARCH}
-                -O ${ASTIA_TTV0_FONT_FORMAT} -I binary
-                aex2_font.psf ${ASTIA_TTV0_FONT_OBJECT}
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/chr/tty/aex2_font.psf
-        VERBATIM
-)
 target_sources(dev PRIVATE ${ASTIA_TTV0_FONT_OBJECT})
 
 target_include_directories(dev PUBLIC

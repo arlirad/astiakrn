@@ -169,12 +169,10 @@ namespace astia::core {
                     return false;
                 }
 
-                std::coroutine_handle<> await_suspend(handle current) const noexcept {
+                void await_suspend(handle current) const noexcept {
                     auto continuation = current.promise().link.continuation;
                     if (continuation)
                         detail::resume_task(current.promise().link, continuation);
-
-                    return std::noop_coroutine();
                 }
 
                 void await_resume() const noexcept {}
@@ -309,8 +307,7 @@ namespace astia::core {
                 return !coroutine || coroutine.done();
             }
 
-            std::coroutine_handle<>
-            await_suspend(std::coroutine_handle<> caller) noexcept {
+            void await_suspend(std::coroutine_handle<> caller) noexcept {
                 parent = caller;
 
                 if (parent_link)
@@ -320,8 +317,6 @@ namespace astia::core {
                 coroutine.promise().link.continuation = caller;
 
                 detail::resume_task(coroutine.promise().link, coroutine);
-
-                return std::noop_coroutine();
             }
 
             optional<T> await_resume() noexcept {
@@ -483,8 +478,7 @@ namespace astia::core {
                 return !coroutine || coroutine.done();
             }
 
-            std::coroutine_handle<>
-            await_suspend(std::coroutine_handle<> caller) noexcept {
+            void await_suspend(std::coroutine_handle<> caller) noexcept {
                 parent = caller;
 
                 if (parent_link)
@@ -494,8 +488,6 @@ namespace astia::core {
                 coroutine.promise().link.continuation = caller;
 
                 detail::resume_task(coroutine.promise().link, coroutine);
-
-                return std::noop_coroutine();
             }
 
             error_t await_resume() noexcept {
@@ -593,12 +585,10 @@ namespace astia::core {
                     return false;
                 }
 
-                std::coroutine_handle<> await_suspend(handle current) const noexcept {
+                void await_suspend(handle current) const noexcept {
                     auto continuation = current.promise().link.continuation;
                     if (continuation)
                         detail::resume_task(current.promise().link, continuation);
-
-                    return std::noop_coroutine();
                 }
 
                 void await_resume() const noexcept {}

@@ -17,6 +17,13 @@ __global_pointer = 0;
 
 INCLUDE port-common.ld
 
+/* The frame allocator works in physical addresses and reserves
+   [__kernel_start, __kernel_end).  port-common.ld defines the pair at their
+   link (virtual, KSEG0) addresses, so rebase them here: Malta RAM starts at
+   physical 0 and KSEG0 maps it at 0x80000000. */
+__kernel_start = 0x00100000;
+__kernel_end = __image_end - 0x80000000;
+
 /* The fixed MIPS vector slots at EBase+0x200 (cache error) and EBase+0x280
    (IV) must stay clear of the frame handler in .text.handler. */
 ASSERT(__mips_exception_handler >= 0x80100300,

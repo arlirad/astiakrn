@@ -117,8 +117,12 @@ namespace astia::init {
             for (phase level : phases) {
                 for (usz i = 0; i < p.count; ++i) {
                     if (p.steps[i].level == level && p.color[i] == 0) {
-                        if (!visit(p, i))
+                        if (!visit(p, i)) {
+                            // The caller panics without draining the log.
+                            astia::log::flush();
+
                             return false;
+                        }
                     }
                 }
             }
@@ -189,6 +193,9 @@ namespace astia::init {
                         failed = true;
                 }
             }
+
+            if (failed)
+                astia::log::flush();
 
             co_return failed ? error_t::eio : error_t::enone;
         }
