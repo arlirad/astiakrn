@@ -80,6 +80,43 @@ ASTIA_TEST(wait_queue_wakes_matching_waiters) {
     ASTIA_CHECK(queue.waiters() == 0);
 }
 
+ASTIA_TEST(wait_queue_wakes_interleaved_matching_waiters_in_order) {
+    astia::core::wait_queue queue;
+
+    outcome first_out{};
+    outcome middle_out{};
+    outcome last_out{};
+
+    auto first  = waiter(queue, readable_event, {}, first_out);
+    auto middle = waiter(queue, writable_event, {}, middle_out);
+    auto last   = waiter(queue, readable_event, {}, last_out);
+
+    first.resume();
+    middle.resume();
+    last.resume();
+
+    ASTIA_CHECK(queue.waiters() == 3);
+
+    queue.wake(readable_event);
+
+    drive(first, middle, last);
+
+    ASTIA_CHECK(first_out.completed && first_out.ok);
+    ASTIA_CHECK(first_out.mask == readable_event);
+    ASTIA_CHECK(last_out.completed && last_out.ok);
+    ASTIA_CHECK(last_out.mask == readable_event);
+    ASTIA_CHECK(!middle_out.completed);
+    ASTIA_CHECK(queue.waiters() == 1);
+
+    queue.wake(writable_event);
+
+    drive(first, middle, last);
+
+    ASTIA_CHECK(middle_out.completed && middle_out.ok);
+    ASTIA_CHECK(middle_out.mask == writable_event);
+    ASTIA_CHECK(queue.waiters() == 0);
+}
+
 ASTIA_TEST(wait_queue_cancel_wakes_every_registered_waiter) {
     astia::core::wait_queue queue;
     astia::core::clsource   source;
