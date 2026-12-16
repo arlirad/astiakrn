@@ -42,13 +42,15 @@ _start:
     andn  %g1, 0x2, %g1
     wrpr  %g1, %pstate
 
-    /* Single-window C environment: nothing can spill or fill yet. */
-    wrpr  %g0, 0, %wstate
-    wrpr  %g0, 0, %otherwin
-    wrpr  %g0, 7, %cansave
-    wrpr  %g0, 0, %canrestore
-    wrpr  %g0, 7, %cleanwin
-    wrpr  %g0, 0, %cwp
+    /* The register-window state is the one OpenBIOS prepared for a client
+       program; the port leaves it untouched and delegates window traps. */
+
+    /* Make the trap-table and handler pages resident while the firmware's
+       own trap table can still service translation misses. */
+    call  astia_sparc64_trap_table
+    nop
+    call  astia_sparc64_handlers_probe
+    nop
 
     call  astia_sparc64_early_main
     nop
@@ -59,8 +61,10 @@ _start:
     nop
 
     .balign 8192
+    .globl early_stack_bottom
 early_stack_bottom:
     .space 0x4000
+    .globl early_stack_top
 early_stack_top:
 
     .section .data, "aw"
