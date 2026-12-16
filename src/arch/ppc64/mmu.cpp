@@ -20,8 +20,13 @@ namespace astia::arch::ppc64 {
         // 52-bit VSIDs chosen once for the stage; no other context exists.
         constexpr u64 stage_vsid = 0x0000000000001234;
         constexpr u64 alias_vsid = 0x0000000000005678;
+        constexpr u64 ail_vsid   = 0x0000000000009abc;
 
         constexpr u64 alias_ea = 0x10000000;
+        constexpr u64 ail_base      = 0xC000000000000000ULL;
+        constexpr u64 ail_vector_ea = 0xC000000000004000ULL;
+        constexpr u64 ail_image_ea  = 0xC000000000400000ULL;
+        constexpr u64 ail_image_ra  = 0x400000;
 
         u64 segment_vpn(u64 effective_address, u64 vsid) {
             return (vsid << 16) |
@@ -183,6 +188,46 @@ namespace astia::arch::ppc64 {
         proof.equal        = proof.source_value == proof.alias_value;
 
         return proof;
+    }
+
+    mmu_error map_ail_window(u32 htab_shift, u64 image_end, ail_window& result) {
+        if (htab_shift < min_htab_shift || htab_shift > max_htab_shift)
+            return mmu_error::invalid_htab_shift;
+
+        if (image_end <= ail_image_ra)
+            return mmu_error::empty_range;
+
+        const u64 hash_mask = (1ULL << htab_shift >> 7) - 1;
+
+        insert_slb(ail_vsid, ail_base, static_cast<u32>(result.slb_index));
+
+        // The AIL vector page must land on the real-mode vector page so the
+        // same installed branches serve both interrupt locations.
+        u64 status = enter_page(ail_vector_ea, result.vector_real, ail_vsid,
+                                hash_mask);
+        if (status != h_success) {
+            result.last_status = status;
+
+            return mmu_error::hpte_enter_failed;
+        }
+
+        // The handlers execute at 0xC000... + kernel address under AIL, so
+        // the image needs the same alias for code, data and the stack.
+        for (u64 real = ail_image_ra; real < image_end; real += base_page_size) {
+            const u64 effective = ail_image_ea + (real - ail_image_ra);
+
+            status = enter_page(effective, real, ail_vsid, hash_mask);
+
+            if (status != h_success) {
+                result.last_status = status;
+
+                return mmu_error::hpte_enter_failed;
+            }
+
+            ++result.pages;
+        }
+
+        return mmu_error::none;
     }
 
     u64 read_slb_esid(u32 index) {

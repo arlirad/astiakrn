@@ -1,6 +1,8 @@
 #include <astia/common.hpp>
 
+#include <astia/arch/ppc64/exception.hpp>
 #include <astia/arch/ppc64/mmu.hpp>
+#include <astia/arch/ppc64/timer.hpp>
 
 #include "console.hpp"
 #include "fdt.hpp"
@@ -81,6 +83,29 @@ namespace {
         output.write_line(reason);
         output.write_line("ASTIA PPC64 PSERIES BOOT: FAIL");
         halt();
+    }
+
+    u64 asm_read_dec() {
+        u64 value = 0;
+
+        asm volatile("mfdec %0" : "=r"(value));
+
+        return value;
+    }
+
+    void report_fatal(const astia::arch::ppc64::exception_state& state) {
+        const console output{0};
+
+        output.write_line("");
+        output.write_line("ASTIA PPC64 PSERIES BOOT: EXCEPTION FATAL");
+        field(output, "exception: vector=", state.vector, 4);
+        field(output, " srr0=", state.srr0, 16);
+        field(output, " srr1=", state.srr1, 16);
+        output.write_line("");
+        field(output, "exception: dar=", state.dar, 16);
+        field(output, " dsisr=", state.dsisr, 16);
+        field(output, " msr=", state.msr, 16);
+        output.write_line("");
     }
 } // namespace
 
@@ -243,6 +268,94 @@ extern "C" [[noreturn]] void astia_ppc64_early_main(u64 handoff_r3, u64 handoff_
         fail(output, "translation alias proof failed");
 
     output.write_line("ASTIA PPC64 PSERIES BOOT: TRANSLATION PROVEN");
+
+    astia::arch::ppc64::ail_window ail{};
+    const auto ail_error = astia::arch::ppc64::map_ail_window(
+        info.htab_shift, map_end, ail);
+
+    field(output, "mmu: ail-vector-ea=", ail.vector_effective, 16);
+    field(output, " real=", ail.vector_real, 16);
+    field(output, " image-pages=", ail.pages, 8);
+    field(output, " slb-index=", ail.slb_index, 8);
+    field(output, " status=", ail.last_status, 16);
+    output.write_line("");
+
+    if (ail_error != astia::arch::ppc64::mmu_error::none) {
+        output.write("mmu: ail-error=");
+        output.write_line(astia::arch::ppc64::describe(ail_error));
+        fail(output, "AIL vector window mapping failed");
+    }
+
+    astia::arch::ppc64::set_fatal_reporter(report_fatal);
+    astia::arch::ppc64::install_exception_vectors();
+
+    for (u32 index = 0; index < astia::arch::ppc64::installed_vector_count;
+         ++index) {
+        const astia::arch::ppc64::installed_vector& vector =
+            astia::arch::ppc64::exception_vectors()[index];
+
+        field(output, "vector: address=", vector.address, 16);
+        field(output, " original=", vector.original, 8);
+        field(output, " branch=", vector.branch, 8);
+        field(output, " readback=", vector.readback, 8);
+        output.write(" name=");
+        output.write_line(vector.name);
+    }
+
+    output.write_line("ASTIA PPC64 PSERIES BOOT: EXCEPTION VECTORS READY");
+
+    u32 interval = static_cast<u32>(info.timebase_frequency / 100);
+    if (interval == 0)
+        interval = 10000000;
+
+    if (interval > 0x7fffffffu)
+        interval = 0x7fffffffu;
+
+    const astia::u64 timebase_before = astia::arch::ppc64::timebase_read();
+
+    astia::arch::ppc64::decrementer_start(interval,
+                                         astia::arch::ppc64::decrementer_budget);
+
+    field(output, "timer: interval=", interval, 8);
+    field(output, " budget=", astia::arch::ppc64::decrementer_budget, 8);
+    field(output, " timebase=", timebase_before, 16);
+    output.write_line("");
+
+    output.write_line("ASTIA PPC64 PSERIES BOOT: TIMER ARMED");
+
+    astia::arch::ppc64::interrupts_enable();
+
+    field(output, "timer: msr-enabled=", astia::arch::ppc64::read_msr(), 16);
+    field(output, " dec=", static_cast<u32>(asm_read_dec()), 8);
+    output.write_line("");
+
+    constexpr u32 spin_limit = 1000000;
+
+    u32 spin = 0;
+
+    while (astia::arch::ppc64::decrementer_count() <
+               astia::arch::ppc64::decrementer_budget &&
+           spin < spin_limit) {
+        asm volatile("or 1,1,1");
+        ++spin;
+    }
+
+    astia::arch::ppc64::interrupts_disable();
+
+    const u32 delivered = astia::arch::ppc64::decrementer_count();
+
+    const astia::u64 timebase_after = astia::arch::ppc64::timebase_read();
+
+    field(output, "timer: delivered=", delivered, 8);
+    field(output, " timebase-after=", timebase_after, 16);
+    field(output, " elapsed=", timebase_after - timebase_before, 16);
+    output.write_line("");
+
+    if (delivered != astia::arch::ppc64::decrementer_budget)
+        fail(output, "decrementer tick budget was not delivered");
+
+    output.write_line("ASTIA PPC64 PSERIES BOOT: TIMER OK");
+    output.write_line("ASTIA PPC64 PSERIES BOOT: HALT");
 
     halt();
 }

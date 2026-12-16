@@ -63,6 +63,23 @@ namespace astia::arch::ppc64 {
 
     alias_proof prove_translation_alias(u64 source_ea, u32 htab_shift);
 
+    /// When LPCR[AIL] is non-zero the interrupt vectors move to
+    /// 0xC000000000004000+offset and are entered with translation on.  Map
+    /// that window onto the real-mode vector page so both AIL modes reach the
+    /// same handlers.  This is a no-op if AIL is zero.
+    struct ail_window {
+        u64 effective_base        = 0xC000000000000000ULL;
+        u64 vector_effective      = 0xC000000000004000ULL;
+        u64 vector_real           = 0;
+        u64 image_effective_base  = 0xC000000000400000ULL;
+        u64 image_real_base       = 0x400000;
+        u64 pages                 = 0;
+        u32 slb_index             = 2;
+        u64 last_status           = 0;
+    };
+
+    mmu_error map_ail_window(u32 htab_shift, u64 image_end, ail_window& result);
+
     u64 read_msr();
 
     /// ESID/VSID words of SLB entry `index`, for diagnostics.
