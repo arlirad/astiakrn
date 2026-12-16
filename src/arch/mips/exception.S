@@ -1,5 +1,9 @@
 /*
- * MIPS32 general exception vector placed at EBase + 0x180.
+ * MIPS32 exception vector page at EBase (0x80101000).
+ *
+ *   EBase + 0x000  TLB refill
+ *   EBase + 0x180  general exception
+ *   EBase + 0x300  frame save/restore and C dispatch (outside the fixed slots)
  *
  * On entry the interrupted context is saved into an exception_frame on a
  * dedicated 16 KiB exception stack, and the C dispatcher runs with that frame
@@ -17,17 +21,28 @@
 
 .section .vectors, "ax", @progbits
 .align 2
+.global __mips_tlb_refill_vector
+.type __mips_tlb_refill_vector, @function
+__mips_tlb_refill_vector:
+    /* Placeholder until the shared TLB page_map lands: report a refill
+       through the general handler instead of silently resetting. */
+    j __mips_exception_handler
+    nop
+.size __mips_tlb_refill_vector, . - __mips_tlb_refill_vector
+
+/* General exception vector at EBase + 0x180. */
+.org 0x180
 .global __mips_exception_vector
 .type __mips_exception_vector, @function
 __mips_exception_vector:
-    /* The architectural vector area only has 0x80 bytes before the cache
-       error slot at +0x200.  Keep the entry to a jump and run the frame
-       code from .text so the fixed slots stay free for later handlers. */
+    /* Keep the entry to a jump: the fixed slots at +0x200 (cache error) and
+       +0x280 (special interrupt) follow the general vector. */
     j __mips_exception_handler
     nop
 .size __mips_exception_vector, . - __mips_exception_vector
 
-.section .text.handler, "ax", @progbits
+/* Frame code after the fixed vector slots, still inside the dedicated page. */
+.org 0x300
 .global __mips_exception_handler
 .type __mips_exception_handler, @function
 __mips_exception_handler:

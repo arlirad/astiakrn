@@ -171,7 +171,7 @@ namespace astia::arch::mips::exception {
     inline constexpr u32 exception_code_syscall   = 8;
 
     inline constexpr u32 general_exception_vector_offset = 0x180;
-    inline constexpr u32 kernel_exception_base           = 0x80100000u;
+    inline constexpr u32 kernel_exception_base           = 0x80101000u;
 
     inline constexpr u32 exception_code(u32 cause) {
         return (cause >> cause_exception_code_shift) & cause_exception_code_mask;
