@@ -72,7 +72,12 @@ make -j$(nproc) && make install
 ```
 
 `ASTIA_SPARC_BINUTILS` points at the installation prefix; the smoke script
-prepends its `bin/` to `PATH`.
+prepends its `bin/` to `PATH`.  The shared source tarball and the builds live
+under `/home/tymk/Projects/_prg/tools/sparc-binutils/` (`src/`,
+`build-sparc-elf/`, `install-sparc-elf/`) so the SPARC and SPARC64 ports
+download binutils once.  Because the toolchain file overrides the global
+C/C++ link rule, host tests must be built in a separate build tree (the
+usual `build-tests` configuration).
 
 Clang finds no C++ standard library for `sparc-unknown-elf`. The stage only
 uses freestanding headers (`<new>`, `<type_traits>`, `<concepts>`,
@@ -215,3 +220,6 @@ table alignment) and the serial markers:
 
 The machine powers off through the Slavio power-down register, so QEMU
 exits cleanly.
+
+`tests/sparc_timer_test.cpp` covers the Slavio limit conversion and its
+saturation on the host (`astia_sparc_timer_test`).
