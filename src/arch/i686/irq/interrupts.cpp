@@ -1,5 +1,7 @@
 #include "interrupts.hpp"
 
+#include "x86/descriptor.hpp"
+
 namespace astia::arch::i686::interrupts {
     namespace {
         struct [[gnu::packed]] idt_entry {
@@ -21,9 +23,9 @@ namespace astia::arch::i686::interrupts {
 
         extern "C" const u32 isr_stub_table[256];
 
-        constexpr u16 kernel_code_selector = 0x08;
+        constexpr u16 kernel_code_selector = x86::descriptor::kernel_code_selector;
         // Present, ring 0, 32-bit interrupt gate (IF cleared on entry).
-        constexpr u8 gate_type_attr = 0x8E;
+        constexpr u8 gate_type_attr = x86::descriptor::gate_32_interrupt;
 
         alignas(8) idt_entry entries[256]{};
         idt_pointer          descriptor{};

@@ -14,6 +14,7 @@
 #include "../../../dev/chr/tty/uart16550.hpp"
 #include "../../../proc/proc.hpp"
 #include "debug_exit.hpp"
+#include "x86/descriptor.hpp"
 #include "x86/ioapic.hpp"
 #include "lapic.hpp"
 #include "pic.hpp"
@@ -87,8 +88,8 @@ namespace astia::arch {
 
         static_assert(sizeof(idt_pointer) == 10);
 
-        constexpr u64 kernel_code_selector = 0x08; // boot_gdt ring0 code segment
-        constexpr u8  gate_type_attr = 0x8E; // present, ring0, 64-bit interrupt gate
+        constexpr u64 kernel_code_selector = x86::descriptor::kernel_code_selector; // boot_gdt ring0 code
+        constexpr u8  gate_type_attr = x86::descriptor::gate_64_interrupt; // ring0 interrupt gate
 
         constexpr u32 tick_hz = 100;
 
