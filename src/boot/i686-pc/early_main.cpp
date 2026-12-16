@@ -91,7 +91,8 @@ namespace {
 
         if ((info.flags & multiboot_flag_mmap) != 0 && info.mmap_length != 0) {
             const auto* bytes = reinterpret_cast<const u8*>(info.mmap_addr);
-            u32         offset = 0;
+
+            u32 offset = 0;
 
             while (offset + sizeof(multiboot_mmap_entry) <= info.mmap_length) {
                 const auto* entry =
@@ -100,7 +101,6 @@ namespace {
                 // Multiboot1 type 1 is available RAM.
                 if (entry->type == 1) {
                     const u64 end = entry->base + entry->length;
-
                     if (end > top)
                         top = end;
                 }
@@ -110,9 +110,8 @@ namespace {
             }
         }
 
-        if (top == 0 && (info.flags & multiboot_flag_memory) != 0) {
+        if (top == 0 && (info.flags & multiboot_flag_memory) != 0)
             top = kernel_load_base + (static_cast<u64>(info.mem_upper) << 10);
-        }
 
         if (top < kernel_load_base + page_size_4m)
             top = kernel_load_base + page_size_4m;
@@ -148,7 +147,8 @@ extern "C" void astia_i686_early_main(u32 multiboot_magic, u32 multiboot_info_ad
 
     if ((info.flags & multiboot_flag_cmdline) != 0 && info.cmdline != 0) {
         const auto* cmdline = reinterpret_cast<const char*>(info.cmdline);
-        char        buffer[cmdline_print_limit + 1];
+
+        char buffer[cmdline_print_limit + 1];
         u32         length = 0;
 
         for (u32 index = 0; index < cmdline_print_limit && cmdline[index] != '\0'; ++index) {

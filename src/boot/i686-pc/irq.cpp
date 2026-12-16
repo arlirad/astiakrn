@@ -110,7 +110,6 @@ extern "C" void astia_i686_interrupt_dispatch(astia::arch::i686::interrupt_frame
 
     if (frame->vector >= pic::irq_base && frame->vector < pic::irq_base + 16) {
         const astia::u32 line = frame->vector - pic::irq_base;
-
         if (line == 0) {
             ++irq::timer_ticks;
 
@@ -119,6 +118,7 @@ extern "C" void astia_i686_interrupt_dispatch(astia::arch::i686::interrupt_frame
             console.write_line("");
 
             pic::eoi(frame->vector);
+
             return;
         }
 
@@ -126,6 +126,7 @@ extern "C" void astia_i686_interrupt_dispatch(astia::arch::i686::interrupt_frame
             // Spurious master IRQ: the PIC never latched it, so an EOI
             // would clear somebody else's in-service bit.
             console.write_line("irq: spurious=0x27");
+
             return;
         }
 
@@ -133,6 +134,7 @@ extern "C" void astia_i686_interrupt_dispatch(astia::arch::i686::interrupt_frame
             // Spurious slave IRQ: still EOI the master cascade.
             console.write_line("irq: spurious=0x2f");
             pic::eoi(pic::irq_base);
+
             return;
         }
 
@@ -141,6 +143,7 @@ extern "C" void astia_i686_interrupt_dispatch(astia::arch::i686::interrupt_frame
         console.write_line("");
 
         pic::eoi(frame->vector);
+
         return;
     }
 
