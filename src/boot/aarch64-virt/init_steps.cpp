@@ -139,7 +139,8 @@ namespace astia::boot::aarch64::virt::early {
             co_return astia::error_t::eio;
 
         const astia::boot::aarch64::virt::boot_info& platform = platform_info();
-        const astia::u32                             intid    = platform.console.irq;
+
+        const astia::u32 intid = platform.console.irq;
 
         // No FDT interrupt specifier: leave the console write-only rather than
         // guess a GIC line.

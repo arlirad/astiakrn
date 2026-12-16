@@ -233,7 +233,6 @@ namespace astia::arch::aarch64::irq {
 
     [[nodiscard]] inline route_error unregister_spi_route(u32 intid) {
         route* slot = find_spi_route(intid);
-
         if (slot == nullptr)
             return route_error::not_registered;
 
@@ -264,12 +263,10 @@ namespace astia::arch::aarch64::irq {
             return result;
         }
 
-        if (valid_local_intid(intid)) {
+        if (valid_local_intid(intid))
             result.owner = routes[intid];
-        }
-        else if (route* spi = find_spi_route(intid); spi != nullptr) {
+        else if (route* spi = find_spi_route(intid); spi != nullptr)
             result.owner = *spi;
-        }
 
         if (result.owner.callback == nullptr) {
             ++counters.fatal;
