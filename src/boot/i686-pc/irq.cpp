@@ -1,10 +1,10 @@
 #include "irq.hpp"
 
-#include "interrupts.hpp"
+#include <astia/hw/uart16550.hpp>
 
 #include "board.hpp"
 #include "pic.hpp"
-#include "serial.hpp"
+#include "interrupts.hpp"
 
 // Interrupt dispatch body for the i686 bring-up stage.  isr_common
 // (src/arch/i686/irq/isrs.S) saved the register frame and calls here; this
@@ -21,14 +21,16 @@ namespace astia::boot::i686::pc::irq {
 namespace {
     using namespace astia::plat::i686_pc;
 
-    serial_16550 console{com1_base};
+    using console_type = astia::hw::basic_uart16550<astia::hw::port_io_registers>;
+
+    console_type console{astia::hw::port_io_registers{com1_base}};
     bool         console_ready = false;
 
     void ensure_console() {
         if (console_ready)
             return;
 
-        console.initialize();
+        console.initialize(com1_clock);
 
         console_ready = true;
     }
