@@ -42,11 +42,17 @@ namespace astia::hw::pl011 {
         *clear = interrupt_mask_all;
 
         if (clock_hz != 0 && baud_rate != 0) {
-            const u64 divider = static_cast<u64>(clock_hz) / (16ull * baud_rate);
+            u64       divider = static_cast<u64>(clock_hz) / (16ull * baud_rate);
             const u64 remainder =
                 static_cast<u64>(clock_hz) - divider * 16ull * baud_rate;
-            const u64 fraction =
-                (remainder * 64ull + 8ull * baud_rate) / (16ull * baud_rate);
+            u64 fraction = (remainder * 64ull + 8ull * baud_rate) / (16ull * baud_rate);
+
+            // FBRD is six bits: a rounded 64 carries into the integer divisor.
+            if (fraction >= 64) {
+                fraction = 0;
+
+                ++divider;
+            }
 
             *reinterpret_cast<volatile u32*>(base_ + integer_baud_register) =
                 static_cast<u32>(divider);

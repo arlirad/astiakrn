@@ -51,6 +51,18 @@ namespace {
         ASTIA_CHECK(window.read(interrupt_clear_register) == 0x7ff);
     }
 
+    ASTIA_TEST(initialize_carries_a_rounded_fractional_divisor) {
+        register_window             window;
+        const hw::pl011::pl011_uart uart{window.base()};
+
+        // 49,753,200 Hz at 115200 baud rounds FBRD to 64, which does not fit
+        // in the six-bit register: the carry must land in IBRD.
+        uart.initialize(49'753'200, 115200);
+
+        ASTIA_CHECK(window.read(integer_baud_register) == 27);
+        ASTIA_CHECK(window.read(fractional_baud_register) == 0);
+    }
+
     ASTIA_TEST(initialize_without_a_clock_keeps_the_baud_divisors) {
         register_window             window;
         const hw::pl011::pl011_uart uart{window.base()};
