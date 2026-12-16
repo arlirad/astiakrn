@@ -134,7 +134,10 @@ namespace astia::fs {
             // (pipes, sockets, ttys) keep the strictly sequential path below:
             // bytes consumed or written past a short entry would be lost or
             // duplicated when the caller retries.
-            if (!include_empty && (mode.is_regular() || mode.is_block_device())) {
+            auto target = node->as_io_target();
+
+            if (!include_empty && target &&
+                (mode.is_regular() || mode.is_block_device())) {
                 auto pipelined =
                     co_await submit_pipelined(node, buffers, offset, direction, nonblock,
                                               token, call_context, uncached);
