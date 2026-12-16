@@ -3264,6 +3264,20 @@ namespace astia::fs {
         co_return result ? static_cast<long>(result.value) : error_errno(result.error);
     }
 
+    core::task<long> open_file::fallocate(u64 offset, u64 length, u32 mode) {
+        const long error = truncate_error();
+        if (error != 0)
+            co_return error;
+
+        auto contract = _parent->as_truncatable();
+        if (!contract)
+            co_return -EINVAL;
+
+        auto result = co_await contract->fallocate(offset, length, mode, {});
+
+        co_return result ? static_cast<long>(result.value) : error_errno(result.error);
+    }
+
     long open_file::chmod(file_permissions permissions) {
         if (!_parent)
             return -EBADF;

@@ -75,6 +75,19 @@ namespace astia::fs {
 
             return -ENOSYS;
         }
+
+        /// Reserve backing space for [offset, offset + length) without
+        /// changing the file size (mode 0).  Other modes report
+        /// -EOPNOTSUPP until the backend learns them.
+        virtual core::task<i64> fallocate(u64 offset, u64 length, u32 mode,
+                                          core::cltoken token) {
+            (void) offset;
+            (void) length;
+            (void) mode;
+            (void) token;
+
+            co_return -ENOSYS;
+        }
     };
 
     class syncable {
