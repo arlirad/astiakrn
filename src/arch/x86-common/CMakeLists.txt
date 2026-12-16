@@ -6,6 +6,7 @@
 # exists exactly once.
 add_library(arch_x86_common STATIC
         ioapic.cpp
+        pic.cpp
 )
 
 target_include_directories(arch_x86_common PUBLIC
