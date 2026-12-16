@@ -14,7 +14,8 @@ target_include_directories(astia_riscv64_bringup PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/riscv64-virt
 )
 
-target_link_libraries(astia_riscv64_bringup PRIVATE arch_riscv64 plat_riscv64_virt libcore gcc)
+target_link_libraries(astia_riscv64_bringup PRIVATE arch_riscv64 plat_riscv64_virt
+        libcore gcc)
 
 target_compile_options(astia_riscv64_bringup PRIVATE
         $<$<COMPILE_LANGUAGE:CXX>:-ffunction-sections>
