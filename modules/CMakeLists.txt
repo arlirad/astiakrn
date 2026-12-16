@@ -82,6 +82,7 @@ if(ASTIA_BUILD_TESTS)
             rtl8168_start_target
             rtl8168_module
             e1000e_unit_target
+            e1000e_start_target
             e1000e_module
             ps2_controller_unit_target
             ps2_scancode_unit_target
