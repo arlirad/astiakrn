@@ -48,8 +48,10 @@ entry_address="$(awk '/Entry point address:/ { print $4 }' <<<"$header")"
 symbol_address() {
     local symbol="$1"
     local value
+    # Do not exit awk early: readelf would take SIGPIPE and pipefail would
+    # abort the smoke on a large symbol table.
     value="$("$PORT_READELF" -sW "$PORT_IMAGE" |
-        awk -v name="$symbol" '$8 == name { print $2; exit }')"
+        awk -v name="$symbol" '$8 == name { found = $2 } END { print found }')"
     [[ "$value" =~ ^[0-9a-fA-F]+$ ]] ||
         port_die "symbol '$symbol' is missing from $PORT_IMAGE"
     printf '%s\n' "$value"
@@ -58,6 +60,18 @@ symbol_address() {
 vector_address="$(symbol_address __mips_exception_vector)"
 (( 0x${vector_address} == 0x80100180 )) ||
     port_die "exception vector is at 0x${vector_address}, expected 0x80100180"
+
+# The fixed architectural slot after the general vector is 0x80 bytes; the
+# frame body must live outside it so cache-error/IV slots stay intact.
+vector_size="$("$PORT_READELF" -sW "$PORT_IMAGE" |
+    awk -v name=__mips_exception_vector '$8 == name { found = $3 } END { print found }')"
+[[ "$vector_size" =~ ^[0-9a-fA-F]+$ ]] ||
+    port_die "cannot read the exception vector size"
+(( 0x${vector_size} <= 0x80 )) ||
+    port_die "exception vector is 0x${vector_size} bytes, expected <= 0x80"
+handler_address="$(symbol_address __mips_exception_handler)"
+(( 0x${handler_address} >= 0x80100300 )) ||
+    port_die "exception handler 0x${handler_address} overlaps the fixed vector area"
 
 port_run_qemu
 
@@ -78,11 +92,11 @@ port_require_marker 'timer: delivered=0x00000005'
 port_require_marker 'ASTIA MIPS MALTA BOOT: SYSCALL PROBE'
 port_require_marker 'ASTIA MIPS MALTA BOOT: SYSCALL RETURNED'
 
-first_irq_line="$(grep -E '^irq: timer=' "$PORT_LOG" | head -n 1)"
+first_irq_line="$(grep -m1 -E '^irq: timer=' "$PORT_LOG")"
 last_irq_line="$(grep -E '^irq: timer=' "$PORT_LOG" | tail -n 1)"
 syscall_exception_line="$(
-    grep -E '^exception: code=0x00000008 epc=0x[0-9a-f]{8} cause=0x[0-9a-f]{8}$' \
-        "$PORT_LOG" | head -n 1
+    grep -m1 -E '^exception: code=0x00000008 epc=0x[0-9a-f]{8} cause=0x[0-9a-f]{8}$' \
+        "$PORT_LOG"
 )"
 [[ -n "$syscall_exception_line" ]] ||
     port_die "missing syscall exception line"

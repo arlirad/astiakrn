@@ -29,6 +29,9 @@ namespace astia::arch::mips::timer {
         const u32 status = cpu::read_status();
 
         cpu::write_status(status & ~(1u << status_im7_bit));
+        // Acknowledge a pending Compare match: re-enabling IM7 without a
+        // rearm must not immediately re-interrupt.
+        cpu::write_compare(cpu::read_count() + current_interval);
     }
 
     u32 interval() {

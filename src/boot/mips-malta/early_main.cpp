@@ -51,9 +51,11 @@ extern "C" void astia_mips_early_main(astia::u32 argc, char** argv, char** envp)
     console.write_hex(cpu::read_count(), 8);
     console.write_line("");
 
-    cpu::write_status(exception::status_without_bev(status));
-    cpu::write_cause(exception::cause_without_iv(cpu::read_cause()));
+    // Program EBase before clearing BEV: with BEV clear the CPU vectors
+    // through EBase immediately, so it must already point at the image.
     cpu::write_ebase(exception::kernel_exception_base);
+    cpu::write_cause(exception::cause_without_iv(cpu::read_cause()));
+    cpu::write_status(exception::status_without_bev(status));
 
     console.write("cp0: bev-cleared status=0x");
     console.write_hex(cpu::read_status(), 8);
@@ -86,7 +88,12 @@ extern "C" void astia_mips_early_main(astia::u32 argc, char** argv, char** envp)
     console.write("timer: delivered=0x");
     console.write_hex(astia_mips_timer_ticks, 8);
     console.write_line("");
-    console.write_line("ASTIA MIPS MALTA BOOT: TIMER TICK OK");
+    if (astia_mips_timer_ticks == 5) {
+        console.write_line("ASTIA MIPS MALTA BOOT: TIMER TICK OK");
+    }
+    else {
+        console.write_line("ASTIA MIPS MALTA BOOT: TIMER TIMEOUT");
+    }
 
     console.write_line("ASTIA MIPS MALTA BOOT: SYSCALL PROBE");
     __asm__ volatile(".set push\n\t.set mips32r2\n\tsyscall\n\t.set pop" ::: "memory");

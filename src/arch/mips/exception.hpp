@@ -158,6 +158,7 @@ namespace astia::arch::mips::exception {
     static_assert(__builtin_offsetof(exception_frame, reserved0) == EXC_FRAME_RESERVED0);
     static_assert(__builtin_offsetof(exception_frame, reserved1) == EXC_FRAME_RESERVED1);
 
+    inline constexpr u32 cause_branch_delay_bit     = 31;
     inline constexpr u32 cause_exception_code_shift = 2;
     inline constexpr u32 cause_exception_code_mask  = 0x1fu;
     inline constexpr u32 cause_iv_bit               = 23;
@@ -182,6 +183,10 @@ namespace astia::arch::mips::exception {
 
     inline constexpr bool cause_has_iv(u32 cause) {
         return (cause & (1u << cause_iv_bit)) != 0;
+    }
+
+    inline constexpr bool cause_has_branch_delay(u32 cause) {
+        return (cause & (1u << cause_branch_delay_bit)) != 0;
     }
 
     inline constexpr u32 cause_without_iv(u32 cause) {
