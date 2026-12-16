@@ -446,6 +446,10 @@ namespace astia::proc {
         bool add_child(const mm::shptr<process>& value);
         void remove_child(pid_t id);
 
+        /// Hand the children of this dying process to init, which reaps
+        /// them: nobody else could once the parent is gone.
+        void reparent_children();
+
         /// Visit a stable snapshot of the children.  The callback may reap a
         /// child: the snapshot keeps every entry alive until it returns.
         template <typename Fn>
