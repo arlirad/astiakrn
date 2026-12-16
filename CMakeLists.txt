@@ -100,16 +100,22 @@ if (NOT CMAKE_BUILD_TYPE)
 endif ()
 
 # Architecture selection
-set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, armv7, i686, mips, mips64, ppc, riscv64, sparc")
-set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 armv7 i686 mips mips64 ppc riscv64 sparc)
+set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, armv7, i686, mips, mips64, ppc, ppc64, riscv64, sparc")
+set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 armv7 i686 mips mips64 ppc ppc64 riscv64 sparc)
 
 # Platform/Boot selection (can be overridden)
-set(PLATFORM "virt" CACHE STRING "Target platform: virt, pc, e500, sun4m")
-set_property(CACHE PLATFORM PROPERTY STRINGS virt pc e500 sun4m)
-set(BOOT "virt" CACHE STRING "Target boot: virt, pc, sun4m")
-set_property(CACHE BOOT PROPERTY STRINGS virt pc sun4m)
+set(PLATFORM "virt" CACHE STRING "Target platform: virt, pc, e500, pseries, sun4m")
+set_property(CACHE PLATFORM PROPERTY STRINGS virt pc e500 pseries sun4m)
+set(BOOT "virt" CACHE STRING "Target boot: virt, pc, pseries, sun4m")
+set_property(CACHE BOOT PROPERTY STRINGS virt pc pseries sun4m)
 
-if (ARCH STREQUAL "armv7")
+if (ARCH STREQUAL "ppc64")
+    if (NOT PLATFORM STREQUAL "pseries" OR NOT BOOT STREQUAL "pseries")
+        message(FATAL_ERROR
+                "Unsupported ppc64 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
+                "the supported ppc64 target is ARCH=ppc64, PLATFORM=pseries, BOOT=pseries")
+    endif ()
+elseif (ARCH STREQUAL "armv7")
     if (NOT PLATFORM STREQUAL "virt" OR NOT BOOT STREQUAL "virt")
         message(FATAL_ERROR
                 "Unsupported ARMv7 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
