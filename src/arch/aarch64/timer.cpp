@@ -201,8 +201,8 @@ namespace astia::arch::aarch64::timer {
         source.frequency_hz       = read_frequency();
         source.counter_mask       = ~u64{0};
         source.max_interval_ticks = ~u64{0} >> 1;
-        source.counter            = [] { return read_count(); };
-        source.arm                = [](u64 relative_ticks) {
+        source.counter            = [](void*) { return read_count(); };
+        source.arm                = [](void*, u64 relative_ticks) {
             if (relative_ticks == 0)
                 return;
 
