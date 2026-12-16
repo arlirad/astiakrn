@@ -108,8 +108,8 @@ namespace astia::proc {
     }
 
     core::task<i64> process::resolve_path(const char* path, span<char> buffer,
-                                          bool follow_final) const {
-        auto result = co_await _cwd.resolve_path(path, buffer, follow_final);
+                                          bool follow_final, core::cltoken token) const {
+        auto result = co_await _cwd.resolve_path(path, buffer, follow_final, token);
 
         co_return result ? result.value : static_cast<i64>(error_errno(result.error));
     }
@@ -142,7 +142,8 @@ namespace astia::proc {
     }
 
     core::task<i64> process::resolve_path_at(fd_t dirfd, const char* path,
-                                             span<char> buffer, bool follow_final) const {
+                                             span<char> buffer, bool follow_final,
+                                             core::cltoken token) const {
         if (path == nullptr || buffer.null() || buffer.empty())
             co_return -EINVAL;
 
@@ -150,7 +151,7 @@ namespace astia::proc {
             co_return -ENOENT;
 
         if (path[0] == '/' || dirfd.value == AT_FDCWD) {
-            auto result = co_await _cwd.resolve_path(path, buffer, follow_final);
+            auto result = co_await _cwd.resolve_path(path, buffer, follow_final, token);
 
             co_return result ? result.value : static_cast<i64>(error_errno(result.error));
         }
@@ -168,7 +169,8 @@ namespace astia::proc {
         if (!_cwd.within_root(base))
             co_return -ENOENT;
 
-        auto result = co_await _cwd.resolve_path_at(base, path, buffer, follow_final);
+        auto result =
+            co_await _cwd.resolve_path_at(base, path, buffer, follow_final, token);
 
         co_return result ? result.value : static_cast<i64>(error_errno(result.error));
     }
@@ -1000,6 +1002,10 @@ namespace astia::proc {
             _exit_status = process_exit_requested() ? _requested_exit_status : status;
         }
 
+        // Orphans fall to init.  A child of a dying process would otherwise
+        // stay a zombie forever, since the parent can no longer wait for it.
+        reparent_children();
+
         bool discard_status = false;
 
         if (auto parent = retain_process(_parent_pid)) {
@@ -1075,6 +1081,52 @@ namespace astia::proc {
         notify_parent_of_state_change(info);
 
         return false;
+    }
+
+    void process::set_name_from_path(const char* path) {
+        if (path == nullptr)
+            return;
+
+        const char* base = path;
+
+        for (const char* cursor = path; *cursor != '\0'; ++cursor) {
+            if (*cursor == '/')
+                base = cursor + 1;
+        }
+
+        u32 index = 0;
+
+        while (base[index] != '\0' && index + 1 < sizeof(_name)) {
+            _name[index] = base[index];
+
+            ++index;
+        }
+
+        _name[index] = '\0';
+    }
+
+    void process::reparent_children() {
+        const pid_t init_pid = pid_from_raw(1);
+
+        if (_pid == init_pid)
+            return;
+
+        mm::shptr<process> init = retain_process(init_pid);
+        if (!init)
+            return;
+
+        for_each_child([&](const mm::shptr<process>& child) {
+            if (!child || child.get() == this)
+                return;
+
+            child->_parent_pid = init_pid;
+
+            (void) init->add_child(child);
+            remove_child(child->pid());
+        });
+
+        // A waitpid(-1) blocked in init must rescan for the new children.
+        init->wake_waiters();
     }
 
     void process::notify_parent_of_state_change(signal_info info) {
@@ -1975,6 +2027,10 @@ namespace astia::proc {
         _cancellation_root.cancel(core::cancel_reason::shutdown);
         _cancellation_root.reset();
         sys::io_exec_process(this);
+
+        // ps and the process registry show the executed image, not the
+        // program that forked us.
+        set_name_from_path(image_path);
 
         replace_image(staging);
         _signals.reset_caught_for_exec();

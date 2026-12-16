@@ -23,12 +23,12 @@ namespace astia::io::aio::operations {
     };
 
     struct readdir : handler<readdir, opcode::readdir, readdir_view> {
-        static core::task<aio_result>
-        invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               readdir_view view, [[maybe_unused]] core::cltoken token) noexcept {
+        static core::task<aio_result> invoke([[maybe_unused]] ring::ring_slot& slot,
+                                             [[maybe_unused]] astia_rings*     ring,
+                                             readdir_view                      view,
+                                             core::cltoken token) noexcept {
             const bool by_handle = (view.flags() & ASTIA_AIO_READDIR_FD) != 0;
 
-            char path[fs::path_max];
             char resolved[fs::path_max];
 
             fs::file_type type = fs::directory_unknown;
@@ -54,24 +54,18 @@ namespace astia::io::aio::operations {
                 index = view.index();
             }
             else {
-                long copy_rc = copy_user_string(path, sizeof path,
-                                                memory::user_ptr<char>(view.index()));
-                if (copy_rc < 0)
-                    co_return static_cast<i32>(copy_rc);
-
                 auto* current = proc::current_process();
                 if (current == nullptr)
                     co_return -ESRCH;
 
-                auto resolved_result = co_await resolve_at(
-                    current, AT_FDCWD, path, resolved, sizeof resolved, true);
+                const auto resolved_rc = co_await resolve_user_path_at(
+                    current, AT_FDCWD, memory::user_ptr<char>(view.index()), resolved,
+                    sizeof resolved, true, token);
+                if (!resolved_rc)
+                    co_return -EIO;
 
-                const long resolve_rc =
-                    resolved_result
-                        ? resolved_result.value
-                        : static_cast<long>(error_errno(resolved_result.error));
-                if (resolve_rc < 0)
-                    co_return (i32) resolve_rc;
+                if (resolved_rc.value < 0)
+                    co_return static_cast<i32>(resolved_rc.value);
 
                 auto listable = co_await directory_listable(current, resolved);
 
@@ -102,7 +96,7 @@ namespace astia::io::aio::operations {
 
                     auto read_result = co_await fs::read_directory(
                         handle, position, entry.name, sizeof entry.name, &entry_type,
-                        &entry_inode);
+                        &entry_inode, token);
 
                     const long entry_rc =
                         read_result ? read_result.value
@@ -148,10 +142,11 @@ namespace astia::io::aio::operations {
 
             if (by_handle)
                 read_result = co_await fs::read_directory(
-                    handle, index, result.name, sizeof result.name, &type, &inode);
+                    handle, index, result.name, sizeof result.name, &type, &inode, token);
             else
-                read_result = co_await fs::read_directory(
-                    resolved, index, result.name, sizeof result.name, &type, &inode);
+                read_result =
+                    co_await fs::read_directory(resolved, index, result.name,
+                                                sizeof result.name, &type, &inode, token);
 
             rc = read_result ? read_result.value
                              : static_cast<long>(error_errno(read_result.error));

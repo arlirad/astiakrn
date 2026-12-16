@@ -20,9 +20,10 @@ namespace astia::io::aio::operations {
     };
 
     struct unlinkat : handler<unlinkat, opcode::unlinkat, unlinkat_view> {
-        static core::task<aio_result>
-        invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               unlinkat_view view, [[maybe_unused]] core::cltoken token) noexcept {
+        static core::task<aio_result> invoke([[maybe_unused]] ring::ring_slot& slot,
+                                             [[maybe_unused]] astia_rings*     ring,
+                                             unlinkat_view                     view,
+                                             core::cltoken token) noexcept {
             char path[fs::path_max];
 
             long copy_rc = copy_user_string(path, sizeof path, view.path());
@@ -66,7 +67,7 @@ namespace astia::io::aio::operations {
             fs::events::unlink_checked::emit(resolved);
 
             auto result = co_await fs::remove_path_verified(
-                resolved, (view.flags() & UNLINKAT_REMOVEDIR) != 0, checked);
+                resolved, (view.flags() & UNLINKAT_REMOVEDIR) != 0, checked, token);
 
             co_return static_cast<i32>(result ? result.value : error_errno(result.error));
         }

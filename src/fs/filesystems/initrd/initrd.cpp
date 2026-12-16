@@ -1,6 +1,7 @@
 #include "initrd.hpp"
 
 #include <astia/api/errno.h>
+#include <astia/mapping.hpp>
 #include <astia/mm/heap.hpp>
 #include <astia/mm/share.hpp>
 
@@ -19,14 +20,55 @@ namespace astia::fs::filesystems {
                 return *this;
             }
 
+            // The image is memory: nothing can park, so the vector
+            // operations copy straight out of it instead of building an
+            // io::request per buffer to reach read_ready().
             core::task<i64> readv(span<const buffer> buffers, u64 offset,
                                   core::cltoken token, bool nonblock) override {
-                return submit_readv(buffers, offset, token, nonblock);
+                (void) nonblock;
+
+                i64 total = 0;
+
+                for (usz i = 0; i < buffers.size(); ++i) {
+                    const buffer& entry = buffers[i];
+
+                    if (entry.length == 0)
+                        continue;
+
+                    if (token.canceled()) {
+                        if (total != 0)
+                            co_return total;
+
+                        co_return error_t::ecanceled;
+                    }
+
+                    const long moved =
+                        read_ready(entry.data, static_cast<u32>(entry.length),
+                                   offset + static_cast<u64>(total));
+                    if (moved < 0) {
+                        if (total != 0)
+                            co_return total;
+
+                        co_return error_from_errno(-moved);
+                    }
+
+                    total += moved;
+
+                    if (static_cast<usz>(moved) < entry.length)
+                        break;
+                }
+
+                co_return total;
             }
 
-            core::task<i64> writev(span<const buffer> buffers, u64 offset,
-                                   core::cltoken token, bool nonblock) override {
-                return submit_writev(buffers, offset, token, nonblock);
+            core::task<i64> writev(span<const buffer> buffers, u64, core::cltoken,
+                                   bool) override {
+                for (usz i = 0; i < buffers.size(); ++i) {
+                    if (buffers[i].length != 0)
+                        co_return error_t::erofs;
+                }
+
+                co_return i64{0};
             }
 
             long read_ready(void* buffer, u32 length, u64 offset) override {
@@ -151,10 +193,6 @@ namespace astia::fs::filesystems {
             return true;
         }
 
-        bool equal_name(const child_name_view& lhs, const child_name_view& rhs) {
-            return names_equal(lhs.name, lhs.length, rhs.name, rhs.length);
-        }
-
         bool add_file(void* opaque, const initrd::file& source) {
             auto& mount = *static_cast<initrd_mount*>(opaque);
 
@@ -201,6 +239,14 @@ namespace astia::fs::filesystems {
     }
 
     void initrd_mount::clear() {
+        _index.clear();
+
+        delete[] _readdir_entries;
+
+        _readdir_entries = nullptr;
+        _readdir_valid   = false;
+        _readdir_count   = 0;
+
         for (u32 i = 0; i < _count; ++i) {
             mm::heap::free(_entries[i].path);
         }
@@ -216,14 +262,38 @@ namespace astia::fs::filesystems {
         clear();
     }
 
-    const initrd_mount::entry* initrd_mount::find_entry(const char* path,
-                                                        u32         length) const {
+    bool initrd_mount::build_index() {
+        if (!_index.reserve(_count))
+            return false;
+
         for (u32 i = 0; i < _count; ++i) {
-            if (names_equal(_entries[i].path, _entries[i].path_length, path, length))
-                return &_entries[i];
+            if (!_index.insert(_entries[i].path, _entries[i].path_length, i + 1))
+                return false;
         }
 
-        return nullptr;
+        return true;
+    }
+
+    const initrd_mount::entry* initrd_mount::find_entry(const char* path,
+                                                        u32         length) const {
+        if (_entries == nullptr)
+            return nullptr;
+
+        if (_index.empty()) {
+            for (u32 i = 0; i < _count; ++i) {
+                if (names_equal(_entries[i].path, _entries[i].path_length, path, length))
+                    return &_entries[i];
+            }
+
+            return nullptr;
+        }
+
+        u32 value = 0;
+
+        if (!_index.find(path, length, value))
+            return nullptr;
+
+        return &_entries[value - 1];
     }
 
     bool initrd_mount::add_entry(const char* normalized, u32 length,
@@ -306,6 +376,12 @@ namespace astia::fs::filesystems {
             return false;
         }
 
+        if (!build_index()) {
+            clear();
+
+            return false;
+        }
+
         _attached = true;
 
         return true;
@@ -376,7 +452,7 @@ namespace astia::fs::filesystems {
         if (const entry* found = find_entry(path, length))
             return found->type;
 
-        for (u32 i = 0; i < _count; ++i) {
+        for (u32 i = 0; _entries != nullptr && i < _count; ++i) {
             if (name_is_parent_directory(_entries[i].path, _entries[i].path_length, path,
                                          length))
                 return directory_dir;
@@ -397,7 +473,7 @@ namespace astia::fs::filesystems {
         if (const entry* found = find_entry(path, length))
             return file_mode(found->type, found->permissions);
 
-        for (u32 i = 0; i < _count; ++i) {
+        for (u32 i = 0; _entries != nullptr && i < _count; ++i) {
             if (name_is_parent_directory(_entries[i].path, _entries[i].path_length, path,
                                          length))
                 return file_mode(file_type::directory, readonly_directory_permissions);
@@ -414,46 +490,80 @@ namespace astia::fs::filesystems {
             !bounded_name_length(path, path_length))
             return -EINVAL;
 
-        u64 ordinal = 0;
+        core::spinlock_guard guard(_readdir_lock);
 
-        for (u32 i = 0; i < _count; ++i) {
-            child_name_view candidate;
-
-            if (!child_name(path, path_length, _entries[i].path, _entries[i].path_length,
-                            candidate))
-                continue;
-
-            bool duplicate = false;
-
-            for (u32 p = 0; p < i && !duplicate; ++p) {
-                child_name_view prior;
-
-                if (child_name(path, path_length, _entries[p].path,
-                               _entries[p].path_length, prior) &&
-                    equal_name(candidate, prior))
-                    duplicate = true;
-            }
-
-            if (duplicate || ordinal++ != index)
-                continue;
-
-            if (candidate.length + 1 > capacity)
-                return -ENAMETOOLONG;
-
-            for (u32 j = 0; j < candidate.length; ++j) {
-                name[j] = candidate.name[j];
-            }
-
-            name[candidate.length] = '\0';
-            *type                  = candidate.type;
-
-            if (inode != nullptr)
-                *inode = 0;
-
-            return 1;
+        if (_readdir_entries == nullptr) {
+            _readdir_entries = new (std::nothrow) u32[_count];
+            if (_readdir_entries == nullptr)
+                return -ENOMEM;
         }
 
-        return 0;
+        if (!_readdir_valid || _readdir_path_length != path_length ||
+            !names_equal(_readdir_path, _readdir_path_length, path, path_length)) {
+            _readdir_count = 0;
+
+            for (u32 i = 0; i < _count; ++i) {
+                child_name_view candidate;
+
+                if (!child_name(path, path_length, _entries[i].path,
+                                _entries[i].path_length, candidate))
+                    continue;
+
+                // The archive may carry the same child name twice (a file
+                // and its directory form, say).  The duplicate rule is
+                // relative to the directory being listed, so it runs once
+                // while the cached child list is built, not per index.
+                bool duplicate = false;
+
+                for (u32 p = 0; p < i && !duplicate; ++p) {
+                    child_name_view prior;
+
+                    if (child_name(path, path_length, _entries[p].path,
+                                   _entries[p].path_length, prior) &&
+                        names_equal(candidate.name, candidate.length, prior.name,
+                                    prior.length))
+                        duplicate = true;
+                }
+
+                if (duplicate)
+                    continue;
+
+                _readdir_entries[_readdir_count++] = i;
+            }
+
+            for (u32 i = 0; i < path_length; ++i) {
+                _readdir_path[i] = path[i];
+            }
+
+            _readdir_path[path_length] = '\0';
+            _readdir_path_length       = path_length;
+            _readdir_valid             = true;
+        }
+
+        if (index >= _readdir_count)
+            return 0;
+
+        const entry& target = _entries[_readdir_entries[index]];
+
+        child_name_view candidate;
+
+        if (!child_name(path, path_length, target.path, target.path_length, candidate))
+            return 0;
+
+        if (candidate.length + 1 > capacity)
+            return -ENAMETOOLONG;
+
+        for (u32 j = 0; j < candidate.length; ++j) {
+            name[j] = candidate.name[j];
+        }
+
+        name[candidate.length] = '\0';
+        *type                  = candidate.type;
+
+        if (inode != nullptr)
+            *inode = 0;
+
+        return 1;
     }
 
     bool initrd_filesystem::attach(const initrd::archive& archive) {

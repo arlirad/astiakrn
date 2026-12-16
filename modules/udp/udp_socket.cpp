@@ -10,6 +10,8 @@
 
 namespace astia::udp {
     namespace {
+        constexpr u32 receive_event = 1;
+
         bool is_ipv4(const net::address& value) {
             return value.family == net::address_family::inet && value.length == 4;
         }
@@ -25,21 +27,22 @@ namespace astia::udp {
         _peer      = {};
         _bound     = false;
         _connected = false;
+        _reuse     = false;
         _head      = nullptr;
         _tail      = nullptr;
         _count     = 0;
         _bytes     = 0;
-        _waiting   = nullptr;
-
-        for (waiter& value : _waiters) {
-            value.next  = nullptr;
-            value.refs  = 0;
-            value.state = waiter_state::free;
-        }
+        _released  = false;
     }
 
     void socket::release() {
-        cancel_waiters();
+        {
+            core::spinlock_guard guard(_lock);
+
+            _released = true;
+        }
+
+        _waiters.wake();
 
         datagram* pending = nullptr;
 
@@ -79,7 +82,7 @@ namespace astia::udp {
 
         u16 assigned = 0;
 
-        if (!_owner->reserve_port(local.port.value(), assigned))
+        if (!_owner->reserve_port(local.port.value(), _reuse, assigned))
             co_return -EADDRINUSE;
 
         _local.host = local.host;
@@ -190,6 +193,8 @@ namespace astia::udp {
         request.upper            = net::protocol_id::udp;
         request.builder          = &builder;
         request.token            = path.token;
+        request.ttl              = path.ttl;
+        request.traffic_class    = path.tos;
 
         const error_t result = co_await net::tx(net::protocol_id::ipv4, request);
 
@@ -203,64 +208,33 @@ namespace astia::udp {
                                                core::cltoken token, u64 timeout_ns) {
         core::timeout_source timeout(token, timeout_ns);
 
-        core::completion<u8>* wake = timeout.token().source() != nullptr
-                                         ? timeout.token().source()->wake_signal()
-                                         : nullptr;
-
-        bool waited = false;
-
         while (true) {
             if (timeout.token().canceled())
                 co_return receive_result{.length =
                                              timeout.expired() ? -EAGAIN : -ECANCELED};
+
+            const u64 generation = _waiters.generation();
 
             const receive_result ready = try_receive(buffer, source);
 
             if (ready.length != -EAGAIN)
                 co_return ready;
 
-            waiter* node = acquire_waiter();
-            if (node == nullptr)
-                co_return receive_result{.length = -EAGAIN};
+            if (released())
+                co_return receive_result{.length = -ECANCELED};
 
-            core::completion<u8>* signal = wake != nullptr ? wake : &node->done;
-
-            if (wake != nullptr && waited) {
-                if (!wake->rearm()) {
-                    release_waiter(node);
-
-                    if (timeout.token().canceled())
-                        co_return receive_result{
-                            .length = timeout.expired() ? -EAGAIN : -ECANCELED};
-
-                    continue;
-                }
-
-                if (timeout.token().canceled()) {
-                    release_waiter(node);
-
-                    co_return receive_result{.length = timeout.expired() ? -EAGAIN
-                                                                         : -ECANCELED};
-                }
-            }
-
-            if (!arm_waiter(node, signal)) {
-                release_waiter(node);
-
-                continue;
-            }
-
-            if (wake != nullptr)
-                waited = true;
-
-            wait_scope scope(*this, node);
-
-            const auto result = co_await *signal;
-
-            if (!result.has_value)
+            const auto result =
+                co_await _waiters.wait(receive_event, generation, timeout.token());
+            if (!result)
                 co_return receive_result{.length =
                                              timeout.expired() ? -EAGAIN : -ECANCELED};
         }
+    }
+
+    bool socket::released() const {
+        core::spinlock_guard guard(_lock);
+
+        return _released;
     }
 
     receive_result socket::try_receive(span<u8> buffer, endpoint& source) {
@@ -278,7 +252,10 @@ namespace astia::udp {
         source.port = value->source_port;
 
         const receive_result result{.length          = static_cast<i64>(copied),
-                                    .datagram_length = value->length};
+                                    .datagram_length = value->length,
+                                    .destination     = value->destination,
+                                    .spec_dst        = value->spec_dst,
+                                    .ifindex         = value->ifindex};
 
         delete[] value->data;
         delete value;
@@ -293,7 +270,8 @@ namespace astia::udp {
     }
 
     void socket::deliver(const net::address& source_host, net::port source_port,
-                         net::packet_view payload) {
+                         const net::address& destination, const net::address& spec_dst,
+                         u32 ifindex, net::packet_view payload) {
         if (payload.length > net::datagram_capacity)
             return;
 
@@ -311,6 +289,9 @@ namespace astia::udp {
 
         value->source_host = source_host;
         value->source_port = source_port;
+        value->destination = destination;
+        value->spec_dst    = spec_dst;
+        value->ifindex     = ifindex;
         value->length      = payload.length;
 
         if (payload.length != 0 &&
@@ -328,7 +309,7 @@ namespace astia::udp {
             return;
         }
 
-        wake_one();
+        _waiters.wake(receive_event);
 
         if (_ready_notifier != nullptr)
             _ready_notifier(_ready_context);
@@ -373,129 +354,5 @@ namespace astia::udp {
         value->next = nullptr;
 
         return value;
-    }
-
-    socket::waiter* socket::acquire_waiter() {
-        core::spinlock_guard guard(_lock);
-
-        for (waiter& value : _waiters) {
-            if (value.refs != 0)
-                continue;
-
-            new (&value.done) core::completion<u8>();
-
-            value.next  = nullptr;
-            value.refs  = 1;
-            value.state = waiter_state::free;
-
-            return &value;
-        }
-
-        return nullptr;
-    }
-
-    bool socket::arm_waiter(waiter* value, core::completion<u8>* signal) {
-        core::spinlock_guard guard(_lock);
-
-        if (_head != nullptr)
-            return false;
-
-        value->next   = _waiting;
-        value->signal = signal;
-        _waiting      = value;
-        value->state  = waiter_state::waiting;
-
-        return true;
-    }
-
-    void socket::release_waiter(waiter* value) {
-        if (value == nullptr)
-            return;
-
-        core::spinlock_guard guard(_lock);
-
-        if (value->refs == 0)
-            return;
-
-        --value->refs;
-
-        if (value->refs != 0)
-            return;
-
-        if (value->state == waiter_state::waiting) {
-            waiter** link = &_waiting;
-
-            while (*link != nullptr) {
-                if (*link == value) {
-                    *link = value->next;
-
-                    break;
-                }
-
-                link = &(*link)->next;
-            }
-        }
-
-        value->next   = nullptr;
-        value->signal = &value->done;
-        value->state  = waiter_state::free;
-    }
-
-    void socket::wake_one() {
-        waiter* value = nullptr;
-
-        {
-            core::spinlock_guard guard(_lock);
-
-            if (_waiting == nullptr)
-                return;
-
-            value    = _waiting;
-            _waiting = value->next;
-
-            value->next  = nullptr;
-            value->state = waiter_state::delivering;
-
-            ++value->refs;
-        }
-
-        value->signal->complete_deferred(1);
-        release_waiter(value);
-    }
-
-    void socket::cancel_waiters() {
-        waiter* value = nullptr;
-
-        {
-            core::spinlock_guard guard(_lock);
-
-            value    = _waiting;
-            _waiting = nullptr;
-
-            for (waiter* cursor = value; cursor != nullptr; cursor = cursor->next) {
-                cursor->state = waiter_state::delivering;
-
-                ++cursor->refs;
-            }
-        }
-
-        while (value != nullptr) {
-            waiter* next = value->next;
-
-            value->next = nullptr;
-
-            value->signal->fail_deferred(error_t::ecanceled);
-            release_waiter(value);
-
-            value = next;
-        }
-    }
-
-    socket::wait_scope::wait_scope(socket& owner, waiter* value)
-        : _owner(&owner), _value(value) {}
-
-    socket::wait_scope::~wait_scope() {
-        if (_owner != nullptr)
-            _owner->release_waiter(_value);
     }
 } // namespace astia::udp

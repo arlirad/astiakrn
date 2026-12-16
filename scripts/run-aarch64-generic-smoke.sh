@@ -5,42 +5,58 @@
 # initrd in the generated DTB (and does not load one).  The smoke test
 # therefore supplies its own DTB with /chosen/linux,initrd-start/end and loads
 # the initrd through -device loader at the address it declares.
+#
+# The shared build/QEMU/marker plumbing comes from port-smoke-common.sh; this
+# wrapper only supplies the AArch64 machine arguments and the initrd fixture.
 set -Eeuo pipefail
 
-die() {
-    printf 'aarch64 generic userspace smoke: error: %s\n' "$*" >&2
-    exit 1
-}
+PORT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 
-root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-build="${ASTIA_AARCH64_GENERIC_BUILD:-${root}/build/aarch64-generic}"
-qemu="${QEMU:-qemu-system-aarch64}"
-cmake_bin="${CMAKE:-cmake}"
+PORT_NAME=aarch64-generic
+PORT_ARCH=aarch64
+PORT_PLATFORM=virt
+PORT_BOOT=virt
+PORT_TOOLCHAIN="${PORT_ROOT}/cmake/toolchain-aarch64-virt.cmake"
+PORT_BUILD_DIR="${PORT_ROOT}/build/aarch64-generic"
+PORT_TARGET=astiakrn
+PORT_LOG="${PORT_BUILD_DIR}/qemu-smoke.log"
+PORT_READELF="${READELF:-readelf}"
+PORT_QEMU="${QEMU:-qemu-system-aarch64}"
+PORT_TIMEOUT="${ASTIA_AARCH64_TIMEOUT:-30}"
+PORT_CMAKE="${CMAKE:-cmake}"
+PORT_CMAKE_GENERATOR=Ninja
+PORT_CMAKE_ARGS=(-DASTIA_AARCH64_GENERIC=ON)
+PORT_QEMU_ARGS=()
+PORT_PASS_MESSAGE='aarch64 generic userspace smoke: ok'
+PORT_QEMU_STRICT_EXIT=0
+
 cross_cc="${AARCH64_CC:-aarch64-linux-gnu-gcc}"
 dtc_bin="${DTC:-dtc}"
-toolchain="${root}/cmake/toolchain-aarch64-virt.cmake"
-timeout_seconds="${ASTIA_AARCH64_GENERIC_TIMEOUT:-30}"
 initrd_address=0x48000000
 
-for tool in "$cmake_bin" "$qemu" "$cross_cc" "$dtc_bin" cpio; do
+# Keep the pre-contract environment names working.
+if [[ -n "${ASTIA_AARCH64_GENERIC_BUILD:-}" ]]; then
+    ASTIA_AARCH64_KERNEL_BUILD="${ASTIA_AARCH64_KERNEL_BUILD:-${ASTIA_AARCH64_GENERIC_BUILD}}"
+fi
+if [[ -n "${ASTIA_AARCH64_GENERIC_TIMEOUT:-}" ]]; then
+    ASTIA_AARCH64_TIMEOUT="${ASTIA_AARCH64_TIMEOUT:-${ASTIA_AARCH64_GENERIC_TIMEOUT}}"
+fi
+
+# shellcheck source=port-smoke-common.sh
+source "${PORT_ROOT}/scripts/port-smoke-common.sh"
+
+PORT_IMAGE="${PORT_BUILD_DIR}/src/astiakrn"
+
+port_require_tools
+for tool in "$cross_cc" "$dtc_bin" cpio python3; do
     command -v "$tool" >/dev/null 2>&1 ||
-        die "required tool '$tool' is not available"
+        port_die "required tool '$tool' is not available"
 done
 
-[[ -f "$toolchain" ]] || die "missing toolchain file: $toolchain"
+port_configure
+port_build
 
-"$cmake_bin" -S "$root" -B "$build" -G Ninja \
-    -DCMAKE_TOOLCHAIN_FILE="$toolchain" \
-    -DARCH=aarch64 \
-    -DPLATFORM=virt \
-    -DBOOT=virt \
-    -DASTIA_AARCH64_GENERIC=ON \
-    -DASTIA_BUILD_TESTS=OFF \
-    -DCMAKE_BUILD_TYPE=Debug
-"$cmake_bin" --build "$build" --target astiakrn --parallel
-
-kernel="$build/src/astiakrn"
-[[ -f "$kernel" ]] || die "build did not produce $kernel"
+port_require_elf_class ELF64
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -83,7 +99,7 @@ initrd_end="$(printf '0x%x' $((initrd_address + initrd_size)))"
 
 # Start from QEMU's own DTB so the memory/GIC/console nodes match the machine
 # configuration, then declare the initrd the loader device places.
-"$qemu" \
+"$PORT_QEMU" \
     -machine "virt,secure=off,virtualization=off,gic-version=3,dumpdtb=$work/base.dtb" \
     -cpu cortex-a57 -m 256M -smp 4 -display none -monitor none -nic none
 "$dtc_bin" -I dtb -O dts -o "$work/base.dts" "$work/base.dtb" 2>/dev/null
@@ -106,23 +122,20 @@ Path(path).write_text(text[:at] + props + text[at:])
 PY
 "$dtc_bin" -I dts -O dtb -o "$work/initrd.dtb" "$work/base.dts" >/dev/null 2>&1
 
-timeout "$timeout_seconds" "$qemu" \
-    -machine virt,secure=off,virtualization=off,gic-version=3 \
-    -cpu cortex-a57 -m 256M -smp 4 \
-    -display none -monitor none -serial "file:$work/serial.log" \
-    -no-reboot -nic none \
-    -kernel "$kernel" \
-    -dtb "$work/initrd.dtb" \
-    -device "loader,file=$work/initrd.cpio,addr=$initrd_address,force-raw=on" \
-    >/dev/null 2>&1 || true
+PORT_LOG="$work/serial.log"
+PORT_QEMU_OUTPUT="$work/qemu.log"
+PORT_QEMU_ARGS=(
+    -machine virt,secure=off,virtualization=off,gic-version=3
+    -cpu cortex-a57 -m 256M -smp 4
+    -display none -monitor none -serial "file:$work/serial.log"
+    -no-reboot -nic none
+    -dtb "$work/initrd.dtb"
+    -device "loader,file=$work/initrd.cpio,addr=$initrd_address,force-raw=on"
+)
 
-grep -q 'init launched pid=1' "$work/serial.log" || {
-    tail -40 "$work/serial.log" >&2
-    die "init was not launched"
-}
-grep -q 'init exited pid=1 status=10752' "$work/serial.log" || {
-    tail -40 "$work/serial.log" >&2
-    die "init did not exit with TLS value 42"
-}
+port_run_qemu
 
-printf 'aarch64 generic userspace smoke: ok\n'
+port_require_pattern 'init launched pid=1'
+port_require_pattern 'init exited pid=1 status=10752'
+
+port_pass

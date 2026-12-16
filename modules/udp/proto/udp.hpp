@@ -32,16 +32,32 @@ namespace astia::udp {
         private:
         friend class socket;
 
-        /// Reserve `requested` (0 picks an ephemeral port).  Returns false
-        /// when the port is already taken or the ephemeral range is full.
-        bool reserve_port(u16 requested, u16& assigned);
+        /// Reserve `requested` (0 picks an ephemeral port).  With `reuse`
+        /// a port already shared by reuse bindings is joined; returns false
+        /// when the port is taken without sharing or the ephemeral range is
+        /// full.
+        bool reserve_port(u16 requested, bool reuse, u16& assigned);
+
+        /// Drop one user of `port`; the port frees with its last one.
+        /// The caller holds _lock.
+        void release_port_locked(u16 port);
 
         void dispatch(const net::protocol_packet& packet, const udp_header& header);
 
         core::spinlock _lock{};
         socket         _sockets[max_sockets]{};
         bool           _used[max_sockets]{};
-        u32            _ports[65536 / 32]{};
-        u16            _next_ephemeral = ephemeral_first;
+
+        /// One entry per bound port.  A port is shared only when every
+        /// binding on it asked for reuse (SO_REUSEADDR/SO_REUSEPORT).
+        struct port_binding {
+            bool used  = false;
+            bool reuse = false;
+            u16  port  = 0;
+            u16  users = 0;
+        };
+
+        port_binding _ports[max_sockets]{};
+        u16          _next_ephemeral = ephemeral_first;
     };
 } // namespace astia::udp

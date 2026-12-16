@@ -123,8 +123,28 @@ typedef struct astia_nlmsgerr {
     uint32_t original_length;
 } astia_nlmsgerr;
 
-/* Address for sendto()/recvfrom().  The kernel ignores pid/groups; replies
- * are queued on the sending socket. */
+/* Device events for devd.  ASTIA_NL_DEVD_EVENT is a kernel-pushed message in
+ * group ASTIA_NL_DEVD_GROUP; ASTIA_NL_DEVD_GET_DEVICES dumps the devices that
+ * currently have no driver.  Both bodies are astia_nl_device_event followed by
+ * attributes_length bytes of NUL-terminated "key=value" attributes. */
+#define ASTIA_NL_DEVD_EVENT 32
+#define ASTIA_NL_DEVD_GET_DEVICES 33
+
+/* Bit index in nl_groups: subscribe with (1u << ASTIA_NL_DEVD_GROUP). */
+#define ASTIA_NL_DEVD_GROUP 1
+
+enum {
+    ASTIA_NL_DEVICE_AVAILABLE = 1,
+};
+
+typedef struct astia_nl_device_event {
+    uint32_t kind;              /* ASTIA_NL_DEVICE_* */
+    uint32_t attributes_length; /* bytes of attributes that follow */
+} astia_nl_device_event;
+
+/* Address for sendto()/recvfrom().  pid is ignored; bind() reads nl_groups as
+ * the event-group mask (see ASTIA_NL_DEVD_GROUP).  Replies are queued on the
+ * sending socket. */
 typedef struct astia_sockaddr_nl {
     unsigned short nl_family;
     unsigned short nl_pad;

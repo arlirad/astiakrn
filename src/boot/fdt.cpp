@@ -135,7 +135,7 @@ namespace astia::boot::fdt {
 
                 const char* name = reinterpret_cast<const char*>(strings() + name_offset);
 
-                u32         length = 0;
+                u32 length = 0;
 
                 while (name_offset + length < strings_size_ && name[length] != '\0') {
                     ++length;
@@ -197,9 +197,9 @@ namespace astia::boot::fdt {
                     offset += 4;
 
                     if (token == token_begin_node) {
-                        const u8* name_start  = structure() + offset;
+                        const u8* name_start = structure() + offset;
 
-                        u32       name_length = 0;
+                        u32 name_length = 0;
 
                         while (offset + name_length < struct_size_ &&
                                name_start[name_length] != 0) {
@@ -324,7 +324,7 @@ namespace astia::boot::fdt {
                 // Exact names only: "#address-cells", "#size-cells".
                 const char* expected = is_address ? "#address-cells" : "#size-cells";
 
-                u32         index    = 0;
+                u32 index = 0;
 
                 while (expected[index] != '\0') {
                     if (name[index] != expected[index])

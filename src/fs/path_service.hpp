@@ -8,6 +8,7 @@ namespace astia::fs::path_service {
     long resolve_from(const char* root, const char* path, char* buffer, u32 capacity,
                       bool follow_final = true);
     core::task<long> resolve_from_async(const char* root, const char* path, char* buffer,
-                                        u32 capacity, bool follow_final = true);
+                                        u32 capacity, bool follow_final = true,
+                                        core::cltoken token = {});
     bool             within_root(const char* root, const char* path);
 }

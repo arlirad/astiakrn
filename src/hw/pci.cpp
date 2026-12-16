@@ -55,6 +55,16 @@ namespace astia::hw {
         return pci != nullptr && device().bdf == pci->device().bdf;
     }
 
+    void pci_device_info::describe(hw::device_attribute_sink& sink) const {
+        hw::device::describe(sink);
+
+        (void) sink.number("vendor", value_.vendor_id, 4);
+        (void) sink.number("device", value_.device_id, 4);
+        (void) sink.number("class", value_.class_code, 2);
+        (void) sink.number("subclass", value_.subclass, 2);
+        (void) sink.number("prog-if", value_.programming_interface, 2);
+    }
+
     namespace {
         constexpr u16 command_status_offset = 0x04;
         constexpr u16 header_offset         = 0x0e;
@@ -339,8 +349,11 @@ namespace astia::hw {
                      step < resource_limits::abi::pci_capability_count && pointer != 0;
                      ++step) {
                     if (pointer < 0x40 || pointer > 0xfc || (pointer & 3u) != 0 ||
-                        visited[pointer])
-                        return false;
+                        visited[pointer]) {
+                        logs::error("capability list invalid at %x", pointer);
+
+                        break;
+                    }
 
                     visited[pointer] = true;
 
@@ -348,8 +361,11 @@ namespace astia::hw {
                     u8 next = 0;
 
                     if (!read_byte(device.bdf, pointer, id) ||
-                        !read_byte(device.bdf, static_cast<u16>(pointer + 1), next))
-                        return false;
+                        !read_byte(device.bdf, static_cast<u16>(pointer + 1), next)) {
+                        logs::error("capability list read failed at %x", pointer);
+
+                        break;
+                    }
 
                     if (device.capability_count <
                         resource_limits::abi::pci_capability_count)
@@ -369,13 +385,20 @@ namespace astia::hw {
                  step < resource_limits::abi::pci_extended_capability_count &&
                  offset != 0;
                  ++step) {
-                if (offset < ext_cap_start || offset > ext_cap_end || (offset & 3u) != 0)
-                    return false;
+                if (offset < ext_cap_start || offset > ext_cap_end ||
+                    (offset & 3u) != 0) {
+                    logs::error("extended capability list invalid at %x", offset);
+
+                    break;
+                }
 
                 const u32 slot = (offset - ext_cap_start) / 4;
 
-                if (visited[slot])
-                    return false;
+                if (visited[slot]) {
+                    logs::error("extended capability list loops at %x", offset);
+
+                    break;
+                }
 
                 visited[slot] = true;
 
@@ -459,6 +482,7 @@ namespace astia::hw {
             result.command            = static_cast<u16>(command_status);
             result.status             = static_cast<u16>(command_status >> 16);
             result.bus_master_enabled = (result.command & command_bus_master) != 0;
+            result.memory_enabled     = (result.command & command_memory) != 0;
 
             return describe_bars(result) && describe_caps(result);
         }
@@ -666,8 +690,12 @@ namespace astia::hw {
 
                     ++found;
 
-                    mm::shptr<hw::device_info> candidate =
-                        mm::shptr<hw::device_info>::borrowed(added.get());
+                    // Owning, not borrowed: a device waiting for a driver
+                    // is kept by a weak reference, which can only track the
+                    // lifetime of a real control block.
+                    mm::shptr<hw::device_info> candidate(
+                        static_cast<mm::shptr<pci_device_info>&&>(added));
+
                     hw::device_handle handle{};
 
                     (void) co_await drivers().bind_device(
@@ -770,6 +798,32 @@ namespace astia::hw {
         return true;
     }
 
+    bool pci_enable_memory(pci_device& device) {
+        u16 command = 0;
+
+        if (!read_word(device.bdf, command_status_offset, command))
+            return false;
+
+        if ((command & command_memory) != 0)
+            return true;
+
+        command = static_cast<u16>(command | command_memory);
+
+        if (!write_word_raw(device.bdf, command_status_offset, command, false))
+            return false;
+
+        u16 observed = 0;
+
+        if (!read_word(device.bdf, command_status_offset, observed) ||
+            (observed & command_memory) == 0)
+            return false;
+
+        device.command        = observed;
+        device.memory_enabled = true;
+
+        return true;
+    }
+
     bool pci_enable_bus_master(pci_device& device) {
         u16 command = 0;
 
@@ -858,6 +912,12 @@ namespace astia::hw {
             device.bars[index].io || !device.bars[index].present ||
             device.bars[index].probe_failed || device.bars[index].mapped_valid ||
             mmio_map == nullptr)
+            return false;
+
+        // A mapped BAR is useless while memory decoding is off: firmware
+        // only enables it for devices it drives itself, and every other
+        // device would read zeros from its registers.
+        if (!pci_enable_memory(device))
             return false;
 
         if (!reserve_resource(device, index))

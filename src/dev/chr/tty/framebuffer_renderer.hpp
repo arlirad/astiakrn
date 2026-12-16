@@ -23,6 +23,15 @@ namespace astia::dev {
 
         bool write_byte(u8 byte);
 
+        /// Whether this renderer owns the visible screen.  A hidden renderer
+        /// keeps its cell grid up to date but writes no pixels; showing it
+        /// repaints the whole screen from the grid.
+        void set_visible(bool visible);
+
+        bool visible() const {
+            return _visible;
+        }
+
         bool ready() const {
             return _pixels != nullptr;
         }
@@ -123,6 +132,8 @@ namespace astia::dev {
         u8              _foreground           = 7;
         u8              _background           = 0;
         bool            _cursor_drawn         = false;
+        bool            _wrap_pending         = false;
+        bool            _visible              = true;
         bool            _cursor_visible       = true;
         u32             _scroll_top           = 0;
         u32             _scroll_bottom        = 0;

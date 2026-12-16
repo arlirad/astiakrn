@@ -1141,7 +1141,8 @@ namespace astia::fat {
 
     core::task<mm::shptr<fs::open_file>>
     mount::open_impl(const char* path, u32 flags, u64 expected, bool verified,
-                     const fs::creation_attributes* attributes, long* error) {
+                     const fs::creation_attributes* attributes, long* error,
+                     core::cltoken token) {
         if (path == nullptr || path[0] != '/')
             co_return mm::shptr<fs::open_file>{};
 
@@ -1153,7 +1154,7 @@ namespace astia::fat {
 
         node_record node;
 
-        const long found = co_await checked(lookup_async(path, node, {}));
+        const long found = co_await checked(lookup_async(path, node, token));
 
         if (found == 0) {
             if ((flags & ASTIA_AIO_O_CREAT) != 0 && (flags & ASTIA_AIO_O_EXCL) != 0) {
@@ -1287,31 +1288,36 @@ namespace astia::fat {
     }
 
     core::task<mm::shptr<fs::open_file>> mount::open(const char* path, u32 flags,
-                                                     long* error) {
-        co_return co_await checked(open_impl(path, flags, 0, false, nullptr, error));
+                                                     long* error, core::cltoken token) {
+        co_return co_await checked(
+            open_impl(path, flags, 0, false, nullptr, error, token));
     }
 
     core::task<mm::shptr<fs::open_file>> mount::open_verified(const char* path, u32 flags,
-                                                              u64 inode, long* error) {
-        co_return co_await checked(open_impl(path, flags, inode, true, nullptr, error));
+                                                              u64 inode, long* error,
+                                                              core::cltoken token) {
+        co_return co_await checked(
+            open_impl(path, flags, inode, true, nullptr, error, token));
     }
 
     core::task<mm::shptr<fs::open_file>>
     mount::open_creating(const char* path, u32 flags,
-                         const fs::creation_attributes& attributes, long* error) {
-        co_return co_await checked(open_impl(path, flags, 0, false, &attributes, error));
+                         const fs::creation_attributes& attributes, long* error,
+                         core::cltoken token) {
+        co_return co_await checked(
+            open_impl(path, flags, 0, false, &attributes, error, token));
     }
 
     core::task<mm::shptr<fs::open_file>>
     mount::open_creating_verified(const char* path, u32 flags, u64 inode,
-                                  const fs::creation_attributes& attributes,
-                                  long*                          error) {
+                                  const fs::creation_attributes& attributes, long* error,
+                                  core::cltoken token) {
         co_return co_await checked(
-            open_impl(path, flags, inode, true, &attributes, error));
+            open_impl(path, flags, inode, true, &attributes, error, token));
     }
 
     mm::shptr<fs::open_file> mount::open_sync(const char* path, u32 flags, long* error) {
-        auto result = run_io(open_impl(path, flags, 0, false, nullptr, error));
+        auto result = run_io(open_impl(path, flags, 0, false, nullptr, error, {}));
 
         return result ? result.value : mm::shptr<fs::open_file>{};
     }
@@ -1372,8 +1378,8 @@ namespace astia::fat {
     }
 
     core::task<long> mount::read_directory(const char* path, u64 index, char* name,
-                                           u32 capacity, fs::file_type* type,
-                                           u64* inode) {
+                                           u32 capacity, fs::file_type* type, u64* inode,
+                                           core::cltoken token) {
         auto lock_permit = co_await _mutation_lock.lock();
         if (!lock_permit)
             co_return -EIO;
@@ -1382,16 +1388,16 @@ namespace astia::fat {
 
         node_record node;
 
-        if (co_await checked(lookup_async(path, node, {})) < 0)
+        if (co_await checked(lookup_async(path, node, token)) < 0)
             co_return -ENOENT;
 
         co_return co_await checked(
-            read_directory_at_async(node, index, name, capacity, type, inode, {}));
+            read_directory_at_async(node, index, name, capacity, type, inode, token));
     }
 
     core::task<long> mount::read_directory_node(u64 inode, u64 index, char* name,
                                                 u32 capacity, fs::file_type* type,
-                                                u64* out_inode) {
+                                                u64* out_inode, core::cltoken token) {
         auto lock_permit = co_await _mutation_lock.lock();
         if (!lock_permit)
             co_return -EIO;
@@ -1403,7 +1409,7 @@ namespace astia::fat {
         node_record node = directory_node(cluster);
 
         co_return co_await checked(
-            read_directory_at_async(node, index, name, capacity, type, out_inode, {}));
+            read_directory_at_async(node, index, name, capacity, type, out_inode, token));
     }
 
     long mount::read_directory_sync(const char* path, u64 index, char* name, u32 capacity,
@@ -1413,7 +1419,8 @@ namespace astia::fat {
         return result ? result.value : error_errno(result.error);
     }
 
-    core::task<fs::file_type> mount::node_type(const char* path) const {
+    core::task<fs::file_type> mount::node_type(const char*   path,
+                                               core::cltoken token) const {
         auto lock_permit = co_await _mutation_lock.lock();
         if (!lock_permit)
             co_return fs::directory_unknown;
@@ -1422,13 +1429,14 @@ namespace astia::fat {
 
         node_record node;
 
-        if (co_await checked(lookup_async(path, node, {})) < 0)
+        if (co_await checked(lookup_async(path, node, token)) < 0)
             co_return fs::directory_unknown;
 
         co_return vfs_type(node);
     }
 
-    core::task<long> mount::node_info(const char* path, fs::node_metadata& info) const {
+    core::task<long> mount::node_info(const char* path, fs::node_metadata& info,
+                                      core::cltoken token) const {
         auto lock_permit = co_await _mutation_lock.lock();
         if (!lock_permit)
             co_return -EIO;
@@ -1437,7 +1445,7 @@ namespace astia::fat {
 
         node_record node;
 
-        if (co_await checked(lookup_async(path, node, {})) < 0)
+        if (co_await checked(lookup_async(path, node, token)) < 0)
             co_return -ENOENT;
 
         info.type       = vfs_type(node);
@@ -1452,11 +1460,12 @@ namespace astia::fat {
         co_return 0;
     }
 
-    core::task<long> mount::read_symlink(const char* path, char* buffer,
-                                         u32 capacity) const {
+    core::task<long> mount::read_symlink(const char* path, char* buffer, u32 capacity,
+                                         core::cltoken token) const {
         (void) path;
         (void) buffer;
         (void) capacity;
+        (void) token;
 
         // FAT has no symbolic links.
         co_return -EINVAL;
@@ -1703,14 +1712,15 @@ namespace astia::fat {
     }
 
     core::task<long> mount::mkdir(const char*                    path,
-                                  const fs::creation_attributes& attributes) {
+                                  const fs::creation_attributes& attributes,
+                                  core::cltoken                  token) {
         auto lock_permit = co_await _mutation_lock.lock();
         if (!lock_permit)
             co_return -EIO;
 
         mutation_guard guard{_mutation_lock, lock_permit.value};
 
-        co_return co_await checked(mkdir_impl(path, attributes, {}));
+        co_return co_await checked(mkdir_impl(path, attributes, token));
     }
 
     long mount::mkdir_sync(const char* path, const fs::creation_attributes& attributes) {
@@ -1764,24 +1774,26 @@ namespace astia::fat {
         co_return 0;
     }
 
-    core::task<long> mount::unlink(const char* path, bool directory) {
+    core::task<long> mount::unlink(const char* path, bool directory,
+                                   core::cltoken token) {
         auto lock_permit = co_await _mutation_lock.lock();
         if (!lock_permit)
             co_return -EIO;
 
         mutation_guard guard{_mutation_lock, lock_permit.value};
 
-        co_return co_await checked(unlink_impl(path, directory, 0, false, {}));
+        co_return co_await checked(unlink_impl(path, directory, 0, false, token));
     }
 
-    core::task<long> mount::unlink_verified(const char* path, bool directory, u64 inode) {
+    core::task<long> mount::unlink_verified(const char* path, bool directory, u64 inode,
+                                            core::cltoken token) {
         auto lock_permit = co_await _mutation_lock.lock();
         if (!lock_permit)
             co_return -EIO;
 
         mutation_guard guard{_mutation_lock, lock_permit.value};
 
-        co_return co_await checked(unlink_impl(path, directory, inode, true, {}));
+        co_return co_await checked(unlink_impl(path, directory, inode, true, token));
     }
 
     long mount::unlink_sync(const char* path, bool directory) {
@@ -1927,25 +1939,26 @@ namespace astia::fat {
         co_return 0;
     }
 
-    core::task<long> mount::rename(const char* old_path, const char* new_path) {
+    core::task<long> mount::rename(const char* old_path, const char* new_path,
+                                   core::cltoken token) {
         auto lock_permit = co_await _mutation_lock.lock();
         if (!lock_permit)
             co_return -EIO;
 
         mutation_guard guard{_mutation_lock, lock_permit.value};
 
-        co_return co_await checked(rename_impl(old_path, new_path, 0, false, {}));
+        co_return co_await checked(rename_impl(old_path, new_path, 0, false, token));
     }
 
     core::task<long> mount::rename_verified(const char* old_path, const char* new_path,
-                                            u64 inode) {
+                                            u64 inode, core::cltoken token) {
         auto lock_permit = co_await _mutation_lock.lock();
         if (!lock_permit)
             co_return -EIO;
 
         mutation_guard guard{_mutation_lock, lock_permit.value};
 
-        co_return co_await checked(rename_impl(old_path, new_path, inode, true, {}));
+        co_return co_await checked(rename_impl(old_path, new_path, inode, true, token));
     }
 
     long mount::rename_sync(const char* old_path, const char* new_path) {
@@ -1978,14 +1991,15 @@ namespace astia::fat {
         co_return co_await checked(write_node_async(node, token));
     }
 
-    core::task<long> mount::chmod(const char* path, fs::file_permissions permissions) {
+    core::task<long> mount::chmod(const char* path, fs::file_permissions permissions,
+                                  core::cltoken token) {
         auto lock_permit = co_await _mutation_lock.lock();
         if (!lock_permit)
             co_return -EIO;
 
         mutation_guard guard{_mutation_lock, lock_permit.value};
 
-        co_return co_await checked(chmod_impl(path, 0, false, permissions, {}));
+        co_return co_await checked(chmod_impl(path, 0, false, permissions, token));
     }
 
     core::task<long> mount::chown_impl(const char* path, u64 expected, bool verified,
@@ -2006,14 +2020,15 @@ namespace astia::fat {
         co_return 0;
     }
 
-    core::task<long> mount::chown(const char* path, uid_t uid, gid_t gid) {
+    core::task<long> mount::chown(const char* path, uid_t uid, gid_t gid,
+                                  core::cltoken token) {
         auto lock_permit = co_await _mutation_lock.lock();
         if (!lock_permit)
             co_return -EIO;
 
         mutation_guard guard{_mutation_lock, lock_permit.value};
 
-        co_return co_await checked(chown_impl(path, 0, false, uid, gid, {}));
+        co_return co_await checked(chown_impl(path, 0, false, uid, gid, token));
     }
 
     filesystem& type() {

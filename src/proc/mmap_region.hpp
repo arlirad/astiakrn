@@ -140,7 +140,11 @@ namespace astia::proc {
         bool stack     = false;
         /// A lazy region whose untouched pages fault in zeroed on first
         /// access; kept on the VMA so clones inherit the same behaviour.
-        bool             demand_zero  = false;
+        bool demand_zero = false;
+        /// The range past the end of the mapped file.  Its address space is
+        /// reserved, no PTE is installed, and an access faults with SIGBUS
+        /// instead of materialising a zero page.
+        bool             beyond_eof   = false;
         usz              mapped_pages = 0;
         bool             holds_ref    = false;
         mm::phys_region* backing      = nullptr;

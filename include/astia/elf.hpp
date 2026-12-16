@@ -33,20 +33,17 @@ namespace astia::elf::loader {
     /// Number of bytes in the ELF identification array.
     inline constexpr usz elf_ident_size = 16;
 
-    /// Fixed caps used by the loader's stack-backed metadata tables. Real
-    /// modules built as C++20 coroutines carry many COMDAT function sections;
-    /// a task-shaped entry can take a hardware driver past 320 headers. The
-    /// shared PCI BAR owner adds one COMDAT group per inline method, so the
-    /// NVMe driver needs headroom above 640.
+    /// Sanity cap on the ELF section count. Real modules built as C++20
+    /// coroutines carry many COMDAT function sections; a task-shaped entry can
+    /// take a hardware driver past 320 headers. The shared PCI BAR owner adds
+    /// one COMDAT group per inline method, so the NVMe driver needs headroom
+    /// above 640 (`nvme.km` currently uses 800).
     ///
-    /// Policy for `max_sections`: the cap stays fixed rather than proportional
-    /// to the module size, because the loader keeps one pointer per section on
-    /// the stack and a sized cap makes the failure identical everywhere. Keep
-    /// at least 15% headroom above the largest shipped module; `nvme-msix.km`
-    /// currently uses 644 of 768. A module over the cap is rejected with a
-    /// named diagnostic: trim sections (merge COMDAT groups, drop unused inline
-    /// helpers) or raise the cap deliberately with the measured section count.
-    inline constexpr usz max_sections           = 768;
+    /// The loader's per-section base table is allocated through the image's
+    /// map/unmap contract and sized by the image, so this cap is not a stack
+    /// budget: `e_shnum` is a 16-bit field, making 65536 effectively unlimited
+    /// while still rejecting a malformed header early with a named diagnostic.
+    inline constexpr usz max_sections           = 65536;
     inline constexpr usz max_program_headers    = 64;
     inline constexpr usz max_init_array_entries = 64;
 

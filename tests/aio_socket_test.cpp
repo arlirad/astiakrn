@@ -284,7 +284,7 @@ namespace {
         }
 
         astia::core::task<astia::mm::shptr<astia::fs::file>>
-        create(astia::core::cltoken) override {
+        create(astia::u32, astia::core::cltoken) override {
             auto handle = aio_test::make_open_file(new aio_test::fake_file);
 
             co_return handle->parent();
@@ -361,7 +361,8 @@ namespace {
 
         astia::core::task<i64> sendmsg(astia::span<const u8>, const astia_sockaddr*,
                                        const astia::mm::shptr<astia::fs::unix_control>&,
-                                       astia::core::cltoken, bool) override {
+                                       const astia::fs::ip_pktinfo&, astia::core::cltoken,
+                                       bool) override {
             co_return -EOPNOTSUPP;
         }
 
@@ -624,7 +625,7 @@ ASTIA_TEST(socketer_registry_unregister_waits_for_retained_handle) {
     // factory and its module image.
     ASTIA_CHECK(!finished.load(std::memory_order_acquire));
 
-    auto created = held->create();
+    auto created = held->create(0);
 
     created.resume();
     ASTIA_CHECK(created.done());

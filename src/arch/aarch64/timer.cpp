@@ -40,6 +40,20 @@ namespace astia::arch::aarch64::timer {
         /// Comparator value of the next periodic expiry.  Re-arming advances
         /// it by exactly one period, so handler latency never accumulates.
         u64 next_compare = 0;
+
+        /// Next parked-operation deadline, or 0 when none is armed.  It can
+        /// be earlier than the periodic tick; the comparator takes the min.
+        u64 event_compare = 0;
+
+        void program_compare() {
+            u64 compare = next_compare;
+
+            if (event_compare != 0 && (compare == 0 || event_compare < compare))
+                compare = event_compare;
+
+            if (compare != 0)
+                write_compare(compare);
+        }
     } // namespace
 
     const char* describe(error value) {
@@ -74,7 +88,7 @@ namespace astia::arch::aarch64::timer {
         }
 
         write_control(ctl_disabled_masked);
-        write_compare(next_compare);
+        program_compare();
         write_control(ctl_enable);
 
         control = read_control();
@@ -119,7 +133,8 @@ namespace astia::arch::aarch64::timer {
         write_control(ctl_disabled_masked);
         write_tval(tval_max_positive);
 
-        next_compare = 0;
+        next_compare  = 0;
+        event_compare = 0;
     }
 
     u32 read_control() {
@@ -145,6 +160,30 @@ namespace astia::arch::aarch64::timer {
             return 0;
 
         return static_cast<u32>((nanoseconds_per_second + frequency - 1) / frequency);
+    }
+
+    void arm_next_event(u64 deadline_ns) {
+        const u32 frequency = read_frequency();
+        if (frequency == 0)
+            return;
+
+        const u64 now_count = read_count();
+
+        u64 target = 0;
+
+        if (deadline_ns != 0)
+            target = (deadline_ns / nanoseconds_per_second) * frequency +
+                     ((deadline_ns % nanoseconds_per_second) * frequency) /
+                         nanoseconds_per_second;
+
+        const bool pending = event_compare > now_count;
+
+        if (target == 0)
+            event_compare = 0;
+        else if (!pending || target < event_compare)
+            event_compare = target;
+
+        program_compare();
     }
 
     u64 now_ms() {

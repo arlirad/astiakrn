@@ -319,3 +319,45 @@ namespace astia::log {
         detail::flush_console();
     }
 } // namespace astia::log
+
+#if defined(ASTIA_LOCK_DIAGNOSTICS)
+namespace astia::core {
+    void report_slow_spinlock(const void* lock, u32 cpu, u64 held_ns) {
+        // Runs at the release point of any spinlock, so it must stay
+        // lock-free itself: format by hand and write straight to the console.
+        char line[96];
+        u32  used = 0;
+
+        auto append = [&](const char* text) {
+            while (*text != '\0' && used + 1 < sizeof line) {
+                line[used++] = *text++;
+            }
+        };
+        auto append_number = [&](u64 value) {
+            char digits[20];
+            u32  count = 0;
+
+            do {
+                digits[count++] = static_cast<char>('0' + value % 10);
+                value /= 10;
+            } while (value != 0);
+
+            while (count > 0 && used + 1 < sizeof line) {
+                line[used++] = digits[--count];
+            }
+        };
+
+        append("SLOW LOCK cpu=");
+        append_number(cpu);
+        append(" held_us=");
+        append_number(held_ns / 1000);
+        append(" lock=");
+        append_number(reinterpret_cast<u64>(lock));
+        append("\n");
+
+        for (u32 index = 0; index < used; ++index) {
+            (void) astia::dev::console_putc(static_cast<u8>(line[index]));
+        }
+    }
+} // namespace astia::core
+#endif

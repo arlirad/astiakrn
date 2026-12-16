@@ -22,7 +22,25 @@ namespace astia::dev {
         owner_release_hook = release;
     }
 
+    core::task<i64> device_file::sync(core::cltoken) {
+        device* value = begin_operation();
+        if (value == nullptr)
+            co_return -ENODEV;
+
+        const long result = value->flush();
+
+        end_operation();
+
+        co_return result;
+    }
+
     device_file::~device_file() {
+        // Last close: give the device a chance to write back buffered data
+        // before its object can go away.
+        if (owner_ &&
+            !astia::atomic_ref<bool>(detached_).load(astia::memory_order::acquire))
+            (void) owner_->flush();
+
         // The device object may be the last reference to module-instantiated
         // code; destroy it while the image reference is still held.
         owner_ = {};
@@ -206,7 +224,7 @@ namespace astia::dev {
 
     void device_file::cancel(io::request& request) {
         untrack_request(request);
-        file::cancel(request);
+        _target_pending.cancel(request);
     }
 
     u32 device_file::pending_requests() const {
@@ -237,14 +255,141 @@ namespace astia::dev {
         notify_quiescent();
     }
 
+    blk::physical_location device_file::locate(u64 offset) const {
+        device* value = device_instance();
+
+        if (value == nullptr || (value->flags() & dv_block) == 0)
+            return {};
+
+        return static_cast<blk::blkdev*>(value)->locate(offset);
+    }
+
     core::task<i64> device_file::readv(span<const fs::buffer> buffers, u64 offset,
                                        core::cltoken token, bool nonblock) {
-        return submit_readv(buffers, offset, token, nonblock);
+        device* value = begin_operation();
+        if (value == nullptr)
+            co_return -ENODEV;
+
+        i64 total = 0;
+
+        if ((value->flags() & dv_block) != 0) {
+            auto& block_device = *static_cast<blk::blkdev*>(value);
+
+            for (usz i = 0; i < buffers.size(); ++i) {
+                const fs::buffer& entry = buffers[i];
+
+                if (entry.length == 0)
+                    continue;
+
+                const u64 position = offset + static_cast<u64>(total);
+
+                const blk::physical_location where = block_device.locate(position);
+
+                if (where.device == nullptr) {
+                    if (total == 0)
+                        total = -EINVAL;
+
+                    break;
+                }
+
+                auto adapter = blk::cache::shared().for_device(*this, position);
+
+                auto result = co_await adapter.read(
+                    entry.data, static_cast<u32>(entry.length), token);
+
+                if (!result) {
+                    if (total == 0)
+                        total = error_errno(result.error);
+
+                    break;
+                }
+
+                if (result.value < 0) {
+                    if (total == 0)
+                        total = result.value;
+
+                    break;
+                }
+
+                total += result.value;
+
+                if (static_cast<usz>(result.value) < entry.length)
+                    break;
+            }
+        }
+        else {
+            auto result = co_await submit_readv(buffers, offset, token, nonblock);
+
+            total = result ? result.value : error_errno(result.error);
+        }
+
+        end_operation();
+
+        co_return total;
     }
 
     core::task<i64> device_file::writev(span<const fs::buffer> buffers, u64 offset,
                                         core::cltoken token, bool nonblock) {
-        return submit_writev(buffers, offset, token, nonblock);
+        device* value = begin_operation();
+        if (value == nullptr)
+            co_return -ENODEV;
+
+        i64 total = 0;
+
+        if ((value->flags() & dv_block) != 0) {
+            auto& block_device = *static_cast<blk::blkdev*>(value);
+
+            for (usz i = 0; i < buffers.size(); ++i) {
+                const fs::buffer& entry = buffers[i];
+
+                if (entry.length == 0)
+                    continue;
+
+                const u64 position = offset + static_cast<u64>(total);
+
+                const blk::physical_location where = block_device.locate(position);
+
+                if (where.device == nullptr) {
+                    if (total == 0)
+                        total = -EINVAL;
+
+                    break;
+                }
+
+                auto adapter = blk::cache::shared().for_device(*this, position);
+
+                auto result = co_await adapter.write(
+                    entry.data, static_cast<u32>(entry.length), token);
+
+                if (!result) {
+                    if (total == 0)
+                        total = error_errno(result.error);
+
+                    break;
+                }
+
+                if (result.value < 0) {
+                    if (total == 0)
+                        total = result.value;
+
+                    break;
+                }
+
+                total += result.value;
+
+                if (static_cast<usz>(result.value) < entry.length)
+                    break;
+            }
+        }
+        else {
+            auto result = co_await submit_writev(buffers, offset, token, nonblock);
+
+            total = result ? result.value : error_errno(result.error);
+        }
+
+        end_operation();
+
+        co_return total;
     }
 
     long device_file::submit(io::request& request) {
@@ -361,7 +506,6 @@ namespace astia::dev {
     mm::shptr<device_file> make_device_file(const mm::shptr<device>& device,
                                             hw::owner_id             owner) {
         auto file = mm::share<device_file>(device);
-
         if (!file)
             return {};
 

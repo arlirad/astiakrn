@@ -1,5 +1,7 @@
 #include "scancode.hpp"
 
+#include "mapping.hpp"
+
 namespace astia::ps2 {
     namespace {
         constexpr u8 prefix_break    = 0xF0;
@@ -244,6 +246,12 @@ namespace astia::ps2 {
                 return key::none;
             }
         }
+
+        /// Unwraps the shared mapper into the event stream's vocabulary: an
+        /// unsupported scan code is key::none, not an error.
+        key map_code(set2_code code) {
+            return mapper<key, set2_code>::from(code).value_or(key::none);
+        }
     } // namespace
 
     void set2_decoder::reset() {
@@ -281,14 +289,14 @@ namespace astia::ps2 {
             if (byte == prefix_extended || byte == prefix_pause || byte == prefix_break)
                 return handle_prefix(byte);
 
-            return {decode_normal(byte), true};
+            return {map_code({byte, false}), true};
         case state::break_code:
             if (byte == prefix_extended || byte == prefix_pause || byte == prefix_break)
                 return handle_prefix(byte);
 
             _state = state::normal;
 
-            return {decode_normal(byte), false};
+            return {map_code({byte, false}), false};
         case state::extended:
             if (byte == prefix_break) {
                 _state = state::extended_break;
@@ -300,7 +308,7 @@ namespace astia::ps2 {
 
             _state = state::normal;
 
-            return {decode_extended(byte), true};
+            return {map_code({byte, true}), true};
         case state::extended_break:
             if (byte == prefix_extended || byte == prefix_pause)
                 return handle_prefix(byte);
@@ -313,7 +321,7 @@ namespace astia::ps2 {
 
             _state = state::normal;
 
-            return {decode_extended(byte), false};
+            return {map_code({byte, true}), false};
         case state::pause:
             if (byte == pause_tail[_pause_index]) {
                 ++_pause_index;
@@ -334,3 +342,15 @@ namespace astia::ps2 {
         return {};
     }
 } // namespace astia::ps2
+
+namespace astia {
+    optional<input::key> mapper<input::key, ps2::set2_code>::from(ps2::set2_code code) {
+        const input::key mapped = code.extended ? ps2::decode_extended(code.value)
+                                                : ps2::decode_normal(code.value);
+
+        if (mapped == input::key::none)
+            return {};
+
+        return mapped;
+    }
+} // namespace astia

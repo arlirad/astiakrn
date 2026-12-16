@@ -23,4 +23,7 @@ namespace astia::arch {
     /// Raw platform wall clock (one value that changes across boots), or
     /// false when the platform exposes no readable clock yet.
     bool wall_clock(u64& stamp);
+
+    /// Store `stamp` in the platform wall clock, if it can be written.
+    bool set_wall_clock(u64 stamp);
 } // namespace astia::arch

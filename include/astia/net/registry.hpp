@@ -7,6 +7,8 @@
 #include <astia/rcu/vector.hpp>
 
 namespace astia::net {
+    class link;
+
     /// Non-owning interface table.
     ///
     /// Writers serialize the whole membership check plus insert/remove under
@@ -48,6 +50,19 @@ namespace astia::net {
             u32 index_of(const netdev& device) const {
                 for (u32 index = 0; index < _view.size(); ++index) {
                     if (_view.at(index).value.get() == &device)
+                        return index + 1;
+                }
+
+                return 0;
+            }
+
+            /// One-based index of the device owning `value`, 0 when the
+            /// link is not registered (a test link, or a detached device).
+            u32 index_of(const link& value) const {
+                for (u32 index = 0; index < _view.size(); ++index) {
+                    const netdev* device = _view.at(index).value.get();
+
+                    if (device != nullptr && device->attached() == &value)
                         return index + 1;
                 }
 
@@ -129,6 +144,11 @@ namespace astia::net {
         /// One-based interface index used on the wire, 0 when absent.
         u32 index_of(const netdev& device) const {
             return reader(*this).index_of(device);
+        }
+
+        /// One-based index of the device owning `value`, 0 when absent.
+        u32 index_of(const link& value) const {
+            return reader(*this).index_of(value);
         }
 
         private:
