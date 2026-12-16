@@ -9,7 +9,3 @@ STACK_SIZE   = 0x10000;
 VECTOR_ALIGN = 64;
 
 INCLUDE port-common.ld
-
-/* The shared layout has no architecture-specific data symbols; RISC-V code
-   built with linker relaxation needs the small-data anchor. */
-__global_pointer$ = __data_start + 0x800;
