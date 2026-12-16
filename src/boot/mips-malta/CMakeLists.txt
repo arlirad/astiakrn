@@ -29,3 +29,26 @@ set_target_properties(astia_mips_bringup PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/src"
         LINK_DEPENDS "${ASTIA_LINKER_SCRIPT}"
 )
+
+# Generic kernel graph entry.  start.S enters astia_mips_early_main with the
+# Malta/YAMON handoff; this library parses it, builds the boot info, registers
+# the port init steps, and calls kmain_entry.
+if (ASTIA_MIPS_GENERIC)
+    add_library(boot_mips_malta STATIC
+            generic_boot.cpp
+            init_steps.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/../init.cpp
+    )
+
+    target_include_directories(boot_mips_malta PUBLIC
+            ${ASTIA_KERNEL_SOURCE_DIR}/include
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/dev
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/mips-malta
+    )
+
+    target_include_directories(boot_mips_malta PRIVATE
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/mips
+    )
+
+    target_link_libraries(boot_mips_malta PUBLIC libcore hw_serial)
+endif ()

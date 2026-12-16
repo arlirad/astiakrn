@@ -298,11 +298,18 @@ ASTIA_STATIC_ASSERT(sizeof(astia_dirent) == 272, "dirent ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_iovec) == 16, "iovec ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_stat) == 128, "stat ABI");
 ASTIA_STATIC_ASSERT(offsetof(astia_stat, rdev) == 96, "stat rdev ABI");
+/* The userspace ABI structs depend on the pointer width.  The 32-bit MIPS
+ * ABI is not frozen yet (M2b), so only the 64-bit layout is asserted today;
+ * revisit these with the O32 ABI decision. */
+#if !defined(__mips__) || UINTPTR_MAX == UINT64_MAX
 ASTIA_STATIC_ASSERT(sizeof(astia_spawn) == 40, "spawn ABI");
+#endif
 ASTIA_STATIC_ASSERT(sizeof(astia_sockaddr) == 128, "sockaddr ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_cmsghdr) == 16, "cmsghdr ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_in_pktinfo) == 12, "in_pktinfo ABI");
+#if !defined(__mips__) || UINTPTR_MAX == UINT64_MAX
 ASTIA_STATIC_ASSERT(sizeof(astia_msghdr) == 32, "msghdr ABI");
+#endif
 ASTIA_STATIC_ASSERT(sizeof(astia_reg_buf) == 16, "reg_buf ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_rings) == 64, "rings header ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_sq_ring) == 128, "sq ring ABI");

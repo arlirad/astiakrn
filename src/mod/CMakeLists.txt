@@ -11,6 +11,11 @@ endif ()
 
 set(ASTIA_DEVFS_MODULE_BLOB ${CMAKE_CURRENT_BINARY_DIR}/devfs_resident_blob.cpp)
 
+# The resident module is kernel code: compile it with the same target flags
+# as the kernel so a cross build does not compile it for the host.  The
+# toolchain's flags live in CMAKE_CXX_FLAGS as one string, so split them.
+separate_arguments(_astia_mod_cxx_flags NATIVE_COMMAND "${CMAKE_CXX_FLAGS}")
+
 # The resident devfs is a module from the integration tree.  A bare kernel
 # checkout has no modules/, so link an empty image instead and let the
 # integration build provide the real one.
@@ -20,6 +25,7 @@ if(EXISTS "${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp")
     add_custom_command(
             OUTPUT ${ASTIA_DEVFS_MODULE_OBJECT}
             COMMAND ${CMAKE_CXX_COMPILER}
+                    ${_astia_mod_cxx_flags}
                     -std=c++20 -ffreestanding -fno-builtin -fno-pic -fno-pie
                     -fno-exceptions -fno-rtti -fno-threadsafe-statics
                     -fno-stack-protector -fno-omit-frame-pointer
@@ -27,7 +33,6 @@ if(EXISTS "${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp")
                     -fno-asynchronous-unwind-tables -fno-use-cxa-atexit
                     -Wall -Wextra -Werror -pedantic
                     -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
-                    
                     -MMD -MF ${ASTIA_DEVFS_MODULE_OBJECT}.d
                     -c ${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp
                     -o ${ASTIA_DEVFS_MODULE_OBJECT}

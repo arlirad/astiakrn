@@ -17,8 +17,10 @@
 
 #include "aml.hpp"
 #include "hpet.hpp"
-#include "io.hpp"
 #include "mcfg.hpp"
+#if defined(__x86_64__) || defined(__i386__)
+#include "io.hpp"
+#endif
 #include "physical.hpp"
 #include "power.hpp"
 #include "prt.hpp"
