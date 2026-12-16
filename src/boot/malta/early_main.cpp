@@ -2,6 +2,7 @@
 #include <astia/hw/uart16550.hpp>
 
 #include "board.hpp"
+#include "context.hpp"
 #include "cpu.hpp"
 #include "irq.hpp"
 #include "timer.hpp"
@@ -19,6 +20,19 @@ namespace {
         while (true) {
             arch::mips64::cpu::wait();
         }
+    }
+
+    // Cooperative context-switch proof: switch into a prepared kernel context
+    // which records its argument and switches straight back.
+    arch::context main_context;
+    arch::context test_context;
+    alignas(16) u8 test_stack[8192];
+    volatile u32 context_marker = 0;
+
+    void context_test_entry(u64 argument) {
+        context_marker = static_cast<u32>(argument);
+
+        arch::context_switch(&test_context, &main_context);
     }
 } // namespace
 
@@ -113,6 +127,27 @@ extern "C" void astia_mips64_early_main(astia::u64 argc, astia::u64 argv, astia:
         }
 
         console.write_line("ASTIA MIPS64 MALTA BOOT: TLB MAP OK");
+    }
+
+    {
+        constexpr u64 marker = 0xc0de1234;
+
+        arch::context_prepare_kernel_entry(
+            &test_context, reinterpret_cast<u64>(test_stack + sizeof test_stack),
+            reinterpret_cast<u64>(&context_test_entry), marker);
+
+        arch::context_switch(&main_context, &test_context);
+
+        console.write("context: marker=0x");
+        console.write_hex(context_marker, 8);
+        console.write_line("");
+
+        if (context_marker != marker) {
+            console.write_line("context: error");
+            halt();
+        }
+
+        console.write_line("ASTIA MIPS64 MALTA BOOT: CONTEXT SWITCH OK");
     }
 
     arch::mips64::timer::rearm(boot::malta::irq::timer_interval);
