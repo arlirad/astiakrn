@@ -62,9 +62,20 @@ port_run_qemu
 port_require_marker 'ASTIA PPC64 PSERIES BOOT: EARLY STAGE'
 port_require_pattern \
     '^handoff: r3=0x[0-9a-f]{16} r4=0x[0-9a-f]{16} r5=0x[0-9a-f]{16} r6=0x[0-9a-f]{16} r7=0x[0-9a-f]{16}$'
-port_require_marker 'ASTIA PPC64 PSERIES BOOT: HVC CONSOLE OK'
+port_require_pattern '^dtb: source=(of-client-interface|handoff-register)$'
+port_require_pattern '^dtb: address=0x[0-9a-f]{16} size=0x[0-9a-f]{8}$'
+port_require_pattern '^memory: base=0x0{16} size=0x0000000020000000$'
+port_require_marker 'chosen: stdout-path=/vdevice/vty@71000000'
+port_require_pattern \
+    '^console: kind=hvterm base=0x0{8}71000000 size=0x00000000 termno=0x0{8}71000000 reg-shift=0x0 reg-io-width=0x1$'
+port_require_pattern \
+    '^console: requested-termno=0x[0-9a-f]{16} active-termno=0x[0-9a-f]{16} console: probe=(ok|fallback)$'
+port_require_marker 'htab: shift=0x00000016 size=0x0000000000400000'
+port_require_marker 'timebase: frequency=0x1e848000'
+port_require_pattern '^rtas: base=0x[0-9a-f]{16} size=0x[0-9a-f]{8}$'
+port_require_marker 'ASTIA PPC64 PSERIES BOOT: HANDOFF OK'
 port_require_ordered \
     'ASTIA PPC64 PSERIES BOOT: EARLY STAGE' \
-    'ASTIA PPC64 PSERIES BOOT: HVC CONSOLE OK'
+    'ASTIA PPC64 PSERIES BOOT: HANDOFF OK'
 
 port_pass

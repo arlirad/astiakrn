@@ -31,8 +31,7 @@ namespace astia::plat::pseries {
         write("\n");
     }
 
-    void console::write_hex(u64 value, u32 digits) const {
-        static constexpr char hex_digits[] = "0123456789abcdef";
+    void console::write_hex(u64 value, u32 digits) const {        static constexpr char hex_digits[] = "0123456789abcdef";
 
         if (digits > 16)
             digits = 16;
@@ -44,5 +43,17 @@ namespace astia::plat::pseries {
 
             write(text);
         }
+    }
+
+    bool console::probe() {
+        if (put_term_char(termno_, nullptr, 0) == h_success)
+            return true;
+
+        if (termno_ == 0)
+            return false;
+
+        termno_ = 0;
+
+        return put_term_char(termno_, nullptr, 0) == h_success;
     }
 } // namespace astia::plat::pseries
