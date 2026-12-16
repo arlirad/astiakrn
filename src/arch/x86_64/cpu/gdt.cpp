@@ -2,11 +2,11 @@
 
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/platform.hpp>
+#include <astia/arch/x86/cpuid.hpp>
 #include <astia/arch/x86_64/cpu_local.hpp>
 #include <astia/mm/heap.hpp>
 
 #include "io.hpp"
-#include <astia/arch/x86/cpuid.hpp>
 
 namespace astia::arch::x86_64 {
     extern "C" {
@@ -99,21 +99,17 @@ namespace astia::arch::x86_64 {
         // Long mode: code/data descriptors are mostly ignored except the L
         // bit; the access bytes and the flags nibble (G|L) are still the
         // shared x86 encoding.
-        constexpr u8 long_flags = x86::descriptor::flags_granularity_4k |
-                                 x86::descriptor::flags_long_mode;
+        constexpr u8 long_flags =
+            x86::descriptor::flags_granularity_4k | x86::descriptor::flags_long_mode;
 
-        constexpr u64 kernel_code =
-            x86::descriptor::segment(0, 0xFFFFF, x86::descriptor::access_kernel_code,
-                                     long_flags);
-        constexpr u64 kernel_data =
-            x86::descriptor::segment(0, 0xFFFFF, x86::descriptor::access_kernel_data,
-                                     long_flags);
-        constexpr u64 user_data =
-            x86::descriptor::segment(0, 0xFFFFF, x86::descriptor::access_user_data,
-                                     long_flags);
-        constexpr u64 user_code =
-            x86::descriptor::segment(0, 0xFFFFF, x86::descriptor::access_user_code,
-                                     long_flags);
+        constexpr u64 kernel_code = x86::descriptor::segment(
+            0, 0xFFFFF, x86::descriptor::access_kernel_code, long_flags);
+        constexpr u64 kernel_data = x86::descriptor::segment(
+            0, 0xFFFFF, x86::descriptor::access_kernel_data, long_flags);
+        constexpr u64 user_data = x86::descriptor::segment(
+            0, 0xFFFFF, x86::descriptor::access_user_data, long_flags);
+        constexpr u64 user_code = x86::descriptor::segment(
+            0, 0xFFFFF, x86::descriptor::access_user_code, long_flags);
 
         static_assert(kernel_code == 0x00AF9A000000FFFFull);
         static_assert(kernel_data == 0x00AF92000000FFFFull);

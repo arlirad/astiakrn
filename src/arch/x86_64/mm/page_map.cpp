@@ -8,9 +8,8 @@
 
 #include "smp.hpp"
 #endif
-#include <astia/mm/frame/allocator.hpp>
-
 #include <astia/arch/x86/paging.hpp>
+#include <astia/mm/frame/allocator.hpp>
 
 #ifndef ASTIA_HOST_TEST
 #include "../pci/pci_mmio_policy.hpp"

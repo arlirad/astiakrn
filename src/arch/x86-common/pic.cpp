@@ -1,6 +1,5 @@
-#include <astia/arch/x86/pic.hpp>
-
 #include <astia/arch/x86/io.hpp>
+#include <astia/arch/x86/pic.hpp>
 
 // The 8259 pair at its classic ports; the init sequence (ICW1..4) moves the
 // IRQ vectors out of the CPU-exception range.  QEMU starts with the PICs

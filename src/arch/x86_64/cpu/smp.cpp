@@ -1,13 +1,12 @@
 #include "smp.hpp"
 
-#include <astia/arch/x86/cpuid.hpp>
-
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/cpu_mask.hpp>
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/layout.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/platform.hpp>
+#include <astia/arch/x86/cpuid.hpp>
 #include <astia/atomic.hpp>
 #include <astia/core/spinlock.hpp>
 #include <astia/log.hpp>

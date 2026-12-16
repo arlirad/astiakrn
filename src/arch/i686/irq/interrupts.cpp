@@ -28,7 +28,7 @@ namespace astia::arch::i686::interrupts {
         constexpr u8 gate_type_attr = x86::descriptor::gate_32_interrupt;
 
         alignas(8) idt_entry entries[256]{};
-        idt_pointer          descriptor{};
+        idt_pointer descriptor{};
     } // namespace
 
     bool install() {
