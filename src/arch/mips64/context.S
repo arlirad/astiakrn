@@ -1,0 +1,98 @@
+/*
+ * MIPS64 (n64) cooperative context switch.
+ *
+ * The C++ side owns the layout (src/arch/mips64/context.hpp):
+ *
+ *   0x00 s0  0x08 s1  0x10 s2  0x18 s3
+ *   0x20 s4  0x28 s5  0x30 s6  0x38 s7
+ *   0x40 fp  0x48 ra  0x50 sp  0x58 status
+ *   0x60 hi  0x68 lo
+ *
+ * Only s0-s7/fp/ra are callee-saved across an n64 call; SP is switched
+ * explicitly and Status is carried with the context so interrupt masking
+ * survives a switch.  HI/LO are saved for switches taken from an exception.
+ */
+
+    .set noreorder
+    .set noat
+
+    .equ CONTEXT_S0,     0x00
+    .equ CONTEXT_S1,     0x08
+    .equ CONTEXT_S2,     0x10
+    .equ CONTEXT_S3,     0x18
+    .equ CONTEXT_S4,     0x20
+    .equ CONTEXT_S5,     0x28
+    .equ CONTEXT_S6,     0x30
+    .equ CONTEXT_S7,     0x38
+    .equ CONTEXT_FP,     0x40
+    .equ CONTEXT_RA,     0x48
+    .equ CONTEXT_SP,     0x50
+    .equ CONTEXT_STATUS, 0x58
+    .equ CONTEXT_HI,     0x60
+    .equ CONTEXT_LO,     0x68
+
+    .text
+    .balign 16
+    .globl context_switch
+    .type context_switch, @function
+context_switch:
+    sd      $16, CONTEXT_S0($4)
+    sd      $17, CONTEXT_S1($4)
+    sd      $18, CONTEXT_S2($4)
+    sd      $19, CONTEXT_S3($4)
+    sd      $20, CONTEXT_S4($4)
+    sd      $21, CONTEXT_S5($4)
+    sd      $22, CONTEXT_S6($4)
+    sd      $23, CONTEXT_S7($4)
+    sd      $30, CONTEXT_FP($4)
+    sd      $31, CONTEXT_RA($4)
+    sd      $29, CONTEXT_SP($4)
+
+    mfc0    $8, $12
+    sd      $8, CONTEXT_STATUS($4)
+    mfhi    $8
+    sd      $8, CONTEXT_HI($4)
+    mflo    $8
+    sd      $8, CONTEXT_LO($4)
+
+    ld      $16, CONTEXT_S0($5)
+    ld      $17, CONTEXT_S1($5)
+    ld      $18, CONTEXT_S2($5)
+    ld      $19, CONTEXT_S3($5)
+    ld      $20, CONTEXT_S4($5)
+    ld      $21, CONTEXT_S5($5)
+    ld      $22, CONTEXT_S6($5)
+    ld      $23, CONTEXT_S7($5)
+    ld      $30, CONTEXT_FP($5)
+    ld      $31, CONTEXT_RA($5)
+    ld      $29, CONTEXT_SP($5)
+
+    ld      $8, CONTEXT_STATUS($5)
+    mtc0    $8, $12
+    ld      $8, CONTEXT_HI($5)
+    mthi    $8
+    ld      $8, CONTEXT_LO($5)
+    mtlo    $8
+
+    jr      $31
+    nop
+    .size context_switch, . - context_switch
+
+/*
+ * First entry of a fresh kernel context.  context_prepare_kernel_entry stores
+ * the entry point in s0 and its argument in s1; the bootstrap calls
+ * entry(argument) and retires the context when it returns.
+ */
+    .balign 16
+    .globl astia_mips64_context_bootstrap
+    .type astia_mips64_context_bootstrap, @function
+astia_mips64_context_bootstrap:
+    move    $4, $17
+    jalr    $16
+    nop
+    jal     astia_mips64_context_returned
+    nop
+1:
+    b       1b
+    nop
+    .size astia_mips64_context_bootstrap, . - astia_mips64_context_bootstrap
