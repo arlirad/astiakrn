@@ -13,7 +13,7 @@ namespace astia::arch::ppc::tlb {
         constexpr u32 mas1_valid             = 0x80000000u;
         constexpr u32 mas1_translation_space = 1u << 12;
         constexpr u32 mas1_tsize_shift       = 7;
-        constexpr u32 mas1_size_offset      = 10;
+        constexpr u32 mas1_size_offset       = 10;
 
         // MAS2 WIMGE: I = cache inhibited, G = guarded.
         constexpr u32 mas2_device = 0x0a;
@@ -82,8 +82,8 @@ namespace astia::arch::ppc::tlb {
         while (size != 0) {
             u64 chunk = 0;
 
-            for (u32 exponent = maximum_size_log2;
-                 exponent >= minimum_size_log2; exponent -= 2) {
+            for (u32 exponent = maximum_size_log2; exponent >= minimum_size_log2;
+                 exponent -= 2) {
                 const u64 candidate = u64{1} << exponent;
 
                 if (candidate <= size && (effective & (candidate - 1)) == 0 &&

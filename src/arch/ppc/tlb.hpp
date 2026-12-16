@@ -13,10 +13,10 @@ namespace astia::arch::ppc::tlb {
     /// 36-bit PA.  `size` must be a power of four (4 KiB .. 1 GiB) and both
     /// addresses must be aligned to it.
     struct window {
-        u64 effective = 0;
-        u64 physical  = 0;
-        u64 size      = 0;
-        bool device   = false;
+        u64  effective = 0;
+        u64  physical  = 0;
+        u64  size      = 0;
+        bool device    = false;
         /// MAS1[TS]: true selects translation space 1 (MSR[IS|DS]=1).
         bool address_space_one = true;
     };

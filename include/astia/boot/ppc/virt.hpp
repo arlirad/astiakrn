@@ -20,8 +20,8 @@ namespace astia::boot::ppc::virt {
         u32           dtb_size    = 0;
         address_range memory[max_memory_regions]{};
         usz           memory_count = 0;
-        address_range ccsr{};         ///< SoC/CCSR window in physical space.
-        address_range uart{};         ///< Serial node translated to physical.
+        address_range ccsr{}; ///< SoC/CCSR window in physical space.
+        address_range uart{}; ///< Serial node translated to physical.
         u32           uart_clock_hz = 0;
         u32           timebase_hz   = 0;
         char          model[model_capacity]{};

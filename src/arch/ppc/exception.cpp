@@ -7,12 +7,12 @@ namespace astia::arch::ppc {
 
     namespace {
         // IVPR is SPR 0x03F; IVOR0..15 are SPR 400..415.
-        constexpr u32 spr_ivpr = 63;
-        constexpr u32 ivor_base = 400;
+        constexpr u32 spr_ivpr   = 63;
+        constexpr u32 ivor_base  = 400;
         constexpr u32 ivor_count = 16;
 
         exception_handler handlers[ivor_count]{};
-        fault_reporter reporter = nullptr;
+        fault_reporter    reporter = nullptr;
 
         template <u32 Number>
         void install_ivor() {
@@ -47,7 +47,8 @@ namespace astia::arch::ppc {
     }
 
     void set_handler(u32 exception, exception_handler handler) {
-        if (exception < ivor_count) handlers[exception] = handler;
+        if (exception < ivor_count)
+            handlers[exception] = handler;
     }
 
     void set_fault_reporter(fault_reporter value) {
@@ -63,7 +64,8 @@ namespace astia::arch::ppc {
             return;
         }
 
-        if (reporter != nullptr) reporter(*frame);
+        if (reporter != nullptr)
+            reporter(*frame);
 
         halt();
     }
