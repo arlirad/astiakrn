@@ -42,15 +42,17 @@ namespace {
 
     u64 arena_allocate(void* context) {
         constexpr u32 arena_pages = sizeof page_arena / 4096;
-        auto&         next        = *static_cast<u32*>(context);
+
+        auto& next = *static_cast<u32*>(context);
 
         if (next >= arena_pages)
             return 0;
 
         auto* page = page_arena + static_cast<usz>(next) * 4096;
 
-        for (usz index = 0; index < 4096; ++index)
+        for (usz index = 0; index < 4096; ++index) {
             page[index] = 0;
+        }
 
         ++next;
 
@@ -113,6 +115,7 @@ extern "C" void astia_mips64_early_main(astia::u64 argc, astia::u64 argv, astia:
         arch::mips64::tlb::purge_all();
 
         arch::mips64::tlb::entry mapping;
+
         mapping.virtual_page  = test_virtual;
         mapping.even_physical = test_physical;
         mapping.even_valid    = true;
@@ -201,8 +204,9 @@ extern "C" void astia_mips64_early_main(astia::u64 argc, astia::u64 argv, astia:
         const bool gone        = !table.translate(test_virtual, after, after_flags);
 
         asid_allocator asids;
-        const u32      asid_a = asids.allocate(&table);
-        const u32      asid_b = asids.allocate(&table);
+
+        const u32 asid_a = asids.allocate(&table);
+        const u32 asid_b = asids.allocate(&table);
 
         asids.release(asid_a);
 

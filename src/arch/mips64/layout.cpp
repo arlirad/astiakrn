@@ -8,8 +8,8 @@
 // is linked at image_base (KSEG0 + 1 MiB) and MIPS has no recursive page-table
 // slot, so recursive_base stays zero.
 namespace astia::arch {
-    const u64 kernel_base     = 0xffffffff80000000ull;
-    const u64 image_base      = 0xffffffff80100000ull;
-    const u64 recursive_base  = 0;
+    const u64 kernel_base      = 0xffffffff80000000ull;
+    const u64 image_base       = 0xffffffff80100000ull;
+    const u64 recursive_base   = 0;
     const u64 direct_map_limit = 0x20000000ull; // KSEG0 window: 512 MiB.
 } // namespace astia::arch

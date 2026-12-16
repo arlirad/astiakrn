@@ -136,12 +136,10 @@ namespace astia::arch::mips {
             entry.odd_valid    = false;
         }
 
-        if (!entry.even_valid && !entry.odd_valid) {
+        if (!entry.even_valid && !entry.odd_valid)
             purge_index(index);
-        }
-        else {
+        else
             backend_.install(index, entry);
-        }
 
         return true;
     }
