@@ -69,15 +69,14 @@ namespace astia::arch {
 
         out.image.pc   = frame.pc;
         out.image.cpsr = frame.cpsr;
-        // The entry stub does not capture the banked user stack pointer yet.
-        out.image.sp = 0;
+        out.image.sp   = frame.usr_sp;
 
         for (u32 index = 0; index < 7; ++index) {
             out.image.callee[index] = frame.r[4 + index];
         }
 
         out.image.fp = frame.r[11];
-        out.image.lr = frame.lr;
+        out.image.lr = frame.usr_lr;
 
         out.blocked  = blocked;
         out.flags    = (alt_stack ? signal_context_alt_stack : 0) | signal_context_fault;
@@ -105,11 +104,7 @@ namespace astia::arch {
     }
 
     u64 interrupt_stack_pointer(const interrupt_frame* frame) {
-        // The exception frame carries no user stack pointer yet; the banked
-        // r13_usr is still live in the hardware.
-        (void) frame;
-
-        return 0;
+        return frame == nullptr ? 0 : frame->usr_sp;
     }
 
     void interrupt_enter_signal(interrupt_frame* frame, u64 handler, u64 stack, u64 signo,
