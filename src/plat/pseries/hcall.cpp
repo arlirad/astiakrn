@@ -25,9 +25,10 @@ namespace astia::plat::pseries {
         // the most significant byte of r6 on a big-endian caller.
         first <<= (8 - (count < 8 ? count : 8)) * 8;
 
-        if (count > 8) second <<= (8 - (count - 8)) * 8;
+        if (count > 8)
+            second <<= (8 - (count - 8)) * 8;
 
         return astia::arch::ppc64::hypercall(h_put_term_char, termno, count, first,
-                                            second);
+                                             second);
     }
 } // namespace astia::plat::pseries

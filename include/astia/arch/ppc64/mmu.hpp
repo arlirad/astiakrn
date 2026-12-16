@@ -9,10 +9,10 @@
 // for ESID 0, and then sets MSR[IR|DR].  This is an early-boot map, not a
 // general virtual-memory manager.
 namespace astia::arch::ppc64 {
-    constexpr u64 base_page_size = 4096;
-    constexpr u32 min_htab_shift = 18;
-    constexpr u32 max_htab_shift = 46;
-    constexpr u64 slb_esid_valid = 0x0000000008000000;
+    constexpr u64 base_page_size  = 4096;
+    constexpr u32 min_htab_shift  = 18;
+    constexpr u32 max_htab_shift  = 46;
+    constexpr u64 slb_esid_valid  = 0x0000000008000000;
     constexpr u64 slb_vsid_kernel = 0x0000000000000400;
 
     enum class mmu_error : u8 {
@@ -27,19 +27,18 @@ namespace astia::arch::ppc64 {
     const char* describe(mmu_error value);
 
     struct identity_map {
-        u32 htab_shift = 0;
-        u64 htab_size  = 0;
-        u64 hash_mask  = 0;
-        u64 vsid       = 0;
-        u64 pages      = 0;
-        u64 bytes      = 0;
+        u32 htab_shift  = 0;
+        u64 htab_size   = 0;
+        u64 hash_mask   = 0;
+        u64 vsid        = 0;
+        u64 pages       = 0;
+        u64 bytes       = 0;
         u64 last_status = 0;
     };
 
     /// Insert an identity mapping for [base, base+size) and load the ESID-0
     /// SLB entry.  `htab_shift` is the log2 of the hypervisor HPT size.
-    mmu_error map_identity(u64 base, u64 size, u32 htab_shift,
-                           identity_map& result);
+    mmu_error map_identity(u64 base, u64 size, u32 htab_shift, identity_map& result);
 
     /// Set MSR[IR|DR].  Every address the caller touches afterwards must be
     /// inside the identity map.  Returns the MSR observed before and after the
@@ -56,9 +55,9 @@ namespace astia::arch::ppc64 {
     /// the alias with the word read at the source.  A real translation makes
     /// them equal; real mode reads unrelated RAM at 0x10000000.
     struct alias_proof {
-        bool equal            = false;
-        u64  source_value     = 0;
-        u64  alias_value      = 0;
+        bool equal        = false;
+        u64  source_value = 0;
+        u64  alias_value  = 0;
     };
 
     alias_proof prove_translation_alias(u64 source_ea, u32 htab_shift);
@@ -68,14 +67,14 @@ namespace astia::arch::ppc64 {
     /// that window onto the real-mode vector page so both AIL modes reach the
     /// same handlers.  This is a no-op if AIL is zero.
     struct ail_window {
-        u64 effective_base        = 0xC000000000000000ULL;
-        u64 vector_effective      = 0xC000000000004000ULL;
-        u64 vector_real           = 0;
-        u64 image_effective_base  = 0xC000000000400000ULL;
-        u64 image_real_base       = 0x400000;
-        u64 pages                 = 0;
-        u32 slb_index             = 2;
-        u64 last_status           = 0;
+        u64 effective_base       = 0xC000000000000000ULL;
+        u64 vector_effective     = 0xC000000000004000ULL;
+        u64 vector_real          = 0;
+        u64 image_effective_base = 0xC000000000400000ULL;
+        u64 image_real_base      = 0x400000;
+        u64 pages                = 0;
+        u32 slb_index            = 2;
+        u64 last_status          = 0;
     };
 
     mmu_error map_ail_window(u32 htab_shift, u64 image_end, ail_window& result);

@@ -5,11 +5,10 @@
 namespace astia::plat::pseries {
     console::console(u64 termno) : termno_(termno) {}
 
-    console::console(u64 uart_base, u32 register_shift, u32 io_width,
-                     u32 clock_hz)
+    console::console(u64 uart_base, u32 register_shift, u32 io_width, u32 clock_hz)
         : uart_(true), uart_base_(uart_base), uart_shift_(register_shift),
           uart_access_(io_width == 4 ? astia::hw::uart_access::mmio_word32
-                                    : astia::hw::uart_access::mmio_byte),
+                                     : astia::hw::uart_access::mmio_byte),
           uart_clock_(clock_hz) {
         uart_driver().initialize(uart_clock_);
     }
@@ -59,8 +58,8 @@ namespace astia::plat::pseries {
             digits = 16;
 
         for (u32 index = digits; index > 0; --index) {
-            const u32  shift = (index - 1) * 4;
-            const char digit = hex_digits[(value >> shift) & 0xfu];
+            const u32  shift   = (index - 1) * 4;
+            const char digit   = hex_digits[(value >> shift) & 0xfu];
             char       text[2] = {digit, '\0'};
 
             write(text);

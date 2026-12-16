@@ -1,8 +1,7 @@
-#include <astia/common.hpp>
-
 #include <astia/arch/ppc64/exception.hpp>
 #include <astia/arch/ppc64/mmu.hpp>
 #include <astia/arch/ppc64/timer.hpp>
+#include <astia/common.hpp>
 
 #include "console.hpp"
 #include "fdt.hpp"
@@ -20,8 +19,8 @@ namespace {
     using astia::u64;
     using astia::boot::pseries::boot_info;
     using astia::boot::pseries::console_kind;
-    using astia::boot::pseries::dtb_source;
     using astia::boot::pseries::device_tree;
+    using astia::boot::pseries::dtb_source;
     using astia::boot::pseries::error;
     using astia::boot::pseries::handoff;
     using astia::plat::pseries::console;
@@ -48,8 +47,7 @@ namespace {
         output.write_hex(value, digits);
     }
 
-    void line_field(const console& output, const char* name, u64 value,
-                    u32 digits) {
+    void line_field(const console& output, const char* name, u64 value, u32 digits) {
         field(output, name, value, digits);
         output.write_line("");
     }
@@ -128,13 +126,12 @@ extern "C" [[noreturn]] void astia_ppc64_early_main(u64 handoff_r3, u64 handoff_
     output.write_hex(handoff_r7, 16);
     output.write_line("");
 
-    const handoff registers{handoff_r3, handoff_r4, handoff_r5, handoff_r6,
-                            handoff_r7};
+    const handoff registers{handoff_r3, handoff_r4, handoff_r5, handoff_r6, handoff_r7};
 
     device_tree tree{};
 
-    if (!astia::boot::pseries::fetch_device_tree(registers, dtb_buffer,
-                                                dtb_buffer_size, tree))
+    if (!astia::boot::pseries::fetch_device_tree(registers, dtb_buffer, dtb_buffer_size,
+                                                 tree))
         fail(output, "device tree not found in the handoff or the client interface");
 
     output.write("dtb: source=");
@@ -143,9 +140,8 @@ extern "C" [[noreturn]] void astia_ppc64_early_main(u64 handoff_r3, u64 handoff_
     field(output, " size=", tree.size, 8);
     output.write_line("");
 
-    boot_info info{};
-    const error parse_error =
-        astia::boot::pseries::parse(tree.blob, tree.size, info);
+    boot_info   info{};
+    const error parse_error = astia::boot::pseries::parse(tree.blob, tree.size, info);
 
     if (parse_error != error::none) {
         output.write("dtb: error=");
@@ -180,8 +176,7 @@ extern "C" [[noreturn]] void astia_ppc64_early_main(u64 handoff_r3, u64 handoff_
 
     if (info.console.kind == console_kind::uart16550) {
         resolved = console{info.console.base, info.console.reg_shift,
-                           info.console.reg_io_width,
-                           info.console.clock_frequency};
+                           info.console.reg_io_width, info.console.clock_frequency};
 
         field(output, "console: uart-clock=", info.console.clock_frequency, 8);
         field(output, " uart-lsr=", resolved.line_status(), 8);
@@ -194,9 +189,8 @@ extern "C" [[noreturn]] void astia_ppc64_early_main(u64 handoff_r3, u64 handoff_
     field(output, "console: requested-termno=", requested_termno, 16);
     field(output, " active-termno=", resolved.termno(), 16);
     field(output, " backend=", resolved.is_uart() ? 1 : 0, 1);
-    output.write_line(resolved.termno() == requested_termno
-                          ? " console: probe=ok"
-                          : " console: probe=fallback");
+    output.write_line(resolved.termno() == requested_termno ? " console: probe=ok"
+                                                            : " console: probe=fallback");
 
     field(output, "htab: shift=", info.htab_shift, 8);
     field(output, " size=", 1ULL << info.htab_shift, 16);
@@ -215,15 +209,15 @@ extern "C" [[noreturn]] void astia_ppc64_early_main(u64 handoff_r3, u64 handoff_
     output.write_line("ASTIA PPC64 PSERIES BOOT: HANDOFF OK");
 
     constexpr u64 max_identity_bytes = 64 * 1024 * 1024;
-    const u64 image_end = reinterpret_cast<u64>(__image_end);
-    u64 map_end = (image_end + 0xfff) & ~0xfffULL;
+    const u64     image_end          = reinterpret_cast<u64>(__image_end);
+    u64           map_end            = (image_end + 0xfff) & ~0xfffULL;
 
     if (map_end < 0x10000)
         map_end = 0x10000;
 
     if (info.console.kind == console_kind::uart16550 && info.console.has_reg) {
-        const u64 console_end = (info.console.base + info.console.size + 0xfff) &
-                                ~0xfffULL;
+        const u64 console_end =
+            (info.console.base + info.console.size + 0xfff) & ~0xfffULL;
         if (console_end > map_end)
             map_end = console_end;
     }
@@ -232,8 +226,8 @@ extern "C" [[noreturn]] void astia_ppc64_early_main(u64 handoff_r3, u64 handoff_
         fail(output, "identity map exceeds the bounded 64 MiB window");
 
     astia::arch::ppc64::identity_map identity{};
-    const auto mmu_error = astia::arch::ppc64::map_identity(
-        0, map_end, info.htab_shift, identity);
+    const auto                       mmu_error =
+        astia::arch::ppc64::map_identity(0, map_end, info.htab_shift, identity);
 
     if (mmu_error != astia::arch::ppc64::mmu_error::none) {
         output.write("mmu: error=");
@@ -267,8 +261,8 @@ extern "C" [[noreturn]] void astia_ppc64_early_main(u64 handoff_r3, u64 handoff_
     output.write_line("");
 
     const astia::arch::ppc64::alias_proof alias =
-        astia::arch::ppc64::prove_translation_alias(
-            reinterpret_cast<u64>(__image_start), info.htab_shift);
+        astia::arch::ppc64::prove_translation_alias(reinterpret_cast<u64>(__image_start),
+                                                    info.htab_shift);
 
     field(output, "mmu: alias-ea=", 0x10000000ULL, 16);
     field(output, " source-value=", alias.source_value, 16);
@@ -281,8 +275,8 @@ extern "C" [[noreturn]] void astia_ppc64_early_main(u64 handoff_r3, u64 handoff_
     output.write_line("ASTIA PPC64 PSERIES BOOT: TRANSLATION PROVEN");
 
     astia::arch::ppc64::ail_window ail{};
-    const auto ail_error = astia::arch::ppc64::map_ail_window(
-        info.htab_shift, map_end, ail);
+    const auto                     ail_error =
+        astia::arch::ppc64::map_ail_window(info.htab_shift, map_end, ail);
 
     field(output, "mmu: ail-vector-ea=", ail.vector_effective, 16);
     field(output, " real=", ail.vector_real, 16);
@@ -300,8 +294,7 @@ extern "C" [[noreturn]] void astia_ppc64_early_main(u64 handoff_r3, u64 handoff_
     astia::arch::ppc64::set_fatal_reporter(report_fatal);
     astia::arch::ppc64::install_exception_vectors();
 
-    for (u32 index = 0; index < astia::arch::ppc64::installed_vector_count;
-         ++index) {
+    for (u32 index = 0; index < astia::arch::ppc64::installed_vector_count; ++index) {
         const astia::arch::ppc64::installed_vector& vector =
             astia::arch::ppc64::exception_vectors()[index];
 
@@ -325,7 +318,7 @@ extern "C" [[noreturn]] void astia_ppc64_early_main(u64 handoff_r3, u64 handoff_
     const astia::u64 timebase_before = astia::arch::ppc64::timebase_read();
 
     astia::arch::ppc64::decrementer_start(interval,
-                                         astia::arch::ppc64::decrementer_budget);
+                                          astia::arch::ppc64::decrementer_budget);
 
     field(output, "timer: interval=", interval, 8);
     field(output, " budget=", astia::arch::ppc64::decrementer_budget, 8);

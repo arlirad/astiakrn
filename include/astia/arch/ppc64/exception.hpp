@@ -13,18 +13,18 @@
 namespace astia::arch::ppc64 {
     constexpr u64 interrupt_prefix = 0x0;
 
-    constexpr u64 vector_system_reset      = 0x100;
-    constexpr u64 vector_machine_check     = 0x200;
-    constexpr u64 vector_data_storage      = 0x300;
-    constexpr u64 vector_data_segment      = 0x380;
+    constexpr u64 vector_system_reset        = 0x100;
+    constexpr u64 vector_machine_check       = 0x200;
+    constexpr u64 vector_data_storage        = 0x300;
+    constexpr u64 vector_data_segment        = 0x380;
     constexpr u64 vector_instruction_storage = 0x400;
     constexpr u64 vector_instruction_segment = 0x480;
-    constexpr u64 vector_external         = 0x500;
-    constexpr u64 vector_alignment        = 0x600;
-    constexpr u64 vector_program          = 0x700;
-    constexpr u64 vector_fp_unavailable   = 0x800;
-    constexpr u64 vector_decrementer      = 0x900;
-    constexpr u64 vector_system_call      = 0xc00;
+    constexpr u64 vector_external            = 0x500;
+    constexpr u64 vector_alignment           = 0x600;
+    constexpr u64 vector_program             = 0x700;
+    constexpr u64 vector_fp_unavailable      = 0x800;
+    constexpr u64 vector_decrementer         = 0x900;
+    constexpr u64 vector_system_call         = 0xc00;
 
     /// Branch-instruction entries installed in the classic IVT.  The
     /// firmware's system-call entry (0xc00) is deliberately preserved.

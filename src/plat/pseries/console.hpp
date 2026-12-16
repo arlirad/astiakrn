@@ -39,11 +39,11 @@ namespace astia::plat::pseries {
         private:
         astia::hw::uart16550 uart_driver() const;
 
-        u64                     termno_      = 0;
-        bool                    uart_        = false;
-        u64                     uart_base_   = 0;
-        u32                     uart_shift_  = 0;
-        astia::hw::uart_access  uart_access_ = astia::hw::uart_access::mmio_byte;
-        u32                     uart_clock_  = 0;
+        u64                    termno_      = 0;
+        bool                   uart_        = false;
+        u64                    uart_base_   = 0;
+        u32                    uart_shift_  = 0;
+        astia::hw::uart_access uart_access_ = astia::hw::uart_access::mmio_byte;
+        u32                    uart_clock_  = 0;
     };
 } // namespace astia::plat::pseries

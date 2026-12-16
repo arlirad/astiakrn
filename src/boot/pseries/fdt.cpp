@@ -6,10 +6,10 @@ namespace astia::boot::pseries {
     namespace {
         namespace devtree = astia::boot::fdt;
 
-        constexpr u32 max_depth        = 64;
-        constexpr u32 max_reg_entries  = 8;
-        constexpr u32 min_htab_shift   = 18;
-        constexpr u32 max_htab_shift   = 46;
+        constexpr u32 max_depth                  = 64;
+        constexpr u32 max_reg_entries            = 8;
+        constexpr u32 min_htab_shift             = 18;
+        constexpr u32 max_htab_shift             = 46;
         constexpr u32 pseries_htab_divisor_shift = 7;
 
         bool text_equals(const char* first, const char* second) {
@@ -108,18 +108,18 @@ namespace astia::boot::pseries {
         }
 
         struct node_state {
-            u32       address_cells = 2;
-            u32       size_cells    = 1;
-            bool      is_memory     = false;
-            bool      is_hvterm     = false;
-            bool      is_uart       = false;
-            bool      has_reg       = false;
-            u64       reg_base      = 0;
-            u64       reg_size      = 0;
-            const u8* reg_value     = nullptr;
-            u32       reg_length    = 0;
-            u32       reg_shift     = 0;
-            u32       reg_io_width  = 1;
+            u32       address_cells   = 2;
+            u32       size_cells      = 1;
+            bool      is_memory       = false;
+            bool      is_hvterm       = false;
+            bool      is_uart         = false;
+            bool      has_reg         = false;
+            u64       reg_base        = 0;
+            u64       reg_size        = 0;
+            const u8* reg_value       = nullptr;
+            u32       reg_length      = 0;
+            u32       reg_shift       = 0;
+            u32       reg_io_width    = 1;
             u32       clock_frequency = 0;
         };
 
@@ -154,8 +154,7 @@ namespace astia::boot::pseries {
                     if (text_equals(value.name, "stdout-path") ||
                         (text_equals(value.name, "linux,stdout-path") &&
                          info_.stdout_path[0] == '\0')) {
-                        if (!read_string(value, info_.stdout_path,
-                                         console_path_capacity))
+                        if (!read_string(value, info_.stdout_path, console_path_capacity))
                             return false;
                     }
                 }
@@ -189,10 +188,8 @@ namespace astia::boot::pseries {
                         info_.htab_shift = astia::core::be<u32>::load(value.value);
                 }
 
-                if (text_equals(value.name, "timebase-frequency") &&
-                    value.length == 4) {
-                    info_.timebase_frequency =
-                        astia::core::be<u32>::load(value.value);
+                if (text_equals(value.name, "timebase-frequency") && value.length == 4) {
+                    info_.timebase_frequency = astia::core::be<u32>::load(value.value);
                 }
 
                 if (text_equals(value.name, "reg-shift") && value.length == 4)
@@ -223,10 +220,9 @@ namespace astia::boot::pseries {
                 }
 
                 if (state.has_reg) {
-                    const devtree::node owner{value.path, value.name, value.depth,
+                    const devtree::node     owner{value.path, value.name, value.depth,
                                               state.address_cells, state.size_cells};
-                    const devtree::property reg{"reg", state.reg_value,
-                                                state.reg_length};
+                    const devtree::property reg{"reg", state.reg_value, state.reg_length};
 
                     if (state.is_memory)
                         append_memory(owner, reg);
@@ -262,8 +258,7 @@ namespace astia::boot::pseries {
                 return true;
             }
 
-            bool compatible_equals(const devtree::property& value,
-                                   const char* expected) {
+            bool compatible_equals(const devtree::property& value, const char* expected) {
                 u32 index = 0;
 
                 while (index < value.length) {
@@ -285,8 +280,7 @@ namespace astia::boot::pseries {
                 return false;
             }
 
-            bool compatible_prefix(const devtree::property& value,
-                                   const char* prefix) {
+            bool compatible_prefix(const devtree::property& value, const char* prefix) {
                 u32 index = 0;
 
                 while (index < value.length) {
@@ -309,10 +303,9 @@ namespace astia::boot::pseries {
             }
 
             void decode_first_reg(node_state& state) {
-                const devtree::node owner{path_, "", depth_ - 1,
-                                          state.address_cells, state.size_cells};
-                const devtree::property reg{"reg", state.reg_value,
-                                            state.reg_length};
+                const devtree::node     owner{path_, "", depth_ - 1, state.address_cells,
+                                          state.size_cells};
+                const devtree::property reg{"reg", state.reg_value, state.reg_length};
 
                 if (owner.size_cells == 0) {
                     // /vdevice children have #size-cells = 0: reg is only the
@@ -324,8 +317,8 @@ namespace astia::boot::pseries {
                     u64 base = 0;
 
                     for (u32 index = 0; index < owner.address_cells; ++index) {
-                        base = (base << 32) | astia::core::be<u32>::load(
-                                                  state.reg_value + index * 4);
+                        base = (base << 32) |
+                               astia::core::be<u32>::load(state.reg_value + index * 4);
                     }
 
                     state.reg_base = base;
@@ -334,9 +327,9 @@ namespace astia::boot::pseries {
                     return;
                 }
 
-                devtree::address_range  ranges[max_reg_entries]{};
+                devtree::address_range ranges[max_reg_entries]{};
 
-                u32                     count = 0;
+                u32 count = 0;
 
                 if (!devtree::decode_reg(owner, reg, ranges, max_reg_entries, count))
                     return;
@@ -345,11 +338,10 @@ namespace astia::boot::pseries {
                 state.reg_size = ranges[0].size;
             }
 
-            void append_memory(const devtree::node& owner,
-                               const devtree::property& reg) {
+            void append_memory(const devtree::node& owner, const devtree::property& reg) {
                 devtree::address_range ranges[max_reg_entries]{};
 
-                u32                    count = 0;
+                u32 count = 0;
 
                 if (!devtree::decode_reg(owner, reg, ranges, max_reg_entries, count))
                     return;
@@ -369,16 +361,15 @@ namespace astia::boot::pseries {
                 if (info_.console_count >= max_console_candidates)
                     return;
 
-                console_candidate& candidate =
-                    info_.consoles[info_.console_count];
+                console_candidate& candidate = info_.consoles[info_.console_count];
 
                 copy_text(candidate.path, console_path_capacity, path);
 
-                candidate.kind         = state.is_hvterm ? console_kind::hvterm
-                                                        : console_kind::uart16550;
-                candidate.base         = state.reg_base;
-                candidate.size         = state.reg_size;
-                candidate.termno       = state.reg_base;
+                candidate.kind =
+                    state.is_hvterm ? console_kind::hvterm : console_kind::uart16550;
+                candidate.base            = state.reg_base;
+                candidate.size            = state.reg_size;
+                candidate.termno          = state.reg_base;
                 candidate.reg_shift       = state.reg_shift;
                 candidate.reg_io_width    = state.reg_io_width;
                 candidate.clock_frequency = state.clock_frequency;
@@ -458,7 +449,7 @@ namespace astia::boot::pseries {
         info.dtb      = blob;
         info.dtb_size = size;
 
-        pseries_visitor visitor{info};
+        pseries_visitor      visitor{info};
         const devtree::error walk_error = devtree::walk(blob, size, visitor);
 
         if (walk_error != devtree::error::none)

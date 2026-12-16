@@ -63,14 +63,13 @@ namespace astia::arch::ppc64 {
         for (u32 index = 0; index < installed_vector_count; ++index) {
             const vector_site& site = sites[index];
 
-            auto* word = reinterpret_cast<volatile u32*>(
-                static_cast<usz>(site.address));
+            auto* word = reinterpret_cast<volatile u32*>(static_cast<usz>(site.address));
 
             vectors[index].address  = site.address;
             vectors[index].name     = site.name;
             vectors[index].original = *word;
-            vectors[index].branch = branch_instruction(
-                site.address, reinterpret_cast<u64>(site.stub));
+            vectors[index].branch =
+                branch_instruction(site.address, reinterpret_cast<u64>(site.stub));
             *word = vectors[index].branch;
 
             flush_instruction(site.address);

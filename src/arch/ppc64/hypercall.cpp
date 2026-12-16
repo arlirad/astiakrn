@@ -12,8 +12,8 @@ namespace astia::arch::ppc64 {
         asm volatile("sc 1"
                      : "+r"(r3)
                      : "r"(r4), "r"(r5), "r"(r6), "r"(r7)
-                     : "memory", "cr0", "ctr", "xer", "r0", "r8", "r9", "r10",
-                       "r11", "r12");
+                     : "memory", "cr0", "ctr", "xer", "r0", "r8", "r9", "r10", "r11",
+                       "r12");
 
         return r3;
     }

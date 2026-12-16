@@ -10,7 +10,7 @@ namespace astia::arch::ppc64 {
 
         constexpr u32 spr_time_base_lower = 268;
         constexpr u32 spr_time_base_upper = 269;
-        constexpr u16 msr_ee             = 0x8000;
+        constexpr u16 msr_ee              = 0x8000;
 
         volatile u64* state() {
             return __ppc64_dec_state;
