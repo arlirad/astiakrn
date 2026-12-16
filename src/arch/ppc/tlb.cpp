@@ -1,0 +1,132 @@
+#include "tlb.hpp"
+
+#include "cpu.hpp"
+
+namespace astia::arch::ppc::tlb {
+    namespace {
+        // MAS0: TLBSEL=1 selects TLB1; ESEL is the entry index in bits 16-27.
+        constexpr u32 mas0_tlbsel_tlb1 = 1u << 28;
+        constexpr u32 mas0_esel_shift  = 16;
+
+        // MAS1: valid, translation space 1 (matches MSR[IS|DS]=1), and a
+        // 5-bit TSIZE field at bit 7 where size = 2^(field + 10).
+        constexpr u32 mas1_valid             = 0x80000000u;
+        constexpr u32 mas1_translation_space = 1u << 12;
+        constexpr u32 mas1_tsize_shift       = 7;
+        constexpr u32 mas1_size_offset      = 10;
+
+        // MAS2 WIMGE: I = cache inhibited, G = guarded.
+        constexpr u32 mas2_device = 0x0a;
+
+        // MAS3 permissions: SR | SW | SX for supervisor read/write/execute.
+        constexpr u32 mas3_supervisor_rwx = 0x15;
+
+        constexpr u32 minimum_size_log2 = 12;
+        constexpr u32 maximum_size_log2 = 30;
+
+        u32 next_entry = 0;
+
+        u32 log2_of(u64 value) {
+            u32 result = 0;
+
+            while ((u64{1} << result) < value) {
+                ++result;
+            }
+
+            return result;
+        }
+    } // namespace
+
+    bool map(const window& value) {
+        if (next_entry >= entry_count)
+            return false;
+
+        if (value.size == 0)
+            return true;
+
+        if (value.effective > 0xffffffffull)
+            return false;
+
+        const u32 exponent = log2_of(value.size);
+
+        // TLB1 page sizes are powers of four: an odd log2 cannot be encoded.
+        if ((u64{1} << exponent) != value.size || (exponent & 1u) != 0)
+            return false;
+
+        if (exponent < minimum_size_log2 || exponent > maximum_size_log2)
+            return false;
+
+        if ((value.effective & (value.size - 1)) != 0 ||
+            (value.physical & (value.size - 1)) != 0)
+            return false;
+
+        const u32 entry = next_entry++;
+        const u32 tsize = exponent - mas1_size_offset;
+
+        write_spr<624>(mas0_tlbsel_tlb1 | (entry << mas0_esel_shift));
+        write_spr<625>(mas1_valid |
+                       (value.address_space_one ? mas1_translation_space : 0) |
+                       (tsize << mas1_tsize_shift));
+        write_spr<626>(static_cast<u32>(value.effective) |
+                       (value.device ? mas2_device : 0));
+        write_spr<627>(static_cast<u32>(value.physical) | mas3_supervisor_rwx);
+        write_spr<944>(static_cast<u32>(value.physical >> 32));
+
+        asm volatile("tlbwe" : : : "memory");
+
+        return true;
+    }
+
+    bool map_region(u64 effective, u64 physical, u64 size, bool device,
+                    bool address_space_one) {
+        while (size != 0) {
+            u64 chunk = 0;
+
+            for (u32 exponent = maximum_size_log2;
+                 exponent >= minimum_size_log2; exponent -= 2) {
+                const u64 candidate = u64{1} << exponent;
+
+                if (candidate <= size && (effective & (candidate - 1)) == 0 &&
+                    (physical & (candidate - 1)) == 0) {
+                    chunk = candidate;
+
+                    break;
+                }
+
+                if (exponent == minimum_size_log2)
+                    break;
+            }
+
+            if (chunk == 0)
+                return false;
+
+            if (!map({effective, physical, chunk, device, address_space_one}))
+                return false;
+
+            effective += chunk;
+            physical += chunk;
+            size -= chunk;
+        }
+
+        return true;
+    }
+
+    u32 used_entries() {
+        return next_entry;
+    }
+
+    void synchronize() {
+        memory_sync();
+    }
+
+    void enable_translation() {
+        // Book E clears MSR[IS] on exception entry, so handlers fetch in
+        // address space 0.  The stage installs TS=1 windows for normal
+        // execution and TS=0 duplicates for the handler, then enables both
+        // translation bits.
+        const u32 msr = read_msr() | msr_instruction_space | msr_data_space;
+
+        write_msr(msr);
+        instruction_sync();
+    }
+} // namespace astia::arch::ppc::tlb
