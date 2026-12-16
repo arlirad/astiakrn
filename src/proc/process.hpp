@@ -450,6 +450,9 @@ namespace astia::proc {
         /// them: nobody else could once the parent is gone.
         void reparent_children();
 
+        /// Take the process name from an image path (its last component).
+        void set_name_from_path(const char* path);
+
         /// Visit a stable snapshot of the children.  The callback may reap a
         /// child: the snapshot keeps every entry alive until it returns.
         template <typename Fn>
