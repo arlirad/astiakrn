@@ -72,7 +72,7 @@ extern "C" void astia_mips_early_main(astia::u32 argc, char** argv, char** envp)
 
     timer::arm_periodic(timer_interval);
 
-    astia::u32 spins = 0;
+    astia::u32       spins      = 0;
     const astia::u32 spin_limit = 0x10000000u;
 
     while (astia_mips_timer_ticks < 5 && spins < spin_limit) {

@@ -1,8 +1,9 @@
+#include "exception.hpp"
+
 #include <astia/common.hpp>
 
 #include "board.hpp"
 #include "cpu.hpp"
-#include "exception.hpp"
 #include "malta_uart.hpp"
 #include "timer.hpp"
 
@@ -69,12 +70,15 @@ namespace {
     }
 } // namespace
 
-extern "C" void astia_mips_exception_dispatch(astia::arch::mips::exception::exception_frame* frame) {
+extern "C" void
+astia_mips_exception_dispatch(astia::arch::mips::exception::exception_frame* frame) {
     using namespace astia::arch::mips::exception;
 
     const u32 cause = frame->cause;
     const u32 code  = exception_code(cause);
 
+    // Only the CP0 timer (IP7) is routed today; other pending lines need
+    // their own Cause.IP masks before they can be dispatched.
     if (code == exception_code_interrupt && cause_has_interrupt_pending(cause)) {
         handle_timer();
         return;
