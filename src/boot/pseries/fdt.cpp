@@ -120,6 +120,7 @@ namespace astia::boot::pseries {
             u32       reg_length    = 0;
             u32       reg_shift     = 0;
             u32       reg_io_width  = 1;
+            u32       clock_frequency = 0;
         };
 
         class pseries_visitor final : public devtree::visitor {
@@ -199,6 +200,9 @@ namespace astia::boot::pseries {
 
                 if (text_equals(value.name, "reg-io-width") && value.length == 4)
                     state.reg_io_width = astia::core::be<u32>::load(value.value);
+
+                if (text_equals(value.name, "clock-frequency") && value.length == 4)
+                    state.clock_frequency = astia::core::be<u32>::load(value.value);
 
                 return true;
             }
@@ -375,9 +379,10 @@ namespace astia::boot::pseries {
                 candidate.base         = state.reg_base;
                 candidate.size         = state.reg_size;
                 candidate.termno       = state.reg_base;
-                candidate.reg_shift    = state.reg_shift;
-                candidate.reg_io_width = state.reg_io_width;
-                candidate.has_reg      = true;
+                candidate.reg_shift       = state.reg_shift;
+                candidate.reg_io_width    = state.reg_io_width;
+                candidate.clock_frequency = state.clock_frequency;
+                candidate.has_reg         = true;
 
                 ++info_.console_count;
             }
