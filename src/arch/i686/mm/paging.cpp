@@ -1,5 +1,7 @@
 #include "paging.hpp"
 
+#include "x86/paging.hpp"
+
 // 32-bit paging (Intel SDM Vol. 3A, "32-Bit Paging"):
 //   linear address = PD[31:22] | PT[21:12] | offset[11:0]
 // With CR4.PSE set a directory entry with PS=1 maps a 4 MiB page directly,
@@ -15,9 +17,9 @@ namespace astia::arch::i686::paging {
         constexpr u32 page_size_4m    = 1u << 22;
         constexpr u32 address_mask_4m = 0xFFC00000u;
 
-        constexpr u32 entry_present   = 1u << 0;
-        constexpr u32 entry_writable  = 1u << 1;
-        constexpr u32 entry_page_size = 1u << 7;
+        constexpr u32 entry_present   = x86::paging::entry_present;
+        constexpr u32 entry_writable  = x86::paging::entry_writable;
+        constexpr u32 entry_page_size = x86::paging::entry_huge;
 
         constexpr u32 cr0_write_protect      = 1u << 16;
         constexpr u32 cr0_paging            = 1u << 31;
