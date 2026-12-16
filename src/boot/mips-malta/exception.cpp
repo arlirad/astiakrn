@@ -20,7 +20,9 @@ namespace {
     malta_console ensure_console() {
         if (!console_ready) {
             malta_console probed = malta_console::probe();
+
             probed.initialize();
+
             console_base  = probed.base();
             console_ready = true;
         }
@@ -41,6 +43,7 @@ namespace {
         const u32 count = cpu::read_count();
 
         malta_console console = ensure_console();
+
         console.write("irq: timer=0x");
         console.write_hex(7u, 8);
         console.write(" tick=0x");
@@ -54,6 +57,7 @@ namespace {
 
     [[noreturn]] void fatal(const exception::exception_frame& frame, u32 code) {
         malta_console console = ensure_console();
+
         console.write("exception: FATAL code=0x");
         console.write_hex(code, 8);
         console.write(" epc=0x");
@@ -81,11 +85,13 @@ astia_mips_exception_dispatch(astia::arch::mips::exception::exception_frame* fra
     // their own Cause.IP masks before they can be dispatched.
     if (code == exception_code_interrupt && cause_has_interrupt_pending(cause)) {
         handle_timer();
+
         return;
     }
 
     if (code == exception_code_syscall) {
         malta_console console = ensure_console();
+
         console.write("exception: code=0x");
         console.write_hex(code, 8);
         console.write(" epc=0x");
@@ -95,6 +101,7 @@ astia_mips_exception_dispatch(astia::arch::mips::exception::exception_frame* fra
         console.write_line("");
 
         frame->epc = frame->epc + 4;
+
         return;
     }
 
