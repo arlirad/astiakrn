@@ -180,8 +180,8 @@ namespace astia::io::aio::operations {
             optional<mm::shptr<fs::open_file>> opened;
 
             if (existing_mode.is_directory()) {
-                opened =
-                    co_await fs::open_directory_verified(resolved, checked, &open_error);
+                opened = co_await fs::open_directory_verified(resolved, checked,
+                                                              &open_error, token);
             }
             else if (creating) {
                 const auto requested = mapper<fs::file_permissions>::from(view.mode());
@@ -194,11 +194,11 @@ namespace astia::io::aio::operations {
                     uid_t{current->euid()}, gid_t{current->egid()}};
 
                 opened = co_await fs::open_creating_verified(
-                    resolved, view.open_flags(), checked, attributes, &open_error);
+                    resolved, view.open_flags(), checked, attributes, &open_error, token);
             }
             else {
                 opened = co_await fs::open_verified(resolved, view.open_flags(), checked,
-                                                    &open_error);
+                                                    &open_error, token);
             }
 
             mm::shptr<fs::open_file> handle =
