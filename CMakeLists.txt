@@ -100,8 +100,8 @@ if (NOT CMAKE_BUILD_TYPE)
 endif ()
 
 # Architecture selection
-set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, i686, mips, mips64, ppc, riscv64")
-set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 i686 mips mips64 ppc riscv64)
+set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, i686, mips, mips64, ppc, riscv64, sparc")
+set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 i686 mips mips64 ppc riscv64 sparc)
 
 # Platform/Boot selection (can be overridden)
 set(PLATFORM "virt" CACHE STRING "Target platform: virt, pc, e500")
@@ -144,6 +144,12 @@ elseif (ARCH STREQUAL "mips64")
         message(FATAL_ERROR
                 "Unsupported MIPS64 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
                 "the supported MIPS64 target is ARCH=mips64, PLATFORM=malta, BOOT=malta")
+    endif ()
+elseif (ARCH STREQUAL "sparc")
+    if (NOT PLATFORM STREQUAL "virt" OR NOT BOOT STREQUAL "virt")
+        message(FATAL_ERROR
+                "Unsupported SPARC kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
+                "the supported SPARC target is ARCH=sparc, PLATFORM=virt, BOOT=virt")
     endif ()
 elseif (NOT ARCH STREQUAL "x86_64" OR NOT BOOT STREQUAL "virt")
     message(FATAL_ERROR
