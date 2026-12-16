@@ -84,9 +84,12 @@ uses freestanding headers (`<new>`, `<type_traits>`, `<concepts>`,
 `<cstdint>`, `<cstddef>`), so the toolchain file borrows the host libstdc++
 headers as system includes (`ASTIA_CXX_STD_INCLUDE` overrides the search).
 
-`common.hpp` gains a `__sparc__` page-size case (4 KiB, the SRMMU page
-size) and falls back to a 64-bit `wide_bytes_t` when the target has no
-`__int128` (the `_zib`/`_yib` literals are then unavailable).
+The SRMMU page size is 4 KiB, selected with
+`ASTIA_PAGE_SIZE_OVERRIDE=4096` from the toolchain flags rather than a local
+`__sparc__` case in `common.hpp`: the architecture-case chain is owned by the
+shared port branch.  `common.hpp` already falls back to a 64-bit
+`wide_bytes_t` when the target has no `__int128` (the `_zib`/`_yib` literals
+are then unavailable).
 
 ## QEMU load and entry contract
 
