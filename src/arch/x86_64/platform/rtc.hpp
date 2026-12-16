@@ -63,4 +63,37 @@ namespace astia::arch::x86_64 {
 
         return true;
     }
+
+    /// Inverse of rtc_to_unix_seconds: the civil date for a Unix stamp
+    /// (Howard Hinnant's civil_from_days, the inverse of days_from_civil).
+    inline rtc_time unix_seconds_to_rtc(u64 seconds) {
+        constexpr u64 seconds_per_day =
+            hours_per_day * minutes_per_hour * seconds_per_minute;
+
+        i64 days = static_cast<i64>(seconds / seconds_per_day);
+        u32 rest = static_cast<u32>(seconds % seconds_per_day);
+
+        days += 719468;
+
+        const i64 era   = (days >= 0 ? days : days - 146096) / 146097;
+        const u32 doe   = static_cast<u32>(days - era * 146097);
+        const u32 yoe   = (doe - doe / 1460u + doe / 36524u - doe / 146096u) / 365u;
+        const i64 year  = static_cast<i64>(yoe) + era * 400;
+        const u32 doy   = doe - (365u * yoe + yoe / 4u - yoe / 100u);
+        const u32 mp    = (5u * doy + 2u) / 153u;
+        const u32 day   = doy - (153u * mp + 2u) / 5u + 1u;
+        const u32 month = mp < 10u ? mp + 3u : mp - 9u;
+
+        rtc_time out{};
+
+        out.year  = static_cast<u16>(year + (month <= 2u ? 1 : 0));
+        out.month = static_cast<u8>(month);
+        out.day   = static_cast<u8>(day);
+        out.hour  = static_cast<u8>(rest / (minutes_per_hour * seconds_per_minute));
+        rest %= minutes_per_hour * seconds_per_minute;
+        out.minute = static_cast<u8>(rest / seconds_per_minute);
+        out.second = static_cast<u8>(rest % seconds_per_minute);
+
+        return out;
+    }
 } // namespace astia::arch::x86_64
