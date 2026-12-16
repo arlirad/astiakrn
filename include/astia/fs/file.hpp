@@ -65,11 +65,12 @@ namespace astia::fs {
             return {};
         }
 
-        /// The asynchronous submission seam.  Every node exposes it while
-        /// the request plumbing still lives here; a class that migrates
-        /// narrows this and owns its own io_target implementation.
+        /// The asynchronous submission seam.  Only endpoints that actually
+        /// park requests expose it; the base request plumbing stays here for
+        /// the synchronous paths until each class migrates its own state into
+        /// an io_target implementation.
         virtual optional<io::io_target&> as_io_target() {
-            return *this;
+            return {};
         }
 
         virtual long submit(io::request& request);
