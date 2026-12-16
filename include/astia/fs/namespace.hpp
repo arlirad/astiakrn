@@ -253,16 +253,19 @@ namespace astia::fs {
                                                core::cltoken token = {});
     core::task<mm::shptr<open_file>> open_verified(const char* path, u32 flags,
                                                    const node_identity& expected,
-                                                   long*                error = nullptr);
+                                                   long*                error = nullptr,
+                                                   core::cltoken        token = {});
     core::task<mm::shptr<open_file>> open_creating(const char* path, u32 flags,
                                                    const creation_attributes& attributes,
-                                                   long* error = nullptr);
+                                                   long*         error = nullptr,
+                                                   core::cltoken token = {});
     core::task<mm::shptr<open_file>>
     open_creating_verified(const char* path, u32 flags, const node_identity& expected,
-                           const creation_attributes& attributes, long* error = nullptr);
+                           const creation_attributes& attributes, long* error = nullptr,
+                           core::cltoken token = {});
     core::task<mm::shptr<open_file>>
     open_directory_verified(const char* path, const node_identity& expected,
-                            long* error = nullptr);
+                            long* error = nullptr, core::cltoken token = {});
     core::task<long> rename_path(const char* old_path, const char* new_path);
     core::task<long> rename_path_verified(const char* old_path, const char* new_path,
                                           const node_identity& expected);
@@ -287,7 +290,8 @@ namespace astia::fs {
     core::task<long> read_directory(const mm::shptr<open_file>& directory, u64 index,
                                     char* name, u32 capacity, file_type* type, u64* inode,
                                     core::cltoken token = {});
-    core::task<node_identity> node_identity_of(const char* path);
+    core::task<node_identity> node_identity_of(const char*   path,
+                                               core::cltoken token = {});
     core::task<long>          make_directory(const char*                path,
                                              const creation_attributes& attributes);
     core::task<long> make_fifo(const char* path, const creation_attributes& attributes);

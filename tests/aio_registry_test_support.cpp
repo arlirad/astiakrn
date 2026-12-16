@@ -2023,7 +2023,7 @@ namespace astia::fs {
         co_return read_directory_sync(directory, index, name, capacity, type, inode);
     }
 
-    core::task<node_identity> node_identity_of(const char* path) {
+    core::task<node_identity> node_identity_of(const char* path, core::cltoken) {
         co_return node_identity_of_sync(path);
     }
 
@@ -2052,25 +2052,26 @@ namespace astia::fs {
 
     core::task<mm::shptr<open_file>> open_verified(const char* path, u32 flags,
                                                    const node_identity& expected,
-                                                   long*                error) {
+                                                   long* error, core::cltoken) {
         co_return open_verified_sync(path, flags, expected, error);
     }
 
     core::task<mm::shptr<open_file>> open_creating(const char* path, u32 flags,
                                                    const creation_attributes& attributes,
-                                                   long*                      error) {
+                                                   long* error, core::cltoken) {
         co_return open_creating_sync(path, flags, attributes, error);
     }
 
     core::task<mm::shptr<open_file>>
     open_creating_verified(const char* path, u32 flags, const node_identity& expected,
-                           const creation_attributes& attributes, long* error) {
+                           const creation_attributes& attributes, long* error,
+                           core::cltoken) {
         co_return open_creating_verified_sync(path, flags, expected, attributes, error);
     }
 
     core::task<mm::shptr<open_file>>
-    open_directory_verified(const char* path, const node_identity& expected,
-                            long* error) {
+    open_directory_verified(const char* path, const node_identity& expected, long* error,
+                            core::cltoken) {
         co_return open_directory_verified_sync(path, expected, error);
     }
 

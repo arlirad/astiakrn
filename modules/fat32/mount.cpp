@@ -1294,24 +1294,26 @@ namespace astia::fat {
     }
 
     core::task<mm::shptr<fs::open_file>> mount::open_verified(const char* path, u32 flags,
-                                                              u64 inode, long* error) {
+                                                              u64 inode, long* error,
+                                                              core::cltoken token) {
         co_return co_await checked(
-            open_impl(path, flags, inode, true, nullptr, error, {}));
+            open_impl(path, flags, inode, true, nullptr, error, token));
     }
 
     core::task<mm::shptr<fs::open_file>>
     mount::open_creating(const char* path, u32 flags,
-                         const fs::creation_attributes& attributes, long* error) {
+                         const fs::creation_attributes& attributes, long* error,
+                         core::cltoken token) {
         co_return co_await checked(
-            open_impl(path, flags, 0, false, &attributes, error, {}));
+            open_impl(path, flags, 0, false, &attributes, error, token));
     }
 
     core::task<mm::shptr<fs::open_file>>
     mount::open_creating_verified(const char* path, u32 flags, u64 inode,
-                                  const fs::creation_attributes& attributes,
-                                  long*                          error) {
+                                  const fs::creation_attributes& attributes, long* error,
+                                  core::cltoken token) {
         co_return co_await checked(
-            open_impl(path, flags, inode, true, &attributes, error, {}));
+            open_impl(path, flags, inode, true, &attributes, error, token));
     }
 
     mm::shptr<fs::open_file> mount::open_sync(const char* path, u32 flags, long* error) {

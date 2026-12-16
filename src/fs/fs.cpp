@@ -1673,7 +1673,7 @@ namespace astia::fs {
 
     core::task<mm::shptr<open_file>> open_creating(const char* path, u32 flags,
                                                    const creation_attributes& attributes,
-                                                   long*                      error) {
+                                                   long* error, core::cltoken token) {
         if (path == nullptr || path[0] != '/') {
             if (error != nullptr)
                 *error = -EINVAL;
@@ -1684,7 +1684,7 @@ namespace astia::fs {
         char resolved[path_max]{};
 
         auto resolved_result =
-            co_await resolve_path(path, resolved, sizeof resolved, true);
+            co_await resolve_path(path, resolved, sizeof resolved, true, token);
 
         long rc = resolved_result ? resolved_result.value
                                   : static_cast<long>(error_errno(resolved_result.error));
@@ -1697,7 +1697,7 @@ namespace astia::fs {
 
         node_metadata info{};
 
-        auto info_result = co_await node_info(resolved, info);
+        auto info_result = co_await node_info(resolved, info, token);
 
         const long directory_error = info_result && info_result.value == 0
                                          ? directory_open_error(info.mode, flags)
@@ -1731,7 +1731,7 @@ namespace astia::fs {
         }
 
         auto opened = co_await operation.instance()->open_creating(
-            relative_path(*operation.entry(), resolved), flags, attributes, error);
+            relative_path(*operation.entry(), resolved), flags, attributes, error, token);
         if (!opened) {
             if (error != nullptr && *error == 0)
                 *error = static_cast<long>(error_errno(opened.error));
@@ -1750,7 +1750,7 @@ namespace astia::fs {
 
     core::task<mm::shptr<open_file>> open_verified(const char* path, u32 flags,
                                                    const node_identity& expected,
-                                                   long*                error) {
+                                                   long* error, core::cltoken token) {
         if (path == nullptr || path[0] != '/') {
             if (error != nullptr)
                 *error = -EINVAL;
@@ -1790,7 +1790,7 @@ namespace astia::fs {
         }
 
         auto opened = co_await operation.instance()->open_verified(
-            relative_path(*operation.entry(), path), flags, expected.inode, error);
+            relative_path(*operation.entry(), path), flags, expected.inode, error, token);
         if (!opened) {
             if (error != nullptr && *error == 0)
                 *error = static_cast<long>(error_errno(opened.error));
@@ -1812,7 +1812,8 @@ namespace astia::fs {
 
     core::task<mm::shptr<open_file>>
     open_creating_verified(const char* path, u32 flags, const node_identity& expected,
-                           const creation_attributes& attributes, long* error) {
+                           const creation_attributes& attributes, long* error,
+                           core::cltoken token) {
         if (path == nullptr || path[0] != '/') {
             if (error != nullptr)
                 *error = -EINVAL;
@@ -1853,7 +1854,7 @@ namespace astia::fs {
 
         auto opened = co_await operation.instance()->open_creating_verified(
             relative_path(*operation.entry(), path), flags, expected.inode, attributes,
-            error);
+            error, token);
         if (!opened) {
             if (error != nullptr && *error == 0) {
                 *error = static_cast<long>(error_errno(opened.error));
@@ -1878,8 +1879,8 @@ namespace astia::fs {
     }
 
     core::task<mm::shptr<open_file>>
-    open_directory_verified(const char* path, const node_identity& expected,
-                            long* error) {
+    open_directory_verified(const char* path, const node_identity& expected, long* error,
+                            core::cltoken token) {
         if (path == nullptr || path[0] != '/') {
             if (error != nullptr)
                 *error = -EINVAL;
@@ -1887,7 +1888,7 @@ namespace astia::fs {
             co_return mm::shptr<open_file>{};
         }
 
-        auto            type_result = co_await node_type(path);
+        auto            type_result = co_await node_type(path, token);
         const file_type initial_type =
             type_result ? type_result.value : directory_unknown;
 
@@ -1916,7 +1917,7 @@ namespace astia::fs {
 
         auto opened = co_await operation.instance()->open_verified(
             relative_path(*operation.entry(), path), ASTIA_AIO_O_DIRECTORY,
-            expected.inode, error);
+            expected.inode, error, token);
 
         // A backend may open no directory handle at all (the initrd does not
         // model directory objects).  Behind the optional that is an engaged
@@ -1927,7 +1928,7 @@ namespace astia::fs {
             if (error != nullptr && *error != 0 && *error != -ENOENT)
                 co_return mm::shptr<open_file>{};
 
-            auto                current_result = co_await node_identity_of(path);
+            auto                current_result = co_await node_identity_of(path, token);
             const node_identity current =
                 current_result ? current_result.value : node_identity{};
 
@@ -1947,7 +1948,7 @@ namespace astia::fs {
 
             node_metadata info{};
 
-            auto info_result = co_await node_info(path, info);
+            auto info_result = co_await node_info(path, info, token);
 
             if (!info_result || info_result.value < 0 || info.type != directory_dir) {
                 if (error != nullptr)
@@ -2351,10 +2352,10 @@ namespace astia::fs {
         co_return result ? result.value : static_cast<long>(error_errno(result.error));
     }
 
-    core::task<node_identity> node_identity_of(const char* path) {
+    core::task<node_identity> node_identity_of(const char* path, core::cltoken token) {
         node_metadata info{};
 
-        auto result = co_await node_info(path, info);
+        auto result = co_await node_info(path, info, token);
 
         if (!result || result.value < 0)
             co_return node_identity{};

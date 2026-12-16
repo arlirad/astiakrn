@@ -215,21 +215,45 @@ namespace astia::fs {
 
     ASTIA_NO_VPTR
     core::task<mm::shptr<open_file>> mount::open_verified(const char* path, u32 flags,
-                                                          u64 inode, long* error) {
+                                                          u64 inode, long* error,
+                                                          core::cltoken token) {
+        if (token.canceled()) {
+            if (error != nullptr)
+                *error = -ECANCELED;
+
+            co_return {};
+        }
+
         co_return open_verified_sync(path, flags, inode, error);
     }
 
     ASTIA_NO_VPTR
     core::task<mm::shptr<open_file>>
     mount::open_creating(const char* path, u32 flags,
-                         const creation_attributes& attributes, long* error) {
+                         const creation_attributes& attributes, long* error,
+                         core::cltoken token) {
+        if (token.canceled()) {
+            if (error != nullptr)
+                *error = -ECANCELED;
+
+            co_return {};
+        }
+
         co_return open_creating_sync(path, flags, attributes, error);
     }
 
     ASTIA_NO_VPTR
     core::task<mm::shptr<open_file>>
     mount::open_creating_verified(const char* path, u32 flags, u64 inode,
-                                  const creation_attributes& attributes, long* error) {
+                                  const creation_attributes& attributes, long* error,
+                                  core::cltoken token) {
+        if (token.canceled()) {
+            if (error != nullptr)
+                *error = -ECANCELED;
+
+            co_return {};
+        }
+
         co_return open_creating_verified_sync(path, flags, inode, attributes, error);
     }
 

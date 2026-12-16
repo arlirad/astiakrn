@@ -3078,24 +3078,26 @@ namespace astia::ext4 {
     }
 
     core::task<mm::shptr<fs::open_file>> mount::open_verified(const char* path, u32 flags,
-                                                              u64 inode, long* error) {
+                                                              u64 inode, long* error,
+                                                              core::cltoken token) {
         co_return task_value(
-            co_await open_impl(path, flags, inode, true, nullptr, error, {}));
+            co_await open_impl(path, flags, inode, true, nullptr, error, token));
     }
 
     core::task<mm::shptr<fs::open_file>>
     mount::open_creating(const char* path, u32 flags,
-                         const fs::creation_attributes& attributes, long* error) {
+                         const fs::creation_attributes& attributes, long* error,
+                         core::cltoken token) {
         co_return task_value(
-            co_await open_impl(path, flags, 0, false, &attributes, error, {}));
+            co_await open_impl(path, flags, 0, false, &attributes, error, token));
     }
 
     core::task<mm::shptr<fs::open_file>>
     mount::open_creating_verified(const char* path, u32 flags, u64 inode,
-                                  const fs::creation_attributes& attributes,
-                                  long*                          error) {
+                                  const fs::creation_attributes& attributes, long* error,
+                                  core::cltoken token) {
         co_return task_value(
-            co_await open_impl(path, flags, inode, true, &attributes, error, {}));
+            co_await open_impl(path, flags, inode, true, &attributes, error, token));
     }
 
     core::task<long> mount::read_directory_at_async(const inode_record& node, u64 index,
