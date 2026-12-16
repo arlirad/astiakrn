@@ -75,12 +75,15 @@ namespace astia::boot::fdt {
             return true;
         }
 
-        /// One open node: its name, the path length to restore on exit, and
-        /// the bus cells it declares for its children.
+        /// One open node: its name, the path length to restore on exit, the
+        /// bus cells inherited for its own reg, and the cells it declares for
+        /// its children.
         struct frame {
             const u8* name                = nullptr;
             u32       name_length         = 0;
             u32       path_length_before  = 0;
+            u32       address_cells       = 2;
+            u32       size_cells          = 1;
             u32       child_address_cells = 2;
             u32       child_size_cells    = 1;
         };
@@ -148,7 +151,7 @@ namespace astia::boot::fdt {
                 const frame& top = frames_[depth_ - 1];
 
                 return {path_, reinterpret_cast<const char*>(top.name), depth_ - 1,
-                        top_address_cells_, top_size_cells_};
+                        top.address_cells, top.size_cells};
             }
 
             [[nodiscard]] bool push_path(const frame& value) {
@@ -224,6 +227,9 @@ namespace astia::boot::fdt {
                         if (depth_ >= max_depth)
                             return error::depth_overflow;
 
+                        if (depth_ == 0 && root_seen_)
+                            return error::bad_structure;
+
                         frames_[depth_] = frame{};
 
                         frames_[depth_].name        = name_start;
@@ -232,13 +238,16 @@ namespace astia::boot::fdt {
                         if (depth_ != 0) {
                             const frame& parent = frames_[depth_ - 1];
 
-                            frames_[depth_].child_address_cells =
-                                parent.child_address_cells;
-                            frames_[depth_].child_size_cells = parent.child_size_cells;
+                            frames_[depth_].address_cells = parent.child_address_cells;
+                            frames_[depth_].size_cells    = parent.child_size_cells;
+                        }
+                        else {
+                            root_seen_ = true;
                         }
 
-                        top_address_cells_ = frames_[depth_].child_address_cells;
-                        top_size_cells_    = frames_[depth_].child_size_cells;
+                        frames_[depth_].child_address_cells =
+                            frames_[depth_].address_cells;
+                        frames_[depth_].child_size_cells = frames_[depth_].size_cells;
 
                         frames_[depth_].path_length_before = path_length_;
 
@@ -297,6 +306,11 @@ namespace astia::boot::fdt {
                     }
                     else if (token == token_end) {
                         if (depth_ != 0)
+                            return error::bad_structure;
+
+                        // FDT_END terminates the structure block: nothing may
+                        // follow it inside the declared structure size.
+                        if (offset != struct_size_)
                             return error::bad_structure;
 
                         saw_end = true;
@@ -359,10 +373,8 @@ namespace astia::boot::fdt {
             u32 strings_size_   = 0;
 
             frame frames_[max_depth]{};
-            u32   depth_ = 0;
-
-            u32 top_address_cells_ = 2;
-            u32 top_size_cells_    = 1;
+            u32   depth_     = 0;
+            bool  root_seen_ = false;
 
             char path_[path_capacity]{};
             u32  path_length_ = 0;

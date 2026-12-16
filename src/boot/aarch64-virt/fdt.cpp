@@ -373,6 +373,9 @@ namespace astia::boot::aarch64::fdt {
                 }
 
                 if (frame.is_pl031 && frame.has_register) {
+                    if (frame.register_size > 0xffffffffULL)
+                        return reject(error::too_many_regions);
+
                     info_.rtc.base    = frame.register_base;
                     info_.rtc.size    = static_cast<u32>(frame.register_size);
                     info_.rtc.present = true;
