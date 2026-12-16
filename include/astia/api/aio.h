@@ -373,6 +373,9 @@ enum {
     OP_GETSOCKNAME = 45,
     OP_GETPEERNAME = 46,
     OP_SETSOCKOPT  = 47,
+    /* Reserve file space: fd in SQE::fd, offset in SQE::offset, length in
+       SQE::address (a byte count, not a pointer), mode in SQE::aux. */
+    OP_FALLOCATE = 48,
 };
 
 /* OP_EVENTFD_CREATE flags.  The initial counter is in SQE::offset. */

@@ -349,6 +349,49 @@ namespace astia::fs::filesystems {
         return 0;
     }
 
+    core::task<i64> tmpfs_file::fallocate(u64 offset, u64 length, u32 mode,
+                                          core::cltoken) {
+        if (mode != 0)
+            co_return -EOPNOTSUPP;
+
+        co_return fallocate_ready(offset, length);
+    }
+
+    long tmpfs_file::fallocate_ready(u64 offset, u64 length) {
+        core::spinlock_guard guard(_lock);
+
+        if (_storage == nullptr)
+            return -EIO;
+
+        if (length == 0)
+            return 0;
+
+        const u64 page_bytes = mm::phys_region::frame_size;
+        const u64 capacity   = tmpfs_max_pages * page_bytes;
+
+        if (offset >= capacity || length > capacity - offset)
+            return -ENOSPC;
+
+        const u64 end    = offset + length;
+        const usz needed = static_cast<usz>((end + page_bytes - 1) / page_bytes);
+
+        const long grown = grow_locked(needed);
+        if (grown != 0)
+            return grown;
+
+        // Materialise the backing frames without touching _size: the space
+        // is reserved, the file still ends where it did.
+        const usz first = static_cast<usz>(offset / page_bytes);
+        const usz last  = static_cast<usz>((end - 1) / page_bytes);
+
+        for (usz page = first; page <= last; ++page) {
+            if (!_storage->ensure_page(page, true))
+                return -ENOMEM;
+        }
+
+        return 0;
+    }
+
     long tmpfs_file::grow_locked(usz needed) {
         if (_storage == nullptr)
             return -EIO;

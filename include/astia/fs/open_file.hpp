@@ -141,6 +141,8 @@ namespace astia::fs {
 
         long             truncate_sync(u64 length);
         core::task<long> truncate(u64 length);
+        /// Reserve space for [offset, offset + length); mode 0 only.
+        core::task<long> fallocate(u64 offset, u64 length, u32 mode);
 
         /// The reason `truncate()` must fail before touching backend
         /// storage, or 0 when the backend may perform the request.  Only a

@@ -63,7 +63,8 @@ namespace astia::io::aio {
         getsockname    = OP_GETSOCKNAME,
         getpeername    = OP_GETPEERNAME,
         setsockopt     = OP_SETSOCKOPT,
-        count          = OP_SETSOCKOPT + 1,
+        fallocate      = OP_FALLOCATE,
+        count          = OP_FALLOCATE + 1,
     };
 
     inline constexpr u32 opcode_count = static_cast<u32>(opcode::count);

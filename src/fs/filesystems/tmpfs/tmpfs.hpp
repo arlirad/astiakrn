@@ -163,6 +163,8 @@ namespace astia::fs::filesystems {
         }
 
         core::task<i64> truncate(u64 length, core::cltoken token) override;
+        core::task<i64> fallocate(u64 offset, u64 length, u32 mode,
+                                  core::cltoken token) override;
 
         private:
         friend class tmpfs_mount;
@@ -170,6 +172,7 @@ namespace astia::fs::filesystems {
         long read_ready(void* buffer, u32 length, u64 offset) override;
         long write_ready(const void* buffer, u32 length, u64 offset) override;
         long truncate_ready(u64 length);
+        long fallocate_ready(u64 offset, u64 length);
         /// Grow the lazy backing region to at least `needed` pages.  Only a
         /// file with no active mapping can move its storage; a mapped file
         /// that hits the ceiling keeps the old ENOSPC behaviour.
