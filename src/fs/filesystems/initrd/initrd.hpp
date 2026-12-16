@@ -59,9 +59,6 @@ namespace astia::fs::filesystems {
             astia::span<const u8> data;
             file_permissions      permissions;
             file_type             type = file_type::regular;
-            /// An earlier archive entry publishes the same child name under
-            /// the same parent; readdir skips it.
-            bool shadowed = false;
         };
 
         /// Make room for at least `needed` entries, doubling from
