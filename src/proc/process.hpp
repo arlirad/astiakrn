@@ -221,7 +221,7 @@ namespace astia::proc {
         }
 
         core::task<i64> resolve_path(const char* path, span<char> buffer,
-                                     bool follow_final) const;
+                                     bool follow_final, core::cltoken token = {}) const;
 
         /// Resolve a path relative to dirfd, rejecting a directory descriptor
         /// whose canonical path is outside this process's root.
@@ -229,7 +229,8 @@ namespace astia::proc {
                                  bool follow_final) const;
 
         core::task<i64> resolve_path_at(fd_t dirfd, const char* path, span<char> buffer,
-                                        bool follow_final) const;
+                                        bool          follow_final,
+                                        core::cltoken token = {}) const;
 
         i64 resolve_path_at_sync(fd_t dirfd, const char* path, char* buffer, usz length,
                                  bool follow_final) const {

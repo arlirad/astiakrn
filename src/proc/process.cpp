@@ -108,8 +108,8 @@ namespace astia::proc {
     }
 
     core::task<i64> process::resolve_path(const char* path, span<char> buffer,
-                                          bool follow_final) const {
-        auto result = co_await _cwd.resolve_path(path, buffer, follow_final);
+                                          bool follow_final, core::cltoken token) const {
+        auto result = co_await _cwd.resolve_path(path, buffer, follow_final, token);
 
         co_return result ? result.value : static_cast<i64>(error_errno(result.error));
     }
@@ -142,7 +142,8 @@ namespace astia::proc {
     }
 
     core::task<i64> process::resolve_path_at(fd_t dirfd, const char* path,
-                                             span<char> buffer, bool follow_final) const {
+                                             span<char> buffer, bool follow_final,
+                                             core::cltoken token) const {
         if (path == nullptr || buffer.null() || buffer.empty())
             co_return -EINVAL;
 
@@ -150,7 +151,7 @@ namespace astia::proc {
             co_return -ENOENT;
 
         if (path[0] == '/' || dirfd.value == AT_FDCWD) {
-            auto result = co_await _cwd.resolve_path(path, buffer, follow_final);
+            auto result = co_await _cwd.resolve_path(path, buffer, follow_final, token);
 
             co_return result ? result.value : static_cast<i64>(error_errno(result.error));
         }
@@ -168,7 +169,8 @@ namespace astia::proc {
         if (!_cwd.within_root(base))
             co_return -ENOENT;
 
-        auto result = co_await _cwd.resolve_path_at(base, path, buffer, follow_final);
+        auto result =
+            co_await _cwd.resolve_path_at(base, path, buffer, follow_final, token);
 
         co_return result ? result.value : static_cast<i64>(error_errno(result.error));
     }

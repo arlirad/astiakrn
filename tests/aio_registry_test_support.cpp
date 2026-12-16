@@ -280,8 +280,9 @@ namespace astia::io::aio::test_support {
         constexpr u32 deferred_resume_capacity = 32;
 
         deferred_resume         deferred_resumes[deferred_resume_capacity];
-        bool                    defer_resumes_value = false;
-        core::completion<long>* node_info_gate      = nullptr;
+        bool                    defer_resumes_value      = false;
+        core::completion<long>* node_info_gate           = nullptr;
+        bool                    node_info_token_canceled = false;
 
         u64 timer_hz_value        = 1000;
         u64 timer_ticks_value     = 0;
@@ -739,6 +740,10 @@ namespace astia::io::aio::test_support {
 
     void clear_node_info_gate() {
         detail::node_info_gate = nullptr;
+    }
+
+    bool node_info_token_was_canceled() {
+        return detail::node_info_token_canceled;
     }
 
     u32 drain_deferred_resumes() {
@@ -1341,7 +1346,8 @@ namespace astia::proc {
     }
 
     core::task<i64> process::resolve_path_at(fd_t dirfd, const char* path,
-                                             span<char> buffer, bool follow_final) const {
+                                             span<char> buffer, bool follow_final,
+                                             core::cltoken) const {
         co_return resolve_path_at_sync(dirfd, path, buffer, follow_final);
     }
 
@@ -1690,15 +1696,17 @@ namespace astia::fs {
         return {};
     }
 
-    core::task<file_type> node_type(const char* path) {
+    core::task<file_type> node_type(const char* path, core::cltoken) {
         co_return node_type_sync(path);
     }
 
-    core::task<long> read_symlink(const char* path, char* buffer, u32 capacity) {
+    core::task<long> read_symlink(const char* path, char* buffer, u32 capacity,
+                                  core::cltoken) {
         co_return read_symlink_sync(path, buffer, capacity);
     }
 
-    core::task<long> node_info(const char* path, node_metadata& info) {
+    core::task<long> node_info(const char* path, node_metadata& info,
+                               core::cltoken token) {
         if (::astia::io::aio::test_support::detail::node_info_gate != nullptr) {
             auto* gate = ::astia::io::aio::test_support::detail::node_info_gate;
 
@@ -1709,6 +1717,9 @@ namespace astia::fs {
             if (!waited)
                 co_return waited.error;
         }
+
+        ::astia::io::aio::test_support::detail::node_info_token_canceled =
+            token.canceled();
 
         info.mode       = node_mode(path);
         info.type       = info.mode.type();
@@ -1722,7 +1733,8 @@ namespace astia::fs {
         co_return info.mode.exists() ? 0 : -ENOENT;
     }
 
-    core::task<mm::shptr<open_file>> open_path(const char* path, u32 flags, long* error) {
+    core::task<mm::shptr<open_file>> open_path(const char* path, u32 flags, long* error,
+                                               core::cltoken) {
         co_return open_path_sync(path, flags, error);
     }
 
@@ -2001,13 +2013,13 @@ namespace astia::fs {
     }
 
     core::task<long> read_directory(const char* path, u64 index, char* name, u32 capacity,
-                                    file_type* type, u64* inode) {
+                                    file_type* type, u64* inode, core::cltoken) {
         co_return read_directory_sync(path, index, name, capacity, type, inode);
     }
 
     core::task<long> read_directory(const mm::shptr<open_file>& directory, u64 index,
-                                    char* name, u32 capacity, file_type* type,
-                                    u64* inode) {
+                                    char* name, u32 capacity, file_type* type, u64* inode,
+                                    core::cltoken) {
         co_return read_directory_sync(directory, index, name, capacity, type, inode);
     }
 

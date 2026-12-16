@@ -823,7 +823,8 @@ namespace astia::io::aio::dispatch {
     }
 
     core::task<long> resolve_at(proc::process* current, i32 raw_dirfd, const char* path,
-                                char* out, usz capacity, bool follow_final) {
+                                char* out, usz capacity, bool follow_final,
+                                core::cltoken token) {
         if (current == nullptr)
             co_return -ESRCH;
 
@@ -833,7 +834,7 @@ namespace astia::io::aio::dispatch {
 
         if (raw_dirfd == AT_FDCWD || raw_dirfd == -1) {
             resolved = co_await current->resolve_path_at(
-                fd_t{AT_FDCWD}, path, span<char>(out, capacity), follow_final);
+                fd_t{AT_FDCWD}, path, span<char>(out, capacity), follow_final, token);
         }
         else {
             auto dirfd = mapper<fd_t>::from(raw_dirfd);
@@ -842,7 +843,7 @@ namespace astia::io::aio::dispatch {
                 co_return -EBADF;
 
             resolved = co_await current->resolve_path_at(
-                dirfd.value, path, span<char>(out, capacity), follow_final);
+                dirfd.value, path, span<char>(out, capacity), follow_final, token);
         }
 
         if (!resolved)
