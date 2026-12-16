@@ -3,10 +3,14 @@
 # Select it explicitly on the kernel configure line:
 #   -DCMAKE_TOOLCHAIN_FILE=kernel/cmake/toolchain-aarch64-virt.cmake
 # The x86 target keeps using the host/default toolchain.
+#
+# The shared freestanding flags, linker defaults and root-path modes live in
+# toolchain-port-common.cmake.  This wrapper only selects the compiler and the
+# AArch64 target identity.
 
-set(CMAKE_SYSTEM_NAME Generic)
-set(CMAKE_SYSTEM_PROCESSOR aarch64)
-set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+set(ASTIA_TRIPLE aarch64-unknown-elf)
+set(ASTIA_CPU_FLAGS "-mno-outline-atomics -mstrict-align")
+set(ASTIA_ENDIAN little)
 
 set(ASTIA_AARCH64_VIRT_C_COMPILER "" CACHE FILEPATH
         "Cross C compiler for the AArch64 virt kernel target")
@@ -44,15 +48,7 @@ if (NOT ASTIA_AARCH64_VIRT_CXX_COMPILER)
             FORCE)
 endif ()
 
-set(CMAKE_C_COMPILER "${ASTIA_AARCH64_VIRT_C_COMPILER}" CACHE FILEPATH "" FORCE)
-set(CMAKE_CXX_COMPILER "${ASTIA_AARCH64_VIRT_CXX_COMPILER}" CACHE FILEPATH "" FORCE)
-set(CMAKE_ASM_COMPILER "${ASTIA_AARCH64_VIRT_C_COMPILER}" CACHE FILEPATH "" FORCE)
+set(ASTIA_PORT_C_COMPILER "${ASTIA_AARCH64_VIRT_C_COMPILER}")
+set(ASTIA_PORT_CXX_COMPILER "${ASTIA_AARCH64_VIRT_CXX_COMPILER}")
 
-set(CMAKE_C_FLAGS_INIT "-ffreestanding -fno-builtin -fno-pie -fno-pic -fno-stack-protector -mno-outline-atomics -mstrict-align")
-set(CMAKE_CXX_FLAGS_INIT "-ffreestanding -fno-builtin -fno-pie -fno-pic -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-threadsafe-statics -fno-use-cxa-atexit -mno-outline-atomics -mstrict-align")
-set(CMAKE_ASM_FLAGS_INIT "-ffreestanding -fno-pie -fno-pic -mstrict-align")
-
-set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
-set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
-set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
-set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
+include(${CMAKE_CURRENT_LIST_DIR}/toolchain-port-common.cmake)
