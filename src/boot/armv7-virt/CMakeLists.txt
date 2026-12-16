@@ -5,6 +5,7 @@
 # astia_armv7_bringup is the self-contained early-boot proof image.
 add_library(boot_armv7_virt STATIC
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../init.cpp
         exception.cpp
         fdt.cpp
         generic_boot.cpp
