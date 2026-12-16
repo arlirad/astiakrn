@@ -34,7 +34,7 @@ __trap_table:
         rd      %wim, %l3
         ba      wuf_entry
         nop
-        .rept 250
+        .rept 249
         ba      trap_common
         nop
         nop

@@ -4,8 +4,8 @@ This document describes the SPARC V8 bring-up stage for the QEMU SS-5
 (`sun4m`) target added for `ARCH=sparc PLATFORM=sun4m BOOT=sun4m`. It is a
 stage, not a full kernel boot: it takes over the firmware handoff, installs
 its own trap table, its own SRMMU identity map, its own Slavio interrupt
-routing, proves a periodic timer interrupt path and then halts on a
-deliberate synchronous trap.
+routing, proves a periodic timer interrupt path, returns from a software
+trap and halts on a deliberate MMU fault.
 
 ## Target and boundary
 
@@ -39,8 +39,8 @@ The stage does exactly this:
 4. Builds a 4 KiB-granule SRMMU identity map for RAM and the on-board I/O
    window and enables it in its own context.
 5. Masks all Slavio sources, arms the system timer, routes it to the boot CPU
-   and proves five timer interrupts, counted in a leaf-only assembly IRQ
-   path.
+   and proves five timer interrupts through the Slavio interrupt
+   controller.
 6. Executes a deliberate `ta 0x42` (recorded and returned from), then
    touches an unmapped address; the fatal reporter prints the SRMMU fault
    state and powers the machine off.
@@ -179,12 +179,17 @@ tables first, disables the MMU, programs context 1 and the context-table
 pointer, flushes the TLB, and re-enables with the enable bit set and the
 boot-mapping/no-fault bits clear.
 
+The ESCC itself is not reprogrammed after the switch: the stage reuses the
+console initialization OpenBIOS already performed and only changes the
+address it writes through (PROM mapped before the switch, physical after).
+
 ## Traps and interrupts
 
 The trap table has 256 entries of 16 bytes. The common entry keeps `%l1`
 and `%l2` (the PC and nPC the hardware writes into the trap window), saves
 the globals and PSR on the interrupted stack, and calls the C dispatcher.
-Interrupts (`tt` `0x11`-`0x1f`) have their own leaf-only assembly entry.
+Interrupts (`tt` `0x11`-`0x1f`) also go through the common entry; the C
+dispatcher handles them in place and the entry returns through `RETT`.
 
 The Slavio master controller routes source 19 (system timer) to interrupt
 level 10, which is trap type `0x1a`. The system timer at `0x71d10000`
