@@ -3,6 +3,7 @@
 #include <astia/arch/page_map.hpp>
 #include <astia/common.hpp>
 #include <astia/hw/mmio_window.hpp>
+#include <astia/mm/mapped_range.hpp>
 #include <astia/optional.hpp>
 
 namespace astia::hw {
@@ -35,6 +36,12 @@ namespace astia::hw {
 
         u64 physical() const {
             return physical_;
+        }
+
+        /// The mapping as one value: virt for CPU access, phys for a device
+        /// register or descriptor.
+        mm::mapped_range range() const {
+            return {reinterpret_cast<void*>(virtual_base_ + offset_), physical_, length_};
         }
 
         usz length() const {
