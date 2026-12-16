@@ -54,6 +54,8 @@ namespace astia::arch::mips {
     inline constexpr u32 cause_exception_code_mask  = 0x1fu;
     inline constexpr u32 cause_branch_delay_bit     = 31;
     inline constexpr u32 exception_code_interrupt   = 0;
+    inline constexpr u32 exception_code_tlb_load    = 2;
+    inline constexpr u32 exception_code_tlb_store   = 3;
     inline constexpr u32 exception_code_syscall     = 8;
 
     constexpr u32 exception_code(u32 cause) {
@@ -63,4 +65,7 @@ namespace astia::arch::mips {
     constexpr bool cause_has_branch_delay(u32 cause) {
         return (cause & (1u << cause_branch_delay_bit)) != 0;
     }
+
+    /// Install the TLB entry for a refill fault (ExcCode 2/3).
+    bool handle_tlb_refill(u32 fault_address);
 } // namespace astia::arch::mips

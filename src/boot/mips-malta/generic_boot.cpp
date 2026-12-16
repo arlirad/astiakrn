@@ -292,6 +292,13 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
         return;
     }
 
+    if (code == exception_code_tlb_load || code == exception_code_tlb_store) {
+        // A software refill installs the missing entry; eret then retries
+        // the faulting instruction.
+        if (handle_tlb_refill(frame->badvaddr))
+            return;
+    }
+
     if (code == exception_code_syscall) {
         // No user mode in M1: skip the syscall and return to the caller.
         frame->epc += cause_has_branch_delay(cause) ? 8u : 4u;

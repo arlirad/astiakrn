@@ -4,6 +4,7 @@
 #include <astia/arch/layout.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/init.hpp>
+#include <astia/log.hpp>
 #include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 
@@ -11,31 +12,26 @@
 #include "generic_boot.hpp"
 #include "malta_console.hpp"
 
+using logs = astia::log::context<"boot">::child<"mips">;
+
 namespace astia::boot::mips::malta {
-    constexpr astia::u64 heap_physical = 0x08000000ull;
-    // KSEG0 + heap_physical; the layout constants are runtime values, so the
-    // window is spelled out here.
-    constexpr astia::u64 heap_virtual = 0x88000000ull;
+    // KSEG2 TLB window: unlike KSEG0, it can map frames from arbitrary
+    // physical addresses, which is what the heap allocator hands out.
+    constexpr astia::u64 heap_virtual = 0xc8000000ull;
     constexpr astia::usz heap_bytes   = 32_mib;
 
-    /// The heap's backing frames must be reachable through KSEG0 in M1: only
-    /// the identity window [heap_physical, heap_physical + bytes) can be
-    /// wired without a TLB.  Frames outside it fail the mapping (that is the
-    /// expected M1 limit, not a silent alias).
     bool heap_map(astia::u64 virt, astia::u64 phys) {
-        if (virt < heap_virtual || virt >= heap_virtual + heap_bytes)
-            return false;
-
-        if (phys < heap_physical || phys >= heap_physical + heap_bytes)
-            return false;
-
-        if (virt != astia::arch::kernel_base + phys)
-            return false;
-
-        return astia::arch::kernel_page_map()->map_4k(
+        const bool mapped = astia::arch::kernel_page_map()->map_4k(
             virt, phys,
             astia::arch::page_flags::present | astia::arch::page_flags::writable |
                 astia::arch::page_flags::no_execute);
+
+        if (!mapped)
+            logs::error("heap map failed virt=%llx phys=%llx",
+                        static_cast<unsigned long long>(virt),
+                        static_cast<unsigned long long>(phys));
+
+        return mapped;
     }
 
     /// Frames are reachable in KSEG0: physical p is at kernel_base + p.  The
