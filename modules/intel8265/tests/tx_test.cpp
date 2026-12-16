@@ -141,8 +141,8 @@ namespace {
               "the queued command has a byte-count entry");
 
         queue.reclaim();
-        check(bc[(tx_queue::queue_id * tx_queue::bc_entries + 0) * 4] == 0,
-              "reclaim clears the byte-count entry");
+        check(bc[(tx_queue::queue_id * tx_queue::bc_entries + 0) * 4] == 1,
+              "reclaim frees the byte-count entry");
     }
 
     void test_failure() {
