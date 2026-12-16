@@ -141,9 +141,14 @@ port_require_marker_count() {
 
 # Every argument must appear as a whole line, in this order.
 port_require_ordered() {
-    local previous=0 marker line
+    local previous=0 marker line matches
     for marker in "$@"; do
-        line="$(grep -Fxn "$marker" "$PORT_LOG" | head -n 1 | cut -d: -f1)"
+        # Capture explicitly: with `set -e`/pipefail a bare command
+        # substitution would exit before the diagnostic below.
+        if ! matches="$(grep -Fxn "$marker" "$PORT_LOG")"; then
+            port_die "missing marker: $marker"
+        fi
+        line="$(head -n 1 <<<"$matches" | cut -d: -f1)"
         [[ -n "$line" ]] || port_die "missing marker: $marker"
         (( line > previous )) || port_die "marker out of order: $marker"
         previous="$line"
