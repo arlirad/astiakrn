@@ -77,8 +77,8 @@ namespace astia::intel8265 {
         private:
         void detach();
         bool collect_alive(alive_data& out);
-        bool wait_alive_notification(alive_data& out, u32 timeout_ms);
         void log_device_state(const char* tag);
+        void log_power_state(const char* tag);
         bool read_nvm(u16 section, u16 offset, u16 length, span<u8> out,
                       u16& response_offset, u16& returned, u16& section_size,
                       u16& status);

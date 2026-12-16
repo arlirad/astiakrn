@@ -128,6 +128,10 @@ namespace astia::intel8265 {
     inline constexpr u32 prph_wfmp_mac_addr_0   = 0xa03080;
     inline constexpr u32 prph_wfmp_mac_addr_1   = 0xa03084;
     inline constexpr u32 prph_release_cpu_reset = 0x300c;
+    inline constexpr u32 prph_apmg_clk_ctrl     = 0x3000;
+    inline constexpr u32 prph_apmg_clk_en       = 0x3004;
+    inline constexpr u32 prph_apmg_clk_dis      = 0x3008;
+    inline constexpr u32 prph_apmg_pcidev_stt   = 0x3010;
     inline constexpr u32 prph_sb_cpu1_status    = 0xa01e30;
     inline constexpr u32 prph_sb_cpu2_status    = 0xa01e34;
     inline constexpr u32 prph_arc1_pd_status    = 0xa03044;

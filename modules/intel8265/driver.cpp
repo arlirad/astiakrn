@@ -116,6 +116,7 @@ namespace astia::intel8265 {
         astia::log::flush();
 
         log_device_state("probe");
+        log_power_state("probe");
 
         const bool prepared = _link.prepare_card_hw();
 
@@ -231,21 +232,24 @@ namespace astia::intel8265 {
         kernel_dma_allocator dma;
         firmware_loader      loader(_link, dma);
 
-        if (!loader.load(parsed.init)) {
-            logs::error("init firmware upload failed");
+        // The runtime image runs standalone: iwlwifi boots the init image
+        // first, but restarting the device afterwards never brings the CPU
+        // back, and the runtime image comes alive on a cold boot.
+        if (!loader.load(parsed.runtime)) {
+            logs::error("runtime firmware upload failed");
             detach();
 
             co_return -EIO;
         }
 
-        logs::info("init firmware uploaded sections=%u",
-                   static_cast<unsigned>(parsed.init.count));
+        logs::info("runtime firmware uploaded sections=%u",
+                   static_cast<unsigned>(parsed.runtime.count));
         astia::log::flush();
 
         _link.write(csr_int, 0xffffffff);
 
         if (!_link.wait_alive()) {
-            logs::error("INIT firmware did not signal ALIVE");
+            logs::error("runtime firmware did not signal ALIVE");
             detach();
 
             co_return -EIO;
@@ -270,20 +274,20 @@ namespace astia::intel8265 {
             co_return -EIO;
         }
 
-        alive_data init_alive;
+        alive_data runtime_alive;
 
-        const bool init_ok =
-            collect_alive(init_alive) && init_alive.status == alive_status_ok;
+        const bool runtime_ok =
+            collect_alive(runtime_alive) && runtime_alive.status == alive_status_ok;
 
-        logs::info("init alive status=%x lmac=%u.%u error_tbl=%x scd=%x",
-                   static_cast<unsigned>(init_alive.status),
-                   static_cast<unsigned>(init_alive.lmac_major),
-                   static_cast<unsigned>(init_alive.lmac_minor),
-                   static_cast<unsigned>(init_alive.error_event_table),
-                   static_cast<unsigned>(init_alive.scd_base));
+        logs::info("runtime alive status=%x lmac=%u.%u error_tbl=%x scd=%x",
+                   static_cast<unsigned>(runtime_alive.status),
+                   static_cast<unsigned>(runtime_alive.lmac_major),
+                   static_cast<unsigned>(runtime_alive.lmac_minor),
+                   static_cast<unsigned>(runtime_alive.error_event_table),
+                   static_cast<unsigned>(runtime_alive.scd_base));
         astia::log::flush();
 
-        log_device_state("init alive");
+        log_device_state("runtime alive");
 
         if (_link.grab_nic_access()) {
             const astia::u32 mac0 = _link.read_prph(prph_wfmp_mac_addr_0);
@@ -301,10 +305,10 @@ namespace astia::intel8265 {
             astia::log::flush();
         }
 
-        if (init_alive.error_event_table != 0 && _link.grab_nic_access()) {
+        if (runtime_alive.error_event_table != 0 && _link.grab_nic_access()) {
             astia::u32 words[16]{};
 
-            if (_link.read_mem(init_alive.error_event_table, words, 16)) {
+            if (_link.read_mem(runtime_alive.error_event_table, words, 16)) {
                 for (astia::usz index = 0; index < 16; ++index) {
                     logs::info("err[%u]=%x", static_cast<unsigned>(index),
                                static_cast<unsigned>(words[index]));
@@ -479,128 +483,6 @@ namespace astia::intel8265 {
             astia::log::flush();
         }
 
-        if (!init_ok) {
-            logs::error("INIT ALIVE notification invalid");
-            detach();
-
-            co_return -EIO;
-        }
-
-        // iwl_mvm_load_rt_fw stops the device and restarts the hardware
-        // before loading the runtime image: the init CPU is still running
-        // and would never hand over otherwise.
-        _link.write(csr_int_mask, 0);
-        _link.write(csr_int, 0xffffffff);
-
-        log_device_state("runtime before");
-
-        // Quiesce the FH before resetting (iwl_pcie_tx_stop / iwl_pcie_rx_stop).
-        _link.write(fh_mem_rcsr_chnl0_config, 0);
-
-        for (u32 channel = 0; channel < 8; ++channel) {
-            _link.write(fh_tcsr_chnl_tx_config(channel), 0);
-        }
-
-        if (_link.grab_nic_access()) {
-            _link.write_prph(scd_txfact, 0);
-            _link.release_nic_access();
-        }
-
-        _link.clear_bits(csr_gp_cntrl, gp_cntrl_mac_access_req);
-
-        bool stopped = _link.apm_stop_master();
-
-        for (u32 attempt = 0; attempt < 20 && !stopped; ++attempt) {
-            stopped = _link.apm_stop_master();
-        }
-
-        logs::info("runtime stop master=%d", stopped ? 1 : 0);
-
-        _link.sw_reset();
-        _link.clear_bits(csr_gp_cntrl, gp_cntrl_init_done);
-        (void) _link.prepare_card_hw();
-        _link.sw_reset();
-
-        const bool runtime_hw = _link.prepare_card_hw();
-
-        logs::info("runtime hw ready=%d hw_if=%x gp=%x", runtime_hw ? 1 : 0,
-                   static_cast<unsigned>(_link.read(csr_hw_if_config)),
-                   static_cast<unsigned>(_link.read(csr_gp_cntrl)));
-
-        const bool runtime_apm = runtime_hw && _link.apm_init();
-
-        logs::info("runtime apm=%d gp=%x", runtime_apm ? 1 : 0,
-                   static_cast<unsigned>(_link.read(csr_gp_cntrl)));
-
-        if (!runtime_apm) {
-            logs::error("runtime hardware restart failed");
-            detach();
-
-            co_return -EIO;
-        }
-
-        if (!_rx.init() || !_tx.init()) {
-            logs::error("runtime queue re-init failed");
-            detach();
-
-            co_return -EIO;
-        }
-
-        _link.enable_fw_load();
-
-        logs::info("runtime load status before=%x",
-                   static_cast<unsigned>(_link.read(fh_ucode_load_status)));
-
-        if (!loader.load(parsed.runtime)) {
-            logs::error("runtime firmware upload failed");
-            detach();
-
-            co_return -EIO;
-        }
-
-        logs::info("runtime firmware uploaded sections=%u",
-                   static_cast<unsigned>(parsed.runtime.count));
-        astia::log::flush();
-
-        if (_link.grab_nic_access()) {
-            const u32 addresses[] = {parsed.runtime.sections[0].offset,
-                                     parsed.runtime.sections[1].offset,
-                                     parsed.runtime.sections[2].offset};
-
-            for (u32 address : addresses) {
-                u32 words[8]{};
-
-                (void) _link.read_mem(address, words, 8);
-                logs::info(
-                    "runtime readback %x: %x %x %x %x %x %x %x %x",
-                    static_cast<unsigned>(address), static_cast<unsigned>(words[0]),
-                    static_cast<unsigned>(words[1]), static_cast<unsigned>(words[2]),
-                    static_cast<unsigned>(words[3]), static_cast<unsigned>(words[4]),
-                    static_cast<unsigned>(words[5]), static_cast<unsigned>(words[6]),
-                    static_cast<unsigned>(words[7]));
-            }
-
-            _link.release_nic_access();
-        }
-
-        alive_data runtime_alive;
-
-        const bool runtime_ok = wait_alive_notification(runtime_alive, 5000) &&
-                                runtime_alive.status == alive_status_ok;
-
-        if (runtime_ok) {
-            // iwl_trans_fw_alive programs the scheduler for the new image.
-            (void) _tx.start(runtime_alive.scd_base);
-        }
-
-        logs::info("runtime alive status=%x lmac=%u.%u error_tbl=%x scd=%x",
-                   static_cast<unsigned>(runtime_alive.status),
-                   static_cast<unsigned>(runtime_alive.lmac_major),
-                   static_cast<unsigned>(runtime_alive.lmac_minor),
-                   static_cast<unsigned>(runtime_alive.error_event_table),
-                   static_cast<unsigned>(runtime_alive.scd_base));
-        astia::log::flush();
-
         if (!runtime_ok) {
             logs::error("runtime ALIVE notification invalid");
             detach();
@@ -613,6 +495,9 @@ namespace astia::intel8265 {
 
             co_return -ENODEV;
         }
+
+        logs::info("radio published");
+        astia::log::flush();
 
         _published = &_radio;
 
@@ -662,41 +547,6 @@ namespace astia::intel8265 {
         return false;
     }
 
-    bool driver::wait_alive_notification(alive_data& out, u32 timeout_ms) {
-        rx_packet      packet;
-        const span<u8> scratch(static_cast<u8*>(_rx_scratch.data()),
-                               _rx_scratch.pages() * astia::mm::heap::page_bytes);
-
-        for (u32 elapsed = 0; elapsed < timeout_ms; ++elapsed) {
-            if ((_link.read(csr_int) & csr_int_bit_alive) != 0)
-                _link.write(csr_int, csr_int_bit_alive);
-
-            if (_rx.next_frame(scratch, packet)) {
-                logs::info("alive rx cmd=%x group=%x len=%u",
-                           static_cast<unsigned>(packet.cmd),
-                           static_cast<unsigned>(packet.group),
-                           static_cast<unsigned>(packet.length));
-
-                if (packet.cmd == 1 && packet.group == 0 &&
-                    parse_alive(span<const u8>(packet.payload, packet.payload_length),
-                                out))
-                    return true;
-            }
-
-            _link.delay(1000);
-        }
-
-        logs::info("alive wait timed out int=%x fh=%x load=%x gp1=%x",
-                   static_cast<unsigned>(_link.read(csr_int)),
-                   static_cast<unsigned>(_link.read(csr_fh_int_status)),
-                   static_cast<unsigned>(_link.read(fh_ucode_load_status)),
-                   static_cast<unsigned>(_link.read(csr_ucode_drv_gp1)));
-
-        log_device_state("runtime timeout");
-
-        return false;
-    }
-
     void driver::log_device_state(const char* tag) {
         logs::info("%s gp=%x hw_if=%x tssr=%x txerr=%x", tag,
                    static_cast<unsigned>(_link.read(csr_gp_cntrl)),
@@ -715,9 +565,55 @@ namespace astia::intel8265 {
                 static_cast<unsigned>(_link.read_prph(prph_secondary_state)),
                 static_cast<unsigned>(_link.read_prph(prph_release_cpu_reset)),
                 static_cast<unsigned>(_link.read_prph(prph_wfpm_gp2)));
+            logs::info("%s apmg ctrl=%x en=%x dis=%x stt=%x", tag,
+                       static_cast<unsigned>(_link.read_prph(prph_apmg_clk_ctrl)),
+                       static_cast<unsigned>(_link.read_prph(prph_apmg_clk_en)),
+                       static_cast<unsigned>(_link.read_prph(prph_apmg_clk_dis)),
+                       static_cast<unsigned>(_link.read_prph(prph_apmg_pcidev_stt)));
             _link.release_nic_access();
         }
 
+        astia::log::flush();
+    }
+
+    void driver::log_power_state(const char* tag) {
+        u8 pcie_offset = 0;
+        u8 pm_offset   = 0;
+
+        for (usz index = 0; index < _pci->capability_count; ++index) {
+            const astia::hw::pci_capability& capability = _pci->capabilities[index];
+
+            if (capability.id == 0x10)
+                pcie_offset = capability.offset;
+            else if (capability.id == 0x01)
+                pm_offset = capability.offset;
+        }
+
+        u16 device_control  = 0;
+        u16 device_control2 = 0;
+        u16 link_control    = 0;
+        u16 link_status     = 0;
+        u16 pmcsr           = 0;
+
+        if (pcie_offset != 0) {
+            (void) astia::hw::pci_config_read16(_pci->bdf, pcie_offset + 0x08,
+                                                device_control);
+            (void) astia::hw::pci_config_read16(_pci->bdf, pcie_offset + 0x10,
+                                                link_control);
+            (void) astia::hw::pci_config_read16(_pci->bdf, pcie_offset + 0x12,
+                                                link_status);
+            (void) astia::hw::pci_config_read16(_pci->bdf, pcie_offset + 0x28,
+                                                device_control2);
+        }
+
+        if (pm_offset != 0)
+            (void) astia::hw::pci_config_read16(_pci->bdf, pm_offset + 0x04, pmcsr);
+
+        logs::info("%s pci link_ctl=%x link_sts=%x dev_ctl=%x dev_ctl2=%x pmcsr=%x", tag,
+                   static_cast<unsigned>(link_control),
+                   static_cast<unsigned>(link_status),
+                   static_cast<unsigned>(device_control),
+                   static_cast<unsigned>(device_control2), static_cast<unsigned>(pmcsr));
         astia::log::flush();
     }
 
