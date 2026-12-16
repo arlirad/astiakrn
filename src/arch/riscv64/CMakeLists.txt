@@ -4,6 +4,7 @@ add_library(arch_riscv64 STATIC
         page_map.cpp
         plic.cpp
         sbi.cpp
+        support.cpp
         timer.cpp
 )
 
