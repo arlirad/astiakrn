@@ -33,3 +33,8 @@ namespace astia::arch::riscv64::timer {
     /// Mask the supervisor timer interrupt and disable global interrupts.
     void disable_interrupt();
 } // namespace astia::arch::riscv64::timer
+
+namespace astia::arch {
+    /// Deliver one periodic tick to the registered hook and re-arm the timer.
+    void timer_dispatch();
+} // namespace astia::arch
