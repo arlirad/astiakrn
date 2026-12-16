@@ -8,6 +8,8 @@ namespace astia::arch::sparc64::mmu {
         // MMU ASIs (UltraSPARC-IIi User's Manual, table 15-12).
         constexpr astia::u32 dmmu = 0x58;
         constexpr astia::u32 immu = 0x50;
+        constexpr astia::u32 dmmu_demap = 0x5f;
+        constexpr astia::u32 immu_demap = 0x57;
 
         constexpr astia::u64 tag_access_address = 0x30;
         constexpr astia::u64 tsb_register_address = 0x28;
@@ -28,11 +30,11 @@ namespace astia::arch::sparc64::mmu {
         // direct-mapped TSB of `tsb_entries` 16-byte TTEs (tag at +0, data at
         // +8); way 1 lives one TSB-register-size above way 0 and the miss
         // handlers check it after a way-0 tag mismatch.
-        constexpr astia::u32 tsb_entries = 4096;
+        constexpr astia::u32 tsb_entries = 2048;
         constexpr astia::u32 tsb_ways = 2;
         constexpr astia::u64 tsb_way_bytes = tsb_entries * 16;
         constexpr astia::u64 tsb_bytes = tsb_way_bytes * tsb_ways;
-        constexpr astia::u64 tsb_size_field = 3; // 512 << 3 == 4096 entries
+        constexpr astia::u64 tsb_size_field = 2; // 512 << 2 == 2048 entries
 
         struct tsb_storage {
             alignas(tsb_bytes) astia::u64 words[tsb_entries * tsb_ways * 2];
@@ -228,6 +230,39 @@ namespace astia::arch::sparc64::mmu {
         return reinterpret_cast<astia::u64>(&tsb.words[0]);
     }
 
+    bool map(astia::u32 index, astia::u64 virtual_address,
+             astia::u64 physical_address, astia::u64 page_size, page_kind kind) {
+        if (index >= tlb_entries)
+            return false;
+
+        if (size_field(page_size) == ~astia::u64{0})
+            return false;
+
+        const astia::u64 page_mask = page_size - 1;
+
+        if ((virtual_address & page_mask) != (physical_address & page_mask))
+            return false;
+
+        const astia::u64 page_virtual = virtual_address & ~page_mask;
+        const astia::u64 page_physical = physical_address & ~page_mask;
+        const astia::u64 tte = make_tte(page_physical, page_size, kind);
+        const astia::u64 index_address = static_cast<astia::u64>(index) << 3;
+
+        asi_store<dmmu_demap>(page_virtual, 0);
+        asi_store<immu_demap>(page_virtual, 0);
+        __asm__ volatile("membar #Sync" : : : "memory");
+
+        asi_store<dmmu>(tag_access_address, page_virtual);
+        asi_store<0x5d>(index_address, tte);
+
+        asi_store<immu>(tag_access_address, page_virtual);
+        asi_store<0x55>(index_address, tte);
+
+        __asm__ volatile("membar #Sync" : : : "memory");
+
+        return true;
+    }
+
     astia::u32 find_replaceable_index(const address_range* ranges,
                                       astia::u32 count) {
         for (astia::u32 index = 0; index < tlb_entries; ++index) {
@@ -290,8 +325,14 @@ namespace astia::arch::sparc64::mmu {
 
                     const astia::u32 index =
                         find_replaceable_index(ranges, count);
-                    if (index >= tlb_entries)
+                    if (index >= tlb_entries) {
+                        serial::write("lock: no slot for ");
+                        serial::write_hex(address, 16);
+                        serial::write(mmu_index == 0 ? " D" : " I");
+                        serial::write_line("");
+
                         return false;
+                    }
 
                     if (mmu_index == 0) {
                         asi_store<dmmu>(tag_access_address, address);

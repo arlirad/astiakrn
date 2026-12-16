@@ -38,6 +38,11 @@ namespace astia::arch::sparc64::mmu {
     /// Address of the first TSB entry (it lives in .data).
     [[nodiscard]] astia::u64 tsb_address();
 
+    /// Insert a locked mapping into both MMUs at `index`, demapping the page
+    /// first.  The caller must not be executing from or touching `page`.
+    bool map(astia::u32 index, astia::u64 virtual_address,
+             astia::u64 physical_address, astia::u64 page_size, page_kind kind);
+
     /// Find a TLB slot whose current entries in both MMUs overlap none of
     /// `ranges`.  Returns tlb_entries when every slot is in use.
     [[nodiscard]] astia::u32 find_replaceable_index(const address_range* ranges,
