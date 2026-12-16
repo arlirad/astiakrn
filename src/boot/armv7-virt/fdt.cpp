@@ -39,6 +39,25 @@ namespace astia::boot::armv7::fdt {
             return equal_bytes(reinterpret_cast<const u8*>(name), base_length, text);
         }
 
+        /// Copy a NUL-terminated path into `destination`, failing instead of
+        /// leaving it unterminated when it does not fit.
+        [[nodiscard]] bool copy_path(const char* source, char* destination,
+                                     usz capacity) {
+            usz index = 0;
+
+            while (index < capacity && source[index] != '\0') {
+                destination[index] = source[index];
+                ++index;
+            }
+
+            if (index >= capacity)
+                return false;
+
+            destination[index] = '\0';
+
+            return true;
+        }
+
         [[nodiscard]] bool read_string(const u8* bytes, u32 length, char* destination,
                                        usz capacity) {
             u32 index = 0;
@@ -125,14 +144,23 @@ namespace astia::boot::armv7::fdt {
                         return false;
                     }
 
+                    // stdout-path may carry an option suffix (":115200n8");
+                    // only the path participates in the console comparison.
                     for (usz index = 0; index < sizeof path; ++index) {
-                        stdout_path_[index] = path[index];
+                        if (path[index] == ':') {
+                            path[index] = '\0';
+
+                            break;
+                        }
 
                         if (path[index] == '\0')
                             break;
                     }
 
-                    has_stdout_path_ = true;
+                    // An alias (not an absolute path) is left to the platform
+                    // default policy; only absolute paths are compared.
+                    if (path[0] == '/' && copy_path(path, stdout_path_, sizeof stdout_path_))
+                        has_stdout_path_ = true;
                 }
 
                 return true;
@@ -246,11 +274,11 @@ namespace astia::boot::armv7::fdt {
                     return false;
                 }
 
-                for (usz index = 0; index < virt::console_path_capacity; ++index) {
-                    info_.console_path[index] = value.path[index];
+                if (!copy_path(value.path, info_.console_path,
+                               virt::console_path_capacity)) {
+                    status_ = error::bad_console;
 
-                    if (value.path[index] == '\0')
-                        break;
+                    return false;
                 }
 
                 info_.console  = {ranges[0].base, ranges[0].size};
