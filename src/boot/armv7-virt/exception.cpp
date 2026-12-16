@@ -66,8 +66,7 @@ extern "C" void armv7_exception_report(astia::u32 kind, astia::u32 address) {
 // interrupted pc and cpsr).  The vector stub returns through RFEIA after this
 // function returns.
 extern "C" void armv7_svc_dispatch(astia::u32* frame) {
-    astia::plat::armv7_virt::pl011_uart console{
-        astia::plat::armv7_virt::pl011_base};
+    astia::plat::armv7_virt::pl011_uart console{astia::plat::armv7_virt::pl011_base};
 
     console.initialize(static_cast<astia::u32>(astia::plat::armv7_virt::pl011_clock));
 
@@ -75,7 +74,7 @@ extern "C" void armv7_svc_dispatch(astia::u32* frame) {
     const astia::u32 saved_spsr     = frame[15];
 
     // The SVC immediate lives in the low 24 bits of the calling instruction.
-    const auto* instruction = reinterpret_cast<const astia::u32*>(return_address - 4);
+    const auto* instruction    = reinterpret_cast<const astia::u32*>(return_address - 4);
     const astia::u32 immediate = *instruction & 0xffffffu;
 
     // USR mode CPSR: an unprivileged caller.  Its SVCs are syscalls and the

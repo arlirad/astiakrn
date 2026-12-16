@@ -9,8 +9,8 @@
 #include "pl011.hpp"
 #include "psci.hpp"
 #include "scheduler.hpp"
-#include "user.hpp"
 #include "timer.hpp"
+#include "user.hpp"
 
 extern "C" char __vector_table[];
 
