@@ -14,6 +14,42 @@ namespace astia::arch {
 
         user_fault_handler        user_fault_hook        = nullptr;
         user_fault_signal_handler user_fault_signal_hook = nullptr;
+
+        /// The USR stack and link registers are banked.  SYS is their
+        /// privileged alias, so switching there from SVC reads or writes the
+        /// user values without touching the supervisor stack.
+        [[nodiscard]] u32 read_user_stack() {
+            u32 value = 0;
+
+            __asm__ volatile("cps #0x1f\n\tmov %0, sp\n\tcps #0x13"
+                             : "=r"(value)
+                             :
+                             : "memory");
+
+            return value;
+        }
+
+        [[nodiscard]] u32 read_user_link() {
+            u32 value = 0;
+
+            __asm__ volatile("cps #0x1f\n\tmov %0, lr\n\tcps #0x13"
+                             : "=r"(value)
+                             :
+                             : "memory");
+
+            return value;
+        }
+
+        void write_user_state(u32 stack, u32 link) {
+            __asm__ volatile("cps #0x1f\n\tmov sp, %0\n\tmov lr, %1\n\tcps #0x13"
+                             :
+                             : "r"(stack), "r"(link)
+                             : "memory");
+        }
+
+        [[nodiscard]] bool from_user(u32 cpsr) {
+            return (cpsr & 0x1fu) == usr_mode;
+        }
     } // namespace
 
     static_assert(sizeof(astia_armv7_signal_context_t) <= max_signal_context_bytes);
@@ -69,14 +105,14 @@ namespace astia::arch {
 
         out.image.pc   = frame.pc;
         out.image.cpsr = frame.cpsr;
-        out.image.sp   = frame.usr_sp;
+        out.image.sp   = from_user(frame.cpsr) ? read_user_stack() : 0;
 
         for (u32 index = 0; index < 7; ++index) {
             out.image.callee[index] = frame.r[4 + index];
         }
 
         out.image.fp = frame.r[11];
-        out.image.lr = frame.usr_lr;
+        out.image.lr = from_user(frame.cpsr) ? read_user_link() : frame.lr;
 
         out.blocked  = blocked;
         out.flags    = (alt_stack ? signal_context_alt_stack : 0) | signal_context_fault;
@@ -91,8 +127,7 @@ namespace astia::arch {
 
         const auto& image = *static_cast<const astia_armv7_signal_context_t*>(storage);
 
-        if (image.image.mode > 2 || image.image.pc == 0 ||
-            (image.image.cpsr & 0x1fu) != usr_mode)
+        if (image.image.mode > 2 || image.image.pc == 0 || !from_user(image.image.cpsr))
             return state;
 
         state.valid     = true;
@@ -104,14 +139,14 @@ namespace astia::arch {
     }
 
     u64 interrupt_stack_pointer(const interrupt_frame* frame) {
-        return frame == nullptr ? 0 : frame->usr_sp;
+        if (frame == nullptr || !from_user(frame->cpsr))
+            return 0;
+
+        return read_user_stack();
     }
 
     void interrupt_enter_signal(interrupt_frame* frame, u64 handler, u64 stack, u64 signo,
                                 u64 info, u64 context, u64 restorer) {
-        (void) stack;
-        (void) restorer;
-
         if (frame == nullptr)
             return;
 
@@ -124,6 +159,11 @@ namespace astia::arch {
         }
 
         frame->pc = static_cast<u32>(handler);
+
+        if (from_user(frame->cpsr)) {
+            // The handler runs on the signal stack and returns through LR.
+            write_user_state(static_cast<u32>(stack), static_cast<u32>(restorer));
+        }
     }
 
     bool register_user_fault_handler(user_fault_handler handler) {

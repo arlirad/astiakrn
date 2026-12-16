@@ -7,26 +7,23 @@ namespace astia::arch::armv7 {
     ///
     /// The stub first saves the return state with SRSDB (the interrupted pc
     /// and cpsr), then pushes the shared registers r0-r12 plus the banked lr.
-    /// For entries from user mode the banked user sp/lr are captured too (via
-    /// SYS mode); they are zero for kernel entries.  The banked registers are
-    /// restored from this frame on return.
+    /// r13/r14 are banked per mode, so the interrupted user stack and link
+    /// register are not part of this frame - they come back automatically on
+    /// RFEIA, and code that must inspect or rewrite them (signal delivery)
+    /// switches to SYS mode itself.
     struct exception_frame {
         u32 r[13]; ///< r0-r12.
         u32 lr;    ///< lr of the interrupted context.
-        u32 usr_sp;
-        u32 usr_lr;
-        u32 pc;   ///< Return address (SRSDB), adjusted by the entry stub.
-        u32 cpsr; ///< Interrupted CPSR (SPSR).
+        u32 pc;    ///< Return address (SRSDB), adjusted by the entry stub.
+        u32 cpsr;  ///< Interrupted CPSR (SPSR).
     };
 
     inline constexpr u32 exception_frame_gpr_count   = 13;
     inline constexpr u32 exception_frame_r_offset    = 0x00;
     inline constexpr u32 exception_frame_lr_offset   = 0x34;
-    inline constexpr u32 exception_frame_usp_offset  = 0x38;
-    inline constexpr u32 exception_frame_ulr_offset  = 0x3c;
-    inline constexpr u32 exception_frame_pc_offset   = 0x40;
-    inline constexpr u32 exception_frame_cpsr_offset = 0x44;
-    inline constexpr u32 exception_frame_size        = 0x48;
+    inline constexpr u32 exception_frame_pc_offset   = 0x38;
+    inline constexpr u32 exception_frame_cpsr_offset = 0x3c;
+    inline constexpr u32 exception_frame_size        = 0x40;
 
     /// ARMv7-A vector table: eight words, 32-byte aligned, installed via VBAR.
     inline constexpr u32 exception_vector_slot_size       = 0x04;
