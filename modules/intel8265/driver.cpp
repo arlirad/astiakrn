@@ -255,25 +255,6 @@ namespace astia::intel8265 {
             co_return -EIO;
         }
 
-        // iwlwifi programs the scheduler from the ALIVE ISR, before the
-        // notification is processed.  SCD_SRAM_BASE_ADDR is still valid at
-        // that point, so read and apply it here rather than after the RX
-        // round trip.
-        astia::u32 early_scd_base = 0;
-
-        if (_link.grab_nic_access()) {
-            early_scd_base = _link.read_prph(scd_sram_base_addr);
-
-            _link.release_nic_access();
-        }
-
-        if (!_tx.start(early_scd_base)) {
-            logs::error("command queue start failed");
-            detach();
-
-            co_return -EIO;
-        }
-
         alive_data runtime_alive;
 
         const bool runtime_ok =
@@ -286,6 +267,17 @@ namespace astia::intel8265 {
                    static_cast<unsigned>(runtime_alive.error_event_table),
                    static_cast<unsigned>(runtime_alive.scd_base));
         astia::log::flush();
+
+        // iwl_trans_fw_alive runs after the ALIVE notification is consumed,
+        // not from the interrupt bit: the uCode is still initializing its own
+        // scheduler before that, and programming the queue early leaves it
+        // unable to fetch past the first TFD.
+        if (!_tx.start(runtime_alive.scd_base)) {
+            logs::error("command queue start failed");
+            detach();
+
+            co_return -EIO;
+        }
 
         log_device_state("runtime alive");
         log_scd_state("runtime alive");
