@@ -9,7 +9,6 @@ add_library(arch_i686 STATIC
 
         irq/interrupts.cpp
         irq/isrs.S
-        irq/pic.cpp
         irq/pit.cpp
         ${CMAKE_CURRENT_BINARY_DIR}/isrs_gen.S
 

@@ -15,7 +15,6 @@ add_library(arch_x86_64 STATIC
 
         irq/interrupts.cpp
         irq/isrs.S
-        irq/pic.cpp
         irq/pit.cpp
         irq/lapic.cpp
         irq/hpet.cpp

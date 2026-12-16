@@ -14,7 +14,7 @@
 #include "../../../dev/chr/tty/uart16550.hpp"
 #include "../../../proc/proc.hpp"
 #include "debug_exit.hpp"
-#include "ioapic.hpp"
+#include "x86/ioapic.hpp"
 #include "lapic.hpp"
 #include "pic.hpp"
 #include "pit.hpp"
@@ -187,7 +187,7 @@ namespace astia::arch {
 
     extern "C" void interrupt_dispatch(interrupt_frame* frame) {
         using x86_64::lapic;
-        using x86_64::pic;
+        namespace pic = x86_64::pic;
 
         // Keep nesting/accounting at the dispatch boundary.  In particular,
         // handlers only raise a request; the scheduler is never entered from
