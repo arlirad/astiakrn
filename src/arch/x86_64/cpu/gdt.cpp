@@ -6,6 +6,7 @@
 #include <astia/mm/heap.hpp>
 
 #include "io.hpp"
+#include "x86/cpuid.hpp"
 
 namespace astia::arch::x86_64 {
     extern "C" {
@@ -148,14 +149,7 @@ namespace astia::arch::x86_64 {
         // clear, which is what page_flags::write_combining encodes.
         constexpr u32 msr_pat = 0x277;
 
-        u32 leaf = 1;
-        u32 ebx  = 0;
-        u32 ecx  = 0;
-        u32 edx  = 0;
-
-        asm volatile("cpuid" : "+a"(leaf), "=b"(ebx), "=c"(ecx), "=d"(edx));
-
-        if ((edx & (1u << 16)) != 0) {
+        if ((x86::cpuid(1).edx & (1u << 16)) != 0) {
             constexpr u64 wc_entry   = 0x01ull << 32;
             constexpr u64 entry_mask = 0xFFull << 32;
 

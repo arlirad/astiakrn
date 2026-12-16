@@ -1,5 +1,7 @@
 #include "smp.hpp"
 
+#include "x86/cpuid.hpp"
+
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/cpu_mask.hpp>
 #include <astia/arch/interrupts.hpp>
@@ -149,11 +151,7 @@ namespace astia::arch::x86_64::smp {
         }
 
         u32 cpuid_threads() {
-            u32 eax = 1, ebx = 0, ecx = 0, edx = 0;
-
-            asm volatile("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
-
-            const u32 count = (ebx >> 16) & 0xffu;
+            const u32 count = (x86::cpuid(1).ebx >> 16) & 0xffu;
 
             return count == 0 ? 1 : count;
         }

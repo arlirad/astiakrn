@@ -3,10 +3,11 @@
 #include <astia/common.hpp>
 
 #include "x86/io.hpp"
+#include "x86/msr.hpp"
 
 // Port I/O primitives used by the i686 drivers (PIC, PIT, serial).  The raw
-// instructions live once in src/arch/x86-common; this header re-exports them
-// under the i686 spelling.
+// instructions and the MSR accessors live once in src/arch/x86-common; this
+// header re-exports them under the i686 spelling.
 
 namespace astia::arch::i686 {
     using x86::inb;
@@ -16,4 +17,6 @@ namespace astia::arch::i686 {
     using x86::outb;
     using x86::outl;
     using x86::outw;
+    using x86::rdmsr;
+    using x86::wrmsr;
 } // namespace astia::arch::i686
