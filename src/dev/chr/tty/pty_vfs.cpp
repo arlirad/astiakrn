@@ -76,6 +76,18 @@ namespace astia::dev {
                 return owner_->submit(request);
             }
 
+            io::request_queue& pending() override {
+                return _target_pending;
+            }
+
+            void service_ready() override {
+                _target_pending.service();
+            }
+
+            void cancel(io::request& request) override {
+                _target_pending.cancel(request);
+            }
+
             u32 poll(u32 events, u32 flags) override {
                 return owner_->poll(events, flags);
             }
@@ -113,6 +125,7 @@ namespace astia::dev {
 
             private:
             mm::shptr<pty>       owner_;
+            io::request_queue    _target_pending{*this};
             fs::file_permissions permissions_ = fs::default_character_device_permissions;
         };
 
@@ -159,6 +172,18 @@ namespace astia::dev {
                 return owner_->master_submit(request);
             }
 
+            io::request_queue& pending() override {
+                return _target_pending;
+            }
+
+            void service_ready() override {
+                _target_pending.service();
+            }
+
+            void cancel(io::request& request) override {
+                _target_pending.cancel(request);
+            }
+
             u32 poll(u32 events, u32) override {
                 return owner_->master_poll(events);
             }
@@ -194,6 +219,7 @@ namespace astia::dev {
 
             private:
             mm::shptr<pty>       owner_;
+            io::request_queue    _target_pending{*this};
             u32                  refs_        = 1;
             fs::file_permissions permissions_ = fs::default_character_device_permissions;
         };
