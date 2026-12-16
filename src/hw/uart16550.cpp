@@ -1,6 +1,6 @@
-#include "ns16550.hpp"
+#include <astia/hw/uart16550.hpp>
 
-namespace astia::plat::riscv64_virt {
+namespace astia::hw {
     namespace {
         constexpr u64 data_register    = 0x00;
         constexpr u64 interrupt_enable = 0x01;
@@ -29,7 +29,7 @@ namespace astia::plat::riscv64_virt {
         }
     } // namespace
 
-    void ns16550_uart::initialize(u32 clock_hz, u32 baud_rate) const {
+    void uart16550::initialize(u32 clock_hz, u32 baud_rate) const {
         *byte(base_, interrupt_enable) = 0;
 
         if (clock_hz != 0 && baud_rate != 0) {
@@ -45,7 +45,7 @@ namespace astia::plat::riscv64_virt {
         *byte(base_, modem_control) = modem_control_ready;
     }
 
-    void ns16550_uart::write_char(char value) const {
+    void uart16550::write_char(char value) const {
         volatile u8* status = byte(base_, line_status);
 
         u32 spins = 0;
@@ -61,18 +61,18 @@ namespace astia::plat::riscv64_virt {
         *byte(base_, data_register) = static_cast<u8>(value);
     }
 
-    void ns16550_uart::write(const char* text) const {
+    void uart16550::write(const char* text) const {
         while (*text != '\0') {
             write_char(*text++);
         }
     }
 
-    void ns16550_uart::write_line(const char* text) const {
+    void uart16550::write_line(const char* text) const {
         write(text);
         write_char('\n');
     }
 
-    void ns16550_uart::write_hex(u64 value, u32 digits) const {
+    void uart16550::write_hex(u64 value, u32 digits) const {
         if (digits > max_hex_digits)
             digits = max_hex_digits;
 
@@ -83,7 +83,7 @@ namespace astia::plat::riscv64_virt {
         }
     }
 
-    u32 ns16550_uart::read_line_status() const {
+    u32 uart16550::read_line_status() const {
         return *byte(base_, line_status);
     }
-} // namespace astia::plat::riscv64_virt
+} // namespace astia::hw

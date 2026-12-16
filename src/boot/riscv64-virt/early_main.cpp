@@ -1,10 +1,10 @@
 #include <astia/boot/riscv64/fdt.hpp>
 #include <astia/common.hpp>
+#include <astia/hw/uart16550.hpp>
 
 #include "board.hpp"
 #include "csr.hpp"
 #include "irq.hpp"
-#include "ns16550.hpp"
 #include "page_map.hpp"
 #include "plic.hpp"
 #include "sbi.hpp"
@@ -59,7 +59,7 @@ namespace {
 } // namespace
 
 extern "C" void astia_riscv64_early_main(astia::u64 hart_id, astia::u64 dtb_hint) {
-    astia::plat::riscv64_virt::ns16550_uart console{astia::plat::riscv64_virt::uart_base};
+    astia::hw::uart16550 console{astia::plat::riscv64_virt::uart_base};
 
     console.initialize(static_cast<astia::u32>(astia::plat::riscv64_virt::uart_clock));
 

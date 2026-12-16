@@ -2,12 +2,14 @@
 
 #include <astia/common.hpp>
 
-// NS16550A-compatible UART (the QEMU virt console at 0x10000000) for the
-// RISC-V bring-up stage.
-namespace astia::plat::riscv64_virt {
-    class ns16550_uart final {
+// Shared NS16550A-compatible UART driver for Astia ports.  The caller owns the
+// MMIO base; the driver only programs the standard register block (FIFO, 8N1,
+// baud divisor) and polls THR/LSR for output.  It is freestanding and depends
+// on nothing but the port's MMIO address space.
+namespace astia::hw {
+    class uart16550 final {
         public:
-        explicit constexpr ns16550_uart(u64 base) : base_(base) {}
+        explicit constexpr uart16550(u64 base) : base_(base) {}
 
         /// Program the UART: 8N1, FIFO enabled, interrupts masked, and the
         /// baud divisors for `clock_hz` (skipped when the clock is unknown).
@@ -17,7 +19,7 @@ namespace astia::plat::riscv64_virt {
         void write_line(const char* text) const;
         void write_hex(u64 value, u32 digits) const;
 
-        /// Read LSR. Used as the post-paging MMIO read marker.
+        /// Read LSR. Usable as a post-paging MMIO read marker.
         u32 read_line_status() const;
 
         private:
@@ -25,4 +27,4 @@ namespace astia::plat::riscv64_virt {
 
         u64 base_;
     };
-} // namespace astia::plat::riscv64_virt
+} // namespace astia::hw

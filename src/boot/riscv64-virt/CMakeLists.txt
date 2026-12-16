@@ -5,6 +5,7 @@ add_executable(astia_riscv64_bringup
         exception.cpp
         fdt.cpp
         irq.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/uart16550.cpp
 )
 
 target_include_directories(astia_riscv64_bringup PRIVATE
