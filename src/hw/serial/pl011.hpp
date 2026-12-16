@@ -2,7 +2,7 @@
 
 #include <astia/common.hpp>
 
-namespace astia::plat::aarch64_virt {
+namespace astia::hw::pl011 {
     class pl011_uart final {
         public:
         /// UARTRIS/UARTIMSC/UARTICR bits for the receive and receive-timeout
@@ -47,4 +47,4 @@ namespace astia::plat::aarch64_virt {
 
         u64 base_;
     };
-} // namespace astia::plat::aarch64_virt
+} // namespace astia::hw::pl011
