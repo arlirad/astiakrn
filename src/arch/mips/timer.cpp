@@ -17,6 +17,7 @@ namespace astia::arch::mips::timer {
         cpu::write_compare(interval);
 
         const u32 status = cpu::read_status();
+
         cpu::write_status(status | (1u << status_im7_bit) | (1u << status_ie_bit));
     }
 
@@ -26,6 +27,7 @@ namespace astia::arch::mips::timer {
 
     void disable() {
         const u32 status = cpu::read_status();
+
         cpu::write_status(status & ~(1u << status_im7_bit));
     }
 

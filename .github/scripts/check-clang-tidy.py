@@ -17,6 +17,9 @@ UNSUPPORTED_PREFIXES = (
     "src/arch/aarch64/",
     "src/boot/aarch64-virt/",
     "src/plat/aarch64-virt/",
+    "src/arch/mips/",
+    "src/boot/mips-malta/",
+    "src/plat/mips-malta/",
 )
 UNSUPPORTED_FILES = {
     "src/gfx/aarch64_stub.cpp",

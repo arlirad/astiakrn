@@ -77,6 +77,7 @@ extern "C" void astia_mips_early_main(astia::u32 argc, char** argv, char** envp)
 
     while (astia_mips_timer_ticks < 5 && spins < spin_limit) {
         cpu::wait_instruction();
+
         spins = spins + 1;
     }
 
