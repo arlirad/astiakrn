@@ -47,6 +47,7 @@ namespace astia::boot::armv7::fdt {
 
             while (index < capacity && source[index] != '\0') {
                 destination[index] = source[index];
+
                 ++index;
             }
 
@@ -159,7 +160,8 @@ namespace astia::boot::armv7::fdt {
 
                     // An alias (not an absolute path) is left to the platform
                     // default policy; only absolute paths are compared.
-                    if (path[0] == '/' && copy_path(path, stdout_path_, sizeof stdout_path_))
+                    if (path[0] == '/' &&
+                        copy_path(path, stdout_path_, sizeof stdout_path_))
                         has_stdout_path_ = true;
                 }
 
