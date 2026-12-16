@@ -48,8 +48,9 @@ namespace astia::intel8265 {
         const usz length = payload.size() + 4;
 
         // The scheduler reads the frame length from the byte-count table.
+        // iwlwifi adds the CRC and delimiter and rounds up to a dword.
         const usz bc_index = queue_id * bc_entries + _write_ptr;
-        const u16 bc_entry = static_cast<u16>(length);
+        const u16 bc_entry = static_cast<u16>((length + 8 + 3) & ~usz{3});
 
         _bc_host[bc_index * 4]     = static_cast<u8>(bc_entry);
         _bc_host[bc_index * 4 + 1] = static_cast<u8>(bc_entry >> 8);
@@ -170,7 +171,9 @@ namespace astia::intel8265 {
         _link.write_prph(scd_queue_rdptr(queue_id), 0);
 
         // Deactivate the queue before reconfiguring it
-        // (iwl_scd_txq_set_inactive), then set up window and frame limit.
+        // (iwl_scd_txq_set_inactive), with the scheduler disabled as
+        // iwl_trans_pcie_txq_enable does for the command queue.
+        _link.write_prph(scd_en_ctrl, 0);
         _link.write_prph(scd_queue_status_bits(queue_id),
                          1u << scd_queue_stts_pos_act_en);
 

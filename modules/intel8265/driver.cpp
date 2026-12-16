@@ -459,16 +459,23 @@ namespace astia::intel8265 {
         const astia::u8 echo_payload[] = {0x41, 0x42, 0x43};
 
         if (_tx.send(0x3, 0, span<const u8>(echo_payload, sizeof echo_payload))) {
-            rx_packet response;
+            const span<u8> scratch(static_cast<u8*>(_rx_scratch.data()),
+                                   _rx_scratch.pages() * astia::mm::heap::page_bytes);
+            rx_packet      response;
 
             bool replied = false;
 
             for (astia::u32 attempt = 0; attempt < 2000 && !replied; ++attempt) {
-                if (!_rx.next(response)) {
+                if (!_rx.next_frame(scratch, response)) {
                     _link.delay(100);
 
                     continue;
                 }
+
+                logs::info("echo rx cmd=%x group=%x len=%u",
+                           static_cast<unsigned>(response.cmd),
+                           static_cast<unsigned>(response.group),
+                           static_cast<unsigned>(response.length));
 
                 if (response.cmd == 0x3) {
                     replied = true;
@@ -480,6 +487,16 @@ namespace astia::intel8265 {
             }
 
             logs::info("echo replied=%d", replied ? 1 : 0);
+
+            if (_link.grab_nic_access()) {
+                logs::info(
+                    "echo scd sts=%x rd=%x wr=%x",
+                    static_cast<unsigned>(_link.read_prph(scd_queue_status_bits(0))),
+                    static_cast<unsigned>(_link.read_prph(scd_queue_rdptr(0))),
+                    static_cast<unsigned>(_link.read_prph(scd_queue_wrptr(0))));
+                _link.release_nic_access();
+            }
+
             astia::log::flush();
         }
 
