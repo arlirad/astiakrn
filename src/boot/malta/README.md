@@ -25,6 +25,35 @@ The script configures the kernel with
    exception vector, each acknowledged by rearming Compare, and the stage then
    halts in a `wait` loop.
 
+## Roadmap to /init
+
+The bring-up stage is a stepping stone; the goal is the generic kernel graph
+reaching `kmain_entry` and spawning `/init`.
+
+- **M0 - generic build branch (done, f6896386):** `ASTIA_MIPS64_GENERIC` and the
+  arch-contract link inventory.
+- **M1 - low-level arch (done):** CP0/TLB encodings, TLB user-map proof,
+  two-level software page table, ASID allocator, TLB pair allocator,
+  cooperative n64 context switch, and a syscall/ERET proof.
+- **M2 - arch contract + boot glue (in progress):**
+  - overlay headers `include/arch/mips64/astia/arch/`: `interrupt_frame.hpp`,
+    `exception_frame.hpp`, `syscall_image.hpp`, `signal_context.h`,
+    `raw_syscall.h`;
+  - TLB-backed `page_map` adapter and `kernel_page_map()`;
+  - `layout.cpp`, `cpu.cpp`, `interrupts.cpp`, timer hooks, `tls.cpp`, signal
+    context, `user_layout.hpp` policy;
+  - `boot_malta`: early boot, `boot_info` from Malta (memory from `a3`, initrd
+    from the `a1` prom table strings), init steps.
+- **M3 - generic graph:** every TU compiles for MIPS64, `astiakrn` links, and
+  `kmain_entry` is reached with a non-empty memory map.
+- **M4 - init:** `/init` is spawned and reaped. Needs Porter's MIPS64
+  userspace build and the UserLocal TLS lane.
+- **M5 - CI:** a Malta MIPS64 job for the bring-up smoke and boot tests
+  (astiakrn#354).
+
+Known blockers: the musttail shared-core fix (astiakrn#379), the MIPS64
+libc/init build lane (Porter), and Malta ISA IRQ routing for device drivers.
+
 ## QEMU command line
 
 The smoke script runs:
