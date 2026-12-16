@@ -250,6 +250,8 @@ namespace astia::hw {
     /// architecture-owned and intentionally separated from MMIO: a port
     /// number is not a dereferenceable address.  The backend is explicit so
     /// host tests and other architectures cannot accidentally select x86 I/O.
+    /// A backend's reads must be volatile (inline asm or a volatile load), or
+    /// the polled waits on its references may be folded under optimization.
     template <typename T, typename Backend>
     class ports {
         static_assert(sizeof(T) == 1 || sizeof(T) == 2 || sizeof(T) == 4,

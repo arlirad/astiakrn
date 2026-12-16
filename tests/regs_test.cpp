@@ -163,5 +163,12 @@ int main() {
     assert(retry_pio::reads_left == 1);
     assert(retrying[0].wait_for(0x00, 0x00, 1));
 
+    // native<T> is a valid wire: same register block, no byte swap.
+    constexpr astia::hw::reg<0, astia::core::native<astia::u32>> native_reg{};
+
+    window.ref(native_reg) = 0x1234u;
+
+    assert(window.ref(native_reg) == 0x1234u);
+
     return 0;
 }
