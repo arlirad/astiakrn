@@ -15,7 +15,6 @@ add_library(arch_x86_64 STATIC
 
         irq/interrupts.cpp
         irq/isrs.S
-        irq/pit.cpp
         irq/lapic.cpp
         irq/hpet.cpp
         ${CMAKE_CURRENT_BINARY_DIR}/isrs_gen.S
