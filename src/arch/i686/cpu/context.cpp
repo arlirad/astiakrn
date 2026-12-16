@@ -1,0 +1,284 @@
+#include <astia/arch/context.hpp>
+#include <astia/arch/interrupt_frame.hpp>
+#include <astia/arch/signal.hpp>
+#include <astia/arch/syscall_image.hpp>
+
+// 32-bit x86 cooperative context: the callee-saved registers, stack
+// pointer and resume/entry instruction pointer, mirroring the x86_64 port.
+// The user-mode half (TSS-backed ring-3 entry, fork image restore) is built
+// out with the syscall path; the pieces needed by the kernel scheduler are
+// complete here.
+
+namespace astia::arch {
+    extern "C" void context_user_iret();
+    extern "C" void context_fork_iret();
+
+    /// The asm switch in context.S uses the fixed offsets 0..20.
+    struct context {
+        u32 ebx = 0;
+        u32 ebp = 0;
+        u32 esi = 0;
+        u32 edi = 0;
+        u32 esp = 0;
+        u32 eip = 0;
+
+        // Ring-3 thread pointer for the process's static TLS.  On i386 the
+        // user TLS register is %gs (the generic API keeps the x86_64 name).
+        u32 fs_base = 0;
+
+        // Ring-3 contexts own FP/SSE state; kernel contexts never touch x87
+        // or xmm (the port compiles with -mno-sse/-mno-mmx).
+        bool user = false;
+        alignas(16) u8 fx[512]{};
+    };
+
+    static_assert(sizeof(context::ebx) == 4);
+
+    extern "C" void astia_context_switch_raw(context*, const context*);
+
+    namespace {
+        constexpr u32 ia32_gs_base = 0xC0000101u;
+
+        void write_gs_base(u32 value) {
+            asm volatile("wrmsr"
+                         :
+                         : "c"(ia32_gs_base), "a"(value), "d"(0)
+                         : "memory");
+        }
+
+        /// Saved image caller_image() stores in the opaque user context.
+        struct saved_user_image {
+            u32 eax = 0;
+            u32 ebx = 0;
+            u32 ecx = 0;
+            u32 edx = 0;
+            u32 esi = 0;
+            u32 edi = 0;
+            u32 ebp = 0;
+            u32 eip = 0;
+            u32 eflags = 0;
+            u32 esp = 0;
+            u32 fs_base = 0;
+        };
+
+        static_assert(sizeof(saved_user_image) <= max_user_context_bytes);
+
+        const u32 user_code_selector = 0x23; // ring-3 code (0x20 + RPL 3)
+        const u32 user_data_selector = 0x1B; // ring-3 data (0x18 + RPL 3)
+    } // namespace
+
+    void context_switch(context* old_context, const context* next_context) {
+        if (old_context != nullptr && old_context->user) {
+            asm volatile("fxsave %0" : "=m"(old_context->fx));
+        }
+
+        if (next_context != nullptr && next_context->user) {
+            asm volatile("fxrstor %0" : : "m"(next_context->fx));
+
+            write_gs_base(next_context->fs_base);
+        }
+
+        astia_context_switch_raw(old_context, next_context);
+    }
+
+    context* context_create() {
+        return new context{};
+    }
+
+    void context_set_fs_base(context* value, u64 fs_base) {
+        if (value != nullptr)
+            value->fs_base = static_cast<u32>(fs_base);
+
+        write_gs_base(static_cast<u32>(fs_base));
+    }
+
+    u64 user_resume_flags() {
+        return 0x202; // IF | reserved bit 1
+    }
+
+    usz user_context_bytes() {
+        return sizeof(saved_user_image);
+    }
+
+    u64 user_context::stack_pointer() const noexcept {
+        const auto* saved = reinterpret_cast<const saved_user_image*>(storage_);
+
+        return saved->esp;
+    }
+
+    bool context_prepare_kernel(context* value, u64 stack_top, u64 entry) {
+        if (value == nullptr || stack_top < sizeof(u32))
+            return false;
+
+        // context_switch jumps to `entry`; leave the stack as if a call had
+        // pushed a return address (cdecl: 4-byte slot, %esp 4 mod 8).
+        value->esp = static_cast<u32>(stack_top) - sizeof(u32);
+        value->eip = static_cast<u32>(entry);
+
+        return true;
+    }
+
+    bool context_prepare_user(context* value, u64 kernel_stack_top, u64 user_stack_top,
+                              u64 entry, u64 fs_base) {
+        if (value == nullptr || kernel_stack_top < 5 * sizeof(u32))
+            return false;
+
+        // iret frame for the ring-3 transition, top of stack last.
+        auto* frame = reinterpret_cast<u32*>(static_cast<usz>(kernel_stack_top)) - 5;
+
+        frame[0] = static_cast<u32>(entry);
+        frame[1] = user_code_selector;
+        frame[2] = static_cast<u32>(user_resume_flags());
+        frame[3] = static_cast<u32>(user_stack_top);
+        frame[4] = user_data_selector;
+
+        value->esp     = reinterpret_cast<u32>(frame);
+        value->eip     = reinterpret_cast<u32>(&context_user_iret);
+        value->fs_base = static_cast<u32>(fs_base);
+        value->user    = true;
+
+        return true;
+    }
+
+    bool context_prepare_user_start(context* value, u64 kernel_stack_top,
+                                    u64 user_stack_top, u64 entry, u64 fs_base,
+                                    u64 argument0, u64 argument1) {
+        if (user_stack_top < 3 * sizeof(u32))
+            return false;
+
+        // cdecl: the callee sees [esp] = argument0, [esp+4] = argument1,
+        // with a null return address in the slot above.
+        auto* stack = reinterpret_cast<u32*>(static_cast<usz>(user_stack_top)) - 2;
+
+        stack[0] = static_cast<u32>(argument0);
+        stack[1] = static_cast<u32>(argument1);
+        *(stack - 1) = 0;
+
+        return context_prepare_user(value, kernel_stack_top,
+                                    reinterpret_cast<u32>(stack), entry, fs_base);
+    }
+
+    bool context_prepare_fork(context* value, u64 kernel_stack_top,
+                              const user_context* image) {
+        if (value == nullptr || image == nullptr ||
+            kernel_stack_top < 5 * sizeof(u32) + 8 * sizeof(u32))
+            return false;
+
+        const auto& saved = *reinterpret_cast<const saved_user_image*>(image->data());
+
+        // [popal image][iret frame]
+        auto* frame = reinterpret_cast<u32*>(static_cast<usz>(kernel_stack_top));
+
+        frame -= 5;
+        frame[0] = saved.eip;
+        frame[1] = user_code_selector;
+        frame[2] = saved.eflags;
+        frame[3] = saved.esp;
+        frame[4] = user_data_selector;
+
+        frame -= 8;
+        frame[0] = 0; // child's fork() returns 0: eax
+        frame[1] = saved.ecx;
+        frame[2] = saved.edx;
+        frame[3] = saved.ebx;
+        frame[4] = 0; // popal discards the saved esp
+        frame[5] = saved.ebp;
+        frame[6] = saved.esi;
+        frame[7] = saved.edi;
+
+        value->esp     = reinterpret_cast<u32>(frame);
+        value->eip     = reinterpret_cast<u32>(&context_fork_iret);
+        value->fs_base = saved.fs_base;
+        value->user    = true;
+
+        return true;
+    }
+
+    void context_destroy(context* value) {
+        delete value;
+    }
+
+    user_context caller_image(const syscall_return& image, u64 rdi, u64 rsi, u64 rdx,
+                              u64 r10, u64 r8, u64 r9, u64 fs_base) {
+        (void) rdi;
+        (void) rsi;
+        (void) rdx;
+        (void) r10;
+        (void) r8;
+        (void) r9;
+
+        user_context result{};
+        auto&         saved = *reinterpret_cast<saved_user_image*>(result.data());
+
+        saved.eflags  = static_cast<u32>(user_resume_flags());
+        saved.esp     = static_cast<u32>(image.stack_pointer());
+        saved.fs_base = static_cast<u32>(fs_base);
+
+        return result;
+    }
+
+    // ---- signal context ---------------------------------------------------
+    //
+    // The i686 signal frame is the arch overlay's astia_i686_signal_context_t.
+    // Delivery is part of the ring-3 path; these encode/validate the image
+    // so the generic signal code has its port contract.
+
+    usz signal_context_bytes() {
+        return sizeof(astia_i686_signal_context_t);
+    }
+
+    void capture_signal_context(void* storage, const syscall_return& image, i64 result,
+                                u32 blocked, bool alt_stack) {
+        if (storage == nullptr)
+            return;
+
+        auto& saved = *static_cast<astia_i686_signal_context_t*>(storage);
+
+        saved = {};
+        saved.eax     = static_cast<u32>(result);
+        saved.eip     = 0;
+        saved.esp     = static_cast<u32>(image.stack_pointer());
+        saved.blocked = blocked;
+        saved.eflags  = static_cast<u32>(user_resume_flags());
+
+        (void) alt_stack;
+    }
+
+    void capture_fault_signal_context(void* storage, const interrupt_frame& frame,
+                                      u32 blocked, bool alt_stack) {
+        if (storage == nullptr)
+            return;
+
+        auto& saved = *static_cast<astia_i686_signal_context_t*>(storage);
+
+        saved = {};
+        saved.eax     = frame.eax;
+        saved.ebx     = frame.ebx;
+        saved.ecx     = frame.ecx;
+        saved.edx     = frame.edx;
+        saved.esi     = frame.esi;
+        saved.edi     = frame.edi;
+        saved.ebp     = frame.ebp;
+        saved.eip     = frame.eip;
+        saved.esp     = frame.esp;
+        saved.eflags  = frame.eflags;
+        saved.blocked = blocked;
+        saved.fault_eip = frame.eip;
+
+        (void) alt_stack;
+    }
+
+    signal_restore_state validate_signal_context(const void* storage) {
+        signal_restore_state state{};
+
+        if (storage == nullptr)
+            return state;
+
+        const auto& saved = *static_cast<const astia_i686_signal_context_t*>(storage);
+
+        state.valid   = saved.eip != 0;
+        state.blocked = saved.blocked;
+
+        return state;
+    }
+} // namespace astia::arch

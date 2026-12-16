@@ -1,6 +1,8 @@
 #include <astia/boot.hpp>
+#include <astia/hw/uart16550.hpp>
 #include <astia/init.hpp>
 
+#include "board.hpp"
 #include "multiboot.hpp"
 
 // Generic-kernel entry for the i686 PC port.  The stage entry (start.S) lands
@@ -44,6 +46,19 @@ extern "C" void astia_i686_early_main(astia::u32 multiboot_magic,
                                       astia::u32 multiboot_info_address) {
     if (multiboot_magic != multiboot_boot_magic)
         halt();
+
+    // First diagnostic over COM1, before any init step exists: the generic
+    // console (the dev UART driver) is only registered later.
+    astia::hw::uart16550 console{astia::plat::i686_pc::com1_base, 0,
+                                 astia::hw::uart_access::port_byte};
+
+    console.initialize(astia::plat::i686_pc::com1_clock);
+    console.write_line("ASTIA I686 GENERIC: ENTRY");
+    console.write("multiboot: magic=0x");
+    console.write_hex(multiboot_magic, 8);
+    console.write(" info=0x");
+    console.write_hex(multiboot_info_address, 8);
+    console.write_line("");
 
     kmain_entry(reinterpret_cast<void*>(static_cast<astia::usz>(multiboot_info_address)));
 
