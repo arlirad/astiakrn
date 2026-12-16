@@ -17,6 +17,12 @@ UNSUPPORTED_PREFIXES = (
     "src/arch/aarch64/",
     "src/boot/aarch64-virt/",
     "src/plat/aarch64-virt/",
+    # The i686 port is built by its own ARCH configure; the CI tidy job
+    # configures x86_64, so these sources never appear in its compile
+    # database.
+    "src/arch/i686/",
+    "src/boot/i686-pc/",
+    "src/plat/i686-pc/",
 )
 UNSUPPORTED_FILES = {
     "src/gfx/aarch64_stub.cpp",
