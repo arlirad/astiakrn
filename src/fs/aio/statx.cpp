@@ -87,22 +87,16 @@ namespace astia::io::aio::operations {
             const char* identity_path = nullptr;
 
             if (view.address() != 0) {
-                char path[fs::path_max];
-
-                long copy_rc = copy_user_string(path, sizeof path, view.path());
-                if (copy_rc < 0)
-                    co_return static_cast<i32>(copy_rc);
-
                 auto* current = proc::current_process();
                 if (current == nullptr)
                     co_return -EINVAL;
 
-                auto resolved_rc = co_await resolve_at(
+                const auto resolved_rc = co_await resolve_user_path_at(
                     current, view.fd_or_dirfd() == -1 ? AT_FDCWD : view.fd_or_dirfd(),
-                    path, resolved, sizeof resolved,
+                    view.path(), resolved, sizeof resolved,
                     (view.stat_flags() & STATX_NOFOLLOW) == 0, token);
                 if (!resolved_rc)
-                    co_return static_cast<i32>(error_errno(resolved_rc.error));
+                    co_return -EIO;
 
                 if (resolved_rc.value < 0)
                     co_return static_cast<i32>(resolved_rc.value);
@@ -150,20 +144,16 @@ namespace astia::io::aio::operations {
 
                 if ((view.stat_flags() & STATX_NOFOLLOW) != 0 &&
                     info.type == fs::directory_lnk) {
-                    char target[fs::path_max]{};
+                    const auto link_size = co_await symlink_target_size(resolved, token);
+                    if (!link_size)
+                        co_return -EIO;
 
-                    auto link =
-                        co_await fs::read_symlink(resolved, target, sizeof target, token);
-
-                    if (!link)
-                        co_return static_cast<i32>(error_errno(link.error));
-
-                    if (link.value < 0)
-                        co_return static_cast<i32>(link.value);
+                    if (link_size.value < 0)
+                        co_return static_cast<i32>(link_size.value);
 
                     fill_node_stat(info, &result);
 
-                    result.size = static_cast<u64>(link.value);
+                    result.size = static_cast<u64>(link_size.value);
 
                     co_return publish(result);
                 }

@@ -27,57 +27,32 @@ namespace astia::io::aio::operations {
                                              [[maybe_unused]] astia_rings*     ring,
                                              readlinkat_view                   view,
                                              core::cltoken token) noexcept {
-            char path[fs::path_max];
-
-            long copy_rc = copy_user_string(path, sizeof path, view.path());
-            if (copy_rc < 0)
-                co_return static_cast<i32>(copy_rc);
-
             auto* current = proc::current_process();
-
-            char resolved[fs::path_max];
-
             if (!current)
                 co_return -ESRCH;
 
-            auto resolved_result = co_await resolve_at(
-                current, view.dirfd(), path, resolved, sizeof resolved, false, token);
+            char resolved[fs::path_max];
 
-            const long resolve_rc =
-                resolved_result ? resolved_result.value
-                                : static_cast<long>(error_errno(resolved_result.error));
-            if (resolve_rc < 0)
-                co_return (i32) resolve_rc;
+            const auto resolved_rc =
+                co_await resolve_user_path_at(current, view.dirfd(), view.path(),
+                                              resolved, sizeof resolved, false, token);
+            if (!resolved_rc)
+                co_return -EIO;
+
+            if (resolved_rc.value < 0)
+                co_return static_cast<i32>(resolved_rc.value);
 
             auto out = span<u8>::bytes(view.buffer(), view.capacity());
 
             if (!memory::user_span_writable_ok(out))
                 co_return -EFAULT;
 
-            // read_symlink_sync is a kernel/VFS API; never give it a raw
-            // caller address.  The fixed path limit is also the VFS's
-            // maximum link length, so an oversized user capacity is
-            // harmless and cannot become a kernel stack allocation.
-            char      target[fs::path_max]{};
-            const u32 capacity = view.capacity() < sizeof target
-                                     ? view.capacity()
-                                     : static_cast<u32>(sizeof target);
+            // The fixed path limit is also the VFS's maximum link length, so
+            // an oversized user capacity is harmless.
+            const auto copied = co_await copy_symlink_to_user(resolved, view.buffer(),
+                                                              view.capacity(), token);
 
-            auto link_result =
-                co_await fs::read_symlink(resolved, target, capacity, token);
-
-            const long n = link_result
-                               ? link_result.value
-                               : static_cast<long>(error_errno(link_result.error));
-            if (n < 0)
-                co_return (i32) n;
-
-            if (n != 0 &&
-                !memory::copy_out(span<u8>::bytes(view.buffer(), static_cast<usz>(n)),
-                                  target))
-                co_return -EFAULT;
-
-            co_return (i32) n;
+            co_return copied ? static_cast<i32>(copied.value) : -EIO;
         }
     };
 
