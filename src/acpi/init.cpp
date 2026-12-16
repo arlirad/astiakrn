@@ -17,7 +17,6 @@
 
 #include "aml.hpp"
 #include "hpet.hpp"
-#include "io.hpp"
 #include "mcfg.hpp"
 #include "physical.hpp"
 #include "power.hpp"
