@@ -25,6 +25,9 @@ namespace astia::boot::aarch64::virt::early {
         /// the secondary bring-up.
         astia::u64 boot_redistributor_base = 0;
 
+        /// Affinity of the boot CPU: SPI routing targets it explicitly.
+        astia::u32 boot_affinity = 0;
+
         /// Reschedule IPI: another CPU asked this one to look at its run queue.
         void reschedule_ipi(void*) {
             astia::arch::cpu::request_local_reschedule();
@@ -106,6 +109,7 @@ namespace astia::boot::aarch64::virt::early {
             co_return astia::error_t::eio;
 
         boot_redistributor_base = gic.redistributor_base;
+        boot_affinity           = gic.affinity;
 
         if (irq::register_route(timer::ppi_id, timer_ppi, nullptr) !=
             irq::route_error::none)
@@ -128,11 +132,38 @@ namespace astia::boot::aarch64::virt::early {
     }
 
     /// Expose the PL011 diagnostic console as `/dev/console` so process
-    /// standard streams have a character device (there is no 16550 tty).
+    /// standard streams have a character device (there is no 16550 tty),
+    /// then wire its receive interrupt into the tty input path.
     core::task<void> step_console(init::context&) {
-        co_return (astia::dev::serial_console_init(serial_console_backend()))
-            ? astia::error_t::enone
-            : astia::error_t::eio;
+        if (!astia::dev::serial_console_init(serial_console_backend()))
+            co_return astia::error_t::eio;
+
+        const astia::boot::aarch64::virt::boot_info& platform = platform_info();
+
+        const astia::u32 intid = platform.console.irq;
+
+        // No FDT interrupt specifier: leave the console write-only rather than
+        // guess a GIC line.
+        if (intid == 0 || !platform.gic.present)
+            co_return astia::error_t::enone;
+
+        if (intid < astia::arch::aarch64::irq::first_spi_id ||
+            intid > astia::arch::aarch64::irq::last_spi_id)
+            co_return astia::error_t::eio;
+
+        if (astia::arch::aarch64::irq::register_spi_route(intid, serial_console_irq,
+                                                          nullptr) !=
+            astia::arch::aarch64::irq::route_error::none)
+            co_return astia::error_t::eio;
+
+        const astia::arch::aarch64::gicv3::region distributor{
+            platform.gic.distributor_base, platform.gic.distributor_size};
+
+        if (!astia::arch::aarch64::gicv3::enable_spi(distributor, intid, boot_affinity))
+            co_return astia::error_t::eio;
+
+        co_return serial_console_enable_receive() ? astia::error_t::enone
+                                                  : astia::error_t::eio;
     }
 
     /// Bring up every secondary CPU the FDT describes.  They install the boot
@@ -158,6 +189,6 @@ ASTIA_INIT_STEP(memory, paging, astia::boot::aarch64::virt::early::step_paging, 
 ASTIA_INIT_STEP(devices, interrupts, astia::boot::aarch64::virt::early::step_interrupts,
                 "paging")
 ASTIA_INIT_STEP(devices, console_tty, astia::boot::aarch64::virt::early::step_console,
-                "fs")
+                "fs", "interrupts")
 ASTIA_INIT_STEP(devices, smp, astia::boot::aarch64::virt::early::step_smp, "boot_info",
                 "interrupts")
