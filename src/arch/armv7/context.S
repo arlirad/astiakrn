@@ -26,11 +26,17 @@
     : wfi b 1b .size armv7_context_kernel_bootstrap,
     .- armv7_context_kernel_bootstrap
 
-            /* User context entry: r4 entry, r5 user stack, r6 thread pointer,
-               r7/r8 first arguments.  SYS is the privileged alias of USR, so the banked
-               user stack is installed before the exception return. */
+            /*
+             * User context entry: r4 entry, r5 user stack, r6 thread pointer,
+             * r7/r8 first arguments.  SYS is the privileged alias of USR, so the banked
+             * user stack is installed before the exception return.
+             */
             .global armv7_context_user_bootstrap.type armv7_context_user_bootstrap,
     % function armv7_context_user_bootstrap : mcr p15, 0, r6, c13, c0,
-    2 @TPIDRURW = thread pointer cps #0x1f mov sp, r5 cps #0x13 mov r2,
-      #0x10 @USR mode CPSR msr spsr_cxsf, r2 mov r0, r7 mov r1, r8 mov lr, r4 movs pc,
-      lr.size armv7_context_user_bootstrap, .- armv7_context_user_bootstrap
+    2 /* TPIDRURW = thread pointer */
+    cps #0x1f mov sp,
+    r5 cps #0x13 mov r2,
+    #0x10 /* USR mode CPSR */
+    msr    spsr_cxsf,
+    r2 mov r0, r7 mov r1, r8 mov lr, r4 movs pc, lr.size armv7_context_user_bootstrap,
+    .- armv7_context_user_bootstrap

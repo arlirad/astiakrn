@@ -8,6 +8,7 @@ add_library(arch_armv7 STATIC
         gicv2.cpp
         mmu.cpp
         port.cpp
+        signal.cpp
         timer.cpp
 )
 target_include_directories(arch_armv7 PUBLIC
