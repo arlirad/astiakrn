@@ -407,15 +407,16 @@ namespace astia::arch {
         if (!timer_ns_to_ticks(deadline_ns, source.frequency_hz, deadline_ticks))
             return;
 
-        const u64 now = source.counter();
+        const u64 now = source.counter(source.context);
 
         if (timer_deadline_reached(now, deadline_ticks, source.counter_mask)) {
-            source.arm(1);
+            source.arm(source.context, 1);
 
             return;
         }
 
-        source.arm(timer_relative_ticks(now, deadline_ticks, source.counter_mask));
+        source.arm(source.context,
+                   timer_relative_ticks(now, deadline_ticks, source.counter_mask));
     }
 
     u32 timer_resolution_ns() {
