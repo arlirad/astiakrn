@@ -52,6 +52,7 @@ SECTIONS
         KEEP(*(.text.boot))
         . = ALIGN(VECTOR_ALIGN);
         KEEP(*(.text.trap))
+        . = ALIGN(VECTOR_ALIGN);
         KEEP(*(.vectors))
         *(.text .text.*)
         __text_end = .;
