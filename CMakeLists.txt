@@ -53,7 +53,13 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # -mgeneral-regs-only: the kernel never uses SSE even though it is
 # enabled for userspace (init_gdt_tss sets CR4.OSFXSR so ring-3 code
 # may); kernel XMM codegen would have no state management behind it.
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-exceptions -fno-rtti -mgeneral-regs-only -Wall -Wextra -pedantic")
+# RISC-V GCC has no such option; the soft-float ABI and an ISA without
+# F/D already keep the kernel off the floating-point register file.
+set(_astia_general_regs_only "-mgeneral-regs-only")
+if (ARCH STREQUAL "riscv64")
+    set(_astia_general_regs_only "")
+endif ()
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-exceptions -fno-rtti ${_astia_general_regs_only} -Wall -Wextra -pedantic")
 # operator new returns nullptr when the kernel heap is exhausted (the
 # standard one throws instead).  Clang otherwise assumes a successful
 # allocation and drops the null check before the array element constructors,
@@ -92,8 +98,8 @@ if (NOT CMAKE_BUILD_TYPE)
 endif ()
 
 # Architecture selection
-set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64")
-set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64)
+set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, riscv64")
+set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 riscv64)
 
 # Platform/Boot selection (can be overridden)
 set(PLATFORM "virt" CACHE STRING "Target platform: virt, pc")
@@ -101,7 +107,13 @@ set_property(CACHE PLATFORM PROPERTY STRINGS virt pc)
 set(BOOT "virt" CACHE STRING "Target boot: virt, pc")
 set_property(CACHE BOOT PROPERTY STRINGS virt pc)
 
-if (ARCH STREQUAL "aarch64")
+if (ARCH STREQUAL "riscv64")
+    if (NOT PLATFORM STREQUAL "virt" OR NOT BOOT STREQUAL "virt")
+        message(FATAL_ERROR
+                "Unsupported RISC-V kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
+                "the supported RISC-V target is ARCH=riscv64, PLATFORM=virt, BOOT=virt")
+    endif ()
+elseif (ARCH STREQUAL "aarch64")
     if (NOT PLATFORM STREQUAL "virt" OR NOT BOOT STREQUAL "virt")
         message(FATAL_ERROR
                 "Unsupported AArch64 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
