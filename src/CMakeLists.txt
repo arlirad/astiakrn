@@ -30,6 +30,13 @@ function(astia_generate_module_symbols target)
 endfunction()
 
 # Core source directories
+if (ARCH STREQUAL "mips")
+    add_subdirectory(arch)
+    add_subdirectory(plat/mips-malta)
+    add_subdirectory(boot/mips-malta)
+    return()
+endif ()
+
 if (ARCH STREQUAL "riscv64")
     add_subdirectory(lib)
     add_subdirectory(arch)
@@ -40,6 +47,7 @@ endif ()
 
 if (ARCH STREQUAL "aarch64")
     add_subdirectory(lib)
+    add_subdirectory(hw/serial)
     add_subdirectory(arch)
     add_subdirectory(dbg)
     add_subdirectory(plat/aarch64-virt)
