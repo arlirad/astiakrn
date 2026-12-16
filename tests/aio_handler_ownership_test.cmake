@@ -68,7 +68,7 @@ endfunction()
 
 set(_owners
         "${_aio}/core|14"
-        "${_src}/fs/aio|16"
+        "${_src}/fs/aio|17"
         "${_src}/net/aio|16"
         "${_src}/io/readiness/aio|2")
 
