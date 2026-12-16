@@ -1,12 +1,11 @@
-#include <astia/arch/ppc64/mmu.hpp>
-
 #include <astia/arch/ppc64/hypercall.hpp>
+#include <astia/arch/ppc64/mmu.hpp>
 
 namespace astia::arch::ppc64 {
     namespace {
-        constexpr u64 h_enter          = 0x08;
-        constexpr u64 h_success        = 0;
-        constexpr u64 h_pteg_full      = static_cast<u64>(-6);
+        constexpr u64 h_enter     = 0x08;
+        constexpr u64 h_success   = 0;
+        constexpr u64 h_pteg_full = static_cast<u64>(-6);
 
         constexpr u64 hpte_v_valid     = 0x0000000000000001;
         constexpr u64 hpte_v_secondary = 0x0000000000000002;
@@ -22,15 +21,14 @@ namespace astia::arch::ppc64 {
         constexpr u64 alias_vsid = 0x0000000000005678;
         constexpr u64 ail_vsid   = 0x0000000000009abc;
 
-        constexpr u64 alias_ea = 0x10000000;
+        constexpr u64 alias_ea      = 0x10000000;
         constexpr u64 ail_base      = 0xC000000000000000ULL;
         constexpr u64 ail_vector_ea = 0xC000000000004000ULL;
         constexpr u64 ail_image_ea  = 0xC000000000400000ULL;
         constexpr u64 ail_image_ra  = 0x400000;
 
         u64 segment_vpn(u64 effective_address, u64 vsid) {
-            return (vsid << 16) |
-                   ((effective_address >> 12) & (segment_pages - 1));
+            return (vsid << 16) | ((effective_address >> 12) & (segment_pages - 1));
         }
 
         u64 primary_hash(u64 vpn, u64 hash_mask) {
@@ -38,22 +36,20 @@ namespace astia::arch::ppc64 {
         }
 
         /// Insert one 4 KiB HPTE mapping `effective_address` to `real_address`.
-        u64 enter_page(u64 effective_address, u64 real_address, u64 vsid,
-                       u64 hash_mask) {
+        u64 enter_page(u64 effective_address, u64 real_address, u64 vsid, u64 hash_mask) {
             const u64 vpn  = segment_vpn(effective_address, vsid);
             const u64 hash = primary_hash(vpn, hash_mask);
 
-            u64 hpte_v = ((vpn >> 11) << 7) | hpte_v_valid;
-            const u64 hpte_r =
-                (real_address & hpte_rpn_mask) | hpte_r_flags;
+            u64       hpte_v = ((vpn >> 11) << 7) | hpte_v_valid;
+            const u64 hpte_r = (real_address & hpte_rpn_mask) | hpte_r_flags;
 
             u64 group  = hash * 8;
             u64 status = hypercall(h_enter, 0, group, hpte_v, hpte_r);
 
             if (status == h_pteg_full) {
                 hpte_v |= hpte_v_secondary;
-                group   = (~hash & hash_mask) * 8;
-                status  = hypercall(h_enter, 0, group, hpte_v, hpte_r);
+                group  = (~hash & hash_mask) * 8;
+                status = hypercall(h_enter, 0, group, hpte_v, hpte_r);
             }
 
             return status;
@@ -63,8 +59,7 @@ namespace astia::arch::ppc64 {
             const u64 vsid_data = (vsid << 12) | slb_vsid_kernel;
             const u64 esid_data = (esid & esid_mask) | slb_esid_valid | index;
 
-            asm volatile("slbmte %0, %1" : : "r"(vsid_data), "r"(esid_data)
-                                         : "memory");
+            asm volatile("slbmte %0, %1" : : "r"(vsid_data), "r"(esid_data) : "memory");
             asm volatile("isync" : : : "memory");
         }
     } // namespace
@@ -88,16 +83,14 @@ namespace astia::arch::ppc64 {
         return "unknown";
     }
 
-    mmu_error map_identity(u64 base, u64 size, u32 htab_shift,
-                           identity_map& result) {
+    mmu_error map_identity(u64 base, u64 size, u32 htab_shift, identity_map& result) {
         if (htab_shift < min_htab_shift || htab_shift > max_htab_shift)
             return mmu_error::invalid_htab_shift;
 
         if (size == 0)
             return mmu_error::empty_range;
 
-        if ((base & (base_page_size - 1)) != 0 ||
-            (size & (base_page_size - 1)) != 0)
+        if ((base & (base_page_size - 1)) != 0 || (size & (base_page_size - 1)) != 0)
             return mmu_error::unaligned_range;
 
         constexpr u64 max_pages = 16384;
@@ -121,8 +114,8 @@ namespace astia::arch::ppc64 {
 
         for (u64 page = 0; page < pages; ++page) {
             const u64 effective_address = base + page * base_page_size;
-            const u64 status            = enter_page(
-                effective_address, effective_address, stage_vsid, result.hash_mask);
+            const u64 status            = enter_page(effective_address, effective_address,
+                                                     stage_vsid, result.hash_mask);
 
             if (status != h_success) {
                 result.last_status = status;
@@ -203,8 +196,7 @@ namespace astia::arch::ppc64 {
 
         // The AIL vector page must land on the real-mode vector page so the
         // same installed branches serve both interrupt locations.
-        u64 status = enter_page(ail_vector_ea, result.vector_real, ail_vsid,
-                                hash_mask);
+        u64 status = enter_page(ail_vector_ea, result.vector_real, ail_vsid, hash_mask);
         if (status != h_success) {
             result.last_status = status;
 

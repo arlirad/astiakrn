@@ -21,8 +21,8 @@ namespace astia::boot::pseries {
     };
 
     struct device_tree {
-        const u8* blob   = nullptr;
-        u32       size   = 0;
+        const u8*  blob   = nullptr;
+        u32        size   = 0;
         dtb_source source = dtb_source::client_interface;
     };
 

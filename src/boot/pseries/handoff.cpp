@@ -4,8 +4,8 @@
 
 namespace astia::boot::pseries {
     namespace {
-        constexpr u32 fdt_magic    = 0xd00dfeed;
-        constexpr u32 fdt_min_size = 40;
+        constexpr u32 fdt_magic       = 0xd00dfeed;
+        constexpr u32 fdt_min_size    = 40;
         constexpr u32 fdt_min_version = 17;
 
         // IEEE 1275 client interface argument block.  SLOF is a 32-bit
@@ -28,9 +28,9 @@ namespace astia::boot::pseries {
             if (blob == nullptr || window < fdt_min_size)
                 return false;
 
-            const u32 magic      = astia::core::be<u32>::load(blob);
-            const u32 totalsize  = astia::core::be<u32>::load(blob + 4);
-            const u32 version    = astia::core::be<u32>::load(blob + 20);
+            const u32 magic     = astia::core::be<u32>::load(blob);
+            const u32 totalsize = astia::core::be<u32>::load(blob + 4);
+            const u32 version   = astia::core::be<u32>::load(blob + 20);
 
             return magic == fdt_magic && totalsize >= fdt_min_size &&
                    totalsize <= window && version >= fdt_min_version;
@@ -46,8 +46,8 @@ namespace astia::boot::pseries {
 
             prom_args args{};
 
-            const u32 service_address = static_cast<u32>(reinterpret_cast<usz>(
-                "fdt-fetch"));
+            const u32 service_address =
+                static_cast<u32>(reinterpret_cast<usz>("fdt-fetch"));
 
             store_be32(args.bytes + 0, service_address); // service
             store_be32(args.bytes + 4, 2);               // nargs
@@ -56,8 +56,7 @@ namespace astia::boot::pseries {
             store_be32(args.bytes + 16, capacity);
 
             using entry_function = void (*)(void*);
-            const auto call = reinterpret_cast<entry_function>(
-                static_cast<usz>(entry));
+            const auto call = reinterpret_cast<entry_function>(static_cast<usz>(entry));
 
             call(&args);
 
@@ -96,8 +95,7 @@ namespace astia::boot::pseries {
 
         u32 size = 0;
 
-        if (!fetch_through_client_interface(registers.of_entry, buffer, capacity,
-                                            size))
+        if (!fetch_through_client_interface(registers.of_entry, buffer, capacity, size))
             return false;
 
         tree.blob   = buffer;

@@ -4,9 +4,9 @@
 #include <astia/common.hpp>
 
 namespace astia::boot::pseries {
-    constexpr u32 console_path_capacity   = 256;
-    constexpr u32 max_memory_ranges        = 8;
-    constexpr u32 max_console_candidates  = 8;
+    constexpr u32 console_path_capacity  = 256;
+    constexpr u32 max_memory_ranges      = 8;
+    constexpr u32 max_console_candidates = 8;
 
     enum class console_kind : u8 { none, hvterm, uart16550 };
 
@@ -20,14 +20,14 @@ namespace astia::boot::pseries {
     /// kept as the DTB-driven fallback.
     struct console_candidate {
         char         path[console_path_capacity]{};
-        console_kind kind          = console_kind::none;
-        u64          base          = 0; ///< MMIO base, or vty reg for hvterm.
-        u64          size          = 0;
-        u64          termno        = 0; ///< H_PUT_TERM_CHAR first argument.
-        u32          reg_shift     = 0;
-        u32          reg_io_width  = 1;
+        console_kind kind            = console_kind::none;
+        u64          base            = 0; ///< MMIO base, or vty reg for hvterm.
+        u64          size            = 0;
+        u64          termno          = 0; ///< H_PUT_TERM_CHAR first argument.
+        u32          reg_shift       = 0;
+        u32          reg_io_width    = 1;
         u32          clock_frequency = 0;
-        bool         has_reg       = false;
+        bool         has_reg         = false;
     };
 
     struct boot_info {
