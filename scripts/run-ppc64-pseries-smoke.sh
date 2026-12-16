@@ -97,10 +97,66 @@ awk '
     END { exit !(found && ok) }
 ' "$PORT_LOG" || port_die "translation alias did not read the same page"
 port_require_marker 'ASTIA PPC64 PSERIES BOOT: TRANSLATION PROVEN'
+port_require_pattern \
+    '^mmu: ail-vector-ea=0xc000000000004000 real=0x0{16} image-pages=0x[0-9a-f]{8} slb-index=0x00000002 status=0x0{16}$'
+
+for vector in '0x0000000000000300 data-storage' \
+    '0x0000000000000400 instruction-storage' \
+    '0x0000000000000500 external' \
+    '0x0000000000000700 program' \
+    '0x0000000000000900 decrementer'; do
+    address="${vector%% *}"
+    name="${vector##* }"
+    port_require_pattern \
+        "^vector: address=${address} original=0x[0-9a-f]{8} branch=0x[0-9a-f]{8} readback=0x[0-9a-f]{8} name=${name}$"
+done
+awk '
+    /^vector: address=/ {
+        split($0, fields, " ")
+        branch   = fields[4]
+        readback = fields[5]
+        sub("branch=", "", branch)
+        sub("readback=", "", readback)
+        if (branch != readback)
+            bad = 1
+        seen++
+    }
+    END { exit !(seen == 5 && !bad) }
+' "$PORT_LOG" || port_die "exception vector readback does not match the installed branch"
+port_require_marker 'ASTIA PPC64 PSERIES BOOT: EXCEPTION VECTORS READY'
+port_require_pattern \
+    '^timer: interval=0x[0-9a-f]{8} budget=0x00000005 timebase=0x[0-9a-f]{16}$'
+port_require_marker 'ASTIA PPC64 PSERIES BOOT: TIMER ARMED'
+port_require_pattern \
+    '^timer: msr-enabled=0x[0-9a-f]{16} dec=0x[0-9a-f]{8}$'
+port_require_pattern \
+    '^timer: delivered=0x00000005 timebase-after=0x[0-9a-f]{16} elapsed=0x[0-9a-f]{16}$'
+interval_hex="$(sed -nE 's/^timer: interval=0x([0-9a-f]+) .*/\1/p' \
+    "$PORT_LOG" | head -n 1)"
+delivered_hex="$(sed -nE 's/^timer: delivered=0x([0-9a-f]+) .*/\1/p' \
+    "$PORT_LOG" | head -n 1)"
+elapsed_hex="$(sed -nE 's/^timer: delivered=.* elapsed=0x([0-9a-f]+)$/\1/p' \
+    "$PORT_LOG" | head -n 1)"
+[[ "$interval_hex" =~ ^[0-9a-f]+$ && "$delivered_hex" =~ ^[0-9a-f]+$ &&
+    "$elapsed_hex" =~ ^[0-9a-f]+$ ]] ||
+    port_die "cannot parse the timer window diagnostics"
+interval=$((0x${interval_hex}))
+delivered=$((0x${delivered_hex}))
+elapsed=$((0x${elapsed_hex}))
+(( interval > 0 )) || port_die "timer interval is zero"
+(( delivered == 5 )) || port_die "handled $delivered timer ticks, expected 5"
+(( elapsed >= interval * 4 && elapsed <= interval * 8 )) ||
+    port_die "elapsed 0x$(printf '%x' "$elapsed") is outside the bounded timer window"
+port_require_marker 'ASTIA PPC64 PSERIES BOOT: TIMER OK'
+port_require_marker 'ASTIA PPC64 PSERIES BOOT: HALT'
 port_require_ordered \
     'ASTIA PPC64 PSERIES BOOT: EARLY STAGE' \
     'ASTIA PPC64 PSERIES BOOT: HANDOFF OK' \
     'ASTIA PPC64 PSERIES BOOT: MMU ON' \
-    'ASTIA PPC64 PSERIES BOOT: TRANSLATION PROVEN'
+    'ASTIA PPC64 PSERIES BOOT: TRANSLATION PROVEN' \
+    'ASTIA PPC64 PSERIES BOOT: EXCEPTION VECTORS READY' \
+    'ASTIA PPC64 PSERIES BOOT: TIMER ARMED' \
+    'ASTIA PPC64 PSERIES BOOT: TIMER OK' \
+    'ASTIA PPC64 PSERIES BOOT: HALT'
 
 port_pass
