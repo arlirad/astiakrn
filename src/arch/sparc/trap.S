@@ -86,6 +86,19 @@ trap_common:
         ld      [%sp + 0x24], %l1
         ld      [%sp + 0x28], %l2
         /*
+         * A software trap (TA) is a call: resume at the instruction after it
+         * by moving the return state one instruction forward.
+         */
+        ld      [%sp + 0x20], %l3
+        srl     %l3, 4, %l3
+        and     %l3, 0xff, %l3
+        cmp     %l3, 0x80
+        bl      1f
+        nop
+        mov     %l2, %l1
+        add     %l2, 4, %l2
+1:
+        /*
          * Restore the interrupted PSR (condition codes, PIL, CWP) with traps
          * still disabled, then return: RETT advances CWP and re-enables
          * traps.

@@ -5,6 +5,7 @@
 #include "board.hpp"
 #include "console.hpp"
 #include "cpu.hpp"
+#include "exception.hpp"
 #include "handoff.hpp"
 #include "intc.hpp"
 #include "irq.hpp"
@@ -169,11 +170,25 @@ extern "C" void astia_sparc_early_main(astia::u32 romvec, astia::u32 debug_vecto
 
     console::write_line("ASTIA SPARC VIRT BOOT: TIMER TICK OK");
 
-    // Synchronous trap proof: the trap table entry must reach the fatal
-    // reporter with the decoded type.  It never returns.
+    // Software-trap proof: the trap table entry records the type and
+    // resumes after the trap instruction.
     console::write_line("ASTIA SPARC VIRT BOOT: TRAP PROBE");
     __asm__ volatile("ta 0x42" ::: "memory");
+    console::write("probe: traps=0x");
+    console::write_hex(exception::software_trap_count(), 8);
+    console::write(" last=0x");
+    console::write_hex(exception::last_software_trap_type(), 8);
+    console::write_line("");
     console::write_line("ASTIA SPARC VIRT BOOT: TRAP RETURNED");
+
+    // MMU fault proof: an address outside every mapped region must be
+    // rejected by the SRMMU and reported with its fault registers.
+    console::write_line("ASTIA SPARC VIRT BOOT: FAULT PROBE");
+
+    const auto* unmapped = reinterpret_cast<const volatile astia::u32*>(
+        static_cast<astia::usz>(0x40000000));
+
+    (void)*unmapped;
 
     halt();
 }
