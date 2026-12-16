@@ -58,9 +58,9 @@ namespace {
 
     // COM1 is port I/O on x86: the shared NS16550 driver with the PIO
     // register backend and the PC crystal clock (divisor 1 at 115200).
-    using console_type = astia::hw::basic_uart16550<astia::hw::port_io_registers>;
-
-    console_type console{astia::hw::port_io_registers{com1_base}};
+    // COM1 is port I/O on x86: the shared NS16550 driver with the port-byte
+    // access policy and the PC crystal clock (divisor 1 at 115200).
+    astia::hw::uart16550 console{com1_base, 0, astia::hw::uart_access::port_byte};
 
     [[noreturn]] void halt() {
         while (true) {

@@ -21,10 +21,9 @@ namespace astia::boot::i686::pc::irq {
 namespace {
     using namespace astia::plat::i686_pc;
 
-    using console_type = astia::hw::basic_uart16550<astia::hw::port_io_registers>;
-
-    console_type console{astia::hw::port_io_registers{com1_base}};
-    bool         console_ready = false;
+    // COM1 through the shared NS16550 driver, port I/O policy.
+    astia::hw::uart16550 console{com1_base, 0, astia::hw::uart_access::port_byte};
+    bool                  console_ready = false;
 
     void ensure_console() {
         if (console_ready)
