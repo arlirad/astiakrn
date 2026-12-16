@@ -201,7 +201,7 @@ namespace astia::boot::armv7::fdt {
                                const astia::boot::fdt::node& value) {
                 astia::boot::fdt::address_range ranges[max_register_pairs]{};
 
-                u32                             count = 0;
+                u32 count = 0;
 
                 if (!decode(state, value, ranges, max_register_pairs, count)) {
                     status_ = error::bad_cells;
@@ -230,7 +230,7 @@ namespace astia::boot::armv7::fdt {
                               const astia::boot::fdt::node& value) {
                 astia::boot::fdt::address_range ranges[max_register_pairs]{};
 
-                u32                             count = 0;
+                u32 count = 0;
 
                 if (!decode(state, value, ranges, max_register_pairs, count) ||
                     count < 1) {
@@ -263,7 +263,7 @@ namespace astia::boot::armv7::fdt {
                             const astia::boot::fdt::node& value) {
                 astia::boot::fdt::address_range ranges[max_register_pairs]{};
 
-                u32                             count = 0;
+                u32 count = 0;
 
                 if (!decode(state, value, ranges, max_register_pairs, count) ||
                     count < 2 || ranges[0].base == 0 || ranges[0].size == 0 ||
