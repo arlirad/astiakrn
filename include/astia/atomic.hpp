@@ -4,6 +4,18 @@
 
 #include <type_traits>
 
+// ThreadSanitizer models atomics itself and GCC rejects
+// __atomic_thread_fence outright in that mode.  A TSan build only ever
+// produces host test binaries, so keep the compiler barrier and let the
+// sanitizer's atomic model provide what ordering it can.
+#if defined(__SANITIZE_THREAD__)
+#define ASTIA_ATOMIC_TSAN 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define ASTIA_ATOMIC_TSAN 1
+#endif
+#endif
+
 namespace astia {
     enum class memory_order : u8 {
         relaxed,
@@ -170,7 +182,13 @@ namespace astia {
 
     /// Compiler fence with the same order vocabulary as the atomic wrappers.
     inline void atomic_thread_fence(memory_order order) noexcept {
+#if defined(ASTIA_ATOMIC_TSAN)
+        (void) order;
+
+        __asm__ __volatile__("" ::: "memory");
+#else
         __atomic_thread_fence(detail::atomic_order(order));
+#endif
     }
 
     /// Minimal freestanding atomic over the compiler's `__atomic` builtins.
