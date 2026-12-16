@@ -329,6 +329,9 @@ astia_add_host_test(astia_aarch64_fdt_test aarch64_fdt_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp)
 target_include_directories(astia_aarch64_fdt_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/aarch64-virt)
+astia_add_host_test(astia_fdt_walker_test fdt_walker_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp)
+astia_add_test_label(astia_fdt_walker_test "boot;fdt;host;deterministic")
 astia_add_host_test(astia_aarch64_page_map_test
         aarch64_page_map_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64/page_map.cpp)
