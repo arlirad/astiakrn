@@ -1,4 +1,6 @@
-if (ARCH STREQUAL "aarch64")
+if (ARCH STREQUAL "aarch64" OR ARCH STREQUAL "sparc")
+    # Neither port has an ACPI firmware interface to consume; the stub keeps
+    # the shared hw/shutdown callers linkable.
     add_library(acpi STATIC stub.cpp)
 
     target_include_directories(acpi PUBLIC

@@ -66,6 +66,7 @@ trap_common:
         st      %l2, [%sp + 0x28]
         rd      %y, %l4
         st      %l4, [%sp + 0x2c]
+        st      %i6, [%sp + 0x30]
 
         mov     %l1, %o0
         mov     %l2, %o1

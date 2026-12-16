@@ -7,6 +7,16 @@ if (ARCH STREQUAL "x86_64")
     set(_astia_mod_arch_flags -mno-red-zone -mcmodel=large)
 elseif (ARCH STREQUAL "aarch64")
     set(_astia_mod_arch_flags -mno-outline-atomics)
+elseif (ARCH STREQUAL "sparc")
+    # The module command invokes the compiler directly, so the target
+    # identity comes from the port flags rather than CMake's compile rule.
+    set(_astia_mod_arch_flags --target=sparc-unknown-elf -mcpu=v8 -mbig-endian
+            -DASTIA_PAGE_SIZE_OVERRIDE=4096)
+    # Clang finds no target C++ standard library for sparc-unknown-elf; the
+    # toolchain borrows the host's freestanding headers.
+    foreach (_astia_mod_std_include IN LISTS ASTIA_CXX_STD_INCLUDE)
+        list(APPEND _astia_mod_arch_flags -isystem ${_astia_mod_std_include})
+    endforeach ()
 endif ()
 
 set(ASTIA_DEVFS_MODULE_BLOB ${CMAKE_CURRENT_BINARY_DIR}/devfs_resident_blob.cpp)

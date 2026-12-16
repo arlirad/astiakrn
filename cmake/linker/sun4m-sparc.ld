@@ -5,8 +5,14 @@
  * (hw/sparc/sun4m.c translate_kernel_address) and OpenBIOS enters the
  * client at the fw_cfg kernel address 0x4000.  The image therefore runs at
  * its physical identity address (VMA 0x4000) while the ELF load addresses
- * live in the 0xf0000000+ PROM window (LMA).  The section layout mirrors
- * port-common.ld; only the VMA/LMA split is SPARC-specific.
+ * live in the 0xf0000000+ PROM window (LMA).  Every section's LMA is
+ * KERNEL_LMA + (VMA - KERNEL_VMA), so for all LOAD segments
+ * PhysAddr = 0xf0000000 + VirtAddr; the smoke test asserts exactly that.
+ *
+ * The layout mirrors port-common.ld: the boot header, the fixed
+ * .kernel_symbols reservation filled by generate_module_symbols.py, and the
+ * .initcall table the init plan walks.  Only the VMA/LMA split is
+ * SPARC-specific.
  */
 
 OUTPUT_FORMAT(elf32-sparc)
@@ -30,7 +36,16 @@ SECTIONS
     __image_start = .;
     __kernel_start = .;
 
-    .text : AT(KERNEL_LMA)
+    /* Boot header first (empty on SPARC, which has no multiboot header);
+       keeping it here mirrors the shared layout. */
+    .boot.header : AT(KERNEL_LMA)
+    {
+        KEEP(*(.multiboot))
+        KEEP(*(.boot.header))
+    } :text
+
+    __text_lma = KERNEL_LMA + (. - KERNEL_VMA);
+    .text : AT(__text_lma)
     {
         __text_start = .;
         KEEP(*(.text.boot))
@@ -47,8 +62,51 @@ SECTIONS
     {
         __rodata_start = .;
         *(.rodata .rodata.*)
-        __rodata_end = .;
+        *(.srodata .srodata.*)
     } :rodata
+
+    /* Fixed module-symbol table, filled by generate_module_symbols.py after
+       the link.  The module loader reads it through the start/end symbols. */
+    . = ALIGN(8);
+    __kernel_symbols_lma = KERNEL_LMA + (. - KERNEL_VMA);
+    .kernel_symbols : AT(__kernel_symbols_lma)
+    {
+        __kernel_symbol_table_start = .;
+        FILL(0)
+        BYTE(0)
+        . += 1048575;
+        __kernel_symbol_table_end = .;
+    } :rodata
+
+    __initcall_lma = KERNEL_LMA + (. - KERNEL_VMA);
+    .initcall : AT(__initcall_lma)
+    {
+        __init_steps_start = .;
+        KEEP(*(.initcall))
+        __init_steps_end = .;
+    } :rodata
+
+    /* AIO operation descriptors and syscall descriptors self-register from
+       their handler translation units; the registries walk the bounds. */
+    . = ALIGN(4096);
+    __aio_handlers_lma = KERNEL_LMA + (. - KERNEL_VMA);
+    .aio_handlers : AT(__aio_handlers_lma)
+    {
+        __start_astia_aio_handlers = .;
+        KEEP(*(astia_aio_handlers))
+        __stop_astia_aio_handlers = .;
+    } :rodata
+
+    . = ALIGN(8);
+    __syscall_handlers_lma = KERNEL_LMA + (. - KERNEL_VMA);
+    .syscall_handlers : AT(__syscall_handlers_lma)
+    {
+        __start_astia_syscall_handlers = .;
+        KEEP(*(astia_syscall_handlers))
+        __stop_astia_syscall_handlers = .;
+    } :rodata
+
+    __rodata_end = .;
 
     . = ALIGN(4096);
     __data_lma = KERNEL_LMA + (. - KERNEL_VMA);
@@ -56,13 +114,22 @@ SECTIONS
     {
         __data_start = .;
         *(.data .data.*)
+        /* Static constructors are collected here explicitly: an orphan
+           .init_array would otherwise take its own LMA and collide with
+           .bss. */
+        *(.init_array .init_array.*)
+        *(.fini_array .fini_array.*)
+        *(.ctors)
+        *(.dtors)
+        *(.jcr)
         __data_end = .;
     } :data
 
-    __bss_lma = KERNEL_LMA + (. - KERNEL_VMA);
-    .bss (NOLOAD) : AT(__bss_lma)
+    /* NOLOAD: .bss has no file image, so it needs no LMA of its own. */
+    .bss (NOLOAD) :
     {
         __bss_start = .;
+        *(.sbss .sbss.*)
         *(.bss .bss.*)
         *(COMMON)
         . = ALIGN(16);

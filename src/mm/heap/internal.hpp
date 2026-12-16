@@ -11,7 +11,7 @@ namespace astia::mm::heap::detail {
     /// 16-byte aligned.
     inline constexpr u32 block_magic = 0x4c415247; // "LARG"
 
-    struct block {
+    struct alignas(16) block {
         usz    size; // payload bytes
         block* prev;
         block* next;
