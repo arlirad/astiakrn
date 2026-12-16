@@ -15,8 +15,19 @@ SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp"}
 COMPILE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx"}
 UNSUPPORTED_PREFIXES = (
     "src/arch/aarch64/",
+    "src/arch/ppc/",
     "src/boot/aarch64-virt/",
+    "src/boot/ppc-virt/",
     "src/plat/aarch64-virt/",
+    "src/arch/armv7/",
+    "src/boot/armv7-virt/",
+    "src/plat/armv7-virt/",
+    # The i686 port is built by its own ARCH configure; the CI tidy job
+    # configures x86_64, so these sources never appear in its compile
+    # database.
+    "src/arch/i686/",
+    "src/boot/i686-pc/",
+    "src/plat/i686-pc/",
     # The CI compile database is the x86_64 kernel configuration, so the
     # standalone MIPS Malta bring-up sources have no entries either.
     "src/arch/mips/",
@@ -25,6 +36,16 @@ UNSUPPORTED_PREFIXES = (
     "src/arch/mips64/",
     "src/boot/malta/",
     "src/plat/malta/",
+    "src/plat/ppc-e500/",
+    "src/arch/ppc64/",
+    "src/boot/pseries/",
+    "src/plat/pseries/",
+    "src/arch/riscv64/",
+    "src/boot/riscv64-virt/",
+    "src/plat/riscv64-virt/",
+    "src/arch/sparc/",
+    "src/boot/sparc-sun4m/",
+    "src/plat/sparc-sun4m/",
 )
 UNSUPPORTED_FILES = {
     "src/gfx/aarch64_stub.cpp",

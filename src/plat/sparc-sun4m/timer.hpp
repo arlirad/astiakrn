@@ -1,0 +1,38 @@
+#pragma once
+
+#include <astia/common.hpp>
+
+// Slavio system counter/timer (timer 0) on the sun4m SS-5.
+//
+// The 31-bit counter advances by 512 every 500 ns.  Timer 0 lives at
+// 0x71d10000 and raises its interrupt when the counter reaches the limit
+// register; reading the limit register clears the interrupt.  Registers per
+// QEMU hw/timer/slavio_timer.c.
+namespace astia::plat::sparc_sun4m::timer {
+    inline constexpr u32 limit_offset   = 0x00;
+    inline constexpr u32 counter_offset = 0x04;
+    inline constexpr u32 status_offset  = 0x0c;
+    inline constexpr u32 mode_offset    = 0x10;
+
+    /// Mask kept by the limit register (bit 31 is the "reached" flag).
+    inline constexpr u32 limit_mask = 0x7fffffff;
+
+    /// Program the limit from a page-aligned base.  The register is 31 bits
+    /// with the low nine bits fixed at zero.
+    void set_limit(u32 base, u32 limit);
+
+    /// Read the limit register; this also clears the interrupt condition.
+    u32 read_limit(u32 base);
+
+    /// Read the running counter (31 bits plus the reached flag).
+    u32 read_counter(u32 base);
+
+    /// Read the run status bit.
+    u32 read_status(u32 base);
+
+    /// Read the user/system mode bits (one per CPU).
+    u32 read_mode(u32 base);
+
+    /// Convert a millisecond interval into a limit value.
+    u32 limit_for_milliseconds(u32 milliseconds);
+} // namespace astia::plat::sparc_sun4m::timer

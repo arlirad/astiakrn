@@ -1,0 +1,54 @@
+#pragma once
+
+#include <astia/common.hpp>
+
+// Small CPU control surface for the ARMv7-A stage: interrupt masking,
+// barriers, and the vector-base register.
+namespace astia::arch::armv7::cpu {
+    inline void interrupts() {
+        __asm__ volatile("cpsie i" ::: "memory");
+    }
+
+    inline void nointerrupts() {
+        __asm__ volatile("cpsid i" ::: "memory");
+    }
+
+    inline void halt() {
+        __asm__ volatile("wfi");
+    }
+
+    inline void relax() {
+        __asm__ volatile("yield");
+    }
+
+    inline void data_sync_barrier() {
+        __asm__ volatile("dsb");
+    }
+
+    inline void data_memory_barrier() {
+        __asm__ volatile("dmb");
+    }
+
+    inline void instruction_sync_barrier() {
+        __asm__ volatile("isb");
+    }
+
+    inline u32 read_cpsr() {
+        u32 value = 0;
+
+        __asm__ volatile("mrs %0, cpsr" : "=r"(value));
+
+        return value;
+    }
+
+    /// Install the exception vector table (VBAR, CP15 c12).  Available on
+    /// ARMv7-A cores with the Security Extensions, which covers Cortex-A8 and
+    /// Cortex-A15.
+    inline void install_vector_base(const void* table) {
+        __asm__ volatile("mcr p15, 0, %0, c12, c0, 0"
+                         :
+                         : "r"(reinterpret_cast<u32>(table))
+                         : "memory");
+        instruction_sync_barrier();
+    }
+} // namespace astia::arch::armv7::cpu

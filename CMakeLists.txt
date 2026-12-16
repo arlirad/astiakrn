@@ -100,16 +100,46 @@ if (NOT CMAKE_BUILD_TYPE)
 endif ()
 
 # Architecture selection
-set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, mips, mips64")
-set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 mips mips64)
+set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, armv7, i686, mips, mips64, ppc, ppc64, riscv64, sparc")
+set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 armv7 i686 mips mips64 ppc ppc64 riscv64 sparc)
 
 # Platform/Boot selection (can be overridden)
-set(PLATFORM "virt" CACHE STRING "Target platform: virt, pc")
-set_property(CACHE PLATFORM PROPERTY STRINGS virt pc)
-set(BOOT "virt" CACHE STRING "Target boot: virt, pc")
-set_property(CACHE BOOT PROPERTY STRINGS virt pc)
+set(PLATFORM "virt" CACHE STRING "Target platform: virt, pc, e500, pseries, sun4m")
+set_property(CACHE PLATFORM PROPERTY STRINGS virt pc e500 pseries sun4m)
+set(BOOT "virt" CACHE STRING "Target boot: virt, pc, pseries, sun4m")
+set_property(CACHE BOOT PROPERTY STRINGS virt pc pseries sun4m)
 
-if (ARCH STREQUAL "aarch64")
+if (ARCH STREQUAL "ppc64")
+    if (NOT PLATFORM STREQUAL "pseries" OR NOT BOOT STREQUAL "pseries")
+        message(FATAL_ERROR
+                "Unsupported ppc64 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
+                "the supported ppc64 target is ARCH=ppc64, PLATFORM=pseries, BOOT=pseries")
+    endif ()
+elseif (ARCH STREQUAL "armv7")
+    if (NOT PLATFORM STREQUAL "virt" OR NOT BOOT STREQUAL "virt")
+        message(FATAL_ERROR
+                "Unsupported ARMv7 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
+                "the supported ARMv7 target is ARCH=armv7, PLATFORM=virt, BOOT=virt")
+    endif ()
+elseif (ARCH STREQUAL "i686")
+    if (NOT PLATFORM STREQUAL "pc" OR NOT BOOT STREQUAL "pc")
+        message(FATAL_ERROR
+                "Unsupported i686 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
+                "the supported i686 target is ARCH=i686, PLATFORM=pc, BOOT=pc")
+    endif ()
+elseif (ARCH STREQUAL "ppc")
+    if (NOT PLATFORM STREQUAL "e500" OR NOT BOOT STREQUAL "virt")
+        message(FATAL_ERROR
+                "Unsupported PowerPC kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
+                "the supported PowerPC target is ARCH=ppc, PLATFORM=e500, BOOT=virt")
+    endif ()
+elseif (ARCH STREQUAL "riscv64")
+    if (NOT PLATFORM STREQUAL "virt" OR NOT BOOT STREQUAL "virt")
+        message(FATAL_ERROR
+                "Unsupported RISC-V kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
+                "the supported RISC-V target is ARCH=riscv64, PLATFORM=virt, BOOT=virt")
+    endif ()
+elseif (ARCH STREQUAL "aarch64")
     if (NOT PLATFORM STREQUAL "virt" OR NOT BOOT STREQUAL "virt")
         message(FATAL_ERROR
                 "Unsupported AArch64 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
@@ -127,10 +157,16 @@ elseif (ARCH STREQUAL "mips64")
                 "Unsupported MIPS64 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
                 "the supported MIPS64 target is ARCH=mips64, PLATFORM=malta, BOOT=malta")
     endif ()
+elseif (ARCH STREQUAL "sparc")
+    if (NOT PLATFORM STREQUAL "sun4m" OR NOT BOOT STREQUAL "sun4m")
+        message(FATAL_ERROR
+                "Unsupported SPARC kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
+                "the supported SPARC target is ARCH=sparc, PLATFORM=sun4m, BOOT=sun4m")
+    endif ()
 elseif (NOT ARCH STREQUAL "x86_64" OR NOT BOOT STREQUAL "virt")
     message(FATAL_ERROR
             "Unsupported kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
-            "the supported targets are ARCH=x86_64 and ARCH=aarch64 with BOOT=virt")
+            "the supported targets are ARCH=x86_64, ARCH=aarch64, ARCH=armv7, ARCH=mips, ARCH=mips64 and ARCH=ppc with their documented PLATFORM/BOOT")
 elseif (NOT PLATFORM STREQUAL "virt" AND NOT PLATFORM STREQUAL "pc")
     message(FATAL_ERROR
             "Unsupported x86_64 platform (PLATFORM=${PLATFORM}); use virt or pc")
@@ -164,6 +200,13 @@ include(cmake/Compilers.cmake)
 
 # Include module CMake files
 add_subdirectory(src)
+
+# The i686 early-boot stage is self-contained (arch + platform + boot only);
+# its composition in src/CMakeLists.txt returns before the generic kernel
+# targets, so there is nothing below to configure for it.
+if (ARCH STREQUAL "i686")
+    return()
+endif ()
 
 if (ASTIA_EXPERIMENTAL_AARCH64 AND NOT ARCH STREQUAL "aarch64")
     add_subdirectory(src/arch/aarch64)

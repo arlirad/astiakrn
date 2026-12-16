@@ -337,9 +337,16 @@ astia_add_host_test(astia_pl011_test pl011_test.cpp
 target_include_directories(astia_pl011_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw)
 astia_add_test_label(astia_pl011_test "hw;serial;pl011;host;deterministic")
+astia_add_host_test(astia_timer_source_test timer_source_test.cpp)
+astia_add_test_label(astia_timer_source_test "arch;timer;host;deterministic")
 astia_add_host_test(astia_aarch64_page_map_test
         aarch64_page_map_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64/page_map.cpp)
+astia_add_host_test(astia_sparc_timer_test
+        sparc_timer_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc-sun4m/timer.cpp)
+target_include_directories(astia_sparc_timer_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc-sun4m)
 target_include_directories(astia_aarch64_page_map_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64)
 target_compile_definitions(astia_aarch64_page_map_test PRIVATE ASTIA_HOST_TEST=1)
@@ -1906,6 +1913,17 @@ astia_add_arena_test(astia_string_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/lib/string.cpp
         ${ASTIA_HEAP_SOURCES}
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
+        support/interrupts_host.cpp
+)
+
+# path_index scopes names by parent id: equal names under different
+# prefixes are different keys and must never match each other.
+astia_add_arena_test(astia_path_index_test
+        path_index_test.cpp
+        ${ASTIA_HEAP_SOURCES}
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/placement_new.cpp
+        support/arena.cpp
         support/interrupts_host.cpp
 )
 
