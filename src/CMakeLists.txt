@@ -29,6 +29,18 @@ function(astia_generate_module_symbols target)
 endfunction()
 
 # Core source directories
+if (ARCH STREQUAL "sparc64")
+    # SPARC64 bring-up image: early console, trap table, MMU and timer proof.
+    # The generic kernel graph is not built for this port yet.
+    add_subdirectory(lib)
+    add_subdirectory(arch)
+    add_subdirectory(dbg)
+    add_subdirectory(plat/sparc64-sun4u)
+    add_subdirectory(boot/sparc64-sun4u)
+
+    return()
+endif ()
+
 if (ARCH STREQUAL "aarch64")
     add_subdirectory(lib)
     add_subdirectory(arch)

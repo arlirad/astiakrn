@@ -1,0 +1,67 @@
+#include "timer.hpp"
+
+// Trap-table state shared with traps.S.
+extern "C" astia::u64 timer_ticks;
+extern "C" astia::u64 timer_interval;
+
+namespace astia::arch::sparc64::timer {
+    namespace {
+        constexpr astia::u64 pstate_interrupt_enable = 0x2;
+    } // namespace
+
+    astia::u64 read_tick() {
+        astia::u64 value = 0;
+
+        __asm__ volatile("rd %%tick, %0" : "=r"(value));
+
+        return value;
+    }
+
+    void set_interval(astia::u64 ticks) {
+        timer_interval = ticks;
+    }
+
+    astia::u64 interval() {
+        return timer_interval;
+    }
+
+    void arm() {
+        const astia::u64 next = read_tick() + timer_interval;
+
+        __asm__ volatile("wr %0, %%tick_cmpr" : : "r"(next) : "memory");
+    }
+
+    astia::u64 tick_count() {
+        return timer_ticks;
+    }
+
+    void reset_tick_count() {
+        timer_ticks = 0;
+    }
+
+    void enable_interrupts() {
+        astia::u64 pstate = 0;
+
+        __asm__ volatile("rdpr %%pstate, %0" : "=r"(pstate));
+
+        pstate |= pstate_interrupt_enable;
+
+        __asm__ volatile("wrpr %0, %%pstate" : : "r"(pstate) : "memory");
+    }
+
+    void disable_interrupts() {
+        astia::u64 pstate = 0;
+
+        __asm__ volatile("rdpr %%pstate, %0" : "=r"(pstate));
+
+        pstate &= ~pstate_interrupt_enable;
+
+        __asm__ volatile("wrpr %0, %%pstate" : : "r"(pstate) : "memory");
+    }
+
+    void halt() {
+        while (true) {
+            __asm__ volatile("rd %%tick, %%g0" : : : "memory");
+        }
+    }
+} // namespace astia::arch::sparc64::timer
