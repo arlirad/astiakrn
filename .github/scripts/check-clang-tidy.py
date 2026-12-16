@@ -19,6 +19,9 @@ UNSUPPORTED_PREFIXES = (
     "src/boot/aarch64-virt/",
     "src/boot/ppc-virt/",
     "src/plat/aarch64-virt/",
+    "src/arch/armv7/",
+    "src/boot/armv7-virt/",
+    "src/plat/armv7-virt/",
     # The i686 port is built by its own ARCH configure; the CI tidy job
     # configures x86_64, so these sources never appear in its compile
     # database.
