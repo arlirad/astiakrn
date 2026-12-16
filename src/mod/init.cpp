@@ -129,6 +129,31 @@ namespace astia::mod {
                    name[2] == 'd' && name[3] == '/' && name[4] != '\0';
         }
 
+        /// True for `mod/boot` and everything under it.  The directory is the
+        /// policy switch: when it exists the kernel loads exactly that set and
+        /// userspace (devd) owns every other module in the image.
+        bool is_boot_path(const char* name) {
+            constexpr char prefix[] = "mod/boot";
+
+            for (usz i = 0; i + 1 < sizeof prefix; ++i) {
+                if (name == nullptr || name[i] != prefix[i])
+                    return false;
+            }
+
+            return name[sizeof prefix - 1] == '\0' || name[sizeof prefix - 1] == '/';
+        }
+
+        struct boot_policy {
+            bool split = false;
+        };
+
+        bool detect_boot_path(void* context, const initrd::file& f) {
+            if (is_boot_path(f.name))
+                static_cast<boot_policy*>(context)->split = true;
+
+            return true;
+        }
+
         // Load the required resident devfs module from the embedded image.
         bool load_required_devfs() {
             module_load_options options{};
@@ -189,8 +214,13 @@ namespace astia::mod {
             return true;
         }
 
-        bool visit_initrd_file(void*, const initrd::file& f) {
+        bool visit_initrd_file(void* context, const initrd::file& f) {
             if (!is_module_path(f.name))
+                return true;
+
+            // With mod/boot present, only that set is the kernel's; the rest
+            // is loaded on demand by userspace.
+            if (static_cast<const boot_policy*>(context)->split && !is_boot_path(f.name))
                 return true;
 
             // ET_REL belongs to the kernel-module loader.  Executables
@@ -275,7 +305,18 @@ namespace astia::mod {
         if (initrd::boot_archive_ready() && initrd::open_boot_archive(arc)) {
             initrd_logs::info("%llu file(s)",
                               static_cast<unsigned long long>(initrd::count(arc)));
-            initrd::each(arc, visit_initrd_file, nullptr);
+
+            boot_policy policy;
+
+            // The directory entry can exist without any file under it, and
+            // that is exactly the "userspace owns everything" case.
+            initrd::each_directory(arc, detect_boot_path, &policy);
+            initrd::each(arc, detect_boot_path, &policy);
+
+            if (policy.split)
+                initrd_logs::info("mod/boot present: userspace owns the other modules");
+
+            initrd::each(arc, visit_initrd_file, &policy);
         }
 
         // Every other module the loader reported is a bare ELF image, or
