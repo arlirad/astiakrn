@@ -2,6 +2,7 @@
 
 #include <astia/core/spinlock.hpp>
 #include <astia/fs/filesystem.hpp>
+#include <astia/fs/path_index.hpp>
 #include <astia/span.hpp>
 
 #include <initrd.hpp>
@@ -72,8 +73,7 @@ namespace astia::fs::filesystems {
         void clear();
 
         const entry* find_entry(const char* path, u32 length) const;
-        static u32   path_hash(const char* path, u32 length);
-        /// Build the open-addressed path index once the archive is parsed.
+        /// Fill the path index once the archive is parsed.
         bool build_index();
         bool add_entry(const char* normalized, u32 length, astia::span<const u8> data,
                        file_permissions permissions, file_type type);
@@ -81,10 +81,9 @@ namespace astia::fs::filesystems {
         entry* _entries  = nullptr;
         u32    _count    = 0;
         u32    _capacity = 0;
-        /// Open-addressed path index; a slot holds an entry index plus one,
-        /// zero means empty.  Valid once attach() has finished.
-        u32* _index      = nullptr;
-        u32  _index_size = 0;
+        /// Path index mapping a name to an entry index plus one.  Filled
+        /// once attach() has parsed the archive.
+        fs::path_index _index;
         /// One-directory readdir cache.  The archive is immutable, so the
         /// child list of the last listed directory stays valid and every
         /// index is served without rescanning the table.

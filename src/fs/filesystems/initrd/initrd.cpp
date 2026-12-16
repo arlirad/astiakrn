@@ -276,10 +276,7 @@ namespace astia::fs::filesystems {
     }
 
     void initrd_mount::clear() {
-        delete[] _index;
-
-        _index      = nullptr;
-        _index_size = 0;
+        _index.clear();
 
         delete[] _readdir_entries;
 
@@ -302,42 +299,13 @@ namespace astia::fs::filesystems {
         clear();
     }
 
-    u32 initrd_mount::path_hash(const char* path, u32 length) {
-        u32 hash = 2166136261u;
-
-        for (u32 i = 0; i < length; ++i) {
-            hash ^= static_cast<u8>(path[i]);
-            hash *= 16777619u;
-        }
-
-        return hash;
-    }
-
     bool initrd_mount::build_index() {
-        u32 size = 16;
-
-        while (size < _count * 2) {
-            size <<= 1;
-        }
-
-        _index = new (std::nothrow) u32[size];
-        if (_index == nullptr)
+        if (!_index.reserve(_count))
             return false;
 
-        for (u32 i = 0; i < size; ++i) {
-            _index[i] = 0;
-        }
-
-        _index_size = size;
-
         for (u32 i = 0; i < _count; ++i) {
-            u32 slot = path_hash(_entries[i].path, _entries[i].path_length) & (size - 1);
-
-            while (_index[slot] != 0) {
-                slot = (slot + 1) & (size - 1);
-            }
-
-            _index[slot] = i + 1;
+            if (!_index.insert(_entries[i].path, _entries[i].path_length, i + 1))
+                return false;
         }
 
         return true;
@@ -345,7 +313,7 @@ namespace astia::fs::filesystems {
 
     const initrd_mount::entry* initrd_mount::find_entry(const char* path,
                                                         u32         length) const {
-        if (_index == nullptr) {
+        if (_index.empty()) {
             for (u32 i = 0; i < _count; ++i) {
                 if (names_equal(_entries[i].path, _entries[i].path_length, path, length))
                     return &_entries[i];
@@ -354,19 +322,12 @@ namespace astia::fs::filesystems {
             return nullptr;
         }
 
-        const u32 mask = _index_size - 1;
-        u32       slot = path_hash(path, length) & mask;
+        u32 value = 0;
 
-        while (_index[slot] != 0) {
-            const entry& candidate = _entries[_index[slot] - 1];
+        if (!_index.find(path, length, value))
+            return nullptr;
 
-            if (names_equal(candidate.path, candidate.path_length, path, length))
-                return &candidate;
-
-            slot = (slot + 1) & mask;
-        }
-
-        return nullptr;
+        return &_entries[value - 1];
     }
 
     bool initrd_mount::add_entry(const char* normalized, u32 length,
