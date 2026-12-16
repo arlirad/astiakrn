@@ -22,7 +22,10 @@
 //   dispatch is in flight.
 // - Registration and the handoff slot are boot-CPU only and run with
 //   PSTATE.I set. The table, counters, and slot are fixed, allocation-free,
-//   and lock-free; there is no SPI, SMP, or nested-dispatch support.
+//   and lock-free; there is no SMP or nested-dispatch support.
+// - SPIs (32-1019) have their own fixed-capacity route table, registered
+//   through register_spi_route().  register_route() stays the local
+//   (SGI/PPI) contract so a local slot can never be claimed by an SPI.
 namespace astia::arch::aarch64::irq {
     inline constexpr u32 intid_mask          = 0x00ffffff;
     inline constexpr u32 max_sgi_id          = 15;
@@ -34,6 +37,7 @@ namespace astia::arch::aarch64::irq {
     inline constexpr u32 special_intid_last  = 1023;
     inline constexpr u32 spurious_intid      = 1023;
     inline constexpr u32 local_intid_limit   = 32;
+    inline constexpr u32 max_spi_routes      = 16;
 
     enum class intid_class : u8 {
         sgi,
@@ -70,6 +74,7 @@ namespace astia::arch::aarch64::irq {
         already_registered,
         not_registered,
         busy,
+        table_full,
     };
 
     [[nodiscard]] constexpr const char* describe(route_error value) {
@@ -86,6 +91,8 @@ namespace astia::arch::aarch64::irq {
             return "not-registered";
         case route_error::busy:
             return "busy";
+        case route_error::table_full:
+            return "table-full";
         }
 
         return "unknown";
@@ -148,9 +155,19 @@ namespace astia::arch::aarch64::irq {
     };
 
     inline route    routes[local_intid_limit]{};
+    inline route    spi_routes[max_spi_routes]{};
     inline u32      dispatch_depth   = 0;
     inline handoff  handoff_callback = nullptr;
     inline evidence counters{};
+
+    [[nodiscard]] inline route* find_spi_route(u32 intid) {
+        for (u32 index = 0; index < max_spi_routes; ++index) {
+            if (spi_routes[index].callback != nullptr && spi_routes[index].intid == intid)
+                return &spi_routes[index];
+        }
+
+        return nullptr;
+    }
 
     [[nodiscard]] inline route_error register_route(u32 intid, handler callback,
                                                     void* context) {
@@ -189,6 +206,49 @@ namespace astia::arch::aarch64::irq {
         return valid_local_intid(intid) && routes[intid].callback != nullptr;
     }
 
+    /// Register a shared-peripheral (SPI) route.  SPIs are not bound to the
+    /// boot CPU's local table; dispatch resolves them from the SPI table.
+    [[nodiscard]] inline route_error register_spi_route(u32 intid, handler callback,
+                                                        void* context) {
+        if (classify_intid(intid) != intid_class::spi)
+            return route_error::invalid_intid;
+
+        if (callback == nullptr)
+            return route_error::null_handler;
+
+        if (find_spi_route(intid) != nullptr)
+            return route_error::already_registered;
+
+        for (u32 index = 0; index < max_spi_routes; ++index) {
+            if (spi_routes[index].callback != nullptr)
+                continue;
+
+            spi_routes[index] = route{callback, context, intid};
+
+            return route_error::none;
+        }
+
+        return route_error::table_full;
+    }
+
+    [[nodiscard]] inline route_error unregister_spi_route(u32 intid) {
+        route* slot = find_spi_route(intid);
+
+        if (slot == nullptr)
+            return route_error::not_registered;
+
+        if (dispatch_depth != 0)
+            return route_error::busy;
+
+        *slot = route{};
+
+        return route_error::none;
+    }
+
+    [[nodiscard]] inline bool registered_spi(u32 intid) {
+        return find_spi_route(intid) != nullptr;
+    }
+
     [[nodiscard]] inline dispatch_result dispatch(u32 iar) {
         const u32 intid = iar & intid_mask;
 
@@ -204,13 +264,18 @@ namespace astia::arch::aarch64::irq {
             return result;
         }
 
-        if (!registered(intid)) {
+        if (valid_local_intid(intid)) {
+            result.owner = routes[intid];
+        }
+        else if (route* spi = find_spi_route(intid); spi != nullptr) {
+            result.owner = *spi;
+        }
+
+        if (result.owner.callback == nullptr) {
             ++counters.fatal;
 
             return result;
         }
-
-        result.owner = routes[intid];
 
         ++dispatch_depth;
         result.owner.callback(result.owner.context);
@@ -267,6 +332,10 @@ namespace astia::arch::aarch64::irq {
     inline void reset() {
         for (u32 index = 0; index < local_intid_limit; ++index) {
             routes[index] = route{};
+        }
+
+        for (u32 index = 0; index < max_spi_routes; ++index) {
+            spi_routes[index] = route{};
         }
 
         dispatch_depth   = 0;
