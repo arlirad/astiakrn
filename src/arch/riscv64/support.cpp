@@ -15,9 +15,10 @@ void operator delete(void* pointer, astia::usz size) noexcept {
     (void) size;
 }
 
-// Referenced by the vtable of a class with pure virtual members.  A pure
-// virtual call is a fatal kernel bug; the bring-up stage parks.
-extern "C" void __cxa_pure_virtual() {
+// Weak fallback for the bring-up image, which does not link
+// libcore_freestanding: a class with pure virtual members references this.
+// The full definition in libcore_freestanding wins in the generic kernel.
+extern "C" __attribute__((weak)) void __cxa_pure_virtual() {
     while (true) {
         __asm__ volatile("wfi");
     }
