@@ -8,7 +8,7 @@
 #include "board.hpp"
 #include "boot_handoff.hpp"
 #include "console.hpp"
-#include "pl011.hpp"
+#include "serial/pl011.hpp"
 
 extern "C" char __image_start[];
 extern "C" char __image_end[];
@@ -24,6 +24,7 @@ extern "C" char __vector_table[];
 namespace astia::boot::aarch64::virt::early {
     namespace {
         using namespace astia::plat::aarch64_virt;
+        using astia::hw::pl011::pl011_uart;
 
         using astia::arch::page_flags;
         using astia::arch::page_map;
@@ -200,8 +201,8 @@ namespace astia::boot::aarch64::virt::early {
         if (parse_error != fdt::error::none)
             return false;
 
-        astia::plat::aarch64_virt::pl011_uart console{
-            st.parsed.console.base != 0 ? st.parsed.console.base : pl011_base};
+        pl011_uart console{st.parsed.console.base != 0 ? st.parsed.console.base
+                                                       : pl011_base};
 
         console.initialize(st.parsed.console.clock_hz);
 

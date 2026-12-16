@@ -1,6 +1,6 @@
 #include "pl011.hpp"
 
-namespace astia::plat::aarch64_virt {
+namespace astia::hw::pl011 {
     namespace {
         constexpr u32 data_register             = 0x00;
         constexpr u32 integer_baud_register     = 0x24;
@@ -145,4 +145,4 @@ namespace astia::plat::aarch64_virt {
 
         return static_cast<u8>(*data);
     }
-} // namespace astia::plat::aarch64_virt
+} // namespace astia::hw::pl011
