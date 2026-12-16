@@ -57,9 +57,10 @@ namespace astia::io::aio::operations {
             return true;
         }
 
-        static core::task<aio_result>
-        invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               chown_view view, [[maybe_unused]] core::cltoken token) noexcept {
+        static core::task<aio_result> invoke([[maybe_unused]] ring::ring_slot& slot,
+                                             [[maybe_unused]] astia_rings*     ring,
+                                             chown_view                        view,
+                                             core::cltoken token) noexcept {
             auto* current = proc::current_process();
 
             const bool owner_unchanged = is_unchanged(view.owner());
@@ -135,7 +136,7 @@ namespace astia::io::aio::operations {
                 fs::events::chown_checked::emit(path_only);
 
                 auto result = co_await fs::chown_verified(path_only, checked, target_uid,
-                                                          target_gid);
+                                                          target_gid, token);
 
                 co_return result ? static_cast<i32>(result.value)
                                  : static_cast<i32>(error_errno(result.error));
@@ -182,8 +183,8 @@ namespace astia::io::aio::operations {
 
             fs::events::chown_checked::emit(resolved);
 
-            auto result =
-                co_await fs::chown_verified(resolved, checked, target_uid, target_gid);
+            auto result = co_await fs::chown_verified(resolved, checked, target_uid,
+                                                      target_gid, token);
 
             co_return static_cast<i32>(result ? result.value : error_errno(result.error));
         }

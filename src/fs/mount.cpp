@@ -186,30 +186,49 @@ namespace astia::fs {
     }
 
     ASTIA_NO_VPTR
-    core::task<long> mount::mkdir(const char*                path,
-                                  const creation_attributes& attributes) {
+    core::task<long> mount::mkdir(const char* path, const creation_attributes& attributes,
+                                  core::cltoken token) {
+        if (token.canceled())
+            co_return -ECANCELED;
+
         co_return mkdir_sync(path, attributes);
     }
 
     ASTIA_NO_VPTR
     core::task<long> mount::mkfifo(const char*                path,
-                                   const creation_attributes& attributes) {
+                                   const creation_attributes& attributes,
+                                   core::cltoken              token) {
+        if (token.canceled())
+            co_return -ECANCELED;
+
         co_return mkfifo_sync(path, attributes);
     }
 
     ASTIA_NO_VPTR
-    core::task<long> mount::unlink(const char* path, bool directory) {
+    core::task<long> mount::unlink(const char* path, bool directory,
+                                   core::cltoken token) {
+        if (token.canceled())
+            co_return -ECANCELED;
+
         co_return unlink_sync(path, directory);
     }
 
     ASTIA_NO_VPTR
-    core::task<long> mount::unlink_verified(const char* path, bool directory, u64 inode) {
+    core::task<long> mount::unlink_verified(const char* path, bool directory, u64 inode,
+                                            core::cltoken token) {
+        if (token.canceled())
+            co_return -ECANCELED;
+
         co_return unlink_verified_sync(path, directory, inode);
     }
 
     ASTIA_NO_VPTR
     core::task<long> mount::symlink(const char* target, const char* path,
-                                    const creation_attributes& attributes) {
+                                    const creation_attributes& attributes,
+                                    core::cltoken              token) {
+        if (token.canceled())
+            co_return -ECANCELED;
+
         co_return symlink_sync(target, path, attributes);
     }
 
@@ -258,40 +277,66 @@ namespace astia::fs {
     }
 
     ASTIA_NO_VPTR
-    core::task<long> mount::rename(const char* old_path, const char* new_path) {
+    core::task<long> mount::rename(const char* old_path, const char* new_path,
+                                   core::cltoken token) {
+        if (token.canceled())
+            co_return -ECANCELED;
+
         co_return rename_sync(old_path, new_path);
     }
 
     ASTIA_NO_VPTR
     core::task<long> mount::rename_verified(const char* old_path, const char* new_path,
-                                            u64 inode) {
+                                            u64 inode, core::cltoken token) {
+        if (token.canceled())
+            co_return -ECANCELED;
+
         co_return rename_verified_sync(old_path, new_path, inode);
     }
 
     ASTIA_NO_VPTR
-    core::task<long> mount::link(const char* old_path, const char* new_path) {
+    core::task<long> mount::link(const char* old_path, const char* new_path,
+                                 core::cltoken token) {
+        if (token.canceled())
+            co_return -ECANCELED;
+
         co_return link_sync(old_path, new_path);
     }
 
     ASTIA_NO_VPTR
-    core::task<long> mount::chmod(const char* path, file_permissions permissions) {
+    core::task<long> mount::chmod(const char* path, file_permissions permissions,
+                                  core::cltoken token) {
+        if (token.canceled())
+            co_return -ECANCELED;
+
         co_return chmod_sync(path, permissions);
     }
 
     ASTIA_NO_VPTR
     core::task<long> mount::chmod_verified(const char* path, u64 inode,
-                                           file_permissions permissions) {
+                                           file_permissions permissions,
+                                           core::cltoken    token) {
+        if (token.canceled())
+            co_return -ECANCELED;
+
         co_return chmod_verified_sync(path, inode, permissions);
     }
 
     ASTIA_NO_VPTR
-    core::task<long> mount::chown(const char* path, uid_t uid, gid_t gid) {
+    core::task<long> mount::chown(const char* path, uid_t uid, gid_t gid,
+                                  core::cltoken token) {
+        if (token.canceled())
+            co_return -ECANCELED;
+
         co_return chown_sync(path, uid, gid);
     }
 
     ASTIA_NO_VPTR
     core::task<long> mount::chown_verified(const char* path, u64 inode, uid_t uid,
-                                           gid_t gid) {
+                                           gid_t gid, core::cltoken token) {
+        if (token.canceled())
+            co_return -ECANCELED;
+
         co_return chown_verified_sync(path, inode, uid, gid);
     }
 

@@ -2028,25 +2028,27 @@ namespace astia::fs {
     }
 
     core::task<long> make_directory(const char*                path,
-                                    const creation_attributes& attributes) {
+                                    const creation_attributes& attributes,
+                                    core::cltoken) {
         co_return make_directory_sync(path, attributes);
     }
 
-    core::task<long> make_fifo(const char* path, const creation_attributes& attributes) {
+    core::task<long> make_fifo(const char* path, const creation_attributes& attributes,
+                               core::cltoken) {
         co_return make_fifo_sync(path, attributes);
     }
 
     core::task<long> make_symlink(const char* target, const char* path,
-                                  const creation_attributes& attributes) {
+                                  const creation_attributes& attributes, core::cltoken) {
         co_return make_symlink_sync(target, path, attributes);
     }
 
-    core::task<long> remove_path(const char* path, bool directory) {
+    core::task<long> remove_path(const char* path, bool directory, core::cltoken) {
         co_return remove_path_sync(path, directory);
     }
 
     core::task<long> remove_path_verified(const char* path, bool directory,
-                                          const node_identity& expected) {
+                                          const node_identity& expected, core::cltoken) {
         co_return remove_path_verified_sync(path, directory, expected);
     }
 
@@ -2075,41 +2077,43 @@ namespace astia::fs {
         co_return open_directory_verified_sync(path, expected, error);
     }
 
-    core::task<long> rename_path(const char* old_path, const char* new_path) {
+    core::task<long> rename_path(const char* old_path, const char* new_path,
+                                 core::cltoken) {
         co_return rename_path_sync(old_path, new_path);
     }
 
     core::task<long> rename_path_verified(const char* old_path, const char* new_path,
-                                          const node_identity& expected) {
+                                          const node_identity& expected, core::cltoken) {
         co_return rename_path_verified_sync(old_path, new_path, expected);
     }
 
     core::task<long> link_path(const char* old_path, const char* new_path,
-                               bool follow_old) {
+                               bool follow_old, core::cltoken) {
         co_return link_path_sync(old_path, new_path, follow_old);
     }
 
-    core::task<long> chmod_path(const char* path, file_permissions permissions) {
+    core::task<long> chmod_path(const char* path, file_permissions permissions,
+                                core::cltoken) {
         co_return chmod_path_sync(path, permissions);
     }
 
     core::task<long> chmod_verified(const char* path, const node_identity& expected,
-                                    file_permissions permissions) {
+                                    file_permissions permissions, core::cltoken) {
         co_return chmod_verified_sync(path, expected, permissions);
     }
 
-    core::task<long> chown_path(const char* path, uid_t uid, gid_t gid,
-                                bool follow_final) {
+    core::task<long> chown_path(const char* path, uid_t uid, gid_t gid, bool follow_final,
+                                core::cltoken) {
         co_return chown_path_sync(path, uid, gid, follow_final);
     }
 
     core::task<long> chown_verified(const char* path, const node_identity& expected,
-                                    uid_t uid, gid_t gid) {
+                                    uid_t uid, gid_t gid, core::cltoken) {
         co_return chown_verified_sync(path, expected, uid, gid);
     }
 
     core::task<long> touch_path(const char* path, const file_timestamps& times,
-                                bool follow_final) {
+                                bool follow_final, core::cltoken) {
         co_return touch_path_sync(path, times, follow_final);
     }
 

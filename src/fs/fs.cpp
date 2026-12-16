@@ -1387,7 +1387,8 @@ namespace astia::fs {
 
     namespace {
         core::task<long> rename_resolved_async(const char* old_path, const char* new_path,
-                                               const node_identity* expected) {
+                                               const node_identity* expected,
+                                               core::cltoken        token) {
             if (old_path == nullptr || new_path == nullptr || old_path[0] != '/' ||
                 new_path[0] != '/')
                 co_return -EINVAL;
@@ -1450,11 +1451,11 @@ namespace astia::fs {
             optional<long> renamed;
 
             if (expected == nullptr)
-                renamed =
-                    co_await old_operation.instance()->rename(old_relative, new_relative);
+                renamed = co_await old_operation.instance()->rename(old_relative,
+                                                                    new_relative, token);
             else
                 renamed = co_await old_operation.instance()->rename_verified(
-                    old_relative, new_relative, expected->inode);
+                    old_relative, new_relative, expected->inode, token);
 
             const long renamed_rc =
                 renamed ? renamed.value : static_cast<long>(error_errno(renamed.error));
@@ -1977,69 +1978,8 @@ namespace astia::fs {
         co_return result;
     }
 
-    core::task<long> rename_path(const char* old_path, const char* new_path) {
-        if (old_path == nullptr || new_path == nullptr || old_path[0] != '/' ||
-            new_path[0] != '/')
-            co_return -EINVAL;
-
-        char old_resolved[path_max]{}, new_resolved[path_max]{};
-
-        auto old_result =
-            co_await resolve_path(old_path, old_resolved, sizeof old_resolved, false);
-
-        long rc = old_result ? old_result.value
-                             : static_cast<long>(error_errno(old_result.error));
-        if (rc < 0)
-            co_return rc;
-
-        auto new_result =
-            co_await resolve_path(new_path, new_resolved, sizeof new_resolved, false);
-
-        rc = new_result ? new_result.value
-                        : static_cast<long>(error_errno(new_result.error));
-        if (rc < 0)
-            co_return rc;
-
-        auto resolved =
-            co_await rename_resolved_async(old_resolved, new_resolved, nullptr);
-
-        co_return resolved ? resolved.value
-                           : static_cast<long>(error_errno(resolved.error));
-    }
-
-    core::task<long> rename_path_verified(const char* old_path, const char* new_path,
-                                          const node_identity& expected) {
-        if (old_path == nullptr || new_path == nullptr || old_path[0] != '/' ||
-            new_path[0] != '/')
-            co_return -EINVAL;
-
-        char old_resolved[path_max]{}, new_resolved[path_max]{};
-
-        auto old_result =
-            co_await resolve_path(old_path, old_resolved, sizeof old_resolved, false);
-
-        long rc = old_result ? old_result.value
-                             : static_cast<long>(error_errno(old_result.error));
-        if (rc < 0)
-            co_return rc;
-
-        auto new_result =
-            co_await resolve_path(new_path, new_resolved, sizeof new_resolved, false);
-
-        rc = new_result ? new_result.value
-                        : static_cast<long>(error_errno(new_result.error));
-        if (rc < 0)
-            co_return rc;
-
-        auto resolved =
-            co_await rename_resolved_async(old_resolved, new_resolved, &expected);
-
-        co_return resolved ? resolved.value
-                           : static_cast<long>(error_errno(resolved.error));
-    }
-
-    core::task<long> link_path(const char* old_path, const char* new_path,
-                               bool follow_old) {
+    core::task<long> rename_path(const char* old_path, const char* new_path,
+                                 core::cltoken token) {
         if (old_path == nullptr || new_path == nullptr || old_path[0] != '/' ||
             new_path[0] != '/')
             co_return -EINVAL;
@@ -2047,15 +1987,78 @@ namespace astia::fs {
         char old_resolved[path_max]{}, new_resolved[path_max]{};
 
         auto old_result = co_await resolve_path(old_path, old_resolved,
-                                                sizeof old_resolved, follow_old);
+                                                sizeof old_resolved, false, token);
 
         long rc = old_result ? old_result.value
                              : static_cast<long>(error_errno(old_result.error));
         if (rc < 0)
             co_return rc;
 
-        auto new_result =
-            co_await resolve_path(new_path, new_resolved, sizeof new_resolved, false);
+        auto new_result = co_await resolve_path(new_path, new_resolved,
+                                                sizeof new_resolved, false, token);
+
+        rc = new_result ? new_result.value
+                        : static_cast<long>(error_errno(new_result.error));
+        if (rc < 0)
+            co_return rc;
+
+        auto resolved =
+            co_await rename_resolved_async(old_resolved, new_resolved, nullptr, token);
+
+        co_return resolved ? resolved.value
+                           : static_cast<long>(error_errno(resolved.error));
+    }
+
+    core::task<long> rename_path_verified(const char* old_path, const char* new_path,
+                                          const node_identity& expected,
+                                          core::cltoken        token) {
+        if (old_path == nullptr || new_path == nullptr || old_path[0] != '/' ||
+            new_path[0] != '/')
+            co_return -EINVAL;
+
+        char old_resolved[path_max]{}, new_resolved[path_max]{};
+
+        auto old_result = co_await resolve_path(old_path, old_resolved,
+                                                sizeof old_resolved, false, token);
+
+        long rc = old_result ? old_result.value
+                             : static_cast<long>(error_errno(old_result.error));
+        if (rc < 0)
+            co_return rc;
+
+        auto new_result = co_await resolve_path(new_path, new_resolved,
+                                                sizeof new_resolved, false, token);
+
+        rc = new_result ? new_result.value
+                        : static_cast<long>(error_errno(new_result.error));
+        if (rc < 0)
+            co_return rc;
+
+        auto resolved =
+            co_await rename_resolved_async(old_resolved, new_resolved, &expected, token);
+
+        co_return resolved ? resolved.value
+                           : static_cast<long>(error_errno(resolved.error));
+    }
+
+    core::task<long> link_path(const char* old_path, const char* new_path,
+                               bool follow_old, core::cltoken token) {
+        if (old_path == nullptr || new_path == nullptr || old_path[0] != '/' ||
+            new_path[0] != '/')
+            co_return -EINVAL;
+
+        char old_resolved[path_max]{}, new_resolved[path_max]{};
+
+        auto old_result = co_await resolve_path(old_path, old_resolved,
+                                                sizeof old_resolved, follow_old, token);
+
+        long rc = old_result ? old_result.value
+                             : static_cast<long>(error_errno(old_result.error));
+        if (rc < 0)
+            co_return rc;
+
+        auto new_result = co_await resolve_path(new_path, new_resolved,
+                                                sizeof new_resolved, false, token);
 
         rc = new_result ? new_result.value
                         : static_cast<long>(error_errno(new_result.error));
@@ -2083,12 +2086,13 @@ namespace astia::fs {
 
         auto result = co_await old_operation.instance()->link(
             relative_path(*old_operation.entry(), old_resolved),
-            relative_path(*new_operation.entry(), new_resolved));
+            relative_path(*new_operation.entry(), new_resolved), token);
 
         co_return result ? result.value : static_cast<long>(error_errno(result.error));
     }
 
-    core::task<long> chmod_path(const char* path, file_permissions permissions) {
+    core::task<long> chmod_path(const char* path, file_permissions permissions,
+                                core::cltoken token) {
         if (path == nullptr || path[0] != '/')
             co_return -EINVAL;
 
@@ -2106,13 +2110,13 @@ namespace astia::fs {
             co_return unix_rc;
 
         auto result = co_await operation.instance()->chmod(
-            relative_path(*operation.entry(), path), permissions);
+            relative_path(*operation.entry(), path), permissions, token);
 
         co_return result ? result.value : static_cast<long>(error_errno(result.error));
     }
 
     core::task<long> chmod_verified(const char* path, const node_identity& expected,
-                                    file_permissions permissions) {
+                                    file_permissions permissions, core::cltoken token) {
         if (path == nullptr || path[0] != '/')
             co_return -EINVAL;
 
@@ -2133,37 +2137,37 @@ namespace astia::fs {
             co_return unix_rc;
 
         auto result = co_await operation.instance()->chmod_verified(
-            relative_path(*operation.entry(), path), expected.inode, permissions);
+            relative_path(*operation.entry(), path), expected.inode, permissions, token);
 
         co_return result ? result.value : static_cast<long>(error_errno(result.error));
     }
 
-    core::task<long> chown_path(const char* path, uid_t uid, gid_t gid,
-                                bool follow_final) {
+    core::task<long> chown_path(const char* path, uid_t uid, gid_t gid, bool follow_final,
+                                core::cltoken token) {
         if (path == nullptr || path[0] != '/')
             co_return -EINVAL;
 
         char resolved[path_max]{};
 
         auto resolved_result =
-            co_await resolve_path(path, resolved, sizeof resolved, follow_final);
+            co_await resolve_path(path, resolved, sizeof resolved, follow_final, token);
 
         long rc = resolved_result ? resolved_result.value
                                   : static_cast<long>(error_errno(resolved_result.error));
         if (rc < 0)
             co_return rc;
 
-        auto                identity_result = co_await node_identity_of(resolved);
+        auto                identity_result = co_await node_identity_of(resolved, token);
         const node_identity identity =
             identity_result ? identity_result.value : node_identity{};
 
-        auto result = co_await chown_verified(resolved, identity, uid, gid);
+        auto result = co_await chown_verified(resolved, identity, uid, gid, token);
 
         co_return result ? result.value : static_cast<long>(error_errno(result.error));
     }
 
     core::task<long> chown_verified(const char* path, const node_identity& expected,
-                                    uid_t uid, gid_t gid) {
+                                    uid_t uid, gid_t gid, core::cltoken token) {
         if (path == nullptr || path[0] != '/')
             co_return -EINVAL;
 
@@ -2184,13 +2188,13 @@ namespace astia::fs {
             co_return unix_rc;
 
         auto result = co_await operation.instance()->chown_verified(
-            relative_path(*operation.entry(), path), expected.inode, uid, gid);
+            relative_path(*operation.entry(), path), expected.inode, uid, gid, token);
 
         co_return result ? result.value : static_cast<long>(error_errno(result.error));
     }
 
     core::task<long> touch_path(const char* path, const file_timestamps& times,
-                                bool follow_final) {
+                                bool follow_final, core::cltoken token) {
         if (path == nullptr || path[0] != '/')
             co_return -EINVAL;
 
@@ -2203,14 +2207,14 @@ namespace astia::fs {
             co_return -EROFS;
 
         auto opened = co_await operation.instance()->open(
-            relative_path(*operation.entry(), path), 0);
+            relative_path(*operation.entry(), path), 0, nullptr, token);
 
         mm::shptr<open_file> handle =
             opened && opened.value ? opened.value : mm::shptr<open_file>{};
 
         if (!handle) {
             if (!follow_final) {
-                auto type_result = co_await node_type(path);
+                auto type_result = co_await node_type(path, token);
 
                 if (type_result && type_result.value == directory_lnk)
                     co_return 0;
@@ -2364,14 +2368,15 @@ namespace astia::fs {
     }
 
     core::task<long> make_directory(const char*                path,
-                                    const creation_attributes& attributes) {
+                                    const creation_attributes& attributes,
+                                    core::cltoken              token) {
         if (path == nullptr || path[0] != '/')
             co_return -EINVAL;
 
         char resolved[path_max]{};
 
         auto resolved_result =
-            co_await resolve_path(path, resolved, sizeof resolved, false);
+            co_await resolve_path(path, resolved, sizeof resolved, false, token);
 
         long rc = resolved_result ? resolved_result.value
                                   : static_cast<long>(error_errno(resolved_result.error));
@@ -2393,19 +2398,20 @@ namespace astia::fs {
         if (string_equal(relative, "/"))
             co_return -EEXIST;
 
-        auto result = co_await operation.instance()->mkdir(relative, attributes);
+        auto result = co_await operation.instance()->mkdir(relative, attributes, token);
 
         co_return result ? result.value : static_cast<long>(error_errno(result.error));
     }
 
-    core::task<long> make_fifo(const char* path, const creation_attributes& attributes) {
+    core::task<long> make_fifo(const char* path, const creation_attributes& attributes,
+                               core::cltoken token) {
         if (path == nullptr || path[0] != '/')
             co_return -EINVAL;
 
         char resolved[path_max]{};
 
         auto resolved_result =
-            co_await resolve_path(path, resolved, sizeof resolved, false);
+            co_await resolve_path(path, resolved, sizeof resolved, false, token);
 
         long rc = resolved_result ? resolved_result.value
                                   : static_cast<long>(error_errno(resolved_result.error));
@@ -2427,20 +2433,21 @@ namespace astia::fs {
         if (string_equal(relative, "/"))
             co_return -EEXIST;
 
-        auto result = co_await operation.instance()->mkfifo(relative, attributes);
+        auto result = co_await operation.instance()->mkfifo(relative, attributes, token);
 
         co_return result ? result.value : static_cast<long>(error_errno(result.error));
     }
 
     core::task<long> make_symlink(const char* target, const char* path,
-                                  const creation_attributes& attributes) {
+                                  const creation_attributes& attributes,
+                                  core::cltoken              token) {
         if (target == nullptr || path == nullptr || path[0] != '/')
             co_return -EINVAL;
 
         char resolved[path_max]{};
 
         auto resolved_result =
-            co_await resolve_path(path, resolved, sizeof resolved, false);
+            co_await resolve_path(path, resolved, sizeof resolved, false, token);
 
         long rc = resolved_result ? resolved_result.value
                                   : static_cast<long>(error_errno(resolved_result.error));
@@ -2463,21 +2470,22 @@ namespace astia::fs {
             co_return -EEXIST;
 
         auto result =
-            co_await operation.instance()->symlink(target, relative, attributes);
+            co_await operation.instance()->symlink(target, relative, attributes, token);
 
         co_return result ? result.value : static_cast<long>(error_errno(result.error));
     }
 
     namespace {
         core::task<long> remove_resolved_async(const char* path, bool directory,
-                                               const node_identity* expected) {
+                                               const node_identity* expected,
+                                               core::cltoken        token) {
             if (path == nullptr || path[0] != '/')
                 co_return -EINVAL;
 
             char resolved[path_max]{};
 
             auto resolved_result =
-                co_await resolve_path(path, resolved, sizeof resolved, false);
+                co_await resolve_path(path, resolved, sizeof resolved, false, token);
 
             long rc = resolved_result
                           ? resolved_result.value
@@ -2504,29 +2512,31 @@ namespace astia::fs {
             const char* relative = relative_path(*operation.entry(), resolved);
 
             if (expected == nullptr) {
-                auto result = co_await operation.instance()->unlink(relative, directory);
+                auto result =
+                    co_await operation.instance()->unlink(relative, directory, token);
 
                 co_return result ? result.value
                                  : static_cast<long>(error_errno(result.error));
             }
 
             auto result = co_await operation.instance()->unlink_verified(
-                relative, directory, expected->inode);
+                relative, directory, expected->inode, token);
 
             co_return result ? result.value
                              : static_cast<long>(error_errno(result.error));
         }
     } // namespace
 
-    core::task<long> remove_path(const char* path, bool directory) {
-        auto result = co_await remove_resolved_async(path, directory, nullptr);
+    core::task<long> remove_path(const char* path, bool directory, core::cltoken token) {
+        auto result = co_await remove_resolved_async(path, directory, nullptr, token);
 
         co_return result ? result.value : static_cast<long>(error_errno(result.error));
     }
 
     core::task<long> remove_path_verified(const char* path, bool directory,
-                                          const node_identity& expected) {
-        auto result = co_await remove_resolved_async(path, directory, &expected);
+                                          const node_identity& expected,
+                                          core::cltoken        token) {
+        auto result = co_await remove_resolved_async(path, directory, &expected, token);
 
         co_return result ? result.value : static_cast<long>(error_errno(result.error));
     }

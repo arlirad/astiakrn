@@ -266,20 +266,24 @@ namespace astia::fs {
     core::task<mm::shptr<open_file>>
     open_directory_verified(const char* path, const node_identity& expected,
                             long* error = nullptr, core::cltoken token = {});
-    core::task<long> rename_path(const char* old_path, const char* new_path);
+    core::task<long> rename_path(const char* old_path, const char* new_path,
+                                 core::cltoken token = {});
     core::task<long> rename_path_verified(const char* old_path, const char* new_path,
-                                          const node_identity& expected);
+                                          const node_identity& expected,
+                                          core::cltoken        token = {});
     core::task<long> link_path(const char* old_path, const char* new_path,
-                               bool follow_old = false);
-    core::task<long> chmod_path(const char* path, file_permissions permissions);
+                               bool follow_old = false, core::cltoken token = {});
+    core::task<long> chmod_path(const char* path, file_permissions permissions,
+                                core::cltoken token = {});
     core::task<long> chmod_verified(const char* path, const node_identity& expected,
-                                    file_permissions permissions);
+                                    file_permissions permissions,
+                                    core::cltoken    token = {});
     core::task<long> chown_path(const char* path, uid_t uid, gid_t gid,
-                                bool follow_final = true);
+                                bool follow_final = true, core::cltoken token = {});
     core::task<long> chown_verified(const char* path, const node_identity& expected,
-                                    uid_t uid, gid_t gid);
+                                    uid_t uid, gid_t gid, core::cltoken token = {});
     core::task<long> touch_path(const char* path, const file_timestamps& times,
-                                bool follow_final);
+                                bool follow_final, core::cltoken token = {});
 
     /// Coroutine namespace mutations used by the AIO handlers.  The base
     /// mount implementations perform the synchronous call inline; a
@@ -293,13 +297,18 @@ namespace astia::fs {
     core::task<node_identity> node_identity_of(const char*   path,
                                                core::cltoken token = {});
     core::task<long>          make_directory(const char*                path,
-                                             const creation_attributes& attributes);
-    core::task<long> make_fifo(const char* path, const creation_attributes& attributes);
+                                             const creation_attributes& attributes,
+                                             core::cltoken              token = {});
+    core::task<long> make_fifo(const char* path, const creation_attributes& attributes,
+                               core::cltoken token = {});
     core::task<long> make_symlink(const char* target, const char* path,
-                                  const creation_attributes& attributes);
-    core::task<long> remove_path(const char* path, bool directory);
+                                  const creation_attributes& attributes,
+                                  core::cltoken              token = {});
+    core::task<long> remove_path(const char* path, bool directory,
+                                 core::cltoken token = {});
     core::task<long> remove_path_verified(const char* path, bool directory,
-                                          const node_identity& expected);
+                                          const node_identity& expected,
+                                          core::cltoken        token = {});
     inline constexpr u32 max_unix_paths = 32;
 
     /// Endpoints whose registry keys a rename moved.  A backend rename can
