@@ -16,3 +16,8 @@ VECTOR_ALIGN = 0x80;
 __global_pointer = 0;
 
 INCLUDE port-common.ld
+
+/* The fixed MIPS vector slots at EBase+0x200 (cache error) and EBase+0x280
+   (IV) must stay clear of the frame handler in .text.handler. */
+ASSERT(__mips_exception_handler >= 0x80100300,
+       "MIPS exception handler overlaps the fixed vector slots")

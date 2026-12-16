@@ -100,7 +100,9 @@ astia_mips_exception_dispatch(astia::arch::mips::exception::exception_frame* fra
         console.write_hex(cause, 8);
         console.write_line("");
 
-        frame->epc = frame->epc + 4;
+        // A syscall in a branch delay slot reports the branch in EPC, so the
+        // return address is two instructions ahead, not one.
+        frame->epc = frame->epc + (cause_has_branch_delay(cause) ? 8u : 4u);
 
         return;
     }

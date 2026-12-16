@@ -27,7 +27,7 @@ __mips_exception_vector:
     nop
 .size __mips_exception_vector, . - __mips_exception_vector
 
-.text
+.section .text.handler, "ax", @progbits
 .global __mips_exception_handler
 .type __mips_exception_handler, @function
 __mips_exception_handler:
