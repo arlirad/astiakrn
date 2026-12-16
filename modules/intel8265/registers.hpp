@@ -131,6 +131,8 @@ namespace astia::intel8265 {
     inline constexpr u32 prph_sb_cpu1_status    = 0xa01e30;
     inline constexpr u32 prph_sb_cpu2_status    = 0xa01e34;
     inline constexpr u32 prph_arc1_pd_status    = 0xa03044;
+    inline constexpr u32 prph_lmac1_pd_status   = 0xa0338c;
+    inline constexpr u32 prph_lmac2_pd_status   = 0xa033cc;
     inline constexpr u32 prph_secondary_state   = 0xa03404;
     inline constexpr u32 release_cpu_reset_bit  = 0x01000000;
 

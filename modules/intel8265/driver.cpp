@@ -115,6 +115,8 @@ namespace astia::intel8265 {
                    static_cast<unsigned>(_link.read(csr_gio)));
         astia::log::flush();
 
+        log_device_state("probe");
+
         const bool prepared = _link.prepare_card_hw();
 
         logs::info("prepare_card_hw=%d hw_if=%x gp_cntrl=%x", prepared ? 1 : 0,
@@ -280,6 +282,8 @@ namespace astia::intel8265 {
                    static_cast<unsigned>(init_alive.error_event_table),
                    static_cast<unsigned>(init_alive.scd_base));
         astia::log::flush();
+
+        log_device_state("init alive");
 
         if (_link.grab_nic_access()) {
             const astia::u32 mac0 = _link.read_prph(prph_wfmp_mac_addr_0);
@@ -482,9 +486,70 @@ namespace astia::intel8265 {
             co_return -EIO;
         }
 
-        // The runtime image continues from the transport state INIT left.
+        // iwl_mvm_load_rt_fw stops the device and restarts the hardware
+        // before loading the runtime image: the init CPU is still running
+        // and would never hand over otherwise.
+        _link.write(csr_int_mask, 0);
         _link.write(csr_int, 0xffffffff);
+
+        log_device_state("runtime before");
+
+        // Quiesce the FH before resetting (iwl_pcie_tx_stop / iwl_pcie_rx_stop).
+        _link.write(fh_mem_rcsr_chnl0_config, 0);
+
+        for (u32 channel = 0; channel < 8; ++channel) {
+            _link.write(fh_tcsr_chnl_tx_config(channel), 0);
+        }
+
+        if (_link.grab_nic_access()) {
+            _link.write_prph(scd_txfact, 0);
+            _link.release_nic_access();
+        }
+
+        _link.clear_bits(csr_gp_cntrl, gp_cntrl_mac_access_req);
+
+        bool stopped = _link.apm_stop_master();
+
+        for (u32 attempt = 0; attempt < 20 && !stopped; ++attempt) {
+            stopped = _link.apm_stop_master();
+        }
+
+        logs::info("runtime stop master=%d", stopped ? 1 : 0);
+
+        _link.sw_reset();
+        _link.clear_bits(csr_gp_cntrl, gp_cntrl_init_done);
+        (void) _link.prepare_card_hw();
+        _link.sw_reset();
+
+        const bool runtime_hw = _link.prepare_card_hw();
+
+        logs::info("runtime hw ready=%d hw_if=%x gp=%x", runtime_hw ? 1 : 0,
+                   static_cast<unsigned>(_link.read(csr_hw_if_config)),
+                   static_cast<unsigned>(_link.read(csr_gp_cntrl)));
+
+        const bool runtime_apm = runtime_hw && _link.apm_init();
+
+        logs::info("runtime apm=%d gp=%x", runtime_apm ? 1 : 0,
+                   static_cast<unsigned>(_link.read(csr_gp_cntrl)));
+
+        if (!runtime_apm) {
+            logs::error("runtime hardware restart failed");
+            detach();
+
+            co_return -EIO;
+        }
+
+        if (!_rx.init() || !_tx.init()) {
+            logs::error("runtime queue re-init failed");
+            detach();
+
+            co_return -EIO;
+        }
+
         _link.enable_fw_load();
+
+        logs::info("runtime load status before=%x",
+                   static_cast<unsigned>(_link.read(fh_ucode_load_status)));
 
         if (!loader.load(parsed.runtime)) {
             logs::error("runtime firmware upload failed");
@@ -497,17 +562,36 @@ namespace astia::intel8265 {
                    static_cast<unsigned>(parsed.runtime.count));
         astia::log::flush();
 
-        if (!_link.wait_alive()) {
-            logs::error("runtime firmware did not signal ALIVE");
-            detach();
+        if (_link.grab_nic_access()) {
+            const u32 addresses[] = {parsed.runtime.sections[0].offset,
+                                     parsed.runtime.sections[1].offset,
+                                     parsed.runtime.sections[2].offset};
 
-            co_return -EIO;
+            for (u32 address : addresses) {
+                u32 words[8]{};
+
+                (void) _link.read_mem(address, words, 8);
+                logs::info(
+                    "runtime readback %x: %x %x %x %x %x %x %x %x",
+                    static_cast<unsigned>(address), static_cast<unsigned>(words[0]),
+                    static_cast<unsigned>(words[1]), static_cast<unsigned>(words[2]),
+                    static_cast<unsigned>(words[3]), static_cast<unsigned>(words[4]),
+                    static_cast<unsigned>(words[5]), static_cast<unsigned>(words[6]),
+                    static_cast<unsigned>(words[7]));
+            }
+
+            _link.release_nic_access();
         }
 
         alive_data runtime_alive;
 
-        const bool runtime_ok =
-            collect_alive(runtime_alive) && runtime_alive.status == alive_status_ok;
+        const bool runtime_ok = wait_alive_notification(runtime_alive, 5000) &&
+                                runtime_alive.status == alive_status_ok;
+
+        if (runtime_ok) {
+            // iwl_trans_fw_alive programs the scheduler for the new image.
+            (void) _tx.start(runtime_alive.scd_base);
+        }
 
         logs::info("runtime alive status=%x lmac=%u.%u error_tbl=%x scd=%x",
                    static_cast<unsigned>(runtime_alive.status),
@@ -576,6 +660,65 @@ namespace astia::intel8265 {
         }
 
         return false;
+    }
+
+    bool driver::wait_alive_notification(alive_data& out, u32 timeout_ms) {
+        rx_packet      packet;
+        const span<u8> scratch(static_cast<u8*>(_rx_scratch.data()),
+                               _rx_scratch.pages() * astia::mm::heap::page_bytes);
+
+        for (u32 elapsed = 0; elapsed < timeout_ms; ++elapsed) {
+            if ((_link.read(csr_int) & csr_int_bit_alive) != 0)
+                _link.write(csr_int, csr_int_bit_alive);
+
+            if (_rx.next_frame(scratch, packet)) {
+                logs::info("alive rx cmd=%x group=%x len=%u",
+                           static_cast<unsigned>(packet.cmd),
+                           static_cast<unsigned>(packet.group),
+                           static_cast<unsigned>(packet.length));
+
+                if (packet.cmd == 1 && packet.group == 0 &&
+                    parse_alive(span<const u8>(packet.payload, packet.payload_length),
+                                out))
+                    return true;
+            }
+
+            _link.delay(1000);
+        }
+
+        logs::info("alive wait timed out int=%x fh=%x load=%x gp1=%x",
+                   static_cast<unsigned>(_link.read(csr_int)),
+                   static_cast<unsigned>(_link.read(csr_fh_int_status)),
+                   static_cast<unsigned>(_link.read(fh_ucode_load_status)),
+                   static_cast<unsigned>(_link.read(csr_ucode_drv_gp1)));
+
+        log_device_state("runtime timeout");
+
+        return false;
+    }
+
+    void driver::log_device_state(const char* tag) {
+        logs::info("%s gp=%x hw_if=%x tssr=%x txerr=%x", tag,
+                   static_cast<unsigned>(_link.read(csr_gp_cntrl)),
+                   static_cast<unsigned>(_link.read(csr_hw_if_config)),
+                   static_cast<unsigned>(_link.read(fh_tssr_tx_status_reg)),
+                   static_cast<unsigned>(_link.read(fh_tssr_tx_error_reg)));
+
+        if (_link.grab_nic_access()) {
+            logs::info(
+                "%s cpu1=%x cpu2=%x arc1=%x lmac1=%x lmac2=%x hpm=%x release=%x gp2=%x",
+                tag, static_cast<unsigned>(_link.read_prph(prph_sb_cpu1_status)),
+                static_cast<unsigned>(_link.read_prph(prph_sb_cpu2_status)),
+                static_cast<unsigned>(_link.read_prph(prph_arc1_pd_status)),
+                static_cast<unsigned>(_link.read_prph(prph_lmac1_pd_status)),
+                static_cast<unsigned>(_link.read_prph(prph_lmac2_pd_status)),
+                static_cast<unsigned>(_link.read_prph(prph_secondary_state)),
+                static_cast<unsigned>(_link.read_prph(prph_release_cpu_reset)),
+                static_cast<unsigned>(_link.read_prph(prph_wfpm_gp2)));
+            _link.release_nic_access();
+        }
+
+        astia::log::flush();
     }
 
     bool driver::read_nvm(u16 section, u16 offset, u16 length, span<u8> out,
@@ -650,10 +793,6 @@ namespace astia::intel8265 {
         for (u32 guard = 0; guard < 1024; ++guard) {
             if (position >= out.size())
                 break;
-
-            // Only the first command after a scheduler start is served by
-            // this firmware; restart the queue before every chunk.
-            (void) _tx.start(_tx.scd_base());
 
             const usz room    = out.size() - position;
             const u16 request = room < 2048 ? static_cast<u16>(room) : 2048;

@@ -37,6 +37,9 @@ namespace astia::intel8265 {
         if (!program_hardware())
             return false;
 
+        _read     = 0;
+        _read_seq = 0;
+
         // One RBD stays reserved so empty and full rings differ, exactly
         // like iwl_rxq_space() in iwlwifi: 255 buffers are available and the
         // device sees the write pointer rounded down to a multiple of 8.
