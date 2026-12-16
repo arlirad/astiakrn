@@ -178,11 +178,22 @@ extern "C" [[noreturn]] void astia_ppc64_early_main(u64 handoff_r3, u64 handoff_
 
     console resolved{requested_termno};
 
+    if (info.console.kind == console_kind::uart16550) {
+        resolved = console{info.console.base, info.console.reg_shift,
+                           info.console.reg_io_width,
+                           info.console.clock_frequency};
+
+        field(output, "console: uart-clock=", info.console.clock_frequency, 8);
+        field(output, " uart-lsr=", resolved.line_status(), 8);
+        output.write_line("");
+    }
+
     if (!resolved.probe())
         fail(output, "the resolved console is not usable");
 
     field(output, "console: requested-termno=", requested_termno, 16);
     field(output, " active-termno=", resolved.termno(), 16);
+    field(output, " backend=", resolved.is_uart() ? 1 : 0, 1);
     output.write_line(resolved.termno() == requested_termno
                           ? " console: probe=ok"
                           : " console: probe=fallback");

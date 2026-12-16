@@ -26,6 +26,7 @@ namespace astia::boot::pseries {
         u64          termno        = 0; ///< H_PUT_TERM_CHAR first argument.
         u32          reg_shift     = 0;
         u32          reg_io_width  = 1;
+        u32          clock_frequency = 0;
         bool         has_reg       = false;
     };
 
