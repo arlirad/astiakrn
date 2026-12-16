@@ -109,7 +109,12 @@ namespace astia::sys {
         epoll_ctl             = 88,
         epoll_wait            = 89,
         epoll_pwait           = 90,
+        clock_settime         = 91,
     };
+
+    /// The highest assigned id: the dispatch selftest probes one past it, so
+    /// every new syscall must move this forward together with the enum.
+    inline constexpr syscall_id last_assigned_syscall = syscall_id::clock_settime;
 
     /// How many registers the ABI hands every trap — and so the most
     /// arguments any handler can be given.
