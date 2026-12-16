@@ -29,7 +29,6 @@ namespace astia::io::aio::operations {
                                              core::cltoken token) noexcept {
             const bool by_handle = (view.flags() & ASTIA_AIO_READDIR_FD) != 0;
 
-            char path[fs::path_max];
             char resolved[fs::path_max];
 
             fs::file_type type = fs::directory_unknown;
@@ -55,24 +54,18 @@ namespace astia::io::aio::operations {
                 index = view.index();
             }
             else {
-                long copy_rc = copy_user_string(path, sizeof path,
-                                                memory::user_ptr<char>(view.index()));
-                if (copy_rc < 0)
-                    co_return static_cast<i32>(copy_rc);
-
                 auto* current = proc::current_process();
                 if (current == nullptr)
                     co_return -ESRCH;
 
-                auto resolved_result = co_await resolve_at(
-                    current, AT_FDCWD, path, resolved, sizeof resolved, true, token);
+                const auto resolved_rc = co_await resolve_user_path_at(
+                    current, AT_FDCWD, memory::user_ptr<char>(view.index()), resolved,
+                    sizeof resolved, true, token);
+                if (!resolved_rc)
+                    co_return -EIO;
 
-                const long resolve_rc =
-                    resolved_result
-                        ? resolved_result.value
-                        : static_cast<long>(error_errno(resolved_result.error));
-                if (resolve_rc < 0)
-                    co_return (i32) resolve_rc;
+                if (resolved_rc.value < 0)
+                    co_return static_cast<i32>(resolved_rc.value);
 
                 auto listable = co_await directory_listable(current, resolved);
 

@@ -62,32 +62,25 @@ namespace astia::io::aio::operations {
                                  : static_cast<i32>(error_errno(result.error));
             }
 
-            char path[fs::path_max];
-
-            long copy_rc = copy_user_string(path, sizeof path, view.path());
-            if (copy_rc < 0)
-                co_return static_cast<i32>(copy_rc);
-
             char resolved[fs::path_max];
 
             const bool follow_final = (view.flags() & STATX_NOFOLLOW) == 0;
 
-            auto resolved_result =
-                co_await resolve_at(current, view.fd_or_dirfd(), path, resolved,
-                                    sizeof resolved, follow_final);
+            const auto resolved_rc = co_await resolve_user_path_at(
+                current, view.fd_or_dirfd(), view.path(), resolved, sizeof resolved,
+                follow_final, token);
 
-            const long resolve_rc =
-                resolved_result ? resolved_result.value
-                                : static_cast<long>(error_errno(resolved_result.error));
+            if (!resolved_rc)
+                co_return -EIO;
 
-            if (resolve_rc < 0)
-                co_return (i32) resolve_rc;
+            if (resolved_rc.value < 0)
+                co_return static_cast<i32>(resolved_rc.value);
 
             // Capture the identity and owner in one metadata read so the same
             // node the check authorizes is the one the backend changes.
             fs::node_metadata info{};
 
-            auto info_result = co_await fs::node_info(resolved, info);
+            auto info_result = co_await fs::node_info(resolved, info, token);
 
             if (!info_result || info_result.value < 0)
                 co_return info_result&& info_result.value == -ENOENT ? -ENOENT : -EIO;
