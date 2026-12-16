@@ -1,0 +1,392 @@
+#include <astia/boot/armv7/fdt.hpp>
+#include <astia/boot/fdt.hpp>
+#include <astia/core/endian.hpp>
+
+namespace astia::boot::armv7::fdt {
+    namespace {
+        constexpr usz max_register_pairs = 4;
+        constexpr u32 max_depth          = 64;
+
+        [[nodiscard]] bool equal_bytes(const u8* bytes, u32 length, const char* text) {
+            u32 index = 0;
+
+            while (index < length && text[index] != '\0') {
+                if (bytes[index] != static_cast<u8>(text[index]))
+                    return false;
+
+                ++index;
+            }
+
+            return index == length && text[index] == '\0';
+        }
+
+        [[nodiscard]] bool equal_text(const char* first, const char* second) {
+            while (*first != '\0' && *first == *second) {
+                ++first;
+                ++second;
+            }
+
+            return *first == *second;
+        }
+
+        [[nodiscard]] bool base_name_is(const char* name, const char* text) {
+            u32 base_length = 0;
+
+            while (name[base_length] != '\0' && name[base_length] != '@') {
+                ++base_length;
+            }
+
+            return equal_bytes(reinterpret_cast<const u8*>(name), base_length, text);
+        }
+
+        [[nodiscard]] bool read_string(const u8* bytes, u32 length, char* destination,
+                                       usz capacity) {
+            u32 index = 0;
+
+            while (index < length && bytes[index] != '\0') {
+                if (index + 1 >= capacity)
+                    return false;
+
+                destination[index] = static_cast<char>(bytes[index]);
+
+                ++index;
+            }
+
+            if (index == length)
+                return false;
+
+            destination[index] = '\0';
+
+            return true;
+        }
+
+        /// Per-node classification state.  Nodes nest, so it is indexed by
+        /// depth; the walker hands the path and bus cells back at end_node.
+        struct node_state {
+            bool      is_pl011   = false;
+            bool      is_gic     = false;
+            const u8* reg        = nullptr;
+            u32       reg_length = 0;
+        };
+
+        class virt_interpreter final : public astia::boot::fdt::visitor {
+            public:
+            virt_interpreter(console_policy console, virt::boot_info& info)
+                : console_(console), info_(info) {}
+
+            bool begin_node(const astia::boot::fdt::node& value) override {
+                if (value.depth >= max_depth) {
+                    status_ = error::depth_overflow;
+
+                    return false;
+                }
+
+                states_[value.depth] = node_state{};
+                current_depth_       = value.depth;
+
+                return true;
+            }
+
+            bool property(const astia::boot::fdt::property& value) override {
+                node_state& state = states_[current_depth_];
+
+                if (equal_text(value.name, "reg")) {
+                    state.reg        = value.value;
+                    state.reg_length = value.length;
+
+                    return true;
+                }
+
+                if (equal_text(value.name, "compatible")) {
+                    const astia::boot::fdt::property compatible{value.name, value.value,
+                                                                value.length};
+
+                    if (astia::boot::fdt::compatible_contains(compatible, "arm,pl011"))
+                        state.is_pl011 = true;
+
+                    if (astia::boot::fdt::compatible_contains(compatible,
+                                                              "arm,cortex-a15-gic") ||
+                        astia::boot::fdt::compatible_contains(compatible,
+                                                              "arm,gic-400") ||
+                        astia::boot::fdt::compatible_contains(compatible,
+                                                              "arm,cortex-a9-gic") ||
+                        astia::boot::fdt::compatible_contains(compatible, "arm,gic"))
+                        state.is_gic = true;
+
+                    return true;
+                }
+
+                if (equal_text(value.name, "stdout-path")) {
+                    char path[virt::console_path_capacity]{};
+
+                    if (!read_string(value.value, value.length, path, sizeof path)) {
+                        status_ = error::bad_string;
+
+                        return false;
+                    }
+
+                    for (usz index = 0; index < sizeof path; ++index) {
+                        stdout_path_[index] = path[index];
+
+                        if (path[index] == '\0')
+                            break;
+                    }
+
+                    has_stdout_path_ = true;
+                }
+
+                return true;
+            }
+
+            bool end_node(const astia::boot::fdt::node& value) override {
+                const node_state& state = states_[value.depth];
+
+                if (base_name_is(value.name, "memory"))
+                    return finish_memory(state, value);
+
+                if (state.is_pl011)
+                    return finish_pl011(state, value);
+
+                if (state.is_gic)
+                    return finish_gic(state, value);
+
+                return true;
+            }
+
+            [[nodiscard]] error status() const {
+                return status_;
+            }
+
+            [[nodiscard]] bool finish() {
+                if (info_.memory_count == 0) {
+                    status_ = error::no_memory;
+
+                    return false;
+                }
+
+                if (!found_console_) {
+                    status_ = error::no_console;
+
+                    return false;
+                }
+
+                if (has_stdout_path_ && !equal_text(stdout_path_, info_.console_path)) {
+                    status_ = error::bad_console;
+
+                    return false;
+                }
+
+                return true;
+            }
+
+            private:
+            [[nodiscard]] bool decode(const node_state&                state,
+                                      const astia::boot::fdt::node&    owner,
+                                      astia::boot::fdt::address_range* ranges,
+                                      u32 capacity, u32& count) const {
+                if (state.reg == nullptr)
+                    return false;
+
+                astia::boot::fdt::node bus = owner;
+
+                bus.address_cells = owner.address_cells;
+                bus.size_cells    = owner.size_cells;
+
+                return astia::boot::fdt::decode_reg(
+                    bus, astia::boot::fdt::property{"reg", state.reg, state.reg_length},
+                    ranges, capacity, count);
+            }
+
+            bool finish_memory(const node_state&             state,
+                               const astia::boot::fdt::node& value) {
+                astia::boot::fdt::address_range ranges[max_register_pairs]{};
+
+                u32                             count = 0;
+
+                if (!decode(state, value, ranges, max_register_pairs, count)) {
+                    status_ = error::bad_cells;
+
+                    return false;
+                }
+
+                for (u32 index = 0; index < count; ++index) {
+                    if (ranges[index].size == 0)
+                        continue;
+
+                    if (info_.memory_count >= virt::max_memory_regions) {
+                        status_ = error::too_many_regions;
+
+                        return false;
+                    }
+
+                    info_.memory[info_.memory_count++] = {ranges[index].base,
+                                                          ranges[index].size};
+                }
+
+                return true;
+            }
+
+            bool finish_pl011(const node_state&             state,
+                              const astia::boot::fdt::node& value) {
+                astia::boot::fdt::address_range ranges[max_register_pairs]{};
+
+                u32                             count = 0;
+
+                if (!decode(state, value, ranges, max_register_pairs, count) ||
+                    count < 1) {
+                    status_ = error::bad_console;
+
+                    return false;
+                }
+
+                if (ranges[0].base != console_.base ||
+                    ranges[0].size < console_.minimum_size || found_console_) {
+                    status_ = error::bad_console;
+
+                    return false;
+                }
+
+                for (usz index = 0; index < virt::console_path_capacity; ++index) {
+                    info_.console_path[index] = value.path[index];
+
+                    if (value.path[index] == '\0')
+                        break;
+                }
+
+                info_.console  = {ranges[0].base, ranges[0].size};
+                found_console_ = true;
+
+                return true;
+            }
+
+            bool finish_gic(const node_state&             state,
+                            const astia::boot::fdt::node& value) {
+                astia::boot::fdt::address_range ranges[max_register_pairs]{};
+
+                u32                             count = 0;
+
+                if (!decode(state, value, ranges, max_register_pairs, count) ||
+                    count < 2 || ranges[0].base == 0 || ranges[0].size == 0 ||
+                    ranges[1].base == 0 || ranges[1].size == 0) {
+                    status_ = error::bad_gic;
+
+                    return false;
+                }
+
+                info_.gic_distributor   = {ranges[0].base, ranges[0].size};
+                info_.gic_cpu_interface = {ranges[1].base, ranges[1].size};
+
+                return true;
+            }
+
+            console_policy   console_{};
+            virt::boot_info& info_;
+
+            node_state states_[max_depth]{};
+            u32        current_depth_ = 0;
+
+            bool found_console_   = false;
+            bool has_stdout_path_ = false;
+            char stdout_path_[virt::console_path_capacity]{};
+
+            error status_ = error::none;
+        };
+
+        [[nodiscard]] error translate(astia::boot::fdt::error value) {
+            using shared = astia::boot::fdt::error;
+
+            switch (value) {
+            case shared::none:
+                return error::none;
+            case shared::bad_magic:
+                return error::bad_magic;
+            case shared::too_small:
+                return error::too_small;
+            case shared::bad_version:
+                return error::bad_version;
+            case shared::bad_bounds:
+                return error::bad_bounds;
+            case shared::bad_structure:
+                return error::bad_structure;
+            case shared::bad_token:
+                return error::bad_token;
+            case shared::depth_overflow:
+                return error::depth_overflow;
+            case shared::bad_string:
+                return error::bad_string;
+            case shared::bad_name:
+                return error::bad_name;
+            case shared::rejected:
+                return error::none;
+            }
+
+            return error::bad_structure;
+        }
+    } // namespace
+
+    const char* describe(error value) {
+        switch (value) {
+        case error::none:
+            return "none";
+        case error::bad_magic:
+            return "bad magic";
+        case error::too_small:
+            return "blob does not fit the window";
+        case error::bad_version:
+            return "unsupported FDT version";
+        case error::bad_bounds:
+            return "structure or strings block out of bounds";
+        case error::bad_alignment:
+            return "misaligned block";
+        case error::bad_structure:
+            return "malformed structure block";
+        case error::bad_token:
+            return "unknown structure token";
+        case error::depth_overflow:
+            return "device tree nesting too deep";
+        case error::bad_string:
+            return "malformed string";
+        case error::bad_name:
+            return "invalid node name";
+        case error::bad_cells:
+            return "invalid cell encoding";
+        case error::too_many_regions:
+            return "too many memory or register regions";
+        case error::no_memory:
+            return "no usable memory node";
+        case error::no_console:
+            return "no PL011 console node";
+        case error::bad_console:
+            return "console outside the platform policy";
+        case error::bad_gic:
+            return "invalid GIC node";
+        }
+
+        return "unknown";
+    }
+
+    error parse(const u8* blob, u32 window_size, console_policy console,
+                virt::boot_info& info) {
+        virt_interpreter interpreter{console, info};
+
+        const astia::boot::fdt::error walk_result =
+            astia::boot::fdt::walk(blob, window_size, interpreter);
+
+        if (walk_result == astia::boot::fdt::error::rejected)
+            return interpreter.status();
+
+        const error translated = translate(walk_result);
+
+        if (translated != error::none)
+            return translated;
+
+        if (!interpreter.finish())
+            return interpreter.status();
+
+        const u32 totalsize = core::be<u32>::load(blob + 4);
+
+        info.dtb_size = totalsize;
+
+        return error::none;
+    }
+} // namespace astia::boot::armv7::fdt
