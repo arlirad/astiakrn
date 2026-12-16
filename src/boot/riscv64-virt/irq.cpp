@@ -10,13 +10,13 @@ namespace astia::boot::riscv64::virt::irq {
     namespace {
         using namespace astia::plat::riscv64_virt;
 
-        ns16550_uart* console              = nullptr;
-        u64           timer_interval_ticks = 0;
-        u64           plic                 = plic_base;
-        u32           plic_context         = 1;
+        astia::hw::uart16550* console              = nullptr;
+        u64                   timer_interval_ticks = 0;
+        u64                   plic                 = plic_base;
+        u32                   plic_context         = 1;
     } // namespace
 
-    void configure(ns16550_uart* output, u64 plic_base, u32 plic_context) {
+    void configure(astia::hw::uart16550* output, u64 plic_base, u32 plic_context) {
         console           = output;
         irq::plic         = plic_base;
         irq::plic_context = plic_context;

@@ -1,9 +1,9 @@
 #include <astia/common.hpp>
+#include <astia/hw/uart16550.hpp>
 
 #include "board.hpp"
 #include "csr.hpp"
 #include "irq.hpp"
-#include "ns16550.hpp"
 #include "sbi.hpp"
 
 namespace {
@@ -15,8 +15,8 @@ namespace {
     constexpr astia::u64 cause_supervisor_timer    = 5;
     constexpr astia::u64 cause_supervisor_external = 9;
 
-    astia::plat::riscv64_virt::ns16550_uart console{uart_base};
-    bool                                    console_ready = false;
+    astia::hw::uart16550 console{uart_base};
+    bool                 console_ready = false;
 
     void ensure_console() {
         if (console_ready)
