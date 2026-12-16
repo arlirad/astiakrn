@@ -1,5 +1,10 @@
 name: rtl8168
 load: rtl8168.km
+depends:
+  - eth
+  - ip
+  - udp
+  - tcp
 match:
   - bus: pci
     vendor: 0x10ec
