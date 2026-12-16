@@ -8,9 +8,9 @@
 // default bit_swap = false (hw/char/escc.c), address bit 1 selects control
 // (0) or data (1) and address bit 2 selects channel B (0) or A (1); ttya is
 // channel A, so control is base + 4 and data is base + 6.
-namespace astia::plat::sparc_virt {
+namespace astia::plat::sparc_sun4m {
     class escc_console {
-    public:
+        public:
         explicit escc_console(u32 base);
 
         void write(char character);
@@ -22,9 +22,9 @@ namespace astia::plat::sparc_virt {
         /// register pointer is zero): bit 2 is "transmitter buffer empty".
         u8 read_status();
 
-    private:
+        private:
         void wait_transmit_ready();
 
         u32 base_;
     };
-} // namespace astia::plat::sparc_virt
+} // namespace astia::plat::sparc_sun4m

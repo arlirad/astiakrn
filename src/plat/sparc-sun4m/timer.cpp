@@ -2,7 +2,7 @@
 
 #include "board.hpp"
 
-namespace astia::plat::sparc_virt::timer {
+namespace astia::plat::sparc_sun4m::timer {
     namespace {
         volatile u32* register_at(u32 base, u32 offset) {
             return reinterpret_cast<volatile u32*>(static_cast<usz>(base + offset));
@@ -35,11 +35,12 @@ namespace astia::plat::sparc_virt::timer {
         // conversion itself cannot wrap; the limit register is 31 bits with
         // the low shift bits fixed at zero, so longer intervals saturate.
         constexpr u32 max_periods = limit_mask >> timer_period_shift;
-        const u32 periods = static_cast<u32>(
-            (static_cast<u64>(milliseconds) * 1000000u) / timer_period_ns);
+        const u32 periods = static_cast<u32>((static_cast<u64>(milliseconds) * 1000000u) /
+                                             timer_period_ns);
 
-        if (periods > max_periods) return max_periods << timer_period_shift;
+        if (periods > max_periods)
+            return max_periods << timer_period_shift;
 
         return periods << timer_period_shift;
     }
-} // namespace astia::plat::sparc_virt::timer
+} // namespace astia::plat::sparc_sun4m::timer

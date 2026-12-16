@@ -104,10 +104,10 @@ set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, i686, mips
 set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 i686 mips mips64 ppc riscv64 sparc)
 
 # Platform/Boot selection (can be overridden)
-set(PLATFORM "virt" CACHE STRING "Target platform: virt, pc, e500")
-set_property(CACHE PLATFORM PROPERTY STRINGS virt pc e500)
-set(BOOT "virt" CACHE STRING "Target boot: virt, pc")
-set_property(CACHE BOOT PROPERTY STRINGS virt pc)
+set(PLATFORM "virt" CACHE STRING "Target platform: virt, pc, e500, sun4m")
+set_property(CACHE PLATFORM PROPERTY STRINGS virt pc e500 sun4m)
+set(BOOT "virt" CACHE STRING "Target boot: virt, pc, sun4m")
+set_property(CACHE BOOT PROPERTY STRINGS virt pc sun4m)
 
 if (ARCH STREQUAL "i686")
     if (NOT PLATFORM STREQUAL "pc" OR NOT BOOT STREQUAL "pc")
@@ -146,10 +146,10 @@ elseif (ARCH STREQUAL "mips64")
                 "the supported MIPS64 target is ARCH=mips64, PLATFORM=malta, BOOT=malta")
     endif ()
 elseif (ARCH STREQUAL "sparc")
-    if (NOT PLATFORM STREQUAL "virt" OR NOT BOOT STREQUAL "virt")
+    if (NOT PLATFORM STREQUAL "sun4m" OR NOT BOOT STREQUAL "sun4m")
         message(FATAL_ERROR
                 "Unsupported SPARC kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
-                "the supported SPARC target is ARCH=sparc, PLATFORM=virt, BOOT=virt")
+                "the supported SPARC target is ARCH=sparc, PLATFORM=sun4m, BOOT=sun4m")
     endif ()
 elseif (NOT ARCH STREQUAL "x86_64" OR NOT BOOT STREQUAL "virt")
     message(FATAL_ERROR

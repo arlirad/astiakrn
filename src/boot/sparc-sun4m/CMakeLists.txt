@@ -11,10 +11,10 @@ add_executable(astia_sparc_bringup
 target_include_directories(astia_sparc_bringup PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/include
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/sparc
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc-virt
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc-sun4m
 )
 
-target_link_libraries(astia_sparc_bringup PRIVATE arch_sparc plat_sparc_virt libcore)
+target_link_libraries(astia_sparc_bringup PRIVATE arch_sparc plat_sparc_sun4m libcore)
 
 target_compile_options(astia_sparc_bringup PRIVATE
         $<$<COMPILE_LANGUAGE:CXX>:-ffunction-sections>

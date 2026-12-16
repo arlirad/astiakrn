@@ -17,12 +17,12 @@
 //   cpu    + 0x00  pending levels (read)
 //   cpu    + 0x04  clear pending soft interrupt (write)
 //   cpu    + 0x08  set soft interrupt (write)
-namespace astia::plat::sparc_virt::intc {
-    inline constexpr u32 pending_offset = 0x00;
+namespace astia::plat::sparc_sun4m::intc {
+    inline constexpr u32 pending_offset  = 0x00;
     inline constexpr u32 disabled_offset = 0x04;
-    inline constexpr u32 enable_offset = 0x08;
-    inline constexpr u32 disable_offset = 0x0c;
-    inline constexpr u32 target_offset = 0x10;
+    inline constexpr u32 enable_offset   = 0x08;
+    inline constexpr u32 disable_offset  = 0x0c;
+    inline constexpr u32 target_offset   = 0x10;
 
     u32 pending(u32 master_base);
     u32 disabled(u32 master_base);
@@ -38,4 +38,4 @@ namespace astia::plat::sparc_virt::intc {
 
     /// Pending interrupt levels of one CPU (bit n = level n).
     u32 cpu_pending(u32 cpu_base);
-} // namespace astia::plat::sparc_virt::intc
+} // namespace astia::plat::sparc_sun4m::intc

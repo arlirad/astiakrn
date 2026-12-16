@@ -5,7 +5,7 @@
 // Boot-CPU interrupt dispatch for the sun4m stage.  It runs in C from the
 // common trap entry, which spills the register ring first; handlers must stay
 // shallow (the ring offers seven windows).
-namespace astia::boot::sparc::virt::irq {
+namespace astia::boot::sparc::sun4m::irq {
     /// Dispatch one hardware interrupt by its trap level (PSR.PIL level).
     void dispatch(u32 level);
 
@@ -18,4 +18,4 @@ namespace astia::boot::sparc::virt::irq {
 
     /// Timer interrupts delivered so far.
     u32 timer_ticks();
-} // namespace astia::boot::sparc::virt::irq
+} // namespace astia::boot::sparc::sun4m::irq

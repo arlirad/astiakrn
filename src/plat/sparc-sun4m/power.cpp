@@ -2,7 +2,7 @@
 
 #include "board.hpp"
 
-namespace astia::plat::sparc_virt::power {
+namespace astia::plat::sparc_sun4m::power {
     [[noreturn]] void power_down() {
         auto* control = reinterpret_cast<volatile u8*>(static_cast<usz>(powerdown_base));
 
@@ -12,4 +12,4 @@ namespace astia::plat::sparc_virt::power {
             __asm__ volatile("nop");
         }
     }
-} // namespace astia::plat::sparc_virt::power
+} // namespace astia::plat::sparc_sun4m::power

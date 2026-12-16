@@ -1,4 +1,4 @@
-#include <astia/boot/sparc/virt.hpp>
+#include <astia/boot/sparc/sun4m.hpp>
 #include <astia/common.hpp>
 #include <astia/core/endian.hpp>
 
@@ -14,9 +14,9 @@
 #include "timer.hpp"
 
 namespace {
-    using namespace astia::boot::sparc::virt;
-    namespace platform = astia::plat::sparc_virt;
-    namespace console = astia::boot::sparc::virt::console;
+    using namespace astia::boot::sparc::sun4m;
+    namespace platform = astia::plat::sparc_sun4m;
+    namespace console  = astia::boot::sparc::sun4m::console;
 
     constexpr astia::u32 romvec_putchar_offset = 0x54;
 
@@ -34,9 +34,8 @@ namespace {
     }
 
     astia::u32 firmware_putchar(astia::u32 romvec) {
-        return astia::core::be<astia::u32>::load(
-            reinterpret_cast<const void*>(static_cast<astia::usz>(
-                romvec + romvec_putchar_offset)));
+        return astia::core::be<astia::u32>::load(reinterpret_cast<const void*>(
+            static_cast<astia::usz>(romvec + romvec_putchar_offset)));
     }
 
     /// End of the usable RAM described by the handoff, for the identity map.
@@ -45,7 +44,8 @@ namespace {
 
         for (astia::u32 index = 0; index < info.memory_count; ++index) {
             const astia::u32 end = info.memory[index].base + info.memory[index].size;
-            if (end > limit) limit = end;
+            if (end > limit)
+                limit = end;
         }
 
         return limit;
@@ -53,7 +53,8 @@ namespace {
 
     bool wait_for_timer_ticks(astia::u32 ticks) {
         for (astia::u32 spins = 0; spins < spin_limit; ++spins) {
-            if (irq::timer_ticks() >= ticks) return true;
+            if (irq::timer_ticks() >= ticks)
+                return true;
         }
 
         return irq::timer_ticks() >= ticks;
@@ -61,13 +62,13 @@ namespace {
 } // namespace
 
 extern "C" void astia_sparc_early_main(astia::u32 romvec, astia::u32 debug_vector) {
-    if (romvec == 0 || (romvec & 3) != 0 ||
-        romvec < platform::prom_client_base ||
-        (romvec - platform::prom_client_base) >= platform::prom_client_window) halt();
+    if (romvec == 0 || (romvec & 3) != 0 || romvec < platform::prom_client_base ||
+        (romvec - platform::prom_client_base) >= platform::prom_client_window)
+        halt();
 
     console::use_firmware(firmware_putchar(romvec));
 
-    console::write_line("ASTIA SPARC VIRT BOOT: EARLY STAGE");
+    console::write_line("ASTIA SPARC SUN4M BOOT: EARLY STAGE");
 
     console::write("entry: romvec=0x");
     console::write_hex(romvec, 8);
@@ -81,7 +82,7 @@ extern "C" void astia_sparc_early_main(astia::u32 romvec, astia::u32 debug_vecto
     console::write_hex(astia::arch::sparc::cpu::read_wim(), 8);
     console::write_line("");
 
-    boot_info info{};
+    boot_info            info{};
     const handoff::error parse_error = handoff::parse(romvec, info);
 
     if (parse_error != handoff::error::none) {
@@ -124,25 +125,25 @@ extern "C" void astia_sparc_early_main(astia::u32 romvec, astia::u32 debug_vecto
     console::write_hex(info.interrupt_master_base, 8);
     console::write_line("");
 
-    console::write_line("ASTIA SPARC VIRT BOOT: HANDOFF OK");
+    console::write_line("ASTIA SPARC SUN4M BOOT: HANDOFF OK");
 
-    if (!astia::arch::sparc::mmu::enable_identity(
-            ram_limit(info), platform::obio_base,
-            platform::obio_base + platform::obio_window)) {
+    if (!astia::arch::sparc::mmu::enable_identity(ram_limit(info), platform::obio_base,
+                                                  platform::obio_base +
+                                                      platform::obio_window)) {
         console::write_line("mmu: error");
         halt();
     }
 
     console::use_escc(info.console_base);
 
-    console::write_line("ASTIA SPARC VIRT BOOT: MMU ON");
+    console::write_line("ASTIA SPARC SUN4M BOOT: MMU ON");
     console::write("mmu: control=0x");
     console::write_hex(astia::arch::sparc::mmu::read_control(), 8);
     console::write(" context=0x");
     console::write_hex(astia::arch::sparc::mmu::read_context(), 8);
     console::write_line("");
 
-    console::write_line("ASTIA SPARC VIRT BOOT: TRAPS READY");
+    console::write_line("ASTIA SPARC SUN4M BOOT: TRAPS READY");
     console::write("traps: tbr=0x");
     console::write_hex(astia::arch::sparc::cpu::read_tbr(), 8);
     console::write(" wim=0x");
@@ -150,7 +151,7 @@ extern "C" void astia_sparc_early_main(astia::u32 romvec, astia::u32 debug_vecto
     console::write_line("");
 
     irq::start_timer(proof_ticks);
-    console::write_line("ASTIA SPARC VIRT BOOT: TIMER ARMED");
+    console::write_line("ASTIA SPARC SUN4M BOOT: TIMER ARMED");
 
     astia::arch::sparc::cpu::enable_interrupts();
 
@@ -164,31 +165,31 @@ extern "C" void astia_sparc_early_main(astia::u32 romvec, astia::u32 debug_vecto
     console::write_line("");
 
     if (!delivered) {
-        console::write_line("ASTIA SPARC VIRT BOOT: TIMER TICK FAILED");
+        console::write_line("ASTIA SPARC SUN4M BOOT: TIMER TICK FAILED");
         halt();
     }
 
-    console::write_line("ASTIA SPARC VIRT BOOT: TIMER TICK OK");
+    console::write_line("ASTIA SPARC SUN4M BOOT: TIMER TICK OK");
 
     // Software-trap proof: the trap table entry records the type and
     // resumes after the trap instruction.
-    console::write_line("ASTIA SPARC VIRT BOOT: TRAP PROBE");
+    console::write_line("ASTIA SPARC SUN4M BOOT: TRAP PROBE");
     __asm__ volatile("ta 0x42" ::: "memory");
     console::write("probe: traps=0x");
     console::write_hex(exception::software_trap_count(), 8);
     console::write(" last=0x");
     console::write_hex(exception::last_software_trap_type(), 8);
     console::write_line("");
-    console::write_line("ASTIA SPARC VIRT BOOT: TRAP RETURNED");
+    console::write_line("ASTIA SPARC SUN4M BOOT: TRAP RETURNED");
 
     // MMU fault proof: an address outside every mapped region must be
     // rejected by the SRMMU and reported with its fault registers.
-    console::write_line("ASTIA SPARC VIRT BOOT: FAULT PROBE");
+    console::write_line("ASTIA SPARC SUN4M BOOT: FAULT PROBE");
 
-    const auto* unmapped = reinterpret_cast<const volatile astia::u32*>(
-        static_cast<astia::usz>(0x40000000));
+    const auto* unmapped =
+        reinterpret_cast<const volatile astia::u32*>(static_cast<astia::usz>(0x40000000));
 
-    (void)*unmapped;
+    (void) *unmapped;
 
     halt();
 }

@@ -1,6 +1,6 @@
 #include "intc.hpp"
 
-namespace astia::plat::sparc_virt::intc {
+namespace astia::plat::sparc_sun4m::intc {
     namespace {
         volatile u32* register_at(u32 base, u32 offset) {
             return reinterpret_cast<volatile u32*>(static_cast<usz>(base + offset));
@@ -30,4 +30,4 @@ namespace astia::plat::sparc_virt::intc {
     u32 cpu_pending(u32 cpu_base) {
         return *register_at(cpu_base, pending_offset);
     }
-} // namespace astia::plat::sparc_virt::intc
+} // namespace astia::plat::sparc_sun4m::intc
