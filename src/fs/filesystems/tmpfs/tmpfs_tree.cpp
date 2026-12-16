@@ -96,7 +96,20 @@ namespace astia::fs::filesystems {
         const char* cursor = path;
 
         while (next_component(cursor, component, sizeof component)) {
-            const entry* child = find_child(*current, component);
+            u32 value = 0;
+
+            const entry* child = nullptr;
+
+            if (!_index.empty() &&
+                _index.find(current->self, component, name_length(component), value)) {
+                child = &node(value);
+            }
+            else {
+                // A miss (or an index not built yet) falls back to the list
+                // so a lookup never invents an ENOENT.
+                child = find_child(*current, component);
+            }
+
             if (child == nullptr)
                 return nullptr;
 
@@ -164,6 +177,9 @@ namespace astia::fs::filesystems {
         child.parent       = parent.self;
         child.next_sibling = no_node;
 
+        (void) _index.insert(parent.self, child.name, name_length(child.name),
+                             child.self);
+
         if (parent.last_child == no_node)
             parent.first_child = child.self;
         else
@@ -174,6 +190,10 @@ namespace astia::fs::filesystems {
 
     void tmpfs_mount::detach_locked(entry& child) {
         entry& parent = child.parent == no_node ? root_locked() : node(child.parent);
+
+        // attach_locked() keyed the child by parent.self, which is also the
+        // prefix for children of the mount root (child.parent == no_node).
+        (void) _index.erase(parent.self, child.name, name_length(child.name));
 
         entry* previous = nullptr;
 
