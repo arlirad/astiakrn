@@ -329,8 +329,9 @@ namespace astia::core {
         u32  used = 0;
 
         auto append = [&](const char* text) {
-            while (*text != '\0' && used + 1 < sizeof line)
+            while (*text != '\0' && used + 1 < sizeof line) {
                 line[used++] = *text++;
+            }
         };
         auto append_number = [&](u64 value) {
             char digits[20];
@@ -341,8 +342,9 @@ namespace astia::core {
                 value /= 10;
             } while (value != 0);
 
-            while (count > 0 && used + 1 < sizeof line)
+            while (count > 0 && used + 1 < sizeof line) {
                 line[used++] = digits[--count];
+            }
         };
 
         append("SLOW LOCK cpu=");
@@ -353,8 +355,9 @@ namespace astia::core {
         append_number(reinterpret_cast<u64>(lock));
         append("\n");
 
-        for (u32 index = 0; index < used; ++index)
+        for (u32 index = 0; index < used; ++index) {
             (void) astia::dev::console_putc(static_cast<u8>(line[index]));
+        }
     }
 } // namespace astia::core
 #endif
