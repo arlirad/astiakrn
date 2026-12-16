@@ -27,10 +27,11 @@ _start:
 
     /* Early stack: same loaded page group as the entry code.  The 64-bit
        SPARC ABI addresses incoming arguments at %fp + STACK_BIAS (2047), so
-       %sp starts one bias below the real top of the stack. */
+       %sp starts one bias plus one register save area (128 bytes) below the
+       real top: the entry window's save area must stay inside the stack. */
     sethi %hi(early_stack_top), %sp
     or    %sp, %lo(early_stack_top), %sp
-    sub   %sp, 0x7ff, %sp
+    sub   %sp, 0x87f, %sp
 
     /* MMU-bypass ASI (physical, non-cacheable, side-effect) used by the
        firmware and by the early console. */
@@ -41,14 +42,6 @@ _start:
     rdpr  %pstate, %g1
     andn  %g1, 0x2, %g1
     wrpr  %g1, %pstate
-
-    /* Single-window C environment: nothing can spill or fill. */
-    wrpr  %g0, 0, %wstate
-    wrpr  %g0, 0, %otherwin
-    wrpr  %g0, 7, %cansave
-    wrpr  %g0, 0, %canrestore
-    wrpr  %g0, 7, %cleanwin
-    wrpr  %g0, 0, %cwp
 
     /* Make the trap-table and handler pages resident while the firmware's
        own trap table can still service translation misses. */
