@@ -17,6 +17,11 @@ UNSUPPORTED_PREFIXES = (
     "src/arch/aarch64/",
     "src/boot/aarch64-virt/",
     "src/plat/aarch64-virt/",
+    # The CI compile database is the x86_64 kernel configuration, so the
+    # standalone MIPS64 Malta bring-up sources have no entries either.
+    "src/arch/mips64/",
+    "src/boot/malta/",
+    "src/plat/malta/",
 )
 UNSUPPORTED_FILES = {
     "src/gfx/aarch64_stub.cpp",
