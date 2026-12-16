@@ -1,9 +1,12 @@
-// x86-64 ELF format parsing and validation.
+// Class-generic ELF format parsing and validation.
 //
 // Structure layouts and constants below are taken verbatim from the System V
-// ABI x86-64 supplement (mirrored by glibc's <elf.h>). They are redeclared
-// locally so the kernel build stays freestanding and the host test does not
-// depend on a system header.
+// ABI (and its MIPS/x86-64/AArch64 supplements, mirrored by glibc's <elf.h>).
+// They are redeclared locally so the kernel build stays freestanding and the
+// host test does not depend on a system header.
+//
+// Both ELF32 and ELF64 are accepted; the class-specific pieces live behind the
+// elf_traits descriptor so the loading logic is written once.
 
 #include <astia/strings.hpp>
 
@@ -12,236 +15,147 @@
 namespace astia::elf::loader {
     using namespace detail;
 
-    namespace detail {
-        namespace {
-            relocatable_problem note(relocatable_diagnostic* diagnostic,
-                                     relocatable_problem problem, usz observed = 0,
-                                     usz limit = 0) {
-                if (diagnostic != nullptr) {
-                    diagnostic->problem  = problem;
-                    diagnostic->observed = observed;
-                    diagnostic->limit    = limit;
-                }
+    namespace {
+        template <u8 Class>
+        relocatable_problem audit_bytes(span<const u8>          bytes,
+                                        relocatable_diagnostic* diagnostic) {
+            using traits = elf_traits<Class>;
+            using shdr   = typename traits::shdr;
 
-                return problem;
+            basic_view<Class> v;
+
+            if (!parse_relocatable<Class>(bytes, v, diagnostic)) {
+                if (diagnostic == nullptr)
+                    return relocatable_problem::not_relocatable;
+
+                if (diagnostic->problem == relocatable_problem::none)
+                    diagnostic->problem = relocatable_problem::not_relocatable;
+
+                return diagnostic->problem;
             }
 
-            bool reject(relocatable_diagnostic* diagnostic, relocatable_problem problem,
-                        usz observed = 0, usz limit = 0) {
-                (void) note(diagnostic, problem, observed, limit);
+            usz init_entries = 0;
+            usz fini_entries = 0;
 
-                return false;
-            }
-        } // namespace
-
-        // ====================================================================
-        //  Relocatable (ET_REL) path
-        // ====================================================================
-
-        bool symbol_name(const view& v, const elf64_sym& sym, const char*& out) {
-            if (sym.st_name >= v.strsize)
-                return false;
-
-            const char* name = v.str + sym.st_name;
-            string_view name_view;
-
-            if (!string_view{name, v.strsize - sym.st_name}.find_nul(name_view))
-                return false;
-
-            out = name_view.data;
-
-            return true;
-        }
-
-        bool section_name(const view& v, u16 index, const char*& out, usz& out_size) {
-            if (index >= v.shnum || v.shstr == nullptr)
-                return false;
-
-            const u32 offset = v.sh[index].sh_name;
-
-            if (offset >= v.shstrsize)
-                return false;
-
-            const char* name = v.shstr + offset;
-            string_view name_view;
-
-            if (!string_view{name, v.shstrsize - offset}.find_nul(name_view))
-                return false;
-
-            out      = name_view.data;
-            out_size = name_view.size;
-
-            return true;
-        }
-
-        // Validate the section table, then locate the symbol table and its
-        // linked string table. Returns false on anything malformed or
-        // truncated.
-        bool parse_relocatable(span<const u8> bytes, view& v,
-                               relocatable_diagnostic* diagnostic) {
-            const usz len  = bytes.size();
-            u16       type = 0;
-
-            if (!ident_type(bytes, type) || type != et_rel)
-                return reject(diagnostic, relocatable_problem::not_relocatable);
-
-            v.base = bytes.data();
-            v.len  = bytes.size();
-            v.eh   = reinterpret_cast<const elf64_ehdr*>(v.base);
-
-            const elf64_ehdr& eh = *v.eh;
-
-            if (eh.e_shnum == 0)
-                return reject(diagnostic, relocatable_problem::not_relocatable);
-
-            // e_shnum is 16-bit while max_sections is a usz policy value;
-            // the cast keeps the check generic if the cap is ever lowered.
-            if (static_cast<usz>(eh.e_shnum) > max_sections)
-                return reject(diagnostic, relocatable_problem::section_limit, eh.e_shnum,
-                              max_sections);
-
-            if (eh.e_phnum > max_program_headers)
-                return reject(diagnostic, relocatable_problem::program_header_limit,
-                              eh.e_phnum, max_program_headers);
-
-            if (eh.e_shentsize != sizeof(elf64_shdr))
-                return reject(diagnostic, relocatable_problem::not_relocatable);
-
-            if (!in_bounds(eh.e_shoff, static_cast<u64>(eh.e_shnum) * sizeof(elf64_shdr),
-                           len))
-                return reject(diagnostic, relocatable_problem::not_relocatable);
-
-            v.sh    = reinterpret_cast<const elf64_shdr*>(v.base + eh.e_shoff);
-            v.shnum = eh.e_shnum;
-
-            if (eh.e_shstrndx >= v.shnum)
-                return reject(diagnostic, relocatable_problem::not_relocatable);
-
-            const elf64_shdr& shstr = v.sh[eh.e_shstrndx];
-
-            if (shstr.sh_type != sht_strtab)
-                return reject(diagnostic, relocatable_problem::not_relocatable);
-
-            if (!in_bounds(shstr.sh_offset, shstr.sh_size, len))
-                return reject(diagnostic, relocatable_problem::string_table_limit,
-                              static_cast<usz>(shstr.sh_size),
-                              shstr.sh_offset <= len ? len - shstr.sh_offset : 0);
-
-            v.shstr     = reinterpret_cast<const char*>(v.base + shstr.sh_offset);
-            v.shstrsize = static_cast<usz>(shstr.sh_size);
-
-            // Locate SHT_SYMTAB and follow sh_link to its SHT_STRTAB.
             for (u16 i = 0; i < v.shnum; ++i) {
-                const elf64_shdr& sh = v.sh[i];
+                const shdr& sh = v.sh[i];
 
-                if (i != 0 && sh.sh_addralign != 0 && !is_power_of_two(sh.sh_addralign))
-                    return reject(diagnostic, relocatable_problem::not_relocatable);
+                if (sh.sh_type == sht_rel || sh.sh_type == sht_rela) {
+                    if (sh.sh_info >= v.shnum)
+                        return note(diagnostic, relocatable_problem::not_relocatable);
 
-                if (sh.sh_type != sht_symtab)
-                    continue;
+                    const bool is_rela = sh.sh_type == sht_rela;
 
-                if (sh.sh_entsize != sizeof(elf64_sym))
-                    return reject(diagnostic, relocatable_problem::not_relocatable);
+                    // The ELF64 module ABI applies RELA only: every arithmetic
+                    // path uses the explicit addend.  ELF32 MIPS O32 uses REL,
+                    // where the addend lives in the relocated field, so both
+                    // forms are supported there.
+                    if constexpr (Class == elfclass64) {
+                        if (!is_rela) {
+                            if ((v.sh[sh.sh_info].sh_flags & shf_alloc) != 0)
+                                return note(diagnostic,
+                                            relocatable_problem::unsupported_relocation);
 
-                if (sh.sh_size % sizeof(elf64_sym) != 0)
-                    return reject(diagnostic, relocatable_problem::not_relocatable);
-
-                if (!in_bounds(sh.sh_offset, sh.sh_size, len))
-                    return reject(diagnostic, relocatable_problem::not_relocatable);
-
-                if (sh.sh_link >= v.shnum)
-                    return reject(diagnostic, relocatable_problem::not_relocatable);
-
-                const elf64_shdr& str = v.sh[sh.sh_link];
-
-                if (str.sh_type != sht_strtab)
-                    return reject(diagnostic, relocatable_problem::not_relocatable);
-
-                if (!in_bounds(str.sh_offset, str.sh_size, len))
-                    return reject(diagnostic, relocatable_problem::string_table_limit,
-                                  static_cast<usz>(str.sh_size),
-                                  str.sh_offset <= len ? len - str.sh_offset : 0);
-
-                v.sym       = reinterpret_cast<const elf64_sym*>(v.base + sh.sh_offset);
-                v.symcount  = sh.sh_size / sizeof(elf64_sym);
-                v.str       = reinterpret_cast<const char*>(v.base + str.sh_offset);
-                v.strsize   = static_cast<usz>(str.sh_size);
-                v.sym_index = i;
-
-                for (usz j = 0; j < v.symcount; ++j) {
-                    const char* name = nullptr;
-
-                    if (!symbol_name(v, v.sym[j], name))
-                        return reject(diagnostic, relocatable_problem::not_relocatable);
-                }
-
-                return true;
-            }
-
-            // No symbol table: nothing to relocate or enter.
-            return reject(diagnostic, relocatable_problem::not_relocatable);
-        }
-
-        // Resolve a symbol to its runtime address. `sec_base` holds the load
-        // address of each allocated section (null for non-allocated ones).
-        // Defined symbols fold in their section base; undefined globals go
-        // through the caller's resolver.
-        bool sym_addr(const view& v, const env& e, const void* const* sec_base, u32 index,
-                      u64& out) {
-            if (index >= v.symcount)
-                return false;
-
-            const elf64_sym& sym = v.sym[index];
-
-            if (sym.st_shndx == shn_undef) {
-                const char* name = nullptr;
-
-                if (!symbol_name(v, sym, name))
-                    return false;
-
-                u64 resolved = e.resolve != nullptr ? e.resolve(e.ctx, name) : 0;
-                if (resolved == 0) {
-                    // A weak undefined symbol is allowed to be null; anything
-                    // else must resolve or the image is unusable.
-                    if (st_bind(sym.st_info) == stb_weak) {
-                        out = 0;
-
-                        return true;
+                            continue;
+                        }
                     }
 
-                    return false;
+                    if (sh.sh_link != v.sym_index)
+                        return note(diagnostic, relocatable_problem::not_relocatable);
+
+                    const usz entry_size = is_rela ? sizeof(typename traits::rela)
+                                                   : sizeof(typename traits::rel);
+
+                    if (sh.sh_entsize != entry_size || sh.sh_size % entry_size != 0)
+                        return note(diagnostic, relocatable_problem::not_relocatable);
+
+                    if (!in_bounds(sh.sh_offset, sh.sh_size, v.len))
+                        return note(diagnostic, relocatable_problem::relocation_limit,
+                                    static_cast<usz>(sh.sh_size),
+                                    sh.sh_offset <= v.len ? v.len - sh.sh_offset : 0);
+
+                    if ((v.sh[sh.sh_info].sh_flags & shf_alloc) == 0)
+                        continue;
+
+                    const u8* entries = v.base + sh.sh_offset;
+
+                    const usz count = sh.sh_size / entry_size;
+
+                    for (usz k = 0; k < count; ++k) {
+                        const u8* entry = entries + k * entry_size;
+
+                        if constexpr (Class == elfclass64) {
+                            const u64 info = read_u64_bytes(entry + 8);
+
+                            switch (r_type(info)) {
+                            case r_x86_64_none:
+                            case r_x86_64_64:
+                            case r_x86_64_pc32:
+                            case r_x86_64_plt32:
+                            case r_aarch64_none:
+                            case r_aarch64_abs64:
+                            case r_aarch64_prel64:
+                            case r_aarch64_prel32:
+                            case r_aarch64_adr_prel_pg_hi21:
+                            case r_aarch64_add_abs_lo12_nc:
+                            case r_aarch64_ldst8_abs_lo12_nc:
+                            case r_aarch64_ldst16_abs_lo12_nc:
+                            case r_aarch64_ldst32_abs_lo12_nc:
+                            case r_aarch64_ldst64_abs_lo12_nc:
+                            case r_aarch64_call26:
+                            case r_aarch64_jump26:
+                                break;
+                            case r_x86_64_32:
+                            case r_x86_64_32s:
+                            case r_aarch64_abs32:
+                                return note(diagnostic,
+                                            relocatable_problem::incompatible_code_model);
+                            default:
+                                return note(diagnostic,
+                                            relocatable_problem::unsupported_relocation);
+                            }
+                        }
+                        else {
+                            const u32 info = read_u32_bytes(entry + 4);
+
+                            switch (r_type(info)) {
+                            case r_mips_none:
+                            case r_mips_32:
+                            case r_mips_26:
+                            case r_mips_hi16:
+                            case r_mips_lo16:
+                            case r_mips_gprel16:
+                                break;
+                            default:
+                                return note(diagnostic,
+                                            relocatable_problem::unsupported_relocation);
+                            }
+                        }
+                    }
+
+                    continue;
                 }
 
-                out = resolved;
+                if (sh.sh_type == sht_init_array || sh.sh_type == sht_fini_array) {
+                    if (sh.sh_size % traits::addr_size != 0)
+                        return note(diagnostic, relocatable_problem::not_relocatable);
 
-                return true;
+                    const usz count = sh.sh_size / traits::addr_size;
+
+                    usz& total =
+                        sh.sh_type == sht_init_array ? init_entries : fini_entries;
+
+                    if (count > max_init_array_entries - total)
+                        return note(diagnostic, relocatable_problem::init_array_limit,
+                                    total + count, max_init_array_entries);
+
+                    total += count;
+                }
             }
 
-            if (sym.st_shndx == shn_abs) {
-                out = sym.st_value;
-
-                return true;
-            }
-
-            if (sym.st_shndx == shn_common) {
-                return false; // COMMON not supported in this first cut
-            }
-
-            if (sym.st_shndx >= v.shnum || sec_base[sym.st_shndx] == nullptr) {
-                return false; // symbol lives in a non-allocated section
-            }
-
-            const elf64_shdr& section = v.sh[sym.st_shndx];
-
-            if (sym.st_value >= section.sh_size ||
-                sym.st_value > ~u64{0} - reinterpret_cast<u64>(sec_base[sym.st_shndx]))
-                return false;
-
-            out = reinterpret_cast<u64>(sec_base[sym.st_shndx]) + sym.st_value;
-
-            return true;
+            return relocatable_problem::none;
         }
-    } // namespace detail
+    } // namespace
 
     // ========================================================================
     //  Shared entry points
@@ -252,109 +166,19 @@ namespace astia::elf::loader {
         if (diagnostic != nullptr)
             *diagnostic = {};
 
-        view v;
+        u8 class_tag = 0;
 
-        if (!detail::parse_relocatable(bytes, v, diagnostic)) {
-            if (diagnostic == nullptr)
-                return relocatable_problem::not_relocatable;
-
-            if (diagnostic->problem == relocatable_problem::none)
+        if (!ident_class(bytes, class_tag)) {
+            if (diagnostic != nullptr)
                 diagnostic->problem = relocatable_problem::not_relocatable;
 
-            return diagnostic->problem;
+            return relocatable_problem::not_relocatable;
         }
 
-        usz init_entries = 0;
-        usz fini_entries = 0;
+        if (class_tag == elfclass32)
+            return audit_bytes<elfclass32>(bytes, diagnostic);
 
-        for (u16 i = 0; i < v.shnum; ++i) {
-            const elf64_shdr& sh = v.sh[i];
-
-            // The module ABI applies RELA only: every arithmetic path uses the
-            // explicit addend. A REL section that patches an allocated section
-            // is a well-formed image using a format the ABI does not support,
-            // so it is rejected rather than loaded with implicit addends.
-            if (sh.sh_type == sht_rel) {
-                if (sh.sh_info >= v.shnum)
-                    return detail::note(diagnostic, relocatable_problem::not_relocatable);
-
-                if ((v.sh[sh.sh_info].sh_flags & shf_alloc) != 0)
-                    return detail::note(diagnostic,
-                                        relocatable_problem::unsupported_relocation);
-
-                continue;
-            }
-
-            if (sh.sh_type == sht_init_array || sh.sh_type == sht_fini_array) {
-                if (sh.sh_size % sizeof(u64) != 0)
-                    return detail::note(diagnostic, relocatable_problem::not_relocatable);
-
-                const usz count = sh.sh_size / sizeof(u64);
-
-                usz& total = sh.sh_type == sht_init_array ? init_entries : fini_entries;
-
-                if (count > max_init_array_entries - total)
-                    return detail::note(diagnostic, relocatable_problem::init_array_limit,
-                                        total + count, max_init_array_entries);
-
-                total += count;
-
-                continue;
-            }
-
-            if (sh.sh_type != sht_rela)
-                continue;
-
-            if (sh.sh_info >= v.shnum || sh.sh_link != v.sym_index ||
-                sh.sh_entsize != sizeof(elf64_rela) ||
-                sh.sh_size % sizeof(elf64_rela) != 0)
-                return detail::note(diagnostic, relocatable_problem::not_relocatable);
-
-            if (!in_bounds(sh.sh_offset, sh.sh_size, v.len))
-                return detail::note(diagnostic, relocatable_problem::relocation_limit,
-                                    static_cast<usz>(sh.sh_size),
-                                    sh.sh_offset <= v.len ? v.len - sh.sh_offset : 0);
-
-            if ((v.sh[sh.sh_info].sh_flags & shf_alloc) == 0)
-                continue;
-
-            const elf64_rela* rela =
-                reinterpret_cast<const elf64_rela*>(v.base + sh.sh_offset);
-
-            const usz count = sh.sh_size / sizeof(elf64_rela);
-
-            for (usz k = 0; k < count; ++k) {
-                switch (r_type(rela[k].r_info)) {
-                case r_x86_64_none:
-                case r_x86_64_64:
-                case r_x86_64_pc32:
-                case r_x86_64_plt32:
-                case r_aarch64_none:
-                case r_aarch64_abs64:
-                case r_aarch64_prel64:
-                case r_aarch64_prel32:
-                case r_aarch64_adr_prel_pg_hi21:
-                case r_aarch64_add_abs_lo12_nc:
-                case r_aarch64_ldst8_abs_lo12_nc:
-                case r_aarch64_ldst16_abs_lo12_nc:
-                case r_aarch64_ldst32_abs_lo12_nc:
-                case r_aarch64_ldst64_abs_lo12_nc:
-                case r_aarch64_call26:
-                case r_aarch64_jump26:
-                    break;
-                case r_x86_64_32:
-                case r_x86_64_32s:
-                case r_aarch64_abs32:
-                    return detail::note(diagnostic,
-                                        relocatable_problem::incompatible_code_model);
-                default:
-                    return detail::note(diagnostic,
-                                        relocatable_problem::unsupported_relocation);
-                }
-            }
-        }
-
-        return relocatable_problem::none;
+        return audit_bytes<elfclass64>(bytes, diagnostic);
     }
 
     const char* relocatable_problem_text(relocatable_problem problem) {
@@ -445,9 +269,17 @@ namespace astia::elf::loader {
     }
 
     kind kind_of(span<const u8> bytes) {
+        u8 class_tag = 0;
+
+        if (!ident_class(bytes, class_tag))
+            return kind::none;
+
         u16 type = 0;
 
-        if (!ident_type(bytes, type))
+        const bool known = class_tag == elfclass32 ? ident_type<elfclass32>(bytes, type)
+                                                   : ident_type<elfclass64>(bytes, type);
+
+        if (!known)
             return kind::none;
 
         switch (type) {
