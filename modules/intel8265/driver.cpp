@@ -9,6 +9,7 @@
 #include "dma.hpp"
 #include "firmware.hpp"
 #include "firmware_loader.hpp"
+#include "mvm.hpp"
 #include "registers.hpp"
 #include "rx.hpp"
 
@@ -281,6 +282,18 @@ namespace astia::intel8265 {
 
         log_device_state("runtime alive");
         log_scd_state("runtime alive");
+
+        {
+            u8 mvm_command[32];
+
+            build_tx_ant_cmd(3, mvm_command);
+            (void) send_mvm_command(hcmd_tx_ant, 0x1,
+                                    span<const u8>(mvm_command, tx_ant_cmd_bytes));
+
+            build_phy_cfg_cmd(0x330018, 0x88e10db, 0xb02909b, mvm_command);
+            (void) send_mvm_command(hcmd_phy_cfg, 0x1,
+                                    span<const u8>(mvm_command, phy_cfg_cmd_bytes));
+        }
 
         if (_link.grab_nic_access()) {
             const astia::u32 mac0 = _link.read_prph(prph_wfmp_mac_addr_0);
@@ -649,6 +662,38 @@ namespace astia::intel8265 {
             static_cast<unsigned>(_link.read_prph(scd_dram_base_addr)));
         _link.release_nic_access();
         astia::log::flush();
+    }
+
+    bool driver::send_mvm_command(u8 cmd, u8 group, span<const u8> payload) {
+        if (!_tx.send(cmd, group, payload))
+            return false;
+
+        const span<u8> scratch(static_cast<u8*>(_rx_scratch.data()),
+                               _rx_scratch.pages() * astia::mm::heap::page_bytes);
+        rx_packet      response;
+
+        for (u32 attempt = 0; attempt < 10; ++attempt) {
+            _link.delay(20000);
+
+            while (_rx.next_frame(scratch, response)) {
+                logs::info("mvm rx cmd=%x group=%x len=%u",
+                           static_cast<unsigned>(response.cmd),
+                           static_cast<unsigned>(response.group),
+                           static_cast<unsigned>(response.length));
+
+                if (response.cmd == cmd && response.group == group) {
+                    _tx.reclaim();
+
+                    return true;
+                }
+            }
+        }
+
+        logs::info("mvm cmd=%x group=%x no reply", static_cast<unsigned>(cmd),
+                   static_cast<unsigned>(group));
+        _tx.reclaim();
+
+        return false;
     }
 
     bool driver::read_nvm(u16 section, u16 offset, u16 length, span<u8> out,
