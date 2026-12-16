@@ -109,6 +109,10 @@ extern "C" void astia_sparc64_early_main() {
     serial::write_hex(serial::line_status(), 2);
     serial::write_line("");
 
+    // Keep the level-14 %tick interrupt masked while firmware handlers may
+    // still run; the timer proof unmasks it only while waiting.
+    timer::set_pil(14);
+
     firmware_tba = read_tba();
 
     install_trap_table();
@@ -120,6 +124,7 @@ extern "C" void astia_sparc64_early_main() {
 
     serial::write_line("ASTIA SPARC64 SUN4U BRINGUP: MMU FIRMWARE RETAINED");
 
+    timer::set_pil(0);
     timer::set_interval(timer_interval_ticks);
     timer::reset_tick_count();
     timer::arm();
@@ -128,7 +133,15 @@ extern "C" void astia_sparc64_early_main() {
     const astia::u64 deadline =
         timer::read_tick() + timer_interval_ticks * (timer_proof_ticks + 2);
 
-    while (timer_ticks < timer_proof_ticks && timer::read_tick() < deadline) {
+    auto inline_tick = []() {
+        astia::u64 value = 0;
+
+        __asm__ volatile("rd %%tick, %0" : "=r"(value));
+
+        return value & 0x7fffffffffffffffull;
+    };
+
+    while (timer_ticks < timer_proof_ticks && inline_tick() < deadline) {
     }
 
     timer::disable_interrupts();

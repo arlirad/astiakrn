@@ -29,14 +29,19 @@ port_configure
 port_build
 port_run_qemu
 
+# The sun4u UART console writes CRLF; the shared marker helpers match whole
+# lines, so normalize the captured log first.
+tr -d '\r' < "$PORT_LOG" > "$PORT_LOG.normalized"
+mv "$PORT_LOG.normalized" "$PORT_LOG"
+
 port_require_ordered \
     "ASTIA SPARC64 SUN4U BRINGUP: EARLY STAGE" \
     "ASTIA SPARC64 SUN4U BRINGUP: TRAP TABLE" \
-    "ASTIA SPARC64 SUN4U BRINGUP: MMU LOCKED" \
+    "ASTIA SPARC64 SUN4U BRINGUP: MMU FIRMWARE RETAINED" \
     "ASTIA SPARC64 SUN4U BRINGUP: TIMER TICK OK" \
     "ASTIA SPARC64 SUN4U BRINGUP: HALT"
 
 port_require_marker_count "ASTIA SPARC64 SUN4U BRINGUP: TIMER TICK OK" 1
-port_require_pattern '^timer: ticks=0000000000000005'
+port_require_pattern '^timer: ticks=0000000000000005 interval=00000000000f4240 bad-traps=0000'
 
 port_pass

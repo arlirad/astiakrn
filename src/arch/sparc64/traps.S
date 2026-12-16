@@ -2,7 +2,7 @@
  * SPARC V9 trap table for the sun4u bring-up port.
  *
  * Every entry is eight instructions (32 bytes); 512 entries therefore span
- * 16 KiB and the table must be 16 KiB aligned (TBA<63:14>).  Level-14
+ * 16 KiB, but TBA holds TBA<63:15>, so the table is 32 KiB aligned.  Level-14
  * interrupts are the %tick compare interrupt used by the timer proof; every
  * other trap records its trap type, prints a compact marker and parks.
  *
@@ -12,7 +12,7 @@
  */
 
     .section .vectors, "ax"
-    .balign 16384
+    .balign 32768
     .globl astia_sparc64_trap_table
 astia_sparc64_trap_table:
 
@@ -67,7 +67,13 @@ astia_sparc64_trap_table:
     nop
     nop
     .set trap_index, 1
-    .rept 0x4d
+    .rept 0x23
+    TRAP_ENTRY delegate_trap
+    .endr
+    .rept 4
+    TRAP_ENTRY clean_window
+    .endr
+    .rept 0x4e - 0x28
     TRAP_ENTRY delegate_trap
     .endr
     TRAP_ENTRY tick_irq
@@ -83,6 +89,39 @@ astia_sparc64_trap_table:
  * as we enter them in exactly the state a trap delivers.  %g1 carries TT.
  */
 delegate_trap:
+    /* Trace: 'D' plus the trap type being delegated.  PUTHEX/PUTC use
+       %g3-%g7 only, so %g1 (TT) survives. */
+    mov   0x44, %g5
+    PUTC  %g5
+    PUTHEX %g1
+    mov   0x20, %g5
+    PUTC  %g5
+    rdpr  %tpc, %l7
+    PUTHEX %l7
+    mov   0x20, %g5
+    PUTC  %g5
+
+    sethi %hi(firmware_tba), %g2
+    or    %g2, %lo(firmware_tba), %g2
+    ldx   [%g2], %g2
+    sllx  %g1, 5, %g3
+    add   %g2, %g3, %g3
+    jmp   %g3
+    nop
+
+/* Trace: 'D' plus the trap type being delegated. */
+    mov   %g1, %g2
+    mov   0x44, %g5
+    PUTC  %g5
+    PUTHEX %g2
+    mov   0x20, %g5
+    PUTC  %g5
+    rdpr  %tpc, %g2
+    PUTHEX %g2
+    mov   0x20, %g5
+    PUTC  %g5
+    mov   %g2, %g1
+
     sethi %hi(firmware_tba), %g2
     or    %g2, %lo(firmware_tba), %g2
     ldx   [%g2], %g2
@@ -234,7 +273,14 @@ park:
  * compare with the configured interval.
  */
 tick_irq:
-    wr    %g0, 0x15, %asi
+    mov   %g1, %l0
+    mov   %g2, %l1
+    mov   %g3, %l2
+    mov   %g4, %l3
+    mov   %g5, %l4
+    mov   %g6, %l5
+    mov   %g7, %l6
+
     mov   1, %g2
     wr    %g2, 0, %clear_softint
     sllx  %g2, 14, %g2
@@ -246,14 +292,24 @@ tick_irq:
     add   %g3, 1, %g3
     stx   %g3, [%g2]
 
+    /* Re-arm one interval from now.  %tick<63> is NPT and
+       %tick_cmpr<63> is INT_DIS, so the value is masked to 63 bits. */
     sethi %hi(timer_interval), %g4
     or    %g4, %lo(timer_interval), %g4
     ldx   [%g4], %g5
     rd    %tick, %g6
     add   %g6, %g5, %g6
-    sllx  %g6, 1, %g6          ! %tick<63> is NPT; %tick_cmpr<63> is INT_DIS
+    sllx  %g6, 1, %g6
     srlx  %g6, 1, %g6
     wr    %g6, %tick_cmpr
+
+    mov   %l0, %g1
+    mov   %l1, %g2
+    mov   %l2, %g3
+    mov   %l3, %g4
+    mov   %l4, %g5
+    mov   %l5, %g6
+    mov   %l6, %g7
 
     retry
 
@@ -274,4 +330,7 @@ timer_interval:
     .xword 1000000
     .globl bad_trap_count
 bad_trap_count:
+    .xword 0
+    .globl tick_trace_count
+tick_trace_count:
     .xword 0
