@@ -1,20 +1,18 @@
-#include "pic.hpp"
+#include <astia/arch/x86/io.hpp>
+#include <astia/arch/x86/pic.hpp>
 
-#include "io.hpp"
+// The 8259 pair at its classic ports; the init sequence (ICW1..4) moves the
+// IRQ vectors out of the CPU-exception range.  QEMU starts with the PICs
+// masked, and remap() keeps them that way - the tick source unmasks its own
+// line.
 
-// The 8259 pair at its classic ports; the init sequence (ICW1..4) moves
-// the IRQ vectors out of the CPU-exception range. QEMU starts with the
-// PICs masked, and remap() keeps them that way — the tick source unmasks
-// its own line (see interrupts.cpp).
-
-namespace astia::arch::x86_64 {
+namespace astia::arch::x86::pic {
     namespace {
         constexpr u16 master_command_port = 0x20;
         constexpr u16 master_data_port    = 0x21;
         constexpr u16 slave_command_port  = 0xA0;
         constexpr u16 slave_data_port     = 0xA1;
 
-        constexpr u8 slave_irq_offset      = 8;
         constexpr u8 icw1_init_with_icw4   = 0x11;
         constexpr u8 icw3_master_slave_irq = 0x04;
         constexpr u8 icw3_slave_cascade_id = 0x02;
@@ -23,7 +21,7 @@ namespace astia::arch::x86_64 {
         constexpr u8 end_of_interrupt      = 0x20;
     } // namespace
 
-    void pic::remap() {
+    void remap() {
         outb(master_command_port, icw1_init_with_icw4); // ICW1: init + ICW4 needed
         outb(slave_command_port, icw1_init_with_icw4);
         outb(master_data_port, irq_base);                   // ICW2: master vector base
@@ -36,24 +34,24 @@ namespace astia::arch::x86_64 {
         outb(slave_data_port, all_irqs_masked);  // OCW1: all slave IRQs masked
     }
 
-    void pic::mask(u8 irq) {
+    void mask(u8 irq) {
         const u16 port = irq < slave_irq_offset ? master_data_port : slave_data_port;
         const u8  bit  = static_cast<u8>(1u << (irq & 7));
 
         outb(port, static_cast<u8>(inb(port) | bit));
     }
 
-    void pic::unmask(u8 irq) {
+    void unmask(u8 irq) {
         const u16 port = irq < slave_irq_offset ? master_data_port : slave_data_port;
         const u8  bit  = static_cast<u8>(1u << (irq & 7));
 
         outb(port, static_cast<u8>(inb(port) & static_cast<u8>(~bit)));
     }
 
-    void pic::eoi(u64 vector) {
+    void eoi(u32 vector) {
         if (vector >= irq_base + slave_irq_offset)
             outb(slave_command_port, end_of_interrupt);
 
         outb(master_command_port, end_of_interrupt);
     }
-} // namespace astia::arch::x86_64
+} // namespace astia::arch::x86::pic

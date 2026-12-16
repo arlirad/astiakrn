@@ -19,6 +19,12 @@ UNSUPPORTED_PREFIXES = (
     "src/boot/aarch64-virt/",
     "src/boot/ppc-virt/",
     "src/plat/aarch64-virt/",
+    # The i686 port is built by its own ARCH configure; the CI tidy job
+    # configures x86_64, so these sources never appear in its compile
+    # database.
+    "src/arch/i686/",
+    "src/boot/i686-pc/",
+    "src/plat/i686-pc/",
     # The CI compile database is the x86_64 kernel configuration, so the
     # standalone MIPS Malta bring-up sources have no entries either.
     "src/arch/mips/",

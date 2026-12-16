@@ -30,6 +30,13 @@ function(astia_generate_module_symbols target)
 endfunction()
 
 # Core source directories
+if (ARCH STREQUAL "i686")
+    add_subdirectory(arch)
+    add_subdirectory(plat/i686-pc)
+    add_subdirectory(boot/i686-pc)
+    return()
+endif ()
+
 if (ARCH STREQUAL "mips")
     add_subdirectory(arch)
     add_subdirectory(plat/mips-malta)
