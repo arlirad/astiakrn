@@ -1,3 +1,13 @@
+# Boot glue for the generic MIPS64 kernel graph.  The handoff/init steps are
+# filled in milestone by milestone; the bring-up image below stays
+# self-contained and does not use this library.
+add_library(boot_malta INTERFACE)
+target_include_directories(boot_malta INTERFACE
+        ${ASTIA_KERNEL_SOURCE_DIR}/include
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/mips64
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/malta
+)
+
 # Malta MIPS64 bring-up stage.  The image is deliberately self-contained: it
 # links the arch and platform libraries only, not the generic kernel graph.
 add_executable(astia_mips64_bringup
