@@ -3,6 +3,7 @@
 add_executable(astia_ppc_bringup
         early_main.cpp
         fdt.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp
 )
 
 target_include_directories(astia_ppc_bringup PRIVATE
