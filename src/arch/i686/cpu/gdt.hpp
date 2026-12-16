@@ -2,6 +2,8 @@
 
 #include <astia/common.hpp>
 
+#include "x86/descriptor.hpp"
+
 // The flat 32-bit GDT for the early stage: a null entry, one ring-0 code
 // segment, and one ring-0 data segment, each spanning the whole 4 GiB
 // address space.  Mirrors the x86_64 port's descriptor layout with 32-bit
@@ -15,8 +17,8 @@ namespace astia::arch::i686::gdt {
 
     static_assert(sizeof(pointer) == 6);
 
-    constexpr u16 code_selector = 0x08;
-    constexpr u16 data_selector = 0x10;
+    constexpr u16 code_selector = x86::descriptor::kernel_code_selector;
+    constexpr u16 data_selector = x86::descriptor::kernel_data_selector;
 
     /// Install the flat descriptor table and reload every segment register.
     void install();
