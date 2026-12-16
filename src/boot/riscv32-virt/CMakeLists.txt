@@ -1,0 +1,36 @@
+# RISC-V 32-bit bring-up stage.  The image is deliberately self-contained: it
+# links the arch and platform libraries only, not the generic kernel graph.
+add_executable(astia_riscv32_bringup
+        early_main.cpp
+        exception.cpp
+        fdt.cpp
+        irq.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/uart16550.cpp
+)
+
+target_include_directories(astia_riscv32_bringup PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/include
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv32
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/riscv32-virt
+)
+
+target_link_libraries(astia_riscv32_bringup PRIVATE arch_riscv32 plat_riscv32_virt
+        libcore)
+
+target_compile_options(astia_riscv32_bringup PRIVATE
+        $<$<COMPILE_LANGUAGE:CXX>:-ffunction-sections>
+        $<$<COMPILE_LANGUAGE:CXX>:-fdata-sections>
+)
+
+target_link_options(astia_riscv32_bringup PRIVATE
+        "-T${ASTIA_LINKER_SCRIPT}"
+        "-L${ASTIA_KERNEL_SOURCE_DIR}/cmake/linker"
+        "-Wl,--gc-sections"
+        "-Wl,-z,max-page-size=4096"
+)
+
+set_target_properties(astia_riscv32_bringup PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/src"
+        LINK_DEPENDS "${ASTIA_LINKER_SCRIPT}"
+)
