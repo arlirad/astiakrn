@@ -14,8 +14,8 @@ namespace astia::plat::malta {
     /// QEMU models the UART register file with regshift 3 (one register every
     /// 8 bytes), accessed as 32-bit native-endian words.  Only the low byte
     /// lane of a 32-bit store reaches the device on this big-endian bus.
-    inline constexpr u32 uart_register_shift = 3;
-    inline constexpr hw::uart_access uart_access = hw::uart_access::mmio_word32;
+    inline constexpr u32             uart_register_shift = 3;
+    inline constexpr hw::uart_access uart_access         = hw::uart_access::mmio_word32;
 
     /// QEMU's 16550 model ignores the baud rate, so no divisor is programmed.
     inline constexpr u32 uart_clock = 0;
