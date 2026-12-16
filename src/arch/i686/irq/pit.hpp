@@ -1,6 +1,6 @@
 #pragma once
 
-#include "x86/pit.hpp"
+#include <astia/arch/x86/pit.hpp>
 
 // The shared 8254 implementation lives in src/arch/x86-common.  This alias
 // keeps the i686 spelling (i686::pit::...) used by the boot layer while there

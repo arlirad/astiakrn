@@ -11,7 +11,6 @@ add_library(arch_x86_common STATIC
 )
 
 target_include_directories(arch_x86_common PUBLIC
-        ${CMAKE_CURRENT_SOURCE_DIR}
         ${ASTIA_KERNEL_SOURCE_DIR}/include
 )
 

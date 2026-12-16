@@ -1,6 +1,6 @@
 #include <astia/arch/entropy.hpp>
 
-#include "x86/cpuid.hpp"
+#include <astia/arch/x86/cpuid.hpp>
 
 namespace astia::arch {
     namespace {

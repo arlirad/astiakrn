@@ -1,6 +1,6 @@
 #include "paging.hpp"
 
-#include "x86/paging.hpp"
+#include <astia/arch/x86/paging.hpp>
 
 // 32-bit paging (Intel SDM Vol. 3A, "32-Bit Paging"):
 //   linear address = PD[31:22] | PT[21:12] | offset[11:0]

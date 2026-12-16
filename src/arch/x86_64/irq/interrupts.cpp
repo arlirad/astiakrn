@@ -14,8 +14,8 @@
 #include "../../../dev/chr/tty/uart16550.hpp"
 #include "../../../proc/proc.hpp"
 #include "debug_exit.hpp"
-#include "x86/descriptor.hpp"
-#include "x86/ioapic.hpp"
+#include <astia/arch/x86/descriptor.hpp>
+#include <astia/arch/x86/ioapic.hpp>
 #include "lapic.hpp"
 #include "pic.hpp"
 #include "pit.hpp"

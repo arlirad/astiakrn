@@ -10,9 +10,10 @@
 #endif
 #include <astia/mm/frame/allocator.hpp>
 
+#include <astia/arch/x86/paging.hpp>
+
 #ifndef ASTIA_HOST_TEST
 #include "../pci/pci_mmio_policy.hpp"
-#include "x86/paging.hpp"
 #endif
 
 extern "C" char boot_stack[];

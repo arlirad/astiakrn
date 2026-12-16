@@ -1,4 +1,4 @@
-#include "x86/ioapic.hpp"
+#include <astia/arch/x86/ioapic.hpp>
 
 namespace astia::arch::x86 {
     namespace {

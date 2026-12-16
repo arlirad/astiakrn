@@ -4,8 +4,8 @@
 #include <astia/common.hpp>
 #include <astia/dev/capabilities.hpp>
 
-#include "x86/io.hpp"
-#include "x86/msr.hpp"
+#include <astia/arch/x86/io.hpp>
+#include <astia/arch/x86/msr.hpp>
 
 // Port I/O and MSR primitives shared by the x86_64 device drivers (pic, pit,
 // lapic).  The raw port instructions and the MSR accessors live once in

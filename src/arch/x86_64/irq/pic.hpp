@@ -1,6 +1,6 @@
 #pragma once
 
-#include "x86/pic.hpp"
+#include <astia/arch/x86/pic.hpp>
 
 // The shared 8259 implementation lives in src/arch/x86-common.  This alias
 // keeps the x86_64 spelling (x86_64::pic::...) used by the interrupt and
