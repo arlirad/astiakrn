@@ -9,6 +9,7 @@ extern "C" astia::u64 handoff_regs[8];
 extern "C" char       astia_sparc64_trap_table[];
 extern "C" char       astia_sparc64_miss_handlers_start[];
 extern "C" char       astia_sparc64_miss_handlers_end[];
+extern "C" void       astia_sparc64_adopt_windows();
 extern "C" char       early_stack_bottom[];
 extern "C" char       early_stack_top[];
 extern "C" char       __image_end[];
@@ -20,6 +21,8 @@ extern "C" char       __bss_start[];
 extern "C" astia::u64 timer_ticks;
 extern "C" astia::u64 timer_interval;
 extern "C" astia::u64 bad_trap_count;
+extern "C" astia::u64 window_spill_count;
+extern "C" astia::u64 window_fill_count;
 extern "C" astia::u64 firmware_tba;
 
 namespace {
@@ -108,6 +111,26 @@ namespace {
 
         return mmu_proof_target == proof_value;
     }
+
+    // Recursion deeper than the register file wraps the window ring: each
+    // level keeps a marker in a local register across the recursive call, so
+    // a wrong spill or fill corrupts it.
+    constexpr astia::u64 window_marker      = 0x1234;
+    constexpr astia::u64 window_proof_depth = 20;
+
+    [[gnu::noinline]] astia::u64 walk_windows(astia::u64 depth) {
+        register astia::u64 marker asm("l3") = window_marker + depth;
+
+        if (depth == 0)
+            return marker;
+
+        const astia::u64 inner = walk_windows(depth - 1);
+
+        if (marker != window_marker + depth)
+            return ~astia::u64{0};
+
+        return inner;
+    }
 } // namespace
 
 extern "C" void astia_sparc64_early_main() {
@@ -150,6 +173,10 @@ extern "C" void astia_sparc64_early_main() {
     serial::write_line("");
     serial::write_line("ASTIA SPARC64 SUN4U BRINGUP: TRAP TABLE");
 
+    // The port's window handlers are active now: spill every firmware window
+    // to its own stack and leave the canonical window state.
+    astia_sparc64_adopt_windows();
+
     if (!prove_translation())
         fail("MMU translation proof failed");
 
@@ -189,6 +216,22 @@ extern "C" void astia_sparc64_early_main() {
         fail("timer interrupt proof failed");
 
     serial::write_line("ASTIA SPARC64 SUN4U BRINGUP: TIMER TICK OK");
+
+    const astia::u64 window_result = walk_windows(window_proof_depth);
+
+    serial::write("window: result=");
+    serial::write_hex(window_result, 16);
+    serial::write(" spills=");
+    serial::write_hex(window_spill_count, 16);
+    serial::write(" fills=");
+    serial::write_hex(window_fill_count, 16);
+    serial::write_line("");
+
+    if (window_result != window_marker || window_spill_count == 0 ||
+        window_fill_count == 0)
+        fail("register window proof failed");
+
+    serial::write_line("ASTIA SPARC64 SUN4U BRINGUP: WINDOW OK");
     serial::write_line("ASTIA SPARC64 SUN4U BRINGUP: HALT");
 
     timer::halt();

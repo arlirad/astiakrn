@@ -57,6 +57,19 @@ astia_sparc64_trap_table:
     .set  trap_index, trap_index + 1
     .endm
 
+    /* Window spill/fill entries: the handler needs no %g1 trap index. */
+    .macro WINDOW_ENTRY handler
+    ba    \handler
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    .set  trap_index, trap_index + 1
+    .endm
+
     .set trap_index, 0
     /* TT 0 doubles as a probe pad: start.S calls it so the trap table page
        is resident before the firmware table is replaced. */
@@ -80,8 +93,23 @@ astia_sparc64_trap_table:
     .endr
     TRAP_ENTRY tick_irq
     .set trap_index, 0x4f
-    .rept 0x200 - 0x4f
+    .rept 0x80 - 0x4f
     TRAP_ENTRY delegate_trap
+    .endr
+    /* TT 0x80-0x9f: spill_n_normal (WSTATE.NORMAL selects one of the eight
+       128-byte groups).  TT 0xc0-0xdf: fill_n_normal.  The OTHERWIN halves
+       park until address spaces exist. */
+    .rept 0x20
+    WINDOW_ENTRY spill_handler
+    .endr
+    .rept 0x20
+    TRAP_ENTRY bad_trap
+    .endr
+    .rept 0x20
+    WINDOW_ENTRY fill_handler
+    .endr
+    .rept 0x20
+    TRAP_ENTRY bad_trap
     .endr
 
     /*
@@ -102,6 +130,26 @@ astia_sparc64_trap_table:
  * as we enter them in exactly the state a trap delivers.  %g1 carries TT.
  */
 delegate_trap:
+    /*
+     * Only traps taken outside the kernel image are delegated.  OpenBIOS
+     * handlers must run with firmware windows and a firmware stack; a trap
+     * from kernel code parks instead of entering firmware on our stack.
+     */
+    rdpr  %tpc, %g2
+    sethi %hi(__image_start), %g3
+    or    %g3, %lo(__image_start), %g3
+    cmp   %g2, %g3
+    blu,pn %xcc, 1f
+    nop
+    sethi %hi(__image_end), %g3
+    or    %g3, %lo(__image_end), %g3
+    cmp   %g2, %g3
+    bgeu,pn %xcc, 1f
+    nop
+    ba    bad_trap
+    nop
+
+1:
     /* Trace: 'D' plus the trap type being delegated.  PUTHEX/PUTC use
        %g3-%g7 only, so %g1 (TT) survives. */
     mov   0x44, %g5
@@ -120,6 +168,80 @@ delegate_trap:
     sllx  %g1, 5, %g3
     add   %g2, %g3, %g3
     jmp   %g3
+    nop
+
+/*
+ * Window spill (TT 0x80-0x9f).  On a spill trap the hardware CWP points at
+ * the window to save and %sp is that window's %o6, so the 64-bit ABI save
+ * area [%sp + 2047, %sp + 2175) belongs to it.  Only the target window's
+ * windowed registers are touched, %g registers are scratch at TL=1, and no
+ * memory besides the save area is read or written, so the handler cannot
+ * fault.
+ */
+spill_handler:
+    stx   %l0, [%sp + 2047]
+    stx   %l1, [%sp + 2055]
+    stx   %l2, [%sp + 2063]
+    stx   %l3, [%sp + 2071]
+    stx   %l4, [%sp + 2079]
+    stx   %l5, [%sp + 2087]
+    stx   %l6, [%sp + 2095]
+    stx   %l7, [%sp + 2103]
+    stx   %i0, [%sp + 2111]
+    stx   %i1, [%sp + 2119]
+    stx   %i2, [%sp + 2127]
+    stx   %i3, [%sp + 2135]
+    stx   %i4, [%sp + 2143]
+    stx   %i5, [%sp + 2151]
+    stx   %i6, [%sp + 2159]
+    stx   %i7, [%sp + 2167]
+    sethi %hi(window_spill_count), %g1
+    or    %g1, %lo(window_spill_count), %g1
+    ldx   [%g1], %g2
+    add   %g2, 1, %g2
+    stx   %g2, [%g1]
+    saved
+    retry
+
+/* Window fill (TT 0xc0-0xdf): mirror of the spill handler. */
+fill_handler:
+    ldx   [%sp + 2047], %l0
+    ldx   [%sp + 2055], %l1
+    ldx   [%sp + 2063], %l2
+    ldx   [%sp + 2071], %l3
+    ldx   [%sp + 2079], %l4
+    ldx   [%sp + 2087], %l5
+    ldx   [%sp + 2095], %l6
+    ldx   [%sp + 2103], %l7
+    ldx   [%sp + 2111], %i0
+    ldx   [%sp + 2119], %i1
+    ldx   [%sp + 2127], %i2
+    ldx   [%sp + 2135], %i3
+    ldx   [%sp + 2143], %i4
+    ldx   [%sp + 2151], %i5
+    ldx   [%sp + 2159], %i6
+    ldx   [%sp + 2167], %i7
+    sethi %hi(window_fill_count), %g1
+    or    %g1, %lo(window_fill_count), %g1
+    ldx   [%g1], %g2
+    add   %g2, 1, %g2
+    stx   %g2, [%g1]
+    restored
+    retry
+
+/*
+ * Adopt the register windows after the port's trap table is installed:
+ * FLUSHW spills every window except the current one to its own stack (via
+ * the handlers above) and leaves the canonical V9 state CANSAVE =
+ * NWINDOWS-2, CANRESTORE = 0.  From then on firmware frames live on the
+ * firmware stack and delegated handlers can rebuild them by filling.
+ */
+    .globl astia_sparc64_adopt_windows
+astia_sparc64_adopt_windows:
+    flushw
+    wrpr  %g0, 0, %otherwin
+    wrpr  %g0, 0, %wstate
+    retl
     nop
 
 /*
@@ -321,6 +443,12 @@ bad_trap_count:
     .xword 0
     .globl tick_trace_count
 tick_trace_count:
+    .xword 0
+    .globl window_spill_count
+window_spill_count:
+    .xword 0
+    .globl window_fill_count
+window_fill_count:
     .xword 0
 
     .section .note.GNU-stack, "", @progbits
