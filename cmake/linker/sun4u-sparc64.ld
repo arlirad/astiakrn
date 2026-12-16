@@ -20,9 +20,10 @@ KERNEL_LOAD = 0x400000;
 LOAD_DELTA  = KERNEL_BASE - KERNEL_LOAD;
 STACK_SIZE  = 0x40000;
 
-/* The SPARC V9 trap table is 512 entries of 32 bytes and must start on a
-   16 KiB boundary (TBA<63:14>). */
-VECTOR_ALIGN = 0x4000;
+/* The SPARC V9 trap table is 512 entries of 32 bytes.  TBA holds
+   TBA<63:15>, so the table must start on a 32 KiB boundary even though it
+   only spans 16 KiB. */
+VECTOR_ALIGN = 0x8000;
 
 PHDRS
 {
@@ -37,14 +38,25 @@ SECTIONS
     __image_start = .;
     __kernel_start = .;
 
-    /* Each permission group starts on its own page so the boot map can give
-       text, rodata, and data different protections. */
-    .text : AT(ADDR(.text) - LOAD_DELTA)
+    /* The entry code must be the first byte: OpenBIOS enters at
+       KERNEL_BASE and linked addresses are the runtime ones.  The trap
+       table keeps its own output section so its 32 KiB alignment does not
+       shift the entry. */
+    .entry : AT(ADDR(.entry) - LOAD_DELTA)
     {
         __text_start = .;
         KEEP(*(.text.boot))
-        . = ALIGN(VECTOR_ALIGN);
+    } :text
+
+    .vectors : AT(ADDR(.vectors) - LOAD_DELTA) ALIGN(VECTOR_ALIGN)
+    {
+        __vectors_start = .;
         KEEP(*(.vectors))
+        __vectors_end = .;
+    } :text
+
+    .text : AT(ADDR(.text) - LOAD_DELTA)
+    {
         *(.text .text.*)
         __text_end = .;
     } :text

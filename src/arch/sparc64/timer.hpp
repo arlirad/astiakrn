@@ -21,6 +21,9 @@ namespace astia::arch::sparc64::timer {
     [[nodiscard]] astia::u64 tick_count();
     void reset_tick_count();
 
+    /// Processor interrupt level: traps at level n are masked while PIL >= n.
+    void set_pil(astia::u32 level);
+
     void enable_interrupts();
     void disable_interrupts();
 

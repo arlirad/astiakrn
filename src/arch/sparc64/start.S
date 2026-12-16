@@ -42,8 +42,13 @@ _start:
     andn  %g1, 0x2, %g1
     wrpr  %g1, %pstate
 
-    /* The register-window state is the one OpenBIOS prepared for a client
-       program; the port leaves it untouched and delegates window traps. */
+    /* Single-window C environment: nothing can spill or fill. */
+    wrpr  %g0, 0, %wstate
+    wrpr  %g0, 0, %otherwin
+    wrpr  %g0, 7, %cansave
+    wrpr  %g0, 0, %canrestore
+    wrpr  %g0, 7, %cleanwin
+    wrpr  %g0, 0, %cwp
 
     /* Make the trap-table and handler pages resident while the firmware's
        own trap table can still service translation misses. */

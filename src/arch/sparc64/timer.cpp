@@ -60,6 +60,12 @@ namespace astia::arch::sparc64::timer {
         timer_ticks = 0;
     }
 
+    void set_pil(astia::u32 level) {
+        const astia::u64 value = level;
+
+        __asm__ volatile("wrpr %0, %%pil" : : "r"(value) : "memory");
+    }
+
     void enable_interrupts() {
         astia::u64 pstate = 0;
 
