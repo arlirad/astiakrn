@@ -288,6 +288,7 @@ namespace astia::intel8265 {
         astia::log::flush();
 
         log_device_state("runtime alive");
+        log_scd_state("runtime alive");
 
         if (_link.grab_nic_access()) {
             const astia::u32 mac0 = _link.read_prph(prph_wfmp_mac_addr_0);
@@ -631,6 +632,30 @@ namespace astia::intel8265 {
                    static_cast<unsigned>(link_status),
                    static_cast<unsigned>(device_control),
                    static_cast<unsigned>(device_control2), static_cast<unsigned>(pmcsr));
+        astia::log::flush();
+    }
+
+    void driver::log_scd_state(const char* tag) {
+        if (!_link.grab_nic_access())
+            return;
+
+        u32 context[2]{};
+
+        (void) _link.read_mem(_tx.scd_base() + scd_context_queue_offset(0), context, 2);
+
+        logs::info(
+            "%s scd en=%x active=%x txfact=%x sts=%x rd=%x wr=%x ctx=%x %x cbbc=%x "
+            "dram=%x",
+            tag, static_cast<unsigned>(_link.read_prph(scd_en_ctrl)),
+            static_cast<unsigned>(_link.read_prph(scd_active)),
+            static_cast<unsigned>(_link.read_prph(scd_txfact)),
+            static_cast<unsigned>(_link.read_prph(scd_queue_status_bits(0))),
+            static_cast<unsigned>(_link.read_prph(scd_queue_rdptr(0))),
+            static_cast<unsigned>(_link.read_prph(scd_queue_wrptr(0))),
+            static_cast<unsigned>(context[0]), static_cast<unsigned>(context[1]),
+            static_cast<unsigned>(_link.read(fh_mem_cbbc_queue(0))),
+            static_cast<unsigned>(_link.read_prph(scd_dram_base_addr)));
+        _link.release_nic_access();
         astia::log::flush();
     }
 
