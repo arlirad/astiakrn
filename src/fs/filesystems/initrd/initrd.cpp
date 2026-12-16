@@ -276,6 +276,12 @@ namespace astia::fs::filesystems {
     }
 
     void initrd_mount::clear() {
+        delete[] _readdir_entries;
+
+        _readdir_entries = nullptr;
+        _readdir_valid   = false;
+        _readdir_count   = 0;
+
         for (u32 i = 0; i < _count; ++i) {
             mm::heap::free(_entries[i].path);
         }
@@ -503,35 +509,62 @@ namespace astia::fs::filesystems {
             !bounded_name_length(path, path_length))
             return -EINVAL;
 
-        u64 ordinal = 0;
+        core::spinlock_guard guard(_readdir_lock);
 
-        for (u32 i = 0; i < _count; ++i) {
-            child_name_view candidate;
-
-            if (_entries[i].shadowed || !child_name(path, path_length, _entries[i].path,
-                                                    _entries[i].path_length, candidate))
-                continue;
-
-            if (ordinal++ != index)
-                continue;
-
-            if (candidate.length + 1 > capacity)
-                return -ENAMETOOLONG;
-
-            for (u32 j = 0; j < candidate.length; ++j) {
-                name[j] = candidate.name[j];
-            }
-
-            name[candidate.length] = '\0';
-            *type                  = candidate.type;
-
-            if (inode != nullptr)
-                *inode = 0;
-
-            return 1;
+        if (_readdir_entries == nullptr) {
+            _readdir_entries = new (std::nothrow) u32[_count];
+            if (_readdir_entries == nullptr)
+                return -ENOMEM;
         }
 
-        return 0;
+        if (!_readdir_valid || _readdir_path_length != path_length ||
+            !names_equal(_readdir_path, _readdir_path_length, path, path_length)) {
+            _readdir_count = 0;
+
+            for (u32 i = 0; i < _count; ++i) {
+                child_name_view candidate;
+
+                if (_entries[i].shadowed ||
+                    !child_name(path, path_length, _entries[i].path,
+                                _entries[i].path_length, candidate))
+                    continue;
+
+                _readdir_entries[_readdir_count++] = i;
+            }
+
+            for (u32 i = 0; i < path_length; ++i) {
+                _readdir_path[i] = path[i];
+            }
+
+            _readdir_path[path_length] = '\0';
+            _readdir_path_length       = path_length;
+            _readdir_valid             = true;
+        }
+
+        if (index >= _readdir_count)
+            return 0;
+
+        const entry& target = _entries[_readdir_entries[index]];
+
+        child_name_view candidate;
+
+        if (!child_name(path, path_length, target.path, target.path_length, candidate))
+            return 0;
+
+        if (candidate.length + 1 > capacity)
+            return -ENAMETOOLONG;
+
+        for (u32 j = 0; j < candidate.length; ++j) {
+            name[j] = candidate.name[j];
+        }
+
+        name[candidate.length] = '\0';
+        *type                  = candidate.type;
+
+        if (inode != nullptr)
+            *inode = 0;
+
+        return 1;
     }
 
     bool initrd_filesystem::attach(const initrd::archive& archive) {
