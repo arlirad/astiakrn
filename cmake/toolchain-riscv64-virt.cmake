@@ -5,8 +5,9 @@
 # The x86 target keeps using the host/default toolchain.
 
 set(ASTIA_PORT_ARCH riscv64)
-set(ASTIA_PORT_TRIPLE riscv64-unknown-elf)
-set(ASTIA_PORT_MACHINE_FLAGS
+set(ASTIA_TRIPLE riscv64-unknown-elf)
+set(ASTIA_CPU_FLAGS
         "-march=rv64imac_zicsr_zifencei_zicntr -mabi=lp64 -mcmodel=medany -msmall-data-limit=0")
+set(ASTIA_ENDIAN little)
 
 include(${CMAKE_CURRENT_LIST_DIR}/toolchain-port-common.cmake)
