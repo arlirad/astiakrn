@@ -1002,6 +1002,10 @@ namespace astia::proc {
             _exit_status = process_exit_requested() ? _requested_exit_status : status;
         }
 
+        // Orphans fall to init.  A child of a dying process would otherwise
+        // stay a zombie forever, since the parent can no longer wait for it.
+        reparent_children();
+
         bool discard_status = false;
 
         if (auto parent = retain_process(_parent_pid)) {
@@ -1077,6 +1081,30 @@ namespace astia::proc {
         notify_parent_of_state_change(info);
 
         return false;
+    }
+
+    void process::reparent_children() {
+        const pid_t init_pid = pid_from_raw(1);
+
+        if (_pid == init_pid)
+            return;
+
+        mm::shptr<process> init = retain_process(init_pid);
+        if (!init)
+            return;
+
+        for_each_child([&](const mm::shptr<process>& child) {
+            if (!child || child.get() == this)
+                return;
+
+            child->_parent_pid = init_pid;
+
+            (void) init->add_child(child);
+            remove_child(child->pid());
+        });
+
+        // A waitpid(-1) blocked in init must rescan for the new children.
+        init->wake_waiters();
     }
 
     void process::notify_parent_of_state_change(signal_info info) {
