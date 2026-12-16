@@ -50,18 +50,18 @@ set(ASTIA_TEST_FIXTURES_DIR "${CMAKE_CURRENT_BINARY_DIR}/tests/fixtures" CACHE I
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-exceptions -fno-rtti -Wall -Wextra -pedantic")
+
 # -mgeneral-regs-only: the kernel never uses SSE even though it is
 # enabled for userspace (init_gdt_tss sets CR4.OSFXSR so ring-3 code
 # may); kernel XMM codegen would have no state management behind it.
-# The flag is a GCC/Clang x86 option and is rejected by other targets
-# (for example ARMv7 and MIPS64), so probe it instead of forcing it.
+# Probing keeps the flag off targets whose compiler does not implement it
+# (for example Clang's ARMv7 and MIPS targets).
 include(CheckCXXCompilerFlag)
-check_cxx_compiler_flag(-mgeneral-regs-only ASTIA_HAS_GENERAL_REGS_ONLY)
-set(_astia_register_flags "")
-if (ASTIA_HAS_GENERAL_REGS_ONLY)
-    set(_astia_register_flags "-mgeneral-regs-only")
+check_cxx_compiler_flag("-mgeneral-regs-only" ASTIA_COMPILER_HAS_GENERAL_REGS_ONLY)
+if (ASTIA_COMPILER_HAS_GENERAL_REGS_ONLY)
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -mgeneral-regs-only")
 endif ()
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-exceptions -fno-rtti ${_astia_register_flags} -Wall -Wextra -pedantic")
 # operator new returns nullptr when the kernel heap is exhausted (the
 # standard one throws instead).  Clang otherwise assumes a successful
 # allocation and drops the null check before the array element constructors,
@@ -100,8 +100,8 @@ if (NOT CMAKE_BUILD_TYPE)
 endif ()
 
 # Architecture selection
-set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, mips64")
-set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 mips64)
+set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, mips, mips64")
+set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 mips mips64)
 
 # Platform/Boot selection (can be overridden)
 set(PLATFORM "virt" CACHE STRING "Target platform: virt, pc")
@@ -114,6 +114,12 @@ if (ARCH STREQUAL "aarch64")
         message(FATAL_ERROR
                 "Unsupported AArch64 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
                 "the supported AArch64 target is ARCH=aarch64, PLATFORM=virt, BOOT=virt")
+    endif ()
+elseif (ARCH STREQUAL "mips")
+    if (NOT PLATFORM STREQUAL "malta" OR NOT BOOT STREQUAL "malta")
+        message(FATAL_ERROR
+                "Unsupported MIPS kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
+                "the supported MIPS target is ARCH=mips, PLATFORM=malta, BOOT=malta")
     endif ()
 elseif (ARCH STREQUAL "mips64")
     if (NOT PLATFORM STREQUAL "malta" OR NOT BOOT STREQUAL "malta")
