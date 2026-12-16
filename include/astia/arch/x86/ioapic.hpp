@@ -52,7 +52,7 @@ namespace astia::arch::x86 {
         return {low, high};
     }
 
-    u32 ioapic_read(volatile u8* base, u32 reg);
+    u32  ioapic_read(volatile u8* base, u32 reg);
     void ioapic_write(volatile u8* base, u32 reg, u32 value);
 
     /// Number of redirection entries this IOAPIC implements (version

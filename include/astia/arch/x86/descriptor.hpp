@@ -29,11 +29,12 @@ namespace astia::arch::x86::descriptor {
         return static_cast<u8>((ring & 3u) << 5);
     }
 
-    inline constexpr u8 access_kernel_code = access_present | access_code_data |
-                                            access_executable | access_rw;
-    inline constexpr u8 access_kernel_data = access_present | access_code_data | access_rw;
-    inline constexpr u8 access_user_code = access_present | access_dpl(3) |
-                                          access_code_data | access_executable | access_rw;
+    inline constexpr u8 access_kernel_code =
+        access_present | access_code_data | access_executable | access_rw;
+    inline constexpr u8 access_kernel_data =
+        access_present | access_code_data | access_rw;
+    inline constexpr u8 access_user_code =
+        access_present | access_dpl(3) | access_code_data | access_executable | access_rw;
     inline constexpr u8 access_user_data =
         access_present | access_dpl(3) | access_code_data | access_rw;
 
