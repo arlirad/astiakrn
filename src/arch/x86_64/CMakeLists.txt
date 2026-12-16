@@ -61,6 +61,7 @@ target_include_directories(arch_x86_64 PUBLIC
 )
 
 target_link_libraries(arch_x86_64 PUBLIC
+        arch_x86_common
         libcore
         mm
         dev
