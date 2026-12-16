@@ -569,16 +569,16 @@ namespace astia::fat {
                                                   long*         error = nullptr,
                                                   core::cltoken token = {}) override;
         core::task<mm::shptr<fs::open_file>>
-        open_verified(const char* path, u32 flags, u64 inode,
-                      long* error = nullptr) override;
+        open_verified(const char* path, u32 flags, u64 inode, long* error = nullptr,
+                      core::cltoken token = {}) override;
         core::task<mm::shptr<fs::open_file>>
         open_creating(const char* path, u32 flags,
-                      const fs::creation_attributes& attributes,
-                      long*                          error = nullptr) override;
+                      const fs::creation_attributes& attributes, long* error = nullptr,
+                      core::cltoken token = {}) override;
         core::task<mm::shptr<fs::open_file>>
         open_creating_verified(const char* path, u32 flags, u64 inode,
                                const fs::creation_attributes& attributes,
-                               long*                          error = nullptr) override;
+                               long* error = nullptr, core::cltoken token = {}) override;
 
         mm::shptr<fs::open_file> open_sync(const char* path, u32 flags,
                                            long* error = nullptr) override;

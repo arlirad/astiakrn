@@ -151,16 +151,16 @@ namespace astia::ext4 {
                                                   long*         error = nullptr,
                                                   core::cltoken token = {}) override;
         core::task<mm::shptr<fs::open_file>>
-        open_verified(const char* path, u32 flags, u64 inode,
-                      long* error = nullptr) override;
+        open_verified(const char* path, u32 flags, u64 inode, long* error = nullptr,
+                      core::cltoken token = {}) override;
         core::task<mm::shptr<fs::open_file>>
         open_creating(const char* path, u32 flags,
-                      const fs::creation_attributes& attributes,
-                      long*                          error = nullptr) override;
+                      const fs::creation_attributes& attributes, long* error = nullptr,
+                      core::cltoken token = {}) override;
         core::task<mm::shptr<fs::open_file>>
         open_creating_verified(const char* path, u32 flags, u64 inode,
                                const fs::creation_attributes& attributes,
-                               long*                          error = nullptr) override;
+                               long* error = nullptr, core::cltoken token = {}) override;
 
         long read_file(const inode_record& node, void* buffer, u32 length, u64 offset);
         long write_file(inode_record& node, const void* buffer, u32 length, u64 offset);

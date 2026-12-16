@@ -178,17 +178,19 @@ namespace astia::fs {
         virtual core::task<long> symlink(const char* target, const char* path,
                                          const creation_attributes& attributes);
         ASTIA_NO_VPTR
-        virtual core::task<mm::shptr<open_file>>
-        open_verified(const char* path, u32 flags, u64 inode, long* error = nullptr);
+        virtual core::task<mm::shptr<open_file>> open_verified(const char* path,
+                                                               u32 flags, u64 inode,
+                                                               long* error = nullptr,
+                                                               core::cltoken token = {});
         ASTIA_NO_VPTR
         virtual core::task<mm::shptr<open_file>>
         open_creating(const char* path, u32 flags, const creation_attributes& attributes,
-                      long* error = nullptr);
+                      long* error = nullptr, core::cltoken token = {});
         ASTIA_NO_VPTR
         virtual core::task<mm::shptr<open_file>>
         open_creating_verified(const char* path, u32 flags, u64 inode,
                                const creation_attributes& attributes,
-                               long*                      error = nullptr);
+                               long* error = nullptr, core::cltoken token = {});
         ASTIA_NO_VPTR
         virtual core::task<long> rename(const char* old_path, const char* new_path);
         ASTIA_NO_VPTR
