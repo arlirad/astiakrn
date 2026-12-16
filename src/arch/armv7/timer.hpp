@@ -21,4 +21,10 @@ namespace astia::arch::armv7::timer {
 
     /// CNTP_CTL: mask and disable the physical timer interrupt.
     void disable_physical_interrupt();
+
+    /// CNTP_CVAL: absolute 64-bit compare value in counter ticks.
+    void set_physical_compare(u64 deadline);
+
+    /// CNTP_CVAL: the current absolute compare value.
+    u64 physical_compare();
 } // namespace astia::arch::armv7::timer
