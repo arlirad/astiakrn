@@ -17,6 +17,11 @@ namespace astia::mm::heap::detail {
         block* next;
         u32    magic; // identifies a live header for O(1) free
         bool   free;
+#if __SIZEOF_POINTER__ == 4
+        // 32-bit pointers make the header 20 bytes; pad to the 16-byte
+        // multiple the payload alignment contract requires.
+        u32 padding[3];
+#endif
     };
 
     static_assert(sizeof(block) % 16 == 0, "block header must keep 16-byte alignment");

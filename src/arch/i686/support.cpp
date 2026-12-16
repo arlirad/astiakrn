@@ -5,11 +5,14 @@
 // memcpy/memmove).  The kernel's normal libc provides them in the full
 // graph; the self-contained bring-up image links this minimal version
 // instead, exactly as the other 32-bit port does.
+//
+// The definitions are weak: the generic kernel graph links libcore's strong
+// ones, while the bring-up image (no libc) resolves to these.
 
 #include <astia/common.hpp>
 
 extern "C" {
-void* memset(void* destination, int value, astia::usz count) {
+__attribute__((weak)) void* memset(void* destination, int value, astia::usz count) {
     auto* bytes = static_cast<unsigned char*>(destination);
 
     for (astia::usz index = 0; index < count; ++index) {
@@ -19,7 +22,7 @@ void* memset(void* destination, int value, astia::usz count) {
     return destination;
 }
 
-void* memcpy(void* destination, const void* source, astia::usz count) {
+__attribute__((weak)) void* memcpy(void* destination, const void* source, astia::usz count) {
     auto*       to   = static_cast<unsigned char*>(destination);
     const auto* from = static_cast<const unsigned char*>(source);
 
@@ -30,7 +33,7 @@ void* memcpy(void* destination, const void* source, astia::usz count) {
     return destination;
 }
 
-void* memmove(void* destination, const void* source, astia::usz count) {
+__attribute__((weak)) void* memmove(void* destination, const void* source, astia::usz count) {
     auto*       to   = static_cast<unsigned char*>(destination);
     const auto* from = static_cast<const unsigned char*>(source);
 
@@ -48,7 +51,7 @@ void* memmove(void* destination, const void* source, astia::usz count) {
     return destination;
 }
 
-int memcmp(const void* first, const void* second, astia::usz count) {
+__attribute__((weak)) int memcmp(const void* first, const void* second, astia::usz count) {
     const auto* left  = static_cast<const unsigned char*>(first);
     const auto* right = static_cast<const unsigned char*>(second);
 
