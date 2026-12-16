@@ -31,9 +31,15 @@ namespace astia::plat::sparc_virt::timer {
 
     u32 limit_for_milliseconds(u32 milliseconds) {
         // One counter period is 500 ns, and the counter advances by
-        // 2^timer_period_shift per period.
-        const u32 periods = milliseconds * 1000000u / timer_period_ns;
+        // 2^timer_period_shift per period.  The product is 64-bit so the
+        // conversion itself cannot wrap; the limit register is 31 bits with
+        // the low shift bits fixed at zero, so longer intervals saturate.
+        constexpr u32 max_periods = limit_mask >> timer_period_shift;
+        const u32 periods = static_cast<u32>(
+            (static_cast<u64>(milliseconds) * 1000000u) / timer_period_ns);
 
-        return (periods & limit_mask) << timer_period_shift;
+        if (periods > max_periods) return max_periods << timer_period_shift;
+
+        return periods << timer_period_shift;
     }
 } // namespace astia::plat::sparc_virt::timer
