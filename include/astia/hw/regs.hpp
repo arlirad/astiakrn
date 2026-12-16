@@ -113,6 +113,24 @@ namespace astia::hw {
     /// Reference to one register of a mapped block: the wire wrapper does the
     /// byte order, the reference adds the field-level operations.  It holds
     /// only the pointer and is meant to be a temporary.
+    namespace detail {
+        /// Shared polled wait: `reader` is re-read on every iteration until
+        /// `mask` bits equal `value` or the iteration budget runs out.
+        template <typename T, typename Reader>
+        bool wait_register(Reader reader, T value, T mask, u32 spin_limit) {
+            for (u32 spins = 0; spins < spin_limit; ++spins) {
+                if ((reader() & mask) == (value & mask))
+                    return true;
+            }
+
+            return false;
+        }
+
+        /// Iteration budget for polled waits when a caller does not pass one.
+        /// Early-boot call sites should pass their own explicit limit.
+        inline constexpr u32 default_spin_limit = 1u << 20;
+    } // namespace detail
+
     template <typename Wire>
     class reg_ref {
         public:
@@ -128,6 +146,24 @@ namespace astia::hw {
             *_value = value;
 
             return *this;
+        }
+
+        /// Polled-only wait (sleep-free): spin until `mask` bits of the
+        /// register equal `value`.  The limit is in iterations because early
+        /// boot may have no armed timer, so this never depends on one.
+        /// Interrupt-driven waits are a later concern.  Returns false when the
+        /// limit expires.
+        bool wait_for(value_type value, value_type mask,
+                      u32 spin_limit = detail::default_spin_limit) const {
+            return detail::wait_register(
+                [this] { return static_cast<value_type>(*_value); }, value, mask,
+                spin_limit);
+        }
+
+        /// Polled-only wait: spin until every bit in `mask` is clear.
+        bool wait_while(value_type mask,
+                        u32        spin_limit = detail::default_spin_limit) const {
+            return wait_for(value_type{}, mask, spin_limit);
         }
 
         /// Batched update with operator<<: the first field reads once, the
@@ -240,6 +276,20 @@ namespace astia::hw {
                     Backend::write16(_port, value);
                 else
                     Backend::write32(_port, value);
+            }
+
+            /// Polled-only wait (sleep-free): spin until `mask` bits of the
+            /// port equal `value`, with the same iteration-budget contract as
+            /// reg_ref::wait_for.  Returns false when the limit expires.
+            bool wait_for(T value, T mask,
+                          u32 spin_limit = detail::default_spin_limit) const {
+                return detail::wait_register([this] { return static_cast<T>(*this); },
+                                             value, mask, spin_limit);
+            }
+
+            /// Polled-only wait: spin until every bit in `mask` is clear.
+            bool wait_while(T mask, u32 spin_limit = detail::default_spin_limit) const {
+                return wait_for(T{}, mask, spin_limit);
             }
 
             private:

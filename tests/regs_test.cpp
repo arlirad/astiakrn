@@ -93,5 +93,23 @@ int main() {
 
     assert(window.ref(word_reg) == 0x3134u);
 
+    // Polled register waits: the condition is re-read every iteration, and a
+    // condition that never holds returns false once the limit expires.
+    window.ref(word_reg) = 0x20u;
+
+    assert(window.ref(word_reg).wait_for(0x20u, 0x20u, 4));
+    assert(window.ref(word_reg).wait_for(0x30u, 0x30u, 4) == false);
+    assert(window.ref(word_reg).wait_while(0x10u, 4));
+    assert(window.ref(word_reg).wait_while(0x20u, 4) == false);
+
+    fake_pio::value = 0x20;
+
+    assert(pio[5].wait_for(0x20, 0x20, 4));
+
+    fake_pio::value = 0x00;
+
+    assert(pio[5].wait_while(0x20, 4));
+    assert(pio[5].wait_for(0x20, 0x20, 4) == false);
+
     return 0;
 }
