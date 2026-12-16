@@ -76,29 +76,31 @@ namespace astia::arch {
 
         /// The shared L1 is 1024 entries = 8 KiB, so the root allocation is
         /// two contiguous frames; every later allocation (L2 tables) is one.
-        u64 allocate_frame(void* context) {
+        u64 allocate_frame(void* context, u32 pages) {
             if (!astia::mm::kernel_frames().initialized())
                 return 0;
 
             auto* entry = static_cast<map_entry*>(context);
 
-            if (entry != nullptr && entry->root_frames == 0) {
-                const u64 frames =
-                    astia::mm::kernel_frames().alloc(2, astia::mm::frame_flags::zeroed);
+            if (entry != nullptr && entry->root_frames == 0 &&
+                pages == mips::root_pages) {
+                const u64 frames = astia::mm::kernel_frames().alloc(
+                    pages, astia::mm::frame_flags::zeroed);
 
                 if (frames == astia::mm::allocator::invalid_frame)
                     return 0;
 
                 entry->root_frame  = frames;
-                entry->root_frames = 2;
+                entry->root_frames = pages;
 
                 return frames;
             }
 
-            return astia::mm::kernel_frames().alloc(1, astia::mm::frame_flags::zeroed);
+            return astia::mm::kernel_frames().alloc(pages,
+                                                    astia::mm::frame_flags::zeroed);
         }
 
-        void release_frame(void* context, u64 physical) {
+        void release_frame(void* context, u64 physical, u32 pages) {
             if (physical == 0 || !astia::mm::kernel_frames().initialized())
                 return;
 
@@ -106,7 +108,7 @@ namespace astia::arch {
 
             if (entry != nullptr && entry->root_frame == physical &&
                 entry->root_frames != 0) {
-                astia::mm::kernel_frames().release(physical, entry->root_frames);
+                astia::mm::kernel_frames().release(physical, pages);
 
                 entry->root_frame  = 0;
                 entry->root_frames = 0;
@@ -114,7 +116,7 @@ namespace astia::arch {
                 return;
             }
 
-            astia::mm::kernel_frames().release(physical);
+            astia::mm::kernel_frames().release(physical, pages);
         }
 
         u32 tlb_entry_count() {
@@ -216,9 +218,9 @@ namespace astia::arch {
                 asids.release(entry.asid);
 
             if (entry.root_frames != 0)
-                release_frame(&entry, entry.root_frame);
+                release_frame(&entry, entry.root_frame, entry.root_frames);
             else
-                release_frame(nullptr, entry.table.root());
+                release_frame(nullptr, entry.table.root(), 1);
 
             entry = map_entry{};
         }
@@ -277,7 +279,7 @@ namespace astia::arch {
         }
 
         if (asid == 0) {
-            release_frame(nullptr, entry->table.root());
+            release_frame(nullptr, entry->table.root(), mips::root_pages);
             entry->used = false;
 
             return page_map{};
