@@ -26,7 +26,6 @@ if (NOT ASTIA_SPARC64_BINUTILS)
             NAMES sparc64-linux-gnu-ld
             HINTS
                 /home/tymk/Projects/_prg/tools/sparc-binutils/install-sparc64-linux-gnu/bin
-                /tmp/opencode/sparc64-binutils/install/bin
             DOC "GNU ld for SPARC64")
     if (NOT _astia_sparc64_ld)
         message(FATAL_ERROR
