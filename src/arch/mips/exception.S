@@ -24,8 +24,13 @@
 .global __mips_tlb_refill_vector
 .type __mips_tlb_refill_vector, @function
 __mips_tlb_refill_vector:
-    /* Placeholder until the shared TLB page_map lands: report a refill
-       through the general handler instead of silently resetting. */
+    /* Refill enters with EXL=0 (unlike the general vector), so mask
+       interrupts before the C dispatcher runs.  $k0 is kernel-reserved and
+       never allocated by the compiler. */
+    mfc0 $k0, $12, 0
+    ori $k0, $k0, 0x2
+    mtc0 $k0, $12, 0
+    ehb
     j __mips_exception_handler
     nop
 .size __mips_tlb_refill_vector, . - __mips_tlb_refill_vector
