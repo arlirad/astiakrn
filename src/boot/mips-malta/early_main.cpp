@@ -3,7 +3,7 @@
 #include "board.hpp"
 #include "cpu.hpp"
 #include "exception.hpp"
-#include "ns16550.hpp"
+#include "malta_uart.hpp"
 #include "timer.hpp"
 
 extern "C" volatile astia::u32 astia_mips_timer_ticks;
@@ -21,7 +21,7 @@ namespace {
 extern "C" void astia_mips_early_main(astia::u32 argc, char** argv, char** envp) {
     using namespace astia::arch::mips;
 
-    ns16550_uart console = ns16550_uart::probe();
+    malta_console console = malta_console::probe();
 
     console.initialize();
 

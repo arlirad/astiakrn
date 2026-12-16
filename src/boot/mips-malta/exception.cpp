@@ -3,7 +3,7 @@
 #include "board.hpp"
 #include "cpu.hpp"
 #include "exception.hpp"
-#include "ns16550.hpp"
+#include "malta_uart.hpp"
 #include "timer.hpp"
 
 extern "C" volatile astia::u32 astia_mips_timer_ticks = 0;
@@ -16,15 +16,15 @@ namespace {
     u64  console_base  = 0;
     bool console_ready = false;
 
-    ns16550_uart ensure_console() {
+    malta_console ensure_console() {
         if (!console_ready) {
-            ns16550_uart probed = ns16550_uart::probe();
+            malta_console probed = malta_console::probe();
             probed.initialize();
             console_base  = probed.base();
             console_ready = true;
         }
 
-        return ns16550_uart{console_base};
+        return malta_console{console_base};
     }
 
     [[noreturn]] void halt() {
@@ -39,7 +39,7 @@ namespace {
         const u32 tick  = astia_mips_timer_ticks;
         const u32 count = cpu::read_count();
 
-        ns16550_uart console = ensure_console();
+        malta_console console = ensure_console();
         console.write("irq: timer=0x");
         console.write_hex(7u, 8);
         console.write(" tick=0x");
@@ -52,7 +52,7 @@ namespace {
     }
 
     [[noreturn]] void fatal(const exception::exception_frame& frame, u32 code) {
-        ns16550_uart console = ensure_console();
+        malta_console console = ensure_console();
         console.write("exception: FATAL code=0x");
         console.write_hex(code, 8);
         console.write(" epc=0x");
@@ -81,7 +81,7 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::mips::exception::exce
     }
 
     if (code == exception_code_syscall) {
-        ns16550_uart console = ensure_console();
+        malta_console console = ensure_console();
         console.write("exception: code=0x");
         console.write_hex(code, 8);
         console.write(" epc=0x");
