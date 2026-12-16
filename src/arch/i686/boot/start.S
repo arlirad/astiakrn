@@ -18,9 +18,9 @@
 .set MULTIBOOT_HEADER_CHECKSUM, -(MULTIBOOT_HEADER_MAGIC + MULTIBOOT_HEADER_FLAGS)
 
 /* The header must sit in the first 8192 bytes of the file and be 4-byte
- * aligned; it is the first thing in .text.boot, which the shared linker
- * layout places at the start of .text. */
-.section .text.boot, "ax"
+ * aligned; the shared linker layout places .boot.header (which keeps
+ * .multiboot) at the image start. */
+.section .multiboot, "a"
 .align 4
 .global multiboot_header
 multiboot_header:
@@ -28,6 +28,7 @@ multiboot_header:
     .long MULTIBOOT_HEADER_FLAGS
     .long MULTIBOOT_HEADER_CHECKSUM
 
+.section .text.boot, "ax"
 .code32
 .global _start
 .type _start, @function
