@@ -1,7 +1,12 @@
 #include "pl011.hpp"
 
+#include <astia/hw/regs.hpp>
+
 namespace astia::hw::pl011 {
     namespace {
+        // The PL011 register block is accessed as 32-bit words.  Both ARM
+        // ports are little-endian; a big-endian consumer would supply its own
+        // wire type instead of core::le.
         constexpr u32 data_register             = 0x00;
         constexpr u32 integer_baud_register     = 0x24;
         constexpr u32 fractional_baud_register  = 0x28;
@@ -71,20 +76,13 @@ namespace astia::hw::pl011 {
     }
 
     bool pl011_uart::write_byte(u8 value) const {
-        auto* flags = reinterpret_cast<volatile u32*>(base_ + flags_register);
+        regs registers{reinterpret_cast<volatile void*>(base_)};
 
-        u32 spins = 0;
-
-        while ((*flags & transmit_full) != 0 && spins < transmit_spin_limit) {
-            ++spins;
-        }
-
-        if (spins == transmit_spin_limit)
+        if (!registers.ref(reg<flags_register, core::le<u32>>{})
+                 .wait_while(transmit_full, transmit_spin_limit))
             return false;
 
-        auto* data = reinterpret_cast<volatile u32*>(base_ + data_register);
-
-        *data = static_cast<u32>(value);
+        registers.ref(reg<data_register, core::le<u32>>{}) = static_cast<u32>(value);
 
         return true;
     }

@@ -1909,6 +1909,17 @@ astia_add_arena_test(astia_string_test
         support/interrupts_host.cpp
 )
 
+# path_index scopes names by parent id: equal names under different
+# prefixes are different keys and must never match each other.
+astia_add_arena_test(astia_path_index_test
+        path_index_test.cpp
+        ${ASTIA_HEAP_SOURCES}
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/placement_new.cpp
+        support/arena.cpp
+        support/interrupts_host.cpp
+)
+
 # Path resolution uses heap-backed scratch so its frame fits the kernel's
 # 16 KiB boot/thread stacks even at PATH_MAX=4096.
 astia_add_arena_test(astia_path_service_test
