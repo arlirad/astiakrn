@@ -52,6 +52,17 @@ namespace astia::dev {
             return *this;
         }
 
+        // The io_target implementation: this file owns the queue its
+        // requests park in.  The base file keeps one for the classes that
+        // have not migrated yet.
+        io::request_queue& pending() override {
+            return _target_pending;
+        }
+
+        void service_ready() override {
+            _target_pending.service();
+        }
+
         optional<fs::syncable&> as_syncable() override {
             return *this;
         }
@@ -134,7 +145,8 @@ namespace astia::dev {
         mutable u64                quiescence_generation_ = 0;
         mutable bool               detached_              = false;
         void*                      image_hold_            = nullptr;
-        void (*image_release_)(void*)                     = nullptr;
+        io::request_queue          _target_pending{*this};
+        void (*image_release_)(void*) = nullptr;
 
         device* device_instance() const {
             return owner_ ? owner_.get() : borrowed_;
