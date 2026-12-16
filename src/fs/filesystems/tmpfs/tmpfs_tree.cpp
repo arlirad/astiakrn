@@ -101,8 +101,13 @@ namespace astia::fs::filesystems {
             const entry* child = nullptr;
 
             if (!_index.empty() &&
-                _index.find(current->self, component, name_length(component), value))
+                _index.find(current->self, component, name_length(component), value)) {
+#if __STDC_HOSTED__
+                fprintf(stderr, "TRACE lookup parent=%u name=%s -> %u\n", current->self,
+                        component, value);
+#endif
                 child = &node(value);
+            }
             else
                 // A miss (or an index not built yet) falls back to the list
                 // so a lookup never invents an ENOENT.
@@ -175,8 +180,14 @@ namespace astia::fs::filesystems {
         child.parent       = parent.self;
         child.next_sibling = no_node;
 
-        (void) _index.insert(parent.self, child.name, name_length(child.name),
-                             child.self);
+        const bool stored =
+            _index.insert(parent.self, child.name, name_length(child.name), child.self);
+#if __STDC_HOSTED__
+        fprintf(stderr, "TRACE attach parent=%u name=%s child=%u ok=%d\n", parent.self,
+                child.name, child.self, stored ? 1 : 0);
+#else
+        (void) stored;
+#endif
 
         if (parent.last_child == no_node)
             parent.first_child = child.self;
@@ -189,8 +200,15 @@ namespace astia::fs::filesystems {
     void tmpfs_mount::detach_locked(entry& child) {
         entry& parent = child.parent == no_node ? root_locked() : node(child.parent);
 
-        if (child.parent != no_node)
-            (void) _index.erase(child.parent, child.name, name_length(child.name));
+        // attach_locked() keyed the child by parent.self, which is also the
+        // prefix for children of the mount root (child.parent == no_node).
+        const bool erased = _index.erase(parent.self, child.name, name_length(child.name));
+#if __STDC_HOSTED__
+        fprintf(stderr, "TRACE detach parent=%u name=%s erased=%d\n", parent.self,
+                child.name, erased ? 1 : 0);
+#else
+        (void) erased;
+#endif
 
         entry* previous = nullptr;
 
