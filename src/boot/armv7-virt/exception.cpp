@@ -62,16 +62,16 @@ extern "C" void armv7_exception_report(astia::u32 kind, astia::u32 address) {
 }
 
 // Runs on the supervisor stack with the interrupted context saved at `frame`:
-// fourteen words of r0-r12+lr pushed by the stub, then the SRSDB pair (the
-// interrupted pc and cpsr).  The vector stub returns through RFEIA after this
-// function returns.
+// r0-r12, lr, the captured user sp/lr, then the SRSDB pair (the interrupted pc
+// and cpsr).  The vector stub returns through RFEIA after this function
+// returns.
 extern "C" void armv7_svc_dispatch(astia::u32* frame) {
     astia::plat::armv7_virt::pl011_uart console{astia::plat::armv7_virt::pl011_base};
 
     console.initialize(static_cast<astia::u32>(astia::plat::armv7_virt::pl011_clock));
 
-    const astia::u32 return_address = frame[14];
-    const astia::u32 saved_spsr     = frame[15];
+    const astia::u32 return_address = frame[16];
+    const astia::u32 saved_spsr     = frame[17];
 
     // The SVC immediate lives in the low 24 bits of the calling instruction.
     const auto* instruction    = reinterpret_cast<const astia::u32*>(return_address - 4);
