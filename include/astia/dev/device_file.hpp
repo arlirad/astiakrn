@@ -48,6 +48,10 @@ namespace astia::dev {
             return *this;
         }
 
+        optional<io::io_target&> as_io_target() override {
+            return *this;
+        }
+
         optional<fs::syncable&> as_syncable() override {
             return *this;
         }
