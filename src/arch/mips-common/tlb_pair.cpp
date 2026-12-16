@@ -17,6 +17,15 @@ namespace astia::arch::mips {
         used_        = 0;
         next_victim_ = wired;
 
+        // Adopt whatever is already live: the refill handler may install
+        // entries before this allocator exists.
+        for (u32 index = wired_; index < backend_.entry_count; ++index) {
+            const tlb_entry entry = backend_.read(index);
+
+            if (entry.even_valid || entry.odd_valid)
+                used_ |= 1ull << index;
+        }
+
         return true;
     }
 
