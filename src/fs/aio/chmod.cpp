@@ -17,6 +17,10 @@ namespace astia::io::aio::operations {
         u32 permissions() const {
             return aux();
         }
+
+        u32 flags() const {
+            return op_flags();
+        }
     };
 
     struct chmod : handler<chmod, opcode::chmod, chmod_view> {
@@ -65,8 +69,11 @@ namespace astia::io::aio::operations {
 
             char resolved[fs::path_max];
 
-            auto resolved_result = co_await resolve_at(current, view.fd_or_dirfd(), path,
-                                                       resolved, sizeof resolved, true);
+            const bool follow_final = (view.flags() & STATX_NOFOLLOW) == 0;
+
+            auto resolved_result =
+                co_await resolve_at(current, view.fd_or_dirfd(), path, resolved,
+                                    sizeof resolved, follow_final);
 
             const long resolve_rc =
                 resolved_result ? resolved_result.value
