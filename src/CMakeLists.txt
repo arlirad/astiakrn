@@ -14,6 +14,7 @@ function(astia_configure_kernel target)
     target_link_libraries(${target} PRIVATE ${_astia_kernel_libs})
     target_link_options(${target} PRIVATE
             -T ${ASTIA_LINKER_SCRIPT}
+            -L ${ASTIA_KERNEL_SOURCE_DIR}/cmake/linker
     )
 endfunction()
 
@@ -41,8 +42,63 @@ if (ARCH STREQUAL "sparc64")
     return()
 endif ()
 
+if (ARCH STREQUAL "armv7")
+    add_subdirectory(lib)
+    add_subdirectory(arch)
+    add_subdirectory(plat/armv7-virt)
+    add_subdirectory(boot/armv7-virt)
+    return()
+endif ()
+
+if (ARCH STREQUAL "i686")
+    add_subdirectory(arch)
+    add_subdirectory(plat/i686-pc)
+    add_subdirectory(boot/i686-pc)
+    return()
+endif ()
+
+if (ARCH STREQUAL "mips")
+    add_subdirectory(arch)
+    add_subdirectory(plat/mips-malta)
+    add_subdirectory(boot/mips-malta)
+    return()
+endif ()
+
+if (ARCH STREQUAL "mips64")
+    add_subdirectory(lib)
+    add_subdirectory(arch)
+    add_subdirectory(plat/malta)
+    add_subdirectory(boot/malta)
+    return()
+endif ()
+
+if (ARCH STREQUAL "ppc")
+    add_subdirectory(lib)
+    add_subdirectory(arch)
+    add_subdirectory(plat/ppc-e500)
+    add_subdirectory(boot/ppc-virt)
+    return()
+endif ()
+
+if (ARCH STREQUAL "riscv64")
+    add_subdirectory(lib)
+    add_subdirectory(arch)
+    add_subdirectory(plat/riscv64-virt)
+    add_subdirectory(boot/riscv64-virt)
+    return()
+endif ()
+
+if (ARCH STREQUAL "sparc")
+    add_subdirectory(lib)
+    add_subdirectory(arch)
+    add_subdirectory(plat/sparc-sun4m)
+    add_subdirectory(boot/sparc-sun4m)
+    return()
+endif ()
+
 if (ARCH STREQUAL "aarch64")
     add_subdirectory(lib)
+    add_subdirectory(hw/serial)
     add_subdirectory(arch)
     add_subdirectory(dbg)
     add_subdirectory(plat/aarch64-virt)
@@ -72,6 +128,7 @@ if (ARCH STREQUAL "aarch64")
     add_subdirectory(hw)
     add_subdirectory(gfx)
     add_subdirectory(dev)
+    add_subdirectory(input)
     add_subdirectory(log)
     add_subdirectory(initrd)
     add_subdirectory(mod)
@@ -94,6 +151,7 @@ if (ARCH STREQUAL "aarch64")
             hw
             gfx
             dev
+            input
             log
             elf
             initrd
@@ -132,6 +190,7 @@ add_subdirectory(util)
 add_subdirectory(hw)
 add_subdirectory(gfx)
 add_subdirectory(dev)
+add_subdirectory(input)
 add_subdirectory(log)
 add_subdirectory(initrd)
 add_subdirectory(mod)
@@ -157,6 +216,7 @@ set(_astia_kernel_libs
         hw
         gfx
         dev
+        input
         log
         elf
         initrd

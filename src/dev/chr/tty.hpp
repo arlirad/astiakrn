@@ -125,6 +125,9 @@ namespace astia::dev {
         /// which fails the TCSETS).  A driver that can only run at one
         /// rate accepts exactly that one.
         virtual long tty_speed(speed_t speed);
+        /// Fill the size TIOCGWINSZ reports.  The base has no display and
+        /// keeps the classic 24x80; display-backed terminals override it.
+        virtual void tty_window_size(struct winsize& size) const;
         virtual bool tty_putc(u8 byte) = 0;
 
         /// Push output buffered by the driver after a write batch.

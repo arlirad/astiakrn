@@ -108,6 +108,29 @@ namespace astia::fs::filesystems {
         u32                    _whiteout_count    = 0;
         u32                    _whiteout_capacity = 0;
         mutable core::spinlock _whiteout_lock;
+
+        /// One-directory readdir cache: the merged listing is built once and
+        /// then served by index.  Every namespace mutation invalidates it.
+        struct cached_entry {
+            u32       offset = 0;
+            u32       length = 0;
+            file_type type   = directory_unknown;
+            u64       inode  = 0;
+        };
+
+        core::spinlock _readdir_lock;
+        char           _readdir_path[path_max]{};
+        bool           _readdir_valid          = false;
+        cached_entry*  _readdir_entries        = nullptr;
+        u32            _readdir_count          = 0;
+        u32            _readdir_capacity       = 0;
+        char*          _readdir_names          = nullptr;
+        u32            _readdir_names_used     = 0;
+        u32            _readdir_names_capacity = 0;
+
+        void invalidate_readdir();
+        long append_readdir_entry(const char* name, file_type type, u64 inode);
+        long build_readdir(const char* path);
     };
 
     class overlay_filesystem final : public filesystem {

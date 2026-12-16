@@ -42,9 +42,19 @@ namespace astia::arch {
 } // namespace astia::arch
 
 namespace astia::core::detail {
-    bool arm_timer_callback(void* owner, void (*callback)(void*), u64 ticks) {
-        if (owner == nullptr || callback == nullptr || ticks == 0)
+    bool arm_timer_callback(void* owner, void (*callback)(void*), u64 nanoseconds) {
+        if (owner == nullptr || callback == nullptr || nanoseconds == 0)
             return false;
+
+        // The host timer counts milliseconds (timer_hz() == 1000); the
+        // callback API takes nanoseconds.
+        const u32 hz          = arch::timer_hz();
+        const u64 ns_per_tick = hz == 0 ? 1 : 1000000000ull / hz;
+
+        u64 ticks = (nanoseconds + ns_per_tick - 1) / ns_per_tick;
+
+        if (ticks == 0)
+            ticks = 1;
 
         for (auto& entry : test_timer::entries) {
             if (entry.used)
@@ -75,6 +85,12 @@ namespace astia::core::detail {
         }
 
         return false;
+    }
+
+    bool quiesce_timer(void* owner) {
+        // Host callbacks run synchronously from timer_advance(), so disarming
+        // is enough: no callback can be running concurrently.
+        return disarm_timer(owner);
     }
 } // namespace astia::core::detail
 

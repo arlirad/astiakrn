@@ -187,16 +187,16 @@ namespace astia::fs {
     }
 
     core::task<long> resolve_path_from(const char* root, const char* path, char* buffer,
-                                       u32 capacity, bool follow_final) {
+                                       u32 capacity, bool follow_final, core::cltoken) {
         co_return resolve_path_from_sync(root, path, buffer, capacity, follow_final);
     }
 
     core::task<long> resolve_path(const char* path, char* buffer, u32 capacity,
-                                  bool follow_final) {
+                                  bool follow_final, core::cltoken) {
         co_return resolve_path_from_sync("/", path, buffer, capacity, follow_final);
     }
 
-    core::task<file_type> node_type(const char* path) {
+    core::task<file_type> node_type(const char* path, core::cltoken) {
         co_return node_type_sync(path);
     }
 

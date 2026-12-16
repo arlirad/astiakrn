@@ -1,20 +1,27 @@
 /*
- * Shared section layout for the architecture ports.
+ * Shared section layout for Astia's ports.
  *
  * A per-architecture script sets the target format, the entry symbol and the
  * tunables, then includes this file:
  *
- *   OUTPUT_FORMAT(elf32-littlearm)
- *   OUTPUT_ARCH(arm)
+ *   OUTPUT_ARCH(aarch64)
  *   ENTRY(_start)
- *   KERNEL_BASE  = 0x40200000;
- *   STACK_SIZE   = 0x10000;
- *   VECTOR_ALIGN = 32;
+ *   KERNEL_BASE  = 0x40400000;
+ *   STACK_SIZE   = 0x20000;
+ *   VECTOR_ALIGN = 2048;
  *   INCLUDE port-common.ld
  *
- * The including script is passed with -T; add -L <this directory> so the
- * linker resolves the INCLUDE.
+ * OUTPUT_FORMAT is optional: per-arch scripts should omit it when lld rejects
+ * the format (MIPS is the reference case).  The including script is passed
+ * with -T; add -L <this directory> so the linker resolves the INCLUDE.
+ *
+ * KERNEL_BASE, STACK_SIZE and VECTOR_ALIGN are overridable; the defaults below
+ * keep a minimal per-arch script working.
  */
+
+KERNEL_BASE  = DEFINED(KERNEL_BASE)  ? KERNEL_BASE  : 0x40400000;
+STACK_SIZE   = DEFINED(STACK_SIZE)   ? STACK_SIZE   : 0x20000;
+VECTOR_ALIGN = DEFINED(VECTOR_ALIGN) ? VECTOR_ALIGN : 2048;
 
 PHDRS
 {
@@ -29,12 +36,22 @@ SECTIONS
     __image_start = .;
     __kernel_start = .;
 
+    /* Boot header first: Multiboot1 requires it in the first 8 KiB of the
+       image.  Ports without one leave this empty. */
+    .boot.header : ALIGN(4)
+    {
+        KEEP(*(.multiboot))
+        KEEP(*(.boot.header))
+    } :text
+
     /* Each permission group starts on its own page so the boot map can give
        text, rodata, and data different protections. */
     .text : ALIGN(4096)
     {
         __text_start = .;
         KEEP(*(.text.boot))
+        . = ALIGN(VECTOR_ALIGN);
+        KEEP(*(.text.trap))
         . = ALIGN(VECTOR_ALIGN);
         KEEP(*(.vectors))
         *(.text .text.*)
@@ -45,6 +62,7 @@ SECTIONS
     {
         __rodata_start = .;
         *(.rodata .rodata.*)
+        *(.srodata .srodata.*)
     } :rodata
 
     /* Fixed module-symbol table, filled by generate_module_symbols.py after
@@ -70,12 +88,17 @@ SECTIONS
     .data : ALIGN(4096)
     {
         __data_start = .;
+        /* RISC-V small-data anchor; unused on other ports. */
+        PROVIDE(__global_pointer$ = . + 0x800);
+        *(.sdata .sdata.*)
         *(.data .data.*)
+        __data_end = .;
     } :data
 
     .bss (NOLOAD) : ALIGN(16)
     {
         __bss_start = .;
+        *(.sbss .sbss.*)
         *(.bss .bss.*)
         *(COMMON)
         . = ALIGN(16);
@@ -96,6 +119,10 @@ SECTIONS
         *(.ARM.exidx .ARM.exidx.*)
         *(.ARM.extab .ARM.extab.*)
         *(.ARM.attributes)
+        *(.riscv.attributes)
+        *(.MIPS.abiflags)
+        *(.MIPS.options)
+        *(.reginfo)
         *(.interp)
         *(.dynamic)
         *(.dynsym)

@@ -4,12 +4,22 @@
 #include <astia/fs.hpp>
 
 #include "../../../sys/aio.hpp"
+#include "virtual_terminal.hpp"
 
 namespace astia::dev {
     long virtual_tty::write(const void* buf, u32 len, u64 off) {
         return (_backend != nullptr || console_backend_available())
                    ? tty::write(buf, len, off)
                    : -ENODEV;
+    }
+
+    long virtual_tty::ioctl(u64 request, void* argp, usz size) {
+        const long result = virtual_terminal_ioctl(request, argp, size);
+
+        if (result != -ENOTTY)
+            return result;
+
+        return tty::ioctl(request, argp, size);
     }
 
     u32 virtual_tty::poll(u32 events, u32 flags) {
@@ -61,5 +71,22 @@ namespace astia::dev {
 
     long virtual_tty::tty_speed(speed_t speed) {
         return speed <= B115200 ? 0 : -EINVAL;
+    }
+
+    void virtual_tty::tty_window_size(struct winsize& size) const {
+        u32 columns = 0;
+        u32 rows    = 0;
+
+        if (_backend != nullptr && _backend->window_size(columns, rows) &&
+            columns <= 0xffff && rows <= 0xffff) {
+            size.ws_row    = static_cast<unsigned short>(rows);
+            size.ws_col    = static_cast<unsigned short>(columns);
+            size.ws_xpixel = 0;
+            size.ws_ypixel = 0;
+
+            return;
+        }
+
+        tty::tty_window_size(size);
     }
 } // namespace astia::dev

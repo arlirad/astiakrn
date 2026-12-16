@@ -65,11 +65,12 @@ namespace astia::fs {
             return {};
         }
 
-        /// The asynchronous submission seam.  Every node exposes it while
-        /// the request plumbing still lives here; a class that migrates
-        /// narrows this and owns its own io_target implementation.
+        /// The asynchronous submission seam.  Only endpoints that actually
+        /// park requests expose it; the base request plumbing stays here for
+        /// the synchronous paths until each class migrates its own state into
+        /// an io_target implementation.
         virtual optional<io::io_target&> as_io_target() {
-            return *this;
+            return {};
         }
 
         virtual long submit(io::request& request);
@@ -108,8 +109,11 @@ namespace astia::fs {
         virtual u64             mtime_sec() const;
         virtual u64             mtime_nsec() const;
         virtual long            touch(const file_timestamps& times);
-        virtual void            duplicate(u32 flags);
-        virtual void            close(u32 flags);
+        /// Mark the access time for update after the node was read, listed
+        /// or mapped.  A backend that keeps no timestamps ignores it.
+        virtual long accessed();
+        virtual void duplicate(u32 flags);
+        virtual void close(u32 flags);
 
         /// Coroutine metadata mutators (appended after the legacy sync
         /// slots).  A storage backend parks the inode update; the default
@@ -183,11 +187,11 @@ namespace astia::fs {
         /// the backend through `io::request::call_context()`.
         core::task<i64> submit_readv(span<const buffer> buffers, u64 offset,
                                      core::cltoken token, bool nonblock,
-                                     bool include_empty = false);
+                                     bool include_empty = false, bool uncached = false);
         core::task<i64> submit_writev(span<const buffer> buffers, u64 offset,
                                       core::cltoken token, bool nonblock,
-                                      const void* call_context  = nullptr,
-                                      bool        include_empty = false);
+                                      const void* call_context = nullptr,
+                                      bool include_empty = false, bool uncached = false);
 
         private:
         io::request_queue      _pending{*this};
@@ -203,8 +207,10 @@ namespace astia::fs {
     /// directly, without going through a file contract.
     core::task<i64> submit_read_batch(file& node, span<const buffer_at> entries,
                                       core::cltoken token, bool nonblock,
-                                      const void* call_context = nullptr);
+                                      const void* call_context = nullptr,
+                                      bool        uncached     = false);
     core::task<i64> submit_write_batch(file& node, span<const buffer_at> entries,
                                        core::cltoken token, bool nonblock,
-                                       const void* call_context = nullptr);
+                                       const void* call_context = nullptr,
+                                       bool        uncached     = false);
 } // namespace astia::fs

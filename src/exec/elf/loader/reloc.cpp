@@ -179,7 +179,32 @@ namespace astia::elf::loader {
         // to read-only executable once relocations are done.
         constexpr u64 permission_page = 4096;
 
-        void* sec_base_storage[max_sections] = {};
+        // Per-section base table, sized by the image instead of a fixed cap:
+        // a large module must not overflow the kernel stack.  It comes from
+        // the same map/unmap contract as the image block itself.
+        const usz sec_base_bytes = static_cast<usz>(v.shnum) * sizeof(void*);
+
+        void* sec_base_raw = e.map(e.ctx, 0, sec_base_bytes, alignof(void*), false);
+
+        if (sec_base_raw == nullptr)
+            return false;
+
+        struct section_base_table {
+            const env& environment;
+            void*      address;
+            usz        size;
+
+            ~section_base_table() {
+                if (address != nullptr)
+                    environment.unmap(environment.ctx, address, size);
+            }
+        } sec_base_guard{e, sec_base_raw, sec_base_bytes};
+
+        void** const sec_base_storage = static_cast<void**>(sec_base_raw);
+
+        for (usz i = 0; i < v.shnum; ++i) {
+            sec_base_storage[i] = nullptr;
+        }
 
         u64  offset    = 0;
         u64  max_align = 1;

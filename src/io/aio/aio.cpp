@@ -3,6 +3,7 @@
 #include <astia/api/errno.h>
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/spinlock_guard.hpp>
+#include <astia/arch/timer.hpp>
 #include <astia/atomic.hpp>
 #include <astia/core/spinlock.hpp>
 
@@ -61,10 +62,10 @@ namespace astia::io::aio {
     long io_submit(astia_rings* ring, u32 to_submit) {
         io_process_deferred_ready();
 
-        ring_guard pool_guard(g_ring_pool_lock);
-        ring_slot* slot = slot_of(ring);
+        ring_guard           pool_guard(g_ring_pool_lock);
+        mm::shptr<ring_slot> slot = slot_of(ring);
 
-        if (slot == nullptr || !ring_layout_ok(*slot, ring))
+        if (!slot || !ring_layout_ok(*slot, ring))
             return -EINVAL;
 
         ring_guard ring_lock_guard(slot->lock);
@@ -113,7 +114,11 @@ namespace astia::io::aio {
         // and exceed the 16 KiB stack budget.
         parked_cleanup& cleanup = slot->cleanup;
 
-        reap_completed(*slot, cleanup);
+        // No parked operation anywhere means the 64-slot detach walk has
+        // nothing to release.
+        if (ring::parked_total.load(astia::memory_order::acquire) != 0)
+            reap_completed(*slot, cleanup);
+
         cq_retrigger(*slot);
 
         ring_lock_guard.unlock();
@@ -123,10 +128,10 @@ namespace astia::io::aio {
     }
 
     bool io_allow_kernel_buffers(astia_rings* ring) {
-        ring_guard pool_guard(g_ring_pool_lock);
-        ring_slot* slot = slot_of(ring);
+        ring_guard           pool_guard(g_ring_pool_lock);
+        mm::shptr<ring_slot> slot = slot_of(ring);
 
-        if (slot == nullptr || slot->owner.get() != proc::current_process())
+        if (!slot || slot->owner.get() != proc::current_process())
             return false;
 
         ring_guard ring_lock_guard(slot->lock);
@@ -167,10 +172,10 @@ namespace astia::io::aio {
                 if (!indexed[i][p])
                     continue;
 
-                ring_guard pool_guard(g_ring_pool_lock);
-                ring_slot* slot_ptr = g_slots[i];
+                ring_guard           pool_guard(g_ring_pool_lock);
+                mm::shptr<ring_slot> slot_ptr = ring::slot_at(i);
 
-                if (slot_ptr == nullptr || !slot_ptr->used)
+                if (!slot_ptr || !slot_ptr->used)
                     continue;
 
                 ring_slot& slot = *slot_ptr;
@@ -200,10 +205,10 @@ namespace astia::io::aio {
         /// slot down from task context.
         void reclaim_detached_slots() {
             for (u32 i = 0; i < kernel_ring_slot_count; ++i) {
-                ring_guard pool_guard(g_ring_pool_lock);
-                ring_slot* slot = g_slots[i];
+                ring_guard           pool_guard(g_ring_pool_lock);
+                mm::shptr<ring_slot> slot = ring::slot_at(i);
 
-                if (slot == nullptr || !slot->used || !slot->detached_reclaim)
+                if (!slot || !slot->used || !slot->detached_reclaim)
                     continue;
 
                 ring_guard ring_lock_guard(slot->lock);
@@ -229,6 +234,8 @@ namespace astia::io::aio {
                     slot->used = false;
 
                     slot->reclaiming.store(false, astia::memory_order::release);
+
+                    ring::retire(slot->pool_index);
                 }
             }
         }
@@ -250,10 +257,10 @@ namespace astia::io::aio {
             // One pool lookup per ring, not per parked slot: taking the global
             // pool lock for every (ring, slot) pair made an empty submit walk
             // 1024 lock acquisitions before doing any work.
-            ring_guard pool_guard(g_ring_pool_lock);
-            ring_slot* slot_ptr = g_slots[i];
+            ring_guard           pool_guard(g_ring_pool_lock);
+            mm::shptr<ring_slot> slot_ptr = ring::slot_at(i);
 
-            if (slot_ptr == nullptr || !slot_ptr->used || !slot_ptr->owner)
+            if (!slot_ptr || !slot_ptr->used || !slot_ptr->owner)
                 continue;
 
             ring_slot& slot = *slot_ptr;
@@ -297,10 +304,10 @@ namespace astia::io::aio {
             ring::owner_ring_indices(owner, indices, kernel_ring_slot_count);
 
         for (u32 j = 0; j < count; ++j) {
-            ring_guard pool_guard(g_ring_pool_lock);
-            ring_slot* slot_ptr = g_slots[indices[j]];
+            ring_guard           pool_guard(g_ring_pool_lock);
+            mm::shptr<ring_slot> slot_ptr = ring::slot_at(indices[j]);
 
-            if (slot_ptr == nullptr || !slot_ptr->used || slot_ptr->owner.get() != owner)
+            if (!slot_ptr || !slot_ptr->used || slot_ptr->owner.get() != owner)
                 continue;
 
             ring_slot& slot = *slot_ptr;
@@ -330,21 +337,30 @@ namespace astia::io::aio {
     }
 
     void io_poll_tick() {
-        if (::astia::arch::timer_hz() == 0 || !ring::any_armed())
-            return;
+        if (::astia::arch::timer_hz() == 0 || !ring::any_armed()) {
+            astia::arch::arm_next_event(0);
 
-        const u64 now   = dispatch::poll_now_ns();
-        u64       rings = ring::armed_ring_bitmap();
+            return;
+        }
+
+        const u64 now      = dispatch::poll_now_ns();
+        u64       earliest = 0;
+        u64       rings    = ring::armed_ring_bitmap();
+
+        auto note = [&earliest](u64 deadline) {
+            if (deadline != 0 && (earliest == 0 || deadline < earliest))
+                earliest = deadline;
+        };
 
         while (rings != 0) {
             const u32 index = static_cast<u32>(__builtin_ctzll(rings));
 
             rings &= rings - 1;
 
-            ring_guard pool_guard(g_ring_pool_lock);
-            ring_slot* slot_ptr = g_slots[index];
+            ring_guard           pool_guard(g_ring_pool_lock);
+            mm::shptr<ring_slot> slot_ptr = ring::slot_at(index);
 
-            if (slot_ptr == nullptr || !slot_ptr->used)
+            if (!slot_ptr || !slot_ptr->used)
                 continue;
 
             ring_slot& slot = *slot_ptr;
@@ -386,10 +402,22 @@ namespace astia::io::aio {
                     op.operation->request().poll_wakeup(true);
                 }
 
+                if (op.sleeping && !op.sleep_ready)
+                    note(op.sleep_deadline);
+
+                if (op.timed)
+                    note(op.timeout_deadline);
+
+                if (op.poll_timed)
+                    note(op.poll_deadline);
+
                 if (!op.sleeping && !op.timed && !op.poll_timed)
                     ring::clear_armed(slot, p);
             }
         }
+
+        // Wake the timer at the earliest parked deadline, not just the tick.
+        astia::arch::arm_next_event(earliest);
 
         ::astia::arch::cpu::request_local_reschedule();
     }
@@ -399,10 +427,10 @@ namespace astia::io::aio {
             return;
 
         for (u32 i = 0; i < kernel_ring_slot_count; ++i) {
-            ring_guard pool_guard(g_ring_pool_lock);
-            ring_slot* slot = g_slots[i];
+            ring_guard           pool_guard(g_ring_pool_lock);
+            mm::shptr<ring_slot> slot = ring::slot_at(i);
 
-            if (slot == nullptr || !slot->used || slot->owner.get() != owner)
+            if (!slot || !slot->used || slot->owner.get() != owner)
                 continue;
 
             ring_guard ring_lock_guard(slot->lock);
@@ -434,6 +462,8 @@ namespace astia::io::aio {
             slot->used = false;
 
             slot->reclaiming.store(false, astia::memory_order::release);
+
+            ring::retire(slot->pool_index);
         }
 
         g_ready_files.prune();
@@ -444,10 +474,10 @@ namespace astia::io::aio {
             return;
 
         for (u32 i = 0; i < kernel_ring_slot_count; ++i) {
-            ring_guard pool_guard(g_ring_pool_lock);
-            ring_slot* slot = g_slots[i];
+            ring_guard           pool_guard(g_ring_pool_lock);
+            mm::shptr<ring_slot> slot = ring::slot_at(i);
 
-            if (slot == nullptr || !slot->used || slot->owner.get() != owner)
+            if (!slot || !slot->used || slot->owner.get() != owner)
                 continue;
 
             ring_guard ring_lock_guard(slot->lock);
@@ -485,6 +515,8 @@ namespace astia::io::aio {
                 slot->used = false;
 
                 slot->reclaiming.store(false, astia::memory_order::release);
+
+                ring::retire(slot->pool_index);
             }
         }
 

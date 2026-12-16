@@ -1,8 +1,10 @@
 #pragma once
 
+#include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
 #include <astia/common.hpp>
 #include <astia/core/completion.hpp>
+#include <astia/core/spinlock.hpp>
 
 namespace astia::core {
     enum class cancel_reason : u8 {
@@ -21,6 +23,16 @@ namespace astia::core {
     using cancellation_reason = cancel_reason;
 
     class clsource;
+
+    /// One waiter's wake slot registered on a cancellation source.  The
+    /// registrant owns the node (it lives in the waiting coroutine's frame)
+    /// and must detach it before destroying it.  A source may hold any number
+    /// of registrations, so every waiter observes the cancellation instead of
+    /// competing for one shared slot.
+    struct wake_registration {
+        completion<u8>*    signal = nullptr;
+        wake_registration* next   = nullptr;
+    };
 
     /// A read-only cancellation stamp.  It observes its own source and every
     /// ancestor, so cancelling a process-wide source cancels all operation
@@ -68,11 +80,12 @@ namespace astia::core {
     /// A parent must outlive its children.  Resetting a source bumps its
     /// generation, which makes tokens of every descendant stale.
     class clsource {
-        atomic<u32>     _state{0};
-        atomic<u64>     _generation{1};
-        const clsource* _parent            = nullptr;
-        u64             _parent_generation = 0;
-        completion<u8>* _wake              = nullptr;
+        atomic<u32>                _state{0};
+        atomic<u64>                _generation{1};
+        const clsource*            _parent            = nullptr;
+        u64                        _parent_generation = 0;
+        mutable spinlock           _wake_lock;
+        mutable wake_registration* _wake = nullptr;
 
         friend class cltoken;
 
@@ -102,12 +115,38 @@ namespace astia::core {
             return _parent;
         }
 
-        void attach_wake(completion<u8>* signal) {
-            _wake = signal;
+        /// Register a wake slot.  The node must stay alive and attached
+        /// until detach_wake, which every owner does before its frame ends.
+        void attach_wake(wake_registration& value) const {
+            arch::interrupt_spinlock_guard guard(_wake_lock);
+
+            value.next = _wake;
+            _wake      = &value;
         }
 
+        void detach_wake(wake_registration& value) const {
+            arch::interrupt_spinlock_guard guard(_wake_lock);
+
+            wake_registration** link = &_wake;
+
+            while (*link != nullptr) {
+                if (*link == &value) {
+                    *link      = value.next;
+                    value.next = nullptr;
+
+                    return;
+                }
+
+                link = &(*link)->next;
+            }
+        }
+
+        /// The most recently registered wake signal, or null.  Legacy
+        /// single-slot users (tcp/udp waits, accept) observe the newest one.
         completion<u8>* wake_signal() const {
-            return _wake;
+            arch::interrupt_spinlock_guard guard(_wake_lock);
+
+            return _wake != nullptr ? _wake->signal : nullptr;
         }
 
         bool cancel(cancel_reason reason = cancel_reason::request) {
@@ -117,9 +156,27 @@ namespace astia::core {
             if (!_state.compare_exchange_strong(expected, value))
                 return false;
 
-            completion<u8>* signal = _wake;
-            if (signal != nullptr)
-                signal->complete_deferred(1);
+            // Hand every registered wake its signal.  The registrations stay
+            // owned by the waiters, so cancel only unlinks them; each waiter
+            // detaches (a no-op now) before its frame ends.
+            while (true) {
+                completion<u8>* signal = nullptr;
+
+                {
+                    arch::interrupt_spinlock_guard guard(_wake_lock);
+
+                    wake_registration* entry = _wake;
+                    if (entry == nullptr)
+                        break;
+
+                    _wake       = entry->next;
+                    entry->next = nullptr;
+                    signal      = entry->signal;
+                }
+
+                if (signal != nullptr)
+                    signal->complete_deferred(1);
+            }
 
             return true;
         }

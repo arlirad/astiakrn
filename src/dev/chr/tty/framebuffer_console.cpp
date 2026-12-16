@@ -9,11 +9,7 @@ extern const unsigned char _binary_aex2_font_psf_end[];
 
 namespace astia::dev {
     namespace {
-        framebuffer_console backend;
-
-        void pan_framebuffer(void* context, usz offset) {
-            static_cast<framebuffer_console*>(context)->pan(offset);
-        }
+        framebuffer_console display;
     } // namespace
 
     bool framebuffer_console::initialize(const boot::framebuffer_info& info) {
@@ -60,33 +56,29 @@ namespace astia::dev {
         if (!scanout)
             return false;
 
-        _scanout = static_cast<gfx::scanout&&>(scanout.value);
-
-        if (!_renderer.attach(_scanout.view(), _font, info.height, _scanout.ring_rows()))
-            return false;
-
-        _renderer.set_pan(&pan_framebuffer, this);
+        _scanout        = static_cast<gfx::scanout&&>(scanout.value);
+        _visible_height = info.height;
+        _ready          = true;
 
         return true;
+    }
+
+    bool framebuffer_console::attach(framebuffer_renderer& renderer) const {
+        return _ready && renderer.attach(_scanout.view(), _font, _visible_height, 0);
     }
 
     void framebuffer_console::pan(usz offset) {
         (void) _scanout.pan_bytes(offset);
     }
 
-    bool framebuffer_console_activate() {
-        return !framebuffer_console_enabled() ||
-               (backend.available() && select_console_backend(&backend));
-    }
-
-    framebuffer_console* framebuffer_console_backend() {
-        return backend.available() ? &backend : nullptr;
+    framebuffer_console* framebuffer_console_display() {
+        return display.available() ? &display : nullptr;
     }
 
     bool framebuffer_console_init(const boot::boot_info* info) {
         if (info == nullptr || !info->framebuffer.valid())
             return true;
 
-        return backend.initialize(info->framebuffer);
+        return display.initialize(info->framebuffer);
     }
 } // namespace astia::dev

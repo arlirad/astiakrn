@@ -23,4 +23,12 @@ namespace astia::boot::aarch64::virt::early {
 
     /// The PL011 console backend registered by prepare().
     astia::dev::console_backend* serial_console_backend();
+
+    /// Unmask the PL011 receive interrupt so typed bytes reach the tty input
+    /// path.  The GIC route must already be registered and enabled.
+    bool serial_console_enable_receive();
+
+    /// PL011 IRQ body: drain the receive FIFO into the tty input path and
+    /// clear the receive interrupt sources.  Safe against spurious entries.
+    void serial_console_irq(void* context);
 } // namespace astia::boot::aarch64::virt::early

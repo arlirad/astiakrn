@@ -22,6 +22,7 @@ add_library(fs STATIC
         filesystems/tmpfs/tmpfs_mount.cpp
         filesystems/tmpfs/tmpfs_metadata.cpp
         filesystems/tmpfs/tmpfs_shared_memory.cpp
+        filesystems/tmpfs/tmpfs_tree.cpp
         unix_pathname.cpp
         ready.cpp
         socketer.cpp

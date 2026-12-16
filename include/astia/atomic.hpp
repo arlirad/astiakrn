@@ -169,9 +169,26 @@ namespace astia {
     } // namespace detail
 
     /// Compiler fence with the same order vocabulary as the atomic wrappers.
+    /// GCC's TSan cannot instrument the fence intrinsic and warns under
+    /// -Werror, but the fence itself still compiles and executes; keep it and
+    /// silence the tool limitation in this one function.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wtsan"
+#endif
     inline void atomic_thread_fence(memory_order order) noexcept {
+#if defined(__SANITIZE_THREAD__)
+        // ThreadSanitizer cannot model fences; keep the compiler barrier.
+        (void) order;
+
+        __asm__ __volatile__("" ::: "memory");
+#else
         __atomic_thread_fence(detail::atomic_order(order));
+#endif
     }
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
     /// Minimal freestanding atomic over the compiler's `__atomic` builtins.
     /// The kernel does not use libstdc++'s `<atomic>` (it drags hosted

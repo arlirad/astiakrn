@@ -20,7 +20,8 @@ namespace astia::proc {
         user_pin(user_pin&& other) noexcept;
         user_pin& operator=(user_pin&& other) noexcept;
 
-        bool acquire(void* address, u32 length, io::direction direction);
+        bool acquire(void* address, u32 length, io::direction direction,
+                     bool allow_kernel_buffer = false);
         void release();
 
         bool valid() const {
@@ -41,9 +42,16 @@ namespace astia::proc {
         mm::shptr<mm::iovec> _value;
     };
 
-    bool copy_out(void* address, u32 length, const void* source);
+    /// `allow_kernel_buffer` lets a kernel caller hand its own memory to an
+    /// entry point that normally takes user ranges (a driver's synchronous
+    /// path serving a filesystem or block cache).  The range must lie in the
+    /// kernel half, so a user address can never take this path.
+    bool copy_out(void* address, u32 length, const void* source,
+                  bool allow_kernel_buffer = false);
     bool copy_in(void* destination, u32 length, const void* address);
-    bool pin_user_write(void* address, u32 length, u64* physical, user_pin** token);
-    bool pin_user_read(const void* address, u32 length, u64* physical, user_pin** token);
+    bool pin_user_write(void* address, u32 length, u64* physical, user_pin** token,
+                        bool allow_kernel_buffer = false);
+    bool pin_user_read(const void* address, u32 length, u64* physical, user_pin** token,
+                       bool allow_kernel_buffer = false);
     void unpin(user_pin* token);
 } // namespace astia::proc

@@ -2,12 +2,13 @@
 
 #include <astia/arch/page_map.hpp>
 #include <astia/boot/aarch64/fdt.hpp>
+#include <astia/dev/tty_input.hpp>
 
 #include "../../arch/aarch64/entropy.hpp"
 #include "board.hpp"
 #include "boot_handoff.hpp"
 #include "console.hpp"
-#include "pl011.hpp"
+#include "serial/pl011.hpp"
 
 extern "C" char __image_start[];
 extern "C" char __image_end[];
@@ -23,14 +24,16 @@ extern "C" char __vector_table[];
 namespace astia::boot::aarch64::virt::early {
     namespace {
         using namespace astia::plat::aarch64_virt;
+        using astia::hw::pl011::pl011_uart;
 
         using astia::arch::page_flags;
         using astia::arch::page_map;
 
-        constexpr u64 page_size       = 4096;
-        constexpr u64 block_2m        = 2_mib;
-        constexpr u32 pl011_tx_full   = 1u << 5;
-        constexpr u32 pl011_fr_offset = 0x18;
+        constexpr u64 page_size = 4096;
+        constexpr u64 block_2m  = 2_mib;
+        // Bound one IRQ's FIFO drain so a stuck RXFE bit cannot wedge the
+        // handler; the PL011 FIFO holds 16 bytes, the margin covers refills.
+        constexpr u32 receive_drain_limit = 64;
 
         constexpr page_flags ram_flags =
             page_flags::present | page_flags::writable | page_flags::no_execute;
@@ -57,29 +60,35 @@ namespace astia::boot::aarch64::virt::early {
         class pl011_console_backend final : public astia::dev::console_backend {
             public:
             void set_base(u64 base) {
-                base_ = base;
+                uart_ = pl011_uart{base};
             }
 
             bool write_byte(astia::u8 byte) override {
-                if (base_ == 0)
-                    return false;
+                return uart_.write_byte(byte);
+            }
 
-                auto* data = reinterpret_cast<volatile astia::u32*>(base_);
-                auto* status =
-                    reinterpret_cast<volatile astia::u32*>(base_ + pl011_fr_offset);
+            /// Drain the receive FIFO into the virtual terminal input path
+            /// and drop the level-sensitive interrupt sources afterwards.
+            void handle_interrupt() {
+                const astia::u32 status = uart_.interrupt_status();
 
-                for (astia::u32 spin = 0; spin < 1000000; ++spin) {
-                    if ((*status & pl011_tx_full) == 0)
-                        break;
+                if ((status & pl011_uart::receive_interrupt_bits) == 0)
+                    return;
+
+                for (astia::u32 drained = 0;
+                     drained < receive_drain_limit && !uart_.receive_empty(); ++drained) {
+                    (void) astia::dev::tty_input_write(uart_.read_byte());
                 }
 
-                *data = byte;
+                uart_.clear_interrupts(pl011_uart::receive_interrupt_bits);
+            }
 
-                return true;
+            void enable_receive() {
+                uart_.enable_receive_interrupt();
             }
 
             private:
-            u64 base_ = 0;
+            pl011_uart uart_{0};
         };
 
         pl011_console_backend console_backend{};
@@ -192,8 +201,8 @@ namespace astia::boot::aarch64::virt::early {
         if (parse_error != fdt::error::none)
             return false;
 
-        astia::plat::aarch64_virt::pl011_uart console{
-            st.parsed.console.base != 0 ? st.parsed.console.base : pl011_base};
+        pl011_uart console{st.parsed.console.base != 0 ? st.parsed.console.base
+                                                       : pl011_base};
 
         console.initialize(st.parsed.console.clock_hz);
 
@@ -339,5 +348,15 @@ namespace astia::boot::aarch64::virt::early {
 
     astia::dev::console_backend* serial_console_backend() {
         return &console_backend;
+    }
+
+    bool serial_console_enable_receive() {
+        console_backend.enable_receive();
+
+        return true;
+    }
+
+    void serial_console_irq(void*) {
+        console_backend.handle_interrupt();
     }
 } // namespace astia::boot::aarch64::virt::early

@@ -20,9 +20,10 @@ namespace astia::io::aio::operations {
     };
 
     struct mkfifo : handler<mkfifo, opcode::mkfifo, mkfifo_view> {
-        static core::task<aio_result>
-        invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               mkfifo_view view, [[maybe_unused]] core::cltoken token) noexcept {
+        static core::task<aio_result> invoke([[maybe_unused]] ring::ring_slot& slot,
+                                             [[maybe_unused]] astia_rings*     ring,
+                                             mkfifo_view                       view,
+                                             core::cltoken token) noexcept {
             char path[fs::path_max];
 
             long copy_rc = copy_user_string(path, sizeof path, view.path());
@@ -79,7 +80,7 @@ namespace astia::io::aio::operations {
 
             fs::events::mkfifo_checked::emit(resolved);
 
-            auto result = co_await fs::make_fifo(resolved, attributes);
+            auto result = co_await fs::make_fifo(resolved, attributes, token);
 
             co_return static_cast<i32>(result ? result.value : error_errno(result.error));
         }

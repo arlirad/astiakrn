@@ -33,9 +33,6 @@ namespace astia::io::aio::operations {
                     if (!has_capacity(2))
                         co_return aio_result::retry;
 
-                    if (p.cancel)
-                        (void) p.cancel->cancel(astia::core::cancel_reason::request);
-
                     (void) p.operation->request().cancel_device(
                         false, astia::core::cancel_reason::request);
                     p.operation->request().acknowledge();

@@ -50,15 +50,18 @@ set(ASTIA_TEST_FIXTURES_DIR "${CMAKE_CURRENT_BINARY_DIR}/tests/fixtures" CACHE I
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-exceptions -fno-rtti -Wall -Wextra -pedantic")
+
 # -mgeneral-regs-only: the kernel never uses SSE even though it is
 # enabled for userspace (init_gdt_tss sets CR4.OSFXSR so ring-3 code
 # may); kernel XMM codegen would have no state management behind it.
-# -mgeneral-regs-only exists on x86 targets only; SPARC uses the FPU
-# registers for no kernel state either way, but the option is rejected there.
-if (NOT ARCH OR ARCH STREQUAL "x86_64")
+# Probing keeps the flag off targets whose compiler does not implement it
+# (for example Clang's ARMv7 and MIPS targets).
+include(CheckCXXCompilerFlag)
+check_cxx_compiler_flag("-mgeneral-regs-only" ASTIA_COMPILER_HAS_GENERAL_REGS_ONLY)
+if (ASTIA_COMPILER_HAS_GENERAL_REGS_ONLY)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -mgeneral-regs-only")
 endif ()
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-exceptions -fno-rtti -Wall -Wextra -pedantic")
 # operator new returns nullptr when the kernel heap is exhausted (the
 # standard one throws instead).  Clang otherwise assumes a successful
 # allocation and drops the null check before the array element constructors,
@@ -97,14 +100,14 @@ if (NOT CMAKE_BUILD_TYPE)
 endif ()
 
 # Architecture selection
-set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, sparc64")
-set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 sparc64)
+set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, armv7, i686, mips, mips64, ppc, riscv64, sparc, sparc64")
+set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 armv7 i686 mips mips64 ppc riscv64 sparc sparc64)
 
 # Platform/Boot selection (can be overridden)
-set(PLATFORM "virt" CACHE STRING "Target platform: virt, pc")
-set_property(CACHE PLATFORM PROPERTY STRINGS virt pc)
-set(BOOT "virt" CACHE STRING "Target boot: virt, pc")
-set_property(CACHE BOOT PROPERTY STRINGS virt pc)
+set(PLATFORM "virt" CACHE STRING "Target platform: virt, pc, e500, sun4m")
+set_property(CACHE PLATFORM PROPERTY STRINGS virt pc e500 sun4m)
+set(BOOT "virt" CACHE STRING "Target boot: virt, pc, sun4m")
+set_property(CACHE BOOT PROPERTY STRINGS virt pc sun4m)
 
 if (ARCH STREQUAL "sparc64")
     if (NOT PLATFORM STREQUAL "sun4u" OR NOT BOOT STREQUAL "sun4u")
@@ -112,16 +115,58 @@ if (ARCH STREQUAL "sparc64")
                 "Unsupported SPARC64 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
                 "the supported SPARC64 target is ARCH=sparc64, PLATFORM=sun4u, BOOT=sun4u")
     endif ()
+elseif (ARCH STREQUAL "armv7")
+    if (NOT PLATFORM STREQUAL "virt" OR NOT BOOT STREQUAL "virt")
+        message(FATAL_ERROR
+                "Unsupported ARMv7 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
+                "the supported ARMv7 target is ARCH=armv7, PLATFORM=virt, BOOT=virt")
+    endif ()
+elseif (ARCH STREQUAL "i686")
+    if (NOT PLATFORM STREQUAL "pc" OR NOT BOOT STREQUAL "pc")
+        message(FATAL_ERROR
+                "Unsupported i686 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
+                "the supported i686 target is ARCH=i686, PLATFORM=pc, BOOT=pc")
+    endif ()
+elseif (ARCH STREQUAL "ppc")
+    if (NOT PLATFORM STREQUAL "e500" OR NOT BOOT STREQUAL "virt")
+        message(FATAL_ERROR
+                "Unsupported PowerPC kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
+                "the supported PowerPC target is ARCH=ppc, PLATFORM=e500, BOOT=virt")
+    endif ()
+elseif (ARCH STREQUAL "riscv64")
+    if (NOT PLATFORM STREQUAL "virt" OR NOT BOOT STREQUAL "virt")
+        message(FATAL_ERROR
+                "Unsupported RISC-V kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
+                "the supported RISC-V target is ARCH=riscv64, PLATFORM=virt, BOOT=virt")
+    endif ()
 elseif (ARCH STREQUAL "aarch64")
     if (NOT PLATFORM STREQUAL "virt" OR NOT BOOT STREQUAL "virt")
         message(FATAL_ERROR
                 "Unsupported AArch64 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
                 "the supported AArch64 target is ARCH=aarch64, PLATFORM=virt, BOOT=virt")
     endif ()
+elseif (ARCH STREQUAL "mips")
+    if (NOT PLATFORM STREQUAL "malta" OR NOT BOOT STREQUAL "malta")
+        message(FATAL_ERROR
+                "Unsupported MIPS kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
+                "the supported MIPS target is ARCH=mips, PLATFORM=malta, BOOT=malta")
+    endif ()
+elseif (ARCH STREQUAL "mips64")
+    if (NOT PLATFORM STREQUAL "malta" OR NOT BOOT STREQUAL "malta")
+        message(FATAL_ERROR
+                "Unsupported MIPS64 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
+                "the supported MIPS64 target is ARCH=mips64, PLATFORM=malta, BOOT=malta")
+    endif ()
+elseif (ARCH STREQUAL "sparc")
+    if (NOT PLATFORM STREQUAL "sun4m" OR NOT BOOT STREQUAL "sun4m")
+        message(FATAL_ERROR
+                "Unsupported SPARC kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
+                "the supported SPARC target is ARCH=sparc, PLATFORM=sun4m, BOOT=sun4m")
+    endif ()
 elseif (NOT ARCH STREQUAL "x86_64" OR NOT BOOT STREQUAL "virt")
     message(FATAL_ERROR
             "Unsupported kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
-            "the supported targets are ARCH=x86_64 and ARCH=aarch64 with BOOT=virt")
+            "the supported targets are ARCH=x86_64, ARCH=aarch64, ARCH=armv7, ARCH=mips, ARCH=mips64 and ARCH=ppc with their documented PLATFORM/BOOT")
 elseif (NOT PLATFORM STREQUAL "virt" AND NOT PLATFORM STREQUAL "pc")
     message(FATAL_ERROR
             "Unsupported x86_64 platform (PLATFORM=${PLATFORM}); use virt or pc")
@@ -156,6 +201,13 @@ include(cmake/Compilers.cmake)
 # Include module CMake files
 add_subdirectory(src)
 
+# The i686 early-boot stage is self-contained (arch + platform + boot only);
+# its composition in src/CMakeLists.txt returns before the generic kernel
+# targets, so there is nothing below to configure for it.
+if (ARCH STREQUAL "i686")
+    return()
+endif ()
+
 if (ASTIA_EXPERIMENTAL_AARCH64 AND NOT ARCH STREQUAL "aarch64")
     add_subdirectory(src/arch/aarch64)
 endif ()
@@ -169,6 +221,10 @@ endif ()
 # UEFI (UKI) boot stub.  Built independently of the kernel toolchain because
 # it is a PE32+ EFI application, not kernel code.
 option(ASTIA_BUILD_UKI "Build the standalone UEFI (UKI) boot stub" OFF)
+option(ASTIA_LOCK_DIAGNOSTICS "Report spinlocks held longer than a few milliseconds" OFF)
+if (ASTIA_LOCK_DIAGNOSTICS)
+    add_compile_definitions(ASTIA_LOCK_DIAGNOSTICS)
+endif ()
 if (ASTIA_BUILD_UKI)
     add_subdirectory(src/efi/uki)
 endif ()
