@@ -6,16 +6,16 @@
 #include "power.hpp"
 #include "timer.hpp"
 
-namespace astia::boot::sparc::virt::irq {
+namespace astia::boot::sparc::sun4m::irq {
     namespace {
-        namespace platform = astia::plat::sparc_virt;
+        namespace platform = astia::plat::sparc_sun4m;
 
         // 10 ms at one 500 ns counter period.
         constexpr u32 timer_interval_ms = 10;
-        constexpr u32 cpu_timer_pil = 14;
+        constexpr u32 cpu_timer_pil     = 14;
 
         volatile u32 delivered = 0;
-        u32 wanted = 0;
+        u32          wanted    = 0;
     } // namespace
 
     void dispatch(u32 level) {
@@ -29,9 +29,11 @@ namespace astia::boot::sparc::virt::irq {
 
             delivered = delivered + 1;
 
-            if (delivered < wanted) *limit = value; else *reinterpret_cast<volatile u32*>(
-                    static_cast<usz>(platform::interrupt_master_base +
-                                     platform::intc::disable_offset)) =
+            if (delivered < wanted)
+                *limit = value;
+            else
+                *reinterpret_cast<volatile u32*>(static_cast<usz>(
+                    platform::interrupt_master_base + platform::intc::disable_offset)) =
                     1u << platform::timer_irq_bit;
 
             return;
@@ -39,17 +41,17 @@ namespace astia::boot::sparc::virt::irq {
 
         if (level == cpu_timer_pil) {
             // Per-CPU timer left running by the firmware: acknowledge it.
-            (void)*reinterpret_cast<volatile u32*>(
+            (void) *reinterpret_cast<volatile u32*>(
                 static_cast<usz>(platform::cpu_timer_base));
 
             return;
         }
 
-        emergency::put_text("\nASTIA SPARC VIRT BOOT: IRQ UNEXPECTED level=0x");
+        emergency::put_text("\nASTIA SPARC SUN4M BOOT: IRQ UNEXPECTED level=0x");
         emergency::put_hex(level);
-        emergency::put_text("\nASTIA SPARC VIRT BOOT: IRQ HALT\n");
+        emergency::put_text("\nASTIA SPARC SUN4M BOOT: IRQ HALT\n");
 
-        astia::plat::sparc_virt::power::power_down();
+        astia::plat::sparc_sun4m::power::power_down();
     }
 
     void start_timer(u32 ticks_wanted) {
@@ -81,4 +83,4 @@ namespace astia::boot::sparc::virt::irq {
     u32 timer_ticks() {
         return delivered;
     }
-} // namespace astia::boot::sparc::virt::irq
+} // namespace astia::boot::sparc::sun4m::irq

@@ -12,10 +12,10 @@ fi
 
 PORT_NAME=sparc
 PORT_ARCH=sparc
-PORT_PLATFORM=virt
-PORT_BOOT=virt
-PORT_TOOLCHAIN="${PORT_ROOT}/cmake/toolchain-sparc-virt.cmake"
-PORT_BUILD_DIR="${ASTIA_SPARC_KERNEL_BUILD:-${PORT_ROOT}/build/sparc-virt}"
+PORT_PLATFORM=sun4m
+PORT_BOOT=sun4m
+PORT_TOOLCHAIN="${PORT_ROOT}/cmake/toolchain-sparc-sun4m.cmake"
+PORT_BUILD_DIR="${ASTIA_SPARC_KERNEL_BUILD:-${PORT_ROOT}/build/sparc-sun4m}"
 PORT_TARGET=astia_sparc_bringup
 PORT_IMAGE="${PORT_BUILD_DIR}/src/astia_sparc_bringup"
 PORT_LOG="${PORT_BUILD_DIR}/qemu-smoke.log"
@@ -83,25 +83,25 @@ port_run_qemu
 # LF only; normalize before exact-line marker checks.
 sed -i 's/\r$//' "$PORT_LOG"
 
-port_require_marker 'ASTIA SPARC VIRT BOOT: EARLY STAGE'
+port_require_marker 'ASTIA SPARC SUN4M BOOT: EARLY STAGE'
 port_require_pattern '^handoff: magic=0x10010407 version=0x00000003 printrev=0x00020019 root=0x[0-9a-f]{8}$'
 port_require_pattern '^memory: base=0x[0-9a-f]{8} size=0x[0-9a-f]{8}$'
 port_require_pattern '^console: prom=0xffdd3000 base=0x71100000 clock=0x0a21fe80$'
 port_require_pattern '^slavio: timer=0x71d10000 intcpu=0x71e00000 intmaster=0x71e10000$'
-port_require_marker 'ASTIA SPARC VIRT BOOT: HANDOFF OK'
-port_require_marker 'ASTIA SPARC VIRT BOOT: MMU ON'
+port_require_marker 'ASTIA SPARC SUN4M BOOT: HANDOFF OK'
+port_require_marker 'ASTIA SPARC SUN4M BOOT: MMU ON'
 port_require_marker 'mmu: control=0x04000001 context=0x00000001'
-port_require_marker 'ASTIA SPARC VIRT BOOT: TRAPS READY'
-port_require_marker 'ASTIA SPARC VIRT BOOT: TIMER ARMED'
+port_require_marker 'ASTIA SPARC SUN4M BOOT: TRAPS READY'
+port_require_marker 'ASTIA SPARC SUN4M BOOT: TIMER ARMED'
 port_require_marker 'timer: delivered=0x00000005'
-port_require_marker 'ASTIA SPARC VIRT BOOT: TIMER TICK OK'
-port_require_marker 'ASTIA SPARC VIRT BOOT: TRAP PROBE'
+port_require_marker 'ASTIA SPARC SUN4M BOOT: TIMER TICK OK'
+port_require_marker 'ASTIA SPARC SUN4M BOOT: TRAP PROBE'
 port_require_marker 'probe: traps=0x00000001 last=0x000000c2'
-port_require_marker 'ASTIA SPARC VIRT BOOT: TRAP RETURNED'
-port_require_marker 'ASTIA SPARC VIRT BOOT: FAULT PROBE'
-port_require_marker 'ASTIA SPARC VIRT BOOT: EXCEPTION type=0x00000009'
+port_require_marker 'ASTIA SPARC SUN4M BOOT: TRAP RETURNED'
+port_require_marker 'ASTIA SPARC SUN4M BOOT: FAULT PROBE'
+port_require_marker 'ASTIA SPARC SUN4M BOOT: EXCEPTION type=0x00000009'
 port_require_pattern '^trap: pc=0x[0-9a-f]{8} npc=0x[0-9a-f]{8} psr=0x[0-9a-f]{8} tbr=0x00005090$'
 port_require_pattern '^fault: sfsr=0x[0-9a-f]{8} sfar=0x40000000$'
-port_require_marker 'ASTIA SPARC VIRT BOOT: EXCEPTION HALT'
+port_require_marker 'ASTIA SPARC SUN4M BOOT: EXCEPTION HALT'
 
 port_pass

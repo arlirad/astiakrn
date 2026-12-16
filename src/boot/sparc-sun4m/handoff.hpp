@@ -1,6 +1,6 @@
 #pragma once
 
-#include <astia/boot/sparc/virt.hpp>
+#include <astia/boot/sparc/sun4m.hpp>
 #include <astia/common.hpp>
 
 // Parser for the Sun style romvec handoff OpenBIOS passes to a SPARC client.
@@ -11,7 +11,7 @@
 // stage acts on are translated: the magic cookie and version, the blocking
 // putchar entry, the device-tree root, /memory ranges, the ttya ESCC, the
 // Slavio counter and interrupt controller windows, and the CPU clock.
-namespace astia::boot::sparc::virt::handoff {
+namespace astia::boot::sparc::sun4m::handoff {
     enum class error {
         none,
         null_pointer,
@@ -39,4 +39,4 @@ namespace astia::boot::sparc::virt::handoff {
 
     /// Human-readable name of an error, for the early console.
     const char* describe(error value);
-} // namespace astia::boot::sparc::virt::handoff
+} // namespace astia::boot::sparc::sun4m::handoff

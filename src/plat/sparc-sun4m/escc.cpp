@@ -2,7 +2,7 @@
 
 #include "board.hpp"
 
-namespace astia::plat::sparc_virt {
+namespace astia::plat::sparc_sun4m {
     namespace {
         constexpr u8 status_transmit_empty = 0x04;
 
@@ -46,4 +46,4 @@ namespace astia::plat::sparc_virt {
     u8 escc_console::read_status() {
         return *register_at(base_ + escc_ttya_control);
     }
-} // namespace astia::plat::sparc_virt
+} // namespace astia::plat::sparc_sun4m

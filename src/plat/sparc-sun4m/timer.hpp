@@ -8,7 +8,7 @@
 // 0x71d10000 and raises its interrupt when the counter reaches the limit
 // register; reading the limit register clears the interrupt.  Registers per
 // QEMU hw/timer/slavio_timer.c.
-namespace astia::plat::sparc_virt::timer {
+namespace astia::plat::sparc_sun4m::timer {
     inline constexpr u32 limit_offset   = 0x00;
     inline constexpr u32 counter_offset = 0x04;
     inline constexpr u32 status_offset  = 0x0c;
@@ -35,4 +35,4 @@ namespace astia::plat::sparc_virt::timer {
 
     /// Convert a millisecond interval into a limit value.
     u32 limit_for_milliseconds(u32 milliseconds);
-} // namespace astia::plat::sparc_virt::timer
+} // namespace astia::plat::sparc_sun4m::timer

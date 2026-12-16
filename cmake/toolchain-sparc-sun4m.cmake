@@ -2,7 +2,7 @@
 # target.
 #
 # Select it explicitly on the kernel configure line:
-#   -DCMAKE_TOOLCHAIN_FILE=kernel/cmake/toolchain-sparc-virt.cmake
+#   -DCMAKE_TOOLCHAIN_FILE=kernel/cmake/toolchain-sparc-sun4m.cmake
 #
 # Clang compiles and assembles SPARC, but LLD has no SPARC backend, so the
 # link step uses GNU ld from a sparc-elf binutils installation.  Point
@@ -26,7 +26,7 @@ find_program(ASTIA_SPARC_LD
         DOC "GNU ld from a sparc-elf binutils installation")
 if (NOT ASTIA_SPARC_LD)
     message(FATAL_ERROR
-            "toolchain-sparc-virt: sparc-elf-ld not found; set "
+            "toolchain-sparc-sun4m: sparc-elf-ld not found; set "
             "ASTIA_SPARC_BINUTILS to the binutils prefix (for example "
             "/home/tymk/Projects/_prg/tools/sparc-binutils/install-sparc-elf)")
 endif ()

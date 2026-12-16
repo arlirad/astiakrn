@@ -7,18 +7,16 @@
 // Direct ttya output for code that runs in a trap window and must not consume
 // further register windows.  Every helper is forced inline, so a caller never
 // performs a SAVE.
-namespace astia::boot::sparc::virt::emergency {
+namespace astia::boot::sparc::sun4m::emergency {
     [[gnu::always_inline]] inline volatile astia::u8* register_at(astia::u32 address) {
         return reinterpret_cast<volatile astia::u8*>(static_cast<astia::usz>(address));
     }
 
     [[gnu::always_inline]] inline void put(char character) {
-        constexpr astia::u32 control =
-            astia::plat::sparc_virt::escc_ttya_base +
-            astia::plat::sparc_virt::escc_ttya_control;
-        constexpr astia::u32 data =
-            astia::plat::sparc_virt::escc_ttya_base +
-            astia::plat::sparc_virt::escc_ttya_data;
+        constexpr astia::u32 control = astia::plat::sparc_sun4m::escc_ttya_base +
+                                       astia::plat::sparc_sun4m::escc_ttya_control;
+        constexpr astia::u32 data = astia::plat::sparc_sun4m::escc_ttya_base +
+                                    astia::plat::sparc_sun4m::escc_ttya_data;
 
         while ((*register_at(control) & 0x04) == 0) {
         }
@@ -38,7 +36,8 @@ namespace astia::boot::sparc::virt::emergency {
         for (astia::u32 shift = 28;; shift -= 4) {
             put(digits[(value >> shift) & 0xf]);
 
-            if (shift == 0) break;
+            if (shift == 0)
+                break;
         }
     }
-} // namespace astia::boot::sparc::virt::emergency
+} // namespace astia::boot::sparc::sun4m::emergency

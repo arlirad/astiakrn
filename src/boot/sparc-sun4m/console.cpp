@@ -2,22 +2,22 @@
 
 #include "escc.hpp"
 
-namespace astia::boot::sparc::virt::console {
+namespace astia::boot::sparc::sun4m::console {
     namespace {
         enum class sink { none, firmware, escc };
 
-        sink current_sink = sink::none;
-        u32 current_address = 0;
+        sink current_sink    = sink::none;
+        u32  current_address = 0;
 
         void firmware_write(char character) {
-            auto putchar_fn = reinterpret_cast<void (*)(int)>(
-                static_cast<usz>(current_address));
+            auto putchar_fn =
+                reinterpret_cast<void (*)(int)>(static_cast<usz>(current_address));
 
             putchar_fn(character);
         }
 
         void escc_write(char character) {
-            astia::plat::sparc_virt::escc_console console{current_address};
+            astia::plat::sparc_sun4m::escc_console console{current_address};
 
             console.write(character);
         }
@@ -64,4 +64,4 @@ namespace astia::boot::sparc::virt::console {
             write(static_cast<char>(nibble < 10 ? '0' + nibble : 'a' + nibble - 10));
         }
     }
-} // namespace astia::boot::sparc::virt::console
+} // namespace astia::boot::sparc::sun4m::console

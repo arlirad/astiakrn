@@ -1,7 +1,7 @@
 # SPARC V8 sun4m early boot stage
 
 This document describes the SPARC V8 bring-up stage for the QEMU SS-5
-(`sun4m`) target added for `ARCH=sparc PLATFORM=virt BOOT=virt`. It is a
+(`sun4m`) target added for `ARCH=sparc PLATFORM=sun4m BOOT=sun4m`. It is a
 stage, not a full kernel boot: it takes over the firmware handoff, installs
 its own trap table, its own SRMMU identity map, its own Slavio interrupt
 routing, proves a periodic timer interrupt path and then halts on a
@@ -13,17 +13,17 @@ The target is built through the normal kernel selection:
 
 ```sh
 export ASTIA_SPARC_BINUTILS=/path/to/sparc-binutils/install-sparc-elf
-cmake -S kernel -B kernel/build/sparc -G Ninja \
-  -DCMAKE_TOOLCHAIN_FILE=kernel/cmake/toolchain-sparc-virt.cmake \
-  -DARCH=sparc -DPLATFORM=virt -DBOOT=virt
-cmake --build kernel/build/sparc --target astia_sparc_bringup
+cmake -S kernel -B kernel/build/sparc-sun4m -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE=kernel/cmake/toolchain-sparc-sun4m.cmake \
+  -DARCH=sparc -DPLATFORM=sun4m -DBOOT=sun4m
+cmake --build kernel/build/sparc-sun4m --target astia_sparc_bringup
 ```
 
 The QEMU machine is `SS-5` (SPARCstation 5, sun4m, OpenBIOS firmware):
 
 ```sh
 qemu-system-sparc -M SS-5 -nographic -monitor none \
-  -kernel kernel/build/sparc/src/astia_sparc_bringup
+  -kernel kernel/build/sparc-sun4m/src/astia_sparc_bringup
 ```
 
 The stage does exactly this:
@@ -207,7 +207,7 @@ inside the stage stack: the spill handler writes each window at that address.
 
 ## Verification
 
-`scripts/run-sparc-virt-smoke.sh` configures, builds and boots the image,
+`scripts/run-sparc-sun4m-smoke.sh` configures, builds and boots the image,
 then asserts the ELF shape (ELF32, SPARC, `ET_EXEC`, entry `0x4000`,
 `PhysAddr = 0xf0000000 + VirtAddr` for every LOAD segment, 4096-byte trap
 table alignment) and the serial markers:

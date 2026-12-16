@@ -12,8 +12,7 @@ ASTIA_TEST(sparc_timer_limit_conversion) {
     ASTIA_CHECK(timer::limit_for_milliseconds(1) == 0x000fa000);
     // The stage's 10 ms interrupt interval.
     ASTIA_CHECK(timer::limit_for_milliseconds(10) == 0x009c4000);
-    ASTIA_CHECK(timer::limit_for_milliseconds(5) <
-                timer::limit_for_milliseconds(10));
+    ASTIA_CHECK(timer::limit_for_milliseconds(5) < timer::limit_for_milliseconds(10));
 }
 
 ASTIA_TEST(sparc_timer_limit_saturates) {

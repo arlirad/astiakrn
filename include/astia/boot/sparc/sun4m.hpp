@@ -9,7 +9,7 @@
 // by arch/sparc32/openprom.h in OpenBIOS), not a flattened device tree.  The
 // boot stage parses that romvec through its node operations and keeps only
 // the fields this port acts on.
-namespace astia::boot::sparc::virt {
+namespace astia::boot::sparc::sun4m {
     /// Maximum memory banks kept from the /memory node.
     inline constexpr u32 max_memory_ranges = 8;
 
@@ -23,14 +23,14 @@ namespace astia::boot::sparc::virt {
 
     struct boot_info {
         /// Address of the Sun romvec handed over in %o0.
-        u32 romvec = 0;
-        u32 magic = 0;
-        u32 rom_version = 0;
+        u32 romvec          = 0;
+        u32 magic           = 0;
+        u32 rom_version     = 0;
         u32 plugin_revision = 0;
-        u32 print_revision = 0;
+        u32 print_revision  = 0;
         /// Root phandle returned by the first next-node operation.
-        u32 root_node = 0;
-        u32 memory_count = 0;
+        u32          root_node    = 0;
+        u32          memory_count = 0;
         memory_range memory[max_memory_ranges]{};
         /// PROM-mapped console address, as published by the /chosen node.
         u32 console_prom_address = 0;
@@ -43,7 +43,7 @@ namespace astia::boot::sparc::virt {
         /// Slavio system counter/timer base.
         u32 timer_base = 0;
         /// Slavio interrupt controller windows.
-        u32 interrupt_cpu_base = 0;
+        u32 interrupt_cpu_base    = 0;
         u32 interrupt_master_base = 0;
     };
-} // namespace astia::boot::sparc::virt
+} // namespace astia::boot::sparc::sun4m
