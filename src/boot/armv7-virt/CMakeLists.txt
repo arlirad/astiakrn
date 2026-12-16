@@ -1,12 +1,30 @@
-# ARMv7-A bring-up stage.  The image is deliberately self-contained: it links
-# the arch and platform libraries only, not the generic kernel graph.
-add_executable(astia_armv7_bringup
+# ARMv7 boot support.
+#
+# boot_armv7_virt carries the pieces the generic kernel image needs (generic
+# entry, exception dispatch, FDT interpretation, IRQ routing, runtime stubs).
+# astia_armv7_bringup is the self-contained early-boot proof image.
+add_library(boot_armv7_virt STATIC
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp
-        early_main.cpp
         exception.cpp
         fdt.cpp
+        generic_boot.cpp
         irq.cpp
         runtime.cpp
+)
+
+target_include_directories(boot_armv7_virt PUBLIC
+        ${ASTIA_KERNEL_SOURCE_DIR}/include
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/armv7-virt
+)
+
+target_include_directories(boot_armv7_virt PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/armv7
+)
+
+target_link_libraries(boot_armv7_virt PUBLIC libcore)
+
+add_executable(astia_armv7_bringup
+        early_main.cpp
         scheduler.cpp
         user.cpp
 )
@@ -17,7 +35,8 @@ target_include_directories(astia_armv7_bringup PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/armv7-virt
 )
 
-target_link_libraries(astia_armv7_bringup PRIVATE arch_armv7 plat_armv7_virt libcore gcc)
+target_link_libraries(astia_armv7_bringup PRIVATE
+        arch_armv7 boot_armv7_virt gcc plat_armv7_virt)
 
 target_compile_options(astia_armv7_bringup PRIVATE
         $<$<COMPILE_LANGUAGE:CXX>:-ffunction-sections>
