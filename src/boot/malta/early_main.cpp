@@ -40,21 +40,21 @@ namespace {
     // Static arena for the software page-table proof: four 4 KiB tables.
     alignas(4096) u8 page_arena[4 * 4096];
 
-    u64 arena_allocate(void* context) {
+    u64 arena_allocate(void* context, u32 pages) {
         constexpr u32 arena_pages = sizeof page_arena / 4096;
 
         auto& next = *static_cast<u32*>(context);
 
-        if (next >= arena_pages)
+        if (pages == 0 || next + pages > arena_pages)
             return 0;
 
         auto* page = page_arena + static_cast<usz>(next) * 4096;
 
-        for (usz index = 0; index < 4096; ++index) {
+        for (usz index = 0; index < static_cast<usz>(pages) * 4096; ++index) {
             page[index] = 0;
         }
 
-        ++next;
+        next += pages;
 
         return reinterpret_cast<u64>(page) - arch::mips::kseg0_base;
     }

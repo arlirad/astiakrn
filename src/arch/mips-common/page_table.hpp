@@ -43,10 +43,14 @@ namespace astia::arch::mips {
         return reinterpret_cast<void*>(kseg0_base + physical);
     }
 
+    /// The root table is two 4 KiB frames (1024 entries), level-2 tables are
+    /// one, so the allocator works in contiguous page runs.
+    inline constexpr u32 root_pages = 2;
+
     struct page_allocator {
-        void* context                                = nullptr;
-        u64 (*allocate)(void* context)               = nullptr;
-        void (*release)(void* context, u64 physical) = nullptr;
+        void* context                                           = nullptr;
+        u64 (*allocate)(void* context, u32 pages)               = nullptr;
+        void (*release)(void* context, u64 physical, u32 pages) = nullptr;
     };
 
     class page_table {
