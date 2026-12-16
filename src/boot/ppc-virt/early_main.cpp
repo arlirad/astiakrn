@@ -18,7 +18,6 @@ namespace {
 
     constexpr astia::u32 dtb_window_size = 0x00200000;
     constexpr astia::u32 proof_ticks     = 5;
-    constexpr astia::u32 ccsr_effective  = 0xE0000000;
 
     astia::hw::uart16550* console = nullptr;
 
@@ -134,6 +133,15 @@ extern "C" void astia_ppc_early_main(astia::u32 dtb_hint) {
     if (info.timebase_hz == 0)
         info.timebase_hz = timebase_hz;
 
+    // The console must fall inside the device window that gets mapped.  The
+    // ppce500 SoC has a single range; a multi-range bus could place the UART
+    // in another one, so map the 1 MiB region around it in that case.
+    if (info.uart.base < info.ccsr.base ||
+        info.uart.base + info.uart.size > info.ccsr.base + info.ccsr.size) {
+        info.ccsr.base = info.uart.base & ~astia::u64{0xfffff};
+        info.ccsr.size = 0x00100000;
+    }
+
     // The DTB lives in RAM and the console is behind the 36-bit CCSR, so the
     // first translation map covers both before anything is printed.  TS=0
     // windows go in first: they serve real-mode accesses during setup and
@@ -141,18 +149,19 @@ extern "C" void astia_ppc_early_main(astia::u32 dtb_hint) {
     // windows then serve normal execution once both MSR bits are on.
     if (!ppc_tlb::map_region(info.memory[0].base, info.memory[0].base,
                              info.memory[0].size, false, false) ||
-        !ppc_tlb::map_region(ccsr_effective, info.ccsr.base, info.ccsr.size, true,
+        !ppc_tlb::map_region(ccsr_effective_base, info.ccsr.base, info.ccsr.size, true,
                              false) ||
         !ppc_tlb::map_region(info.memory[0].base, info.memory[0].base,
                              info.memory[0].size, false, true) ||
-        !ppc_tlb::map_region(ccsr_effective, info.ccsr.base, info.ccsr.size, true, true))
+        !ppc_tlb::map_region(ccsr_effective_base, info.ccsr.base, info.ccsr.size, true,
+                             true))
         astia::arch::ppc::halt();
 
     ppc_tlb::synchronize();
     ppc_tlb::enable_translation();
 
     const astia::u32 uart_base =
-        ccsr_effective + static_cast<astia::u32>(info.uart.base - info.ccsr.base);
+        ccsr_effective_base + static_cast<astia::u32>(info.uart.base - info.ccsr.base);
 
     astia::hw::uart16550 uart{uart_base};
 
