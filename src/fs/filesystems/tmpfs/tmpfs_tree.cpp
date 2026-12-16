@@ -102,16 +102,13 @@ namespace astia::fs::filesystems {
 
             if (!_index.empty() &&
                 _index.find(current->self, component, name_length(component), value)) {
-#if __STDC_HOSTED__
-                fprintf(stderr, "TRACE lookup parent=%u name=%s -> %u\n", current->self,
-                        component, value);
-#endif
                 child = &node(value);
             }
-            else
+            else {
                 // A miss (or an index not built yet) falls back to the list
                 // so a lookup never invents an ENOENT.
                 child = find_child(*current, component);
+            }
 
             if (child == nullptr)
                 return nullptr;
@@ -202,7 +199,8 @@ namespace astia::fs::filesystems {
 
         // attach_locked() keyed the child by parent.self, which is also the
         // prefix for children of the mount root (child.parent == no_node).
-        const bool erased = _index.erase(parent.self, child.name, name_length(child.name));
+        const bool erased =
+            _index.erase(parent.self, child.name, name_length(child.name));
 #if __STDC_HOSTED__
         fprintf(stderr, "TRACE detach parent=%u name=%s erased=%d\n", parent.self,
                 child.name, erased ? 1 : 0);
