@@ -1,11 +1,12 @@
-#include "pit.hpp"
+#include "x86/pit.hpp"
 
-#include "io.hpp"
+#include "x86/io.hpp"
 
-// PIT channel 0 only (IRQ0).  Mode 3 runs a free-running square wave -
-// the tick interrupt; mode 0 counts one span down to 0 and stops.
+// PIT channel 0 only (IRQ0).  Mode 3 runs a free-running square wave - the
+// tick interrupt; mode 0 counts one span down to 0 and stops - the
+// calibration yardstick, pollable without any interrupt delivery.
 
-namespace astia::arch::i686::pit {
+namespace astia::arch::x86::pit {
     namespace {
         constexpr u16 ch0_data = 0x40;
         constexpr u16 mode_cmd = 0x43;
@@ -15,8 +16,8 @@ namespace astia::arch::i686::pit {
         constexpr u8 command_one_shot    = 0x30; // mode 0
         constexpr u8 command_latch_count = 0x00;
 
-        /// Write a 16-bit divisor to channel 0 (lo/hi access mode set by
-        /// the preceding mode_cmd).
+        /// Write a 16-bit divisor to channel 0 (lo/hi access mode set by the
+        /// preceding mode_cmd).
         void write_divisor(u16 divisor) {
             outb(ch0_data, static_cast<u8>(divisor & 0xff));
             outb(ch0_data, static_cast<u8>(divisor >> 8));
@@ -43,4 +44,4 @@ namespace astia::arch::i686::pit {
 
         return static_cast<u32>(lo | (hi << 8));
     }
-} // namespace astia::arch::i686::pit
+} // namespace astia::arch::x86::pit
