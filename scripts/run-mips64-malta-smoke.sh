@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# QEMU Malta MIPS64 bring-up smoke test.
+#
+# Builds astia_mips64_bringup with the MIPS64 clang/lld toolchain, checks the
+# ELF shape and exception-vector alignment, boots it under
+# qemu-system-mips64 -M malta, and asserts the early-boot, vector, timer and
+# halt markers.
+set -Eeuo pipefail
+
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# shellcheck source=port-smoke-common.sh
+source "${root}/scripts/port-smoke-common.sh"
+
+PORT_NAME=mips64
+PORT_ARCH=mips64
+PORT_PLATFORM=malta
+PORT_BOOT=malta
+PORT_ROOT="$root"
+PORT_TOOLCHAIN="${root}/cmake/toolchain-mips64-malta.cmake"
+PORT_BUILD_DIR="${ASTIA_MIPS64_KERNEL_BUILD:-${root}/build/malta-mips64}"
+PORT_TARGET=astia_mips64_bringup
+PORT_IMAGE="${PORT_BUILD_DIR}/src/astia_mips64_bringup"
+PORT_LOG="${PORT_BUILD_DIR}/qemu-smoke.log"
+PORT_QEMU="${QEMU:-qemu-system-mips64}"
+PORT_READELF="${READELF:-readelf}"
+PORT_TIMEOUT="${ASTIA_MIPS64_MALTA_TIMEOUT:-20}"
+
+# The Malta FPGA UART is serial_hd(2), so the first two serial ports stay
+# unconnected and the third carries the console.  The stage parks in a WAIT
+# loop after its final marker, so a timeout kill is the expected end.
+PORT_QEMU_ARGS=(
+    -M malta
+    -cpu MIPS64R2-generic
+    -m 256M
+    -display none
+    -monitor none
+    -serial null
+    -serial null
+    -serial stdio
+    -no-reboot
+    -nic none
+)
+
+port_require_tools
+port_configure
+port_build
+
+header="$("$PORT_READELF" -h "$PORT_IMAGE")"
+
+grep -q 'Class:.*ELF64' <<<"$header" ||
+    port_die "image is not ELF64"
+grep -q 'Data:.*big endian' <<<"$header" ||
+    port_die "image is not big-endian"
+grep -q 'Machine:.*MIPS' <<<"$header" ||
+    port_die "image is not MIPS"
+grep -q 'Type:.*EXEC' <<<"$header" ||
+    port_die "image is not a static executable"
+
+entry_address="$(awk '/Entry point address:/ { print $4 }' <<<"$header")"
+[[ "$entry_address" == "0xffffffff80100000" ]] ||
+    port_die "unexpected ELF entry point $entry_address"
+
+symbol_address() {
+    local symbol="$1"
+    local value
+    value="$("$PORT_READELF" -sW "$PORT_IMAGE" |
+        awk -v name="$symbol" '$8 == name { print $2; exit }')"
+    [[ "$value" =~ ^[0-9a-fA-F]+$ ]] ||
+        port_die "symbol '$symbol' is missing from $PORT_IMAGE"
+    printf '%s\n' "$value"
+}
+
+vector_table="$(symbol_address __vector_table)"
+vector_table_value=$((0x${vector_table}))
+
+(( (vector_table_value & 0xfff) == 0 )) ||
+    port_die "vector table 0x$(printf '%x' "$vector_table_value") is not 4 KiB aligned"
+
+port_run_qemu
+
+port_require_marker 'ASTIA MIPS64 MALTA BOOT: EARLY STAGE'
+port_require_pattern '^entry: a0=0x[0-9a-f]{8} a1=0x[0-9a-f]{16} a2=0x[0-9a-f]{16} a3=0x[0-9a-f]{8}$'
+port_require_pattern '^cp0: status=0x[0-9a-f]{8} ebase=0x[0-9a-f]{8} vectors=0x[0-9a-f]{16}$'
+port_require_marker 'ASTIA MIPS64 MALTA BOOT: EXCEPTION VECTORS'
+port_require_pattern '^timer: interval=0x[0-9a-f]{8} count=0x[0-9a-f]{8}$'
+port_require_marker 'ASTIA MIPS64 MALTA BOOT: TIMER ARMED'
+
+for tick in 1 2 3 4 5; do
+    port_require_pattern "^irq: timer=0x0000000${tick} count=0x[0-9a-f]{8}$"
+done
+
+port_require_pattern '^timer: delivered=0x00000005 count=0x[0-9a-f]{8}$'
+port_require_marker 'ASTIA MIPS64 MALTA BOOT: TIMER TICK OK'
+
+port_require_ordered \
+    'ASTIA MIPS64 MALTA BOOT: EARLY STAGE' \
+    'ASTIA MIPS64 MALTA BOOT: EXCEPTION VECTORS' \
+    'ASTIA MIPS64 MALTA BOOT: TIMER ARMED' \
+    'ASTIA MIPS64 MALTA BOOT: TIMER TICK OK'
+
+port_pass
