@@ -4,9 +4,8 @@
 
 namespace astia::hw::pl011 {
     namespace {
-        // The PL011 register block is accessed as 32-bit words.  Both ARM
-        // ports are little-endian; a big-endian consumer would supply its own
-        // wire type instead of core::le.
+        // The PL011 register block is accessed as 32-bit words in the CPU's
+        // byte order, so the register view uses the native wire type.
         constexpr u32 data_register             = 0x00;
         constexpr u32 integer_baud_register     = 0x24;
         constexpr u32 fractional_baud_register  = 0x28;
@@ -78,11 +77,11 @@ namespace astia::hw::pl011 {
     bool pl011_uart::write_byte(u8 value) const {
         regs registers{reinterpret_cast<volatile void*>(base_)};
 
-        if (!registers.ref(reg<flags_register, core::le<u32>>{})
+        if (!registers.ref(reg<flags_register, core::native<u32>>{})
                  .wait_while(transmit_full, transmit_spin_limit))
             return false;
 
-        registers.ref(reg<data_register, core::le<u32>>{}) = static_cast<u32>(value);
+        registers.ref(reg<data_register, core::native<u32>>{}) = static_cast<u32>(value);
 
         return true;
     }
