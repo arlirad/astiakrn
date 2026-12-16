@@ -12,6 +12,7 @@
 set(ASTIA_PORT_ARCH sparc)
 set(ASTIA_PORT_TRIPLE sparc-unknown-elf)
 set(ASTIA_PORT_MACHINE_FLAGS "-mcpu=v8 -DASTIA_PAGE_SIZE_OVERRIDE=4096")
+set(ASTIA_PORT_ENDIAN big)
 
 include(${CMAKE_CURRENT_LIST_DIR}/toolchain-port-common.cmake)
 
