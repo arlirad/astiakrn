@@ -71,6 +71,12 @@ namespace astia::dev {
         virtual long submit(io::request& request);
         virtual u32  poll(u32 events, u32 flags);
 
+        /// Write back device-side buffering before the last user goes away.
+        /// Returns 0 or -errno so an explicit fsync can report the failure.
+        virtual long flush() {
+            return 0;
+        }
+
         // Device-specific control: TCGETS/TCSETS on a tty, geometry on
         // a disk.  -ENOTTY when the request is unknown.
         virtual long ioctl(u64 request, void* argp, usz size);

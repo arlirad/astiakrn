@@ -20,9 +20,10 @@ namespace astia::io::aio::operations {
     };
 
     struct symlinkat : handler<symlinkat, opcode::symlinkat, symlinkat_view> {
-        static core::task<aio_result>
-        invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               symlinkat_view view, [[maybe_unused]] core::cltoken token) noexcept {
+        static core::task<aio_result> invoke([[maybe_unused]] ring::ring_slot& slot,
+                                             [[maybe_unused]] astia_rings*     ring,
+                                             symlinkat_view                    view,
+                                             core::cltoken token) noexcept {
             char target[fs::path_max], path[fs::path_max];
 
             long target_rc = copy_user_string(target, sizeof target, view.target());
@@ -65,7 +66,7 @@ namespace astia::io::aio::operations {
 
             fs::events::symlink_checked::emit(resolved);
 
-            auto result = co_await fs::make_symlink(target, resolved, attributes);
+            auto result = co_await fs::make_symlink(target, resolved, attributes, token);
 
             co_return static_cast<i32>(result ? result.value : error_errno(result.error));
         }

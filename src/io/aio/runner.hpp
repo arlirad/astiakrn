@@ -14,8 +14,16 @@ namespace astia::io::aio::runner {
     struct detached_state {
         explicit detached_state(core::clsource& root)
             : cancel(mm::share<core::clsource>(root)) {
+            if (cancel) {
+                wake_slot.signal = &wake;
+
+                cancel->attach_wake(wake_slot);
+            }
+        }
+
+        ~detached_state() {
             if (cancel)
-                cancel->attach_wake(&wake);
+                cancel->detach_wake(wake_slot);
         }
 
         /// Shared with parked operations that outlive this state: the state
@@ -23,6 +31,7 @@ namespace astia::io::aio::runner {
         /// operation still has to observe cancellation of this token.
         mm::shptr<core::clsource> cancel;
         core::completion<u8>      wake;
+        core::wake_registration   wake_slot;
         astia::atomic<bool>       consumed{true};
         astia::atomic<bool>       result_sealed{false};
         u64                       user_data = 0;

@@ -1,5 +1,6 @@
 #include <astia/api/errno.h>
 #include <astia/atomic.hpp>
+#include <astia/mapping.hpp>
 
 #include "tmpfs.hpp"
 
@@ -18,14 +19,81 @@ namespace astia::fs::filesystems {
             _storage->release();
     }
 
+    // A tmpfs file is memory: nothing can park, so the vector operations
+    // copy straight into the page store instead of building an io::request
+    // per buffer just to reach read_ready()/write_ready().
     core::task<i64> tmpfs_file::readv(span<const buffer> buffers, u64 offset,
                                       core::cltoken token, bool nonblock) {
-        return submit_readv(buffers, offset, token, nonblock);
+        (void) nonblock;
+
+        i64 total = 0;
+
+        for (usz i = 0; i < buffers.size(); ++i) {
+            const buffer& entry = buffers[i];
+
+            if (entry.length == 0)
+                continue;
+
+            if (token.canceled()) {
+                if (total != 0)
+                    co_return total;
+
+                co_return error_t::ecanceled;
+            }
+
+            const long moved = read_ready(entry.data, static_cast<u32>(entry.length),
+                                          offset + static_cast<u64>(total));
+            if (moved < 0) {
+                if (total != 0)
+                    co_return total;
+
+                co_return error_from_errno(-moved);
+            }
+
+            total += moved;
+
+            if (static_cast<usz>(moved) < entry.length)
+                break;
+        }
+
+        co_return total;
     }
 
     core::task<i64> tmpfs_file::writev(span<const buffer> buffers, u64 offset,
                                        core::cltoken token, bool nonblock) {
-        return submit_writev(buffers, offset, token, nonblock);
+        (void) nonblock;
+
+        i64 total = 0;
+
+        for (usz i = 0; i < buffers.size(); ++i) {
+            const buffer& entry = buffers[i];
+
+            if (entry.length == 0)
+                continue;
+
+            if (token.canceled()) {
+                if (total != 0)
+                    co_return total;
+
+                co_return error_t::ecanceled;
+            }
+
+            const long moved = write_ready(entry.data, static_cast<u32>(entry.length),
+                                           offset + static_cast<u64>(total));
+            if (moved < 0) {
+                if (total != 0)
+                    co_return total;
+
+                co_return error_from_errno(-moved);
+            }
+
+            total += moved;
+
+            if (static_cast<usz>(moved) < entry.length)
+                break;
+        }
+
+        co_return total;
     }
 
     long tmpfs_file::read_ready(void* buffer, u32 length, u64 offset) {
@@ -281,6 +349,49 @@ namespace astia::fs::filesystems {
         return 0;
     }
 
+    core::task<i64> tmpfs_file::fallocate(u64 offset, u64 length, u32 mode,
+                                          core::cltoken) {
+        if (mode != 0)
+            co_return -EOPNOTSUPP;
+
+        co_return fallocate_ready(offset, length);
+    }
+
+    long tmpfs_file::fallocate_ready(u64 offset, u64 length) {
+        core::spinlock_guard guard(_lock);
+
+        if (_storage == nullptr)
+            return -EIO;
+
+        if (length == 0)
+            return 0;
+
+        const u64 page_bytes = mm::phys_region::frame_size;
+        const u64 capacity   = tmpfs_max_pages * page_bytes;
+
+        if (offset >= capacity || length > capacity - offset)
+            return -ENOSPC;
+
+        const u64 end    = offset + length;
+        const usz needed = static_cast<usz>((end + page_bytes - 1) / page_bytes);
+
+        const long grown = grow_locked(needed);
+        if (grown != 0)
+            return grown;
+
+        // Materialise the backing frames without touching _size: the space
+        // is reserved, the file still ends where it did.
+        const usz first = static_cast<usz>(offset / page_bytes);
+        const usz last  = static_cast<usz>((end - 1) / page_bytes);
+
+        for (usz page = first; page <= last; ++page) {
+            if (!_storage->ensure_page(page, true))
+                return -ENOMEM;
+        }
+
+        return 0;
+    }
+
     long tmpfs_file::grow_locked(usz needed) {
         if (_storage == nullptr)
             return -EIO;
@@ -301,7 +412,6 @@ namespace astia::fs::filesystems {
         while (capacity < needed) {
             const usz next =
                 capacity > tmpfs_max_pages / 2 ? tmpfs_max_pages : capacity * 2;
-
             if (next <= capacity)
                 return -ENOSPC;
 
@@ -316,7 +426,6 @@ namespace astia::fs::filesystems {
 
         for (usz page = 0; page < _storage->pages(); ++page) {
             const auto* source = static_cast<const u8*>(_storage->page_direct(page));
-
             if (source == nullptr)
                 continue;
 

@@ -29,10 +29,23 @@ namespace astia::dev::blk {
         public:
         partition(blkdev& parent, u64 offset, u64 size)
             : blkdev("partition", size, parent.block_size()), _parent(parent),
-              _offset(offset) {}
+              _offset(offset) {
+            enable_cache(false);
+        }
+
+        physical_location locate(u64 offset) override {
+            if (offset > ~u64{0} - _offset)
+                return {};
+
+            return _parent.locate(_offset + offset);
+        }
 
         u32 poll(u32 events, u32 flags) override {
             return _parent.poll(events, flags);
+        }
+
+        long flush() override {
+            return _parent.flush();
         }
 
         long ioctl(u64 request, void* argp, usz size) override {
@@ -43,8 +56,10 @@ namespace astia::dev::blk {
             // Only the first submission carries a partition-relative offset.
             // A parked re-drive already holds the translated parent offset and
             // must not be validated against the partition's own size again.
-            if (!request.device_offset_applied()) {
-                const long valid = validate_request(request);
+            if (!request.device().offset_applied) {
+                // Byte-granular requests are legal here: the parent's cache
+                // serves them, so only the partition bounds matter.
+                const long valid = validate_bounds_request(request);
                 if (valid != 0)
                     return valid;
 

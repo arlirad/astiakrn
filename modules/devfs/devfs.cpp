@@ -325,6 +325,81 @@ namespace astia::fs::filesystems {
         return file_mode(info.type, info.permissions);
     }
 
+    namespace {
+        /// The file behind a /dev name.  Pty nodes are served from the tty
+        /// objects; everything else comes from the core device registry.
+        long node_file(const char* path, mm::shptr<file>& target) {
+            const char* name = node_name(path);
+            if (name == nullptr)
+                return -EINVAL;
+
+            if (dev::pty_node_exists(name)) {
+                mm::shptr<open_file> opened = dev::pty_open_slave(name, ASTIA_AIO_O_RDWR);
+
+                if (!opened || !opened->parent())
+                    return -ENODEV;
+
+                target = opened->parent();
+
+                return 0;
+            }
+
+            mm::shptr<device_node_lease> lease;
+
+            return fs::open_device_node(name, target, lease);
+        }
+    } // namespace
+
+    long devfs_mount::chmod_verified_sync(const char* path, u64 inode,
+                                          file_permissions permissions) {
+        if (path == nullptr || path[0] != '/')
+            return -EINVAL;
+
+        if (inode != 0) {
+            const u64 current = node_inode(path);
+
+            if (current != 0 && current != inode)
+                return -EAGAIN;
+        }
+
+        mm::shptr<file> target;
+
+        const long rc = node_file(path, target);
+        if (rc < 0)
+            return rc;
+
+        return target ? target->chmod(permissions) : -ENODEV;
+    }
+
+    long devfs_mount::chmod_sync(const char* path, file_permissions permissions) {
+        return chmod_verified_sync(path, 0, permissions);
+    }
+
+    long devfs_mount::chown_verified_sync(const char* path, u64 inode, uid_t uid,
+                                          gid_t gid) {
+        if (path == nullptr || path[0] != '/')
+            return -EINVAL;
+
+        if (inode != 0) {
+            const u64 current = node_inode(path);
+
+            if (current != 0 && current != inode)
+                return -EAGAIN;
+        }
+
+        mm::shptr<file> target;
+
+        const long rc = node_file(path, target);
+        if (rc < 0)
+            return rc;
+
+        return target ? target->chown(uid, gid) : -ENODEV;
+    }
+
+    long devfs_mount::chown_sync(const char* path, uid_t uid, gid_t gid) {
+        return chown_verified_sync(path, 0, uid, gid);
+    }
+
     u64 devfs_mount::node_inode(const char* path) const {
         const char* name = node_name(path);
         if (name == nullptr)
@@ -377,7 +452,6 @@ astia::core::task<void> module_main() {
     }
 
     const long mount_rc = astia::fs::mount_type("devfs", "/dev");
-
     if (mount_rc < 0) {
         devfs_logs::error("mount_type /dev rc=%ld", mount_rc);
 

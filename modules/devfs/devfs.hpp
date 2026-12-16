@@ -20,6 +20,12 @@ namespace astia::fs::filesystems {
         u64       node_inode(const char* path) const override;
         uid_t     node_uid(const char* path) const override;
         gid_t     node_gid(const char* path) const override;
+        long      chmod_sync(const char* path, file_permissions permissions) override;
+        long      chmod_verified_sync(const char* path, u64 inode,
+                                      file_permissions permissions) override;
+        long      chown_sync(const char* path, uid_t uid, gid_t gid) override;
+        long      chown_verified_sync(const char* path, u64 inode, uid_t uid,
+                                      gid_t gid) override;
 
         private:
         mm::shptr<open_file> open_node(const char* path, u32 flags, u64 inode,

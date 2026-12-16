@@ -15,6 +15,10 @@ namespace astia::boot::aarch64::fdt {
         constexpr usz max_console_nodes          = 8;
         constexpr usz console_path_size          = virt::console_path_capacity;
         constexpr u32 gic_interrupt_cells        = 3;
+        constexpr u32 gic_spi_intid_base         = 32;
+        constexpr u32 gic_ppi_intid_base         = 16;
+        constexpr u32 gic_max_spi_number         = 987;
+        constexpr u32 gic_max_ppi_number         = 15;
         constexpr u32 gic_redistributor_regions  = 1;
 
         constexpr u32 token_begin_node = 0x00000001;
@@ -63,6 +67,18 @@ namespace astia::boot::aarch64::fdt {
 
         [[nodiscard]] bool range_fits(u32 offset, u32 size, u32 total) {
             return offset <= total && size <= total - offset;
+        }
+
+        /// GIC interrupt specifier type 0 is an SPI, 1 a PPI (IHI 0069G,
+        /// Table 2-1).  Anything else is not an INTID this port can route.
+        [[nodiscard]] constexpr u32 gic_intid(u32 type, u32 number) {
+            if (type == 0 && number <= gic_max_spi_number)
+                return gic_spi_intid_base + number;
+
+            if (type == 1 && number <= gic_max_ppi_number)
+                return gic_ppi_intid_base + number;
+
+            return 0;
         }
 
         [[nodiscard]] bool equal_bytes(const u8* bytes, u32 length, const char* text) {
@@ -226,6 +242,9 @@ namespace astia::boot::aarch64::fdt {
             u32           pci_bus_start           = 0;
             u32           pci_bus_end             = 0;
             u32           interrupt_cells         = 0;
+            u32           interrupt_type          = 0;
+            u32           interrupt_number        = 0;
+            bool          has_interrupt           = false;
             u32           redistributor_regions   = gic_redistributor_regions;
             address_range memory_ranges[max_memory_ranges_per_node]{};
             u32           memory_range_count = 0;
@@ -244,6 +263,7 @@ namespace astia::boot::aarch64::fdt {
             u64  base     = 0;
             u32  size     = 0;
             u32  clock_hz = 0;
+            u32  irq      = 0;
         };
 
         class parser {
@@ -503,6 +523,9 @@ namespace astia::boot::aarch64::fdt {
                 frame.pci_bus_start           = 0;
                 frame.pci_bus_end             = 0;
                 frame.interrupt_cells         = 0;
+                frame.interrupt_type          = 0;
+                frame.interrupt_number        = 0;
+                frame.has_interrupt           = false;
                 frame.redistributor_regions   = gic_redistributor_regions;
                 frame.memory_range_count      = 0;
                 frame.register_count          = 0;
@@ -656,6 +679,10 @@ namespace astia::boot::aarch64::fdt {
                     candidate.base     = frame.register_base;
                     candidate.size     = static_cast<u32>(frame.register_size);
                     candidate.clock_hz = frame.clock_hz;
+                    candidate.irq =
+                        frame.has_interrupt
+                            ? gic_intid(frame.interrupt_type, frame.interrupt_number)
+                            : 0;
                 }
 
                 path_length_ = frame.path_length;
@@ -904,6 +931,21 @@ namespace astia::boot::aarch64::fdt {
                                 "#interrupt-cells"))
                     return parse_cells_property(value, length, frame.interrupt_cells);
 
+                // A GIC interrupt specifier is <type number flags>.  Keep the
+                // first one; only the PL011 console consumes it, and FDT
+                // property order is arbitrary so it is resolved at node pop.
+                if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
+                                "interrupts")) {
+                    if (length < gic_interrupt_cells * 4)
+                        return error::none;
+
+                    frame.interrupt_type   = core::be<u32>::load(value);
+                    frame.interrupt_number = core::be<u32>::load(value + 4);
+                    frame.has_interrupt    = true;
+
+                    return error::none;
+                }
+
                 if (equal_bytes(reinterpret_cast<const u8*>(name), name_length,
                                 "#redistributor-regions"))
                     return parse_cells_property(value, length,
@@ -1103,6 +1145,7 @@ namespace astia::boot::aarch64::fdt {
             void resolve_console() {
                 info_.console.base   = 0;
                 info_.console.size   = 0;
+                info_.console.irq    = 0;
                 info_.console.source = virt::console_source::platform_default;
 
                 __builtin_memset(info_.console.path, 0, sizeof info_.console.path);
@@ -1157,6 +1200,7 @@ namespace astia::boot::aarch64::fdt {
                     info_.console.base     = candidate.base;
                     info_.console.size     = candidate.size;
                     info_.console.clock_hz = candidate.clock_hz;
+                    info_.console.irq      = candidate.irq;
                     info_.console.source   = virt::console_source::device_tree;
 
                     for (u32 character = 0; character < console_path_size; ++character) {

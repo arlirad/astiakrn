@@ -220,8 +220,11 @@ namespace astia::proc {
             if (owner == nullptr || self == nullptr || raw_frame == nullptr)
                 return false;
 
-            constexpr auto signal       = signal_number::segv;
-            const auto     fatal_signal = [&]() -> bool {
+            // A fault in the range past the mapped object's end is a SIGBUS
+            // (POSIX), not the SIGSEGV every other unresolvable fault gets.
+            const auto signal =
+                owner->fault_is_bus(addr) ? signal_number::bus : signal_number::segv;
+            const auto fatal_signal = [&]() -> bool {
                 owner->terminate_for_signal(signal, self);
                 self->request_kill();
                 return true;
