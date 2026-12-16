@@ -40,6 +40,9 @@ UNSUPPORTED_PREFIXES = (
     "src/arch/riscv64/",
     "src/boot/riscv64-virt/",
     "src/plat/riscv64-virt/",
+    "src/arch/sparc/",
+    "src/boot/sparc-sun4m/",
+    "src/plat/sparc-sun4m/",
 )
 UNSUPPORTED_FILES = {
     "src/gfx/aarch64_stub.cpp",
