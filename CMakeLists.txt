@@ -53,7 +53,15 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # -mgeneral-regs-only: the kernel never uses SSE even though it is
 # enabled for userspace (init_gdt_tss sets CR4.OSFXSR so ring-3 code
 # may); kernel XMM codegen would have no state management behind it.
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-exceptions -fno-rtti -mgeneral-regs-only -Wall -Wextra -pedantic")
+# The flag is a GCC/Clang x86 option and is rejected by other targets
+# (for example ARMv7 and MIPS64), so probe it instead of forcing it.
+include(CheckCXXCompilerFlag)
+check_cxx_compiler_flag(-mgeneral-regs-only ASTIA_HAS_GENERAL_REGS_ONLY)
+set(_astia_register_flags "")
+if (ASTIA_HAS_GENERAL_REGS_ONLY)
+    set(_astia_register_flags "-mgeneral-regs-only")
+endif ()
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-exceptions -fno-rtti ${_astia_register_flags} -Wall -Wextra -pedantic")
 # operator new returns nullptr when the kernel heap is exhausted (the
 # standard one throws instead).  Clang otherwise assumes a successful
 # allocation and drops the null check before the array element constructors,
@@ -92,8 +100,8 @@ if (NOT CMAKE_BUILD_TYPE)
 endif ()
 
 # Architecture selection
-set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64")
-set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64)
+set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, mips64")
+set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 mips64)
 
 # Platform/Boot selection (can be overridden)
 set(PLATFORM "virt" CACHE STRING "Target platform: virt, pc")
@@ -106,6 +114,12 @@ if (ARCH STREQUAL "aarch64")
         message(FATAL_ERROR
                 "Unsupported AArch64 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
                 "the supported AArch64 target is ARCH=aarch64, PLATFORM=virt, BOOT=virt")
+    endif ()
+elseif (ARCH STREQUAL "mips64")
+    if (NOT PLATFORM STREQUAL "malta" OR NOT BOOT STREQUAL "malta")
+        message(FATAL_ERROR
+                "Unsupported MIPS64 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
+                "the supported MIPS64 target is ARCH=mips64, PLATFORM=malta, BOOT=malta")
     endif ()
 elseif (NOT ARCH STREQUAL "x86_64" OR NOT BOOT STREQUAL "virt")
     message(FATAL_ERROR
