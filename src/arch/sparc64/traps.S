@@ -93,7 +93,17 @@ astia_sparc64_trap_table:
     .endr
     TRAP_ENTRY tick_irq
     .set trap_index, 0x4f
-    .rept 0x80 - 0x4f
+    .rept 0x64 - 0x4f
+    TRAP_ENTRY delegate_trap
+    .endr
+    /* TT 0x64-0x67: instruction MMU miss; 0x68-0x6b: data MMU miss. */
+    .rept 4
+    TRAP_ENTRY fast_instruction_miss
+    .endr
+    .rept 4
+    TRAP_ENTRY fast_data_miss
+    .endr
+    .rept 0x80 - 0x6c
     TRAP_ENTRY delegate_trap
     .endr
     /* TT 0x80-0x9f: spill_n_normal (WSTATE.NORMAL selects one of the eight
@@ -292,50 +302,53 @@ clean_window:
     .globl astia_sparc64_miss_handlers_start
 astia_sparc64_miss_handlers_start:
 fast_instruction_miss:
-    mov   0x48, %g5             ! 'H'
-    PUTC  %g5
-    ldxa  [%g0] 0x51, %g2        ! I-TSB 8K pointer
-    PUTHEX %g2
-    ld    [%g2], %g2
-    PUTHEX %g2
-    ldxa  [%g0] 0x50, %g2        ! I Tag Target
-    PUTHEX %g2
-    mov   0xd, %g5
-    PUTC  %g5
-    mov   0xa, %g5
-    PUTC  %g5
-
-    ldxa  [%g0] 0x51, %g2        ! I-TSB 8K pointer
+    ldxa  [%g0] 0x51, %g2        ! I-TSB 8K pointer (virtual address)
     ldxa  [%g0] 0x50, %g3        ! I Tag Target
-    ld    [%g2], %g4
+    sethi %hi(KERNEL_LOAD_DELTA), %g4   ! kernel virtual minus physical
+    or    %g4, %lo(KERNEL_LOAD_DELTA), %g4
+    sub   %g2, %g4, %g2         ! physical address of the tag
+    ldxa  [%g2] 0x15, %g4        ! tag stored in the TSB
     xor   %g3, %g4, %g4
     brz   %g4, 1f
     nop
-    add   %g2, 0x8000, %g2
-    ld    [%g2], %g4
+    add   %g2, 0x8000, %g2       ! way 1 lives one TSB size above
+    ldxa  [%g2] 0x15, %g4
     xor   %g3, %g4, %g4
-    brnz  %g4, bad_trap
+    brz   %g4, 1f
+    nop
+    ba    bad_trap
+    nop
+    ba    bad_trap
     nop
 1:
-    ld    [%g2 + 8], %g5
+    add   %g2, 8, %g2
+    ldxa  [%g2] 0x15, %g5
     stxa  %g5, [%g0] 0x54       ! I-TLB Data In
     membar #Sync
     retry
 
 fast_data_miss:
-    ldxa  [%g0] 0x59, %g2        ! D-TSB 8K pointer
+    ldxa  [%g0] 0x59, %g2        ! D-TSB 8K pointer (virtual address)
     ldxa  [%g0] 0x58, %g3        ! D Tag Target
-    ld    [%g2], %g4
+    sethi %hi(KERNEL_LOAD_DELTA), %g4   ! kernel virtual minus physical
+    or    %g4, %lo(KERNEL_LOAD_DELTA), %g4
+    sub   %g2, %g4, %g2         ! physical address of the tag
+    ldxa  [%g2] 0x15, %g4        ! tag stored in the TSB
     xor   %g3, %g4, %g4
     brz   %g4, 1f
     nop
-    add   %g2, 0x8000, %g2
-    ld    [%g2], %g4
+    add   %g2, 0x8000, %g2       ! way 1 lives one TSB size above
+    ldxa  [%g2] 0x15, %g4
     xor   %g3, %g4, %g4
-    brnz  %g4, bad_trap
+    brz   %g4, 1f
+    nop
+    ba    bad_trap
+    nop
+    ba    bad_trap
     nop
 1:
-    ld    [%g2 + 8], %g5
+    add   %g2, 8, %g2
+    ldxa  [%g2] 0x15, %g5
     stxa  %g5, [%g0] 0x5c       ! D-TLB Data In
     membar #Sync
     retry

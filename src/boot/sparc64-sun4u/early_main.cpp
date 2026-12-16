@@ -41,11 +41,17 @@ namespace {
     // A virtual window used only to prove that the MMU translates: the port
     // inserts its own locked TLB entry for it, pointed at the page holding
     // mmu_proof_target, and writes through it.
-    constexpr astia::u64 proof_virtual_base = 0x50000000;
-    constexpr astia::u64 proof_value        = 0x0123456789abcdefull;
+    constexpr astia::u64 proof_virtual_base      = 0x50000000;
+    constexpr astia::u64 proof_instruction_base  = 0x50002000;
+    constexpr astia::u64 proof_value             = 0x0123456789abcdefull;
+    constexpr astia::u64 instruction_proof_value = 0xfeedface;
 
     alignas(mmu::page_size_8k) volatile astia::u64 mmu_proof_target =
         0xa5a5a5a5a5a5a5a5ull;
+
+    [[gnu::noinline]] astia::u64 instruction_proof_target() {
+        return instruction_proof_value;
+    }
 
     [[nodiscard]] astia::u64 read_pstate() {
         astia::u64 value = 0;
@@ -91,16 +97,10 @@ namespace {
     }
 
     [[nodiscard]] bool prove_translation() {
-        const astia::u64         target = reinterpret_cast<astia::u64>(&mmu_proof_target);
-        const mmu::address_range protected_range = {
-            kernel_virtual_base, reinterpret_cast<astia::u64>(__image_end)};
-        const astia::u32 index = mmu::find_replaceable_index(&protected_range, 1);
+        const astia::u64 target = reinterpret_cast<astia::u64>(&mmu_proof_target);
 
-        if (index >= mmu::tlb_entries)
-            return false;
-
-        if (!mmu::map(index, proof_virtual_base, target - kernel_load_delta,
-                      mmu::page_size_8k, mmu::page_kind::normal))
+        if (!mmu::tsb_add_mapping(proof_virtual_base, target - kernel_load_delta,
+                                  mmu::page_kind::normal, kernel_load_delta))
             return false;
 
         const astia::u64 page_offset = target & (mmu::page_size_8k - 1);
@@ -109,7 +109,26 @@ namespace {
 
         *probe = proof_value;
 
-        return mmu_proof_target == proof_value;
+        if (mmu_proof_target != proof_value)
+            return false;
+
+        // The instruction miss path needs its own window: map the page of a
+        // small function and call it through the virtual alias.
+        const astia::u64 function =
+            reinterpret_cast<astia::u64>(&instruction_proof_target);
+        const astia::u64 function_page   = function & ~(mmu::page_size_8k - 1);
+        const astia::u64 function_offset = function & (mmu::page_size_8k - 1);
+
+        if (!mmu::tsb_add_mapping(proof_instruction_base,
+                                  function_page - kernel_load_delta,
+                                  mmu::page_kind::normal, kernel_load_delta))
+            return false;
+
+        using proof_function = astia::u64 (*)();
+        auto* call =
+            reinterpret_cast<proof_function>(proof_instruction_base + function_offset);
+
+        return call() == instruction_proof_value;
     }
 
     // Recursion deeper than the register file wraps the window ring: each
@@ -177,7 +196,22 @@ extern "C" void astia_sparc64_early_main() {
     // to its own stack and leave the canonical window state.
     astia_sparc64_adopt_windows();
 
-    if (!prove_translation())
+    // Point the MMUs at the port's TSB for the translation proof, then hand
+    // the firmware's TSB back: unhandled firmware traps still rely on it.
+    const astia::u64 firmware_d_tsb = mmu::read_tsb_register(false);
+    const astia::u64 firmware_i_tsb = mmu::read_tsb_register(true);
+
+    if (!mmu::initialize_tsb(kernel_virtual_base,
+                             reinterpret_cast<astia::u64>(__image_end),
+                             kernel_load_delta))
+        fail("TSB initialization failed");
+
+    const bool translated = prove_translation();
+
+    mmu::write_tsb_register(false, firmware_d_tsb);
+    mmu::write_tsb_register(true, firmware_i_tsb);
+
+    if (!translated)
         fail("MMU translation proof failed");
 
     serial::write_line("ASTIA SPARC64 SUN4U BRINGUP: MMU OK");

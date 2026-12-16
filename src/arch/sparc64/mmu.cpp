@@ -10,7 +10,9 @@ namespace astia::arch::sparc64::mmu {
         constexpr astia::u32 dmmu_demap = 0x5f;
         constexpr astia::u32 immu_demap = 0x57;
 
-        constexpr astia::u64 tag_access_address = 0x30;
+        constexpr astia::u64 tag_access_address      = 0x30;
+        constexpr astia::u64 tsb_register_address    = 0x28;
+        constexpr astia::u64 primary_context_address = 0x8;
 
         // TTE data fields (section 15.2).
         constexpr astia::u64 tte_valid          = 1ull << 63;
@@ -22,6 +24,26 @@ namespace astia::arch::sparc64::mmu {
         constexpr astia::u64 tte_writable       = 1ull << 1;
 
         constexpr astia::u64 tte_physical_mask = 0x1fffffffe000ull;
+
+        // Two-way set-associative TSB.  The hardware pointer assumes a
+        // direct-mapped TSB of `tsb_entries` 16-byte TTEs (tag at +0, data at
+        // +8); way 1 lives one TSB-register-size above way 0 and the miss
+        // handlers check it after a way-0 tag mismatch.
+        constexpr astia::u32 tsb_entries    = 2048;
+        constexpr astia::u32 tsb_ways       = 2;
+        constexpr astia::u64 tsb_way_bytes  = tsb_entries * 16;
+        constexpr astia::u64 tsb_bytes      = tsb_way_bytes * tsb_ways;
+        constexpr astia::u64 tsb_size_field = 2; // 512 << 2 == 2048 entries
+        constexpr astia::u64 context_shift  = 48;
+        constexpr astia::u64 context_mask   = 0x1fff;
+
+        struct tsb_storage {
+            alignas(tsb_bytes) astia::u64 words[tsb_entries * tsb_ways * 2];
+        };
+
+        // Forced into .data: the pre-MMU stage can only reach file-backed
+        // sections covered by the firmware mapping.
+        __attribute__((section(".data"))) tsb_storage tsb = {{1}};
 
         template <astia::u32 Asi>
         [[gnu::always_inline]] inline void asi_store(astia::u64 address,
@@ -43,6 +65,29 @@ namespace astia::arch::sparc64::mmu {
                              : "memory");
 
             return value;
+        }
+
+        // The TSB is addressed through the physical-bypass ASI: filling it
+        // must never depend on the TSB's own translations.
+        [[nodiscard]] [[gnu::always_inline]] inline astia::u64
+        bypass_load(astia::u64 virtual_address, astia::u64 load_delta) {
+            astia::u64 value = 0;
+
+            __asm__ volatile("ldxa [%1] 0x15, %0"
+                             : "=r"(value)
+                             : "r"(virtual_address - load_delta)
+                             : "memory");
+
+            return value;
+        }
+
+        [[gnu::always_inline]] inline void bypass_store(astia::u64 virtual_address,
+                                                        astia::u64 load_delta,
+                                                        astia::u64 value) {
+            __asm__ volatile("stxa %0, [%1] 0x15"
+                             :
+                             : "r"(value), "r"(virtual_address - load_delta)
+                             : "memory");
         }
 
         [[nodiscard]] [[gnu::always_inline]] inline astia::u64
@@ -134,7 +179,91 @@ namespace astia::arch::sparc64::mmu {
 
             return false;
         }
+
+        [[nodiscard]] astia::u64 tsb_word_index(astia::u64 virtual_address,
+                                                astia::u32 way) {
+            const astia::u64 index = (virtual_address >> 13) & (tsb_entries - 1);
+
+            return (index + static_cast<astia::u64>(way) * tsb_entries) * 2;
+        }
     } // namespace
+
+    bool initialize_tsb(astia::u64 virtual_start, astia::u64 virtual_end,
+                        astia::u64 load_delta) {
+        const astia::u64 page_mask = page_size_8k - 1;
+
+        for (astia::u64 address = virtual_start & ~page_mask; address < virtual_end;
+             address += page_size_8k) {
+            if (!tsb_add_mapping(address, address - load_delta, page_kind::normal,
+                                 load_delta))
+                return false;
+        }
+
+        const astia::u64 tsb_start = tsb_address();
+
+        for (astia::u64 address = tsb_start & ~page_mask; address < tsb_start + tsb_bytes;
+             address += page_size_8k) {
+            if (!tsb_add_mapping(address, address - load_delta, page_kind::normal,
+                                 load_delta))
+                return false;
+        }
+
+        const astia::u64 tsb_register = (tsb_start & ~page_mask) | tsb_size_field;
+
+        asi_store<dmmu>(tsb_register_address, tsb_register);
+        asi_store<immu>(tsb_register_address, tsb_register);
+        __asm__ volatile("membar #Sync" : : : "memory");
+
+        return true;
+    }
+
+    bool tsb_add_mapping(astia::u64 virtual_address, astia::u64 physical_address,
+                         page_kind kind, astia::u64 load_delta) {
+        // TTE tag: context<12:0> at 60:48, VA<63:22> at 41:0 (the Tag Target
+        // register has the same shape, so the miss handler can XOR them).
+        const astia::u64 tag = ((primary_context() & context_mask) << context_shift) |
+                               (virtual_address >> 22);
+        const astia::u64 tte = make_tte(physical_address, page_size_8k, kind);
+
+        for (astia::u32 way = 0; way < tsb_ways; ++way) {
+            const astia::u64 slot =
+                tsb_address() + tsb_word_index(virtual_address, way) * 8;
+            const astia::u64 old = bypass_load(slot, load_delta);
+
+            if (old == 0 || old == 1 || old == tag) {
+                bypass_store(slot, load_delta, tag);
+                bypass_store(slot + 8, load_delta, tte);
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    astia::u64 read_tsb_register(bool instruction) {
+        if (instruction)
+            return asi_load<immu>(tsb_register_address);
+
+        return asi_load<dmmu>(tsb_register_address);
+    }
+
+    void write_tsb_register(bool instruction, astia::u64 value) {
+        if (instruction)
+            asi_store<immu>(tsb_register_address, value);
+        else
+            asi_store<dmmu>(tsb_register_address, value);
+
+        __asm__ volatile("membar #Sync" : : : "memory");
+    }
+
+    astia::u64 primary_context() {
+        return asi_load<dmmu>(primary_context_address) & context_mask;
+    }
+
+    astia::u64 tsb_address() {
+        return reinterpret_cast<astia::u64>(&tsb.words[0]);
+    }
 
     bool map(astia::u32 index, astia::u64 virtual_address, astia::u64 physical_address,
              astia::u64 page_size, page_kind kind) {
