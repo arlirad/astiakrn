@@ -77,3 +77,5 @@ early_stack_top:
     .globl handoff_regs
 handoff_regs:
     .xword 0, 0, 0, 0, 0, 0, 0, 0
+
+    .section .note.GNU-stack, "", @progbits
