@@ -16,10 +16,6 @@ namespace astia::plat::pseries {
     constexpr u64 h_eoi           = 0x64;
     constexpr u64 h_ipi           = 0x6c;
 
-    /// Invoke a PAPR hypervisor call with up to four arguments.  Returns r3.
-    u64 hcall(u64 opcode, u64 argument1 = 0, u64 argument2 = 0, u64 argument3 = 0,
-              u64 argument4 = 0);
-
-    /// H_PUT_TERM_CHAR: write up to 16 bytes to the virtual terminal.
+    /// H_PUT_TERM_CHAR: write up to 16 bytes to the PAPR virtual terminal.
     u64 put_term_char(u64 termno, const char* data, u64 count);
 } // namespace astia::plat::pseries

@@ -34,7 +34,7 @@ _start:
     lis 12, 0x8000
     sldi 12, 12, 32
     or 11, 11, 12
-    mtmsrd 11, 1
+    mtmsrd 11
     isync
 
     /* Clear .bss (the stack lives at its end). */
