@@ -26,7 +26,7 @@ PORT_QEMU_ARGS=(
     -monitor none
 )
 PORT_READELF="${READELF:-readelf}"
-PORT_TIMEOUT="${ASTIA_PPC64_PSERIES_TIMEOUT:-20}"
+PORT_TIMEOUT="${ASTIA_PPC64_TIMEOUT:-20}"
 
 # shellcheck source=port-smoke-common.sh
 source "${root}/scripts/port-smoke-common.sh"
