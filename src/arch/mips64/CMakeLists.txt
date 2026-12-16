@@ -8,6 +8,7 @@ add_library(arch_mips64 STATIC
         support.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/mips-common/page_table.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/mips-common/asid.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/mips-common/tlb_pair.cpp
 )
 target_include_directories(arch_mips64 PUBLIC
         ${ASTIA_KERNEL_SOURCE_DIR}/include

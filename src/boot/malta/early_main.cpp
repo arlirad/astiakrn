@@ -233,6 +233,71 @@ extern "C" void astia_mips64_early_main(astia::u64 argc, astia::u64 argv, astia:
     }
 
     {
+        using namespace astia::arch;
+
+        mips::tlb_pair_allocator pairs;
+
+        if (!pairs.initialize(mips64::tlb::backend(), 0)) {
+            console.write_line("pair: error initialize");
+            halt();
+        }
+
+        pairs.purge_all();
+
+        constexpr u64 pair_base   = 0x30000000;
+        constexpr u64 pair_even   = 0x03000000;
+        constexpr u64 pair_odd    = 0x03001000;
+        constexpr u32 pair_marker = 0x11223344;
+
+        const bool mapped_even = pairs.map_4k(pair_base, pair_even, 0);
+        const bool mapped_odd  = pairs.map_4k(pair_base + 0x1000, pair_odd, 0);
+
+        u32        index_even  = 0;
+        u32        index_odd   = 0;
+        const bool probed_even = mips64::tlb::probe(pair_base, 0, index_even);
+        const bool probed_odd  = mips64::tlb::probe(pair_base + 0x1000, 0, index_odd);
+
+        auto* even_page = reinterpret_cast<volatile u32*>(pair_base);
+        auto* odd_page  = reinterpret_cast<volatile u32*>(pair_base + 0x1000);
+
+        *even_page = pair_marker;
+        *odd_page  = pair_marker ^ 0xffffffffu;
+
+        const u32 even_data = *even_page;
+        const u32 odd_data  = *odd_page;
+
+        const bool unmapped_even = pairs.unmap_4k(pair_base, 0);
+        const bool unmapped_odd  = pairs.unmap_4k(pair_base + 0x1000, 0);
+
+        u32        after = 0;
+        const bool gone  = !mips64::tlb::probe(pair_base, 0, after);
+
+        console.write("pair: index=0x");
+        console.write_hex(index_even, 8);
+        console.write(" even=0x");
+        console.write_hex(pair_even, 8);
+        console.write(" odd=0x");
+        console.write_hex(pair_odd, 8);
+        console.write(" data=0x");
+        console.write_hex(even_data, 8);
+        console.write(",0x");
+        console.write_hex(odd_data, 8);
+        console.write(" freed=0x");
+        console.write_hex(gone ? 1 : 0, 8);
+        console.write_line("");
+
+        if (!mapped_even || !mapped_odd || !probed_even || !probed_odd ||
+            index_even != index_odd || even_data != pair_marker ||
+            odd_data != (pair_marker ^ 0xffffffffu) || !unmapped_even || !unmapped_odd ||
+            !gone) {
+            console.write_line("pair: error");
+            halt();
+        }
+
+        console.write_line("ASTIA MIPS64 MALTA BOOT: TLB PAIR OK");
+    }
+
+    {
         console.write_line("ASTIA MIPS64 MALTA BOOT: SYSCALL PROBE");
 
         register u64 number __asm__("v0")   = 0x42;
