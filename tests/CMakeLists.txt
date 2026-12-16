@@ -332,6 +332,11 @@ target_include_directories(astia_aarch64_fdt_test PRIVATE
 astia_add_host_test(astia_fdt_walker_test fdt_walker_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp)
 astia_add_test_label(astia_fdt_walker_test "boot;fdt;host;deterministic")
+astia_add_host_test(astia_pl011_test pl011_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/serial/pl011.cpp)
+target_include_directories(astia_pl011_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/hw)
+astia_add_test_label(astia_pl011_test "hw;serial;pl011;host;deterministic")
 astia_add_host_test(astia_aarch64_page_map_test
         aarch64_page_map_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64/page_map.cpp)

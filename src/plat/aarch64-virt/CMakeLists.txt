@@ -1,5 +1,4 @@
 add_library(plat_aarch64_virt STATIC
-        pl011.cpp
         psci.cpp
         platform.cpp
 )

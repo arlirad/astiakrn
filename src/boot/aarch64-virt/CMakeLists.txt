@@ -23,7 +23,7 @@ target_include_directories(boot_aarch64_virt PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64
 )
 
-target_link_libraries(boot_aarch64_virt PUBLIC libcore)
+target_link_libraries(boot_aarch64_virt PUBLIC libcore hw_serial)
 
 # The generic kernel links the scheduler into this image; the bring-up
 # self-test image does not, so the secondary entry only enters the scheduler
@@ -51,7 +51,7 @@ target_include_directories(astia_aarch64_bringup PRIVATE
 )
 
 target_link_libraries(astia_aarch64_bringup PRIVATE arch_aarch64 libcore dbg
-        plat_aarch64_virt)
+        plat_aarch64_virt hw_serial)
 
 target_compile_options(astia_aarch64_bringup PRIVATE
         $<$<COMPILE_LANGUAGE:CXX>:-ffunction-sections>
