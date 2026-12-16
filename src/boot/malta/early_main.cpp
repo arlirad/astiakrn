@@ -1,10 +1,12 @@
 #include <astia/common.hpp>
 #include <astia/hw/uart16550.hpp>
 
+#include "asid.hpp"
 #include "board.hpp"
 #include "context.hpp"
 #include "cpu.hpp"
 #include "irq.hpp"
+#include "page_table.hpp"
 #include "timer.hpp"
 #include "tlb.hpp"
 
@@ -33,6 +35,26 @@ namespace {
         context_marker = static_cast<u32>(argument);
 
         arch::context_switch(&test_context, &main_context);
+    }
+
+    // Static arena for the software page-table proof: four 4 KiB tables.
+    alignas(4096) u8 page_arena[4 * 4096];
+
+    u64 arena_allocate(void* context) {
+        constexpr u32 arena_pages = sizeof page_arena / 4096;
+        auto&         next        = *static_cast<u32*>(context);
+
+        if (next >= arena_pages)
+            return 0;
+
+        auto* page = page_arena + static_cast<usz>(next) * 4096;
+
+        for (usz index = 0; index < 4096; ++index)
+            page[index] = 0;
+
+        ++next;
+
+        return reinterpret_cast<u64>(page) - arch::mips::kseg0_base;
     }
 } // namespace
 
@@ -148,6 +170,66 @@ extern "C" void astia_mips64_early_main(astia::u64 argc, astia::u64 argv, astia:
         }
 
         console.write_line("ASTIA MIPS64 MALTA BOOT: CONTEXT SWITCH OK");
+    }
+
+    {
+        using namespace astia::arch::mips;
+
+        constexpr u64 test_virtual   = 0x20000000;
+        constexpr u64 test_physical  = 0x02000000;
+        constexpr u64 test_flags     = pte_present | pte_writable | pte_user;
+        constexpr u64 expected_flags = test_flags;
+
+        u32 next = 0;
+
+        page_allocator allocator{&next, arena_allocate, nullptr};
+
+        page_table table;
+
+        const bool created = table.create(allocator);
+        const bool mapped =
+            created && table.map_4k(test_virtual, test_physical, test_flags);
+
+        u64        translated = 0;
+        u64        flags      = 0;
+        const bool found      = table.translate(test_virtual, translated, flags);
+
+        const bool unmapped = table.unmap(test_virtual);
+
+        u64        after       = 0;
+        u64        after_flags = 0;
+        const bool gone        = !table.translate(test_virtual, after, after_flags);
+
+        asid_allocator asids;
+        const u32      asid_a = asids.allocate(&table);
+        const u32      asid_b = asids.allocate(&table);
+
+        asids.release(asid_a);
+
+        const u32 asid_c = asids.allocate(&table);
+
+        console.write("swpage: root=0x");
+        console.write_hex(table.root(), 8);
+        console.write(" va=0x");
+        console.write_hex(test_virtual, 8);
+        console.write(" pa=0x");
+        console.write_hex(translated, 8);
+        console.write(" flags=0x");
+        console.write_hex(flags, 2);
+        console.write(" unmap=0x");
+        console.write_hex(after, 8);
+        console.write(" asid=0x");
+        console.write_hex(asid_c, 2);
+        console.write_line("");
+
+        if (!created || !mapped || !found || translated != test_physical ||
+            flags != expected_flags || !unmapped || !gone || asid_a == 0 || asid_b == 0 ||
+            asid_a == asid_b || asid_c != asid_a) {
+            console.write_line("swpage: error");
+            halt();
+        }
+
+        console.write_line("ASTIA MIPS64 MALTA BOOT: SOFTWARE PAGE TABLE OK");
     }
 
     {
