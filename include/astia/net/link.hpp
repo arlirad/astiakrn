@@ -179,6 +179,24 @@ namespace astia::net {
 
         virtual const address& local_address() const = 0;
 
+        /// Link-layer address for an IPv4 multicast group, when the medium
+        /// carries multicast (Ethernet maps to 01:00:5e and the low 23
+        /// bits).  An empty address means the medium has none, so the IP
+        /// layer must not send the datagram there.
+        virtual address multicast_address(u32 group) const {
+            (void) group;
+
+            return {};
+        }
+
+        /// Largest payload the medium carries in one frame.  Layers that
+        /// size datagrams to the path (IPv4 fragmentation) read it here; a
+        /// link backed by a device reports that device's MTU, and the
+        /// default matches Ethernet.
+        virtual mtu maximum_transfer_unit() const {
+            return mtu{default_mtu};
+        }
+
         /// `protocol` is canonical; the link maps it to its medium encoding.
         virtual core::task<void> send(const address& dst, protocol_id protocol,
                                       span<const u8> payload,
@@ -250,6 +268,24 @@ namespace astia::net {
             }
 
             return count;
+        }
+
+        /// Reads the nth address assigned for `protocol`; false when there
+        /// is no such address.
+        bool protocol_address_at(protocol_id protocol, u32 index,
+                                 protocol_address& out) const {
+            for (const protocol_address& value : _addresses) {
+                if (value.length == 0 || value.protocol != protocol)
+                    continue;
+
+                if (index-- == 0) {
+                    out = value;
+
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         bool set_address_prefix(protocol_id protocol, u8 prefix) {

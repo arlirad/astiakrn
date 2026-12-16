@@ -82,6 +82,10 @@ namespace astia::fs {
         return -EROFS;
     }
 
+    long file::accessed() {
+        return 0;
+    }
+
     void file::duplicate(u32) {}
 
     core::task<long> file::chmod_async(file_permissions permissions) {

@@ -78,7 +78,7 @@ enum { IO_MAX_ENTRIES = 4096 };
    values are a read-only capacity contract: exceeding the ring pool returns
    -ENFILE, and exhausting one ring's parked-operation queue posts -EBUSY. */
 enum {
-    ASTIA_AIO_MAX_RING_SLOTS        = 16,
+    ASTIA_AIO_MAX_RING_SLOTS        = 64,
     ASTIA_AIO_MAX_RING_ENTRIES      = 64,
     ASTIA_AIO_MAX_PARKED_OPERATIONS = 64,
     ASTIA_AIO_MAX_OPERATION_BYTES   = 0x7ffff000,
@@ -271,6 +271,14 @@ typedef struct astia_cmsghdr {
     int32_t  cmsg_type;
 } astia_cmsghdr;
 
+/* IP_PKTINFO ancillary payload (SOL_IP / IP_PKTINFO), the same layout as
+ * Linux's struct in_pktinfo.  Addresses are IPv4 in network byte order. */
+typedef struct astia_in_pktinfo {
+    int32_t  ipi_ifindex;
+    uint32_t ipi_spec_dst;
+    uint32_t ipi_addr;
+} astia_in_pktinfo;
+
 typedef struct astia_msghdr {
     void*    control;
     uint32_t controllen;
@@ -293,6 +301,7 @@ ASTIA_STATIC_ASSERT(offsetof(astia_stat, rdev) == 96, "stat rdev ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_spawn) == 40, "spawn ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_sockaddr) == 128, "sockaddr ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_cmsghdr) == 16, "cmsghdr ABI");
+ASTIA_STATIC_ASSERT(sizeof(astia_in_pktinfo) == 12, "in_pktinfo ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_msghdr) == 32, "msghdr ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_reg_buf) == 16, "reg_buf ABI");
 ASTIA_STATIC_ASSERT(sizeof(astia_rings) == 64, "rings header ABI");
@@ -364,6 +373,9 @@ enum {
     OP_GETSOCKNAME = 45,
     OP_GETPEERNAME = 46,
     OP_SETSOCKOPT  = 47,
+    /* Reserve file space: fd in SQE::fd, offset in SQE::offset, length in
+       SQE::address (a byte count, not a pointer), mode in SQE::aux. */
+    OP_FALLOCATE = 48,
 };
 
 /* OP_EVENTFD_CREATE flags.  The initial counter is in SQE::offset. */
@@ -424,30 +436,50 @@ enum {
 
 /* OP_SOCKETPAIR op_flags / OP_SHUTDOWN op_flags. */
 enum {
-    SOCK_STREAM    = 1,
-    SOCK_DGRAM     = 2,
-    SOCK_RAW       = 3,
-    SOCK_SEQPACKET = 5,
-    SOL_SOCKET     = 1,
-    SO_REUSEADDR   = 2,
-    SO_TYPE        = 3,
-    SO_ERROR       = 4,
-    SO_BROADCAST   = 6,
-    SO_SNDBUF      = 7,
-    SO_RCVBUF      = 8,
-    SO_KEEPALIVE   = 9,
-    SO_LINGER      = 13,
-    SO_REUSEPORT   = 15,
-    SO_RCVTIMEO    = 20,
-    SO_SNDTIMEO    = 21,
-    IPPROTO_TCP    = 6,
-    TCP_NODELAY    = 1,
-    TCP_KEEPIDLE   = 4,
-    TCP_KEEPINTVL  = 5,
-    TCP_KEEPCNT    = 6,
-    SHUT_RD        = 0,
-    SHUT_WR        = 1,
-    SHUT_RDWR      = 2,
+    SOCK_STREAM        = 1,
+    SOCK_DGRAM         = 2,
+    SOCK_RAW           = 3,
+    SOCK_SEQPACKET     = 5,
+    SOL_SOCKET         = 1,
+    SO_REUSEADDR       = 2,
+    SO_TYPE            = 3,
+    SO_ERROR           = 4,
+    SO_BROADCAST       = 6,
+    SO_SNDBUF          = 7,
+    SO_RCVBUF          = 8,
+    SO_KEEPALIVE       = 9,
+    SO_LINGER          = 13,
+    SO_REUSEPORT       = 15,
+    SO_PEERCRED        = 17,
+    SO_RCVTIMEO        = 20,
+    SO_SNDTIMEO        = 21,
+    IPPROTO_IP         = 0,
+    IPPROTO_TCP        = 6,
+    IP_TOS             = 1,
+    IP_TTL             = 2,
+    IP_HDRINCL         = 3,
+    IP_OPTIONS         = 4,
+    IP_PKTINFO         = 8,
+    IP_MULTICAST_IF    = 32,
+    IP_MULTICAST_TTL   = 33,
+    IP_MULTICAST_LOOP  = 34,
+    IP_ADD_MEMBERSHIP  = 35,
+    IP_DROP_MEMBERSHIP = 36,
+    TCP_NODELAY        = 1,
+    TCP_KEEPIDLE       = 4,
+    TCP_KEEPINTVL      = 5,
+    TCP_KEEPCNT        = 6,
+    SHUT_RD            = 0,
+    SHUT_WR            = 1,
+    SHUT_RDWR          = 2,
+};
+
+/* OP_GETSOCKOPT SO_PEERCRED: the peer process captured when the connection
+ * was established.  Same layout as Linux's struct ucred. */
+struct astia_ucred {
+    int32_t  pid;
+    uint32_t uid;
+    uint32_t gid;
 };
 
 /* OP_STATX: preserve the final directory entry instead of following it. */

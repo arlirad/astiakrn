@@ -27,9 +27,10 @@ namespace astia::io::aio::operations {
     };
 
     struct linkat : handler<linkat, opcode::linkat, linkat_view> {
-        static core::task<aio_result>
-        invoke([[maybe_unused]] ring::ring_slot& slot, [[maybe_unused]] astia_rings* ring,
-               linkat_view view, [[maybe_unused]] core::cltoken token) noexcept {
+        static core::task<aio_result> invoke([[maybe_unused]] ring::ring_slot& slot,
+                                             [[maybe_unused]] astia_rings*     ring,
+                                             linkat_view                       view,
+                                             core::cltoken token) noexcept {
             char old_path[fs::path_max], new_path[fs::path_max];
 
             if ((view.link_flags() & ~static_cast<u32>(AT_SYMLINK_FOLLOW)) != 0)
@@ -82,7 +83,8 @@ namespace astia::io::aio::operations {
             if (!searchable || !searchable.value || !writable || !writable.value)
                 co_return -EACCES;
 
-            auto result = co_await fs::link_path(old_resolved, new_resolved, follow_old);
+            auto result =
+                co_await fs::link_path(old_resolved, new_resolved, follow_old, token);
 
             co_return static_cast<i32>(result ? result.value : error_errno(result.error));
         }

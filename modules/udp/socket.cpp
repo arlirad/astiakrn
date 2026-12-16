@@ -5,6 +5,7 @@
 #include <astia/fs/ready.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/net/address_helper.hpp>
+#include <astia/net/multicast.hpp>
 #include <astia/net/neighbour.hpp>
 #include <astia/net/registry.hpp>
 #include <astia/net/route.hpp>
@@ -29,6 +30,37 @@ namespace astia::udp {
             }
 
             return operation.value() ? *operation.value() : T{};
+        }
+
+        u32 read_u32(const u8* bytes) {
+            return (static_cast<u32>(bytes[0]) << 24) |
+                   (static_cast<u32>(bytes[1]) << 16) |
+                   (static_cast<u32>(bytes[2]) << 8) | static_cast<u32>(bytes[3]);
+        }
+
+        /// The link owning `address`, for IP_ADD_MEMBERSHIP with an explicit
+        /// interface.
+        net::link* link_with_address(u32 address) {
+            const u8 bytes[4] = {static_cast<u8>(address >> 24),
+                                 static_cast<u8>(address >> 16),
+                                 static_cast<u8>(address >> 8), static_cast<u8>(address)};
+
+            net::registry& registry = net::devices();
+
+            const u32 count = registry.count();
+
+            for (u32 index = 0; index < count; ++index) {
+                net::netdev* device = registry.at(index);
+
+                if (device == nullptr || device->attached() == nullptr)
+                    continue;
+
+                if (device->attached()->contains_address(
+                        net::protocol_id::ipv4, span<const u8>(bytes, sizeof bytes)))
+                    return device->attached();
+            }
+
+            return nullptr;
         }
 
         bool to_endpoint(const astia_sockaddr& address, endpoint& out) {
@@ -57,18 +89,66 @@ namespace astia::udp {
             }
         }
 
+        /// Resolve `destination`, honouring an IP_PKTINFO override: a
+        /// non-zero `ifindex` forces the egress interface and a non-zero
+        /// `spec_dst` forces the source address (which must belong to that
+        /// interface).
         core::task<i64> resolve(const endpoint& destination, route& out,
-                                core::cltoken token, bool nonblock) {
+                                core::cltoken token, bool nonblock,
+                                const fs::ip_pktinfo* ip) {
             const auto decision = net::select_route(destination.host);
 
             if (!decision || decision.value.reject)
                 co_return -ENETUNREACH;
 
-            net::link_lease egress = net::resolve_link(decision.value.egress);
+            net::link_ref handle = decision.value.egress;
+
+            if (ip != nullptr && ip->ifindex != 0) {
+                net::netdev* device = net::devices().at(ip->ifindex - 1);
+
+                if (device == nullptr || device->attached() == nullptr)
+                    co_return -ENODEV;
+
+                handle = net::link_ref::of(*device->attached());
+            }
+
+            net::link_lease egress = net::resolve_link(handle);
             if (!egress)
                 co_return -ENODEV;
 
+            net::address source = decision.value.source;
+
+            if (ip != nullptr && ip->spec_dst != 0) {
+                u8 bytes[4];
+
+                __builtin_memcpy(bytes, &ip->spec_dst, sizeof bytes);
+
+                if (!egress->contains_address(net::protocol_id::ipv4,
+                                              span<const u8>(bytes, sizeof bytes)))
+                    co_return -EADDRNOTAVAIL;
+
+                source = net::address::from_address(net::address_family::inet, bytes,
+                                                    sizeof bytes);
+            }
+
             net::address link_destination{};
+
+            const u8* host = destination.host.bytes;
+
+            if (destination.host.length == 4 && (host[0] & 0xf0) == 0xe0) {
+                const net::address link_address =
+                    egress->multicast_address(read_u32(host));
+
+                if (!link_address.valid())
+                    co_return -EAFNOSUPPORT;
+
+                out.egress           = handle;
+                out.link_destination = link_address;
+                out.source           = source;
+                out.destination      = destination.host;
+
+                co_return 0;
+            }
 
             if (net::is_limited_broadcast(decision.value.next_hop)) {
                 u8 bytes[6];
@@ -82,7 +162,7 @@ namespace astia::udp {
             }
             else {
                 const auto resolved = co_await net::discover(
-                    decision.value.egress, net::protocol_id::ipv4,
+                    handle, net::protocol_id::ipv4,
                     span<const u8>(decision.value.next_hop.bytes, 4), token, nonblock);
                 if (!resolved)
                     co_return error_errno(resolved.error);
@@ -90,9 +170,9 @@ namespace astia::udp {
                 link_destination = resolved.value;
             }
 
-            out.egress           = decision.value.egress;
+            out.egress           = handle;
             out.link_destination = link_destination;
-            out.source           = decision.value.source;
+            out.source           = source;
             out.destination      = destination.host;
 
             co_return 0;
@@ -126,6 +206,68 @@ namespace astia::udp {
             long setsockopt(u32 level, u32 name, span<const u8> value) override {
                 u32 setting = 0;
 
+                if (level == IPPROTO_IP) {
+                    if (name == IP_TTL || name == IP_MULTICAST_TTL || name == IP_TOS) {
+                        if (fs::read_option_word(value, setting) < 0 || setting > 255)
+                            return -EINVAL;
+
+                        if (name == IP_TTL)
+                            _ttl = static_cast<u8>(setting);
+                        else if (name == IP_MULTICAST_TTL)
+                            _multicast_ttl = static_cast<u8>(setting);
+                        else
+                            _tos = static_cast<u8>(setting);
+
+                        return 0;
+                    }
+
+                    if (name == IP_PKTINFO) {
+                        if (fs::read_option_word(value, setting) < 0)
+                            return -EINVAL;
+
+                        _pktinfo = setting != 0;
+
+                        return 0;
+                    }
+
+                    if (name != IP_ADD_MEMBERSHIP && name != IP_DROP_MEMBERSHIP)
+                        return -ENOPROTOOPT;
+
+                    if (value.size() < 8)
+                        return -EINVAL;
+
+                    const u32 group     = read_u32(value.data());
+                    const u32 interface = read_u32(value.data() + 4);
+
+                    if ((group & 0xf0000000u) != 0xe0000000u)
+                        return -EINVAL;
+
+                    net::link_ref handle{};
+
+                    if (interface != 0) {
+                        net::link* link = link_with_address(interface);
+                        if (link == nullptr)
+                            return -ENODEV;
+
+                        handle = net::link_ref::of(*link);
+                    }
+                    else {
+                        const auto decision =
+                            net::select_route(net::address::from_address(
+                                net::address_family::inet, value.data(), 4));
+
+                        if (!decision || decision.value.reject)
+                            return -ENETUNREACH;
+
+                        handle = decision.value.egress;
+                    }
+
+                    if (name == IP_ADD_MEMBERSHIP)
+                        return net::join_multicast(handle, group) ? 0 : -ENOMEM;
+
+                    return net::leave_multicast(handle, group) ? 0 : -EADDRNOTAVAIL;
+                }
+
                 if (level != SOL_SOCKET)
                     return -ENOPROTOOPT;
 
@@ -137,8 +279,24 @@ namespace astia::udp {
                     _broadcast = setting != 0;
 
                     return 0;
+                case SO_REUSEADDR:
+                case SO_REUSEPORT:
+                    if (fs::read_option_word(value, setting) < 0)
+                        return -EINVAL;
+
+                    if (name == SO_REUSEADDR)
+                        _reuse_address = setting != 0;
+                    else
+                        _reuse_port = setting != 0;
+
+                    // Applied immediately: bind() can follow at any time.
+                    _socket.set_reuse(_reuse_address || _reuse_port);
+
+                    return 0;
                 default:
-                    return -ENOPROTOOPT;
+                    // Linger, receive/send timeouts and buffer sizes live in
+                    // the shared socket object.
+                    return fs::socket::setsockopt(level, name, value);
                 }
             }
 
@@ -155,6 +313,21 @@ namespace astia::udp {
             }
 
             long getsockopt(u32 level, u32 name, span<u8> value, u32& length) override {
+                if (level == IPPROTO_IP) {
+                    switch (name) {
+                    case IP_TTL:
+                        return fs::write_option_word(value, _ttl, length);
+                    case IP_MULTICAST_TTL:
+                        return fs::write_option_word(value, _multicast_ttl, length);
+                    case IP_TOS:
+                        return fs::write_option_word(value, _tos, length);
+                    case IP_PKTINFO:
+                        return fs::write_option_word(value, _pktinfo ? 1u : 0u, length);
+                    default:
+                        return -ENOPROTOOPT;
+                    }
+                }
+
                 if (level != SOL_SOCKET)
                     return -ENOPROTOOPT;
 
@@ -206,8 +379,10 @@ namespace astia::udp {
                 return drive_value(_socket.connect(remote));
             }
 
-            core::task<i64> sendto(span<const u8> data, const astia_sockaddr& destination,
-                                   core::cltoken token, bool nonblock = false) override {
+            core::task<i64> send_datagram(span<const u8>        data,
+                                          const astia_sockaddr& destination,
+                                          core::cltoken token, bool nonblock,
+                                          const fs::ip_pktinfo* ip) {
                 endpoint remote{};
 
                 if (!to_endpoint(destination, remote))
@@ -217,7 +392,7 @@ namespace astia::udp {
 
                 route      path{};
                 const auto resolved =
-                    co_await resolve(remote, path, timeout.token(), nonblock);
+                    co_await resolve(remote, path, timeout.token(), nonblock, ip);
 
                 if (!resolved)
                     co_return timeout.expired() ? -EAGAIN : error_errno(resolved.error);
@@ -226,6 +401,12 @@ namespace astia::udp {
                     co_return resolved.value;
 
                 path.token = timeout.token();
+
+                const bool group =
+                    remote.host.length == 4 && (remote.host.bytes[0] & 0xf0) == 0xe0;
+
+                path.ttl = group ? _multicast_ttl : _ttl;
+                path.tos = _tos;
 
                 if (net::is_limited_broadcast(remote.host) &&
                     net::is_unspecified(_socket.local().host)) {
@@ -236,6 +417,7 @@ namespace astia::udp {
                 }
 
                 storage_guard storage{new (std::nothrow) u8[net::datagram_capacity]};
+
                 if (storage.data == nullptr)
                     co_return -ENOMEM;
 
@@ -245,6 +427,11 @@ namespace astia::udp {
 
                 co_return sent ? sent.value
                                : (timeout.expired() ? -EAGAIN : error_errno(sent.error));
+            }
+
+            core::task<i64> sendto(span<const u8> data, const astia_sockaddr& destination,
+                                   core::cltoken token, bool nonblock = false) override {
+                return send_datagram(data, destination, token, nonblock, nullptr);
             }
 
             core::task<fs::message> recvfrom(span<u8>      data,
@@ -268,6 +455,16 @@ namespace astia::udp {
                     result.datagram_length = received.value.datagram_length;
 
                     to_sockaddr(source, result.source);
+
+                    if (received.value.destination.length == 4) {
+                        result.has_pktinfo     = true;
+                        result.pktinfo.ifindex = received.value.ifindex;
+
+                        __builtin_memcpy(&result.pktinfo.spec_dst,
+                                         received.value.spec_dst.bytes, 4);
+                        __builtin_memcpy(&result.pktinfo.addr,
+                                         received.value.destination.bytes, 4);
+                    }
                 }
 
                 co_return result;
@@ -276,14 +473,16 @@ namespace astia::udp {
             core::task<i64> sendmsg(span<const u8>                     data,
                                     const astia_sockaddr*              destination,
                                     const mm::shptr<fs::unix_control>& control,
-                                    core::cltoken token, bool nonblock = false) override {
+                                    const fs::ip_pktinfo& ip, core::cltoken token,
+                                    bool nonblock = false) override {
                 if (control)
                     co_return -EOPNOTSUPP;
 
                 if (destination == nullptr)
                     co_return -EINVAL;
 
-                const auto sent = co_await sendto(data, *destination, token, nonblock);
+                const auto sent =
+                    co_await send_datagram(data, *destination, token, nonblock, &ip);
 
                 co_return sent ? sent.value : error_errno(sent.error);
             }
@@ -294,7 +493,12 @@ namespace astia::udp {
                 if (!received)
                     co_return fs::message{error_errno(received.error), {}, {}, 0};
 
-                co_return received.value;
+                fs::message result = received.value;
+
+                if (!_pktinfo)
+                    result.has_pktinfo = false;
+
+                co_return result;
             }
 
             private:
@@ -304,7 +508,13 @@ namespace astia::udp {
 
             udp_protocol& _owner;
             udp::socket&  _socket;
-            bool          _broadcast = false;
+            bool          _broadcast     = false;
+            bool          _reuse_address = false;
+            bool          _reuse_port    = false;
+            u8            _ttl           = 64;
+            u8            _multicast_ttl = 1;
+            u8            _tos           = 0;
+            bool          _pktinfo       = false;
         };
     } // namespace
 

@@ -1,0 +1,353 @@
+#include "hwsim.hpp"
+
+#include <astia/api/wifi.h>
+#include <astia/log.hpp>
+#include <astia/net/netlink.hpp>
+
+#include "aes.hpp"
+#include "eapol.hpp"
+#include "handshake.hpp"
+#include "wpa2.hpp"
+
+namespace astia::wifi {
+    namespace {
+        constexpr usz simulated_bss_count = 2;
+
+        struct simulated_bss {
+            const char* ssid;
+            u16         channel;
+            i16         signal;
+            security    cipher;
+        };
+
+        constexpr simulated_bss simulated_bss_table[simulated_bss_count] = {
+            {"astia", 1, -40, security::open},
+            {"astia-secure", 6, -55, security::wpa2_psk},
+        };
+
+        usz text_length(const char* text) {
+            if (text == nullptr)
+                return 0;
+
+            usz length = 0;
+
+            while (text[length] != '\0') {
+                ++length;
+            }
+
+            return length;
+        }
+
+        bool text_equal(const char* left, const char* right) {
+            if (left == nullptr || right == nullptr)
+                return false;
+
+            while (*left != '\0' && *left == *right) {
+                ++left;
+                ++right;
+            }
+
+            return *left == *right;
+        }
+
+        void simulation_addresses(u8 bssid[6], u8 sta[6]) {
+            const u8 ap[6]  = {0x02, 0, 0, 0, 0, 0x02};
+            const u8 own[6] = {0x02, 0, 0, 0, 0, 0x10};
+
+            for (usz index = 0; index < 6; ++index) {
+                bssid[index] = ap[index];
+                sta[index]   = own[index];
+            }
+        }
+
+        void emit_eapol(const u8* frame, usz length) {
+            astia_wifi_eapol message{};
+
+            message.index  = 0;
+            message.length = static_cast<u16>(length);
+
+            for (usz index = 0; index < length && index < ASTIA_WIFI_EAPOL_MAX; ++index) {
+                message.frame[index] = frame[index];
+            }
+
+            (void) astia::net::broadcast_netlink_event(ASTIA_NL_WIFI_EAPOL, &message);
+        }
+
+        class simulated final : public device {
+            public:
+            const char* name() const override {
+                return "hwsim";
+            }
+
+            bool scan() override {
+                scanned_ = true;
+
+                return true;
+            }
+
+            usz scan_results(bss_info* out, usz capacity) override {
+                if (!scanned_ || out == nullptr)
+                    return 0;
+
+                const usz count =
+                    capacity < simulated_bss_count ? capacity : simulated_bss_count;
+
+                for (usz index = 0; index < count; ++index) {
+                    const simulated_bss& source = simulated_bss_table[index];
+
+                    bss_info& info = out[index];
+
+                    info          = {};
+                    info.bssid[0] = 0x02;
+                    info.bssid[5] = static_cast<u8>(index + 1);
+                    info.channel  = source.channel;
+                    info.signal   = source.signal;
+                    info.cipher   = source.cipher;
+
+                    const usz length = text_length(source.ssid);
+
+                    info.ssid_length = static_cast<u8>(length);
+
+                    for (usz byte = 0; byte < length && byte < ssid_max; ++byte) {
+                        info.ssid[byte] = static_cast<u8>(source.ssid[byte]);
+                    }
+                }
+
+                return count;
+            }
+
+            bool connect(const char* ssid, const char* passphrase) override {
+                for (const simulated_bss& entry : simulated_bss_table) {
+                    if (!text_equal(ssid, entry.ssid))
+                        continue;
+
+                    if (entry.cipher == security::wpa2_psk &&
+                        (passphrase == nullptr || passphrase[0] == '\0'))
+                        return false;
+
+                    connected_ = true;
+
+                    if (entry.cipher == security::wpa2_psk && passphrase != nullptr) {
+                        if (!start_handshake(entry.ssid, passphrase))
+                            return false;
+                    }
+
+                    return true;
+                }
+
+                return false;
+            }
+
+            bool disconnect() override {
+                connected_ = false;
+
+                return true;
+            }
+
+            bool connected() const override {
+                return connected_;
+            }
+
+            bool set_key(u8 kind, const u8* key, usz length) override {
+                if (key == nullptr || length == 0 || length > sizeof _group_key)
+                    return false;
+
+                u8* destination =
+                    kind == ASTIA_WIFI_KEY_GROUP ? _group_key : _pairwise_key;
+
+                for (usz index = 0; index < length; ++index)
+                    destination[index] = key[index];
+
+#if !defined(ASTIA_WIFI_HOST_TEST)
+                astia::log::context<"hwsim">::info("key installed kind=%u len=%u",
+                                                   static_cast<unsigned>(kind),
+                                                   static_cast<unsigned>(length));
+#endif
+
+                return true;
+            }
+
+            bool eapol(const u8* frame, usz length) override {
+                if (frame == nullptr || _stage == 0)
+                    return false;
+
+                eapol_key key;
+
+                if (!parse_eapol_key(span<const u8>(frame, length), key))
+                    return false;
+
+                const bool pairwise = (key.key_info & key_info_pairwise) != 0;
+                const bool mic      = (key.key_info & key_info_mic) != 0;
+                const bool ack      = (key.key_info & key_info_ack) != 0;
+
+                if (!pairwise || !mic || ack)
+                    return false;
+
+                if (_stage == 1) {
+                    for (usz index = 0; index < snonce_bytes; ++index) {
+                        _snonce[index] = key.nonce[index];
+                    }
+
+                    u8 bssid[6];
+                    u8 sta[6];
+
+                    simulation_addresses(bssid, sta);
+
+                    if (!derive_ptk(_pmk, span<const u8>(_anonce, sizeof _anonce),
+                                    span<const u8>(_snonce, sizeof _snonce),
+                                    span<const u8>(bssid, 6), span<const u8>(sta, 6),
+                                    _ptk))
+                        return false;
+
+                    if (!mic_valid(frame, length))
+                        return false;
+
+                    _stage = 2;
+
+                    return send_message_3();
+                }
+
+                if (_stage == 2) {
+                    if (!mic_valid(frame, length))
+                        return false;
+
+                    _stage = 3;
+
+                    return true;
+                }
+
+                return false;
+            }
+
+            private:
+            bool start_handshake(const char* ssid, const char* passphrase) {
+                const span<const u8> ssid_bytes(reinterpret_cast<const u8*>(ssid),
+                                                text_length(ssid));
+                const span<const u8> passphrase_bytes(
+                    reinterpret_cast<const u8*>(passphrase), text_length(passphrase));
+
+                if (!derive_pmk(passphrase_bytes, ssid_bytes, _pmk))
+                    return false;
+
+                for (usz index = 0; index < 32; ++index) {
+                    _anonce[index] = static_cast<u8>(0xa0 + index);
+                    _gtk[index]    = static_cast<u8>(0x40 + index);
+                }
+
+                _stage = 1;
+
+                return send_message_1();
+            }
+
+            bool send_message_1() {
+                eapol_key message;
+
+                message.key_info   = 2 | key_info_pairwise | key_info_ack;
+                message.key_length = 16;
+                message.replay[7]  = 1;
+
+                for (usz index = 0; index < 32; ++index) {
+                    message.nonce[index] = _anonce[index];
+                }
+
+                u8 frame[160];
+
+                const usz length =
+                    build_eapol_key(message, span<const u8>(), frame, sizeof frame);
+
+                if (length == 0)
+                    return false;
+
+                emit_eapol(frame, length);
+
+                return true;
+            }
+
+            bool send_message_3() {
+                u8 key_data[24] = {0xdd, 0x16, 0x00, 0x0f, 0xac, 0x01, 0x01, 0x00};
+
+                for (usz index = 0; index < sizeof key_data - 8; ++index) {
+                    key_data[8 + index] = _gtk[index];
+                }
+
+                u8        wrapped[32];
+                const usz wrapped_length =
+                    aes_wrap(_ptk + kek_offset, span<const u8>(key_data, sizeof key_data),
+                             wrapped, sizeof wrapped);
+
+                if (wrapped_length == 0)
+                    return false;
+
+                eapol_key message;
+
+                message.key_info = 2 | key_info_pairwise | key_info_ack | key_info_mic |
+                                   key_info_install | key_info_secure |
+                                   key_info_encrypted;
+                message.key_length = 16;
+                message.replay[7]  = 2;
+
+                for (usz index = 0; index < 32; ++index) {
+                    message.nonce[index] = _anonce[index];
+                }
+
+                u8 frame[160];
+
+                const usz length =
+                    build_eapol_key(message, span<const u8>(wrapped, wrapped_length),
+                                    frame, sizeof frame);
+
+                if (length == 0)
+                    return false;
+
+                eapol_mic(_ptk + kck_offset, frame, length);
+                emit_eapol(frame, length);
+
+                return true;
+            }
+
+            bool mic_valid(const u8* frame, usz length) {
+                if (length > eapol_frame_max)
+                    return false;
+
+                u8 copy[eapol_frame_max];
+
+                for (usz index = 0; index < length; ++index) {
+                    copy[index] = frame[index];
+                }
+
+                for (usz index = 0; index < eapol_mic_bytes; ++index) {
+                    copy[eapol_mic_offset + index] = 0;
+                }
+
+                u8 digest[sha1_bytes];
+
+                hmac_sha1(span<const u8>(_ptk + kck_offset, eapol_mic_bytes),
+                          span<const u8>(copy, length), digest);
+
+                for (usz index = 0; index < eapol_mic_bytes; ++index) {
+                    if (digest[index] != frame[eapol_mic_offset + index])
+                        return false;
+                }
+
+                return true;
+            }
+
+            u8   _pmk[32]{};
+            u8   _anonce[32]{};
+            u8   _snonce[32]{};
+            u8   _ptk[48]{};
+            u8   _gtk[32]{};
+            u8   _pairwise_key[32]{};
+            u8   _group_key[32]{};
+            u8   _stage     = 0;
+            bool connected_ = false;
+            bool scanned_   = false;
+        };
+
+        constinit simulated simulated_instance;
+    } // namespace
+
+    device& simulated_device() {
+        return simulated_instance;
+    }
+} // namespace astia::wifi

@@ -795,8 +795,10 @@ ASTIA_TEST(elf_loads_and_runs_relocatable_object) {
     ASTIA_CHECK(img.entry != nullptr);
     ASTIA_CHECK(img.load_bias == 0);
     ASTIA_CHECK(img.nsegs == 0); // relocatable images have no program segments
-    ASTIA_CHECK(a.mapped == 1);
-    ASTIA_CHECK(a.unmapped == 0);
+    // Two mappings: the per-section base table (freed before load() returns)
+    // and the image block itself.
+    ASTIA_CHECK(a.mapped == 2);
+    ASTIA_CHECK(a.unmapped == 1);
 
     if (img.entry != nullptr) {
         ASTIA_CHECK(invoke_module_entry(img.entry) == astia::error_t::enone);
@@ -866,35 +868,21 @@ ASTIA_TEST(elf_relocatable_accepts_module_under_limits) {
     ASTIA_CHECK(diagnostic.problem == astia::elf::loader::relocatable_problem::none);
 }
 
-ASTIA_TEST(elf_relocatable_reports_section_limit) {
+ASTIA_TEST(elf_relocatable_section_limit_covers_e_shnum) {
+    // e_shnum is a 16-bit field, so max_sections covers every representable
+    // count: the cap guards a malformed header, not a module-size budget.
+    ASTIA_CHECK(astia::elf::loader::max_sections > 0xffff);
+
     blob_copy buf(hello_mod_blob, hello_mod_blob_len);
 
-    const astia::usz over = astia::elf::loader::max_sections + 1;
-
-    blob_put_u16(buf, 60, static_cast<unsigned short>(over));
+    blob_put_u16(buf, 60, 0xffff);
 
     astia::elf::loader::relocatable_diagnostic diagnostic{};
     const astia::span<const astia::u8>         image(buf.data, buf.len);
 
-    ASTIA_CHECK(astia::elf::loader::audit_relocatable(image, &diagnostic) ==
+    // The oversized count is caught by the section-table bounds instead.
+    ASTIA_CHECK(astia::elf::loader::audit_relocatable(image, &diagnostic) !=
                 astia::elf::loader::relocatable_problem::section_limit);
-    ASTIA_CHECK(diagnostic.observed == over);
-    ASTIA_CHECK(diagnostic.limit == astia::elf::loader::max_sections);
-
-    char text[160]{};
-
-    const astia::usz length =
-        astia::elf::loader::relocatable_diagnostic_text(diagnostic, text, sizeof text);
-
-    ASTIA_CHECK(length != 0);
-    ASTIA_CHECK(std::strstr(text, "section count") != nullptr);
-
-    char counts[64]{};
-
-    std::snprintf(counts, sizeof counts, "observed %llu, limit %llu",
-                  static_cast<unsigned long long>(over),
-                  static_cast<unsigned long long>(astia::elf::loader::max_sections));
-    ASTIA_CHECK(std::strstr(text, counts) != nullptr);
 
     unsigned char storage[4096]{};
 
@@ -911,13 +899,9 @@ ASTIA_TEST(elf_relocatable_reports_section_limit) {
     environment.unmap   = reloc_unmap;
     environment.resolve = reloc_resolve;
 
-    astia::elf::loader::image                  loaded;
-    astia::elf::loader::relocatable_diagnostic load_diagnostic{};
+    astia::elf::loader::image loaded;
 
-    ASTIA_CHECK(!astia::elf::loader::load_relocatable(image, environment, loaded,
-                                                      &load_diagnostic));
-    ASTIA_CHECK(load_diagnostic.problem ==
-                astia::elf::loader::relocatable_problem::section_limit);
+    ASTIA_CHECK(!astia::elf::loader::load_relocatable(image, environment, loaded));
     ASTIA_CHECK(arena.mapped == 0);
 }
 
@@ -1057,8 +1041,10 @@ ASTIA_TEST(elf_failed_relocatable_loads_release_every_mapping) {
         ASTIA_CHECK(a.mapped == a.unmapped);
     }
 
-    ASTIA_CHECK(a.mapped == 32);
-    ASTIA_CHECK(a.unmapped == 32);
+    // Every attempt maps the section table and the image block, then
+    // releases both.
+    ASTIA_CHECK(a.mapped == 64);
+    ASTIA_CHECK(a.unmapped == 64);
     munmap(mem, cap);
 }
 

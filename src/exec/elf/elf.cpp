@@ -94,7 +94,9 @@ namespace astia::elf::loader {
             if (eh.e_shnum == 0)
                 return reject(diagnostic, relocatable_problem::not_relocatable);
 
-            if (eh.e_shnum > max_sections)
+            // e_shnum is 16-bit while max_sections is a usz policy value;
+            // the cast keeps the check generic if the cap is ever lowered.
+            if (static_cast<usz>(eh.e_shnum) > max_sections)
                 return reject(diagnostic, relocatable_problem::section_limit, eh.e_shnum,
                               max_sections);
 

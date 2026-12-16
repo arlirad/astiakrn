@@ -1,6 +1,7 @@
 #pragma once
 
 #include <astia/arch/cpu.hpp>
+#include <astia/arch/timer.hpp>
 #include <astia/atomic.hpp>
 #include <astia/common.hpp>
 
@@ -25,6 +26,17 @@ extern "C" void __tsan_release(void const*);
 #endif
 
 namespace astia::core {
+#if defined(ASTIA_LOCK_DIAGNOSTICS)
+    /// Holds at least this long are reported: a spinlock is held with
+    /// interrupts off, so anything above a couple of milliseconds is a
+    /// suspect.
+    inline constexpr u64 spinlock_slow_hold_ns = 2'000'000;
+
+    /// Print one slow-hold report.  Called after the lock is released, from
+    /// whatever context held it; it must not take a lock itself.
+    void report_slow_spinlock(const void* lock, u32 cpu, u64 held_ns);
+#endif
+
     /// Minimal test-and-set spinlock.
     ///
     /// Frames are handed out from every CPU once SMP comes up, so the
@@ -54,15 +66,34 @@ namespace astia::core {
             while (!try_lock()) {
                 arch::cpu::relax();
             }
+
+#if defined(ASTIA_LOCK_DIAGNOSTICS)
+            _holder_cpu = arch::cpu::current_index();
+            _acquired   = arch::timer_ns();
+#endif
         }
 
         void unlock() {
+#if defined(ASTIA_LOCK_DIAGNOSTICS)
+            const u64 held_ns = _acquired != 0 ? arch::timer_ns() - _acquired : 0;
+            const u32 cpu     = _holder_cpu;
+
+            _acquired = 0;
+#endif
             ASTIA_TSAN_RELEASE(&_flag);
             astia::atomic_ref<bool>(_flag).store(false, astia::memory_order::release);
+#if defined(ASTIA_LOCK_DIAGNOSTICS)
+            if (held_ns >= spinlock_slow_hold_ns)
+                report_slow_spinlock(this, cpu, held_ns);
+#endif
         }
 
         private:
         bool _flag = false;
+#if defined(ASTIA_LOCK_DIAGNOSTICS)
+        u64 _acquired   = 0;
+        u32 _holder_cpu = 0;
+#endif
     };
 
     /// Scoped (RAII) lock guard.

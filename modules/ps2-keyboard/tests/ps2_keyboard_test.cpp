@@ -1,30 +1,29 @@
-#include <astia/strings.hpp>
+#include <astia/input/event.hpp>
+#include <astia/input/key.hpp>
 
-#include "keymap.hpp"
 #include "ps2_fake_8042.hpp"
 #include "ps2_keyboard.hpp"
 #include "support/test.hpp"
 #include <initializer_list>
 
 using astia::dev::io_port_window;
-using astia::ps2::input_sink;
-using astia::ps2::key;
-using astia::ps2::modifiers;
+using astia::input::event_sink;
+using astia::input::key;
+using astia::input::key_event;
 using astia::ps2::ps2_controller;
 using astia::ps2::ps2_error;
 using astia::ps2::ps2_keyboard;
-using astia::ps2::us_keymap;
 
 namespace {
     struct capture_sink {
         static constexpr astia::u32 capacity = 64;
 
-        astia::u8  output[capacity]{};
+        key_event  events[capacity]{};
         astia::u32 length = 0;
         bool       accept = true;
         astia::u32 calls  = 0;
 
-        static bool put(void* context, astia::u8 byte) {
+        static bool put(void* context, key_event event) {
             auto& self = *static_cast<capture_sink*>(context);
 
             ++self.calls;
@@ -33,38 +32,13 @@ namespace {
                 return false;
 
             if (self.length < capacity)
-                self.output[self.length++] = byte;
+                self.events[self.length++] = event;
 
             return true;
         }
-
-        astia::string_view view() const {
-            return {reinterpret_cast<const char*>(output),
-                    static_cast<astia::usz>(length)};
-        }
-
-        bool equals(const char* text) const {
-            return view().equals(astia::string_view::from_c_str(text));
-        }
-
-        bool equals(const char* data, astia::usz size) const {
-            return view().equals({data, size});
-        }
-
-        astia::u8 back() const {
-            return output[length - 1];
-        }
-
-        bool empty() const {
-            return length == 0;
-        }
-
-        void clear() {
-            length = 0;
-        }
     };
 
-    input_sink sink_for(capture_sink& capture) {
+    event_sink sink_for(capture_sink& capture) {
         return {&capture, capture_sink::put};
     }
 
@@ -75,98 +49,7 @@ namespace {
     }
 } // namespace
 
-ASTIA_TEST(keymap_letters_shift_caps_and_control) {
-    capture_sink capture;
-    modifiers    state;
-
-    ASTIA_CHECK(us_keymap::emit(key::a, state, sink_for(capture)));
-    ASTIA_CHECK(capture.equals("a"));
-
-    state.left_shift = true;
-
-    ASTIA_CHECK(us_keymap::emit(key::a, state, sink_for(capture)));
-    ASTIA_CHECK(capture.equals("aA"));
-
-    state.left_shift = false;
-    state.caps_lock  = true;
-
-    ASTIA_CHECK(us_keymap::emit(key::a, state, sink_for(capture)));
-    ASTIA_CHECK(capture.equals("aAA"));
-
-    state.left_shift = true;
-
-    ASTIA_CHECK(us_keymap::emit(key::a, state, sink_for(capture)));
-    ASTIA_CHECK(capture.equals("aAAa"));
-
-    state.left_shift = false;
-    state.left_ctrl  = true;
-
-    ASTIA_CHECK(us_keymap::emit(key::a, state, sink_for(capture)));
-    ASTIA_CHECK(capture.equals("aAAa\x01"));
-    ASTIA_CHECK(capture.back() == 0x01);
-}
-
-ASTIA_TEST(keymap_punctuation_and_digits) {
-    capture_sink capture;
-    modifiers    state;
-
-    ASTIA_CHECK(us_keymap::emit(key::digit_1, state, sink_for(capture)));
-    ASTIA_CHECK(us_keymap::emit(key::minus, state, sink_for(capture)));
-    ASTIA_CHECK(us_keymap::emit(key::equals, state, sink_for(capture)));
-    ASTIA_CHECK(us_keymap::emit(key::left_bracket, state, sink_for(capture)));
-    ASTIA_CHECK(us_keymap::emit(key::backslash, state, sink_for(capture)));
-    ASTIA_CHECK(capture.equals("1-=[\\"));
-
-    state.left_shift = true;
-
-    ASTIA_CHECK(us_keymap::emit(key::digit_1, state, sink_for(capture)));
-    ASTIA_CHECK(us_keymap::emit(key::minus, state, sink_for(capture)));
-    ASTIA_CHECK(us_keymap::emit(key::equals, state, sink_for(capture)));
-    ASTIA_CHECK(us_keymap::emit(key::left_bracket, state, sink_for(capture)));
-    ASTIA_CHECK(us_keymap::emit(key::backslash, state, sink_for(capture)));
-    ASTIA_CHECK(capture.equals("1-=[\\!_+{|"));
-}
-
-ASTIA_TEST(keymap_terminal_bytes_and_sequences) {
-    capture_sink capture;
-    modifiers    state;
-
-    ASTIA_CHECK(us_keymap::emit(key::backspace, state, sink_for(capture)));
-    ASTIA_CHECK(us_keymap::emit(key::enter, state, sink_for(capture)));
-    ASTIA_CHECK(us_keymap::emit(key::tab, state, sink_for(capture)));
-    ASTIA_CHECK(us_keymap::emit(key::escape, state, sink_for(capture)));
-    ASTIA_CHECK(capture.equals("\x7f\r\t\x1b", 4));
-
-    ASTIA_CHECK(us_keymap::emit(key::up, state, sink_for(capture)));
-    ASTIA_CHECK(us_keymap::emit(key::down, state, sink_for(capture)));
-    ASTIA_CHECK(us_keymap::emit(key::right, state, sink_for(capture)));
-    ASTIA_CHECK(us_keymap::emit(key::left, state, sink_for(capture)));
-    ASTIA_CHECK(capture.equals("\x7f\r\t\x1b\x1b[A\x1b[B\x1b[C\x1b[D", 16));
-
-    ASTIA_CHECK(us_keymap::emit(key::f1, state, sink_for(capture)));
-    ASTIA_CHECK(us_keymap::emit(key::f5, state, sink_for(capture)));
-    ASTIA_CHECK(capture.equals("\x7f\r\t\x1b\x1b[A\x1b[B\x1b[C\x1b[D\x1bOP\x1b[15~", 24));
-
-    state.left_ctrl = true;
-
-    ASTIA_CHECK(us_keymap::emit(key::up, state, sink_for(capture)));
-    ASTIA_CHECK(capture.equals(
-        "\x7f\r\t\x1b\x1b[A\x1b[B\x1b[C\x1b[D\x1bOP\x1b[15~\x1b\x1b[A", 28));
-}
-
-ASTIA_TEST(keymap_sink_failure_is_reported) {
-    capture_sink capture;
-
-    capture.accept = false;
-
-    modifiers state;
-
-    ASTIA_CHECK(!us_keymap::emit(key::a, state, sink_for(capture)));
-    ASTIA_CHECK(capture.empty());
-    ASTIA_CHECK(capture.calls == 1);
-}
-
-ASTIA_TEST(keyboard_text_and_modifiers) {
+ASTIA_TEST(keyboard_press_and_release_events) {
     astia::test::fake_8042 fake;
     astia::dev::pio_bus    bus = astia::test::fake_ps2_bus(fake);
     io_port_window         window{bus, 0x60, 0x64};
@@ -174,26 +57,44 @@ ASTIA_TEST(keyboard_text_and_modifiers) {
     capture_sink           capture;
     ps2_keyboard           keyboard(controller, sink_for(capture));
 
-    feed_text(keyboard, {0x1C, 0x32, 0x21, 0x5A});
-    ASTIA_CHECK(capture.equals("abc\r"));
+    feed_text(keyboard, {0x1C});
+    ASTIA_CHECK(capture.length == 1);
+    ASTIA_CHECK(capture.events[0].code == key::a);
+    ASTIA_CHECK(capture.events[0].pressed);
 
-    feed_text(keyboard, {0x12, 0x16});
-    ASTIA_CHECK(capture.equals("abc\r!"));
-    ASTIA_CHECK(keyboard.state().shift());
+    feed_text(keyboard, {0xF0, 0x1C});
+    ASTIA_CHECK(capture.length == 2);
+    ASTIA_CHECK(capture.events[1].code == key::a);
+    ASTIA_CHECK(!capture.events[1].pressed);
 
-    feed_text(keyboard, {0xF0, 0x12, 0x16});
-    ASTIA_CHECK(capture.equals("abc\r!1"));
-    ASTIA_CHECK(!keyboard.state().shift());
+    // Transport typematic make codes are forwarded as repeated presses; the
+    // input core, not the driver, owns repeat timing.
+    feed_text(keyboard, {0x1C, 0x1C});
+    ASTIA_CHECK(capture.length == 4);
+    ASTIA_CHECK(capture.events[2].code == key::a && capture.events[2].pressed);
+    ASTIA_CHECK(capture.events[3].code == key::a && capture.events[3].pressed);
+}
 
-    feed_text(keyboard, {0x58, 0x58, 0x1C});
-    ASTIA_CHECK(capture.equals("abc\r!1A"));
-    feed_text(keyboard, {0xF0, 0x58, 0x58, 0x1C});
-    ASTIA_CHECK(capture.equals("abc\r!1Aa"));
+ASTIA_TEST(keyboard_modifier_and_lock_events) {
+    astia::test::fake_8042 fake;
+    astia::dev::pio_bus    bus = astia::test::fake_ps2_bus(fake);
+    io_port_window         window{bus, 0x60, 0x64};
+    ps2_controller         controller(window, 64);
+    capture_sink           capture;
+    ps2_keyboard           keyboard(controller, sink_for(capture));
 
-    feed_text(keyboard, {0x14, 0x1C});
-    ASTIA_CHECK(capture.back() == 0x01);
-    feed_text(keyboard, {0xF0, 0x14, 0x1C});
-    ASTIA_CHECK(capture.back() == static_cast<astia::u8>('a'));
+    feed_text(keyboard, {0x12});
+    ASTIA_CHECK(capture.length == 1 && capture.events[0].code == key::left_shift &&
+                capture.events[0].pressed);
+
+    feed_text(keyboard, {0xF0, 0x12});
+    ASTIA_CHECK(capture.length == 2 && !capture.events[1].pressed);
+
+    feed_text(keyboard, {0x58, 0x58, 0xF0, 0x58});
+    ASTIA_CHECK(capture.length == 5);
+    ASTIA_CHECK(capture.events[2].code == key::caps_lock && capture.events[2].pressed);
+    ASTIA_CHECK(capture.events[3].code == key::caps_lock && capture.events[3].pressed);
+    ASTIA_CHECK(capture.events[4].code == key::caps_lock && !capture.events[4].pressed);
 }
 
 ASTIA_TEST(keyboard_arrows_function_keys_and_keypad) {
@@ -205,15 +106,24 @@ ASTIA_TEST(keyboard_arrows_function_keys_and_keypad) {
     ps2_keyboard           keyboard(controller, sink_for(capture));
 
     feed_text(keyboard, {0xE0, 0x75, 0xE0, 0x72, 0xE0, 0x74, 0xE0, 0x6B});
-    ASTIA_CHECK(capture.equals("\x1b[A\x1b[B\x1b[C\x1b[D"));
+    ASTIA_CHECK(capture.length == 4);
+    ASTIA_CHECK(capture.events[0].code == key::up);
+    ASTIA_CHECK(capture.events[1].code == key::down);
+    ASTIA_CHECK(capture.events[2].code == key::right);
+    ASTIA_CHECK(capture.events[3].code == key::left);
 
-    capture.clear();
     feed_text(keyboard, {0x05, 0x03, 0x66, 0x5A});
-    ASTIA_CHECK(capture.equals("\x1bOP\x1b[15~\x7f\r"));
+    ASTIA_CHECK(capture.length == 8);
+    ASTIA_CHECK(capture.events[4].code == key::f1);
+    ASTIA_CHECK(capture.events[5].code == key::f5);
+    ASTIA_CHECK(capture.events[6].code == key::backspace);
+    ASTIA_CHECK(capture.events[7].code == key::enter);
 
-    capture.clear();
     feed_text(keyboard, {0x69, 0xE0, 0x1C, 0xE0, 0x4A});
-    ASTIA_CHECK(capture.equals("1\r/"));
+    ASTIA_CHECK(capture.length == 11);
+    ASTIA_CHECK(capture.events[8].code == key::keypad_1);
+    ASTIA_CHECK(capture.events[9].code == key::keypad_enter);
+    ASTIA_CHECK(capture.events[10].code == key::keypad_divide);
 }
 
 ASTIA_TEST(keyboard_irq_drain_is_bounded) {
@@ -265,6 +175,12 @@ ASTIA_TEST(keyboard_sink_failure_propagates) {
     ps2_keyboard keyboard(controller, sink_for(capture));
 
     ASTIA_CHECK(!keyboard.feed(0x1C));
+
+    capture.accept = true;
+
     ASTIA_CHECK(keyboard.feed(0xF0));
     ASTIA_CHECK(keyboard.feed(0x1C));
+    ASTIA_CHECK(capture.length == 1);
+    ASTIA_CHECK(capture.events[0].code == key::a);
+    ASTIA_CHECK(!capture.events[0].pressed);
 }

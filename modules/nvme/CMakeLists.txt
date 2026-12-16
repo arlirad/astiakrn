@@ -13,6 +13,7 @@ endif ()
 set(ASTIA_NVME_COMMON_DEPENDS
         ${CMAKE_CURRENT_SOURCE_DIR}/nvme.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/nvme_protocol.hpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/arch/cpu.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/core/task.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/core/resume_queue.hpp
         ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/module.hpp

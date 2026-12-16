@@ -20,7 +20,8 @@ namespace astia::udp {
             return SOCK_DGRAM;
         }
 
-        core::task<mm::shptr<fs::file>> create(core::cltoken token = {}) override;
+        core::task<mm::shptr<fs::file>> create(u32           protocol,
+                                               core::cltoken token = {}) override;
 
         private:
         udp_protocol& _owner;

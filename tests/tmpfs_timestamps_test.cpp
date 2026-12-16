@@ -153,6 +153,47 @@ ASTIA_TEST(tmpfs_timestamps_track_read_write_and_metadata_changes) {
     ASTIA_CHECK(node_times.atime_sec == times.atime_sec);
     ASTIA_CHECK(node_times.mtime_sec == times.mtime_sec);
     ASTIA_CHECK(node_times.ctime_sec == times.ctime_sec);
+
+    set_clock(1006, 0);
+
+    ASTIA_CHECK(file->accessed() == 0);
+
+    times = file->timestamps();
+
+    ASTIA_CHECK(times.atime_sec == 1006 && times.atime_nsec == 0);
+    ASTIA_CHECK(times.mtime_sec == 2000 && times.mtime_nsec == 6);
+    ASTIA_CHECK(times.ctime_sec == 1005 && times.ctime_nsec == 0);
+}
+
+ASTIA_TEST(tmpfs_timestamps_track_directory_reads) {
+    initialize_runtime();
+
+    astia::fs::filesystems::tmpfs_mount mount;
+
+    set_clock(4000, 0);
+
+    ASTIA_CHECK(mount.mkdir_sync("/listed", directory_attributes()) == 0);
+    ASTIA_CHECK(mount.mkdir_sync("/listed/child", directory_attributes()) == 0);
+
+    astia::fs::file_timestamps times = mount.node_timestamps("/listed");
+
+    ASTIA_CHECK(times.atime_sec == 4000 && times.atime_nsec == 0);
+
+    set_clock(4100, 7);
+
+    char name[64]{};
+
+    astia::fs::file_type type{};
+    astia::u64           inode = 0;
+
+    ASTIA_CHECK(
+        mount.read_directory_sync("/listed", 0, name, sizeof name, &type, &inode) == 1);
+
+    times = mount.node_timestamps("/listed");
+
+    ASTIA_CHECK(times.atime_sec == 4100 && times.atime_nsec == 7);
+    ASTIA_CHECK(times.mtime_sec == 4000 && times.mtime_nsec == 0);
+    ASTIA_CHECK(times.ctime_sec == 4000 && times.ctime_nsec == 0);
 }
 
 ASTIA_TEST(tmpfs_timestamps_cover_directories_symlinks_and_root) {

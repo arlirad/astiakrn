@@ -25,7 +25,8 @@ namespace astia::io::aio::dispatch {
     long resolve_at_sync(proc::process* current, i32 raw_dirfd, const char* path,
                          char* out, usz capacity, bool follow_final = true);
     core::task<long> resolve_at(proc::process* current, i32 raw_dirfd, const char* path,
-                                char* out, usz capacity, bool follow_final = true);
+                                char* out, usz capacity, bool follow_final = true,
+                                core::cltoken token = {});
     long             resolve_path_for(proc::process* current, const char* path, char* out,
                                       usz capacity, bool follow_final);
     bool             parent_writable_sync(proc::process* current, const char* path);
@@ -38,15 +39,6 @@ namespace astia::io::aio::dispatch {
     core::task<bool> sticky_directory_allows(proc::process* current, const char* path);
     core::task<bool> directory_listable(proc::process* current, const char* path);
     core::task<bool> owner_or_writable(proc::process* current, const char* path);
-    bool             submit_socket_request(ring::ring_slot& slot, astia_rings* ring,
-                                           const astia_sqe&                sqe,
-                                           const mm::shptr<fs::open_file>& handle,
-                                           const span<u8>* entries, u32 count,
-                                           ::astia::io::direction direction, bool control = false,
-                                           bool socket_accept = false, core::cltoken token = {});
-    bool submit_io(ring::ring_slot& slot, astia_rings* ring, const astia_sqe& sqe,
-                   ::astia::io::direction direction, bool vectored,
-                   core::cltoken token = {});
 
     /// AIO-side preparation for file-owned I/O: resolve the descriptor,
     /// validate the user vector and pin it into kernel windows.  The handler

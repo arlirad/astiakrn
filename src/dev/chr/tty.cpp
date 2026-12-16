@@ -736,12 +736,11 @@ namespace astia::dev {
             if (argp == nullptr || size != sizeof(struct winsize))
                 return -EINVAL;
 
-            auto* size = static_cast<struct winsize*>(argp);
+            struct winsize window {};
 
-            size->ws_row    = 24;
-            size->ws_col    = 80;
-            size->ws_xpixel = 0;
-            size->ws_ypixel = 0;
+            tty_window_size(window);
+
+            *static_cast<struct winsize*>(argp) = window;
 
             return 0;
         }
@@ -858,6 +857,13 @@ namespace astia::dev {
 
         if (proc::terminal_signal_foreground != nullptr)
             (void) proc::terminal_signal_foreground(foreground, signal);
+    }
+
+    void tty::tty_window_size(struct winsize& size) const {
+        size.ws_row    = 24;
+        size.ws_col    = 80;
+        size.ws_xpixel = 0;
+        size.ws_ypixel = 0;
     }
 
     long tty::tty_speed(speed_t speed) {

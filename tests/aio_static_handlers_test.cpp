@@ -50,8 +50,8 @@ namespace {
 
     static_assert(fake_read::opcode_value == aio::opcode::read);
     static_assert(fake_cancel::opcode_value == aio::opcode::cancel);
-    static_assert(fake_read::descriptor.operation == aio::opcode::read);
-    static_assert(fake_cancel::descriptor.operation == aio::opcode::cancel);
+    static_assert(fake_read::descriptor.id == aio::opcode::read);
+    static_assert(fake_cancel::descriptor.id == aio::opcode::cancel);
     static_assert(aio::valid_opcode(aio::opcode::getsockopt));
     static_assert(!aio::valid_opcode(aio::opcode::count));
     static_assert(!aio::valid_descriptors(duplicate));
@@ -373,43 +373,6 @@ ASTIA_TEST(aio_launch_rejects_invalid_arguments_without_registration) {
     ASTIA_CHECK(slot.detached_head == nullptr);
 }
 
-ASTIA_TEST(aio_submit_io_refuses_a_canceled_token) {
-    using namespace aio::test_support;
-
-    reset_environment();
-    install_current_process();
-
-    auto* node = new aio_test::fake_file;
-
-    node->submit_result = 4;
-
-    const auto file = aio_test::make_open_file(node);
-
-    const i32 fd = install_descriptor(file);
-
-    cq_capture           capture;
-    aio::ring::ring_slot slot{};
-    astia_sqe            sqe{};
-
-    char buffer[4]{};
-
-    sqe.op        = OP_READ;
-    sqe.fd        = fd;
-    sqe.address   = reinterpret_cast<u64>(buffer);
-    sqe.length    = sizeof buffer;
-    sqe.user_data = 0x44;
-
-    astia::core::clsource source;
-
-    ASTIA_CHECK(source.cancel(astia::core::cancel_reason::request));
-    ASTIA_CHECK(aio::dispatch::submit_io(
-        slot, &capture.ring, sqe, ::astia::io::direction::input, false, source.token()));
-    ASTIA_CHECK(capture.count() == 1);
-    ASTIA_CHECK(capture.result(0) == -ECANCELED);
-    ASTIA_CHECK(!slot.park[0].used);
-    clear_descriptor(fd);
-}
-
 ASTIA_TEST(aio_parked_io_settles_a_canceled_token) {
     using namespace aio::test_support;
 
@@ -436,29 +399,32 @@ ASTIA_TEST(aio_parked_io_settles_a_canceled_token) {
     sqe.length    = sizeof buffer;
     sqe.user_data = 0x55;
 
-    astia::core::clsource source;
-
-    ASTIA_CHECK(aio::dispatch::submit_io(
-        slot, &capture.ring, sqe, ::astia::io::direction::input, false, source.token()));
-    ASTIA_CHECK(slot.park[0].used);
-    ASTIA_CHECK(!slot.park[0].done);
+    ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
+    ASTIA_CHECK(slot.detached_head != nullptr);
     ASTIA_CHECK(capture.count() == 0);
 
-    ASTIA_CHECK(source.cancel(astia::core::cancel_reason::request));
+    if (slot.detached_head == nullptr)
+        return;
 
-    node->submit_result = 4;
+    const auto source = slot.detached_head->cancel;
 
-    aio::dispatch::resume_parked(nullptr, &capture.ring, slot.park[0]);
+    ASTIA_CHECK(source.get() != nullptr);
+
+    if (source.get() != nullptr)
+        ASTIA_CHECK(source->cancel(astia::core::cancel_reason::request));
+
+    // Re-drive the parked request: the queue observes the cancellation and
+    // completes it with -ECANCELED, which the runner publishes.
+    file->parent()->pending().service();
+
     ASTIA_CHECK(capture.count() == 1);
     ASTIA_CHECK(capture.result(0) == -ECANCELED);
     ASTIA_CHECK(capture.user_data(0) == 0x55);
-    ASTIA_CHECK(slot.park[0].done);
-    release_parked(slot);
     clear_descriptor(fd);
 }
 
 ASTIA_TEST(aio_production_handler_manifest_covers_abi_range) {
-    ASTIA_CHECK(aio::opcode_count == 48);
+    ASTIA_CHECK(aio::opcode_count == 49);
     ASTIA_CHECK(aio::registry::size() == aio::opcode_count);
     ASTIA_CHECK(aio::registry::valid());
     ASTIA_CHECK(aio::valid_opcode(aio::opcode::nop));
@@ -476,10 +442,10 @@ ASTIA_TEST(aio_production_handler_crtp_descriptors_are_stable) {
     constexpr aio::operation_descriptor read   = fake_read::descriptor;
     constexpr aio::operation_descriptor cancel = fake_cancel::descriptor;
 
-    ASTIA_CHECK(read.operation == aio::opcode::read);
-    ASTIA_CHECK(cancel.operation == aio::opcode::cancel);
-    ASTIA_CHECK(read.invoke != nullptr);
-    ASTIA_CHECK(cancel.invoke != nullptr);
+    ASTIA_CHECK(read.id == aio::opcode::read);
+    ASTIA_CHECK(cancel.id == aio::opcode::cancel);
+    ASTIA_CHECK(read.entry != nullptr);
+    ASTIA_CHECK(cancel.entry != nullptr);
 }
 
 ASTIA_TEST(aio_production_handler_rejects_duplicate_descriptors) {
@@ -489,7 +455,7 @@ ASTIA_TEST(aio_production_handler_rejects_duplicate_descriptors) {
         malformed[i] = aio::registry::entries()[i];
     }
 
-    malformed[1].operation = malformed[0].operation;
+    malformed[1].id = malformed[0].id;
 
     ASTIA_CHECK(!aio::validate_descriptors(malformed, aio::opcode_count));
     ASTIA_CHECK(
@@ -506,7 +472,7 @@ ASTIA_TEST(aio_production_registry_dispatches_every_operation_to_cq) {
         aio::ring::ring_slot slot{};
         astia_sqe            sqe{};
 
-        sqe.op = static_cast<std::uint32_t>(aio::registry::entries()[i].operation);
+        sqe.op = static_cast<std::uint32_t>(aio::registry::entries()[i].id);
 
         ASTIA_CHECK(aio::registry::dispatch(slot, &capture.ring, sqe));
         ASTIA_CHECK(capture.count() == 1);

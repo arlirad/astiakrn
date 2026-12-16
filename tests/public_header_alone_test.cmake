@@ -27,7 +27,6 @@ set(ASTIA_PUBLIC_HEADERS
         astia/dev/irq.hpp
         astia/dev/mmio.hpp
         astia/dev/pci.hpp
-        astia/dev/regs.hpp
         astia/dev/tty_input.hpp
         astia/dev/uart_platform.hpp
         astia/fs.hpp
@@ -37,6 +36,7 @@ set(ASTIA_PUBLIC_HEADERS
         astia/hw/mmio.hpp
         astia/hw/node.hpp
         astia/hw/pci.hpp
+        astia/hw/regs.hpp
         astia/hw/usb.hpp
         astia/io.hpp
         astia/mm/iovec.hpp

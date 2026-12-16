@@ -200,13 +200,13 @@ namespace {
 
         assert(value.submit_async(request) == 0);
 
-        request.device_state(&value);
+        request.device().owner = &value;
 
         post_status(value, status);
         post_used(value, 0, 512 + 1);
 
         assert(value.resume_async(request) == expected);
-        assert(request.device_state() == nullptr);
+        assert(request.device().owner == nullptr);
         assert(value._requestqueue.used_index == 1);
         assert(dma_frees == frees + 1);
 
@@ -235,7 +235,7 @@ namespace {
 
         assert(value.submit_async(request) == 0);
 
-        request.device_state(&value);
+        request.device().owner = &value;
 
         const unsigned head = value.pending.head;
 
@@ -275,7 +275,7 @@ namespace {
 
         assert(value.submit_async(request) == 0);
 
-        request.device_state(&value);
+        request.device().owner = &value;
 
         post_status(value, status_unsupp);
         post_used(value, 0, 512 + 1);
@@ -308,14 +308,14 @@ namespace {
 
         assert(value.submit_async(request) == 0);
 
-        request.device_state(&value);
+        request.device().owner = &value;
 
         post_used(value, 0, 512 + 1);
 
         fake.common[0x14] = status_needs_reset;
 
         assert(value.resume_async(request) == -5);
-        assert(request.device_state() == nullptr);
+        assert(request.device().owner == nullptr);
         assert(value._requestqueue.used_index == 1);
         assert(value.failed);
         assert(dma_frees == frees + 1);
@@ -345,14 +345,14 @@ namespace {
 
         assert(value.submit_async(request) == 0);
 
-        request.device_state(&value);
+        request.device().owner = &value;
 
         const unsigned head = value.pending.head;
 
         request.timeout_expired(true);
 
         assert(value.resume_async(request) == -110);
-        assert(request.device_state() == nullptr);
+        assert(request.device().owner == nullptr);
         assert(value.failed);
         assert(dma_frees == frees);
         assert(abandoned_count == abandoned + 1);
@@ -506,7 +506,7 @@ namespace {
 
         assert(value.submit_async(request) == 0);
 
-        request.device_state(&value);
+        request.device().owner = &value;
 
         const unsigned head = value.pending.head;
 
@@ -558,11 +558,13 @@ namespace {
             value._requestqueue.enabled = false;
 
             request.timeout_expired(false);
-            request.device_state(nullptr);
+
+            request.device().owner = nullptr;
 
             assert(value.submit_async(request) == 0);
 
-            request.device_state(&value);
+            request.device().owner = &value;
+
             request.timeout_expired(true);
 
             assert(value.resume_async(request) == -110);
@@ -594,7 +596,7 @@ namespace {
         astia::io::request request(async_buffer, sizeof async_buffer, 0, 0,
                                    astia::io::direction::input);
 
-        request.device_state(&value);
+        request.device().owner = &value;
 
         assert(value.submit_async(request) == 0);
         assert(value.pending.head == 0);
@@ -681,7 +683,7 @@ namespace {
         astia::io::request request(async_buffer, sizeof async_buffer, 0, 0,
                                    astia::io::direction::input);
 
-        request.device_state(&value);
+        request.device().owner = &value;
 
         assert(value.submit_async(request) == 0);
         assert(value.pending.head == 3);
@@ -752,7 +754,7 @@ namespace {
 
         assert(value.submit_async(request) == 0);
 
-        request.device_state(&value);
+        request.device().owner = &value;
 
         const unsigned head = value.pending.head;
 
@@ -804,7 +806,7 @@ namespace {
 
         assert(value.submit_async(request) == 0);
 
-        request.device_state(&value);
+        request.device().owner = &value;
 
         const unsigned head = value.pending.head;
 
@@ -843,7 +845,7 @@ namespace {
 
         assert(value.submit_async(request) == 0);
 
-        request.device_state(&value);
+        request.device().owner = &value;
 
         value.pending.io            = nullptr;
         value.pending.completed     = true;
@@ -906,7 +908,7 @@ namespace {
         astia::io::request request(async_buffer, sizeof async_buffer, 0, 0,
                                    astia::io::direction::input);
 
-        request.device_state(&value);
+        request.device().owner = &value;
 
         assert(value.submit_async(request) == 0);
         assert(value.pending.count == 3);
