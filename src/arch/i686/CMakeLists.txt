@@ -6,12 +6,15 @@ add_library(arch_i686 STATIC
 
         cpu/gdt.S
         cpu/gdt.cpp
+        cpu/cpu.cpp
 
         irq/interrupts.cpp
         irq/isrs.S
+        irq/timer.cpp
         ${CMAKE_CURRENT_BINARY_DIR}/isrs_gen.S
 
         mm/paging.cpp
+        mm/layout.cpp
 
         support.cpp
 )

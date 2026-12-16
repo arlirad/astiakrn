@@ -58,7 +58,11 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 include(CheckCXXCompilerFlag)
 check_cxx_compiler_flag("-mgeneral-regs-only" ASTIA_COMPILER_HAS_GENERAL_REGS_ONLY)
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-exceptions -fno-rtti -Wall -Wextra -pedantic")
-if (ASTIA_COMPILER_HAS_GENERAL_REGS_ONLY)
+if (ASTIA_COMPILER_HAS_GENERAL_REGS_ONLY AND NOT ARCH STREQUAL "i686")
+    # 32-bit x86 keeps x87 available: -mgeneral-regs-only makes clang reject
+    # `long double`, which libc++'s <limits>/<cmath> instantiate even in
+    # freestanding code.  SSE/MMX stay disabled through the port's own
+    # -mno-sse/-mno-mmx flags.
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -mgeneral-regs-only")
 endif ()
 # operator new returns nullptr when the kernel heap is exhausted (the
