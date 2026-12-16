@@ -6,7 +6,6 @@ add_executable(astia_riscv32_bringup
         fdt.cpp
         irq.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/uart16550.cpp
 )
 
 target_include_directories(astia_riscv32_bringup PRIVATE
