@@ -17,6 +17,9 @@ UNSUPPORTED_PREFIXES = (
     "src/arch/aarch64/",
     "src/boot/aarch64-virt/",
     "src/plat/aarch64-virt/",
+    "src/arch/riscv64/",
+    "src/boot/riscv64-virt/",
+    "src/plat/riscv64-virt/",
 )
 UNSUPPORTED_FILES = {
     "src/gfx/aarch64_stub.cpp",
