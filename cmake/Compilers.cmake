@@ -41,6 +41,10 @@ if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         endif ()
     endif ()
 
-    # Produce a static, non-PIE ELF that fits QEMU's -kernel loader.
-    add_link_options(-nostdlib -nostartfiles -nodefaultlibs -static -Wl,-no-pie -Wl,--build-id=none)
+    # Produce a static, non-PIE ELF that fits QEMU's -kernel loader.  A port
+    # that links with GNU ld directly (SPARC) gets the equivalent flags from
+    # its own toolchain file instead of the Clang driver.
+    if (NOT ARCH STREQUAL "sparc")
+        add_link_options(-nostdlib -nostartfiles -nodefaultlibs -static -Wl,-no-pie -Wl,--build-id=none)
+    endif ()
 endif ()
