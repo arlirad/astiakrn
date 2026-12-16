@@ -183,11 +183,13 @@ extern "C" void astia_riscv32_early_main(astia::u32 hart_id, astia::u32 dtb_hint
     console.write_hex(interval, 8);
     console.write_line("");
 
+    console.write_line("ASTIA RISCV32 VIRT BOOT: TIMER ARMED");
+
+    // Enable only after the marker is out: the IRQ handler shares this UART
+    // and would otherwise interleave its output with the line.
     astia::arch::riscv32::csr::set_sie(
         astia::arch::riscv32::plic::supervisor_external_interrupt);
     astia::arch::riscv32::timer::enable_interrupt();
-
-    console.write_line("ASTIA RISCV32 VIRT BOOT: TIMER ARMED");
 
     while (astia::boot::riscv32::virt::irq::timer_ticks < proof_ticks) {
         astia::arch::riscv32::csr::wait_for_interrupt();
