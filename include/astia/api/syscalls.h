@@ -82,6 +82,7 @@ enum {
     SYS_MUNMAP                = 5,
     SYS_MPROTECT              = 6,
     SYS_CLOCK_GETTIME         = 7,
+    SYS_CLOCK_SETTIME         = 91,
     SYS_EXIT                  = 8,
     SYS_YIELD                 = 9,
     SYS_GETPID                = 10,
@@ -594,6 +595,10 @@ static inline long astia_clock_gettime(uint32_t clock_id, astia_timespec* out) {
 
 static inline long astia_clock_getres(uint32_t clock_id, astia_timespec* out) {
     return astia_raw6(SYS_CLOCK_GETRES, (long) clock_id, (long) out, 0, 0, 0, 0);
+}
+
+static inline long astia_clock_settime(uint32_t clock_id, const astia_timespec* value) {
+    return astia_raw6(SYS_CLOCK_SETTIME, (long) clock_id, (long) value, 0, 0, 0, 0);
 }
 
 ASTIA_NORETURN static inline void astia_exit(int32_t status) {
