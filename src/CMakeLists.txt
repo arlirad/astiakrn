@@ -29,6 +29,14 @@ function(astia_generate_module_symbols target)
 endfunction()
 
 # Core source directories
+if (ARCH STREQUAL "riscv64")
+    add_subdirectory(lib)
+    add_subdirectory(arch)
+    add_subdirectory(plat/riscv64-virt)
+    add_subdirectory(boot/riscv64-virt)
+    return()
+endif ()
+
 if (ARCH STREQUAL "aarch64")
     add_subdirectory(lib)
     add_subdirectory(arch)
