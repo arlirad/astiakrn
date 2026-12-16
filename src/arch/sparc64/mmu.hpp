@@ -2,9 +2,9 @@
 
 #include <astia/common.hpp>
 
-// TLB management for the sun4u bring-up port.  The UltraSPARC-IIi MMU is
-// software managed: this module inspects the firmware's entries and inserts
-// the port's own locked mappings during bring-up.
+// TSB and TLB management for the sun4u bring-up port.  The UltraSPARC-IIi MMU
+// is software managed: TLB misses enter the handlers in traps.S, which reload
+// entries from the TSB installed here.
 namespace astia::arch::sparc64::mmu {
     enum class page_kind : astia::u8 { normal, device };
 
@@ -16,6 +16,31 @@ namespace astia::arch::sparc64::mmu {
     inline constexpr astia::u64 page_size_8k = 0x2000;
     inline constexpr astia::u64 page_size_4m = 0x400000;
     inline constexpr astia::u32 tlb_entries  = 64;
+
+    /// Fill the TSB for [virtual_start, virtual_end) plus the TSB itself and
+    /// the console, then program the I/D TSB registers.  `load_delta` is
+    /// virtual minus physical for the kernel image.  The TSB lives in .data
+    /// so it is reachable before the port's own mappings exist.
+    bool initialize_tsb(astia::u64 virtual_start, astia::u64 virtual_end,
+                        astia::u64 load_delta);
+
+    /// Add one mapping to the TSB (used by the MMU translation proof and by
+    /// device discovery).  `load_delta` is virtual minus physical for the
+    /// kernel image; the TSB is written through the physical-bypass ASI so
+    /// filling it never depends on its own mappings.  Returns false when
+    /// both ways are taken.
+    bool tsb_add_mapping(astia::u64 virtual_address, astia::u64 physical_address,
+                         page_kind kind, astia::u64 load_delta);
+
+    /// Raw I/D TSB register values, for saving and restoring firmware state.
+    [[nodiscard]] astia::u64 read_tsb_register(bool instruction);
+    void                     write_tsb_register(bool instruction, astia::u64 value);
+
+    /// Primary context the TSB tags are built for (read from the MMU).
+    [[nodiscard]] astia::u64 primary_context();
+
+    /// Address of the first TSB entry (it lives in .data).
+    [[nodiscard]] astia::u64 tsb_address();
 
     /// Insert a locked mapping into both MMUs at `index`, demapping the page
     /// first.  The caller must not be executing from or touching `page`.

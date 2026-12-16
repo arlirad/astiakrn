@@ -18,6 +18,9 @@ ENTRY(_start)
 KERNEL_BASE = 0x40004000;
 KERNEL_LOAD = 0x400000;
 LOAD_DELTA  = KERNEL_BASE - KERNEL_LOAD;
+/* Exported for traps.S: the miss handlers reach the TSB through the
+   physical-bypass ASI as TSB_VA - KERNEL_LOAD_DELTA. */
+KERNEL_LOAD_DELTA = LOAD_DELTA;
 STACK_SIZE  = 0x40000;
 
 /* The SPARC V9 trap table is 512 entries of 32 bytes.  TBA holds
