@@ -44,8 +44,10 @@ namespace {
     }
 } // namespace
 
-extern "C" void astia_armv7_early_main(astia::u64 dtb_hint, astia::u32 machine_id,
-                                       astia::u64 entry_r0) {
+// 32-bit parameters: start.S hands the preserved registers over in r0-r2,
+// which is exactly the AAPCS placement for three 32-bit arguments.
+extern "C" void astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_id,
+                                       astia::u32 entry_r0) {
     astia::plat::armv7_virt::pl011_uart console{astia::plat::armv7_virt::pl011_base};
 
     console.initialize(static_cast<astia::u32>(astia::plat::armv7_virt::pl011_clock));
