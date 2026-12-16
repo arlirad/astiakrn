@@ -21,7 +21,13 @@ namespace astia::intel8265 {
     } // namespace
 
     bool tx_queue::send(u8 cmd, u8 group, span<const u8> payload) {
-        if (_cmd_host.empty() || payload.size() + 4 > cmd_slot_bytes)
+        // Commands outside the legacy group use the wide header
+        // (struct iwl_cmd_header_wide): cmd, group, sequence, payload length,
+        // version, reserved.
+        const bool wide        = group != 0;
+        const usz  header_size = wide ? 8 : 4;
+
+        if (_cmd_host.empty() || payload.size() + header_size > cmd_slot_bytes)
             return false;
 
         u8* header = _cmd_host.data() + _write_ptr * cmd_slot_bytes;
@@ -35,8 +41,17 @@ namespace astia::intel8265 {
         header[2] = static_cast<u8>(sequence);
         header[3] = static_cast<u8>(sequence >> 8);
 
+        if (wide) {
+            const u16 payload_length = static_cast<u16>(payload.size());
+
+            header[4] = static_cast<u8>(payload_length);
+            header[5] = static_cast<u8>(payload_length >> 8);
+            header[6] = 0;
+            header[7] = 0;
+        }
+
         for (usz index = 0; index < payload.size(); ++index) {
-            _cmd_host[4 + index] = payload[index];
+            _cmd_host[header_size + index] = payload[index];
         }
 
         u8* tfd = _tfd_host.data() + _write_ptr * tfd_bytes;
@@ -45,7 +60,7 @@ namespace astia::intel8265 {
             tfd[index] = 0;
         }
 
-        const usz length = payload.size() + 4;
+        const usz length = payload.size() + header_size;
 
         // The scheduler reads the frame length from the byte-count table.
         // iwlwifi adds the CRC and delimiter and rounds up to a dword.
