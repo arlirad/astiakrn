@@ -34,6 +34,59 @@ namespace astia::arch::x86_64 {
             return static_cast<u8>((raw & 0x0f) + 10 * ((raw >> 4) & 0x07));
         }
 
+        bool write_rtc(const rtc_time& value) {
+            // The RTC updates its registers one at a time; wait for the update
+            // cycle to finish before writing any of them.
+            for (u32 attempt = 0; attempt < 100000; ++attempt) {
+                if ((cmos_read(register_status_a) & status_a_update_in_progress) == 0)
+                    break;
+            }
+
+            if ((cmos_read(register_status_a) & status_a_update_in_progress) != 0)
+                return false;
+
+            const u8 status_b = cmos_read(register_status_b);
+
+            const bool binary = (status_b & status_b_binary) != 0;
+            const bool hour24 = (status_b & status_b_hour_24) != 0;
+
+            const auto encode = [binary](u8 value) -> u8 {
+                if (binary)
+                    return value;
+
+                return static_cast<u8>(((value / 10u) << 4) | (value % 10u));
+            };
+
+            u8 hours = value.hour;
+
+            if (!hour24) {
+                const bool pm  = hours >= 12;
+                const u8   h12 = hours % 12u == 0 ? 12 : hours % 12u;
+
+                hours = static_cast<u8>(h12 | (pm ? hour_pm : 0));
+            }
+
+            const struct {
+                u8 index;
+                u8 value;
+            } registers[] = {
+                {register_seconds, encode(value.second)},
+                {register_minutes, encode(value.minute)},
+                {register_hours, encode(hours)},
+                {register_day, encode(value.day)},
+                {register_month, encode(value.month)},
+                {register_year, encode(static_cast<u8>(value.year % 100u))},
+                {register_century, encode(static_cast<u8>(value.year / 100u))},
+            };
+
+            for (const auto& item : registers) {
+                outb(0x70, item.index);
+                outb(0x71, item.value);
+            }
+
+            return true;
+        }
+
         bool read_rtc(rtc_time& out) {
             for (u32 attempt = 0; attempt < 100000 && (cmos_read(register_status_a) &
                                                        status_a_update_in_progress) != 0;
@@ -116,5 +169,11 @@ namespace astia::arch {
         stamp = seconds;
 
         return true;
+    }
+
+    /// Program the CMOS RTC from a Unix stamp; the kernel clock itself is
+    /// updated by the clock_settime path.
+    bool set_wall_clock(u64 stamp) {
+        return x86_64::write_rtc(x86_64::unix_seconds_to_rtc(stamp));
     }
 } // namespace astia::arch
