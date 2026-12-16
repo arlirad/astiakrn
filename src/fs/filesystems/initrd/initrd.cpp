@@ -313,6 +313,9 @@ namespace astia::fs::filesystems {
 
     const initrd_mount::entry* initrd_mount::find_entry(const char* path,
                                                         u32         length) const {
+        if (_entries == nullptr)
+            return nullptr;
+
         if (_index.empty()) {
             for (u32 i = 0; i < _count; ++i) {
                 if (names_equal(_entries[i].path, _entries[i].path_length, path, length))
@@ -500,7 +503,7 @@ namespace astia::fs::filesystems {
         if (const entry* found = find_entry(path, length))
             return found->type;
 
-        for (u32 i = 0; i < _count; ++i) {
+        for (u32 i = 0; _entries != nullptr && i < _count; ++i) {
             if (name_is_parent_directory(_entries[i].path, _entries[i].path_length, path,
                                          length))
                 return directory_dir;
@@ -521,7 +524,7 @@ namespace astia::fs::filesystems {
         if (const entry* found = find_entry(path, length))
             return file_mode(found->type, found->permissions);
 
-        for (u32 i = 0; i < _count; ++i) {
+        for (u32 i = 0; _entries != nullptr && i < _count; ++i) {
             if (name_is_parent_directory(_entries[i].path, _entries[i].path_length, path,
                                          length))
                 return file_mode(file_type::directory, readonly_directory_permissions);
