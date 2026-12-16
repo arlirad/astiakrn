@@ -23,3 +23,11 @@ extern "C" __attribute__((weak)) void __cxa_pure_virtual() {
         __asm__ volatile("wfi");
     }
 }
+
+// Static C++ objects with destructors register through atexit; the bring-up
+// image has no userspace teardown to run them.
+extern "C" __attribute__((weak)) int atexit(void (*function)(void)) {
+    (void) function;
+
+    return 0;
+}
