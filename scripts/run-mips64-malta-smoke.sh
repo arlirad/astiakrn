@@ -87,6 +87,8 @@ port_require_pattern '^tlb: entries=0x[0-9a-f]{8} index=0x[0-9a-f]{8} va=0x10000
 port_require_marker 'ASTIA MIPS64 MALTA BOOT: TLB MAP OK'
 port_require_pattern '^context: marker=0xc0de1234$'
 port_require_marker 'ASTIA MIPS64 MALTA BOOT: CONTEXT SWITCH OK'
+port_require_pattern '^swpage: root=0x[0-9a-f]{8} va=0x20000000 pa=0x02000000 flags=0x[0-9a-f]{2} unmap=0x[0-9a-f]{8} asid=0x[0-9a-f]{2}$'
+port_require_marker 'ASTIA MIPS64 MALTA BOOT: SOFTWARE PAGE TABLE OK'
 port_require_marker 'ASTIA MIPS64 MALTA BOOT: SYSCALL PROBE'
 port_require_pattern '^syscall: epc=0x[0-9a-f]{16}$'
 port_require_pattern '^syscall: returned v0=0x[0-9a-f]{8}$'
@@ -106,6 +108,7 @@ port_require_ordered \
     'ASTIA MIPS64 MALTA BOOT: EXCEPTION VECTORS' \
     'ASTIA MIPS64 MALTA BOOT: TLB MAP OK' \
     'ASTIA MIPS64 MALTA BOOT: CONTEXT SWITCH OK' \
+    'ASTIA MIPS64 MALTA BOOT: SOFTWARE PAGE TABLE OK' \
     'ASTIA MIPS64 MALTA BOOT: SYSCALL PROBE' \
     'ASTIA MIPS64 MALTA BOOT: SYSCALL RETURNED' \
     'ASTIA MIPS64 MALTA BOOT: TIMER ARMED' \
