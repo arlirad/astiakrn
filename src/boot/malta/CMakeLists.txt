@@ -14,6 +14,9 @@ add_executable(astia_mips64_bringup
         early_main.cpp
         exception.cpp
         irq.cpp
+        # The generic graph gets these from libcore; the self-contained
+        # bring-up image links only this minimal copy.
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/mips64/support.cpp
 )
 
 target_include_directories(astia_mips64_bringup PRIVATE

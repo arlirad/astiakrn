@@ -28,6 +28,13 @@ add_library(initrd STATIC
         boot.cpp
 )
 
+# decompress.cpp includes miniz headers directly; keep the vendored decoder
+# freestanding there too, or miniz_common.h pulls in the host <stdio.h>.
+target_compile_definitions(initrd PRIVATE
+        MINIZ_NO_STDIO
+        MINIZ_NO_TIME
+)
+
 target_include_directories(initrd PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${ASTIA_KERNEL_SOURCE_DIR}/include
