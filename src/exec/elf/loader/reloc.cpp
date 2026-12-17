@@ -1582,6 +1582,23 @@ namespace astia::elf::loader {
 #endif
         }
 
+#if defined(__powerpc64__)
+        // PowerPC requires an instruction-cache flush after text is copied and
+        // relocated: the module executes the patched words through the same
+        // mapping it wrote them to.
+        {
+            u8* const text = static_cast<u8*>(block);
+
+            for (u64 line = 0; line < exec_size; line += 64) {
+                asm volatile("dcbf 0, %0" : : "r"(text + line) : "memory");
+                asm volatile("icbi 0, %0" : : "r"(text + line) : "memory");
+            }
+
+            asm volatile("sync" : : : "memory");
+            asm volatile("isync" : : : "memory");
+        }
+#endif
+
         constexpr const char* module_entry_symbol = "_Z11module_mainv";
 
         u32 entry_index = ~u32{0};
