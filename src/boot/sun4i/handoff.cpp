@@ -138,6 +138,7 @@ namespace astia::boot::armv7::sun4i {
                 chosen_node_ = equal_text(value.path, "/chosen");
                 uart_node_ =
                     starts_with(value.name, "uart") || starts_with(value.name, "serial");
+                uart_compatible_ = false;
 
                 return true;
             }
@@ -164,11 +165,21 @@ namespace astia::boot::armv7::sun4i {
             }
 
             private:
+            /// Compare a property that should be one NUL-terminated string.
+            /// The terminator must lie inside the property length, so a
+            /// malformed blob cannot make the comparison read past it.
             static bool text_is(const astia::boot::fdt::property& value,
                                 const char*                       text) {
-                return value.length == 0
-                           ? false
-                           : equal_text(reinterpret_cast<const char*>(value.value), text);
+                u32 index = 0;
+
+                while (index < value.length && text[index] != '\0') {
+                    if (value.value[index] != static_cast<astia::u8>(text[index]))
+                        return false;
+
+                    ++index;
+                }
+
+                return index < value.length && text[index] == '\0';
             }
 
             void read_reg(const astia::boot::fdt::property& value) {
