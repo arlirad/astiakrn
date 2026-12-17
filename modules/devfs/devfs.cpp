@@ -438,14 +438,26 @@ namespace astia::fs::filesystems {
 
 #ifndef ASTIA_DEVFS_HOST_TEST
 namespace {
-    astia::fs::filesystems::devfs       devfs_type_instance;
-    astia::fs::filesystems::devfs_mount devfs_mount_instance;
+    // The kernel does not run .init_array, so namespace-scope objects with
+    // virtual functions would keep null vtables when devfs is linked in.
+    // Function-local statics are initialized inline on first use instead.
+    astia::fs::filesystems::devfs& devfs_type_instance() {
+        static astia::fs::filesystems::devfs value;
+
+        return value;
+    }
+
+    astia::fs::filesystems::devfs_mount& devfs_mount_instance() {
+        static astia::fs::filesystems::devfs_mount value;
+
+        return value;
+    }
 } // namespace
 
 astia::core::task<void> module_main() {
-    devfs_type_instance.attach(&devfs_mount_instance);
+    devfs_type_instance().attach(&devfs_mount_instance());
 
-    if (astia::fs::register_type(&devfs_type_instance) < 0) {
+    if (astia::fs::register_type(&devfs_type_instance()) < 0) {
         devfs_logs::error("register_type failed");
 
         co_return astia::error_t::eio;
