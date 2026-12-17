@@ -63,6 +63,12 @@ endif ()
 if (ARCH STREQUAL "mips64")
     option(ASTIA_MIPS64_GENERIC
             "Build the generic kernel graph for MIPS64 (link work in progress)" OFF)
+    option(ASTIA_MIPS64_SYSCALL_CANARY
+            "Paint and verify the syscall exception save area (debug)" OFF)
+
+    if (ASTIA_MIPS64_SYSCALL_CANARY)
+        add_compile_definitions(ASTIA_MIPS64_SYSCALL_CANARY=1)
+    endif ()
 
     add_subdirectory(lib)
     add_subdirectory(dbg)
