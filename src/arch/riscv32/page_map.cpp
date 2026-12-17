@@ -642,6 +642,13 @@ namespace astia::arch {
             if (block_offset(virt, level) != 0)
                 return false;
 
+            // A kernel megapage is shared by value across the registry: a
+            // child must not clear its private copy - the parent and the
+            // siblings would keep the entry, and the publication would only
+            // reach its own descendants.  Only the root unmaps it.
+            if (is_kernel_slot(slot) && _parent != nullptr && slot_is_shared(slot))
+                return false;
+
             level1[slot] = 0;
 
             if (is_kernel_slot(slot))
