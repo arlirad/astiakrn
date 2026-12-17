@@ -48,6 +48,11 @@ else ()
     elseif (ARCH STREQUAL "ppc64")
         set(ASTIA_TTV0_FONT_ARCH powerpc:common64)
         set(ASTIA_TTV0_FONT_FORMAT elf64-powerpc)
+    elseif (ARCH STREQUAL "ppc")
+        # Raw font bytes: the object format only has to match the kernel's
+        # ELF class and endianness so the binary symbols link.
+        set(ASTIA_TTV0_FONT_ARCH powerpc)
+        set(ASTIA_TTV0_FONT_FORMAT elf32-powerpc)
     else ()
         set(ASTIA_TTV0_FONT_ARCH i386:x86-64)
         set(ASTIA_TTV0_FONT_FORMAT elf64-x86-64)

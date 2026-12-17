@@ -4,6 +4,7 @@
 
 extern "C" void astia_riscv32_context_bootstrap();
 extern "C" void astia_riscv32_context_returned();
+extern "C" void astia_riscv32_user_start();
 
 namespace astia::arch {
     namespace {
@@ -53,31 +54,32 @@ namespace astia::arch {
         return true;
     }
 
-    // The user-mode entry path is the next milestone; the kernel context
-    // switch is what the scheduler needs first.
+    // The user-mode entry path drops to U-mode from the thread's kernel
+    // stack: sret restores sepc and the user sp prepared here.
     bool context_prepare_user(context* value, u64 kernel_stack_top, u64 user_stack_top,
                               u64 entry, u64 fs_base) {
-        (void) value;
-        (void) kernel_stack_top;
-        (void) user_stack_top;
-        (void) entry;
-        (void) fs_base;
-
-        return false;
+        return context_prepare_user_start(value, kernel_stack_top, user_stack_top, entry,
+                                          fs_base, 0, 0);
     }
 
     bool context_prepare_user_start(context* value, u64 kernel_stack_top,
                                     u64 user_stack_top, u64 entry, u64 fs_base,
                                     u64 argument0, u64 argument1) {
-        (void) value;
-        (void) kernel_stack_top;
-        (void) user_stack_top;
-        (void) entry;
-        (void) fs_base;
-        (void) argument0;
-        (void) argument1;
+        if (value == nullptr || kernel_stack_top == 0 || user_stack_top == 0 ||
+            entry == 0)
+            return false;
 
-        return false;
+        *value    = context{};
+        value->sp = static_cast<u32>(kernel_stack_top);
+        value->ra = static_cast<u32>(reinterpret_cast<usz>(&astia_riscv32_user_start));
+        value->s0 = static_cast<u32>(entry);
+        value->s1 = static_cast<u32>(user_stack_top);
+        value->s2 = static_cast<u32>(argument0);
+        value->s3 = static_cast<u32>(argument1);
+        value->s4 = static_cast<u32>(fs_base);
+        value->tp = static_cast<u32>(fs_base);
+
+        return true;
     }
 
     bool context_prepare_fork(context* value, u64 kernel_stack_top,

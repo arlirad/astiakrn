@@ -13,6 +13,7 @@ add_library(arch_armv7 STATIC
         panic_format.cpp
         port.cpp
         signal.cpp
+        syscall.cpp
         timer.cpp
 )
 target_include_directories(arch_armv7 PUBLIC

@@ -132,6 +132,16 @@ namespace astia::boot::armv7::virt {
             st.generic.boot_data.paddr = dtb_base;
             st.generic.boot_data.size  = parsed.dtb_size;
         }
+
+        st.generic.cmdline = parsed.cmdline[0] == '\0' ? nullptr : parsed.cmdline;
+
+        if (parsed.initrd.size != 0) {
+            (void) st.generic.memory.try_add(parsed.initrd.base, parsed.initrd.size,
+                                             astia::mm::memory_type::reserved);
+
+            st.generic.initrd.paddr = parsed.initrd.base;
+            st.generic.initrd.size  = parsed.initrd.size;
+        }
     }
 } // namespace astia::boot::armv7::virt
 
