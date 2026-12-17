@@ -1,10 +1,10 @@
 /*
  * Freestanding bring-up /sbin/init for SPARC V9 (sun4u).
  *
- * The kernel enters it in user mode (ring 3).  It proves the ta syscall
- * entry with one call - SYS_GETPID, number 10 in %g1, the sun4u vector
- * 0x6d - then spins forever keeping the result in %o0, which is also what
- * keeps the init process resident for the bring-up test.
+ * The kernel enters it in user mode (ring 3).  It exercises the ta entry
+ * twice - SYS_GETPID (10) and SYS_EXIT (8) with the pid as the status - so
+ * the bring-up log shows the syscall round trip, the thread exit and the
+ * kernel reaping init.
  */
 
 .section .text
@@ -12,6 +12,8 @@
 .type _start, #function
 _start:
     mov 10, %g1
+    ta 0x6d
+    mov 8, %g1
     ta 0x6d
 1:
     ba 1b
