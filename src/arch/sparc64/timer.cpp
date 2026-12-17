@@ -1,8 +1,6 @@
 #include "timer.hpp"
 
-// Trap-table state shared with traps.S.
-extern "C" astia::u64 timer_ticks;
-extern "C" astia::u64 timer_interval;
+#include "trap_state.hpp"
 
 namespace astia::arch::sparc64::timer {
     namespace {
