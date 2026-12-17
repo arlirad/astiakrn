@@ -2145,58 +2145,72 @@ namespace astia::proc {
 
         const u64 page_bytes = mm::phys_region::frame_size;
 
-        mmap_region* source = nullptr;
+        u64 base         = 0;
+        u64 new_fs_base  = 0;
+        usz source_pages = 0;
 
-        for (mmap_region* it = _mmap_regions; it != nullptr; it = it->next) {
-            if (it->covers(_tls_tp - 1) && it->backing != nullptr) {
-                source = it;
+        mm::phys_region* copy = nullptr;
 
-                break;
+        // The VMA list and the template backing are owned by _mmap_lock:
+        // scan, place and copy under it, then install (which reserves the
+        // address itself) once it is released.  If another thread takes the
+        // chosen base in between, install_mapping fails cleanly.
+        {
+            arch::interrupt_spinlock_guard guard(_mmap_lock);
+
+            mmap_region* source = nullptr;
+
+            for (mmap_region* it = _mmap_regions; it != nullptr; it = it->next) {
+                if (it->covers(_tls_tp - 1) && it->backing != nullptr) {
+                    source = it;
+
+                    break;
+                }
             }
-        }
 
-        if (source == nullptr)
-            return false;
+            if (source == nullptr)
+                return false;
 
-        u64 base = 0;
+            const tls_slot_layout layout{process_tls_first, process_tls_stride,
+                                         max_threads_per_process};
 
-        const tls_slot_layout layout{process_tls_first, process_tls_stride,
-                                     max_threads_per_process};
+            if (!place_tls_slot(
+                    layout, id, source->size(),
+                    [this](u64 candidate, u64 bytes) {
+                        return tls_slot_range_free(_mmap_regions, candidate, bytes);
+                    },
+                    base))
+                return false;
 
-        if (!place_tls_slot(
-                layout, id, source->size(),
-                [this](u64 candidate, u64 bytes) {
-                    return tls_slot_range_free(_mmap_regions, candidate, bytes);
-                },
-                base))
-            return false;
+            tls_thread_pointer tp{};
 
-        tls_thread_pointer tp{};
+            if (!locate_tls_thread_pointer(*source, _tls_tp, tp))
+                return false;
 
-        if (!locate_tls_thread_pointer(*source, _tls_tp, tp))
-            return false;
+            // Give the thread its own lazy TLS image: only pages the process
+            // has already materialised are copied, the unused reserve stays
+            // demand-zero.  Sharing the region itself would require lazy page
+            // references, and each thread needs a private copy of the
+            // template anyway for its own errno and TLS variables.
+            source_pages = source->pages;
+            copy         = mm::phys_region::create_lazy(source_pages);
 
-        // Give the thread its own lazy TLS image: only pages the process has
-        // already materialised are copied, the unused reserve stays
-        // demand-zero.  Sharing the region itself would require lazy page
-        // references, and each thread needs a private copy of the template
-        // anyway for its own errno and TLS variables.
-        auto* copy = mm::phys_region::create_lazy(source->pages);
-        if (copy == nullptr)
-            return false;
+            if (copy == nullptr)
+                return false;
 
-        const u64 new_fs_base =
-            base + static_cast<u64>(tp.page.value) * page_bytes + tp.byte_offset;
+            new_fs_base =
+                base + static_cast<u64>(tp.page.value) * page_bytes + tp.byte_offset;
 
-        if (!clone_tls_image(*source, *copy, tp, new_fs_base)) {
-            copy->release();
+            if (!clone_tls_image(*source, *copy, tp, new_fs_base)) {
+                copy->release();
 
-            return false;
+                return false;
+            }
         }
 
         u64 installed = 0;
 
-        if (!install_mapping(base, source->pages,
+        if (!install_mapping(base, source_pages,
                              map_protection::read | map_protection::write, copy, {}, 0,
                              installed, 0, false, false, base, /*cow=*/false)) {
             copy->release();
@@ -2205,7 +2219,7 @@ namespace astia::proc {
         }
 
         mapping_base  = base;
-        mapping_pages = source->pages;
+        mapping_pages = source_pages;
         fs_base       = new_fs_base;
 
         return true;
