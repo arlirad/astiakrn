@@ -3,6 +3,7 @@ add_library(arch_mips64 STATIC
         vectors.S
         context.S
         context.cpp
+        signal.cpp
         timer.cpp
         tlb.cpp
         support.cpp
