@@ -305,7 +305,8 @@ namespace astia::elf::loader {
                 if ((sh_flags(v, static_cast<u16>(info)) & shf_alloc) == 0)
                     continue;
 
-                if (machine != em_arm && machine != em_mips)
+                if (machine != em_arm && machine != em_i386 && machine != em_mips &&
+                    machine != em_sparc)
                     return detail::note(diagnostic,
                                         relocatable_problem::unsupported_relocation);
 
@@ -346,6 +347,19 @@ namespace astia::elf::loader {
                         case r_arm_movt_abs:
                         case r_arm_movw_prel_nc:
                         case r_arm_movt_prel:
+                            break;
+                        default:
+                            return detail::note(
+                                diagnostic, relocatable_problem::unsupported_relocation);
+                        }
+
+                        break;
+                    case em_i386:
+                        switch (entry_type) {
+                        case r_386_none:
+                        case r_386_32:
+                        case r_386_pc32:
+                        case r_386_plt32:
                             break;
                         default:
                             return detail::note(
@@ -485,6 +499,19 @@ namespace astia::elf::loader {
                     case r_riscv_rvc_branch:
                     case r_riscv_rvc_jump:
                     case r_riscv_relax:
+                        break;
+                    default:
+                        return detail::note(diagnostic,
+                                            relocatable_problem::unsupported_relocation);
+                    }
+
+                    break;
+                case em_i386:
+                    switch (reloc) {
+                    case r_386_none:
+                    case r_386_32:
+                    case r_386_pc32:
+                    case r_386_plt32:
                         break;
                     default:
                         return detail::note(diagnostic,

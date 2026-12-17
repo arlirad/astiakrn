@@ -59,7 +59,11 @@ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-exceptions -fno-rtti -Wall -Wextra 
 # (for example Clang's ARMv7 and MIPS targets).
 include(CheckCXXCompilerFlag)
 check_cxx_compiler_flag("-mgeneral-regs-only" ASTIA_COMPILER_HAS_GENERAL_REGS_ONLY)
-if (ASTIA_COMPILER_HAS_GENERAL_REGS_ONLY)
+if (ASTIA_COMPILER_HAS_GENERAL_REGS_ONLY AND NOT ARCH STREQUAL "i686")
+    # 32-bit x86 keeps x87 available: -mgeneral-regs-only makes clang reject
+    # `long double`, which libc++'s <limits>/<cmath> instantiate even in
+    # freestanding code.  SSE/MMX stay disabled through the port's own
+    # -mno-sse/-mno-mmx flags.
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -mgeneral-regs-only")
 endif ()
 # operator new returns nullptr when the kernel heap is exhausted (the
@@ -97,6 +101,13 @@ include_directories(${ASTIA_VERSION_INCLUDE_DIR})
 
 if (NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Debug)
+endif ()
+
+# The userspace ABI structs (<astia/api/aio.h>) are the 64-bit layout: a
+# 32-bit port compiles the kernel against them but publishes no ABI, so it
+# skips the width asserts.
+if (CMAKE_SIZEOF_VOID_P EQUAL 4)
+    add_compile_definitions(ASTIA_API_32BIT)
 endif ()
 
 # Architecture selection
