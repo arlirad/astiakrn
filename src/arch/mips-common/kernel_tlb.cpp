@@ -5,6 +5,16 @@ namespace astia::arch::mips {
         page_table         kernel_table;
         tlb_pair_allocator kernel_pairs;
         bool               initialized = false;
+
+        constexpr u32 reverse_capacity = 8192;
+
+        struct reverse_entry {
+            u64 physical        = 0;
+            u64 virtual_address = 0;
+        };
+
+        reverse_entry reverse_map[reverse_capacity];
+        u32           reverse_count = 0;
     } // namespace
 
     bool kernel_tlb_initialize(const page_allocator& allocator,
@@ -27,15 +37,32 @@ namespace astia::arch::mips {
         return initialized;
     }
 
+    u64 kernel_tlb_duplicate_physical = 0;
+    u64 kernel_tlb_duplicate_virtual  = 0;
+
     bool kernel_tlb_map(u64 virtual_address, u64 physical_address, u64 flags) {
         if (!initialized)
             return false;
+
+        // Debug reverse map: one physical page must never back two VAs.
+        for (u32 index = 0; index < reverse_count; ++index) {
+            if (reverse_map[index].physical == physical_address &&
+                reverse_map[index].virtual_address != virtual_address) {
+                kernel_tlb_duplicate_physical = physical_address;
+                kernel_tlb_duplicate_virtual  = virtual_address;
+
+                return false;
+            }
+        }
 
         if (!kernel_table.map_4k(virtual_address, physical_address, flags))
             return false;
 
         // The TLB is a cache: a full TLB only means refill will install it.
         (void) kernel_pairs.map_4k(virtual_address, physical_address, 0, true);
+
+        if (reverse_count < reverse_capacity)
+            reverse_map[reverse_count++] = {physical_address, virtual_address};
 
         return true;
     }
