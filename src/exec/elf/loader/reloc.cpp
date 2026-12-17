@@ -400,7 +400,7 @@ namespace astia::elf::loader {
 
                     const u32 type = r_type(r_info);
 
-                    if (type == r_mips_none)
+                    if (type == r_mips_none || type == r_sparc_none)
                         continue;
 
                     // Every MIPS O32 relocation below patches one 32-bit word.
@@ -422,6 +422,47 @@ namespace astia::elf::loader {
                     u8* const location = reinterpret_cast<u8*>(static_cast<usz>(address));
 
                     switch (type) {
+                    case r_sparc_32: {
+                        const u64 value = s + static_cast<u32>(r_addend);
+                        if (value > 0xffffffffull)
+                            return false;
+
+                        write_u32(location, static_cast<u32>(value));
+                        break;
+                    }
+                    case r_sparc_wdisp30: {
+                        const i64 value =
+                            static_cast<i64>(s) + r_addend - static_cast<i64>(address);
+
+                        if ((value & 3) != 0 || value < -(1ll << 32) ||
+                            value > ((1ll << 32) - 4))
+                            return false;
+
+                        const u32 instruction = read_u32_bytes(location);
+                        const u32 disp = static_cast<u32>(value >> 2) & 0x3fffffffu;
+
+                        // WDISP30 occupies bits [29:0]; the top two opcode
+                        // bits are retained from the instruction template.
+                        write_u32(location, (instruction & 0xc0000000u) | disp);
+                        break;
+                    }
+                    case r_sparc_hi22: {
+                        const u64 value       = s + static_cast<u32>(r_addend);
+                        const u32 instruction = read_u32_bytes(location);
+
+                        write_u32(location,
+                                  (instruction & ~0x3fffffu) |
+                                      ((static_cast<u32>(value >> 10)) & 0x3fffffu));
+                        break;
+                    }
+                    case r_sparc_lo10: {
+                        const u64 value       = s + static_cast<u32>(r_addend);
+                        const u32 instruction = read_u32_bytes(location);
+
+                        write_u32(location, (instruction & ~0x3ffu) |
+                                                (static_cast<u32>(value) & 0x3ffu));
+                        break;
+                    }
                     case r_mips_32: {
                         const u32 addend = is_rela ? static_cast<u32>(r_addend)
                                                    : read_u32_bytes(location);
@@ -493,6 +534,7 @@ namespace astia::elf::loader {
                         write_u32(location, (instruction & ~0xffffu) | (value & 0xffffu));
                         break;
                     }
+#if !defined(__sparc__)
                     case r_mips_gprel16: {
                         u64 gp = e.resolve != nullptr ? e.resolve(e.ctx, "_gp") : 0;
 
@@ -516,6 +558,7 @@ namespace astia::elf::loader {
                                                 (static_cast<u32>(value) & 0xffffu));
                         break;
                     }
+#endif
                     default:
                         return false;
                     }

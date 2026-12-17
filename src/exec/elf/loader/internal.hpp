@@ -152,6 +152,13 @@ namespace astia::elf::loader::detail {
     inline constexpr u32 r_mips_lo16    = 6;
     inline constexpr u32 r_mips_gprel16 = 7;
 
+    // SPARC V8 relocations used by ET_REL modules.
+    inline constexpr u32 r_sparc_none    = 0;
+    inline constexpr u32 r_sparc_32      = 3;
+    inline constexpr u32 r_sparc_wdisp30 = 7;
+    inline constexpr u32 r_sparc_hi22    = 9;
+    inline constexpr u32 r_sparc_lo10    = 12;
+
     struct elf32_ehdr {
         u8  e_ident[ei_nident];
         u16 e_type;
