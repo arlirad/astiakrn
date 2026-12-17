@@ -26,6 +26,10 @@ namespace astia::arch::i686::interrupts {
         constexpr u16 kernel_code_selector = x86::descriptor::kernel_code_selector;
         // Present, ring 0, 32-bit interrupt gate (IF cleared on entry).
         constexpr u8 gate_type_attr = x86::descriptor::gate_32_interrupt;
+        // Ring-3 callable gates: int3 (debuggers) and int 0x80 (syscalls).
+        constexpr u8  user_gate_type_attr = x86::descriptor::gate_32_interrupt_user;
+        constexpr u32 breakpoint_vector   = 3;
+        constexpr u32 syscall_vector      = 0x80;
 
         alignas(8) idt_entry entries[256]{};
         idt_pointer descriptor{};
@@ -35,10 +39,13 @@ namespace astia::arch::i686::interrupts {
         for (u32 vector = 0; vector < 256; ++vector) {
             const u32 stub = isr_stub_table[vector];
 
-            entries[vector].offset_low  = static_cast<u16>(stub & 0xFFFFu);
-            entries[vector].selector    = kernel_code_selector;
-            entries[vector].zero        = 0;
-            entries[vector].type_attr   = gate_type_attr;
+            entries[vector].offset_low = static_cast<u16>(stub & 0xFFFFu);
+            entries[vector].selector   = kernel_code_selector;
+            entries[vector].zero       = 0;
+            entries[vector].type_attr =
+                (vector == breakpoint_vector || vector == syscall_vector)
+                    ? user_gate_type_attr
+                    : gate_type_attr;
             entries[vector].offset_high = static_cast<u16>(stub >> 16);
         }
 
@@ -102,8 +109,8 @@ namespace astia::arch {
 
         vector_binding vectors[256]{};
 
-        u64  breakpoints         = 0;
-        u32  next_vector_owner   = 1;
+        u64 breakpoints       = 0;
+        u32 next_vector_owner = 1;
 
         user_fault_handler        page_fault_handler        = nullptr;
         user_fault_signal_handler page_fault_signal_handler = nullptr;
@@ -175,7 +182,7 @@ namespace astia::arch {
         if (irq >= irq_lines || callback.handler == nullptr)
             return false;
 
-        callback.next      = lines[irq].callbacks;
+        callback.next        = lines[irq].callbacks;
         lines[irq].callbacks = &callback;
 
         return true;
@@ -186,9 +193,9 @@ namespace astia::arch {
             return false;
 
         for (irq_callback** link = &lines[irq].callbacks; *link != nullptr;
-             link = &(*link)->next) {
+             link                = &(*link)->next) {
             if (*link == &callback) {
-                *link = callback.next;
+                *link         = callback.next;
                 callback.next = nullptr;
 
                 return true;
@@ -213,6 +220,7 @@ namespace astia::arch {
             return false;
 
         lines[irq].masked = true;
+
         i686::pic::mask(irq);
 
         return true;
@@ -223,6 +231,7 @@ namespace astia::arch {
             return false;
 
         lines[irq].masked = false;
+
         i686::pic::unmask(irq);
 
         return true;
@@ -366,7 +375,7 @@ namespace astia::arch::i686::interrupts {
                     binding.context_handler(binding.context);
 
                 for (irq_callback* callback = binding.callbacks; callback != nullptr;
-                     callback = callback->next) {
+                     callback               = callback->next) {
                     callback->handler(callback->context);
                 }
 

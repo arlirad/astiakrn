@@ -2,7 +2,7 @@
 .global astia_load_gdt
 .type astia_load_gdt, @function
 astia_load_gdt:
-    /* 32-bit cdecl: the GDTR pointer is the first stack argument. */
+    /* 32-bit cdecl: (GDTR pointer, TSS selector). */
     movl 4(%esp), %eax
     lgdt (%eax)
 
@@ -15,5 +15,13 @@ astia_load_gdt:
     movw %ax, %fs
     movw %ax, %gs
     movw %ax, %ss
+
+    /* Load the task register with the TSS selector.  A zero selector
+       means the TSS is already busy (ltr twice faults). */
+    movl 8(%esp), %eax
+    testl %eax, %eax
+    jz 2f
+    ltr %ax
+2:
     ret
 .size astia_load_gdt, .-astia_load_gdt

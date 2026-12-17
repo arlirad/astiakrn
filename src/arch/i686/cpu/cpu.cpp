@@ -1,5 +1,7 @@
 #include <astia/arch/cpu.hpp>
 
+#include "gdt.hpp"
+
 // CPU primitives for the 32-bit x86 port.  M1 is single-CPU: the per-CPU state
 // is plain static storage with the same shape the x86_64 port keeps in its
 // %gs anchor, so moving it there later is mechanical.
@@ -51,8 +53,7 @@ namespace astia::arch {
     }
 
     void cpu::set_kernel_stack(u64 stack_top) {
-        // M5: store into TSS.esp0 for the ring-3 transition.
-        (void) stack_top;
+        i686::gdt::set_kernel_stack(static_cast<u32>(stack_top));
     }
 
     void cpu::interrupt_enter() {

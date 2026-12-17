@@ -1,4 +1,5 @@
 #include <astia/arch/interrupts.hpp>
+#include <astia/arch/syscall_image.hpp>
 #include <astia/hw/uart16550.hpp>
 
 #include "board.hpp"
@@ -9,11 +10,16 @@
 // vector (timer, line bindings, fault resolvers) and this layer owns the
 // diagnostics.
 
+extern "C" astia::i64 astia_syscall_dispatch(astia::u64 nr, astia::u64 a0, astia::u64 a1,
+                                             astia::u64 a2, astia::u64 a3, astia::u64 a4,
+                                             astia::u64                   a5,
+                                             astia::arch::syscall_return* image);
+
 namespace {
     using namespace astia::plat::i686_pc;
 
     astia::hw::uart16550 console{com1_base, 0, astia::hw::uart_access::port_byte};
-    bool                  console_ready = false;
+    bool                 console_ready = false;
 
     void ensure_console() {
         if (console_ready)
@@ -102,12 +108,33 @@ extern "C" void astia_i686_interrupt_dispatch(astia::arch::i686::interrupt_frame
 
     if (frame->vector == 3) {
         ++interrupts::breakpoint_count();
+
+        return;
+    }
+
+    if (frame->vector == 0x80) {
+        astia::arch::syscall_return image{};
+        const astia::i64            result =
+            astia_syscall_dispatch(frame->eax, frame->ebx, frame->ecx, frame->edx,
+                                   frame->esi, frame->edi, frame->ebp, &image);
+
+        console.write("syscall: nr=0x");
+        console.write_hex(frame->eax, 8);
+        console.write(" cs=0x");
+        console.write_hex(frame->cs, 4);
+        console.write(" ret=0x");
+        console.write_hex(static_cast<astia::u32>(result), 8);
+        console.write_line("");
+
+        frame->eax = static_cast<astia::u32>(result);
+
         return;
     }
 
     if (frame->vector >= interrupts::irq_vector_base &&
         frame->vector < interrupts::irq_vector_base + 16) {
         interrupts::service_irq(frame->vector);
+
         return;
     }
 
@@ -120,6 +147,7 @@ extern "C" void astia_i686_interrupt_dispatch(astia::arch::i686::interrupt_frame
         console.write_hex(frame->eflags, 8);
         console.write_line("");
         console.write_line("ASTIA I686 PC BOOT: INT DISPATCHED");
+
         return;
     }
 

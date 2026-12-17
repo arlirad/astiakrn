@@ -11,12 +11,15 @@ namespace astia::arch::i686 {
     struct user_layout_policy {
         inline static constexpr u32 virtual_address_bits = 32;
 
-        inline static constexpr u64 image_base         = 0x08048000ull;
-        inline static constexpr u64 address_limit      = 0xC0000000ull;
-        inline static constexpr u64 mmap_top           = 0xB7FFF000ull;
-        inline static constexpr u64 stack_top          = 0xBFFFF000ull;
-        inline static constexpr u64 tls_base           = 0xB7F00000ull;
-        inline static constexpr u64 process_tls_first  = 0xB7E00000ull;
+        inline static constexpr u64 image_base    = 0x08048000ull;
+        inline static constexpr u64 address_limit = 0xC0000000ull;
+        // Ordering mirrors x86_64: stack_top < mmap_top < tls_base.  The
+        // stack placement hint is checked against mmap_top, so it must not
+        // exceed it.
+        inline static constexpr u64 stack_top          = 0xBFE00000ull;
+        inline static constexpr u64 mmap_top           = 0xBFF00000ull;
+        inline static constexpr u64 tls_base           = 0xBFF80000ull;
+        inline static constexpr u64 process_tls_first  = 0xBF400000ull;
         inline static constexpr u64 process_tls_stride = 0x00100000ull;
         inline static constexpr u64 ring_base          = 0xB0000000ull;
         inline static constexpr u64 ring_slot_span     = 0x00010000ull;

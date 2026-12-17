@@ -40,24 +40,21 @@ namespace astia::arch {
         constexpr u32 ia32_gs_base = 0xC0000101u;
 
         void write_gs_base(u32 value) {
-            asm volatile("wrmsr"
-                         :
-                         : "c"(ia32_gs_base), "a"(value), "d"(0)
-                         : "memory");
+            asm volatile("wrmsr" : : "c"(ia32_gs_base), "a"(value), "d"(0) : "memory");
         }
 
         /// Saved image caller_image() stores in the opaque user context.
         struct saved_user_image {
-            u32 eax = 0;
-            u32 ebx = 0;
-            u32 ecx = 0;
-            u32 edx = 0;
-            u32 esi = 0;
-            u32 edi = 0;
-            u32 ebp = 0;
-            u32 eip = 0;
-            u32 eflags = 0;
-            u32 esp = 0;
+            u32 eax     = 0;
+            u32 ebx     = 0;
+            u32 ecx     = 0;
+            u32 edx     = 0;
+            u32 esi     = 0;
+            u32 edi     = 0;
+            u32 ebp     = 0;
+            u32 eip     = 0;
+            u32 eflags  = 0;
+            u32 esp     = 0;
             u32 fs_base = 0;
         };
 
@@ -150,12 +147,12 @@ namespace astia::arch {
         // with a null return address in the slot above.
         auto* stack = reinterpret_cast<u32*>(static_cast<usz>(user_stack_top)) - 2;
 
-        stack[0] = static_cast<u32>(argument0);
-        stack[1] = static_cast<u32>(argument1);
+        stack[0]     = static_cast<u32>(argument0);
+        stack[1]     = static_cast<u32>(argument1);
         *(stack - 1) = 0;
 
-        return context_prepare_user(value, kernel_stack_top,
-                                    reinterpret_cast<u32>(stack), entry, fs_base);
+        return context_prepare_user(value, kernel_stack_top, reinterpret_cast<u32>(stack),
+                                    entry, fs_base);
     }
 
     bool context_prepare_fork(context* value, u64 kernel_stack_top,
@@ -208,7 +205,8 @@ namespace astia::arch {
         (void) r9;
 
         user_context result{};
-        auto&         saved = *reinterpret_cast<saved_user_image*>(result.data());
+
+        auto& saved = *reinterpret_cast<saved_user_image*>(result.data());
 
         saved.eflags  = static_cast<u32>(user_resume_flags());
         saved.esp     = static_cast<u32>(image.stack_pointer());
@@ -234,7 +232,7 @@ namespace astia::arch {
 
         auto& saved = *static_cast<astia_i686_signal_context_t*>(storage);
 
-        saved = {};
+        saved         = {};
         saved.eax     = static_cast<u32>(result);
         saved.eip     = 0;
         saved.esp     = static_cast<u32>(image.stack_pointer());
@@ -251,18 +249,18 @@ namespace astia::arch {
 
         auto& saved = *static_cast<astia_i686_signal_context_t*>(storage);
 
-        saved = {};
-        saved.eax     = frame.eax;
-        saved.ebx     = frame.ebx;
-        saved.ecx     = frame.ecx;
-        saved.edx     = frame.edx;
-        saved.esi     = frame.esi;
-        saved.edi     = frame.edi;
-        saved.ebp     = frame.ebp;
-        saved.eip     = frame.eip;
-        saved.esp     = frame.esp;
-        saved.eflags  = frame.eflags;
-        saved.blocked = blocked;
+        saved           = {};
+        saved.eax       = frame.eax;
+        saved.ebx       = frame.ebx;
+        saved.ecx       = frame.ecx;
+        saved.edx       = frame.edx;
+        saved.esi       = frame.esi;
+        saved.edi       = frame.edi;
+        saved.ebp       = frame.ebp;
+        saved.eip       = frame.eip;
+        saved.esp       = frame.esp;
+        saved.eflags    = frame.eflags;
+        saved.blocked   = blocked;
         saved.fault_eip = frame.eip;
 
         (void) alt_stack;
