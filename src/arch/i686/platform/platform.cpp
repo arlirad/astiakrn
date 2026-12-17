@@ -53,11 +53,9 @@ namespace {
 
 namespace astia::dev {
     constinit pio_bus uart16550_platform_pio{
-        nullptr, pio_read8, pio_read16, pio_read32,
-        pio_write8, pio_write16, pio_write32};
+        nullptr, pio_read8, pio_read16, pio_read32, pio_write8, pio_write16, pio_write32};
 
-    constinit irq_line uart16550_platform_irq{nullptr, uart_irq_claim,
-                                              uart_irq_unmask};
+    constinit irq_line uart16550_platform_irq{nullptr, uart_irq_claim, uart_irq_unmask};
 } // namespace astia::dev
 
 namespace astia::arch {

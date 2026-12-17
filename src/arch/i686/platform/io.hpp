@@ -1,8 +1,8 @@
 #pragma once
 
+#include <astia/arch/io.hpp>
 #include <astia/arch/x86/io.hpp>
 #include <astia/arch/x86/msr.hpp>
-#include <astia/arch/io.hpp>
 #include <astia/common.hpp>
 
 // Port I/O primitives used by the i686 drivers (PIC, PIT, serial).  The raw

@@ -10,10 +10,10 @@
 
 namespace astia::arch {
     namespace {
-        u64        ticks          = 0;
-        u32        tick_hz        = 0;
-        u32        ns_per_tick    = 0;
-        u64        armed_deadline = 0;
+        u64        ticks           = 0;
+        u32        tick_hz         = 0;
+        u32        ns_per_tick     = 0;
+        u64        armed_deadline  = 0;
         timer_hook registered_hook = nullptr;
     } // namespace
 
