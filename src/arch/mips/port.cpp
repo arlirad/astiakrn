@@ -19,6 +19,7 @@
 #include <astia/atomic.hpp>
 #include <astia/dbg/panic_report.hpp>
 
+#include "../../plat/mips-malta/malta_uart.hpp"
 #include "context.hpp"
 #include "cpu.hpp"
 #include "timer.hpp"
@@ -527,14 +528,41 @@ namespace astia::arch {
         return context_prepare_kernel_entry(value, stack_top, entry, 0);
     }
 
-    bool context_prepare_user(context*, u64, u64, u64, u64) {
-        // User-mode entry is M2b.
-        return false;
+    bool context_prepare_user(context* value, u64 kernel_stack_top, u64 user_stack_top,
+                              u64 entry, u64 fs_base) {
+        return context_prepare_user_start(value, kernel_stack_top, user_stack_top, entry,
+                                          fs_base, 0, 0);
     }
 
-    bool context_prepare_user_start(context*, u64, u64, u64, u64, u64, u64) {
-        // User-mode entry is M2b.
-        return false;
+    extern "C" void astia_mips_user_bootstrap();
+    extern "C" char __exception_stack_top[];
+
+    bool context_prepare_user_start(context* value, u64 kernel_stack_top,
+                                    u64 user_stack_top, u64 entry, u64 fs_base,
+                                    u64 argument0, u64 argument1) {
+        if (value == nullptr || kernel_stack_top == 0 || user_stack_top == 0 ||
+            entry == 0 || (kernel_stack_top & 7u) != 0 || (user_stack_top & 7u) != 0)
+            return false;
+
+        *value    = context{};
+        value->s0 = static_cast<u32>(entry);
+        value->s1 = static_cast<u32>(user_stack_top);
+        value->s2 = static_cast<u32>(argument0);
+        value->s3 = static_cast<u32>(argument1);
+        value->s4 = static_cast<u32>(kernel_stack_top);
+        value->s5 = static_cast<u32>(fs_base);
+        value->ra = reinterpret_cast<u64>(&astia_mips_user_bootstrap);
+        // The heap's KSEG2 alias is not guaranteed to have a TLB entry under
+        // the incoming user ASID yet.  Use the always mapped exception stack
+        // for the short bootstrap frame; the per-thread stack is still
+        // published to the CPU state before eret.
+        value->sp = reinterpret_cast<u64>(&__exception_stack_top) - 32;
+
+        static_assert(__builtin_offsetof(context, s0) == 0);
+        static_assert(__builtin_offsetof(context, s1) == 8);
+        static_assert(__builtin_offsetof(context, s4) == 32);
+        static_assert(__builtin_offsetof(context, s5) == 40);
+        return true;
     }
 
     bool context_prepare_fork(context*, u64, const user_context*) {
@@ -597,9 +625,82 @@ namespace astia::arch {
     }
 
     void context_set_fs_base(context*, u64) {
-        // The MIPS thread pointer register is still an open ABI decision.
+        // UserLocal is installed by the first-entry trampoline.  Full TLS
+        // cloning remains TODO; Porter uses CP0 UserLocal, variant-I offset 16.
+    }
+
+    void syscall_entry_capture(syscall_return& image, const u64* args, u64 epc,
+                               u64 status, u64 sp, const u64* callee, u64 fp, u64 ra) {
+        auto& out  = *reinterpret_cast<user_image*>(&image);
+        out        = user_image{};
+        out.mode   = static_cast<u64>(return_mode::ordinary);
+        out.epc    = epc;
+        out.status = status;
+        out.sp     = sp;
+        out.a0     = args[0];
+        out.a1     = args[1];
+        out.a2     = args[2];
+        out.a3     = args[3];
+        out.arg4   = args[4];
+        out.arg5   = args[5];
+        for (u32 index = 0; index < 8; ++index)
+            out.callee[index] = callee[index];
+        out.fp = fp;
+        out.ra = ra;
+    }
+
+    void syscall_entry_return(syscall_return& image, u64* args, u64& epc, u64& status,
+                              u64& sp, u64* callee, u64& fp, u64& ra, i64 result) {
+        auto& in = *reinterpret_cast<user_image*>(&image);
+        args[0]  = static_cast<u64>(result);
+        epc      = in.epc;
+        status   = in.status;
+        sp       = in.sp;
+        for (u32 index = 0; index < 8; ++index)
+            callee[index] = in.callee[index];
+        fp = in.fp;
+        ra = in.ra;
     }
 } // namespace astia::arch
+
+extern "C" void astia_mips_user_entry_prepare(const astia::u32* frame) {
+    if (frame == nullptr)
+        return;
+
+    const astia::u32 entry            = frame[0];
+    const astia::u32 user_stack_top   = frame[1];
+    const astia::u32 kernel_stack_top = frame[4];
+    const astia::u32 user_local       = frame[5];
+
+    astia::arch::cpu::set_kernel_stack(kernel_stack_top);
+    astia::arch::mips::cpu::enable_user_local();
+    astia::arch::mips::cpu::write_user_local(user_local);
+    astia::u32 status = astia::arch::mips::cpu::read_status();
+    status &= ~0x0040001eu;
+    status |= 0x11u;
+
+    astia::plat::mips_malta::malta_console uart =
+        astia::plat::mips_malta::malta_console::probe();
+    uart.initialize();
+    uart.write("MIPS USER FRAME");
+    for (astia::u32 index = 0; index < 8; ++index) {
+        uart.write(" w");
+        uart.write_hex(index, 1);
+        uart.write("=0x");
+        uart.write_hex(frame[index], 8);
+    }
+    uart.write(" user_sp=0x");
+    uart.write_hex(user_stack_top, 8);
+    uart.write(" kernel_sp=0x");
+    uart.write_hex(kernel_stack_top, 8);
+    uart.write_line("");
+    uart.write("MIPS USER ENTRY OK epc=0x");
+    uart.write_hex(entry, 8);
+    uart.write(" status=0x");
+    uart.write_hex(status, 8);
+    uart.write_line("");
+    astia::arch::mips::cpu::write_status(status);
+}
 
 extern "C" void astia_mips_context_start(void (*function)(void*), void* argument) {
     if (function != nullptr)

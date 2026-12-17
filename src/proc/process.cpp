@@ -7,6 +7,7 @@
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
 #include <astia/core/spinlock.hpp>
+#include <astia/log.hpp>
 #include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 #include <astia/mm/share.hpp>
@@ -25,6 +26,8 @@
 #include "tls_clone.hpp"
 
 void* operator new[](astia::usz size, void* where) noexcept;
+
+using logs = astia::log::context<"proc">;
 
 namespace astia::proc {
     core::task<bool>
@@ -357,6 +360,9 @@ namespace astia::proc {
 
             while (length != 0) {
                 if (vaddr < base || vaddr >= top || length > top - vaddr)
+                    logs::error("user stack range vaddr=%llx base=%llx top=%llx len=%llu",
+                                vaddr, base, top, length);
+                if (vaddr < base || vaddr >= top || length > top - vaddr)
                     return false;
 
                 const u64 page = vaddr & ~mm::page_mask;
@@ -364,14 +370,19 @@ namespace astia::proc {
                 if (owner == nullptr || owner->address_space() == nullptr ||
                     (owner->address_space()->translate(page) ==
                          mm::address_space::invalid &&
-                     !owner->cow_fault(page, false)))
+                     !owner->cow_fault(page, false))) {
+                    logs::error("user stack map missing page=%llx", page);
                     return false;
+                }
 
                 const u64 phys = owner->address_space()->translate(page);
 
                 auto* target = static_cast<u8*>(mm::kernel_frames().to_virt(phys));
-                if (target == nullptr)
+                if (target == nullptr) {
+                    logs::error("user stack phys invalid page=%llx phys=%llx", page,
+                                phys);
                     return false;
+                }
 
                 const usz within = static_cast<usz>(vaddr - page);
                 usz       chunk  = mm::allocator::frame_size - within;
@@ -388,10 +399,6 @@ namespace astia::proc {
             }
 
             return true;
-        }
-
-        bool write_user_u64(process* owner, u64 base, u64 top, u64 vaddr, u64 value) {
-            return write_user(owner, base, top, vaddr, &value, sizeof(value));
         }
 
         // Copy a NULL-terminated vector into a fixed staging array and report
@@ -429,9 +436,10 @@ namespace astia::proc {
         bool build_initial_stack(process* owner, u64 base, u64 top,
                                  const char* const* argv, u32 argc,
                                  const char* const* envp, u32 envc, u64* rsp_out) {
-            u64 cursor = top;
-            u64 argv_address[max_argv_entries]{};
-            u64 envp_address[max_env_entries]{};
+            constexpr usz word_bytes = sizeof(void*) == 4 ? sizeof(u32) : sizeof(u64);
+            u64           cursor     = top;
+            u64           argv_address[max_argv_entries]{};
+            u64           envp_address[max_env_entries]{};
 
             // Strings first, packed from the top down.
             for (u32 i = envc; i > 0; --i) {
@@ -476,8 +484,10 @@ namespace astia::proc {
 
             // A spawn always starts from a freshly loaded image; never emit
             // auxv from a process that has no image.
-            if (info.entry == 0)
+            if (info.entry == 0) {
+                logs::error("user stack missing exec entry");
                 return false;
+            }
 
             const struct {
                 u64 type;
@@ -494,11 +504,15 @@ namespace astia::proc {
                 {0x44, info.base},      // AT_ASTIA_PAYLOAD_BASE
             };
 
-            const u64 block =
-                sizeof(u64) * (1 + argc + 1 + envc + 1) + sizeof(auxv) + 2 * sizeof(u64);
+            const u64 block = word_bytes * (1 + argc + 1 + envc + 1) +
+                              ((sizeof(auxv) / sizeof(auxv[0])) * 2 + 2) * word_bytes;
 
-            if (cursor < base + block)
+            if (cursor < base + block) {
+                logs::error(
+                    "user stack startup block too large base=%llx top=%llx block=%llu",
+                    base, top, block);
                 return false;
+            }
 
             cursor = (cursor - block) & ~u64{15};
             if (cursor < base)
@@ -506,44 +520,52 @@ namespace astia::proc {
 
             u64 at = cursor;
 
-            if (!write_user_u64(owner, base, top, at, argc))
+            auto write_word = [&](u64 address, u64 value) {
+                if constexpr (word_bytes == sizeof(u32)) {
+                    return write_user(owner, base, top, address, &value, sizeof(u32));
+                }
+                else {
+                    return write_user(owner, base, top, address, &value, sizeof(value));
+                }
+            };
+
+            if (!write_word(at, argc))
                 return false;
 
-            at += sizeof(u64);
+            at += word_bytes;
 
-            for (u32 i = 0; i < argc; ++i, at += sizeof(u64)) {
-                if (!write_user_u64(owner, base, top, at, argv_address[i]))
+            for (u32 i = 0; i < argc; ++i, at += word_bytes) {
+                if (!write_word(at, argv_address[i]))
                     return false;
             }
 
-            if (!write_user_u64(owner, base, top, at, 0)) { // argv NULL
+            if (!write_word(at, 0)) { // argv NULL
                 return false;
             }
 
-            at += sizeof(u64);
+            at += word_bytes;
 
-            for (u32 i = 0; i < envc; ++i, at += sizeof(u64)) {
-                if (!write_user_u64(owner, base, top, at, envp_address[i]))
+            for (u32 i = 0; i < envc; ++i, at += word_bytes) {
+                if (!write_word(at, envp_address[i]))
                     return false;
             }
 
-            if (!write_user_u64(owner, base, top, at, 0)) { // envp NULL
+            if (!write_word(at, 0)) { // envp NULL
                 return false;
             }
 
-            at += sizeof(u64);
+            at += word_bytes;
 
             for (const auto& entry : auxv) {
-                if (!write_user_u64(owner, base, top, at, entry.type) ||
-                    !write_user_u64(owner, base, top, at + sizeof(u64), entry.value))
+                if (!write_word(at, entry.type) ||
+                    !write_word(at + word_bytes, entry.value))
                     return false;
 
-                at += sizeof(u64) * 2;
+                at += word_bytes * 2;
             }
 
             // AT_NULL terminator (type = 0, value = 0).
-            if (!write_user_u64(owner, base, top, at, 0) ||
-                !write_user_u64(owner, base, top, at + sizeof(u64), 0))
+            if (!write_word(at, 0) || !write_word(at + word_bytes, 0))
                 return false;
 
             *rsp_out = cursor;
@@ -1807,12 +1829,17 @@ namespace astia::proc {
     }
 
     bool process::build_user_stack(char* const argv[], char* const envp[], u64* rsp_out) {
-        if (!_address_space.attached() || rsp_out == nullptr)
+        if (!_address_space.attached() || rsp_out == nullptr) {
+            logs::error("user stack unavailable attached=%d out=%p",
+                        _address_space.attached(), rsp_out);
             return false;
+        }
 
         const u64 stack_bytes = stack_mapping_bytes();
-        if (stack_bytes == 0)
+        if (stack_bytes == 0) {
+            logs::error("user stack bytes zero");
             return false;
+        }
 
         process*                 caller = current_process();
         const mm::address_space* caller_map =
@@ -1825,6 +1852,17 @@ namespace astia::proc {
             stack_base, stack_bytes, map_protection::read | map_protection::write,
             map_flags::priv | map_flags::anonymous | map_flags::stack);
         if (stack != stack_base) {
+#if defined(__mips__)
+            if (stack >= user_address_limit ||
+                stack + stack_bytes >= user_address_limit) {
+                logs::error("user stack map outside USEG result=%llx", stack);
+                if (stack < user_address_limit)
+                    unmap(stack, stack_bytes);
+                return false;
+            }
+#else
+            logs::error("user stack map failed base=%llx bytes=%llu result=%llx",
+                        stack_base, stack_bytes, stack);
             if (stack < user_address_limit)
                 unmap(stack, stack_bytes);
 
@@ -1834,6 +1872,7 @@ namespace astia::proc {
                 mm::address_space::kernel().activate();
 
             return false;
+#endif
         }
 
         const char* argv_list[max_argv_entries]{};
@@ -1841,13 +1880,18 @@ namespace astia::proc {
 
         u32 argc = 0, envc = 0;
 
-        if (!stage_vector(argv, argv_list, argc) || !stage_vector(envp, envp_list, envc))
+        if (!stage_vector(argv, argv_list, argc) ||
+            !stage_vector(envp, envp_list, envc)) {
+            logs::error("user stack vector staging failed");
             return false;
+        }
 
         if (argc == 0)
             argv_list[argc++] = _name;
 
-        const bool built = build_initial_stack(this, stack_base, user_stack_top,
+        const u64  actual_stack_base = stack == stack_base ? stack_base : stack;
+        const u64  actual_stack_top  = actual_stack_base + stack_bytes;
+        const bool built = build_initial_stack(this, actual_stack_base, actual_stack_top,
                                                argv_list, argc, envp_list, envc, rsp_out);
 
         if (caller_map != nullptr)
@@ -1858,7 +1902,7 @@ namespace astia::proc {
         if (!built) {
             // The VMA owns the frame run after register_mapping succeeds.
             // Remove it on a malformed or oversized startup vector.
-            unmap(stack_base, stack_bytes);
+            unmap(actual_stack_base, stack_bytes);
         }
 
         return built;
@@ -2051,12 +2095,16 @@ namespace astia::proc {
 
         u64 user_entry_stack = user_stack_top;
 
-        if (!build_user_stack(argv, envp, &user_entry_stack))
+        if (!build_user_stack(argv, envp, &user_entry_stack)) {
+            logs::error("mips user stack build failed top=%llx", user_stack_top);
             return {};
+        }
 
         auto value = mm::share<thread>(this, proc::allocate_tid());
 
         if (!value || !value->prepare_user(entry, user_entry_stack, _tls_tp)) {
+            logs::error("mips user context failed entry=%llx sp=%llx tls=%llx", entry,
+                        user_entry_stack, _tls_tp);
             unmap(user_stack_top - stack_bytes, stack_bytes);
 
             return {};
