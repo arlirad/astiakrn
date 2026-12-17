@@ -557,9 +557,9 @@ namespace astia::rcu {
         }
 
         mutable astia::atomic<u32> _pins[2]{};
-        astia::atomic<u64>         _version{0};
-        astia::atomic<node*>       _root{nullptr};
-        astia::atomic<u32>         _size{0};
-        core::spinlock             _writer;
+        alignas(8) astia::atomic<u64> _version{0};
+        astia::atomic<node*> _root{nullptr};
+        astia::atomic<u32>   _size{0};
+        core::spinlock       _writer;
     };
 } // namespace astia::rcu
