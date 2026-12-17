@@ -43,8 +43,21 @@ namespace astia::boot::armv7::virt::early {
         auto* root = reinterpret_cast<astia::u32*>(static_cast<astia::usz>(map.root()));
         const astia::u32* identity = astia::arch::armv7::mmu::identity_root();
 
+        // Adopt the early identity map, but drop user access from the kernel
+        // window: it is shared into every process root, so the device and RAM
+        // sections must stay privileged-only.  (The bring-up stage keeps its
+        // own table, where the user-mode proof runs from identity RAM.)
+        constexpr astia::usz kernel_window_slot = 0x08000000u >> 20;
+
         for (astia::usz slot = 0; slot < 4096; ++slot) {
-            root[slot] = identity[slot];
+            astia::u32 entry = identity[slot];
+
+            if (slot >= kernel_window_slot && (entry & 0x3u) == 0x2u) {
+                // Section: AP[1:0]=01, AP[2]=0 -> privileged RW, user none.
+                entry = (entry & ~(0x3u << 10)) | (0x1u << 10);
+            }
+
+            root[slot] = entry;
         }
 
         *astia::arch::kernel_page_map() = static_cast<astia::arch::page_map&&>(map);
