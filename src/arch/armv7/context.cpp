@@ -25,9 +25,11 @@ namespace astia::arch {
         constexpr u32 fork_frame_words =
             fork_frame_word_offset + armv7::exception_frame_size / sizeof(u32);
 
-        static_assert(sizeof(context) == 2 * sizeof(u32));
+        static_assert(sizeof(context) == 4 * sizeof(u32));
         static_assert(__builtin_offsetof(context, sp) == 0);
         static_assert(__builtin_offsetof(context, tpidr) == sizeof(u32));
+        static_assert(__builtin_offsetof(context, user_sp) == 2 * sizeof(u32));
+        static_assert(__builtin_offsetof(context, user_lr) == 3 * sizeof(u32));
         static_assert(fork_frame_words * sizeof(u32) ==
                       (frame_words + 2) * sizeof(u32) + armv7::exception_frame_size);
 
@@ -79,7 +81,55 @@ namespace astia::arch {
 
             return reinterpret_cast<u32*>(static_cast<usz>(value->sp));
         }
+
+        /// USR/SYS share the banked r13/r14.  Called from SVC mode, these
+        /// reach the interrupted user state without touching the supervisor
+        /// stack; IRQs stay masked across the mode hops (SYS shares the SVC
+        /// CPSR).
+        [[nodiscard]] u32 read_user_sp() {
+            u32 value = 0;
+
+            __asm__ volatile("cps #0x1f\n\tmov %0, sp\n\tcps #0x13"
+                             : "=r"(value)
+                             :
+                             : "memory");
+
+            return value;
+        }
+
+        [[nodiscard]] u32 read_user_lr() {
+            u32 value = 0;
+
+            __asm__ volatile("cps #0x1f\n\tmov %0, lr\n\tcps #0x13"
+                             : "=r"(value)
+                             :
+                             : "memory");
+
+            return value;
+        }
+
+        void write_user_bank(u32 stack, u32 link) {
+            __asm__ volatile("cps #0x1f\n\tmov sp, %0\n\tmov lr, %1\n\tcps #0x13"
+                             :
+                             : "r"(stack), "r"(link)
+                             : "memory");
+        }
     } // namespace
+
+    void context_save_user_bank(context* value) {
+        if (value == nullptr)
+            return;
+
+        value->user_sp = read_user_sp();
+        value->user_lr = read_user_lr();
+    }
+
+    void context_restore_user_bank(context* value) {
+        if (value == nullptr)
+            return;
+
+        write_user_bank(value->user_sp, value->user_lr);
+    }
 
     usz user_context_bytes() {
         return sizeof(user_image);

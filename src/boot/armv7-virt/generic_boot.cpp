@@ -13,6 +13,8 @@
 #include "gicv2.hpp"
 #include "mmu.hpp"
 #include "pl011.hpp"
+#include "timer.hpp"
+#include "timer_source.hpp"
 
 extern "C" char __vector_table[];
 extern "C" char __image_start[];
@@ -203,6 +205,11 @@ astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_id, astia::u32 en
 
     console_backend.set_base(info.console.base);
     (void) astia::dev::register_console("/dev/ttyS0", &console_backend);
+
+    if (!astia::arch::armv7::timer::install_source(
+            astia::plat::armv7_virt::timer_source()))
+        console.write_line("timer: no platform timer source");
+
     console.write_line("ASTIA ARMV7 GENERIC: ENTERING KMAIN");
 
     kmain_entry(nullptr);

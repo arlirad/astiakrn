@@ -10,6 +10,7 @@ namespace astia::core {
     template <typename... arg_types>
     [[noreturn]] void kpanic(const char* format, arg_types&&... args) {
         log::print(log::level::panic, format, static_cast<arg_types&&>(args)...);
+        log::flush();
         dbg::report_current_panic();
         // The exit path resets the machine; drain the console first so the
         // panic line is not lost with the log buffer.

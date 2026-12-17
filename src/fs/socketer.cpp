@@ -14,11 +14,19 @@ namespace astia::fs {
 
         using socketer_vector = rcu::vector<socketer_slot>;
 
-        socketer_vector registry;
+        socketer_vector& socketer_registry() {
+            static socketer_vector value;
+
+            return value;
+        }
 
         /// Writers only: serializes the check-then-push/erase sequence; the
         /// vector itself is copy-on-write for readers.
-        core::spinlock publisher_lock;
+        core::spinlock& socketer_publisher_lock() {
+            static core::spinlock value;
+
+            return value;
+        }
 
         const socketer_slot* find_id(const socketer_vector::reader& view, u16 family,
                                      u32 type) {
@@ -39,10 +47,10 @@ namespace astia::fs {
         const u16 family = value.family();
         const u32 type   = value.type();
 
-        arch::interrupt_spinlock_guard guard(publisher_lock);
+        arch::interrupt_spinlock_guard guard(socketer_publisher_lock());
 
         {
-            const socketer_vector::reader view{registry};
+            const socketer_vector::reader view{socketer_registry()};
 
             if (const socketer_slot* found = find_id(view, family, type);
                 found != nullptr)
@@ -55,7 +63,7 @@ namespace astia::fs {
         slot.type   = type;
         slot.value  = mm::shptr<socketer>::borrowed(&value);
 
-        socketer_vector::writer writer{registry};
+        socketer_vector::writer writer{socketer_registry()};
 
         return writer.push_back(slot);
     }
@@ -64,10 +72,10 @@ namespace astia::fs {
         mm::shptr<socketer> retiring{};
 
         {
-            arch::interrupt_spinlock_guard guard(publisher_lock);
+            arch::interrupt_spinlock_guard guard(socketer_publisher_lock());
 
             {
-                const socketer_vector::reader view{registry};
+                const socketer_vector::reader view{socketer_registry()};
                 const socketer_slot*          found = find_value(view, value);
 
                 if (found == nullptr)
@@ -76,7 +84,7 @@ namespace astia::fs {
                 retiring = found->value;
             }
 
-            socketer_vector::writer writer{registry};
+            socketer_vector::writer writer{socketer_registry()};
 
             (void) writer.erase([&value](const socketer_slot& slot) {
                 return slot.value.get() == &value;
@@ -98,7 +106,7 @@ namespace astia::fs {
         mm::shptr<socketer> result{};
 
         {
-            const socketer_vector::reader view{registry};
+            const socketer_vector::reader view{socketer_registry()};
 
             if (const socketer_slot* found = find_id(view, family, type);
                 found != nullptr)

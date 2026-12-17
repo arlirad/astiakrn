@@ -48,8 +48,15 @@ namespace astia::net {
             mm::shptr<discoverer> value{};
         };
 
-        discoverer_entry registrations[max_discoverers]{};
-        core::spinlock   registrations_lock;
+        using discoverer_table = discoverer_entry[max_discoverers];
+
+        discoverer_table& discoverer_registrations() {
+            static discoverer_table value;
+
+            return value;
+        }
+
+        core::spinlock registrations_lock;
 
         bool same_address(protocol_id protocol, span<const u8> address,
                           protocol_id other_protocol, u8 other_length,
@@ -182,7 +189,7 @@ namespace astia::net {
                 {
                     detail::lock_guard guard(registrations_lock);
 
-                    candidate = registrations[index].value;
+                    candidate = discoverer_registrations()[index].value;
                 }
 
                 if (!candidate)
@@ -224,12 +231,12 @@ namespace astia::net {
     bool register_discoverer(discoverer& value) {
         detail::lock_guard guard(registrations_lock);
 
-        for (discoverer_entry& entry : registrations) {
+        for (discoverer_entry& entry : discoverer_registrations()) {
             if (entry.value && entry.value.get() == &value)
                 return true;
         }
 
-        for (discoverer_entry& entry : registrations) {
+        for (discoverer_entry& entry : discoverer_registrations()) {
             if (entry.value)
                 continue;
 
@@ -247,7 +254,7 @@ namespace astia::net {
         {
             detail::lock_guard guard(registrations_lock);
 
-            for (discoverer_entry& entry : registrations) {
+            for (discoverer_entry& entry : discoverer_registrations()) {
                 if (!entry.value || entry.value.get() != &value)
                     continue;
 
@@ -283,14 +290,16 @@ namespace astia::net {
             address.size() > protocol_address::max_length)
             co_return error_t::einval;
 
-        // Loopback needs no L2 resolution; the send path ignores the link
-        // destination, but callers still expect a valid address.
+        // Loopback and point-to-point links need no L2 resolution; the
+        // send path ignores the link destination, but callers still expect
+        // a valid address.
         {
             link_lease attached = resolve_link(egress);
             if (!attached)
                 co_return error_t::enodev;
 
-            if (attached->kind() == link_kind::loopback) {
+            if (attached->kind() == link_kind::loopback ||
+                attached->kind() == link_kind::point_to_point) {
                 const u8 zero[6]{};
 
                 co_return address::from_packet(zero, sizeof zero);

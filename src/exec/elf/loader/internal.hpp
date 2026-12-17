@@ -20,9 +20,13 @@
 #elif defined(__riscv)
 #define ASTIA_ELF_RISCV 1
 #define ASTIA_ELF_RISCV_XLEN __riscv_xlen
-#elif defined(__mips__) && !defined(__mips64)
+#elif defined(__mips__)
 #define ASTIA_ELF_MIPS 1
+#if defined(__mips64__)
+#define ASTIA_ELF_MIPS_XLEN 64
+#else
 #define ASTIA_ELF_MIPS_XLEN 32
+#endif
 #elif defined(__sparc__) && !defined(__sparc_v9__) && !defined(__arch64__)
 #define ASTIA_ELF_SPARC 1
 #define ASTIA_ELF_SPARC_XLEN 32
@@ -43,6 +47,13 @@ namespace astia::elf::loader::detail {
     inline constexpr u8  elfclass64   = 2;
     inline constexpr u8  elfdatal2lsb = 1;
     inline constexpr u8  elfdatal2msb = 2;
+
+    // ELF data encoding of the target: ppc64 images are big-endian.
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    inline constexpr u8 elfdata_native = elfdatal2msb;
+#else
+    inline constexpr u8 elfdata_native = elfdatal2lsb;
+#endif
 
     inline constexpr u16 et_rel     = 1;
     inline constexpr u16 et_exec    = 2;
@@ -133,6 +144,15 @@ namespace astia::elf::loader::detail {
     inline constexpr i64 dt_relasz  = 8;
     inline constexpr i64 dt_relaent = 9;
 
+    inline constexpr u32 r_ppc64_none        = 0;
+    inline constexpr u32 r_ppc64_rel24       = 10;
+    inline constexpr u32 r_ppc64_addr64      = 38;
+    inline constexpr u32 r_ppc64_toc16_lo    = 48;
+    inline constexpr u32 r_ppc64_toc16_ha    = 50;
+    inline constexpr u32 r_ppc64_toc16_lo_ds = 64;
+    inline constexpr u32 r_ppc64_rel16_lo    = 250;
+    inline constexpr u32 r_ppc64_rel16_ha    = 252;
+
     inline constexpr u32 r_x86_64_none     = 0;
     inline constexpr u32 r_x86_64_64       = 1;
     inline constexpr u32 r_x86_64_pc32     = 2;
@@ -202,14 +222,6 @@ namespace astia::elf::loader::detail {
     inline constexpr u32 r_riscv_32_pcrel     = 57;
 
     // MIPS O32 relocation types (ELF for the MIPS Architecture).
-    inline constexpr u32 r_mips_none    = 0;
-    inline constexpr u32 r_mips_16      = 1;
-    inline constexpr u32 r_mips_32      = 2;
-    inline constexpr u32 r_mips_rel32   = 3;
-    inline constexpr u32 r_mips_26      = 4;
-    inline constexpr u32 r_mips_hi16    = 5;
-    inline constexpr u32 r_mips_lo16    = 6;
-    inline constexpr u32 r_mips_gprel16 = 7;
 
     // SPARC V8 relocation types (SPARC ELF ABI).
     inline constexpr u32 r_sparc_none    = 0;
@@ -463,6 +475,19 @@ namespace astia::elf::loader::detail {
     }
 #endif
 
+    inline constexpr u32 r_mips_none    = 0;
+    inline constexpr u32 r_mips_16      = 1;
+    inline constexpr u32 r_mips_32      = 2;
+    inline constexpr u32 r_mips_rel32   = 3;
+    inline constexpr u32 r_mips_26      = 4;
+    inline constexpr u32 r_mips_hi16    = 5;
+    inline constexpr u32 r_mips_lo16    = 6;
+    inline constexpr u32 r_mips_gprel16 = 7;
+    inline constexpr u32 r_mips_pc16    = 10;
+    inline constexpr u32 r_mips_64      = 18;
+    inline constexpr u32 r_mips_higher  = 28;
+    inline constexpr u32 r_mips_highest = 29;
+
     inline constexpr u8 stb_local  = 0;
     inline constexpr u8 stb_global = 1;
     inline constexpr u8 stb_weak   = 2;
@@ -631,7 +656,7 @@ namespace astia::elf::loader::detail {
             return false;
 
         if (eh->e_ident[ei_class] != elfclass_native ||
-            eh->e_ident[ei_data] != elfdatal2lsb || eh->e_machine != em_native)
+            eh->e_ident[ei_data] != elfdata_native || eh->e_machine != em_native)
             return false;
 
         type_out = eh->e_type;

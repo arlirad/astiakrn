@@ -141,8 +141,37 @@ namespace {
               "the queued command has a byte-count entry");
 
         queue.reclaim();
-        check(bc[(tx_queue::queue_id * tx_queue::bc_entries + 0) * 4] == 0,
-              "reclaim clears the byte-count entry");
+        check(bc[(tx_queue::queue_id * tx_queue::bc_entries + 0) * 4] == 1,
+              "reclaim frees the byte-count entry");
+    }
+
+    void test_wide_send() {
+        fake_platform hardware;
+        fake_dma      dma;
+        transport     link(hardware);
+        tx_queue      queue(link, dma);
+
+        hardware.registers[hbus_targ_prph_rdat / 4] = 0x1000;
+
+        check(queue.init(), "command queue initializes for a wide command");
+
+        const u8 payload[] = {0x01, 0x00, 0x00, 0x00};
+
+        check(queue.send(0x98, 0x1, span<const u8>(payload, sizeof payload)),
+              "wide command is queued");
+
+        const u8* command = dma.storage + tx_queue::region_cmd * fake_dma::slot_bytes;
+
+        check(command[0] == 0x98 && command[1] == 0x1, "wide header id and group");
+        check(command[4] == 4 && command[5] == 0,
+              "wide header carries the payload length");
+        check(command[8] == 0x01, "wide payload follows the 8-byte header");
+
+        const u8* tfd = dma.storage + tx_queue::region_tfd * fake_dma::slot_bytes;
+
+        const u16 hi_n_len = static_cast<u16>(tfd[8]) | (static_cast<u16>(tfd[9]) << 8);
+
+        check((hi_n_len >> 4) == 12, "wide TB length includes the header");
     }
 
     void test_failure() {
@@ -162,6 +191,7 @@ namespace {
 int main() {
     test_init();
     test_send();
+    test_wide_send();
     test_failure();
 
     if (failures != 0) {

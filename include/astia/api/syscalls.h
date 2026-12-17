@@ -40,7 +40,7 @@
 #include <stdint.h>
 
 #if defined(__x86_64__) || defined(__aarch64__) || defined(__powerpc64__) || \
-    (defined(__riscv) && __riscv_xlen == 64)
+    (defined(__riscv) && __riscv_xlen == 64) || (defined(__mips__) && defined(__mips64))
 #if UINTPTR_MAX != UINT64_MAX
 #error "Astia userspace ABI requires a 64-bit pointer width on this target"
 #endif

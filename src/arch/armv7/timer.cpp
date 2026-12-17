@@ -2,54 +2,54 @@
 
 namespace astia::arch::armv7::timer {
     namespace {
-        constexpr u32 physical_timer_control_enable = 1u << 0;
+        astia::arch::timers::timer_source installed_source{};
     } // namespace
 
+    bool install_source(const astia::arch::timers::timer_source& descriptor) {
+        if (descriptor.frequency_hz == 0 || descriptor.counter == nullptr)
+            return false;
+
+        installed_source = descriptor;
+
+        return true;
+    }
+
+    const astia::arch::timers::timer_source& source() {
+        return installed_source;
+    }
+
+    bool available() {
+        return installed_source.frequency_hz != 0 && installed_source.counter != nullptr;
+    }
+
+    u64 count() {
+        if (!available())
+            return 0;
+
+        return installed_source.counter(installed_source.context);
+    }
+
     u32 frequency() {
-        u32 value = 0;
-
-        __asm__ volatile("mrc p15, 0, %0, c14, c0, 0" : "=r"(value));
-
-        return value;
+        return installed_source.frequency_hz;
     }
 
-    u64 physical_count() {
-        u32 low  = 0;
-        u32 high = 0;
+    bool arm(u64 relative_ticks) {
+        if (!available() || installed_source.arm == nullptr || relative_ticks == 0)
+            return false;
 
-        __asm__ volatile("mrrc p15, 0, %0, %1, c14" : "=r"(low), "=r"(high));
+        const u64 longest = timer_max_interval(installed_source);
+        if (longest == 0)
+            return false;
 
-        return (static_cast<u64>(high) << 32) | low;
-    }
+        // Read-to-ack sources must clear the pending status before the next
+        // interval is programmed; the shared contract asks the policy to do
+        // this rather than the arm callback itself.
+        if (installed_source.ack != nullptr)
+            installed_source.ack(installed_source.context);
 
-    void set_physical_interval(u32 ticks) {
-        __asm__ volatile("mcr p15, 0, %0, c14, c2, 0" : : "r"(ticks) : "memory");
-    }
+        installed_source.arm(installed_source.context,
+                             relative_ticks > longest ? longest : relative_ticks);
 
-    void enable_physical_interrupt() {
-        __asm__ volatile("mcr p15, 0, %0, c14, c2, 1"
-                         :
-                         : "r"(physical_timer_control_enable)
-                         : "memory");
-    }
-
-    void disable_physical_interrupt() {
-        __asm__ volatile("mcr p15, 0, %0, c14, c2, 1" : : "r"(0) : "memory");
-    }
-
-    void set_physical_compare(u64 deadline) {
-        const u32 low  = static_cast<u32>(deadline);
-        const u32 high = static_cast<u32>(deadline >> 32);
-
-        __asm__ volatile("mcrr p15, 0, %0, %1, c14" : : "r"(low), "r"(high) : "memory");
-    }
-
-    u64 physical_compare() {
-        u32 low  = 0;
-        u32 high = 0;
-
-        __asm__ volatile("mrrc p15, 0, %0, %1, c14" : "=r"(low), "=r"(high));
-
-        return (static_cast<u64>(high) << 32) | low;
+        return true;
     }
 } // namespace astia::arch::armv7::timer

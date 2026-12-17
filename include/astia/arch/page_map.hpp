@@ -118,11 +118,15 @@ namespace astia::arch {
         /// together.
         core::spinlock& table_lock(usz slot);
 
-        paddr_t         _root         = 0;
-        const page_map* _parent       = nullptr;
-        page_map*       _first_child  = nullptr;
-        page_map*       _next_sibling = nullptr;
-        core::spinlock  _lock;
+        paddr_t         _root   = 0;
+        const page_map* _parent = nullptr;
+        /// Best-effort publication view: children used to copy kernel entries
+        /// into and to keep the parent chain valid.  The arch ownership
+        /// registry is the only safe source for lifetime decisions about
+        /// shared tables - never free a table based on this list alone.
+        page_map*      _first_child  = nullptr;
+        page_map*      _next_sibling = nullptr;
+        core::spinlock _lock;
         /// Arch address-space id (ppc32 PID) and software page-table root
         /// (ppc32: physical address of the two-level table).  The table root is
         /// ppc-only state in this shared contract, hence maybe_unused.

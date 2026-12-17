@@ -24,6 +24,7 @@
 #include "scheduler.hpp"
 #include "search_permission.hpp"
 #include "tls_clone.hpp"
+#include "tls_slot.hpp"
 
 void* operator new[](astia::usz size, void* where) noexcept;
 
@@ -410,6 +411,12 @@ namespace astia::proc {
             return true;
         }
 
+        // The initial stack is a native-word ABI: argc, pointers, auxv
+        // entries and the AT_NULL terminator are all sizeof(usz) slots.
+        bool write_user_word(process* owner, u64 base, u64 top, u64 vaddr, usz value) {
+            return write_user(owner, base, top, vaddr, &value, sizeof(value));
+        }
+
         // Copy a NULL-terminated vector into a fixed staging array and report
         // whether the caller's vector fits.  source[capacity] is the first
         // entry past the limit: a non-NULL value there means the vector was
@@ -445,10 +452,9 @@ namespace astia::proc {
         bool build_initial_stack(process* owner, u64 base, u64 top,
                                  const char* const* argv, u32 argc,
                                  const char* const* envp, u32 envc, u64* rsp_out) {
-            constexpr usz word_bytes = sizeof(void*) == 4 ? sizeof(u32) : sizeof(u64);
-            u64           cursor     = top;
-            u64           argv_address[max_argv_entries]{};
-            u64           envp_address[max_env_entries]{};
+            u64 cursor = top;
+            u64 argv_address[max_argv_entries]{};
+            u64 envp_address[max_env_entries]{};
 
             // Strings first, packed from the top down.
             for (u32 i = envc; i > 0; --i) {
@@ -502,22 +508,22 @@ namespace astia::proc {
             }
 
             const struct {
-                u64 type;
-                u64 value;
+                usz type;
+                usz value;
             } auxv[] = {
-                {3, info.phdr},         // AT_PHDR
-                {4, info.phent},        // AT_PHENT
-                {5, info.phnum},        // AT_PHNUM
-                {7, info.interp},       // AT_BASE
-                {9, info.entry},        // AT_ENTRY
-                {0x41, info.tls_base},  // AT_ASTIA_TLS_BASE
-                {0x42, info.tls_tp},    // AT_ASTIA_TLS_TP
-                {0x43, info.tls_limit}, // AT_ASTIA_TLS_LIMIT
-                {0x44, info.base},      // AT_ASTIA_PAYLOAD_BASE
+                {3, static_cast<usz>(info.phdr)},         // AT_PHDR
+                {4, static_cast<usz>(info.phent)},        // AT_PHENT
+                {5, static_cast<usz>(info.phnum)},        // AT_PHNUM
+                {7, static_cast<usz>(info.interp)},       // AT_BASE
+                {9, static_cast<usz>(info.entry)},        // AT_ENTRY
+                {0x41, static_cast<usz>(info.tls_base)},  // AT_ASTIA_TLS_BASE
+                {0x42, static_cast<usz>(info.tls_tp)},    // AT_ASTIA_TLS_TP
+                {0x43, static_cast<usz>(info.tls_limit)}, // AT_ASTIA_TLS_LIMIT
+                {0x44, static_cast<usz>(info.base)},      // AT_ASTIA_PAYLOAD_BASE
             };
 
-            const u64 block = word_bytes * (1 + argc + 1 + envc + 1) +
-                              ((sizeof(auxv) / sizeof(auxv[0])) * 2 + 2) * word_bytes;
+            const u64 block =
+                sizeof(usz) * (1 + argc + 1 + envc + 1) + sizeof(auxv) + 2 * sizeof(usz);
 
             if (cursor < base + block) {
 #if defined(__mips__)
@@ -535,57 +541,46 @@ namespace astia::proc {
 
             u64 at = cursor;
 
-            auto write_word = [&](u64 address, u64 value) {
-                if constexpr (word_bytes == sizeof(u32)) {
-                    // Narrow first: on a big-endian ILP32 target the low
-                    // half of a u64 lives at &value + 4, so passing the u64
-                    // would write the high (always-zero) half.
-                    const auto narrow = static_cast<u32>(value);
-
-                    return write_user(owner, base, top, address, &narrow, sizeof(narrow));
-                }
-                else {
-                    return write_user(owner, base, top, address, &value, sizeof(value));
-                }
-            };
-
-            if (!write_word(at, argc))
+            if (!write_user_word(owner, base, top, at, argc))
                 return false;
 
-            at += word_bytes;
+            at += sizeof(usz);
 
-            for (u32 i = 0; i < argc; ++i, at += word_bytes) {
-                if (!write_word(at, argv_address[i]))
+            for (u32 i = 0; i < argc; ++i, at += sizeof(usz)) {
+                if (!write_user_word(owner, base, top, at,
+                                     static_cast<usz>(argv_address[i])))
                     return false;
             }
 
-            if (!write_word(at, 0)) { // argv NULL
+            if (!write_user_word(owner, base, top, at, 0)) { // argv NULL
                 return false;
             }
 
-            at += word_bytes;
+            at += sizeof(usz);
 
-            for (u32 i = 0; i < envc; ++i, at += word_bytes) {
-                if (!write_word(at, envp_address[i]))
+            for (u32 i = 0; i < envc; ++i, at += sizeof(usz)) {
+                if (!write_user_word(owner, base, top, at,
+                                     static_cast<usz>(envp_address[i])))
                     return false;
             }
 
-            if (!write_word(at, 0)) { // envp NULL
+            if (!write_user_word(owner, base, top, at, 0)) { // envp NULL
                 return false;
             }
 
-            at += word_bytes;
+            at += sizeof(usz);
 
             for (const auto& entry : auxv) {
-                if (!write_word(at, entry.type) ||
-                    !write_word(at + word_bytes, entry.value))
+                if (!write_user_word(owner, base, top, at, entry.type) ||
+                    !write_user_word(owner, base, top, at + sizeof(usz), entry.value))
                     return false;
 
-                at += word_bytes * 2;
+                at += sizeof(usz) * 2;
             }
 
             // AT_NULL terminator (type = 0, value = 0).
-            if (!write_word(at, 0) || !write_word(at + word_bytes, 0))
+            if (!write_user_word(owner, base, top, at, 0) ||
+                !write_user_word(owner, base, top, at + sizeof(usz), 0))
                 return false;
 
             *rsp_out = cursor;
@@ -2079,8 +2074,11 @@ namespace astia::proc {
         if (!loaded)
             co_return loaded.error;
 
+        // A plain false carries no error: returning loaded.error (enone)
+        // here would make the caller see a successful exec with a zero
+        // entry point and resume the process at address zero.
         if (!loaded.value)
-            co_return loaded.error;
+            co_return error_t::enoexec;
 
         if (!staging.build_user_stack(exec_argv, envp, &stack))
             co_return error_t::e2big;
@@ -2232,28 +2230,17 @@ namespace astia::proc {
         if (source == nullptr)
             return false;
 
-        u64 base = process_tls_first -
-                   (static_cast<u64>(id % max_threads_per_process) * process_tls_stride);
-        bool free = false;
+        u64 base = 0;
 
-        for (u32 attempt = 0; attempt < max_threads_per_process; ++attempt) {
-            free = true;
+        const tls_slot_layout layout{process_tls_first, process_tls_stride,
+                                     max_threads_per_process};
 
-            for (mmap_region* it = _mmap_regions; it != nullptr; it = it->next) {
-                if (base < it->end() && it->base < base + source->size()) {
-                    free = false;
-
-                    break;
-                }
-            }
-
-            if (free)
-                break;
-
-            base -= process_tls_stride;
-        }
-
-        if (!free)
+        if (!place_tls_slot(
+                layout, id, source->size(),
+                [this](u64 candidate, u64 bytes) {
+                    return tls_slot_range_free(_mmap_regions, candidate, bytes);
+                },
+                base))
             return false;
 
         tls_thread_pointer tp{};

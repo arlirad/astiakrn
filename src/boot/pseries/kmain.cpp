@@ -305,6 +305,9 @@ extern "C" [[noreturn]] void astia_ppc64_early_main(u64 handoff_r3, u64 handoff_
         const astia::arch::ppc64::installed_vector& vector =
             astia::arch::ppc64::exception_vectors()[index];
 
+        if (vector.address == 0)
+            continue;
+
         field(output, "vector: address=", vector.address, 16);
         field(output, " original=", vector.original, 8);
         field(output, " branch=", vector.branch, 8);

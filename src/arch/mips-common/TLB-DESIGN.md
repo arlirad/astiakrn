@@ -10,7 +10,7 @@ One TLB implementation for both MIPS ports, with the PTE width as the only
 architectural divergence:
 
 - 4 KiB pages, even/odd entry pairs;
-- one ASID per address space (`page_map` root), kernel ASID reserved;
+- one ASID per address space (`page_map` root), including the kernel map;
 - kernel runs in the KSEG0 direct map and needs no TLB entries initially;
 - user space is USEG, translated through the TLB;
 - software TLB refill at `EBase + 0x000` (XTLB refill at `+0x080` on MIPS64);
@@ -35,7 +35,7 @@ M2a; both ports must agree.
 - `PageMask = 0` selects 4 KiB pages.
 - `Status`: IE 0, EXL 1, ERL 2, KSU `[4:3]`, UX 5, SX 6, KX 7, IM `[15:8]`,
   BEV 22, CU0 28.
-- `Config1.MMUSize` is `[25:22]`; entry count is the field plus one.
+- `Config1.MMUSize` is `[30:25]`; entry count is the field plus one.
 
 Width rule: on MIPS64 use `dmtc0`/`dmfc0` for EntryHi and EntryLo0/1, because a
 32-bit write zeroes the upper VPN2 half. MIPS32 uses `mtc0`/`mfc0`.
@@ -50,8 +50,8 @@ Width rule: on MIPS64 use `dmtc0`/`dmfc0` for EntryHi and EntryLo0/1, because a
 - Free list of indices `>= Wired`. Installing a pair:
   1. if an entry already holds the same VPN2 (and ASID), upgrade the missing
      half in place;
-  2. otherwise take the next free index (or the LRU entry once the list is
-     exhausted).
+  2. otherwise take the next free index (round-robin reuse once the list is
+     exhausted; a reused index is invalidated first).
 - `Wired` reserves low entries for kernel mappings. Initially `Wired = 0`:
   the kernel is entirely KSEG0 (including the exception vector page), so it
   needs no TLB entry. Leave room for wired MMIO mappings later.
@@ -62,7 +62,9 @@ Width rule: on MIPS64 use `dmtc0`/`dmfc0` for EntryHi and EntryLo0/1, because a
 
 ## ASID policy
 
-- 8-bit ASID field. ASID 0 is reserved for the kernel.
+- 8-bit ASID field. ASID 0 is never handed to user maps; the kernel map gets
+  an ordinary allocated ASID (kernel PTEs are global, so it does not matter
+  which).
 - One ASID per `page_map` root, allocated from a bitmap (1..255). The
   allocator records the owning root so a reused ASID can purge its old
   entries first.
@@ -72,7 +74,7 @@ Width rule: on MIPS64 use `dmtc0`/`dmfc0` for EntryHi and EntryLo0/1, because a
 - `activate()` writes the root's ASID into EntryHi.ASID (preserving VPN2) and
   remembers the active root for the refill handler.
 - Refill maps `EntryHi.ASID` back to the root: a small ASID table
-  (`root[256]`) in kernel memory. ASID 0 resolves to the kernel root.
+  (`root[256]`) in kernel memory.
 - ASIDs must be flushed on `unmap` for the owning root only (probe with that
   ASID, invalidate the hit); a global purge is the fallback.
 
@@ -111,13 +113,15 @@ Refill skeleton (per port, ABI-specific frame):
 ## Software page table
 
 - Two-level radix for the 32-bit user range (2 GiB, 4 KiB pages, 19-bit VPN):
-  level 1 indexes VPN bits `[18:9]` (512 entries), level 2 `[8:0]` (512 PTE).
-  One root page per address space; intermediate pages from the frame
-  allocator.
+  level 1 has 1024 entries (VPN bits `[18:9]`, an 8 KiB root) and level 2 has
+  512 PTE (`[8:0]`).  The index uses only VA[30:12], so KSEG2 kernel addresses
+  share the index space deliberately.  One root per address space;
+  intermediate pages from the frame allocator.
 - PTE: `present`, `writable`, `user`, `device`/cache policy, PFN. Keep the
   generic `page_flags` translation in the per-arch `page_map.cpp`.
-- `page_map::create(parent)` copies the kernel half entries (none initially,
-  since the kernel is KSEG0) and allocates its own root + ASID.
+- `page_map::create(parent)` stores the parent link (kernel-half lookups fall
+  back to it; the kernel is KSEG0 so there are no kernel entries) and
+  allocates its own root + ASID.
 - `translate()` walks the software table (used by the smoke user-map check).
 
 ## Ownership and interface

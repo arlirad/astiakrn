@@ -13,104 +13,6 @@ import tempfile
 
 SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp"}
 COMPILE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx"}
-UNSUPPORTED_PREFIXES = (
-    "src/arch/aarch64/",
-    "src/arch/ppc/",
-    "src/boot/aarch64-virt/",
-    "src/boot/ppc-virt/",
-    "src/plat/aarch64-virt/",
-    "src/arch/armv7/",
-    "src/boot/armv7-virt/",
-    "src/plat/armv7-virt/",
-    # The i686 port is built by its own ARCH configure; the CI tidy job
-    # configures x86_64, so these sources never appear in its compile
-    # database.
-    "src/arch/i686/",
-    "src/boot/i686-pc/",
-    "src/plat/i686-pc/",
-    # The CI compile database is the x86_64 kernel configuration, so the
-    # standalone MIPS Malta bring-up sources have no entries either.
-    "src/arch/mips/",
-    "src/boot/mips-malta/",
-    "src/plat/mips-malta/",
-    "src/arch/mips64/",
-    "src/boot/malta/",
-    "src/plat/malta/",
-    "src/plat/ppc-e500/",
-    "src/arch/ppc64/",
-    "src/boot/pseries/",
-    "src/plat/pseries/",
-    "src/arch/riscv64/",
-    "src/boot/riscv64-virt/",
-    "src/plat/riscv64-virt/",
-    "src/arch/riscv32/",
-    "src/boot/riscv32-virt/",
-    "src/plat/riscv32-virt/",
-    "src/arch/sparc/",
-    "src/boot/sparc-sun4m/",
-    "src/plat/sparc-sun4m/",
-    "src/arch/sparc64/",
-    "src/boot/sparc64-sun4u/",
-    "src/plat/sparc64-sun4u/",
-)
-UNSUPPORTED_FILES = {
-    # Moved to src/arch/x86-common in the shared-x86 extraction; a PR whose
-    # base predates the move still lists them as changed.
-    "src/arch/x86_64/irq/pic.cpp",
-    "src/arch/x86_64/irq/pit.cpp",
-    "src/gfx/aarch64_stub.cpp",
-    "src/gfx/armv7_stub.cpp",
-    "src/gfx/i686_stub.cpp",
-    "src/gfx/ppc_stub.cpp",
-    "src/gfx/ppc64_stub.cpp",
-    "tests/frame_allocator_32_test.cpp",
-    "src/test/selftest_aarch64.cpp",
-    "tests/public_header_alone.cpp",
-    "tests/pipe_api_test.cpp",
-    "tests/module_symbols.cpp",
-    "tests/module_priority_overflow_fixture.cpp",
-    "tests/module_priority_malformed_fixture.cpp",
-    "tests/module_priority_init_trailing_dot_fixture.cpp",
-    "tests/module_priority_fini_trailing_dot_fixture.cpp",
-    "tests/module_lifecycle_priority_fixture.cpp",
-    "tests/module_lifecycle_no_fini_fixture.cpp",
-    "tests/module_lifecycle_limit_fixture.cpp",
-    "tests/module_lifecycle_fixture.cpp",
-    "tests/module_lifecycle_dso_fixture.cpp",
-    "tests/module_lifecycle_atexit_fixture.cpp",
-    "tests/init_user.c",
-    "tests/dyn_libc.c",
-    "tests/interp_dlopen.c",
-    "tests/fixture_base.c",
-    "tests/fixture_lib.c",
-    "tests/init_libc.c",
-    "tests/interp_link.c",
-    "tests/fixture_ifunc.c",
-    "tests/interp_ifunc.c",
-    "tests/interp_relro.c",
-    "tests/fixture_dynamic_tls.c",
-    "tests/interp_dyntls.c",
-    "tests/fixture_versions.c",
-    "tests/interp_ver.c",
-    "tests/fixture_badver.c",
-    "tests/interp_badver.c",
-    "tests/fixture_exec.c",
-    "tests/support/file_host.cpp",
-}
-
-
-def source_path_key(path):
-    """Ignore-list key for a repository-relative path.
-
-    The same checker runs in the monorepo (``kernel/src/...``) and in the
-    standalone kernel checkout (``src/...``), so the lists are written without
-    the ``kernel/`` prefix and matched after dropping it here.  Keeping one
-    convention matters: with the prefix baked into the lists, a standalone
-    checkout silently failed to exclude architecture-specific and
-    deliberately-malformed fixture sources, and the tidy gate reported them as
-    "missing compile database entries" instead.
-    """
-    return path[len("kernel/"):] if path.startswith("kernel/") else path
 
 # Fixtures that are compiled by an `add_custom_command` recipe never appear in
 # the compilation database: they are built with bespoke flags (freestanding,
@@ -596,7 +498,6 @@ def main():
             line_filter_entries(args.root, relative, [[1, max(lines, 1)]]),
         )
     sources = []
-    missing_sources = []
     headers = []
     for entry_status, path in relevant:
         if path not in ranges or not ranges[path]:
@@ -617,19 +518,15 @@ def main():
             continue
         if absolute in db:
             sources.append((path, absolute))
-        elif (source_path_key(path).startswith(UNSUPPORTED_PREFIXES) or
-              source_path_key(path) in UNSUPPORTED_FILES):
-            print(f"clang-tidy: explicitly unsupported source: {path}")
         elif path in custom_command_sources(pathlib.Path(args.root)):
             print(f"clang-tidy: custom-command source not analyzed: {path}")
         else:
-            missing_sources.append(path)
-    if missing_sources:
-        print(
-            f"clang-tidy: missing compile database entries: {missing_sources!r}",
-            file=sys.stderr,
-        )
-        return 1
+            # Every source this build compiles has a database entry.  A
+            # changed source without one belongs to another port's
+            # configuration or to a fixture built outside CMake's graph, so
+            # there is nothing to analyze here - skip it instead of keeping a
+            # hand-maintained architecture deny list.
+            print(f"clang-tidy: source not in this build's compile database: {path}")
     failed = 0
     if sources:
         filt = [

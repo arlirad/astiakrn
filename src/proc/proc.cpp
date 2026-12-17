@@ -5,6 +5,7 @@
 #include <astia/api/termios.h>
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/interrupts.hpp>
+#include <astia/arch/page_map.hpp>
 #include <astia/arch/platform.hpp>
 #include <astia/atomic.hpp>
 #include <astia/mm/share.hpp>
@@ -38,7 +39,22 @@ namespace astia::proc {
         process_registry* registry = nullptr;
 
         bool is_live(const process* value) {
-            return value != nullptr && value->state() != process_state::zombie &&
+            if (value == nullptr)
+                return false;
+
+            const u64 address = reinterpret_cast<u64>(value);
+
+            // Debug guard: a garbage pointer is 0/1/misaligned; a stale but
+            // valid one still passes, but this catches the wild cases.
+            if ((address & (alignof(process) - 1)) != 0)
+                return false;
+
+            if (arch::page_map* map = arch::kernel_page_map();
+                map != nullptr && map->valid() &&
+                map->translate(address) == arch::page_map::invalid)
+                return false;
+
+            return value->state() != process_state::zombie &&
                    value->state() != process_state::dead;
         }
 

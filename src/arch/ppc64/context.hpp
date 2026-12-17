@@ -16,4 +16,5 @@ namespace astia::arch {
     };
 
     extern "C" void astia_ppc64_context_start();
+    extern "C" void astia_ppc64_user_bootstrap();
 } // namespace astia::arch

@@ -3,10 +3,10 @@
 #include <astia/api/syscalls.h>
 #include <astia/arch/context.hpp>
 #include <astia/arch/cpu.hpp>
-#include <astia/arch/layout.hpp>
 #include <astia/fs.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/heap.hpp>
+#include <astia/proc/user_layout.hpp>
 
 #include "../../../ipc/futex.hpp"
 #include "../../../ipc/mapping.hpp"
@@ -29,16 +29,18 @@ namespace astia::proc::syscalls {
             if (len <= 0)
                 co_return -EINVAL;
 
-            // The address is a userspace hint.  Never let a high-half hint
-            // flow into the VMA placer (which may otherwise ignore it and
-            // make boundary mistakes look like a successful mapping).
+            // The address is a userspace hint (0 = no hint).  Never let a
+            // non-user hint flow into the VMA placer (which may otherwise
+            // ignore it and make boundary mistakes look like a successful
+            // mapping).  The user half comes from the layout policy, not
+            // kernel_base: a unified-address-space port (ppc32, riscv32) has
+            // kernel_base == 0 and would otherwise reject every request.
             const bytes_t length = static_cast<bytes_t>(len);
 
             if (length > ~bytes_t{0} - mm::page_mask)
                 co_return -EINVAL;
 
-            if (addr >= astia::arch::kernel_base ||
-                (addr != 0 && length > astia::arch::kernel_base - addr))
+            if (addr != 0 && !is_user_address_range(addr, length))
                 co_return -EINVAL;
 
             if ((flags & MAP_ANONYMOUS) != 0) {

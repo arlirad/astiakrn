@@ -41,9 +41,11 @@ namespace astia::intel8265::test {
         }
 
         void write32(astia::u32 offset, astia::u32 value) override {
-            // CSR_INT is write-one-to-clear.
-            registers[offset / 4] =
-                offset == csr_int ? registers[offset / 4] & ~value : value;
+            // CSR_INT and CSR_FH_INT_STATUS are write-one-to-clear.
+            if (offset == csr_int || offset == csr_fh_int_status)
+                registers[offset / 4] &= ~value;
+            else
+                registers[offset / 4] = value;
 
             if (offset == fh_ucode_load_status && status_log_count < 16)
                 status_log[status_log_count++] = value;

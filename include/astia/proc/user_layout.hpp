@@ -19,12 +19,27 @@ namespace astia::proc {
     /// lazy (phys_region::create_lazy), so untouched pages cost no frames.
     /// The default stays at 256 KiB to keep spawn/frame accounting stable;
     /// programs that need more (compilers, deeply recursive tools) raise it
-    /// with setrlimit(RLIMIT_STACK) up to this ceiling.
-    inline constexpr u64 user_stack_bytes             = 8_mib;
+    /// with setrlimit(RLIMIT_STACK) up to this ceiling.  The ceiling is half
+    /// the stack window (capped at 8 MiB) so a port with a small user address
+    /// limit, such as the ARMv7 A10 layout, still leaves room above the stack.
+    inline constexpr u64 user_stack_bytes = user_layout_policy::stack_top / 2 < 8_mib
+                                                ? user_layout_policy::stack_top / 2
+                                                : 8_mib;
     inline constexpr u64 user_stack_default_bytes     = 256_kib;
     inline constexpr u64 thread_stack_alignment_bytes = 16;
     inline constexpr u64 thread_stack_alignment_mask  = thread_stack_alignment_bytes - 1;
 
+#if defined(__mips64__)
+    // MIPS64 has a dedicated dynamic-loader window in its layout policy.
+    inline constexpr u64 user_dynamic_image_first =
+        user_layout_policy::dynamic_image_first;
+    inline constexpr u64 user_dynamic_image_last = user_layout_policy::dynamic_image_last;
+#else
+    // Other ports have no dedicated window yet: keep the dl allocator's
+    // historical arguments unchanged until their layouts define one.
+    inline constexpr u64 user_dynamic_image_first = user_mmap_top;
+    inline constexpr u64 user_dynamic_image_last  = user_tls_base;
+#endif
     inline constexpr u64 user_ring_base        = user_layout_policy::ring_base;
     inline constexpr u64 user_ring_slot_span   = user_layout_policy::ring_slot_span;
     inline constexpr u64 user_tls_tcb_headroom = user_layout_policy::tls_tcb_headroom;

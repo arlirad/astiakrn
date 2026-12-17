@@ -20,6 +20,11 @@ namespace astia::arch {
 namespace astia::arch {
     using user_layout_policy = armv7::user_layout_policy;
 }
+#elif defined(__powerpc64__)
+#include <astia/arch/ppc64/user_layout.hpp>
+namespace astia::arch {
+    using user_layout_policy = ppc64::user_layout_policy;
+}
 #else
 #error "Unsupported architecture: no user-layout policy is available"
 #endif

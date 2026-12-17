@@ -9,6 +9,7 @@
 #include "dma.hpp"
 #include "firmware.hpp"
 #include "firmware_loader.hpp"
+#include "mvm.hpp"
 #include "registers.hpp"
 #include "rx.hpp"
 
@@ -26,7 +27,10 @@ namespace astia::intel8265 {
                                                           << 8;
         }
 
-        constexpr char       firmware_path[]    = "/firmware/iwlwifi-8265-36.ucode";
+        constexpr char firmware_path[]    = "/firmware/iwlwifi-8265-36.ucode";
+        constexpr char calibration_path[] = "/firmware/calibration.bin";
+        // DMA region slot for the paging blocks (RX uses 0-2, TX 3-5).
+        constexpr astia::usz paging_region      = 6;
         constexpr astia::usz firmware_max_bytes = 4 * 1024 * 1024;
 
         driver instance;
@@ -114,6 +118,9 @@ namespace astia::intel8265 {
                    static_cast<unsigned>(_link.read(csr_gp_cntrl)),
                    static_cast<unsigned>(_link.read(csr_gio)));
         astia::log::flush();
+
+        log_device_state("probe");
+        log_power_state("probe");
 
         const bool prepared = _link.prepare_card_hw();
 
@@ -219,6 +226,29 @@ namespace astia::intel8265 {
             co_return -EINVAL;
         }
 
+        mvm_calibration calibration;
+
+        {
+            astia::mm::dma_buffer stored;
+
+            if (stored.allocate(4, true)) {
+                const auto stash_result = co_await astia::module::read_registered(
+                    calibration_path, stored.data(),
+                    static_cast<astia::u32>(stored.pages() * astia::mm::heap::page_bytes),
+                    0);
+                const astia::i64 stash_bytes = stash_result ? stash_result.value : 0;
+
+                if (stash_bytes > 0 &&
+                    calibration_restore(astia::span<const astia::u8>(
+                                            static_cast<astia::u8*>(stored.data()),
+                                            static_cast<astia::usz>(stash_bytes)),
+                                        calibration))
+                    logs::info("calibration nvm=%u phy_db=%u",
+                               static_cast<unsigned>(calibration.nvm_count),
+                               static_cast<unsigned>(calibration.section_count));
+            }
+        }
+
         _link.enable_fw_load();
 
         logs::info("fw load armed gp_cntrl=%x gp1=%x",
@@ -229,57 +259,130 @@ namespace astia::intel8265 {
         kernel_dma_allocator dma;
         firmware_loader      loader(_link, dma);
 
-        if (!loader.load(parsed.init)) {
-            logs::error("init firmware upload failed");
+        // The runtime image runs standalone: iwlwifi boots the init image
+        // first, but restarting the device afterwards never brings the CPU
+        // back, and the runtime image comes alive on a cold boot.
+        if (!loader.load(parsed.runtime)) {
+            logs::error("runtime firmware upload failed");
             detach();
 
             co_return -EIO;
         }
 
-        logs::info("init firmware uploaded sections=%u",
-                   static_cast<unsigned>(parsed.init.count));
+        logs::info("runtime firmware uploaded sections=%u",
+                   static_cast<unsigned>(parsed.runtime.count));
         astia::log::flush();
 
         _link.write(csr_int, 0xffffffff);
 
         if (!_link.wait_alive()) {
-            logs::error("INIT firmware did not signal ALIVE");
+            logs::error("runtime firmware did not signal ALIVE");
             detach();
 
             co_return -EIO;
         }
 
-        // iwlwifi programs the scheduler from the ALIVE ISR, before the
-        // notification is processed.  SCD_SRAM_BASE_ADDR is still valid at
-        // that point, so read and apply it here rather than after the RX
-        // round trip.
-        astia::u32 early_scd_base = 0;
+        alive_data runtime_alive;
 
-        if (_link.grab_nic_access()) {
-            early_scd_base = _link.read_prph(scd_sram_base_addr);
+        const bool runtime_ok =
+            collect_alive(runtime_alive) && runtime_alive.status == alive_status_ok;
 
-            _link.release_nic_access();
-        }
+        logs::info("runtime alive status=%x lmac=%u.%u error_tbl=%x scd=%x",
+                   static_cast<unsigned>(runtime_alive.status),
+                   static_cast<unsigned>(runtime_alive.lmac_major),
+                   static_cast<unsigned>(runtime_alive.lmac_minor),
+                   static_cast<unsigned>(runtime_alive.error_event_table),
+                   static_cast<unsigned>(runtime_alive.scd_base));
+        astia::log::flush();
 
-        if (!_tx.start(early_scd_base)) {
+        // iwl_trans_fw_alive runs after the ALIVE notification is consumed,
+        // not from the interrupt bit: the uCode is still initializing its own
+        // scheduler before that, and programming the queue early leaves it
+        // unable to fetch past the first TFD.
+        if (!_tx.start(runtime_alive.scd_base)) {
             logs::error("command queue start failed");
             detach();
 
             co_return -EIO;
         }
 
-        alive_data init_alive;
+        log_device_state("runtime alive");
+        log_scd_state("runtime alive");
 
-        const bool init_ok =
-            collect_alive(init_alive) && init_alive.status == alive_status_ok;
+        if (parsed.paging_size != 0)
+            (void) send_paging(parsed.runtime, parsed.paging_size);
 
-        logs::info("init alive status=%x lmac=%u.%u error_tbl=%x scd=%x",
-                   static_cast<unsigned>(init_alive.status),
-                   static_cast<unsigned>(init_alive.lmac_major),
-                   static_cast<unsigned>(init_alive.lmac_minor),
-                   static_cast<unsigned>(init_alive.error_event_table),
-                   static_cast<unsigned>(init_alive.scd_base));
-        astia::log::flush();
+        (void) send_mvm_command(hcmd_shared_mem, group_shared_mem, span<const u8>());
+
+        {
+            u8 mvm_command[32];
+
+            build_tx_ant_cmd(3, mvm_command);
+            (void) send_mvm_command(hcmd_tx_ant, 0x1,
+                                    span<const u8>(mvm_command, tx_ant_cmd_bytes));
+
+            if (calibration.phy_cfg != 0)
+                build_phy_config_from_calibration(calibration, mvm_command);
+            else
+                build_phy_cfg_cmd(0x330018, 0x88e10db, 0xb02909b, mvm_command);
+
+            (void) send_mvm_command(hcmd_phy_cfg, 0x1,
+                                    span<const u8>(mvm_command, phy_cfg_cmd_bytes));
+
+            for (usz index = 0; index < calibration.section_count; ++index) {
+                u8  phy_db[160];
+                usz phy_db_length = 0;
+
+                if (build_phy_db_cmd(calibration.sections[index].type,
+                                     calibration.sections[index].data, phy_db,
+                                     sizeof phy_db, phy_db_length))
+                    (void) send_mvm_command(hcmd_phy_db, 0x1,
+                                            span<const u8>(phy_db, phy_db_length));
+            }
+
+            // iwlwifi asks for the world regulatory domain ("ZZ", source 16).
+            build_mcc_update_cmd(0x5a5a, 0x10, 0, mvm_command);
+            (void) send_mvm_command(hcmd_mcc_update, 0x1,
+                                    span<const u8>(mvm_command, mcc_update_cmd_bytes));
+        }
+
+        log_scd_state("after mvm");
+
+        // The engine can drive the captured interface sequence once the
+        // hardware path is unblocked; it is dormant until then.
+        constexpr bool replay_with_engine = false;
+        if (replay_with_engine) {
+            mvm_init_engine engine(mvm_interface_sequence());
+
+            u8 mvm_command[160];
+
+            engine.start();
+
+            while (const mvm_command_desc* step = engine.next()) {
+                usz length = 0;
+
+                if (!mvm_step_payload(*step, mvm_command, sizeof mvm_command, length)) {
+                    logs::info("mvm step %s needs dynamic payload", step->name);
+                    engine.skip();
+
+                    continue;
+                }
+
+                if (!send_mvm_command(step->cmd, step->group,
+                                      span<const u8>(mvm_command, length))) {
+                    engine.on_timeout();
+
+                    break;
+                }
+
+                (void) engine.on_notification(step->cmd, step->group);
+            }
+
+            logs::info("mvm engine state=%u completed=%u",
+                       static_cast<unsigned>(engine.state()),
+                       static_cast<unsigned>(engine.completed()));
+            astia::log::flush();
+        }
 
         if (_link.grab_nic_access()) {
             const astia::u32 mac0 = _link.read_prph(prph_wfmp_mac_addr_0);
@@ -297,10 +400,10 @@ namespace astia::intel8265 {
             astia::log::flush();
         }
 
-        if (init_alive.error_event_table != 0 && _link.grab_nic_access()) {
+        if (runtime_alive.error_event_table != 0 && _link.grab_nic_access()) {
             astia::u32 words[16]{};
 
-            if (_link.read_mem(init_alive.error_event_table, words, 16)) {
+            if (_link.read_mem(runtime_alive.error_event_table, words, 16)) {
                 for (astia::usz index = 0; index < 16; ++index) {
                     logs::info("err[%u]=%x", static_cast<unsigned>(index),
                                static_cast<unsigned>(words[index]));
@@ -451,16 +554,23 @@ namespace astia::intel8265 {
         const astia::u8 echo_payload[] = {0x41, 0x42, 0x43};
 
         if (_tx.send(0x3, 0, span<const u8>(echo_payload, sizeof echo_payload))) {
-            rx_packet response;
+            const span<u8> scratch(static_cast<u8*>(_rx_scratch.data()),
+                                   _rx_scratch.pages() * astia::mm::heap::page_bytes);
+            rx_packet      response;
 
             bool replied = false;
 
             for (astia::u32 attempt = 0; attempt < 2000 && !replied; ++attempt) {
-                if (!_rx.next(response)) {
+                if (!_rx.next_frame(scratch, response)) {
                     _link.delay(100);
 
                     continue;
                 }
+
+                logs::info("echo rx cmd=%x group=%x len=%u",
+                           static_cast<unsigned>(response.cmd),
+                           static_cast<unsigned>(response.group),
+                           static_cast<unsigned>(response.length));
 
                 if (response.cmd == 0x3) {
                     replied = true;
@@ -472,50 +582,18 @@ namespace astia::intel8265 {
             }
 
             logs::info("echo replied=%d", replied ? 1 : 0);
+
+            if (_link.grab_nic_access()) {
+                logs::info(
+                    "echo scd sts=%x rd=%x wr=%x",
+                    static_cast<unsigned>(_link.read_prph(scd_queue_status_bits(0))),
+                    static_cast<unsigned>(_link.read_prph(scd_queue_rdptr(0))),
+                    static_cast<unsigned>(_link.read_prph(scd_queue_wrptr(0))));
+                _link.release_nic_access();
+            }
+
             astia::log::flush();
         }
-
-        if (!init_ok) {
-            logs::error("INIT ALIVE notification invalid");
-            detach();
-
-            co_return -EIO;
-        }
-
-        // The runtime image continues from the transport state INIT left.
-        _link.write(csr_int, 0xffffffff);
-        _link.enable_fw_load();
-
-        if (!loader.load(parsed.runtime)) {
-            logs::error("runtime firmware upload failed");
-            detach();
-
-            co_return -EIO;
-        }
-
-        logs::info("runtime firmware uploaded sections=%u",
-                   static_cast<unsigned>(parsed.runtime.count));
-        astia::log::flush();
-
-        if (!_link.wait_alive()) {
-            logs::error("runtime firmware did not signal ALIVE");
-            detach();
-
-            co_return -EIO;
-        }
-
-        alive_data runtime_alive;
-
-        const bool runtime_ok =
-            collect_alive(runtime_alive) && runtime_alive.status == alive_status_ok;
-
-        logs::info("runtime alive status=%x lmac=%u.%u error_tbl=%x scd=%x",
-                   static_cast<unsigned>(runtime_alive.status),
-                   static_cast<unsigned>(runtime_alive.lmac_major),
-                   static_cast<unsigned>(runtime_alive.lmac_minor),
-                   static_cast<unsigned>(runtime_alive.error_event_table),
-                   static_cast<unsigned>(runtime_alive.scd_base));
-        astia::log::flush();
 
         if (!runtime_ok) {
             logs::error("runtime ALIVE notification invalid");
@@ -529,6 +607,9 @@ namespace astia::intel8265 {
 
             co_return -ENODEV;
         }
+
+        logs::info("radio published");
+        astia::log::flush();
 
         _published = &_radio;
 
@@ -574,6 +655,204 @@ namespace astia::intel8265 {
             if (parsed)
                 return true;
         }
+
+        return false;
+    }
+
+    void driver::log_device_state(const char* tag) {
+        logs::info("%s gp=%x hw_if=%x tssr=%x txerr=%x", tag,
+                   static_cast<unsigned>(_link.read(csr_gp_cntrl)),
+                   static_cast<unsigned>(_link.read(csr_hw_if_config)),
+                   static_cast<unsigned>(_link.read(fh_tssr_tx_status_reg)),
+                   static_cast<unsigned>(_link.read(fh_tssr_tx_error_reg)));
+
+        if (_link.grab_nic_access()) {
+            logs::info(
+                "%s cpu1=%x cpu2=%x arc1=%x lmac1=%x lmac2=%x hpm=%x release=%x gp2=%x",
+                tag, static_cast<unsigned>(_link.read_prph(prph_sb_cpu1_status)),
+                static_cast<unsigned>(_link.read_prph(prph_sb_cpu2_status)),
+                static_cast<unsigned>(_link.read_prph(prph_arc1_pd_status)),
+                static_cast<unsigned>(_link.read_prph(prph_lmac1_pd_status)),
+                static_cast<unsigned>(_link.read_prph(prph_lmac2_pd_status)),
+                static_cast<unsigned>(_link.read_prph(prph_secondary_state)),
+                static_cast<unsigned>(_link.read_prph(prph_release_cpu_reset)),
+                static_cast<unsigned>(_link.read_prph(prph_wfpm_gp2)));
+            logs::info("%s apmg ctrl=%x en=%x dis=%x stt=%x", tag,
+                       static_cast<unsigned>(_link.read_prph(prph_apmg_clk_ctrl)),
+                       static_cast<unsigned>(_link.read_prph(prph_apmg_clk_en)),
+                       static_cast<unsigned>(_link.read_prph(prph_apmg_clk_dis)),
+                       static_cast<unsigned>(_link.read_prph(prph_apmg_pcidev_stt)));
+            _link.release_nic_access();
+        }
+
+        astia::log::flush();
+    }
+
+    void driver::log_power_state(const char* tag) {
+        u8 pcie_offset = 0;
+        u8 pm_offset   = 0;
+
+        for (usz index = 0; index < _pci->capability_count; ++index) {
+            const astia::hw::pci_capability& capability = _pci->capabilities[index];
+
+            if (capability.id == 0x10)
+                pcie_offset = capability.offset;
+            else if (capability.id == 0x01)
+                pm_offset = capability.offset;
+        }
+
+        u16 device_control  = 0;
+        u16 device_control2 = 0;
+        u16 link_control    = 0;
+        u16 link_status     = 0;
+        u16 pmcsr           = 0;
+
+        if (pcie_offset != 0) {
+            (void) astia::hw::pci_config_read16(_pci->bdf, pcie_offset + 0x08,
+                                                device_control);
+            (void) astia::hw::pci_config_read16(_pci->bdf, pcie_offset + 0x10,
+                                                link_control);
+            (void) astia::hw::pci_config_read16(_pci->bdf, pcie_offset + 0x12,
+                                                link_status);
+            (void) astia::hw::pci_config_read16(_pci->bdf, pcie_offset + 0x28,
+                                                device_control2);
+        }
+
+        if (pm_offset != 0)
+            (void) astia::hw::pci_config_read16(_pci->bdf, pm_offset + 0x04, pmcsr);
+
+        logs::info("%s pci link_ctl=%x link_sts=%x dev_ctl=%x dev_ctl2=%x pmcsr=%x", tag,
+                   static_cast<unsigned>(link_control),
+                   static_cast<unsigned>(link_status),
+                   static_cast<unsigned>(device_control),
+                   static_cast<unsigned>(device_control2), static_cast<unsigned>(pmcsr));
+        astia::log::flush();
+    }
+
+    void driver::log_scd_state(const char* tag) {
+        if (!_link.grab_nic_access())
+            return;
+
+        u32 context[2]{};
+
+        (void) _link.read_mem(_tx.scd_base() + scd_context_queue_offset(0), context, 2);
+
+        logs::info(
+            "%s scd en=%x active=%x txfact=%x sts=%x rd=%x wr=%x ctx=%x %x cbbc=%x "
+            "dram=%x",
+            tag, static_cast<unsigned>(_link.read_prph(scd_en_ctrl)),
+            static_cast<unsigned>(_link.read_prph(scd_active)),
+            static_cast<unsigned>(_link.read_prph(scd_txfact)),
+            static_cast<unsigned>(_link.read_prph(scd_queue_status_bits(0))),
+            static_cast<unsigned>(_link.read_prph(scd_queue_rdptr(0))),
+            static_cast<unsigned>(_link.read_prph(scd_queue_wrptr(0))),
+            static_cast<unsigned>(context[0]), static_cast<unsigned>(context[1]),
+            static_cast<unsigned>(_link.read(fh_mem_cbbc_queue(0))),
+            static_cast<unsigned>(_link.read_prph(scd_dram_base_addr)));
+        _link.release_nic_access();
+        astia::log::flush();
+    }
+
+    bool driver::send_paging(const firmware_image& image, u32 paging_size) {
+        // iwl_init_paging: the sections after the paging separator are the
+        // CSS page and the paging image.  The runtime image is paged, so the
+        // uCode needs the paging blocks in DRAM before it can run paged code.
+        usz separator = 0;
+
+        while (separator < image.count &&
+               image.sections[separator].offset != paging_separator) {
+            ++separator;
+        }
+
+        if (separator + 2 >= image.count)
+            return false;
+
+        const span<const u8> css     = image.sections[separator + 1].data;
+        const span<const u8> payload = image.sections[separator + 2].data;
+
+        constexpr usz page_bytes  = 4096;
+        constexpr usz block_bytes = 32768;
+
+        const usz pages      = paging_size / page_bytes;
+        const usz blocks     = (pages + 7) / 8;
+        const usz pages_last = pages - 8 * (blocks - 1);
+        const usz total      = page_bytes + blocks * block_bytes;
+
+        if (blocks == 0 || blocks >= paging_block_max)
+            return false;
+
+        span<u8> host;
+
+        u64 device = 0;
+
+        if (!_rx_dma.region(paging_region, total, host, device))
+            return false;
+
+        for (usz index = 0; index < page_bytes; ++index) {
+            host[index] = index < css.size() ? css[index] : 0;
+        }
+
+        for (usz index = 0; index < payload.size(); ++index) {
+            const usz block  = index / block_bytes;
+            const usz within = index % block_bytes;
+
+            if (block >= blocks)
+                break;
+
+            host[page_bytes + block * block_bytes + within] = payload[index];
+        }
+
+        u32 addresses[paging_block_max]{};
+
+        for (usz block = 0; block <= blocks; ++block) {
+            const u64 address =
+                device + (block == 0 ? 0 : page_bytes + (block - 1) * block_bytes);
+
+            addresses[block] = static_cast<u32>(address >> 12);
+        }
+
+        u8 command[paging_block_cmd_bytes];
+
+        build_paging_block_cmd((1u << 9) | (1u << 8) | pages_last, 15,
+                               static_cast<u32>(blocks), addresses, blocks + 1, command);
+
+        logs::info("paging blocks=%u last=%u dma=%llx", static_cast<unsigned>(blocks),
+                   static_cast<unsigned>(pages_last),
+                   static_cast<unsigned long long>(device));
+        astia::log::flush();
+
+        return send_mvm_command(hcmd_paging_block, 0x1,
+                                span<const u8>(command, sizeof command));
+    }
+
+    bool driver::send_mvm_command(u8 cmd, u8 group, span<const u8> payload) {
+        if (!_tx.send(cmd, group, payload))
+            return false;
+
+        const span<u8> scratch(static_cast<u8*>(_rx_scratch.data()),
+                               _rx_scratch.pages() * astia::mm::heap::page_bytes);
+        rx_packet      response;
+
+        for (u32 attempt = 0; attempt < 10; ++attempt) {
+            _link.delay(20000);
+
+            while (_rx.next_frame(scratch, response)) {
+                logs::info("mvm rx cmd=%x group=%x len=%u",
+                           static_cast<unsigned>(response.cmd),
+                           static_cast<unsigned>(response.group),
+                           static_cast<unsigned>(response.length));
+
+                if (response.cmd == cmd && response.group == group) {
+                    _tx.reclaim();
+
+                    return true;
+                }
+            }
+        }
+
+        logs::info("mvm cmd=%x group=%x no reply", static_cast<unsigned>(cmd),
+                   static_cast<unsigned>(group));
+        _tx.reclaim();
 
         return false;
     }
@@ -650,10 +929,6 @@ namespace astia::intel8265 {
         for (u32 guard = 0; guard < 1024; ++guard) {
             if (position >= out.size())
                 break;
-
-            // Only the first command after a scheduler start is served by
-            // this firmware; restart the queue before every chunk.
-            (void) _tx.start(_tx.scd_base());
 
             const usz room    = out.size() - position;
             const u16 request = room < 2048 ? static_cast<u16>(room) : 2048;

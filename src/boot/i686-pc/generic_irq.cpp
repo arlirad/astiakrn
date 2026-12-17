@@ -150,20 +150,35 @@ extern "C" void astia_i686_interrupt_dispatch(astia::arch::i686::interrupt_frame
     }
 
     if (frame->vector == 0x80) {
-        console.write("syscall: nr=0x");
-        console.write_hex(frame->eax, 8);
-        console.write(" cs=0x");
-        console.write_hex(frame->cs, 4);
-        console.write_line("");
-
         astia::arch::syscall_return image{};
-        const astia::i64            result =
+
+        // The CPU pushes SS:ESP only on a ring transition; the pushal slot is
+        // the ring-0 entry stack there, so the caller's stack pointer is
+        // esp_user.  A kernel-mode trap has no SS:ESP and uses the slot.
+        const bool from_user = (frame->cs & 3u) != 0;
+
+        // The return image starts as the interrupted caller: fork copies it
+        // into the child, and execve redirects it to the new image.
+        image.capture(frame->eip, from_user ? frame->esp_user : frame->esp,
+                      frame->eflags);
+
+        const astia::i64 result =
             astia_syscall_dispatch(frame->eax, frame->ebx, frame->ecx, frame->edx,
                                    frame->esi, frame->edi, frame->ebp, &image);
 
-        console.write("syscall: ret=0x");
-        console.write_hex(static_cast<astia::u32>(result), 8);
-        console.write_line("");
+        // Ordinary returns may have been redirected (execve's resume point).
+        // iret takes the ring-3 stack pointer from the SS:ESP pair, not from
+        // the pushal slot, so a redirected stack must land in esp_user.
+        // The signal and sigreturn frames are the M5 signal work (#407).
+        if (image.mode() == astia::arch::return_mode::ordinary) {
+            frame->eip    = static_cast<astia::u32>(image.instruction_pointer());
+            frame->eflags = static_cast<astia::u32>(image.flags());
+
+            if (from_user)
+                frame->esp_user = static_cast<astia::u32>(image.stack_pointer());
+            else
+                frame->esp = static_cast<astia::u32>(image.stack_pointer());
+        }
 
         frame->eax = static_cast<astia::u32>(result);
 

@@ -1,3 +1,4 @@
+#include <astia/arch/context.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/ppc64/page_map.hpp>
 #include <astia/arch/ppc64/timer.hpp>
@@ -8,6 +9,7 @@
 
 #include "boot_handoff.hpp"
 #include "console.hpp"
+#include "context.hpp"
 #include "generic_console.hpp"
 
 namespace astia::boot::pseries::early {
@@ -17,6 +19,61 @@ namespace astia::boot::pseries::early {
 
         /// Heap backing pages are arbitrary frames mapped into the kernel
         /// page map at their heap virtual address.
+        extern "C" u64 __ppc64_syscall_stack_top;
+
+        alignas(4096) astia::u8 user_code_page[4096];
+        alignas(4096) astia::u8 user_stack_page[4096];
+        alignas(16) astia::u8 syscall_stack[8192];
+
+        /// Stage a tiny ppc64 user image (li r0,0; sc; b .) and switch to it.
+        /// The user ABI marker is the syscall entry's own report; there is no
+        /// synchronous write syscall in the Astia ABI yet.
+        [[maybe_unused]] void enter_staged_user() {
+            auto* code = reinterpret_cast<astia::u32*>(user_code_page);
+
+            code[0] = 0x38000000; // li r0, 0
+            code[1] = 0x44000002; // sc
+            code[2] = 0x48000000; // b .
+
+            const astia::u64 kernel_stack =
+                reinterpret_cast<astia::u64>(syscall_stack + sizeof syscall_stack);
+
+            const astia::u64 stack_top = __ppc64_syscall_stack_top = kernel_stack;
+
+            astia::arch::page_map user_map =
+                astia::arch::page_map::create(astia::arch::kernel_page_map());
+
+            if (!user_map.valid())
+                return;
+
+            auto* map = &user_map;
+
+            using astia::arch::page_flags;
+
+            if (!map->map_4k(0x10000000, reinterpret_cast<astia::u64>(user_code_page),
+                             page_flags::present | page_flags::user))
+                return;
+
+            if (!map->map_4k(0x10001000, reinterpret_cast<astia::u64>(user_stack_page),
+                             page_flags::present | page_flags::user |
+                                 page_flags::writable | page_flags::no_execute))
+                return;
+
+            user_map.activate();
+
+            astia::arch::context* next = astia::arch::context_create();
+            if (next == nullptr)
+                return;
+
+            if (!astia::arch::context_prepare_user_start(next, stack_top, 0x10002000,
+                                                         0x10000000, 0, 0, 0))
+                return;
+
+            static astia::arch::context previous;
+
+            astia::arch::context_switch(&previous, next);
+        }
+
         bool heap_map(u64 virt, u64 phys) {
             static u32 mapped = 0;
 
@@ -62,6 +119,43 @@ namespace astia::boot::pseries::early {
         astia::plat::pseries::console{0}.write_line("ppc64-init: step paging");
         astia::mm::heap::configure(reinterpret_cast<void*>(heap_base), heap_bytes,
                                    heap_map);
+
+        // Regression for the kernel-half gap: a child address space created
+        // before a kernel segment exists must still reach it after activation.
+        {
+            alignas(4096) static astia::u8 probe_page[4096];
+            constexpr astia::u64           probe_ea = 0x30000000; // fresh 256 MiB segment
+
+            astia::arch::page_map child =
+                astia::arch::page_map::create(astia::arch::kernel_page_map());
+
+            const bool mapped = astia::arch::kernel_page_map()->map_4k(
+                probe_ea, reinterpret_cast<astia::u64>(probe_page),
+                astia::arch::page_flags::present | astia::arch::page_flags::writable);
+
+            bool reachable = false;
+
+            if (mapped && child.valid()) {
+                // The mapping call also installed the SLB entry; drop it so the
+                // child's activation must propagate the segment itself.
+                asm volatile("slbie %0" : : "r"(probe_ea) : "memory");
+                asm volatile("isync" : : : "memory");
+
+                child.activate();
+
+                volatile astia::u64* probe =
+                    reinterpret_cast<volatile astia::u64*>(probe_ea);
+
+                probe[0]  = 0x5a5a5a5a;
+                reachable = probe[0] == 0x5a5a5a5a;
+
+                astia::arch::kernel_page_map()->activate();
+            }
+
+            astia::plat::pseries::console{0}.write_line(
+                reachable ? "ppc64-init: kernel-half child check=ok"
+                          : "ppc64-init: kernel-half child check=FAIL");
+        }
 
         co_return astia::error_t::enone;
     }

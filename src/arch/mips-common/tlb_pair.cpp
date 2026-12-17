@@ -69,7 +69,8 @@ namespace astia::arch::mips {
         free_index(index);
     }
 
-    bool tlb_pair_allocator::map_4k(u64 virtual_address, u64 physical_address, u32 asid) {
+    bool tlb_pair_allocator::map_4k(u64 virtual_address, u64 physical_address, u32 asid,
+                                    bool global) {
         constexpr u64 pair_mask = 0x1fffull;
 
         if ((virtual_address & 0xfffull) != 0 || (physical_address & 0xfffull) != 0)
@@ -85,6 +86,9 @@ namespace astia::arch::mips {
                 return false;
 
             tlb_entry entry = backend_.read(index);
+
+            // Installing the second half must not drop the pair's global bit.
+            entry.global = entry.global || global;
 
             if (even) {
                 entry.even_physical = physical_address;
@@ -109,6 +113,7 @@ namespace astia::arch::mips {
 
         entry.virtual_page = virtual_page;
         entry.asid         = asid;
+        entry.global       = global;
 
         if (even) {
             entry.even_physical = physical_address;
@@ -136,6 +141,11 @@ namespace astia::arch::mips {
 
         tlb_entry entry = backend_.read(index);
 
+        // The probe matched both halves: only report success for the half
+        // that was actually mapped.
+        if (even ? !entry.even_valid : !entry.odd_valid)
+            return false;
+
         if (even) {
             entry.even_physical = 0;
             entry.even_valid    = false;
@@ -154,10 +164,9 @@ namespace astia::arch::mips {
     }
 
     void tlb_pair_allocator::purge_asid(u32 asid) {
+        // Scan every entry, not just the ones this allocator handed out: the
+        // refill path installs entries directly and they must be purged too.
         for (u32 index = wired_; index < backend_.entry_count; ++index) {
-            if ((used_ & (1ull << index)) == 0)
-                continue;
-
             if (backend_.read(index).asid == asid)
                 purge_index(index);
         }

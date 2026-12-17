@@ -7,12 +7,22 @@ if (ARCH STREQUAL "x86_64")
     set(_astia_mod_arch_flags -mno-red-zone -mcmodel=large)
 elseif (ARCH STREQUAL "aarch64")
     set(_astia_mod_arch_flags -mno-outline-atomics)
+elseif (ARCH STREQUAL "mips" OR ARCH STREQUAL "mips64")
+    # clang is the compiler here (there is no MIPS GNU cross driver), so the
+    # target triple and CPU flags must be passed explicitly to every manual
+    # module compile.
+    separate_arguments(_astia_mod_mips_flags NATIVE_COMMAND "${ASTIA_CPU_FLAGS}")
+    set(_astia_mod_arch_flags --target=${ASTIA_TRIPLE} ${_astia_mod_mips_flags}
+            -isystem ${ASTIA_PORT_CXX_HEADERS}
+            -isystem ${_astia_cxx_target_headers})
 elseif (ARCH STREQUAL "ppc64")
     # The resident module is compiled by a custom command, so it does not
     # inherit the kernel toolchain flags: repeat the ppc64 target identity.
     separate_arguments(_astia_mod_cpu_flags NATIVE_COMMAND "${ASTIA_CPU_FLAGS}")
+    # The kernel runs with VSX/Altivec unavailable and does not save that
+    # state across context switches, so resident modules are integer-only.
     set(_astia_mod_arch_flags
-            --target=${ASTIA_TRIPLE} ${_astia_mod_cpu_flags}
+            --target=${ASTIA_TRIPLE} ${_astia_mod_cpu_flags} -mno-vsx -mno-altivec
             -nostdinc++ -isystem /usr/include/c++/16
             -isystem /usr/include/c++/16/x86_64-pc-linux-gnu)
 elseif (ARCH STREQUAL "ppc")
@@ -35,6 +45,13 @@ if (ASTIA_PORT_MODULE_FLAGS)
     set(_astia_mod_arch_flags ${_astia_mod_arch_flags} ${_astia_port_module_flags})
 endif ()
 
+# Custom commands do not inherit add_compile_definitions: pass the 32-bit
+# ABI marker explicitly, like the kernel targets get it.
+set(_astia_mod_api_flags)
+if (ASTIA_TARGET_32BIT)
+    set(_astia_mod_api_flags -DASTIA_API_32BIT)
+endif ()
+
 set(ASTIA_DEVFS_MODULE_BLOB ${CMAKE_CURRENT_BINARY_DIR}/devfs_resident_blob.cpp)
 
 # The resident devfs is a module from the integration tree.  A bare kernel
@@ -52,7 +69,7 @@ if(EXISTS "${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp")
             COMMAND ${CMAKE_CXX_COMPILER}
                     -std=c++20
                     ${_astia_mod_cxx_flags}
-                    ${_astia_mod_arch_flags}
+                    ${_astia_mod_arch_flags} ${_astia_mod_api_flags}
                     -Wall -Wextra -Werror -pedantic
                     -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                     -MMD -MF ${ASTIA_DEVFS_MODULE_OBJECT}.d
@@ -99,3 +116,14 @@ target_include_directories(mod PUBLIC
 )
 
 target_link_libraries(mod PUBLIC elf initrd libcore mm dev net log proc fs io sys)
+
+# MIPS has no big-endian ELF64 module loader yet: link the resident devfs
+# into the kernel and mount /dev directly (ASTIA_DEVFS_BUILTIN in init.cpp).
+if ((ARCH STREQUAL "mips" OR ARCH STREQUAL "mips64") AND
+        EXISTS ${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp)
+    target_sources(mod PRIVATE
+            ${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp
+    )
+    target_compile_definitions(mod PRIVATE ASTIA_DEVFS_BUILTIN=1)
+endif ()
+

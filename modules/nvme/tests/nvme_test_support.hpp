@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/dev/pci_irq.hpp>
 #include <astia/hw/pci.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/dma_buffer.hpp>
@@ -190,6 +191,14 @@ namespace astia::hw {
         return true;
     }
 }
+
+namespace astia::dev {
+    // Host tests never route a real PCI interrupt: the controller sees no
+    // source and stays on its direct/polling path.
+    irq* pci_irq_for(astia::hw::pci_device&) {
+        return nullptr;
+    }
+} // namespace astia::dev
 
 namespace astia::log::detail {
     void prefix(record_builder&, level, const char*, u32) {}
