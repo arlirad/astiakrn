@@ -865,6 +865,60 @@ static void fork_check(void) {
         astia_exit(0x16);
 }
 
+/* Non-fault signal delivery: this handler is entered from the syscall exit
+ * path (the kill below), not from a fault vector.  The return image must put
+ * the handler in problem state with interrupts open, so a syscall from
+ * inside the handler has to work, and the handler returning through the
+ * restorer (sigreturn) has to resume the interrupted kill().  The restorer
+ * needs the context pointer the kernel passed to the handler; with
+ * ASTIA_SA_SIGINFO it arrives as the third argument. */
+static volatile int          usr1_delivered;
+static volatile unsigned long usr1_context;
+
+static void usr1_handler(int32_t signo, astia_siginfo_t* info, void* context) {
+    if (signo != 10 || info == 0 || context == 0)
+        astia_exit(0x80);
+
+    usr1_context = (unsigned long) context;
+
+    if (astia_getpid() != init_pid)
+        astia_exit(0x81);
+
+    static const char line[] = "ppc32: syscall-exit signal handler syscall ok\n";
+
+    if (say(line, sizeof line - 1) < 0)
+        astia_exit(0x82);
+
+    usr1_delivered = 1;
+}
+
+__attribute__((noreturn)) static void usr1_restorer(void) {
+    astia_raw6(SYS_SIGRETURN, usr1_context, 0, 0, 0, 0, 0);
+    for (;;)
+        ;
+}
+
+static void syscall_signal_check(void) {
+    astia_sigaction_t action = {0};
+    action.handler  = (uintptr_t) usr1_handler;
+    action.flags    = ASTIA_SA_SIGINFO;
+    action.restorer = (uintptr_t) usr1_restorer;
+
+    if (astia_sigaction(10 /* SIGUSR1 */, &action, 0) < 0)
+        astia_exit(0x83);
+
+    if (astia_kill(astia_getpid(), 10) < 0)
+        astia_exit(0x84);
+
+    if (!usr1_delivered)
+        astia_exit(0x85);
+
+    static const char line[] = "ppc32: syscall-exit signal returned\n";
+
+    if (say(line, sizeof line - 1) < 0)
+        astia_exit(0x86);
+}
+
 void init_main(unsigned long* initial_stack) {
     const unsigned long argc = initial_stack[0];
     static const char greeting[] = "hello from ppc32 init\n";
@@ -916,6 +970,8 @@ void init_main(unsigned long* initial_stack) {
     sign_extension_check(ring);
 
 #if WITH_SIGNAL_HANDLER
+    syscall_signal_check();
+
     crash_with_bad_access();
 
     /* The handler exits; reaching this means delivery failed. */
@@ -953,9 +1009,11 @@ compile=(
 clang "${compile[@]}" -c "$work/init.S" -o "$work/init_start.o"
 
 # One QEMU boot per case: the same fixture built with or without a SIGSEGV
-# handler.  $3 is the termination line, $4 an optional extra line.
+# handler.  $3 is the termination line; any further arguments are extra
+# patterns the serial log must contain.
 run_case() {
-    local name="$1" handler="$2" expected="$3" extra="${4:-}"
+    local name="$1" handler="$2" expected="$3"
+    shift 3
     local case_dir="$work/case-$name"
 
     mkdir -p "$case_dir/root/sbin" "$case_dir/root/dev" "$case_dir/root/tmp"
@@ -1013,9 +1071,10 @@ run_case() {
     port_require_pattern 'ppc32: negative syscall argument sign-extended'
     port_require_pattern "$expected"
 
-    if [[ -n "$extra" ]]; then
+    local extra
+    for extra in "$@"; do
         port_require_pattern "$extra"
-    fi
+    done
 
     port_reject_pattern 'fault: exception='
     port_reject_pattern 'user context entry not implemented'
@@ -1023,8 +1082,13 @@ run_case() {
 }
 
 # Case 1: an installed SIGSEGV handler runs in user mode, writes its own line
-# through the ring and exits with a status only it can produce.
-run_case handler 1 'init exited pid=1 status=16896' 'ppc32: SIGSEGV handler ran'
+# through the ring and exits with a status only it can produce.  Before that,
+# a SIGUSR1 delivered at syscall exit runs its handler in user mode (the
+# handler makes syscalls) and returns through sigreturn into the interrupted
+# flow.
+run_case handler 1 'init exited pid=1 status=16896' 'ppc32: SIGSEGV handler ran' \
+    'ppc32: syscall-exit signal handler syscall ok' \
+    'ppc32: syscall-exit signal returned'
 
 # Case 2: no handler, and the crash uses an unmapped stack pointer, so the
 # kernel must have switched stacks before the default SIGSEGV action
