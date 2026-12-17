@@ -505,14 +505,6 @@ namespace astia::arch {
         return 0;
     }
 
-    bool register_user_fault_handler(user_fault_handler) {
-        return false;
-    }
-
-    bool register_user_fault_signal_handler(user_fault_signal_handler) {
-        return false;
-    }
-
     // ---- Timer -----------------------------------------------------------
 
     u64 timer_ticks() {
