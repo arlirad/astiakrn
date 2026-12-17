@@ -266,15 +266,26 @@ extern "C" void astia_init_trace(const char* name, int status) {
         console_putchar(*name++);
     }
 
-    if (status < 0) {
-        console_putchar('?');
-    }
-    else if (status == 0) {
+    if (status == 0) {
         console_putchar(' ');
         console_putchar('F');
         console_putchar('A');
         console_putchar('I');
         console_putchar('L');
+    }
+    else if (status != 1) {
+        const astia::u32 code = static_cast<astia::u32>(status);
+
+        console_putchar(' ');
+        console_putchar('=');
+
+        for (astia::u32 index = 0; index < 8; ++index) {
+            const astia::u32 shift = (7 - index) * 4;
+            const astia::u32 digit = (code >> shift) & 0xf;
+
+            console_putchar(
+                static_cast<char>(digit < 10 ? '0' + digit : 'a' + (digit - 10)));
+        }
     }
 
     console_putchar(']');

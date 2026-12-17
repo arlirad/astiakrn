@@ -1,7 +1,10 @@
 #include <astia/arch/page_map.hpp>
+#include <astia/hw/uart16550.hpp>
 #include <astia/init.hpp>
 #include <astia/mm/heap.hpp>
 
+#include "../../dev/console.hpp"
+#include "board.hpp"
 #include "boot_state.hpp"
 
 // Generic init steps the RISC-V port must register: the boot information
@@ -37,6 +40,32 @@ namespace astia::boot::riscv64::virt::early {
         co_return astia::error_t::enone;
     }
 
+    namespace {
+        /// Diagnostic console over the NS16550A MMIO block for platforms
+        /// whose serial port is not exposed as a 16550 tty driver.
+        class uart_console_backend final : public astia::dev::console_backend {
+            public:
+            bool write_byte(astia::u8 byte) override {
+                const char text[2]{static_cast<char>(byte), '\0'};
+
+                console_.write(text);
+
+                return true;
+            }
+
+            private:
+            astia::hw::uart16550 console_{astia::plat::riscv64_virt::uart_base};
+        };
+
+        uart_console_backend console_backend;
+    } // namespace
+
+    core::task<void> step_console_tty(init::context&) {
+        co_return astia::dev::serial_console_init(&console_backend)
+            ? astia::error_t::enone
+            : astia::error_t::eio;
+    }
+
     core::task<void> step_smp(init::context&) {
         // Single-hart bring-up: the other harts are parked in the entry stub.
         co_return astia::error_t::enone;
@@ -55,3 +84,5 @@ ASTIA_INIT_STEP(devices, interrupts, astia::boot::riscv64::virt::early::step_int
                 "paging")
 ASTIA_INIT_STEP(devices, smp, astia::boot::riscv64::virt::early::step_smp, "boot_info",
                 "interrupts")
+ASTIA_INIT_STEP(devices, console_tty, astia::boot::riscv64::virt::early::step_console_tty,
+                "fs", "interrupts")
