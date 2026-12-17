@@ -20,7 +20,6 @@
 #include <new>
 
 namespace astia::proc {
-    extern "C" void astia_init_trace(const char*, int) __attribute__((weak));
     namespace {
         process* kernel = nullptr;
         thread*  current[arch::platform::max_cpu_count]{};
@@ -130,26 +129,12 @@ namespace astia::proc {
         registry = ::new (registry_storage) process_registry;
 
         auto kernel_ref = mm::share<process>(pid_t{}, pid_t{}, "kernel");
-        if (!kernel_ref) {
-            if (astia_init_trace != nullptr)
-                astia_init_trace("proc:share-process", 0);
-
+        if (!kernel_ref)
             return false;
-        }
 
         kernel = kernel_ref.get();
 
-        const bool inserted = registry->insert(0, 0, kernel_ref);
-
-        if (!inserted && astia_init_trace != nullptr)
-            astia_init_trace("proc:registry-insert", 0);
-
-        const bool streams = inserted && kernel->install_standard_streams();
-
-        if (!streams && astia_init_trace != nullptr)
-            astia_init_trace("proc:standard-streams", 0);
-
-        if (!inserted || !streams) {
+        if (!registry->insert(0, 0, kernel_ref) || !kernel->install_standard_streams()) {
             mm::shptr<process> removed;
 
             (void) registry->remove(0, removed);
@@ -162,9 +147,6 @@ namespace astia::proc {
         auto bootstrap = mm::share<thread>(kernel, allocate_tid());
 
         if (!bootstrap || !kernel->add_thread(bootstrap)) {
-            if (astia_init_trace != nullptr)
-                astia_init_trace("proc:share-thread", 0);
-
             mm::shptr<process> removed;
 
             (void) registry->remove(0, removed);
@@ -293,8 +275,6 @@ namespace astia::proc {
         });
     }
 
-    extern "C" void astia_init_trace(const char*, int) __attribute__((weak));
-
     core::task<mm::shptr<process>> spawnve(process* parent, mm::shptr<fs::open_file> file,
                                            usz length, char* const argv[],
                                            char* const envp[]) {
@@ -317,27 +297,15 @@ namespace astia::proc {
 
         auto loaded = co_await child->load_user_file_async(*parent, file, length, &entry);
 
-        if (!loaded || !loaded.value) {
-            if (astia_init_trace != nullptr)
-                astia_init_trace("spawn:load",
-                                 loaded ? 2 : static_cast<int>(loaded.error));
-
+        if (!loaded || !loaded.value)
             co_return loaded.error == error_t::enone ? error_t::einval : loaded.error;
-        }
 
-        if (!register_process(child)) {
-            if (astia_init_trace != nullptr)
-                astia_init_trace("spawn:register", 0);
-
+        if (!register_process(child))
             co_return error_t::eagain;
-        }
 
         if (!child->create_user_thread(entry, argv, envp)) {
             (void) unregister_process(child.get());
             parent->wake_waiters();
-
-            if (astia_init_trace != nullptr)
-                astia_init_trace("spawn:thread", 0);
 
             co_return error_t::eagain;
         }

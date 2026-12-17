@@ -205,8 +205,6 @@ namespace astia::init {
         }
     } // namespace
 
-    extern "C" void astia_init_trace(const char* name, int status) __attribute__((weak));
-
     namespace {
         core::task<void> run_plan(const step* first, const step* last, context& ctx,
                                   phase_filter filter) {
