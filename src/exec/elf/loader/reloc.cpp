@@ -939,6 +939,9 @@ namespace astia::elf::loader {
                     case r_riscv_relax:
                     case r_riscv_align:
                         break;
+                    case r_riscv_64:
+                        write_u64(reinterpret_cast<u8*>(p), s + static_cast<u64>(a));
+                        break;
                     case r_riscv_32: {
                         const u64 value = s + static_cast<u64>(a);
                         if (value > 0xffffffffull)
@@ -947,7 +950,6 @@ namespace astia::elf::loader {
                         write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(value));
                         break;
                     }
-                    case r_riscv_64:
                         write_u64(reinterpret_cast<u8*>(p), s + static_cast<u64>(a));
                         break;
                     case r_riscv_32_pcrel: {
@@ -1028,15 +1030,28 @@ namespace astia::elf::loader {
                                 const u8* entry = entries + j * entry_size;
 
                                 const u32 e_offset = read_u32_bytes(entry);
-                                const u32 e_info   = read_u32_bytes(entry + 4);
+                                const u64 e_info =
+                                    sizeof(elf_rela) == sizeof(elf64_rela)
+                                        ? read_u64_bytes(entry + __builtin_offsetof(
+                                                                     elf_rela, r_info))
+                                        : read_u32_bytes(entry + __builtin_offsetof(
+                                                                     elf_rela, r_info));
 
                                 if (r_type(e_info) != r_riscv_pcrel_hi20 ||
                                     e_offset != label_offset)
                                     continue;
 
-                                const i32 e_addend =
-                                    is_rela ? static_cast<i32>(read_u32_bytes(entry + 8))
-                                            : 0;
+                                i64 e_addend = 0;
+
+                                if (is_rela) {
+                                    const u8* addend =
+                                        entry + __builtin_offsetof(elf_rela, r_addend);
+
+                                    e_addend =
+                                        sizeof(elf_rela) == sizeof(elf64_rela)
+                                            ? static_cast<i64>(read_u64_bytes(addend))
+                                            : static_cast<i32>(read_u32_bytes(addend));
+                                }
 
                                 u64 hi_s = 0;
 
