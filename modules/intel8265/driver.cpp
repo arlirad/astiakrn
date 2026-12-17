@@ -285,7 +285,10 @@ namespace astia::intel8265 {
         log_device_state("runtime alive");
         log_scd_state("runtime alive");
 
-        if (parsed.paging_size != 0) (void) send_paging(parsed.runtime, parsed.paging_size);
+        if (parsed.paging_size != 0)
+            (void) send_paging(parsed.runtime, parsed.paging_size);
+
+        (void) send_mvm_command(hcmd_shared_mem, group_shared_mem, span<const u8>());
 
         {
             u8 mvm_command[32];
@@ -757,7 +760,7 @@ namespace astia::intel8265 {
 
         span<u8> host;
 
-        u64      device = 0;
+        u64 device = 0;
 
         if (!_rx_dma.region(paging_region, total, host, device))
             return false;
