@@ -105,6 +105,7 @@ namespace astia::ahci {
             return false;
 
         const u16 words_per_sector = words[106];
+
         if ((words_per_sector & (1u << 14)) != 0 &&
             (words_per_sector & (1u << 15)) == 0 &&
             (words_per_sector & (1u << 12)) != 0) {
@@ -128,13 +129,16 @@ namespace astia::ahci {
 
     inline void identify_serial_of(const u16* words, char (&serial)[21]) {
         for (u32 index = 0; index < 10; ++index) {
-            const u16 word        = words[10 + index];
+            const u16 word = words[10 + index];
+
             serial[index * 2]     = static_cast<char>(word >> 8);
             serial[index * 2 + 1] = static_cast<char>(word & 0xff);
         }
 
         serial[20] = '\0';
-        for (u32 index = 19; index != 0 && serial[index] == ' '; --index)
+
+        for (u32 index = 19; index != 0 && serial[index] == ' '; --index) {
             serial[index] = '\0';
+        }
     }
 } // namespace astia::ahci

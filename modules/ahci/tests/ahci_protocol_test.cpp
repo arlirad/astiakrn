@@ -16,19 +16,24 @@ int main() {
     assert((port_cmd_st & port_cmd_fre) == 0);
 
     std::uint16_t identify[256]{};
+
     identify[100] = 0x5678;
     identify[101] = 0x1234;
     identify[102] = 0x0000;
     identify[103] = 0x0001;
 
     identify_geometry geometry{};
+
     assert(identify_geometry_of(identify, geometry));
     assert(geometry.sectors == 0x0001000012345678ULL);
     assert(geometry.sector_size == 512);
 
-    for (unsigned index = 0; index < 10; ++index)
+    for (unsigned index = 0; index < 10; ++index) {
         identify[10 + index] = static_cast<std::uint16_t>(('A' << 8) | '0');
+    }
+
     char serial[21]{};
+
     identify_serial_of(identify, serial);
     assert(serial[0] == 'A' && serial[1] == '0' && serial[18] == 'A' &&
            serial[19] == '0' && serial[20] == '\0');
@@ -36,6 +41,7 @@ int main() {
     identify[106] = (1u << 14) | (1u << 12);
     identify[117] = 256;
     identify[118] = 0;
+
     assert(identify_geometry_of(identify, geometry));
     assert(geometry.sector_size == 512);
 
@@ -45,6 +51,7 @@ int main() {
     identify[103] = 0;
     identify[60]  = 0x1000;
     identify[61]  = 0;
+
     assert(identify_geometry_of(identify, geometry));
     assert(geometry.sectors == 0x1000);
 

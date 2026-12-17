@@ -36,6 +36,7 @@ namespace {
             auto* controller = new ahci_controller;
             if (controller == nullptr || !controller->probe(*pci)) {
                 delete controller;
+
                 co_return -ENODEV;
             }
 
@@ -43,6 +44,7 @@ namespace {
                                                       controller->sector_size());
             if (!block) {
                 delete controller;
+
                 co_return -ENOMEM;
             }
 
@@ -50,6 +52,7 @@ namespace {
             auto file = astia::dev::make_device_file(device, owner());
             if (!file) {
                 delete controller;
+
                 co_return -ENOMEM;
             }
 
@@ -57,6 +60,7 @@ namespace {
             if (!astia::core::name::name_number_increment(path, sizeof path,
                                                           "/dev/ahci%")) {
                 delete controller;
+
                 co_return -ENOMEM;
             }
 
@@ -69,6 +73,7 @@ namespace {
             astia::fs::device_node_handle handle{};
             if (astia::fs::register_device_node(node, handle) < 0) {
                 delete controller;
+
                 co_return -ENODEV;
             }
 
@@ -135,6 +140,7 @@ namespace {
 
 astia::core::task<void> module_main() {
     astia::hw::driver_handle handle{};
+
     co_return astia::hw::drivers().register_driver(
         driver, handle, astia::hw::kernel_owner,
         astia::hw::driver_resource_mmio | astia::hw::driver_resource_dma |
