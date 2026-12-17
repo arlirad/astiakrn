@@ -100,16 +100,22 @@ if (NOT CMAKE_BUILD_TYPE)
 endif ()
 
 # Architecture selection
-set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, armv7, i686, mips, mips64, ppc, ppc64, riscv64, sparc")
-set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 armv7 i686 mips mips64 ppc ppc64 riscv64 sparc)
+set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, armv7, i686, mips, mips64, ppc, ppc64, riscv64, sparc, sparc64")
+set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 armv7 i686 mips mips64 ppc ppc64 riscv64 sparc sparc64)
 
 # Platform/Boot selection (can be overridden)
-set(PLATFORM "virt" CACHE STRING "Target platform: virt, pc, e500, pseries, sun4m")
-set_property(CACHE PLATFORM PROPERTY STRINGS virt pc e500 pseries sun4m)
-set(BOOT "virt" CACHE STRING "Target boot: virt, pc, pseries, sun4m")
-set_property(CACHE BOOT PROPERTY STRINGS virt pc pseries sun4m)
+set(PLATFORM "virt" CACHE STRING "Target platform: virt, pc, e500, pseries, sun4m, sun4u")
+set_property(CACHE PLATFORM PROPERTY STRINGS virt pc e500 pseries sun4m sun4u)
+set(BOOT "virt" CACHE STRING "Target boot: virt, pc, pseries, sun4m, sun4u")
+set_property(CACHE BOOT PROPERTY STRINGS virt pc pseries sun4m sun4u)
 
-if (ARCH STREQUAL "ppc64")
+if (ARCH STREQUAL "sparc64")
+    if (NOT PLATFORM STREQUAL "sun4u" OR NOT BOOT STREQUAL "sun4u")
+        message(FATAL_ERROR
+                "Unsupported SPARC64 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
+                "the supported SPARC64 target is ARCH=sparc64, PLATFORM=sun4u, BOOT=sun4u")
+    endif ()
+elseif (ARCH STREQUAL "ppc64")
     if (NOT PLATFORM STREQUAL "pseries" OR NOT BOOT STREQUAL "pseries")
         message(FATAL_ERROR
                 "Unsupported ppc64 kernel target (ARCH=${ARCH}, PLATFORM=${PLATFORM}, BOOT=${BOOT}); "
