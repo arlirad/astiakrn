@@ -408,22 +408,34 @@ namespace {
     }
 } // namespace
 
-// Last in the file: configure() resets the heap and init() then fails, so
-// nothing after it could rely on a ready heap.
+// Runs in a child process: configure() resets the global heap and init()
+// then fails, so the parent must keep its own ready heap untouched.
 ASTIA_TEST(heap_failed_mapping_rolls_back_and_stays_unpublished) {
     init_frames();
 
-    failing_map_calls  = 0;
-    rollback_unmaps    = 0;
-    mapped_frame_count = 0;
+    const pid_t child = fork();
 
-    astia::mm::heap::configure(region, sizeof(region), failing_map, counting_unmap);
+    ASTIA_CHECK(child >= 0);
 
-    ASTIA_CHECK(!astia::mm::heap::init());
-    ASTIA_CHECK(!astia::mm::heap::ready());
-    // Three attempts: two installed, the third refused.
-    ASTIA_CHECK(failing_map_calls == 3);
-    // The two installed pages are unwound and their frames released.
-    ASTIA_CHECK(rollback_unmaps == 2);
-    ASTIA_CHECK(mapped_frame_count == 0);
+    if (child == 0) {
+        failing_map_calls  = 0;
+        rollback_unmaps    = 0;
+        mapped_frame_count = 0;
+
+        astia::mm::heap::configure(region, sizeof(region), failing_map, counting_unmap);
+
+        const bool ok = !astia::mm::heap::init() && !astia::mm::heap::ready() &&
+                        // Three attempts: two installed, the third refused.
+                        failing_map_calls == 3 &&
+                        // The two installed pages are unwound and released.
+                        rollback_unmaps == 2 && mapped_frame_count == 0;
+
+        _exit(ok ? 0 : 1);
+    }
+
+    int status = 0;
+
+    ASTIA_CHECK(waitpid(child, &status, 0) == child);
+    ASTIA_CHECK(WIFEXITED(status));
+    ASTIA_CHECK(WEXITSTATUS(status) == 0);
 }
