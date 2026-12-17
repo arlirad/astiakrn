@@ -141,9 +141,8 @@ namespace astia::arch {
     }
 
     u64 user_resume_flags() {
-        // User mode (KSU=10), 64-bit user addressing (UX, n64 instructions),
-        // interrupts open, EXL clear.
-        return 0x20000031;
+        // EXL stays set: ERET clears it and enters user mode.
+        return mips::cp0::status_user_entry;
     }
 
     u64 user_context::stack_pointer() const noexcept {

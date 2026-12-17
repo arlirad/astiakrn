@@ -36,6 +36,14 @@ namespace astia::arch::mips::cp0 {
     inline constexpr u32 status_im_mask          = 0xffu << 8;
     inline constexpr u32 status_bev              = 1u << 22;
     inline constexpr u32 status_cu0              = 1u << 28;
+    inline constexpr u32 status_cu1              = 1u << 29;
+
+    // Pre-ERET Status that enters user mode: EXL stays set so the KSU change
+    // only takes effect when ERET clears it (writing KSU=user with EXL clear
+    // would switch mode on the next instruction, in kernel code), 64-bit user
+    // addressing for n64, userspace FPU, interrupts open.
+    inline constexpr u32 status_user_entry =
+        status_exl | status_cu1 | status_ux | status_ksu_user | status_interrupt_enable;
 
     constexpr u32 status_im(u32 line) {
         return 1u << (8 + line);

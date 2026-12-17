@@ -538,7 +538,9 @@ namespace astia::arch::mips {
         // the ASID still held in EntryHi from the interrupted context: the
         // 1024-entry L1 index aliases KSEG2 with high USEG addresses, so
         // walking the user table first would find the wrong PTE.
-        if (address32 >= kseg2_start || asid == 0)
+        const bool user_fault = address32 < kseg2_start && asid != 0;
+
+        if (!user_fault)
             entry = kernel_map_entry;
         else
             entry = static_cast<map_entry*>(asids.owner(asid));
@@ -574,7 +576,10 @@ namespace astia::arch::mips {
                 return true;
             }
 
-            entry = entry->parent;
+            // A user fault must never resolve through the kernel map: the
+            // L1 index aliases USEG with KSEG2, so a parent walk could install
+            // a kernel PTE for a user address.
+            entry = user_fault ? nullptr : entry->parent;
         }
 
         return false;
