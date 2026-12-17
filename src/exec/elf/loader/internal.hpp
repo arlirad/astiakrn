@@ -138,6 +138,15 @@ namespace astia::elf::loader::detail {
     inline constexpr i64 dt_relasz  = 8;
     inline constexpr i64 dt_relaent = 9;
 
+    inline constexpr u32 r_ppc64_none        = 0;
+    inline constexpr u32 r_ppc64_rel24       = 10;
+    inline constexpr u32 r_ppc64_addr64      = 38;
+    inline constexpr u32 r_ppc64_toc16_lo    = 49;
+    inline constexpr u32 r_ppc64_toc16_ha    = 51;
+    inline constexpr u32 r_ppc64_toc16_lo_ds = 52;
+    inline constexpr u32 r_ppc64_rel16_lo    = 250;
+    inline constexpr u32 r_ppc64_rel16_ha    = 251;
+
     inline constexpr u32 r_x86_64_none     = 0;
     inline constexpr u32 r_x86_64_64       = 1;
     inline constexpr u32 r_x86_64_pc32     = 2;
