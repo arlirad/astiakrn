@@ -133,6 +133,11 @@ __ppc64_syscall_entry:
     mfsrr1 0
     std 0, 144(1)
 
+    /* The C++ dispatcher addresses globals through the kernel TOC; the
+       interrupted user r2 is already saved at 16(1). */
+    lis 2, .TOC.@ha
+    addi 2, 2, .TOC.@l
+
     ld 3, 0(1)
     ld 4, 24(1)
     ld 5, 32(1)
