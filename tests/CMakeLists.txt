@@ -1463,6 +1463,17 @@ astia_add_host_test(astia_elf_mips_reloc_test
 target_compile_definitions(astia_elf_mips_reloc_test PRIVATE ASTIA_ELF_TEST_MIPS32=1)
 astia_add_test_label(astia_elf_mips_reloc_test "elf;mips;host;deterministic")
 
+# mips64: the same shared MIPS relocation code rebuilt for the N64 port, which
+# selects Elf64_Rel for SHT_REL instead of the RELA-only default.  The test
+# drives synthetic big-endian ELF64 ET_REL objects through load_relocatable.
+astia_add_host_test(astia_elf_mips64_reloc_test
+        elf_mips64_reloc_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/elf.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/loader/exec.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/loader/reloc.cpp
+)
+target_compile_definitions(astia_elf_mips64_reloc_test PRIVATE ASTIA_ELF_TEST_MIPS64=1)
+astia_add_test_label(astia_elf_mips64_reloc_test "elf;mips;host;deterministic")
 astia_add_arena_test(astia_tlb_pair_test
         tlb_pair_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/mips-common/tlb_pair.cpp

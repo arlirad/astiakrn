@@ -6,14 +6,17 @@
 // pick the port, but host tests build the shipping loader sources for a port
 // other than the one they run on: ASTIA_ELF_TEST_RISCV32 selects the RISC-V32
 // port on an x86_64 host so the shared RISC-V relocation code is testable.
-// ASTIA_ELF_TEST_MIPS32 and ASTIA_ELF_TEST_SPARC32 do the same for the MIPS
-// O32 and SPARC V8 ports.
+// ASTIA_ELF_TEST_MIPS32, ASTIA_ELF_TEST_MIPS64 and ASTIA_ELF_TEST_SPARC32 do
+// the same for the MIPS O32, MIPS N64 and SPARC V8 ports.
 #if defined(ASTIA_ELF_TEST_RISCV32)
 #define ASTIA_ELF_RISCV 1
 #define ASTIA_ELF_RISCV_XLEN 32
 #elif defined(ASTIA_ELF_TEST_MIPS32)
 #define ASTIA_ELF_MIPS 1
 #define ASTIA_ELF_MIPS_XLEN 32
+#elif defined(ASTIA_ELF_TEST_MIPS64)
+#define ASTIA_ELF_MIPS 1
+#define ASTIA_ELF_MIPS_XLEN 64
 #elif defined(ASTIA_ELF_TEST_SPARC32)
 #define ASTIA_ELF_SPARC 1
 #define ASTIA_ELF_SPARC_XLEN 32
@@ -307,6 +310,11 @@ namespace astia::elf::loader::detail {
         u64 st_size;
     };
 
+    struct elf64_rel {
+        u64 r_offset;
+        u64 r_info;
+    };
+
     struct elf64_rela {
         u64 r_offset;
         u64 r_info;
@@ -388,6 +396,7 @@ namespace astia::elf::loader::detail {
     static_assert(sizeof(elf64_phdr) == 56, "Elf64_Phdr layout");
     static_assert(sizeof(elf64_shdr) == 64, "Elf64_Shdr layout");
     static_assert(sizeof(elf64_sym) == 24, "Elf64_Sym layout");
+    static_assert(sizeof(elf64_rel) == 16, "Elf64_Rel layout");
     static_assert(sizeof(elf64_rela) == 24, "Elf64_Rela layout");
     static_assert(sizeof(elf64_dyn) == 16, "Elf64_Dyn layout");
     static_assert(sizeof(elf32_ehdr) == 52, "Elf32_Ehdr layout");
@@ -434,7 +443,13 @@ namespace astia::elf::loader::detail {
     using elf_phdr = elf64_phdr;
     using elf_shdr = elf64_shdr;
     using elf_sym  = elf64_sym;
-    using elf_rel  = elf64_rela;
+#if defined(ASTIA_ELF_MIPS) && ASTIA_ELF_MIPS_XLEN == 64
+    // MIPS64 N64 objects may carry SHT_REL entries (Elf64_Rel); every other
+    // 64-bit module ABI supported here is RELA-only.
+    using elf_rel = elf64_rel;
+#else
+    using elf_rel = elf64_rela;
+#endif
     using elf_rela = elf64_rela;
     using elf_dyn  = elf64_dyn;
 #endif
