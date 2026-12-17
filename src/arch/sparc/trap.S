@@ -59,15 +59,7 @@ __trap_table:
         .section .text, "ax"
         .align 4
 
-/*
- * User address policy (include/astia/arch/sparc/user_layout.hpp): user
- * mappings live in [image_base, address_limit).  The window handlers run
- * with traps disabled and cannot consult the policy, so the bounds are
- * repeated here; they only gate the user-window spill/fill paths, whose
- * addresses are ring-3 controlled.
- */
-        .equ USER_ADDRESS_FLOOR, 0x40000000
-        .equ USER_ADDRESS_LIMIT, 0x70000000
+        .include "window_spill.inc"
 
 /* One nesting level of the trap area: a 160-byte frame and 64 KiB of C stack. */
         .equ TRAP_NEST_SLICE, 0x10000
@@ -95,28 +87,20 @@ trap_common:
         /*
          * The trap window is the invalid one and its frame is already in
          * memory, so its registers are dead.  Stash the interrupted %g1
-         * there, compute the rotated WIM in %g1, spill the window below,
-         * and recover %g1 after the restore.  The window being spilled is
-         * stored before anything reads it back.
+         * there, compute the rotated WIM in %g1, push the window below onto
+         * the kernel spill LIFO, and recover %g1 after the restore.
          */
         mov     %g1, %l5
         sll     %l4, 7, %g1
         srl     %l4, 1, %l4
         or      %l4, %g1, %g1
+        mov     %g2, %l6
+        mov     %g3, %l7
         save
-        wr      %g1, %wim
-        nop
-        nop
-        nop
-        std     %l0, [%sp + 0x00]
-        std     %l2, [%sp + 0x08]
-        std     %l4, [%sp + 0x10]
-        std     %l6, [%sp + 0x18]
-        std     %i0, [%sp + 0x20]
-        std     %i2, [%sp + 0x28]
-        std     %i4, [%sp + 0x30]
-        std     %i6, [%sp + 0x38]
+        spill_push
         restore
+        mov     %l7, %g3
+        mov     %l6, %g2
         mov     %l5, %g1
 1:
 
@@ -346,33 +330,17 @@ trap_common:
         nop
         nop
         /*
-         * The refill below reads the window from [%i6] in the window RETT
-         * will enter (%i6 of this window is that window's %o6).  For a ring-3
-         * return that address is user controlled: keep it inside the user
-         * policy range so a bad stack cannot leak supervisor words.
+         * The refill pops the kernel-owned LIFO image of the window RETT
+         * will enter.  %l0/%l3 are dead here (both are reloaded from the
+         * frame below), so they carry %g2/%g3 across the pop.
          */
-        rd      %psr, %l6
-        andcc   %l6, 0x40, %g0   /* PSR.PS: set when trapped from supervisor */
-        bnz     5f
-        nop
-        sethi   %hi(USER_ADDRESS_FLOOR), %l6
-        cmp     %i6, %l6
-        blu     fill_fault
-        sethi   %hi(USER_ADDRESS_LIMIT), %l7
-        cmp     %i6, %l7
-        bgeu    fill_fault
-        nop
-5:
+        mov     %g2, %l0
+        mov     %g3, %l3
         restore
-        ldd     [%sp + 0x00], %l0
-        ldd     [%sp + 0x08], %l2
-        ldd     [%sp + 0x10], %l4
-        ldd     [%sp + 0x18], %l6
-        ldd     [%sp + 0x20], %i0
-        ldd     [%sp + 0x28], %i2
-        ldd     [%sp + 0x30], %i4
-        ldd     [%sp + 0x38], %i6
+        spill_pop
         save
+        mov     %l3, %g3
+        mov     %l0, %g2
 4:
         /*
          * Ring-3 TA return: install the interrupted user window's
@@ -445,16 +413,6 @@ trap_nest_overflow:
         or      %g2, %lo(trap_nest_message), %g2
 
 /*
- * The pre-RETT refill (and the window handlers in window.S) read a ring-3
- * window from the user's %sp.  Report an address outside the user range
- * instead of touching supervisor memory; this never returns.
- */
-fill_fault:
-        sethi   %hi(fill_fault_message), %g2
-        ba      astia_sparc_fatal_report
-        or      %g2, %lo(fill_fault_message), %g2
-
-/*
  * %g2 points at a NUL-terminated message.  Write it straight to the ESCC and
  * power the machine down.  This path never returns, so the interrupted
  * context's %g registers may be clobbered.
@@ -491,8 +449,6 @@ astia_sparc_fatal_report:
         .align 4
 trap_nest_message:
         .asciz "\nTRAP NEST OVERFLOW\n"
-fill_fault_message:
-        .asciz "\nWINDOW SPILL/FILL ADDRESS FAULT\n"
 
         .section .bss
         .align 64

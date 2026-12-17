@@ -3,70 +3,63 @@
  *
  * WIM keeps exactly one window invalid: the next window a SAVE would enter.
  * A window overflow trap therefore finds the trap window T invalid; the
- * handler enters T-1, spills it to its stack frame, and rotates WIM right so
- * T becomes valid and T-1 becomes the invalid window.  The window underflow
- * handler is the mirror: rotate WIM left, refill the saved window from the
- * stack, and return to re-execute the RESTORE.
+ * handler enters T-1, spills it, and rotates WIM right so T becomes valid and
+ * T-1 becomes the invalid window.  The window underflow handler is the
+ * mirror: rotate WIM left, refill the saved window, and return to re-execute
+ * the RESTORE.
  *
- * Every window's %o6 was seeded with a frame inside the stage stack by the
- * ring flush in start.S, so the spill areas never alias live frames.
+ * Spilled images never go to [%sp].  Ring 3 owns its %sp and the window words
+ * stored there, so the classic store/load through the spilled window's stack
+ * was a kernel write to, and a kernel read from, a user-chosen address once
+ * the ring wrapped past a user window.  Instead every image is pushed onto a
+ * kernel-owned LIFO and popped by the matching fill (context.hpp lays it out:
+ * one LIFO per window, depth at the slot base, images at +0x40).  The depth is
+ * the incarnation counter - a window can be spilled again before its next
+ * fill when the ring wraps inside one C call chain, and a single slot per
+ * window would lose the older image.
  *
- * A ring-3 window's fill area is its %sp, which user code controls.  The
- * fill handler therefore range-checks it against the user address policy
- * before copying: a bad address must not turn into a supervisor read into
- * the user register file.  The check cannot prove the page is mapped; an
- * in-range but unmapped stack is still fatal, which the kernel-owned spill
- * area in the roadmap would close.  The spill side cannot be classified the
- * same way (a trap from ring 3 may legitimately spill a window whose %sp is a
- * kernel stack), so it stays documented as an open issue instead of being
- * guessed at.
+ * The active LIFO is `active_spill_state`, a pointer maintained by
+ * context.S: it is the running context's own spill area, except while a
+ * freshly prepared context runs on the live ring, which keeps the previous
+ * state in the boot scratch.  start.S seeds the boot scratch during the ring
+ * flush.
  */
 
         .section .text, "ax"
         .align 4
 
-/*
- * User address policy (include/astia/arch/sparc/user_layout.hpp): user
- * mappings live in [image_base, address_limit).  The window handlers run
- * with traps disabled and cannot consult the policy, so the bounds are
- * repeated here.
- */
-        .equ USER_ADDRESS_FLOOR, 0x40000000
-        .equ USER_ADDRESS_LIMIT, 0x70000000
+        .include "window_spill.inc"
 
         .global wof_entry
 wof_entry:
         /*
-         * The trap window is the invalid one and its frame already lives in
-         * memory, so its own %l registers are dead.  Stash %g1 in %l4, put
-         * WIM in %g1, and enter the window to spill.
+         * The trap window is the invalid one, so its %l registers are dead
+         * (only %l1/%l2 carry PC/nPC).  Stash the interrupted globals we use,
+         * rotate WIM right, then enter and spill the window below.
          */
         mov     %g1, %l4
+        mov     %g2, %l5
+        mov     %g3, %l6
         rd      %wim, %g1
-        save
-        /* WIM = rotate right by one over the eight implemented windows. */
         sll     %g1, 7, %g2
         srl     %g1, 1, %g1
-        wr      %g2, %g1, %wim
-        nop
-        nop
-        nop
-        std     %l0, [%sp + 0x00]
-        std     %l2, [%sp + 0x08]
-        std     %l4, [%sp + 0x10]
-        std     %l6, [%sp + 0x18]
-        std     %i0, [%sp + 0x20]
-        std     %i2, [%sp + 0x28]
-        std     %i4, [%sp + 0x30]
-        std     %i6, [%sp + 0x38]
+        or      %g2, %g1, %g1
+        save
+        spill_push
         restore
+        mov     %l6, %g3
+        mov     %l5, %g2
         mov     %l4, %g1
         jmp     %l1
         rett    %l2
 
         .global wuf_entry
 wuf_entry:
-        /* WIM = rotate left by one over the eight implemented windows. */
+        /*
+         * The trap window is T-2, a dead callee frame, so its %l registers
+         * are scratch.  Rotate WIM left, enter the saved window, pop its
+         * image, and return to the RESTORE that will re-enter it.
+         */
         rd      %wim, %l3
         sll     %l3, 1, %l4
         srl     %l3, 7, %l5
@@ -74,49 +67,51 @@ wuf_entry:
         nop
         nop
         nop
-        /* Enter the window to refill. */
+        mov     %g2, %l6
+        mov     %g3, %l7
         restore
         restore
-        /*
-         * The fill reads the window from [%sp].  For a ring-3 window that is
-         * the user's %sp: reject an address outside the user range instead of
-         * copying supervisor memory into the user register file.  %l6/%l7 are
-         * loaded from the slot below, so they are scratch here.
-         */
-        rd      %psr, %l6
-        andcc   %l6, 0x40, %g0
-        bnz     1f
-        nop
-        sethi   %hi(USER_ADDRESS_FLOOR), %l6
-        cmp     %sp, %l6
-        blu     fill_fault
-        sethi   %hi(USER_ADDRESS_LIMIT), %l7
-        cmp     %sp, %l7
-        bgeu    fill_fault
-        nop
-1:
-        ldd     [%sp + 0x00], %l0
-        ldd     [%sp + 0x08], %l2
-        ldd     [%sp + 0x10], %l4
-        ldd     [%sp + 0x18], %l6
-        ldd     [%sp + 0x20], %i0
-        ldd     [%sp + 0x28], %i2
-        ldd     [%sp + 0x30], %i4
-        ldd     [%sp + 0x38], %i6
-        /* Return to the trap window. */
+        spill_pop
         save
         save
+        mov     %l7, %g3
+        mov     %l6, %g2
         jmp     %l1
         rett    %l2
 
-fill_fault:
-        sethi   %hi(fill_fault_message), %g2
+        .global astia_sparc_spill_overflow
+astia_sparc_spill_overflow:
+        sethi   %hi(spill_overflow_message), %g2
         ba      astia_sparc_fatal_report
-        or      %g2, %lo(fill_fault_message), %g2
+        or      %g2, %lo(spill_overflow_message), %g2
+
+        .global astia_sparc_spill_underflow
+astia_sparc_spill_underflow:
+        sethi   %hi(spill_underflow_message), %g2
+        ba      astia_sparc_fatal_report
+        or      %g2, %lo(spill_underflow_message), %g2
 
         .section .rodata
         .align 4
-fill_fault_message:
-        .asciz "\nWINDOW FILL ADDRESS FAULT\n"
+spill_overflow_message:
+        .asciz "\nWINDOW SPILL OVERFLOW\n"
+spill_underflow_message:
+        .asciz "\nWINDOW SPILL UNDERFLOW\n"
+
+        /*
+         * The active spill state: pointer to the running context's spill[0]
+         * (context.hpp layout) or to the boot scratch below.  context.S
+         * maintains it across switches; start.S points it here.
+         */
+        .section .bss
+        .align 8
+        .global active_spill_state
+active_spill_state:
+        .skip 4
+
+        .align 8
+        .global boot_spill_state
+boot_spill_state:
+        .skip 8 * SPILL_SLOT_STRIDE
 
         .section .note.GNU-stack,"",@progbits

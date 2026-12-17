@@ -31,6 +31,9 @@
 .equ CTX_WIM,        0x50
 .equ CTX_RING_SAVED, 0x54
 .equ CTX_RING,       0x58
+.equ CTX_SPILL,      600
+/* One window spill_slot is 4096 bytes; eight of them per context. */
+.equ SPILL_STATE_WORDS, 8192
 
         .section .text, "ax"
         .align 4
@@ -99,6 +102,70 @@ context_switch:
 
         mov     1, %g4
         st      %g4, [%g1 + CTX_RING_SAVED]
+
+        /*
+         * The active spill LIFO belongs to the live ring.  Migrate it into
+         * the outgoing context when it is not already there: the boot
+         * scratch before the first switch, or the scratch a freshly
+         * prepared context ran on.
+         */
+        sethi   %hi(active_spill_state), %g4
+        ld      [%g4 + %lo(active_spill_state)], %g5
+        add     %g1, CTX_SPILL, %g6
+        cmp     %g5, %g6
+        be      8f
+        nop
+        mov     %g5, %g7
+        mov     %g6, %g5
+        set     SPILL_STATE_WORDS, %g3
+1:
+        ld      [%g7], %g6
+        st      %g6, [%g5]
+        add     %g7, 4, %g7
+        add     %g5, 4, %g5
+        subcc   %g3, 1, %g3
+        bnz     1b
+        nop
+8:
+        /*
+         * The incoming context's spill state becomes active when it restores
+         * a captured ring.  A freshly prepared context keeps the live ring
+         * (the single-window path below writes no WIM), so it keeps the live
+         * spill state, moved to the boot scratch if needed.
+         */
+        ld      [%g2 + CTX_RING_SAVED], %g5
+        cmp     %g5, 0
+        be      9f
+        nop
+        add     %g2, CTX_SPILL, %g5
+        sethi   %hi(active_spill_state), %g4
+        st      %g5, [%g4 + %lo(active_spill_state)]
+        ba      10f
+        nop
+9:
+        sethi   %hi(boot_spill_state), %g6
+        or      %g6, %lo(boot_spill_state), %g6
+        sethi   %hi(active_spill_state), %g4
+        ld      [%g4 + %lo(active_spill_state)], %g5
+        cmp     %g5, %g6
+        be      10f
+        nop
+        mov     %g5, %g7
+        mov     %g6, %g5
+        set     SPILL_STATE_WORDS, %g3
+2:
+        ld      [%g7], %g4
+        st      %g4, [%g5]
+        add     %g7, 4, %g7
+        add     %g5, 4, %g5
+        subcc   %g3, 1, %g3
+        bnz     2b
+        nop
+        sethi   %hi(active_spill_state), %g4
+        sethi   %hi(boot_spill_state), %g5
+        or      %g5, %lo(boot_spill_state), %g5
+        st      %g5, [%g4 + %lo(active_spill_state)]
+10:
 
         /*
          * Restore `next` (%g2).  A context that has never been switched out
