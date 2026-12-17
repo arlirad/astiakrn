@@ -17,9 +17,13 @@ set(ASTIA_DEVFS_MODULE_BLOB ${CMAKE_CURRENT_BINARY_DIR}/devfs_resident_blob.cpp)
 if(EXISTS "${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp")
     set(ASTIA_DEVFS_MODULE_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/devfs_resident.o)
 
+    # The module is kernel code: compile it for the port's target, not the
+    # host (a bare-metal triple otherwise produces a host-arch object).
+    separate_arguments(_astia_mod_target_flags NATIVE_COMMAND "${CMAKE_CXX_FLAGS}")
     add_custom_command(
             OUTPUT ${ASTIA_DEVFS_MODULE_OBJECT}
             COMMAND ${CMAKE_CXX_COMPILER}
+                    ${_astia_mod_target_flags}
                     -std=c++20 -ffreestanding -fno-builtin -fno-pic -fno-pie
                     -fno-exceptions -fno-rtti -fno-threadsafe-statics
                     -fno-stack-protector -fno-omit-frame-pointer

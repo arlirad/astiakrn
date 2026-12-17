@@ -118,6 +118,24 @@ namespace astia::elf::loader {
                         else {
                             const u32 info = read_u32_bytes(entry + 4);
 
+                            // 32-bit x86 modules are REL with 32-bit
+                            // absolute/PC-relative words; the image lives
+                            // below 4 GiB on ILP32, so no code-model limit.
+                            if (v.eh->e_machine == em_i386) {
+                                switch (r_type(info)) {
+                                case r_386_none:
+                                case r_386_32:
+                                case r_386_pc32:
+                                    break;
+                                default:
+                                    return note(
+                                        diagnostic,
+                                        relocatable_problem::unsupported_relocation);
+                                }
+
+                                continue;
+                            }
+
                             switch (r_type(info)) {
                             case r_mips_none:
                             case r_mips_32:
