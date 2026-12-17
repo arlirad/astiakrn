@@ -163,7 +163,11 @@ namespace astia::wifi {
 
                     simulation_addresses(bssid, sta);
 
-                    if (!add_station(sta, 1))
+                    // Each association gets its own station address so the
+                    // station table can hold more than one.
+                    sta[5] = static_cast<u8>(0x10 + _station_count);
+
+                    if (!add_station(sta, static_cast<u8>(_station_count + 1)))
                         return false;
 
                     connected_ = true;
