@@ -1,5 +1,8 @@
 #include <astia/arch/entropy.hpp>
+#include <astia/arch/interrupt_frame.hpp>
+#include <astia/arch/interrupts.hpp>
 #include <astia/arch/platform.hpp>
+#include <astia/arch/tls.hpp>
 #include <astia/dbg/panic_report.hpp>
 
 // Miscellaneous MIPS64 port hooks: platform identity, entropy sources and the
@@ -71,5 +74,32 @@ namespace astia::arch {
     u64 panic_address_space_root() {
         // MIPS has no root-table register: address spaces are TLB ASIDs.
         return 0;
+    }
+
+    u64 tls_thread_pointer_offset() {
+        // Variant I with a 16-byte TCB header: the static TLS image starts at
+        // TP + 16 (CP0 UserLocal is the thread pointer).
+        return 16;
+    }
+
+    u64 interrupt_stack_pointer(const interrupt_frame* frame) {
+        return frame != nullptr ? frame->sp : 0;
+    }
+
+    namespace {
+        [[maybe_unused]] user_fault_handler        fault_handler        = nullptr;
+        [[maybe_unused]] user_fault_signal_handler fault_signal_handler = nullptr;
+    } // namespace
+
+    bool register_user_fault_handler(user_fault_handler handler) {
+        fault_handler = handler;
+
+        return true;
+    }
+
+    bool register_user_fault_signal_handler(user_fault_signal_handler handler) {
+        fault_signal_handler = handler;
+
+        return true;
     }
 } // namespace astia::arch
