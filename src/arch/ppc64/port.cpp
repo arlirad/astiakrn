@@ -478,9 +478,9 @@ namespace astia::arch {
 
         *image = user_image{};
 
-        image->gpr[1]  = user_stack_top;
-        image->gpr[3]  = argument0;
-        image->gpr[4]  = argument1;
+        image->gpr[1] = user_stack_top;
+        image->gpr[3] = argument0;
+        image->gpr[4] = argument1;
         // ELFv2 global entry: the startup code derives r2 (TOC) from r12.
         image->gpr[12] = entry;
         image->gpr[13] = fs_base;

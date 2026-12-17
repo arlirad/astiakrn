@@ -21,7 +21,7 @@ namespace astia::arch::ppc64 {
         inline static constexpr u64 ring_slot_span     = 0x000000010000ull;
         // Room for the TCB the PowerPC TLS ABI places 0x7000 bytes into the
         // static block, plus the self-pointer word the loader writes there.
-        inline static constexpr u64 tls_tcb_headroom   = 0x8000;
+        inline static constexpr u64 tls_tcb_headroom = 0x8000;
 
         static constexpr bool is_canonical(u64 address) {
             constexpr u64 low_mask = (u64{1} << virtual_address_bits) - 1;
