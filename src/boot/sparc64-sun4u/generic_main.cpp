@@ -15,6 +15,7 @@ namespace astia::boot::sparc64::sun4u {
 }
 extern "C" void       astia_sparc64_initialize_page_map();
 extern "C" void       astia_sparc64_adopt_windows();
+extern "C" void       astia_sparc64_seed_windows(astia::u64* out);
 extern "C" void       astia_sparc64_reset_window_state();
 extern "C" void       astia_sparc64_activate_tsb(astia::u64 d, astia::u64 i);
 extern "C" char       astia_sparc64_trap_table[];
@@ -110,6 +111,21 @@ extern "C" [[noreturn]] void astia_sparc64_early_main() {
 
     astia_sparc64_activate_tsb(tsb_register, tsb_register);
     astia_sparc64_reset_window_state();
+
+    // Seed every window with a valid %o6 before any C call chain can spill a
+    // window that was never saved: a zero %o6 faults unaligned on spill.
+    {
+        astia::u64 seed_o6[8]{};
+
+        astia_sparc64_seed_windows(seed_o6);
+
+        serial::write("window seed:");
+        for (astia::u32 index = 0; index < 8; ++index) {
+            serial::write(" ");
+            serial::write_hex(seed_o6[index], 16);
+        }
+        serial::write_line("");
+    }
 
     serial::write_line("ASTIA SPARC64 SUN4U GENERIC: mmu ready");
 

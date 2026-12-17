@@ -451,7 +451,8 @@ clean_window:
     clr   %o3
     clr   %o4
     clr   %o5
-    clr   %o6
+    /* %o6 is the window's stack pointer: clearing it makes any later spill
+       of this window store to [0 + 0x7ff], which traps unaligned. */
     clr   %o7
     clr   %l0
     clr   %l1
@@ -863,6 +864,49 @@ park:
  * Nested traps do not come here: they have already clobbered the shared
  * alternate globals, so the TBA second half parks them instead.
  */
+/*
+ * Seed every register window with a valid, biased %o6.
+ *
+ * A window whose %o6 is zero faults (TT 0x34) the moment it is spilled.
+ * Walk the whole ring once over a scratch stack so each window's %o6 points
+ * at mapped memory, and optionally report the eight values in `out`.
+ */
+    .globl astia_sparc64_seed_windows
+astia_sparc64_seed_windows:
+    mov   %sp, %g2              ! caller's stack pointer
+    mov   %o0, %g3              ! report array (globals survive window rotation)
+    sethi %hi(seed_stack_top), %g1
+    or    %g1, %lo(seed_stack_top), %g1
+    sub   %g1, 0x7ff, %g1
+    mov   %g1, %sp
+    save  %sp, -0x40, %sp
+    save  %sp, -0x40, %sp
+    save  %sp, -0x40, %sp
+    save  %sp, -0x40, %sp
+    save  %sp, -0x40, %sp
+    save  %sp, -0x40, %sp
+    save  %sp, -0x40, %sp
+    ! Record each window's %o6 while walking back: out[cwp] = %o6.
+    mov   8, %g4
+1:
+    rdpr  %cwp, %g5
+    brz,pn %g3, 2f
+    nop
+    sllx  %g5, 3, %g5
+    add   %g3, %g5, %g5
+    stx   %o6, [%g5]
+2:
+    deccc %g4
+    bz    3f
+    nop
+    restore %g0, %g0, %g0
+    ba    1b
+    nop
+3:
+    mov   %g2, %sp
+    retl
+    nop
+
 c_trap:
     /*
      * The ABI stack pointer carries the 2047 bias (%%sp is 1 mod 8), so the
@@ -1066,6 +1110,13 @@ nested_scratch:
     .globl syscall_image_storage
 syscall_image_storage:
     .space SYSCALL_IMAGE_SIZE
+
+    /* Scratch stack for the ring seed walk: eight windows with room for
+       their save areas. */
+    .balign 64
+seed_stack:
+    .space 0x1000
+seed_stack_top:
 
     .globl miss_debug
 miss_debug:
