@@ -144,8 +144,9 @@ namespace astia::arch {
         void install_slb_entry(root_table& root, segment& value) {
             u32 index = 0;
 
-            if (root.kernel)
+            if (root.kernel) {
                 index = slb_index_base + segment_index(root, value);
+            }
             else {
                 if (value.slb_index == 0) {
                     if (root.next_user_slb < 16)
@@ -477,8 +478,7 @@ namespace astia::arch {
     }
 
     bool page_map::unmap(vaddr_t virt) {
-        if (_root == 0 || htab_bits == 0 ||
-            (virt & (astia::mm::page_size - 1)) != 0)
+        if (_root == 0 || htab_bits == 0 || (virt & (astia::mm::page_size - 1)) != 0)
             return false;
 
         interrupt_spinlock_guard guard(global_lock);
@@ -492,7 +492,6 @@ namespace astia::arch {
 
         // PAPR H_REMOVE: R4 = flags (0), R5 = HPTE index.
         const u64 status = ppc64::hypercall(h_remove, 0, hpte_index, 0, 0);
-
         if (status != h_success)
             last_hash_status = status;
 
@@ -500,8 +499,7 @@ namespace astia::arch {
     }
 
     bool page_map::protect_4k(vaddr_t virt, page_flags flags) {
-        if (_root == 0 || htab_bits == 0 ||
-            (virt & (astia::mm::page_size - 1)) != 0)
+        if (_root == 0 || htab_bits == 0 || (virt & (astia::mm::page_size - 1)) != 0)
             return false;
 
         interrupt_spinlock_guard guard(global_lock);
@@ -516,8 +514,7 @@ namespace astia::arch {
         // Keep the RPN, M and the referenced/changed bits; replace only the
         // protection fields (WIMG, N and PP).
         const u64 new_r = (hpte_r & ~(hpte_r_wimg | hpte_r_n | hpte_r_pp)) |
-                          (hpte_r_for(0, flags) &
-                           (hpte_r_wimg | hpte_r_n | hpte_r_pp));
+                          (hpte_r_for(0, flags) & (hpte_r_wimg | hpte_r_n | hpte_r_pp));
 
         // PAPR H_PROTECT: R4 carries the new protection bits (its layout
         // mirrors the HPTE R word at documented positions), R5 = HPTE index.
