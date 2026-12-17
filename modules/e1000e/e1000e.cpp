@@ -9,7 +9,6 @@ static inline void cpu_relax_hint() {
 #endif
 }
 
-
 namespace {
     constexpr u32 tx_descriptor_bytes =
         astia::e1000e::tx_descriptor_count * sizeof(tx_descriptor);
