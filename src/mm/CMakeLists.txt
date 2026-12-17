@@ -20,3 +20,8 @@ target_include_directories(mm PUBLIC
 
 # mm is designed to be replaceable; keep minimal deps
 target_link_libraries(mm PUBLIC libcore)
+
+# Heap canary/self-read instrumentation during the MIPS64 corruption triage.
+if (ARCH STREQUAL "mips64" AND CMAKE_BUILD_TYPE STREQUAL "Debug")
+    target_compile_definitions(mm PRIVATE ASTIA_HEAP_DEBUG=1)
+endif ()
