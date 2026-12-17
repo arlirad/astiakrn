@@ -120,6 +120,43 @@ namespace astia::boot::pseries::early {
         astia::mm::heap::configure(reinterpret_cast<void*>(heap_base), heap_bytes,
                                    heap_map);
 
+        // Regression for the kernel-half gap: a child address space created
+        // before a kernel segment exists must still reach it after activation.
+        {
+            alignas(4096) static astia::u8 probe_page[4096];
+            constexpr astia::u64           probe_ea = 0x30000000; // fresh 256 MiB segment
+
+            astia::arch::page_map child =
+                astia::arch::page_map::create(astia::arch::kernel_page_map());
+
+            const bool mapped = astia::arch::kernel_page_map()->map_4k(
+                probe_ea, reinterpret_cast<astia::u64>(probe_page),
+                astia::arch::page_flags::present | astia::arch::page_flags::writable);
+
+            bool reachable = false;
+
+            if (mapped && child.valid()) {
+                // The mapping call also installed the SLB entry; drop it so the
+                // child's activation must propagate the segment itself.
+                asm volatile("slbie %0" : : "r"(probe_ea) : "memory");
+                asm volatile("isync" : : : "memory");
+
+                child.activate();
+
+                volatile astia::u64* probe =
+                    reinterpret_cast<volatile astia::u64*>(probe_ea);
+
+                probe[0]  = 0x5a5a5a5a;
+                reachable = probe[0] == 0x5a5a5a5a;
+
+                astia::arch::kernel_page_map()->activate();
+            }
+
+            astia::plat::pseries::console{0}.write_line(
+                reachable ? "ppc64-init: kernel-half child check=ok"
+                          : "ppc64-init: kernel-half child check=FAIL");
+        }
+
         co_return astia::error_t::enone;
     }
 
