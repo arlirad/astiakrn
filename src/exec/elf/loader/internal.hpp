@@ -22,6 +22,7 @@ namespace astia::elf::loader::detail {
     inline constexpr u16 em_arm     = 40;
     inline constexpr u16 em_x86_64  = 62;
     inline constexpr u16 em_aarch64 = 183;
+    inline constexpr u16 em_riscv   = 243;
 
 #if defined(__arm__)
     inline constexpr u16 em_native         = em_arm;
@@ -33,6 +34,11 @@ namespace astia::elf::loader::detail {
     inline constexpr u8  elfclass_native   = elfclass64;
     inline constexpr u32 r_native_none     = 0;    // R_AARCH64_NONE
     inline constexpr u32 r_native_relative = 1027; // R_AARCH64_RELATIVE
+#elif defined(__riscv)
+    inline constexpr u16 em_native         = em_riscv;
+    inline constexpr u8  elfclass_native   = __riscv_xlen == 32 ? elfclass32 : elfclass64;
+    inline constexpr u32 r_native_none     = 0; // R_RISCV_NONE
+    inline constexpr u32 r_native_relative = 3; // R_RISCV_RELATIVE
 #else
     inline constexpr u16 em_native         = em_x86_64;
     inline constexpr u8  elfclass_native   = elfclass64;
