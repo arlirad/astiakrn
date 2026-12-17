@@ -47,3 +47,26 @@ Known evidence:
 
 Working reference: aarch64 `context_prepare_fork`/syscall entry; riscv64 has a
 fork implementation on `riscv64-signal-context` @ `d9a779d6`.
+
+## Resolution
+
+The instrumentation above showed the `ra` slot is never corrupted: the image
+after capture, the local before return, and `frame->ra` after return all stay
+`0x400153d0`. The terminal AdEL is a *nested* exception: it is taken with
+EXL=1, so EPC keeps the user syscall EPC (`0x40013db8`, which reads as
+`jr $ra`) and `BadVAddr=9` is the kernel's fault address, not a user `ra`.
+
+The actual fault is exception-stack exhaustion. Every user exception ran on
+the single 16 KiB `__exception_stack`. Painting the free part of that stack
+before the `io_submit` dispatch and scanning it afterwards showed the syscall
+call chain reaching the stack bottom (`MIPS STACK LOW` ==
+`__exception_stack`) and beyond, into the `.bss` directly below it (process
+registry buckets, futex waiter entries). A later `scheduler::tick` then
+dereferenced a `shptr` whose control block had been overwritten by stack
+data; the bogus value varies with layout (`0x9`, `0x8807027e`, ...).
+
+Fix: user-mode exceptions now run on the current thread's 64 KiB kernel stack
+(`astia_mips_kernel_stack_top`, published by `cpu::set_kernel_stack`); the
+dedicated exception stack remains the early-boot fallback. Nested exceptions
+still keep the interrupted `$sp`. `hi`/`lo` are also captured and restored in
+the syscall image; `gp` still needs its exception-frame slot (astiakrn#349).

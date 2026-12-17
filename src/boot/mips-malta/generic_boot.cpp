@@ -20,9 +20,9 @@ using logs = astia::log::context<"boot">::child<"mips">;
 
 namespace astia::arch {
     void syscall_entry_capture(syscall_return&, const u64*, u64, u64, u64, const u64*,
-                               u64, u64);
+                               u64, u64, u64, u64);
     void syscall_entry_return(syscall_return&, u64*, u64&, u64&, u64&, u64*, u64&, u64&,
-                              i64);
+                              u64&, u64&, i64);
 }
 
 extern "C" astia::i64          astia_syscall_dispatch(astia::u64, astia::u64, astia::u64,
@@ -393,7 +393,8 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
         const u64 callee[8]    = {frame->s0, frame->s1, frame->s2, frame->s3,
                                   frame->s4, frame->s5, frame->s6, frame->s7};
         astia::arch::syscall_entry_capture(image, args, frame->epc, frame->status,
-                                           frame->sp, callee, frame->fp, frame->ra);
+                                           frame->sp, callee, frame->fp, frame->ra,
+                                           frame->hi, frame->lo);
         astia::plat::mips_malta::malta_console uart =
             astia::plat::mips_malta::malta_console::probe();
         uart.initialize();
@@ -421,9 +422,9 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
         u64 out_callee[8]{};
         u64 out_args[6]{};
         u64 epc = frame->epc, status = frame->status, sp = frame->sp, fp = frame->fp,
-            ra = frame->ra;
+            ra = frame->ra, hi = frame->hi, lo = frame->lo;
         astia::arch::syscall_entry_return(image, out_args, epc, status, sp, out_callee,
-                                          fp, ra, result);
+                                          fp, ra, hi, lo, result);
         uart.write("Y");
         frame->v0     = static_cast<u32>(out_args[0]);
         frame->v1     = 0;
@@ -440,6 +441,8 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
         frame->s5     = static_cast<u32>(out_callee[5]);
         frame->s6     = static_cast<u32>(out_callee[6]);
         frame->s7     = static_cast<u32>(out_callee[7]);
+        frame->hi     = static_cast<u32>(hi);
+        frame->lo     = static_cast<u32>(lo);
 
         return;
     }
