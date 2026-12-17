@@ -13,7 +13,6 @@
 #include "local_interrupts.hpp"
 #include "pl011.hpp"
 #include "psci.hpp"
-#include "smp.hpp"
 
 extern "C" char __vector_table[];
 
