@@ -50,9 +50,10 @@ namespace astia::arch {
 
         constexpr u64 satp_mode_sv39 = 8;
 
-        /// Top-level slots below 2 GiB are the private user half; the kernel
-        /// image and RAM live above them.
-        constexpr usz kernel_split_slot = 2;
+        /// Sv39 split: the low half (slots 0..255) is the kernel's identity
+        /// map and is shared with every child address space; the high half is
+        /// private user space.
+        constexpr usz kernel_split_slot = 256;
 
         struct table_arena {
             alignas(4096) u64 entries[table_capacity][table_entries]{};
@@ -394,7 +395,7 @@ namespace astia::arch {
             u64* source      = table_pointer(parent->root());
             u64* destination = table_pointer(frame);
 
-            for (usz slot = kernel_split_slot; slot < table_entries; ++slot) {
+            for (usz slot = 0; slot < kernel_split_slot; ++slot) {
                 if (!is_table(source[slot])) {
                     destination[slot] = source[slot];
 
@@ -483,11 +484,11 @@ namespace astia::arch {
     }
 
     bool page_map::slot_is_shared(usz slot) const {
-        return slot >= kernel_split_slot && _parent != nullptr;
+        return slot < kernel_split_slot && _parent != nullptr;
     }
 
     core::spinlock& page_map::table_lock(usz slot) {
-        if (slot >= kernel_split_slot)
+        if (slot < kernel_split_slot)
             return kernel_slot_lock;
 
         return _lock;

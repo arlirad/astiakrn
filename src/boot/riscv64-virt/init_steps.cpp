@@ -29,10 +29,10 @@ namespace astia::boot::riscv64::virt::early {
     }
 
     core::task<void> step_paging(init::context&) {
-        // Kernel-only high-half window (Sv39 slot 256), shared by every
-        // address space through page_map::create(parent); the physical frames
-        // come from the generic frame allocator.
-        constexpr astia::u64 heap_base  = 0xFFFFFFC000000000ULL;
+        // Kernel low-half window (Sv39 slot 64), shared by every address
+        // space through page_map::create(parent); the physical frames come
+        // from the generic frame allocator.
+        constexpr astia::u64 heap_base  = 0x0000001000000000ULL;
         constexpr astia::usz heap_bytes = 32_mib;
 
         astia::mm::heap::configure(reinterpret_cast<void*>(heap_base), heap_bytes,

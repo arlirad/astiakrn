@@ -123,6 +123,16 @@ namespace {
         }
 
         console.write_line("page-map: activating");
+
+        // PCIe ECAM: configuration space is plain device MMIO.
+        for (astia::u64 address = astia::arch::riscv64::virt_layout::pci_ecam_base;
+             address < astia::arch::riscv64::virt_layout::pci_ecam_base +
+                           astia::arch::riscv64::virt_layout::pci_ecam_size;
+             address += block_2m) {
+            if (!map->map_2m(address, address, device_flags))
+                return false;
+        }
+
         map->activate();
         console.write_line("page-map: activated");
 
@@ -172,6 +182,11 @@ namespace {
             if (cursor < end)
                 storage.memory.try_add(cursor, end - cursor,
                                        astia::mm::memory_type::usable);
+        }
+
+        if (info.initrd_end > info.initrd_start) {
+            storage.initrd.paddr = info.initrd_start;
+            storage.initrd.size  = info.initrd_end - info.initrd_start;
         }
 
         boot_info_storage = &storage;
@@ -334,6 +349,12 @@ extern "C" void riscv64_trap_dispatch(astia::u64 cause, astia::u64 epc, astia::u
     console.write_hex(frame != nullptr ? frame[1] : 0, 16);
     console.write(" sstatus=0x");
     console.write_hex(astia::arch::riscv64::csr::read_sstatus(), 16);
+    console.write(" satp=0x");
+    console.write_hex(astia::arch::riscv64::csr::read_satp(), 16);
+    console.write(" kroot=0x");
+    console.write_hex(astia::arch::kernel_page_map()->root(), 16);
+    console.write(" ecam=0x");
+    console.write_hex(astia::arch::kernel_page_map()->translate(0x30000000), 16);
     console.write_line("");
     console.write_line("ASTIA RISCV VIRT BOOT: EXCEPTION HALT");
 
