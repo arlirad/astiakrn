@@ -19,6 +19,10 @@
 
 #include <new>
 
+extern "C" {
+astia::u32 astia_proc_init_stage = 0;
+}
+
 namespace astia::proc {
     namespace {
         process* kernel = nullptr;
@@ -123,18 +127,26 @@ namespace astia::proc {
     }
 
     bool init() {
-        if (kernel != nullptr)
+        if (kernel != nullptr) {
+            astia_proc_init_stage = 1;
+
             return false;
+        }
 
         registry = ::new (registry_storage) process_registry;
 
         auto kernel_ref = mm::share<process>(pid_t{}, pid_t{}, "kernel");
-        if (!kernel_ref)
+        if (!kernel_ref) {
+            astia_proc_init_stage = 2;
+
             return false;
+        }
 
         kernel = kernel_ref.get();
 
         if (!registry->insert(0, 0, kernel_ref) || !kernel->install_standard_streams()) {
+            astia_proc_init_stage = 3;
+
             mm::shptr<process> removed;
 
             (void) registry->remove(0, removed);
@@ -147,6 +159,8 @@ namespace astia::proc {
         auto bootstrap = mm::share<thread>(kernel, allocate_tid());
 
         if (!bootstrap || !kernel->add_thread(bootstrap)) {
+            astia_proc_init_stage = 4;
+
             mm::shptr<process> removed;
 
             (void) registry->remove(0, removed);
