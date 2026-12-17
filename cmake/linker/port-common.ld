@@ -96,6 +96,15 @@ SECTIONS
         __kernel_symbol_table_end = .;
     } :data
 
+    /* C++ static constructors: _start runs them before any C++ code, and
+       namespace-scope objects with virtual functions need their vtables. */
+    .init_array : ALIGN(8)
+    {
+        __init_array_start = .;
+        KEEP(*(.init_array .init_array.*))
+        __init_array_end = .;
+    } :data
+
     .bss (NOLOAD) : ALIGN(16)
     {
         __bss_start = .;
