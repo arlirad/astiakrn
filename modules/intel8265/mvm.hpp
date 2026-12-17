@@ -217,6 +217,11 @@ namespace astia::intel8265 {
     /// Commands sent when the interface is started, through ADD_STA.
     span<const mvm_command_desc> mvm_interface_sequence();
 
+    /// Fill the payload for one captured step.  False when the payload is not
+    /// available (dynamic data such as PHY DB, MAC context or ADD_STA).
+    bool mvm_step_payload(const mvm_command_desc& step, u8* out, usz capacity,
+                          usz& length);
+
     /// One EDCA access category as the firmware expects it.
     struct ac_qos {
         u16 cw_min     = 0;
