@@ -157,10 +157,14 @@ always service, so `start.S` takes over the register file:
    (`1 << ((CWP - 1) mod 8)`).
 
 `window.S` implements the spill/fill pair: on overflow the handler enters
-the next window, stores it at its seeded stack address, and rotates `WIM`
-right; on underflow it rotates `WIM` left, reloads the window and returns to
-re-execute the `RESTORE`. On SPARC V8 a trap always advances CWP, so the
-trap window itself may be the invalid one - the handlers account for that.
+the next window, pushes its image onto the kernel-owned spill LIFO, and
+rotates `WIM` right; on underflow it rotates `WIM` left, pops the image,
+reloads the window and returns to re-execute the `RESTORE`. On SPARC V8 a
+trap always advances CWP, so the trap window itself may be the invalid one -
+the handlers account for that.  The LIFO lives in the thread context (one
+per-window stack with an incarnation depth), so a spill never stores through
+`%sp` and a fill never reads it - the ring-3-controlled stack is no longer a
+window spill area.
 
 ## SRMMU identity map
 
@@ -220,7 +224,8 @@ window registers (docs/sparc-v8-window-protocol.md section 5). The trap
 stack depth counter is still global, not per thread.
 
 The ragged edge of the ring is also why `start.S` seeds every window's `%o6`
-inside the stage stack: the spill handler writes each window at that address.
+inside the stage stack - those values are the real stack pointers a returning
+window needs - and seeds the boot spill LIFO with the flushed window images.
 
 ## Verification
 

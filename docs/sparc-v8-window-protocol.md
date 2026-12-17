@@ -126,16 +126,24 @@ is part of the saved image.  Freshly prepared contexts (first kernel entry,
 first user entry) have no captured ring and keep the single-window path.
 The counter of nested trap levels and the per-level trap stacks are not
 part of the context yet; a thread abandoned inside a trap keeps its slice.
+The spill LIFO above is part of the context, so a switched-out ring keeps
+its memory-resident windows.
 
-Port note (M4): the spill area of window `w` is `[%sp(w)]`, so for a user
-ring the memory-resident part of the chain lives on the user stack.  A trap
-can arrive with the page under a live `%sp` not mapped yet - the first touch
-of a lazily grown stack is exactly such a fault - and the overflow handler
-runs with traps disabled, so the spill cannot take a page fault.  The port
-therefore backs the whole stack VMA before a user thread runs (see
-`docs/sparc-sun4m-roadmap.md`, M4 state): the stack is the spill area, so
-it must be resident.  A spill whose `%sp` is outside the VMA is still
-fatal.
+Port note (M4): the classic spill area of window `w` is `[%sp(w)]`, so for
+a user ring the memory-resident part of the chain would live on the user
+stack - a store to a ring-3-chosen address on spill and a supervisor read
+from it on fill.  The sun4m port therefore stores every image in a
+kernel-owned LIFO instead: `context` carries one `spill_slot` per window
+(depth at +0, images at +0x40, 63 incarnations each), `active_spill_state`
+names the running one, and the spill handler, the underflow handler, the
+trap-entry normalization and the pre-RETT refill all push/pop it.  The
+depth is the incarnation counter, so a window spilled twice between fills
+keeps both images (a single slot per window would lose the older one).
+`context_switch` carries the LIFO with the ring: the boot scratch is
+migrated into the first switched-out context, a context that restores a
+captured ring activates its own spill area, and a freshly prepared context
+keeps the live ring's state.  Fills never read user memory, so a lazy or
+unmapped user stack is no longer a window-handler hazard.
 
 ## Sources
 
