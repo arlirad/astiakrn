@@ -96,6 +96,13 @@ extern "C" int astia_mips64_tlb_refill() {
 
     console.write("refill: unmapped va=0x");
     console.write_hex(bad, 16);
+    console.write(" epc=0x");
+    {
+        u64 epc = 0;
+
+        __asm__ volatile("dmfc0 %0, $14" : "=r"(epc));
+        console.write_hex(epc, 16);
+    }
     console.write_line("");
 
     console.write_line("ASTIA MIPS64 MALTA BOOT: REFILL HALT");
