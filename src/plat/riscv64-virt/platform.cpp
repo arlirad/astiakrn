@@ -1,14 +1,16 @@
+#include <astia/arch/interrupts.hpp>
 #include <astia/boot/framebuffer.hpp>
 #include <astia/dev/uart_platform.hpp>
 #include <astia/gfx/device.hpp>
 #include <astia/plat/firmware.hpp>
 
+#include "../../arch/riscv64/plic.hpp"
 #include "board.hpp"
 
 // QEMU virt exposes the console as an NS16550A MMIO block.  The generic 16550
 // driver speaks COM1 port I/O, so the platform pio_bus forwards the legacy
-// COM1 register window onto the MMIO block.  There is no UART interrupt line
-// wired yet; ACPI is absent on RISC-V virt.
+// COM1 register window onto the MMIO block.  The UART interrupt line is the
+// PLIC source enabled by plic::initialize() during early boot.
 namespace astia::dev {
     namespace {
         using namespace astia::plat::riscv64_virt;
@@ -65,9 +67,26 @@ namespace astia::dev {
         }
     } // namespace
 
-    constinit pio_bus  uart16550_platform_pio{nullptr, read8,   read16, read32,
+    constinit pio_bus uart16550_platform_pio{nullptr, read8,   read16, read32,
                                              write8,  write16, write32};
-    constinit irq_line uart16550_platform_irq{};
+
+    namespace {
+        bool uart_irq_claim(void* context, astia::dev::irq_handler handler) {
+            (void) context;
+
+            return astia::arch::register_irq_handler(
+                static_cast<u8>(astia::arch::riscv64::plic::uart_irq), handler);
+        }
+
+        bool uart_irq_unmask(void* context) {
+            (void) context;
+
+            // plic::initialize() already enabled the source for this hart.
+            return true;
+        }
+    } // namespace
+
+    constinit irq_line uart16550_platform_irq{nullptr, uart_irq_claim, uart_irq_unmask};
 } // namespace astia::dev
 
 namespace astia::gfx::detail {
