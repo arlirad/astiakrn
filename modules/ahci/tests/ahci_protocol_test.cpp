@@ -13,7 +13,9 @@ int main() {
     assert(port_offset(0, port_clb) == 0x100);
     assert(port_offset(3, port_ci) == 0x2b8);
     assert((ghc_ae & (1u << 31)) != 0);
+    assert((ghc_ie & (1u << 1)) != 0);
     assert((port_cmd_st & port_cmd_fre) == 0);
+    assert(sata_device_signature == 0x00000101);
 
     std::uint16_t identify[256]{};
 

@@ -32,6 +32,7 @@ namespace astia::ahci {
     constexpr u32 port_ci   = 0x38;
 
     constexpr u32 ghc_ae = 1u << 31;
+    constexpr u32 ghc_ie = 1u << 1;
 
     constexpr u32 port_cmd_st  = 1u << 0;
     constexpr u32 port_cmd_fre = 1u << 4;

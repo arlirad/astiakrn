@@ -39,6 +39,10 @@ class ahci_controller final {
         return _sector_size;
     }
 
+    astia::u8 port() const {
+        return _port;
+    }
+
     const char* serial() const {
         return _serial;
     }
