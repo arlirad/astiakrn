@@ -562,6 +562,13 @@ namespace astia::arch {
                 (static_cast<u32>(frame) & address_mask) | entry_present | entry_writable;
 
             mark_owned(static_cast<u32>(_root), slot);
+
+            // A kernel slot that did not exist when a child was created must
+            // reach that child's own root too (the hardware walk does not
+            // consult the parent): publish under the kernel-slot lock the
+            // guard above already holds.
+            if (is_kernel_slot(slot))
+                publish_kernel_entry_locked(slot, root[slot]);
         }
         else {
             if ((entry & entry_huge) != 0)
