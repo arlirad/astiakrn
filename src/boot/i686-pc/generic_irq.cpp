@@ -86,8 +86,28 @@ extern "C" void astia_i686_interrupt_dispatch(astia::arch::i686::interrupt_frame
     ensure_console();
 
     if (frame->vector < 32) {
-        if (frame->vector == 14 && interrupts::handle_page_fault(frame))
-            return;
+        if (frame->vector == 14) {
+            astia::u32 cr2 = 0;
+
+            asm volatile("movl %%cr2, %0" : "=r"(cr2));
+
+            console.write("page fault: cr2=0x");
+            console.write_hex(cr2, 8);
+            console.write(" error=0x");
+            console.write_hex(frame->error, 8);
+            console.write(" eip=0x");
+            console.write_hex(frame->eip, 8);
+            console.write(" cs=0x");
+            console.write_hex(frame->cs, 4);
+
+            if (interrupts::handle_page_fault(frame)) {
+                console.write_line(" handled");
+
+                return;
+            }
+
+            console.write_line(" fatal");
+        }
 
         console.write("exception: ");
         console.write(exception_name(frame->vector));
