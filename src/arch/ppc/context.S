@@ -105,9 +105,10 @@ astia_ppc_context_bootstrap:
  *   r14 = user entry      r15 = user stack top
  *   r16 = argument0       r17 = argument1
  *   r18 = user MSR image
- * The scheduler has already restored r13 (thread pointer) and is running on
- * this thread's kernel stack, masked.  rfi loads SRR0/SRR1 and drops to
- * problem state (MSR[PR]=1).
+ * The scheduler has already restored r13 (thread pointer), r2 (the
+ * compiler's ppc32 TLS base, derived from r13) and is running on this
+ * thread's kernel stack, masked.  rfi loads SRR0/SRR1 and drops to problem
+ * state (MSR[PR]=1).
  */
 .p2align 2
 .global astia_ppc_user_bootstrap
@@ -118,7 +119,6 @@ astia_ppc_user_bootstrap:
     li %r0, 0
     mtlr %r0
     mtcrf 255, %r0
-    mr %r2, %r0
     cmpwi %r19, 0
     beq 1f
     /*
@@ -157,8 +157,9 @@ astia_ppc_user_bootstrap:
  *   16 r4    20 r5    24 r6       28 r7       32 r8
  *
  * The rest already travelled in the context: context_switch restored
- * r14..r31 (the parent's callee-saved image), r13 (thread pointer), CR and
- * the kernel MSR before branching here.  The parent's syscall return path
+ * r14..r31 (the parent's callee-saved image), r2 (the compiler's TLS base,
+ * derived from r13), r13 (thread pointer), CR and the kernel MSR before
+ * branching here.  The parent's syscall return path
  * puts r4..r8 back from the same image, so the child matches it.  r3 is the
  * child's fork() return value, 0.
  */
