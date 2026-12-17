@@ -144,6 +144,26 @@ kernel window/stack, dispatch, write the result image, and return with the
 user window intact. This is the same user-window spill problem as the IRQ
 path; it is the next implementation.
 
+## Current M4 state (branch sparc-init)
+
+Working: /sbin/init is loaded from the initrd, a user context is created, the
+first user instruction executes, and the first TA syscall (getpid) is served
+and returns to user. The trap dispatcher runs with synchronous traps enabled
+at PIL 15 so the normal WIM spill/fill service the C call chain, and it has a
+64 KiB stack.
+
+Open issues, in order:
+
+1. The trap entry stores its frame on the kernel stack from a user trap, and
+   the active process address space faults on that kernel `.bss` page; kernel
+   mappings in user address spaces need to be audited (shared with MIPS and
+   AArch64 address-space work).
+2. The return state must be reconstructed from a static frame right before
+   RETT after re-adopting the ring, with the user PSR (S=1, PS=0) written
+   back; do not reserve the trap window in WIM.
+3. The ELF loader needs the full SPARC relocation set once init is linked
+   with REL relocations.
+
 ## Coordination
 
 - 32-bit group: user VA layout policy, TLS variant/offset, syscall image
