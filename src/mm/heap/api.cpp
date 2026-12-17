@@ -165,6 +165,8 @@ namespace astia::mm::heap {
     }
 
     void unmap_kernel_page(u64 virt) {
+        // Boot-time rollback only: no lock is held, and the frame allocator's
+        // alloc/release are not concurrency-safe.
         arch::page_map* map = arch::kernel_page_map();
 
         if (map == nullptr || !map->valid())
@@ -172,10 +174,14 @@ namespace astia::mm::heap {
 
         const u64 physical = map->translate(virt);
 
+        // Unmap before releasing: while the PTE still maps the frame another
+        // allocation could take it and this VA would still reach it.  If the
+        // unmap fails the frame stays mapped, so it must not be released.
+        if (!map->unmap(virt))
+            return;
+
         if (physical != arch::page_map::invalid)
             kernel_frames().release(physical & ~static_cast<u64>(page_bytes - 1), 1);
-
-        (void) map->unmap(virt);
     }
 
     void debug_audit(const char* where) {
