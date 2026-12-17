@@ -213,7 +213,11 @@ namespace astia::arch {
 
         auto& saved = *reinterpret_cast<saved_user_image*>(result.data());
 
-        saved.eflags  = static_cast<u32>(user_resume_flags());
+        // The fork child resumes at the parent's return address after the
+        // trap - an image that left eip/esp zero started every child at
+        // address zero (the tty-exec SIGSEGV at eip=0).
+        saved.eip     = static_cast<u32>(image.instruction_pointer());
+        saved.eflags  = static_cast<u32>(image.flags());
         saved.esp     = static_cast<u32>(image.stack_pointer());
         saved.fs_base = static_cast<u32>(fs_base);
 
