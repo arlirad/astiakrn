@@ -499,8 +499,13 @@ namespace astia::arch {
         }
     }
 
-    void context_activate_fs_base(const context*) {
-        // The thread pointer is part of the switched register image and is
-        // installed by context_switch; there is no separate live register.
+    void context_activate_fs_base(const context*, syscall_return&) {
+        // This port returns through __ppc64_syscall_entry (exception.S), which
+        // restores only the registers it saved and never consumes the
+        // syscall_return image: syscall_entry_capture/return are still stubs.
+        // So neither the exec resume point nor the thread pointer can be
+        // installed here today.  context->registers[2] is applied by the next
+        // context_switch; until the return image is wired, userspace must
+        // establish r13 itself for the image it execs.
     }
 } // namespace astia::arch

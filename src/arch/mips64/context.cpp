@@ -136,7 +136,7 @@ namespace astia::arch {
             value->userlocal = fs_base;
     }
 
-    void context_activate_fs_base(const context* value) {
+    void context_activate_fs_base(const context* value, syscall_return&) {
         if (value == nullptr)
             return;
 
