@@ -124,6 +124,14 @@ if (ARCH STREQUAL "armv7")
     add_subdirectory(lib)
     add_subdirectory(arch)
     add_subdirectory(dbg)
+
+    # The Allwinner A10 port currently builds only its bring-up proof image.
+    if (PLATFORM STREQUAL "sun4i")
+        add_subdirectory(plat/sun4i)
+        add_subdirectory(boot/sun4i)
+        return()
+    endif ()
+
     add_subdirectory(plat/armv7-virt)
     add_subdirectory(boot/armv7-virt)
 
