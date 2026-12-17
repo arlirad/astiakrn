@@ -32,7 +32,6 @@ namespace astia::arch {
 #include "board.hpp"
 #include "cpu.hpp"
 #include "irq.hpp"
-#include "kernel_tlb.hpp"
 #include "timer.hpp"
 
 namespace astia::arch {

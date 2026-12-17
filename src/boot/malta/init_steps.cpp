@@ -5,7 +5,6 @@
 #include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 
-#include "kernel_tlb.hpp"
 #include "page_table.hpp"
 #include "timer.hpp"
 #include "tlb.hpp"
@@ -23,53 +22,6 @@ namespace astia::boot::malta::early {
         constexpr u64 heap_physical = 0x08000000ull;
         constexpr u64 heap_base     = 0xffffffff88000000ull;
         constexpr usz heap_bytes    = 16_mib;
-
-        // Debug guard: a frame handed out twice aliases two virtual pages
-        // onto one physical page and silently corrupts heap metadata.  The
-        // bitmap covers the 256 MiB Malta RAM window.
-        constexpr u32 tracked_limit_bytes = 0x10000000;
-        constexpr u32 tracked_frames      = tracked_limit_bytes / 4096;
-        u64           frame_bitmap[tracked_frames / 64];
-
-        bool frame_taken(u64 frame) {
-            const u32 index = static_cast<u32>(frame / 4096);
-            if (index >= tracked_frames)
-                return false;
-
-            const u64 bit = 1ull << (index % 64);
-
-            if ((frame_bitmap[index / 64] & bit) != 0)
-                return true;
-
-            frame_bitmap[index / 64] |= bit;
-
-            return false;
-        }
-
-        u64 allocate_frame(void*, u32 pages) {
-            const auto frame = mm::kernel_frames().alloc(pages, mm::frame_flags::zeroed);
-
-            if (frame == mm::allocator::invalid_frame)
-                return 0;
-
-            for (u32 page = 0; page < pages; ++page) {
-                if (frame_taken(frame + static_cast<u64>(page) * 4096)) {
-                    astia::log::print(astia::log::level::error,
-                                      "frame allocator handed out a frame twice");
-                    astia::log::flush();
-
-                    while (true) {
-                        __asm__ volatile("wait");
-                    }
-                }
-            }
-
-            return frame;
-        }
-
-        void release_frame(void*, u64 physical, u32 pages) {
-            mm::kernel_frames().release(physical, pages);
-        }
 
         bool heap_map(u64 virtual_address, u64 physical_address) {
             // The heap lives in the direct window: the backing is already
@@ -118,12 +70,6 @@ namespace astia::boot::malta::early {
     }
 
     core::task<void> step_paging(init::context&) {
-        const arch::mips::page_allocator allocator{nullptr, allocate_frame,
-                                                   release_frame};
-
-        if (!arch::mips::kernel_tlb_initialize(allocator, arch::mips64::tlb::backend()))
-            co_return error_t::eio;
-
         // Keep the direct window private to the heap.
         mm::kernel_frames().reserve(heap_physical, heap_bytes);
 
