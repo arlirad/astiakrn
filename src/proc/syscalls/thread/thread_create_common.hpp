@@ -1,6 +1,5 @@
 #pragma once
 
-#include <astia/arch/layout.hpp>
 #include <astia/proc/user_layout.hpp>
 
 #include "../../process.hpp"
@@ -11,9 +10,15 @@ namespace astia::proc::syscalls::detail {
         constexpr u64 stack_alignment_bytes = thread_stack_alignment_bytes;
         constexpr u64 stack_alignment_mask  = thread_stack_alignment_mask;
 
-        return entry != 0 && stack_top != 0 && entry < arch::kernel_base &&
-               stack_top < arch::kernel_base && (stack_top & stack_alignment_mask) == 0 &&
-               stack_top >= stack_alignment_bytes &&
+        // The user range is described by the layout policy, not by
+        // kernel_base: ports with a unified address space (ppc32, riscv32)
+        // place the kernel at effective address 0 and have no split to
+        // compare against.
+        return entry != 0 && stack_top != 0 && stack_top >= stack_alignment_bytes &&
+               is_user_address_range(entry) &&
+               is_user_address_range(stack_top - stack_alignment_bytes,
+                                     stack_alignment_bytes) &&
+               (stack_top & stack_alignment_mask) == 0 &&
                sys::user_ptr<u8>(entry).validate() &&
                sys::user_ptr<u8>(stack_top - stack_alignment_bytes)
                    .validate(stack_alignment_bytes);

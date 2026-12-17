@@ -211,11 +211,16 @@ namespace astia::arch {
 
             u32& pte = second[(virt >> 12) & (table_entries - 1)];
 
-            // Retargeting an existing slot invalidates any cached entry.
-            if ((pte & pte_page) != 0 && (pte & pte_page) != (phys & pte_page))
-                ppc::tlb::flush_tlb0();
+            const u32 entry = static_cast<u32>(phys) | pte_from_flags(flags);
 
-            pte = static_cast<u32>(phys) | pte_from_flags(flags);
+            // A cached TLB0 entry carries the old translation and
+            // permissions; retargeting or reprotecting the PTE must drop it
+            // or the CPU keeps writing through the stale (e.g. writable
+            // copy-on-write) entry.
+            if (pte != entry) {
+                ppc::tlb::flush_tlb0();
+                pte = entry;
+            }
 
             return true;
         }
