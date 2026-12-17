@@ -11,8 +11,10 @@ elseif (ARCH STREQUAL "ppc64")
     # The resident module is compiled by a custom command, so it does not
     # inherit the kernel toolchain flags: repeat the ppc64 target identity.
     separate_arguments(_astia_mod_cpu_flags NATIVE_COMMAND "${ASTIA_CPU_FLAGS}")
+    # The kernel runs with VSX/Altivec unavailable and does not save that
+    # state across context switches, so resident modules are integer-only.
     set(_astia_mod_arch_flags
-            --target=${ASTIA_TRIPLE} ${_astia_mod_cpu_flags}
+            --target=${ASTIA_TRIPLE} ${_astia_mod_cpu_flags} -mno-vsx -mno-altivec
             -nostdinc++ -isystem /usr/include/c++/16
             -isystem /usr/include/c++/16/x86_64-pc-linux-gnu)
 elseif (ARCH STREQUAL "ppc")
