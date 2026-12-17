@@ -1369,6 +1369,19 @@ astia_add_host_test(astia_elf_test
         ${_lifecycle_reloc32_fixture_cpp}
 )
 
+# riscv: the R_RISCV relocation cases are selected by the port macro, which an
+# x86_64 host build leaves unset.  This target rebuilds the shipping loader
+# sources for the RISC-V32 port and drives synthetic ET_REL objects through
+# them, so the shared RISC-V relocation code runs on the host.
+astia_add_host_test(astia_elf_riscv_reloc_test
+        elf_riscv_reloc_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/elf.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/loader/exec.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/loader/reloc.cpp
+)
+target_compile_definitions(astia_elf_riscv_reloc_test PRIVATE ASTIA_ELF_TEST_RISCV32=1)
+astia_add_test_label(astia_elf_riscv_reloc_test "elf;riscv;host;deterministic")
+
 add_subdirectory(initrd)
 astia_embed_blob(_initrd_newc_cpp ${_fix_dir}/initrd_newc.cpio initrd_newc_blob)
 
