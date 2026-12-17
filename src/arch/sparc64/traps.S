@@ -66,6 +66,45 @@ astia_sparc64_trap_table:
     sub   %g7, %g6, %g7
     .endm
 
+    /* Save/restore the alternate globals of the TL=1 handler through the
+       nested scratch area (%g7 base, bypass ASI). */
+    .macro SAVE_AG
+    stxa  %g1, [%g7] 0x15
+    add   %g7, 8, %g1
+    stxa  %g2, [%g1] 0x15
+    add   %g1, 8, %g1
+    stxa  %g3, [%g1] 0x15
+    add   %g1, 8, %g1
+    stxa  %g4, [%g1] 0x15
+    add   %g1, 8, %g1
+    stxa  %g5, [%g1] 0x15
+    add   %g1, 8, %g1
+    stxa  %g6, [%g1] 0x15
+    add   %g1, 8, %g1
+    stxa  %g7, [%g1] 0x15
+    .endm
+
+    .macro RESTORE_AG
+    sethi %hi(nested_scratch), %g1
+    or    %g1, %lo(nested_scratch), %g1
+    sethi %hi(KERNEL_LOAD_DELTA), %g2
+    or    %g2, %lo(KERNEL_LOAD_DELTA), %g2
+    sub   %g1, %g2, %g1
+    add   %g1, 40, %g7
+    ldxa  [%g7] 0x15, %g6
+    sub   %g7, 8, %g7
+    ldxa  [%g7] 0x15, %g5
+    sub   %g7, 8, %g7
+    ldxa  [%g7] 0x15, %g4
+    sub   %g7, 8, %g7
+    ldxa  [%g7] 0x15, %g3
+    sub   %g7, 8, %g7
+    ldxa  [%g7] 0x15, %g2
+    add   %g1, 48, %g7
+    ldxa  [%g7] 0x15, %g7
+    ldxa  [%g1] 0x15, %g1
+    .endm
+
     /* Raw entry for TL>1 miss vectors: no %g register is touched before the
        nested handler saved the alternate globals. */
     .macro NESTED_MISS_ENTRY
@@ -77,6 +116,18 @@ astia_sparc64_trap_table:
     nop
     nop
     nop
+    .endm
+
+    .macro NESTED_WINDOW_ENTRY handler
+    ba    \handler
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    .set  trap_index, trap_index + 1
     .endm
 
     .macro TRAP_ENTRY handler
@@ -176,7 +227,19 @@ astia_sparc64_trap_table:
     NESTED_MISS_ENTRY
     .endr
     .set trap_index, 0x6c
-    .rept 0x200 - 0x6c
+    .rept 0x80 - 0x6c
+    TRAP_ENTRY bad_trap
+    .endr
+    .rept 0x20
+    NESTED_WINDOW_ENTRY nested_spill
+    .endr
+    .rept 0x20
+    TRAP_ENTRY bad_trap
+    .endr
+    .rept 0x20
+    NESTED_WINDOW_ENTRY nested_fill
+    .endr
+    .rept 0x20
     TRAP_ENTRY bad_trap
     .endr
 
@@ -507,6 +570,55 @@ fast_data_miss:
     .globl astia_sparc64_miss_handlers_end
 astia_sparc64_miss_handlers_end:
 
+
+/*
+ * TL>1 window spill/fill.  The alternate globals belong to the TL=1 handler,
+ * so they are saved first; only %sp and the target window's registers are
+ * touched afterwards.  One nesting level, like nested_miss.
+ */
+nested_spill:
+    SAVE_AG
+    stx   %l0, [%sp + 2047]
+    stx   %l1, [%sp + 2055]
+    stx   %l2, [%sp + 2063]
+    stx   %l3, [%sp + 2071]
+    stx   %l4, [%sp + 2079]
+    stx   %l5, [%sp + 2087]
+    stx   %l6, [%sp + 2095]
+    stx   %l7, [%sp + 2103]
+    stx   %i0, [%sp + 2111]
+    stx   %i1, [%sp + 2119]
+    stx   %i2, [%sp + 2127]
+    stx   %i3, [%sp + 2135]
+    stx   %i4, [%sp + 2143]
+    stx   %i5, [%sp + 2151]
+    stx   %i6, [%sp + 2159]
+    stx   %i7, [%sp + 2167]
+    saved
+    RESTORE_AG
+    retry
+
+nested_fill:
+    SAVE_AG
+    ldx   [%sp + 2047], %l0
+    ldx   [%sp + 2055], %l1
+    ldx   [%sp + 2063], %l2
+    ldx   [%sp + 2071], %l3
+    ldx   [%sp + 2079], %l4
+    ldx   [%sp + 2087], %l5
+    ldx   [%sp + 2095], %l6
+    ldx   [%sp + 2103], %l7
+    ldx   [%sp + 2111], %i0
+    ldx   [%sp + 2119], %i1
+    ldx   [%sp + 2127], %i2
+    ldx   [%sp + 2135], %i3
+    ldx   [%sp + 2143], %i4
+    ldx   [%sp + 2151], %i5
+    ldx   [%sp + 2159], %i6
+    ldx   [%sp + 2167], %i7
+    restored
+    RESTORE_AG
+    retry
 
 /*
  * TL>1 TLB miss.  The alternate globals already hold the TL=1 handler's
