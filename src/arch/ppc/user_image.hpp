@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/arch/syscall_image.hpp>
 #include <astia/common.hpp>
 
 // ppc32 user register image.  It mirrors astia::arch::syscall_return's private
@@ -19,5 +20,5 @@ namespace astia::arch::ppc {
         u32 tp; ///< r13, the ppc32 thread pointer.
     };
 
-    static_assert(sizeof(user_image) == 31 * sizeof(u32));
+    static_assert(sizeof(user_image) == astia::arch::syscall_return::bytes);
 } // namespace astia::arch::ppc
