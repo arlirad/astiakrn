@@ -4,6 +4,7 @@
 #include <astia/arch/mips/cp0.hpp>
 
 extern "C" void astia_mips64_context_bootstrap();
+extern "C" void astia_mips64_user_bootstrap();
 
 // A kernel entry point is not supposed to return.  The bring-up stage has no
 // scheduler to retire the context into, so park the CPU.
@@ -50,6 +51,28 @@ namespace astia::arch {
 
     bool context_prepare_kernel(context* value, u64 stack_top, u64 entry) {
         return context_prepare_kernel_entry(value, stack_top, entry, 0);
+    }
+
+    bool context_prepare_user_start(context* value, u64 kernel_stack_top,
+                                    u64 user_stack_top, u64 entry, u64 fs_base,
+                                    u64 argument0, u64 argument1) {
+        *value = context{};
+
+        value->s0 = entry;
+        value->s1 = user_stack_top;
+        value->s2 = fs_base;
+        value->s3 = argument0;
+        value->s4 = argument1;
+        value->sp = kernel_stack_top & ~static_cast<u64>(0xf);
+        value->ra = reinterpret_cast<u64>(&astia_mips64_user_bootstrap);
+
+        return true;
+    }
+
+    bool context_prepare_user(context* value, u64 kernel_stack_top, u64 user_stack_top,
+                              u64 entry, u64 fs_base) {
+        return context_prepare_user_start(value, kernel_stack_top, user_stack_top, entry,
+                                          fs_base, 0, 0);
     }
 
     void context_set_fs_base(context* value, u64 fs_base) {
