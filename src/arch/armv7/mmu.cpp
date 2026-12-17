@@ -11,20 +11,17 @@ namespace astia::arch::armv7::mmu {
         constexpr u32 descriptor_c         = 1u << 3;
         constexpr u32 descriptor_xn        = 1u << 4;
         constexpr u32 descriptor_domain    = 0u << 5;
-        // AP[1:0]=01, AP[2]=0: privileged read/write, user no access.  The
-        // kernel window is shared into every process root, so it must never
-        // be reachable from user mode.
-        constexpr u32 descriptor_ap_kernel = 1u << 10;
+        constexpr u32 descriptor_ap_full   = 3u << 10;
         constexpr u32 descriptor_s         = 1u << 16;
         constexpr u32 descriptor_tex_shift = 12;
 
         // TEX=001, C=1, B=1: outer and inner write-back write-allocate.
         constexpr u32 normal_attributes = descriptor_b | descriptor_c |
                                           (1u << descriptor_tex_shift) |
-                                          descriptor_ap_kernel | descriptor_s;
+                                          descriptor_ap_full | descriptor_s;
         // TEX=000, C=0, B=1: shareable device.
         constexpr u32 device_attributes =
-            descriptor_b | descriptor_ap_kernel | descriptor_s | descriptor_xn;
+            descriptor_b | descriptor_ap_full | descriptor_s | descriptor_xn;
 
         alignas(table_alignment) u32 level1_table[table_entries]{};
 
