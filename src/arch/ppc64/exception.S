@@ -172,6 +172,7 @@ __ppc64_syscall_entry:
     std 0, 136(1)
     mfsrr1 0
     std 0, 144(1)
+    std 13, 152(1)        /* user thread pointer: restored last */
 
     /* The C++ dispatcher addresses globals through the kernel TOC; the
        interrupted user r2 is already saved at 16(1). */
@@ -210,16 +211,17 @@ __ppc64_syscall_entry:
     ld 10, 80(1)
     ld 11, 88(1)
     ld 12, 96(1)
-    ld 13, 112(1)
-    mtlr 13
-    ld 13, 120(1)
-    mtctr 13
-    ld 13, 128(1)
-    mtxer 13
-    ld 13, 136(1)
-    mtsrr0 13
-    ld 13, 144(1)
-    mtsrr1 13
+    ld 0, 112(1)
+    mtlr 0
+    ld 0, 120(1)
+    mtctr 0
+    ld 0, 128(1)
+    mtxer 0
+    ld 0, 136(1)
+    mtsrr0 0
+    ld 0, 144(1)
+    mtsrr1 0
+    ld 13, 152(1)
     ld 1, 8(1)
     rfid
     .size __ppc64_syscall_entry, . - __ppc64_syscall_entry
