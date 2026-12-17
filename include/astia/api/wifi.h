@@ -42,6 +42,14 @@ enum {
     ASTIA_NL_WIFI_ADD_STATION = 74,
     /* Request: remove a station, body astia_wifi_station. */
     ASTIA_NL_WIFI_REMOVE_STATION = 75,
+    /* Event: a station associated with or left the AP,
+     * astia_wifi_station_event. */
+    ASTIA_NL_WIFI_STATION = 76,
+    /* Event: an EAPOL frame from a station to the AP, astia_wifi_eapol. */
+    ASTIA_NL_WIFI_AP_EAPOL = 77,
+    /* Request: hand an EAPOL frame from the AP to a station,
+     * astia_wifi_eapol. */
+    ASTIA_NL_WIFI_AP_EAPOL_SEND = 78,
 };
 
 /* Cipher reported for a BSS. */
@@ -87,6 +95,9 @@ typedef struct astia_wifi_connect {
 
 /* Netlink group (nl_groups bit) the EAPOL event is delivered on. */
 #define ASTIA_WIFI_EAPOL_GROUP 1
+
+/* Netlink group the AP station events are delivered on. */
+#define ASTIA_WIFI_STATION_GROUP 2
 
 /* Largest EAPOL frame carried over the ABI. */
 #define ASTIA_WIFI_EAPOL_MAX 248
@@ -136,6 +147,17 @@ typedef struct astia_wifi_station {
     uint8_t  aid;
     uint8_t  reserved[3];
 } astia_wifi_station;
+
+/* One station of the AP, an ASTIA_NL_WIFI_STATION event row.  `address` is
+ * the station and `bssid` the AP. */
+typedef struct astia_wifi_station_event {
+    uint32_t index;
+    uint8_t  address[ASTIA_WIFI_BSSID_MAX];
+    uint8_t  bssid[ASTIA_WIFI_BSSID_MAX];
+    uint8_t  aid;
+    uint8_t  flags; /* bit 0: associated */
+    uint8_t  reserved[2];
+} astia_wifi_station_event;
 
 #ifdef __cplusplus
 }
