@@ -12,5 +12,8 @@ output=$3
 xxd=${XXD:-xxd}
 temporary=$output.tmp
 trap 'rm -f "$temporary"' EXIT INT TERM
-"$xxd" -i -n "$symbol" "$input" > "$temporary"
+# The kernel's ELF loader overlays structs on the embedded image, so the
+# array must be naturally aligned even on strict-alignment targets.
+"$xxd" -i -n "$symbol" "$input" |
+    sed '1s/^/__attribute__((aligned(8))) /' > "$temporary"
 mv "$temporary" "$output"

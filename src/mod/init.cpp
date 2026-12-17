@@ -22,7 +22,9 @@
 // Depends on `frames` (the frame allocator places section contents) and
 // `boot_info` (the ramdisk and the module list).
 
-extern unsigned char astia_devfs_module_image[];
+// The loader overlays ELF structs on this image: on strict-alignment targets
+// (SPARC) the base must be 8-byte aligned.
+extern unsigned char astia_devfs_module_image[] __attribute__((aligned(8)));
 extern unsigned int  astia_devfs_module_image_len;
 
 namespace astia::mod {
