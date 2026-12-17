@@ -52,6 +52,20 @@ extern "C" void armv7_exception_report(astia::u32 kind, astia::u32 address) {
     console.write_hex(address, 8);
     console.write(" cpsr=0x");
     console.write_hex(read_cpsr(), 8);
+
+    if (kind == 4) {
+        astia::u32 fault_status  = 0;
+        astia::u32 fault_address = 0;
+
+        __asm__ volatile("mrc p15, 0, %0, c5, c0, 0" : "=r"(fault_status));
+        __asm__ volatile("mrc p15, 0, %0, c6, c0, 0" : "=r"(fault_address));
+
+        console.write(" dfsr=0x");
+        console.write_hex(fault_status, 8);
+        console.write(" dfar=0x");
+        console.write_hex(fault_address, 8);
+    }
+
     console.write_line("");
 
     console.write_line("ASTIA ARMV7 VIRT BOOT: EXCEPTION HALT");
@@ -62,13 +76,13 @@ extern "C" void armv7_exception_report(astia::u32 kind, astia::u32 address) {
 }
 
 // Runs on the supervisor stack with the interrupted context saved at `frame`:
-// fourteen words of r0-r12+lr pushed by the stub, then the SRSDB pair (the
-// interrupted pc and cpsr).  The vector stub returns through RFEIA after this
-// function returns.
+// r0-r12, lr, the captured user sp/lr, then the SRSDB pair (the interrupted pc
+// and cpsr).  The vector stub returns through RFEIA after this function
+// returns.
 extern "C" void armv7_svc_dispatch(astia::u32* frame) {
+    // The console is already initialized by the boot entry; re-initializing
+    // here disables the UART mid-stream and drops pending output.
     astia::plat::armv7_virt::pl011_uart console{astia::plat::armv7_virt::pl011_base};
-
-    console.initialize(static_cast<astia::u32>(astia::plat::armv7_virt::pl011_clock));
 
     const astia::u32 return_address = frame[14];
     const astia::u32 saved_spsr     = frame[15];
@@ -102,5 +116,11 @@ extern "C" void armv7_svc_dispatch(astia::u32* frame) {
     console.write_hex(return_address, 8);
     console.write(" spsr=0x");
     console.write_hex(saved_spsr, 8);
+    console.write_line("");
+
+    console.write("diag: cr=0x");
+    console.write_hex(*reinterpret_cast<volatile astia::u32*>(0x09000030), 8);
+    console.write(" fr=0x");
+    console.write_hex(*reinterpret_cast<volatile astia::u32*>(0x09000018), 8);
     console.write_line("");
 }

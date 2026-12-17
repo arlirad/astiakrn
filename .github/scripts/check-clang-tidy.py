@@ -59,6 +59,7 @@ UNSUPPORTED_FILES = {
     "src/arch/x86_64/irq/pic.cpp",
     "src/arch/x86_64/irq/pit.cpp",
     "src/gfx/aarch64_stub.cpp",
+    "src/gfx/armv7_stub.cpp",
     "src/gfx/ppc64_stub.cpp",
     "src/test/selftest_aarch64.cpp",
     "tests/public_header_alone.cpp",

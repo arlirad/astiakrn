@@ -11,4 +11,9 @@ STACK_SIZE = 0x10000;
 /* ARMv7-A vectors are 32-byte aligned in the image. */
 VECTOR_ALIGN = 32;
 
+/* C++ exception tables are discarded; the ARM EH ABI still references
+   their section bounds. */
+PROVIDE(__exidx_start = 0);
+PROVIDE(__exidx_end = 0);
+
 INCLUDE port-common.ld
