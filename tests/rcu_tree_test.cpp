@@ -319,10 +319,12 @@ namespace {
 } // namespace
 
 ASTIA_TEST(rcu_tree_walk_keeps_value_alive_across_removal) {
+    // Declared before the tree: a payload freed when the tree is destroyed
+    // decrements it, so the counter must outlive the tree.
+    std::atomic<long>        live{0};
     tree<u32, tracked_value> values;
     std::atomic<bool>        in_walk{false};
     std::atomic<bool>        removed{false};
-    std::atomic<long>        live{0};
 
     ASTIA_CHECK(values.insert(7, 0, tracked_value(7, live)));
 
@@ -359,10 +361,12 @@ ASTIA_TEST(rcu_tree_walk_keeps_value_alive_across_removal) {
 }
 
 ASTIA_TEST(rcu_tree_concurrent_value_lifetime) {
+    // Declared before the tree: a payload freed when the tree is destroyed
+    // decrements it, so the counter must outlive the tree.
+    std::atomic<long>        live{0};
     tree<u32, tracked_value> values;
     std::atomic<bool>        stop{false};
     std::atomic<u32>         errors{0};
-    std::atomic<long>        live{0};
 
     for (u32 key = 1; key <= 128; ++key) {
         ASTIA_CHECK(values.insert(key, 0, tracked_value(key, live)));
