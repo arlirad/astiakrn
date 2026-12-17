@@ -45,7 +45,7 @@ namespace astia::io::aio::ring {
             waiter_index_none, waiter_index_none, waiter_index_none, waiter_index_none,
             waiter_index_none, waiter_index_none, waiter_index_none, waiter_index_none};
         waiter_index_entry g_waiter_index[slot_count * parked_slot_count];
-        alignas(8) atomic<u64> g_ready_generation{0};
+        atomic<u32>        g_ready_generation{0};
 
         u32 waiter_index_hash(const fs::file* key) {
             return (static_cast<u32>(reinterpret_cast<u64>(key) >> 4) &
@@ -234,7 +234,7 @@ namespace astia::io::aio::ring {
         g_waiter_bucket_locks[bucket].unlock();
     }
 
-    u64 ready_generation() {
+    u32 ready_generation() {
         return g_ready_generation.load(memory_order::acquire);
     }
 
