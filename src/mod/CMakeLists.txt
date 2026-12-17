@@ -15,6 +15,18 @@ elseif (ARCH STREQUAL "ppc64")
             --target=${ASTIA_TRIPLE} ${_astia_mod_cpu_flags}
             -nostdinc++ -isystem /usr/include/c++/16
             -isystem /usr/include/c++/16/x86_64-pc-linux-gnu)
+elseif (CMAKE_CXX_COMPILER MATCHES "clang")
+    # clang selects the target per invocation; the module custom command below
+    # bypasses CMake's compiler launcher, so pass the triple explicitly.
+    set(_astia_mod_arch_flags --target=${ASTIA_TRIPLE})
+endif ()
+
+# A port may need extra driver flags (for example the target CPU flags) that
+# are normally carried by CMAKE_CXX_FLAGS.
+if (ASTIA_PORT_MODULE_FLAGS)
+    separate_arguments(_astia_port_module_flags NATIVE_COMMAND
+            "${ASTIA_PORT_MODULE_FLAGS}")
+    set(_astia_mod_arch_flags ${_astia_mod_arch_flags} ${_astia_port_module_flags})
 endif ()
 
 set(ASTIA_DEVFS_MODULE_BLOB ${CMAKE_CURRENT_BINARY_DIR}/devfs_resident_blob.cpp)

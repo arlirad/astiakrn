@@ -225,11 +225,86 @@ if (ARCH STREQUAL "ppc")
     return()
 endif ()
 
-if (ARCH STREQUAL "riscv64" OR ARCH STREQUAL "riscv32")
+if (ARCH STREQUAL "riscv64")
     add_subdirectory(lib)
     add_subdirectory(arch)
-    add_subdirectory(plat/${ARCH}-virt)
-    add_subdirectory(boot/${ARCH}-virt)
+    add_subdirectory(plat/riscv64-virt)
+    add_subdirectory(boot/riscv64-virt)
+    return()
+endif ()
+
+if (ARCH STREQUAL "riscv32")
+    add_subdirectory(lib)
+    add_subdirectory(arch)
+    add_subdirectory(plat/riscv32-virt)
+    add_subdirectory(boot/riscv32-virt)
+
+    option(ASTIA_RISCV32_GENERIC
+            "Build the generic kernel graph for RISC-V 32-bit (link work in progress)" OFF)
+    if (NOT ASTIA_RISCV32_GENERIC)
+        return()
+    endif ()
+
+    # Generic kernel graph.  The riscv32 port keeps the Sv32 kernel map and
+    # the S-mode trap frame; the remaining arch-contract gaps are filled by
+    # src/arch/riscv32.
+    add_subdirectory(dbg)
+    add_subdirectory(net)
+    add_subdirectory(io)
+    add_subdirectory(ipc)
+    add_subdirectory(core)
+    add_subdirectory(crypto)
+    add_subdirectory(mm)
+    add_subdirectory(fs)
+    add_subdirectory(proc)
+    add_subdirectory(exec)
+    add_subdirectory(dl)
+    add_subdirectory(sys)
+    add_subdirectory(util)
+    add_subdirectory(hw)
+    add_subdirectory(gfx)
+    add_subdirectory(dev)
+    add_subdirectory(input)
+    add_subdirectory(log)
+    add_subdirectory(initrd)
+    add_subdirectory(mod)
+    add_subdirectory(init)
+    add_subdirectory(acpi)
+
+    set(_astia_kernel_libs
+            -Wl,--whole-archive
+            init
+            net
+            io
+            fs
+            core
+            crypto
+            proc
+            dl
+            sys
+            arch_${ARCH}
+            mm
+            hw
+            gfx
+            dev
+            input
+            log
+            elf
+            initrd
+            mod
+            boot_riscv32_virt
+            plat_riscv32_virt
+            util
+            libcore
+            libcore_freestanding
+            dbg
+            -Wl,--no-whole-archive
+    )
+
+    add_executable(astiakrn kmain.cpp)
+    astia_configure_kernel(astiakrn)
+    astia_generate_module_symbols(astiakrn)
+
     return()
 endif ()
 
