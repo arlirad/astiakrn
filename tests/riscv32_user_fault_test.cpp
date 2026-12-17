@@ -101,6 +101,14 @@ namespace {
         ASTIA_CHECK(!illegal.address_is_stval);
         ASTIA_CHECK(illegal.terminate_after);
 
+        // Breakpoint: same shape, and termination-only is enforced on the
+        // sigreturn side by the fault_sepc check (see the signal test).
+        const auto breakpoint = plan_user_trap(3, 0u);
+
+        ASTIA_CHECK(breakpoint.deliver);
+        ASTIA_CHECK(!breakpoint.address_is_stval);
+        ASTIA_CHECK(breakpoint.terminate_after);
+
         // Misaligned load carries stval.
         ASTIA_CHECK(plan_user_trap(4, 0u).address_is_stval);
     }

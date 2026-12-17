@@ -200,6 +200,36 @@ ASTIA_TEST(riscv32_signal_fault_capture) {
     ASTIA_CHECK(!state.alt_stack);
 }
 
+ASTIA_TEST(riscv32_signal_return_to_the_faulting_sepc_is_enforced) {
+    // Termination-only is enforced for any fault-delivered signal: a handler
+    // that returns without moving sepc is treated as a fault on sigreturn
+    // (the handler would otherwise re-execute the faulting instruction), so
+    // an unhandled breakpoint terminates the process.
+    interrupt_frame frame{};
+
+    frame.sepc    = 0x00403000u;
+    frame.sstatus = 0x20u; // SPP clear
+    frame.x[2]    = 0x30001000u;
+
+    alignas(16) u8 storage[max_signal_context_bytes]{};
+
+    capture_fault_signal_context(storage, frame, 0u, false);
+
+    ASTIA_CHECK(validate_signal_context(storage).faults);
+
+    // The handler moving the resume point (here: skipping the ebreak) clears
+    // the fault verdict.
+    constexpr astia::usz sepc_word =
+        __builtin_offsetof(astia_riscv32_signal_context_t, sepc) / sizeof(astia::u32);
+
+    reinterpret_cast<astia::u32*>(storage)[sepc_word] = frame.sepc + 4u;
+
+    const signal_restore_state moved = validate_signal_context(storage);
+
+    ASTIA_CHECK(moved.valid);
+    ASTIA_CHECK(!moved.faults);
+}
+
 ASTIA_TEST(riscv32_signal_validate_rejects_bad_contexts) {
     ASTIA_CHECK(!validate_signal_context(nullptr).valid);
 
