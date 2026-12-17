@@ -38,7 +38,7 @@ namespace astia::boot::riscv64::virt::early {
         constexpr astia::usz heap_bytes = 32_mib;
 
         astia::mm::heap::configure(reinterpret_cast<void*>(heap_base), heap_bytes,
-                                   heap_map);
+                                   heap_map, astia::mm::heap::unmap_kernel_page);
 
         // Each address space owns its page tables: a bounded create/map/
         // destroy cycle must return every frame to the allocator.  This is

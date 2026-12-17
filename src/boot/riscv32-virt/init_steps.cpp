@@ -32,7 +32,7 @@ namespace astia::boot::riscv32::virt::early {
         constexpr astia::usz heap_bytes = 32_mib;
 
         astia::mm::heap::configure(reinterpret_cast<void*>(heap_base), heap_bytes,
-                                   heap_map);
+                                   heap_map, astia::mm::heap::unmap_kernel_page);
 
         // The window sits in the Sv32 low half, where every child keeps a
         // private copy of the top-level table: a heap page mapped after a

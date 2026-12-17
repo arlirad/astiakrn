@@ -36,6 +36,10 @@ namespace astia::mm::heap {
     /// frames from the kernel frame allocator.
     void configure(void* base, usz bytes, map_fn map, unmap_fn unmap = nullptr);
 
+    /// Rollback hook for ports whose heap window is backed by kernel_page_map():
+    /// remove the page and release its frame to the frame allocator.
+    void unmap_kernel_page(u64 virt);
+
     /// Back the region with frames and build the free list. Registered as a
     /// DAG step (needs "paging"); also callable directly in tests.  Idempotent
     /// after success; configure() resets it.

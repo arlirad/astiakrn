@@ -73,6 +73,9 @@ namespace astia::boot::malta::early {
         // Keep the direct window private to the heap.
         mm::kernel_frames().reserve(heap_physical, heap_bytes);
 
+        // Direct-mapped KSEG0 window: the mapper is a no-op, so there is
+        // no unmap hook.  A failed init leaves the heap unpublished
+        // and the frames leaked on purpose (the boot is fatal anyway).
         mm::heap::configure(reinterpret_cast<void*>(heap_base), heap_bytes, heap_map);
 
         co_return error_t::enone;

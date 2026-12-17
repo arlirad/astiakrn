@@ -1,3 +1,4 @@
+#include <astia/arch/page_map.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
 #include <astia/core/spinlock.hpp>
@@ -161,6 +162,20 @@ namespace astia::mm::heap {
         _ready.store(true, astia::memory_order::release);
 
         return true;
+    }
+
+    void unmap_kernel_page(u64 virt) {
+        arch::page_map* map = arch::kernel_page_map();
+
+        if (map == nullptr || !map->valid())
+            return;
+
+        const u64 physical = map->translate(virt);
+
+        if (physical != arch::page_map::invalid)
+            kernel_frames().release(physical & ~static_cast<u64>(page_bytes - 1), 1);
+
+        (void) map->unmap(virt);
     }
 
     void debug_audit(const char* where) {
