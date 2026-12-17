@@ -227,7 +227,7 @@ port_require_pattern 'init launched pid=1'
 port_require_pattern 'hello from ppc32 init'
 # The timer preempts the busy loop: the tick was delivered while SRR1 said
 # problem state and the scheduler got its switch point.
-port_require_pattern 'sched: preempted user context'
+port_require_pattern 'sched: preempted user context tick=[0-9]+ pid=[1-9][0-9]*'
 # The deliberate bad access from an unmapped user stack is delivered as
 # SIGSEGV: the process is killed cleanly (signal 11) instead of the kernel
 # faulting on the user stack.

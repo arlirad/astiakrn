@@ -5,6 +5,16 @@
 
 #include "cpu.hpp"
 
+#if defined(ASTIA_PPC_GENERIC)
+namespace astia::arch {
+    /// page_map.cpp: install a TLB0 entry for a miss on the active map.
+    /// Weak: the bring-up image links this arch library without the generic
+    /// page map.
+    bool page_map_refill(vaddr_t virt, bool instruction, bool write)
+        __attribute__((weak));
+}
+#endif
+
 namespace {
     // The process layer's fault hooks, consulted by the data/instruction
     // storage and program exception paths when the fault came from user mode
@@ -13,11 +23,14 @@ namespace {
     astia::arch::user_fault_signal_handler user_fault_signaler = nullptr;
 
     constexpr astia::u32 msr_problem_state = 0x4000; // MSR[PR]
-    constexpr astia::u32 dsisr_store       = 0x02000000;
-    constexpr astia::u32 spr_dsisr         = 18;
-    constexpr astia::u32 spr_dar           = 19;
-    constexpr astia::u32 spr_srr0          = 26;
-    constexpr astia::u32 spr_srr1          = 27;
+    // Book E carries the data fault address/syndrome in DEAR/ESR (SPR
+    // 61/62); DAR/DSISR are the classic-PowerPC registers and read as zero
+    // on the e500.  ESR[ST] marks a store.
+    constexpr astia::u32 esr_store = 0x00800000;
+    constexpr astia::u32 spr_esr   = 62;
+    constexpr astia::u32 spr_dear  = 61;
+    constexpr astia::u32 spr_srr0  = 26;
+    constexpr astia::u32 spr_srr1  = 27;
 } // namespace
 
 namespace astia::arch::ppc {
@@ -99,8 +112,8 @@ namespace astia::arch::ppc {
                 // error vector; a protection violation raises data storage.
                 // Both carry DAR/DSISR and both may be a repairable user
                 // fault (lazy stack growth, copy-on-write).
-                address = read_spr<spr_dar>();
-                error   = read_spr<spr_dsisr>();
+                address = read_spr<spr_dear>();
+                error   = read_spr<spr_esr>();
 
                 break;
             case static_cast<u32>(exception_number::instruction_storage):
@@ -113,10 +126,25 @@ namespace astia::arch::ppc {
                 return false;
             }
 
+#if defined(ASTIA_PPC_GENERIC)
+            // A TLB miss on a page this address space already records is
+            // refilled into TLB0 and retried; only a genuine fault reaches
+            // the repair/signal layers below.
+            if (number == static_cast<u32>(exception_number::data_tlb) ||
+                number == static_cast<u32>(exception_number::instruction_tlb)) {
+                if (page_map_refill != nullptr &&
+                    page_map_refill(
+                        address,
+                        number == static_cast<u32>(exception_number::instruction_tlb),
+                        (error & esr_store) != 0))
+                    return true;
+            }
+#endif
+
             if ((number == static_cast<u32>(exception_number::data_storage) ||
                  number == static_cast<u32>(exception_number::data_tlb)) &&
                 user_fault_resolver != nullptr &&
-                user_fault_resolver(address, (error & dsisr_store) != 0))
+                user_fault_resolver(address, (error & esr_store) != 0))
                 return true;
 
             if (user_fault_signaler == nullptr)
