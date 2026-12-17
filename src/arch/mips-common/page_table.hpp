@@ -15,7 +15,12 @@
 // needs a TLB entry of its own - the same property the refill handler relies
 // on.  The hardware TLB entry is built from a PTE by the per-arch page_map.
 namespace astia::arch::mips {
-#if defined(__mips64)
+#if defined(ASTIA_HOST_TEST)
+    // Host tests own their memory: the direct map is the identity and a
+    // physical address is just the host pointer.
+    inline constexpr u64 kseg0_base        = 0;
+    inline constexpr u32 pte_physical_bits = 63;
+#elif defined(__mips64)
     inline constexpr u64 kseg0_base        = 0xffffffff80000000ull;
     inline constexpr u32 pte_physical_bits = 36;
 #else
@@ -73,6 +78,11 @@ namespace astia::arch::mips {
 
         /// Remove one 4 KiB page.  Emptied L2 tables are returned.
         bool unmap(u64 virtual_address);
+
+        /// Replace the software flags of one mapped page, keeping its
+        /// physical address.  It never allocates, so it cannot fail
+        /// half-way (unlike unmap + map).
+        bool protect(u64 virtual_address, u64 flags);
 
         /// Software walk.  Returns false when the page is not mapped.
         bool translate(u64 virtual_address, u64& physical_address, u64& flags) const;

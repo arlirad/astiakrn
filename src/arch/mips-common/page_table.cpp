@@ -120,6 +120,23 @@ namespace astia::arch::mips {
         return true;
     }
 
+    bool page_table::protect(u64 virtual_address, u64 flags) {
+        auto* l2 = const_cast<u64*>(level2(virtual_address));
+        if (l2 == nullptr)
+            return false;
+
+        const u32 index = static_cast<u32>(virtual_address >> level2_index_shift) &
+                          (level2_entries - 1);
+
+        if ((l2[index] & pte_present) == 0)
+            return false;
+
+        l2[index] =
+            (l2[index] & pte_physical_mask) | (flags & pte_flag_mask) | pte_present;
+
+        return true;
+    }
+
     bool page_table::unmap(u64 virtual_address) {
         if (root_ == 0)
             return false;
