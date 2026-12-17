@@ -20,6 +20,13 @@
 // until M2 moves the kernel to the high half.
 
 namespace astia::arch {
+#ifdef ASTIA_HOST_TEST
+    /// Host-test observable: how many children the last page_map destructor
+    /// reparented.
+    int astia_host_reparented_children = 0;
+    int astia_host_registrations       = 0;
+#endif
+
     namespace {
         constexpr u32 entry_present       = 1u << 0;
         constexpr u32 entry_writable      = 1u << 1;
@@ -61,7 +68,8 @@ namespace astia::arch {
         constexpr usz max_ownership_records = 64;
 
         struct ownership_record {
-            u32 root = 0; // 0 = free record
+            u32 root        = 0; // 0 = free record
+            u32 parent_root = 0; // root this map was created from (0 = root map)
             u32 words[ownership_words]{};
         };
 
@@ -83,6 +91,40 @@ namespace astia::arch {
 
             return record != nullptr &&
                    (record->words[slot / 32] & (1u << (slot % 32))) != 0;
+        }
+
+        /// True when some map created from `root` still inherits `slot`.
+        bool inherited_by_child(u32 root, usz slot) {
+            core::spinlock_guard guard(ownership_lock);
+
+            for (const auto& record : ownership_records) {
+                if (record.root == 0 || record.parent_root != root)
+                    continue;
+
+                if ((record.words[slot / 32] & (1u << (slot % 32))) == 0)
+                    return true;
+            }
+
+            return false;
+        }
+
+        /// Reparent every map created from `root` to `new_parent` (0 makes
+        /// them root maps) and report how many there were.
+        int reparent_children(u32 root, u32 new_parent) {
+            core::spinlock_guard guard(ownership_lock);
+
+            int count = 0;
+
+            for (auto& record : ownership_records) {
+                if (record.root == 0 || record.parent_root != root)
+                    continue;
+
+                record.parent_root = new_parent;
+
+                ++count;
+            }
+
+            return count;
         }
 
         void mark_owned(u32 root, usz slot) {
@@ -224,11 +266,17 @@ namespace astia::arch {
         if (root_frame == 0)
             return;
 
-        // Children keep inheriting this map's tables, so they are reparented
-        // (their _parent chain must stay valid) and the tables are not
-        // released below - leaking them is safer than handing live page
-        // tables to the frame allocator.
-        const bool has_children = _first_child != nullptr;
+        // Children keep inheriting this map's tables.  Reparent them in the
+        // ownership registry (their _parent chain must stay valid too) and do
+        // not release the tables below - leaking them is safer than handing
+        // live page tables to the frame allocator.
+        const int children = reparent_children(
+            root_frame, _parent != nullptr ? static_cast<u32>(_parent->root()) : 0);
+        const bool has_children = children != 0;
+
+#ifdef ASTIA_HOST_TEST
+        astia_host_reparented_children = children;
+#endif
 
         for (page_map* child = _first_child; child != nullptr;
              child           = child->_next_sibling) {
@@ -300,6 +348,9 @@ namespace astia::arch {
             }
 
             if (record != nullptr) {
+                record->parent_root =
+                    parent != nullptr ? static_cast<u32>(parent->root()) : 0;
+
                 for (auto& word : record->words) {
                     word = 0;
                 }
@@ -315,6 +366,10 @@ namespace astia::arch {
 
             result._next_sibling     = parent_map->_first_child;
             parent_map->_first_child = &result;
+
+#ifdef ASTIA_HOST_TEST
+            ++astia_host_registrations;
+#endif
         }
 
         // A child starts out seeing the parent's whole address space.  Under
@@ -533,19 +588,7 @@ namespace astia::arch {
             // until no child references it.  The table is then released by
             // whoever unmaps it last, or leaks with the parent - safer than
             // handing live page tables back to the frame allocator.
-            bool inherited_by_child = false;
-
-            for (const page_map* child = _first_child; child != nullptr;
-                 child                 = child->_next_sibling) {
-                if (child->_root != 0 &&
-                    !slot_owned(static_cast<u32>(child->_root), slot)) {
-                    inherited_by_child = true;
-
-                    break;
-                }
-            }
-
-            if (!inherited_by_child) {
+            if (!inherited_by_child(static_cast<u32>(_root), slot)) {
                 root[slot] = 0;
 
                 mm::kernel_frames().release(private_entry & address_mask);

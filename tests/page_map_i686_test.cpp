@@ -9,6 +9,13 @@
 // memory (see tests/support/arena.hpp); ASTIA_HOST_TEST compiles out the
 // privileged CR3/invlpg instructions.
 
+namespace astia::arch {
+#ifdef ASTIA_HOST_TEST
+    extern int astia_host_reparented_children;
+    extern int astia_host_registrations;
+#endif
+} // namespace astia::arch
+
 namespace {
     using astia::arch::page_flags;
     using astia::arch::page_map;
@@ -76,6 +83,46 @@ ASTIA_TEST(i686_page_map_child_outlives_parent) {
     ASTIA_CHECK(child.translate(0x00100000) == 0x00200000);
     ASTIA_CHECK(child.map_4k(0x00200000, 0x00400000, rw));
     ASTIA_CHECK(child.translate(0x00200000) == 0x00400000);
+}
+
+ASTIA_TEST(i686_page_map_direct_child_is_protected) {
+    page_map parent = make_map();
+
+    ASTIA_CHECK(parent.map_4k(0x00100000, 0x00200000, rw));
+
+    page_map child = make_map(&parent);
+
+    ASTIA_CHECK(child.translate(0x00100000) == 0x00200000);
+
+    const astia::usz before = astia::mm::kernel_frames().available_frames();
+
+    ASTIA_CHECK(parent.unmap(0x00100000));
+    ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == before);
+}
+
+ASTIA_TEST(i686_page_map_reparented_child_is_protected) {
+    page_map grandparent = make_map();
+
+    ASTIA_CHECK(grandparent.map_4k(0x00100000, 0x00200000, rw));
+
+    alignas(page_map) static astia::u8 storage[sizeof(page_map)];
+    auto* parent = new (storage) page_map(make_map(&grandparent));
+
+    page_map child = make_map(parent);
+
+    ASTIA_CHECK(child.translate(0x00100000) == 0x00200000);
+
+    // The child reparents to the grandparent; the grandparent's unmap must
+    // then see it and keep the inherited table frame alive.
+    parent->~page_map();
+
+    ASTIA_CHECK(astia::arch::astia_host_registrations >= 2);
+    ASTIA_CHECK(astia::arch::astia_host_reparented_children == 1);
+
+    const astia::usz before = astia::mm::kernel_frames().available_frames();
+
+    ASTIA_CHECK(grandparent.unmap(0x00100000));
+    ASTIA_CHECK(astia::mm::kernel_frames().available_frames() == before);
 }
 
 ASTIA_TEST(i686_page_map_writable_flag) {
