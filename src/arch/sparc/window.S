@@ -17,9 +17,26 @@
 
         .global wof_entry
 wof_entry:
+        /*
+         * %l0-%l7 and %i0-%i7 of this trap window are the registers to
+         * spill, so the WIM rotation may not use any of them.  The trap
+         * window is the invalid one and its frame is already in memory:
+         * its own registers are dead.  Stash the interrupted %g1 in %l4,
+         * compute the rotated WIM in %g1, and recover %g1 after the
+         * restore.
+         */
+        mov     %g1, %l4
+        rd      %wim, %g1
+        sll     %g1, 7, %l5
+        srl     %g1, 1, %g1
+        or      %g1, %l5, %g1
         /* Enter the window to spill. */
         save
-        rd      %wim, %l3
+        /* WIM = rotate right by one over the eight implemented windows. */
+        wr      %g1, %wim
+        nop
+        nop
+        nop
         std     %l0, [%sp + 0x00]
         std     %l2, [%sp + 0x08]
         std     %l4, [%sp + 0x10]
@@ -27,15 +44,9 @@ wof_entry:
         std     %i0, [%sp + 0x20]
         std     %i2, [%sp + 0x28]
         std     %i4, [%sp + 0x30]
-        /* WIM = rotate right by one over the eight implemented windows. */
-        sll     %l3, 7, %l2
-        srl     %l3, 1, %l3
-        wr      %l2, %l3, %wim
-        nop
         std     %i6, [%sp + 0x38]
-        nop
-        nop
         restore
+        mov     %l4, %g1
         jmp     %l1
         rett    %l2
 

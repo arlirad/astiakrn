@@ -48,7 +48,8 @@ __trap_table:
         rd      %wim, %l3
         ba      wuf_entry
         nop
-        .rept 250
+        /* 0x07-0xff: the remaining 249 entries complete the 256-entry table. */
+        .rept 249
         ba      trap_common
         nop
         nop
@@ -81,11 +82,21 @@ trap_common:
         andcc   %l4, %l7, %g0
         bz      1f
         nop
-        save
-        rd      %wim, %l4
-        sll     %l4, 7, %l7
+        /*
+         * The trap window is the invalid one and its frame is already in
+         * memory, so its registers are dead.  Stash the interrupted %g1
+         * there, compute the rotated WIM in %g1, spill the window below,
+         * and recover %g1 after the restore.  The window being spilled is
+         * stored before anything reads it back.
+         */
+        mov     %g1, %l5
+        sll     %l4, 7, %g1
         srl     %l4, 1, %l4
-        wr      %l7, %l4, %wim
+        or      %l4, %g1, %g1
+        save
+        wr      %g1, %wim
+        nop
+        nop
         nop
         std     %l0, [%sp + 0x00]
         std     %l2, [%sp + 0x08]
@@ -96,12 +107,16 @@ trap_common:
         std     %i4, [%sp + 0x30]
         std     %i6, [%sp + 0x38]
         restore
+        mov     %l5, %g1
 1:
 
         /* Reserve this nesting level: depth = trap_nest_depth++. */
         sethi   %hi(trap_nest_depth), %l4
         or      %l4, %lo(trap_nest_depth), %l4
         ld      [%l4], %l6
+        cmp     %l6, TRAP_MAX_NEST
+        bge     trap_nest_overflow
+        nop
         add     %l6, 1, %l7
         st      %l7, [%l4]
 
@@ -315,6 +330,47 @@ trap_common:
         nop
         jmp     %l1
         rett    %l2
+
+/*
+ * Trap nesting exhausted: every slice is owned by an outer trap, so reusing
+ * one would corrupt its frame and C stack.  A correctly budgeted path cannot
+ * get here; report the condition on ttya and power the machine down.  This
+ * path never returns, so the interrupted context's %g registers may be
+ * clobbered.
+ */
+trap_nest_overflow:
+        sethi   %hi(0x71100004), %g1
+        or      %g1, %lo(0x71100004), %g1
+        sethi   %hi(trap_nest_message), %g2
+        or      %g2, %lo(trap_nest_message), %g2
+        sethi   %hi(0x71100006), %g5
+        or      %g5, %lo(0x71100006), %g5
+1:
+        ldub    [%g2], %g3
+        cmp     %g3, 0
+        be      2f
+        nop
+3:
+        ldub    [%g1], %g4
+        andcc   %g4, 0x04, %g0
+        bz      3b
+        nop
+        stb     %g3, [%g5]
+        ba      1b
+        add     %g2, 1, %g2
+2:
+        sethi   %hi(0x71910000), %g1
+        or      %g1, %lo(0x71910000), %g1
+        mov     1, %g2
+        stb     %g2, [%g1]
+4:
+        ba      4b
+        nop
+
+        .section .rodata
+        .align 4
+trap_nest_message:
+        .asciz "\nTRAP NEST OVERFLOW\n"
 
         .section .bss
         .align 64
