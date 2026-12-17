@@ -79,6 +79,17 @@ int main() {
 
     check(!sim.add_station(station_address, 9), "station capacity is enforced");
     check(sim.stop_ap(), "the AP stops");
+
+    check(sim.start_ap("astia-ap", "secret123", 6), "the AP restarts");
+    check(sim.scan(), "scan with an AP");
+    check(sim.scan_results(table, bss_max) == 3, "the active AP is advertised");
+    check(text_equal(table[2].ssid, table[2].ssid_length, "astia-ap"), "AP ssid");
+    check(table[2].cipher == security::wpa2_psk, "the AP is wpa2");
+    check(!sim.connect("astia-ap", "wrong-secret"), "a wrong AP secret is refused");
+    check(sim.connect("astia-ap", "secret123"), "a station associates with the AP");
+    check(sim.connected(), "associated after connect");
+    check(sim.disconnect(), "the station disassociates");
+    check(sim.stop_ap(), "the AP stops after association");
     check(!sim.add_station(station_address, 1), "no stations without an AP");
 
     unregister_device(sim);
