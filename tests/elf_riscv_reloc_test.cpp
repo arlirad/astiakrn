@@ -48,6 +48,7 @@ namespace {
     constexpr u32 r_riscv_relax        = 51;
 
     constexpr u16 text_section = 1;
+    constexpr u16 data_section = 2;
 
     // Symbol indices of the positive object (index 0 is the null symbol).
     constexpr u32 sym_abs32       = 3;
@@ -127,8 +128,10 @@ namespace {
 
     struct module_spec {
         std::vector<u8>         text;
+        std::vector<u8>         data; // second alloc section, emitted when non-empty
         std::vector<symbol>     symbols;
-        std::vector<relocation> relocs;
+        std::vector<relocation> relocs;      // applied by .rela.text
+        std::vector<relocation> data_relocs; // applied by .rela.data
     };
 
     u32 append(std::vector<u8>& image, const std::vector<u8>& data, usz align) {
@@ -143,8 +146,9 @@ namespace {
         return offset;
     }
 
-    // Assemble an ELF32 little-endian ET_REL image with one executable .text
-    // section, a symbol table and one RELA section patching .text.
+    // Assemble an ELF32 little-endian ET_REL image with an executable .text
+    // section, an optional second alloc section (.data), a symbol table and one
+    // RELA section per alloc section that carries relocations.
     std::vector<u8> build(const module_spec& spec) {
         std::vector<u8>  strtab(1, 0);
         std::vector<u32> symbol_names;
@@ -178,20 +182,39 @@ namespace {
             symtab.insert(symtab.end(), entry.begin(), entry.end());
         }
 
-        std::vector<u8> rela_data;
+        const auto make_rela = [](const std::vector<relocation>& relocs) {
+            std::vector<u8> data;
 
-        for (const relocation& r : spec.relocs) {
-            std::vector<u8> entry(12, 0);
+            for (const relocation& r : relocs) {
+                std::vector<u8> entry(12, 0);
 
-            put_u32(entry, 0, r.offset);
-            put_u32(entry, 4, (r.symbol << 8) | (r.type & 0xffu));
-            put_u32(entry, 8, static_cast<u32>(r.addend));
+                put_u32(entry, 0, r.offset);
+                put_u32(entry, 4, (r.symbol << 8) | (r.type & 0xffu));
+                put_u32(entry, 8, static_cast<u32>(r.addend));
 
-            rela_data.insert(rela_data.end(), entry.begin(), entry.end());
-        }
+                data.insert(data.end(), entry.begin(), entry.end());
+            }
 
-        const char* const section_names[] = {"",        ".text",     ".symtab",
-                                             ".strtab", ".shstrtab", ".rela.text"};
+            return data;
+        };
+
+        const std::vector<u8> text_rela = make_rela(spec.relocs);
+        const std::vector<u8> data_rela = make_rela(spec.data_relocs);
+
+        const bool has_data      = !spec.data.empty();
+        const bool has_data_rela = !spec.data_relocs.empty();
+
+        // Section indices: .text stays first so text_section is always 1.  The
+        // optional .data section follows it and pushes the metadata sections.
+        const u16 symtab_index   = has_data ? 3 : 2;
+        const u16 strtab_index   = static_cast<u16>(symtab_index + 1);
+        const u16 shstrtab_index = static_cast<u16>(symtab_index + 2);
+
+        const usz section_count = 6 + (has_data ? 1 : 0) + (has_data_rela ? 1 : 0);
+
+        const char* const section_names[] = {"",           ".text",     ".data",
+                                             ".symtab",    ".strtab",   ".shstrtab",
+                                             ".rela.text", ".rela.data"};
 
         std::vector<u8>  shstrtab;
         std::vector<u32> section_name_offsets;
@@ -208,11 +231,20 @@ namespace {
 
         std::vector<u8> image(52, 0);
 
-        const u32 text_offset   = append(image, spec.text, 4);
-        const u32 symtab_offset = append(image, symtab, 4);
-        const u32 strtab_offset = append(image, strtab, 1);
-        const u32 shstr_offset  = append(image, shstrtab, 1);
-        const u32 rela_offset   = append(image, rela_data, 4);
+        const u32 text_offset = append(image, spec.text, 4);
+        u32       data_offset = 0;
+
+        if (has_data)
+            data_offset = append(image, spec.data, 4);
+
+        const u32 symtab_offset    = append(image, symtab, 4);
+        const u32 strtab_offset    = append(image, strtab, 1);
+        const u32 shstr_offset     = append(image, shstrtab, 1);
+        const u32 text_rela_offset = append(image, text_rela, 4);
+        u32       data_rela_offset = 0;
+
+        if (has_data_rela)
+            data_rela_offset = append(image, data_rela, 4);
 
         while (image.size() % 4 != 0) {
             image.push_back(0);
@@ -220,7 +252,7 @@ namespace {
 
         const u32 shoff = static_cast<u32>(image.size());
 
-        image.resize(image.size() + 6 * 40, 0);
+        image.resize(image.size() + section_count * 40, 0);
 
         image[0] = 0x7f;
         image[1] = 'E';
@@ -236,8 +268,8 @@ namespace {
         put_u32(image, 32, shoff);
         put_u16(image, 40, 52);
         put_u16(image, 46, 40);
-        put_u16(image, 48, 6);
-        put_u16(image, 50, 4); // .shstrtab
+        put_u16(image, 48, static_cast<u16>(section_count));
+        put_u16(image, 50, shstrtab_index);
 
         struct section {
             u32 name;
@@ -251,21 +283,34 @@ namespace {
             u32 entsize;
         };
 
-        const section sections[] = {
-            {0, 0, 0, 0, 0, 0, 0, 0, 0},
-            {section_name_offsets[1], sht_progbits, shf_alloc | shf_execinstr,
-             text_offset, static_cast<u32>(spec.text.size()), 0, 0, 4, 0},
-            {section_name_offsets[2], sht_symtab, 0, symtab_offset,
-             static_cast<u32>(symtab.size()), 3, 1, 4, 16},
-            {section_name_offsets[3], sht_strtab, 0, strtab_offset,
-             static_cast<u32>(strtab.size()), 0, 0, 1, 0},
-            {section_name_offsets[4], sht_strtab, 0, shstr_offset,
-             static_cast<u32>(shstrtab.size()), 0, 0, 1, 0},
-            {section_name_offsets[5], sht_rela, 0, rela_offset,
-             static_cast<u32>(rela_data.size()), 2, 1, 4, 12},
-        };
+        std::vector<section> sections;
 
-        for (usz i = 0; i < 6; ++i) {
+        sections.push_back({0, 0, 0, 0, 0, 0, 0, 0, 0});
+        sections.push_back({section_name_offsets[1], sht_progbits,
+                            shf_alloc | shf_execinstr, text_offset,
+                            static_cast<u32>(spec.text.size()), 0, 0, 4, 0});
+
+        if (has_data)
+            sections.push_back({section_name_offsets[2], sht_progbits, shf_alloc,
+                                data_offset, static_cast<u32>(spec.data.size()), 0, 0, 4,
+                                0});
+
+        sections.push_back({section_name_offsets[3], sht_symtab, 0, symtab_offset,
+                            static_cast<u32>(symtab.size()), strtab_index, 1, 4, 16});
+        sections.push_back({section_name_offsets[4], sht_strtab, 0, strtab_offset,
+                            static_cast<u32>(strtab.size()), 0, 0, 1, 0});
+        sections.push_back({section_name_offsets[5], sht_strtab, 0, shstr_offset,
+                            static_cast<u32>(shstrtab.size()), 0, 0, 1, 0});
+        sections.push_back({section_name_offsets[6], sht_rela, 0, text_rela_offset,
+                            static_cast<u32>(text_rela.size()), symtab_index,
+                            text_section, 4, 12});
+
+        if (has_data_rela)
+            sections.push_back({section_name_offsets[7], sht_rela, 0, data_rela_offset,
+                                static_cast<u32>(data_rela.size()), symtab_index,
+                                data_section, 4, 12});
+
+        for (usz i = 0; i < sections.size(); ++i) {
             const usz sh = shoff + i * 40;
 
             put_u32(image, sh + 0, sections[i].name);
@@ -521,4 +566,106 @@ ASTIA_TEST(riscv_relocations_reject_unpaired_lo12) {
     // PCREL_LO12 needs a PCREL_HI20 site at the symbol's address to recover
     // its value from.
     expect_reloc_failure(0x200, r_riscv_pcrel_lo12_i, sym_abs32, 0);
+
+    // A symbol inside the patched section with no HI20 at its offset is
+    // unpaired too: module_main sits at offset 0 and no HI20 targets it.
+    module_spec spec = base_spec();
+
+    spec.relocs = {{0x200, r_riscv_pcrel_lo12_i, 1, 0}};
+
+    load_fails(spec);
+}
+
+ASTIA_TEST(riscv_relocations_reject_cross_section_lo12) {
+    // The LO12 symbol names a HI20 site at 0x40, but that symbol lives in
+    // .data while the relocation table patches .text.  The offset alone would
+    // match the .text HI20 at 0x40; the section check must reject the pair.
+    constexpr u32 shared_site = 0x40;
+
+    module_spec spec = base_spec();
+
+    spec.data.assign(0x100, 0);
+    spec.symbols.push_back(
+        {"text_hi", shared_site, 0, symbol_info(stb_local, stt_object), 0, text_section});
+    spec.symbols.push_back(
+        {"data_hi", shared_site, 0, symbol_info(stb_local, stt_object), 0, data_section});
+    spec.symbols.push_back(
+        {"text_target", 0x80, 0, symbol_info(stb_local, stt_object), 0, text_section});
+
+    put_u32(spec.text, shared_site, 0x00000097u);     // auipc ra, 0
+    put_u32(spec.text, shared_site + 8, 0x00000093u); // addi ra, zero, 0
+
+    // 4 = text_hi, 5 = data_hi, 6 = text_target (0 is the null symbol and
+    // base_spec() occupies 1..3).
+    spec.relocs = {
+        {shared_site, r_riscv_pcrel_hi20, 6, 0},
+        {shared_site + 8, r_riscv_pcrel_lo12_i, 5, 0},
+    };
+
+    load_fails(spec);
+}
+
+ASTIA_TEST(riscv_relocations_pair_lo12_in_its_own_section) {
+    // Two alloc sections share offset 0x40, and each has its own HI20 there.
+    // The LO12 below lives in .text and must pair with .text's HI20, not with
+    // .data's site at the same offset.
+    constexpr u32 shared_site = 0x40;
+    constexpr u32 text_target = 0x1100;
+    constexpr u32 data_target = 0x80;
+    constexpr u32 lo_site     = shared_site + 8;
+
+    module_spec spec = base_spec();
+
+    spec.data.assign(0x100, 0);
+    spec.symbols.push_back(
+        {"text_hi", shared_site, 0, symbol_info(stb_local, stt_object), 0, text_section});
+    spec.symbols.push_back({"text_target", text_target, 0,
+                            symbol_info(stb_local, stt_object), 0, text_section});
+    spec.symbols.push_back(
+        {"data_hi", shared_site, 0, symbol_info(stb_local, stt_object), 0, data_section});
+    spec.symbols.push_back({"data_target", data_target, 0,
+                            symbol_info(stb_local, stt_object), 0, data_section});
+
+    put_u32(spec.text, shared_site, 0x00000097u); // auipc ra, 0
+    put_u32(spec.text, lo_site, 0x00000093u);     // addi ra, zero, 0
+    put_u32(spec.data, shared_site, 0x00000097u); // auipc ra, 0
+
+    // 4 = text_hi, 5 = text_target, 6 = data_hi, 7 = data_target.
+    spec.relocs = {
+        {shared_site, r_riscv_pcrel_hi20, 5, 0},
+        {lo_site, r_riscv_pcrel_lo12_i, 4, 0},
+    };
+    spec.data_relocs = {
+        {shared_site, r_riscv_pcrel_hi20, 7, 0},
+    };
+
+    arena                     a;
+    astia::elf::loader::image loaded{};
+    const std::vector<u8>     image = build(spec);
+
+    const bool ok = load(image, a, loaded);
+
+    ASTIA_CHECK(ok);
+
+    if (!ok)
+        return;
+
+    const u8* const text = static_cast<const u8*>(loaded.base);
+    const u8* const data = text + loaded.exec_size;
+
+    const i64 text_delta = static_cast<i64>(text_target) - static_cast<i64>(shared_site);
+    const i64 data_delta = static_cast<i64>(data_target) - static_cast<i64>(shared_site);
+
+    // The two sites must encode different values or the check proves nothing.
+    ASTIA_CHECK((text_delta & 0xfff) != (data_delta & 0xfff));
+
+    const u32 text_auipc = get_u32(text, shared_site);
+    const u32 text_addi  = get_u32(text, lo_site);
+    const u32 data_auipc = get_u32(data, shared_site);
+
+    ASTIA_CHECK((text_auipc >> 12) ==
+                (static_cast<u32>((text_delta + 0x800) >> 12) & 0xfffffu));
+    ASTIA_CHECK((text_addi >> 20) == (static_cast<u32>(text_delta) & 0xfffu));
+    ASTIA_CHECK((data_auipc >> 12) ==
+                (static_cast<u32>((data_delta + 0x800) >> 12) & 0xfffffu));
 }
