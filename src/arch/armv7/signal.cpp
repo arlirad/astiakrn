@@ -7,14 +7,10 @@
 #include <astia/common.hpp>
 
 #include "fault_dispatch.hpp"
+#include "signal_context.hpp"
 
 namespace astia::arch {
     namespace {
-        constexpr u32 signal_context_alt_stack = 1u << 0;
-        constexpr u32 signal_context_fault     = 1u << 1;
-
-        constexpr u32 usr_mode = 0x10;
-
         user_fault_handler        user_fault_hook        = nullptr;
         user_fault_signal_handler user_fault_signal_hook = nullptr;
 
@@ -51,7 +47,7 @@ namespace astia::arch {
         }
 
         [[nodiscard]] bool from_user(u32 cpsr) {
-            return (cpsr & 0x1fu) == usr_mode;
+            return armv7::user_mode_cpsr(cpsr);
         }
     } // namespace
 
@@ -97,7 +93,7 @@ namespace astia::arch {
         out.image.fp = image.raw_.fp;
         out.image.lr = image.raw_.lr;
         out.blocked  = blocked;
-        out.flags    = alt_stack ? signal_context_alt_stack : 0;
+        out.flags    = alt_stack ? armv7::signal_context_alt_stack : 0;
         out.fault_pc = 0;
     }
 
@@ -126,28 +122,18 @@ namespace astia::arch {
         out.image.fp = frame.r[11];
         out.image.lr = from_user(frame.cpsr) ? read_user_link() : frame.lr;
 
-        out.blocked  = blocked;
-        out.flags    = (alt_stack ? signal_context_alt_stack : 0) | signal_context_fault;
+        out.blocked = blocked;
+        out.flags   = (alt_stack ? armv7::signal_context_alt_stack : 0) |
+                    armv7::signal_context_fault;
         out.fault_pc = frame.pc;
     }
 
     signal_restore_state validate_signal_context(const void* storage) {
-        signal_restore_state state{};
-
         if (storage == nullptr)
-            return state;
+            return {};
 
-        const auto& image = *static_cast<const astia_armv7_signal_context_t*>(storage);
-
-        if (image.image.mode > 2 || image.image.pc == 0 || !from_user(image.image.cpsr))
-            return state;
-
-        state.valid     = true;
-        state.faults    = (image.flags & signal_context_fault) != 0;
-        state.blocked   = image.blocked;
-        state.alt_stack = (image.flags & signal_context_alt_stack) != 0;
-
-        return state;
+        return armv7::validate_signal_context_image(
+            *static_cast<const astia_armv7_signal_context_t*>(storage));
     }
 
     u64 interrupt_stack_pointer(const interrupt_frame* frame) {
@@ -219,7 +205,11 @@ namespace astia::arch {
         image.pc   = frame.pc;
         image.cpsr = frame.cpsr;
 
-        if (!user_fault_signal_hook(&image, address, status))
+        // The generic hook decodes an x86-style error word; hand it the ARM
+        // fault class in that shape instead of the raw DFSR/IFSR.
+        const u32 error = armv7::generic_fault_error(status);
+
+        if (!user_fault_signal_hook(&image, address, error))
             return false;
 
         for (u32 index = 0; index < gpr_count; ++index) {
