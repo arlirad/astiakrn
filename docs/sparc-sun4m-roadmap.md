@@ -196,6 +196,13 @@ Open issues, in order:
    with REL relocations; the shared relocation-test design from the RISC-V
    port should include the WDISP30 opcode-preservation regression and the
    RELA/REL contrast.
+4. Routing ring-3 faults to the process/signal layer is not wired.  An
+   attempt that called the registered user-fault hooks from the trap
+   dispatcher and then the kill/exit path was deterministic but not green:
+   after the SIGSEGV offer the exit path faults in `thread::resume_pending`
+   (unaligned `ld [%i0 + 0x9c]`, `%i0 = 1`) after heavy window churn, so the
+   trap handler needs a safe trap-to-exit boundary first.  Reverted; the
+   illegal instruction in the current init still ends in the fatal dump.
 
 ## Coordination
 
