@@ -213,6 +213,146 @@ static long say(const char* text, unsigned long length) {
 
     astia_cq_consume(ring, 1);
     (void) astia_io_destroy(ring);
+    return result;
+}
+
+/* ---- TLS ---------------------------------------------------------------
+ * The kernel puts the TCB header at the thread pointer (r13 on ppc32) and
+ * the PT_TLS image at TP + tls_thread_pointer_offset().  The astia userspace
+ * ABI fixes that header at 16 bytes, so the first TLS variable is TP + 16.
+ * tls_probe gives this image a PT_TLS segment; it is never named in C because
+ * clang's ppc32 TLS sequences address r2 (the SysV thread-pointer register),
+ * while this port switches r13 as the thread pointer.  The accesses below
+ * are explicit r13-relative instead, and r13 is reserved by the ppc32 ABI so
+ * the compiler never allocates it. */
+#define TLS_HEADER_BYTES 16
+
+__thread unsigned long tls_probe = 0xA5A5A5A5ul;
+
+static unsigned long tls_load(unsigned int offset) {
+    unsigned long value;
+
+    __asm__ volatile("lwzx %0, 13, %1" : "=r"(value) : "r"(offset) : "memory");
+
+    return value;
+}
+
+static void tls_store(unsigned int offset, unsigned long value) {
+    __asm__ volatile("stwx %0, 13, %1" : : "r"(value), "r"(offset) : "memory");
+}
+
+static unsigned long thread_pointer(void) {
+    unsigned long value;
+
+    __asm__ volatile("mr %0, 13" : "=r"(value));
+
+    return value;
+}
+
+/* The kernel writes the thread pointer as a u64 self reference at TP; ppc32
+ * is big-endian, so the low word of the 32-bit pointer sits at TP + 4. */
+static int tcb_self_matches(unsigned long thread_pointer_value) {
+    return tls_load(0) == 0 && tls_load(4) == thread_pointer_value;
+}
+
+static volatile unsigned long tls_thread_tp;
+static volatile unsigned long tls_thread_seen;
+static volatile unsigned long tls_thread_readback;
+static volatile int          tls_thread_ok;
+
+static void tls_thread_main(void* argument0, void* argument1) {
+    (void) argument0;
+    (void) argument1;
+
+    tls_thread_tp   = thread_pointer();
+    tls_thread_seen = tls_load(TLS_HEADER_BYTES);
+
+    tls_store(TLS_HEADER_BYTES, 0xBBBBBBBBul);
+    tls_thread_readback = tls_load(TLS_HEADER_BYTES);
+
+    tls_thread_ok = tcb_self_matches(tls_thread_tp) &&
+                    tls_thread_seen == 0xA5A5A5A5ul &&
+                    tls_thread_readback == 0xBBBBBBBBul;
+
+    astia_thread_exit((void*) 0xabcUL);
+}
+
+/* Main thread: the template reaches TP + 16, a new thread gets its own copy
+ * at its own TP and its writes stay private.  Returns 0 on success, or the
+ * 1-based stage that failed (reported as exit status 0x60 + stage). */
+static int tls_check(void) {
+    static char thread_stack[8192] __attribute__((aligned(16)));
+
+    const unsigned long tp = thread_pointer();
+
+    if (tp == 0)
+        return 1;
+
+    if (!tcb_self_matches(tp))
+        return 2;
+
+    if (tls_load(TLS_HEADER_BYTES) != 0xA5A5A5A5ul)
+        return 3;
+
+    const long tid = astia_thread_create2(
+        tls_thread_main, thread_stack + sizeof thread_stack, (void*) &tls_thread_tp,
+        0, 0, 0);
+
+    if (tid < 0) {
+        if (tid == -14) /* EFAULT: entry/stack rejected */
+            return 11;
+
+        if (tid == -11) /* EAGAIN: thread or TLS clone could not be built */
+            return 12;
+
+        return 13;
+    }
+
+    void* joined = 0;
+
+    if (astia_thread_join((uint32_t) tid, &joined) < 0)
+        return 5;
+
+    if (joined != (void*) 0xabcUL)
+        return 6;
+
+    /* The thread wrote 0xBBBBBBBB to its copy: main's copy is untouched. */
+    if (tls_load(TLS_HEADER_BYTES) != 0xA5A5A5A5ul)
+        return 7;
+
+    tls_store(TLS_HEADER_BYTES, 0x11111111ul);
+
+    if (!tls_thread_ok)
+        return 8;
+
+    if (tls_thread_tp == tp)
+        return 9;
+
+    if (tls_load(TLS_HEADER_BYTES) != 0x11111111ul)
+        return 10;
+
+    return 0;
+}
+
+/* One synchronous AIO write: submit on the ring and wait for its CQE. */
+static int emit(astia_rings* ring, const void* data, unsigned long length,
+                uint64_t tag) {
+    if (claim_write(ring, (uint64_t) (uintptr_t) data, (uint32_t) length, tag) == 0)
+        return -1;
+
+    astia_sq_publish(ring, 1);
+
+    if (astia_io_submit(ring, 1) < 0)
+        return -1;
+
+    astia_cqe* cqe = 0;
+
+    while ((cqe = astia_cq_peek(ring)) == 0)
+        astia_yield();
+
+    const int32_t result = cqe->result;
+
+    astia_cq_consume(ring, 1);
 
     return result;
 }
@@ -416,6 +556,7 @@ static void fork_check(void) {
 void init_main(unsigned long* initial_stack) {
     const unsigned long argc = initial_stack[0];
     static const char greeting[] = "hello from ppc32 init\n";
+    static const char tls_line[] = "ppc32 tls: main and thread copies ok\n";
 
     /* 0x50 + code: the native-word startup vector did not match the ABI. */
     const int stack_status = initial_stack_ok(initial_stack);
@@ -423,30 +564,23 @@ void init_main(unsigned long* initial_stack) {
     if (stack_status != 0)
         astia_exit(0x50 + stack_status);
 
+    /* 0x60 + stage: TLS did not resolve through the thread pointer in main or
+     * in a created thread. */
+    const int tls_status = tls_check();
+
+    if (tls_status != 0)
+        astia_exit(0x60 + tls_status);
+
     astia_rings* ring = 0;
     if (astia_io_setup(16, 0, &ring) < 0)
         astia_exit(1);
 
-    if (claim_write(ring, (uint64_t) (uintptr_t) greeting, sizeof greeting - 1,
-                    argc + 0x5a) == 0)
+    if (emit(ring, greeting, sizeof greeting - 1, argc + 0x5a) < 0)
         astia_exit(2);
-
-    astia_sq_publish(ring, 1);
-
-    if (astia_io_submit(ring, 1) < 0)
-        astia_exit(3);
-
-    astia_cqe* cqe = 0;
-    while ((cqe = astia_cq_peek(ring)) == 0)
-        astia_yield();
-
-    const int32_t result = cqe->result;
-
-    astia_cq_consume(ring, 1);
 
     live_ring = ring;
 
-    if (result < 0)
+    if (emit(ring, tls_line, sizeof tls_line - 1, 0x713) < 0)
         astia_exit(4);
 
 #if WITH_SIGNAL_HANDLER
@@ -488,6 +622,8 @@ SECTIONS
     .rodata : { *(.rodata .rodata.*) }
     . = ALIGN(4096);
     .data   : { *(.data .data.*) }
+    .tdata  : { *(.tdata .tdata.*) }
+    .tbss   : { *(.tbss .tbss.*) }
     .bss    : { *(.bss .bss.*) *(COMMON) }
 }
 EOF
@@ -542,6 +678,9 @@ run_case() {
     # the console.
     port_require_pattern 'init launched pid=1'
     port_require_pattern 'hello from ppc32 init'
+    # r13 addressed the TCB header, PT_TLS landed at TP + 16 in the main
+    # thread, and a created thread read and wrote its own cloned copy.
+    port_require_pattern 'ppc32 tls: main and thread copies ok'
     # The timer preempts the busy loop under the process PID.
     port_require_pattern 'sched: preempted user context tick=[0-9]+ pid=[1-9][0-9]*'
     # context_prepare_user_start entered a second user thread with the argument
