@@ -443,7 +443,7 @@ namespace astia::arch {
             u64 srr1;
         };
 
-        // MSR for ELFv2 user mode: SF, EE, PR, FP, IR and DR.
+        // MSR for ELFv2 user mode: SF, EE, PR, ME, IR and DR.
         constexpr u64 user_msr = 0x800000000000d030ULL;
     } // namespace
 
