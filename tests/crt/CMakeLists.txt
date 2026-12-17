@@ -8,7 +8,7 @@
 # in DEPENDS (timestamp tracking) and add astia_userspace_crt0 for ordering.
 
 astia_add_compile_command(${_fix_dir}/crt0.o
-        COMMAND ${CMAKE_C_COMPILER} -c -ffreestanding -fPIE -fno-builtin
+        COMMAND ${CMAKE_C_COMPILER} ${ASTIA_API_WIDTH_FLAGS} -c -ffreestanding -fPIE -fno-builtin
         -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone
         -o ${_fix_dir}/crt0.o ${ASTIA_KERNEL_SOURCE_DIR}/tests/crt0.S
         DEPENDS ${ASTIA_KERNEL_SOURCE_DIR}/tests/crt0.S
