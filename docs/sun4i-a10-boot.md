@@ -101,10 +101,16 @@ sizes come from ATAGS/FDT.
 Known gap (M2 stops here in QEMU): `arch/armv7`'s timer surface reads the ARM
 generic timer (`CNTFRQ`/`CNTPCT`), which the Cortex-A8 does not implement; the
 first such read raises an undefined-instruction exception. The A10 PIT timer
-in `plat/sun4i` is wired into the INTC and the generic IRQ dispatcher, but the
-arch timer source needs a platform hook (armv7 lane) before the init graph can
-run past that point. The link also needs the armv7 font-blob/gfx-stub build
-fixes from the armv7 lane.
+in `plat/sun4i` is wired into the INTC and the generic IRQ dispatcher. The
+agreed direction (arm7l owns the arch side) is that `arch/armv7/timer.cpp`
+consumes the shared `astia::arch::timers::timer_source` contract through an
+install hook, and `plat/sun4i` supplies the PIT source (frequency, monotonic
+counter, one-shot arm through INTC IRQ 22).
+
+Memory layout: `kernel_window_base` becomes a per-platform compile-time
+override. Virt keeps `0x08000000`; sun4i sets `0x01000000` so the A10
+peripheral window at `0x01c00000` falls inside `[base, 4G)` that child address
+spaces share.
 
 ## Hardware notes
 

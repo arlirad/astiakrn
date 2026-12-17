@@ -1,6 +1,7 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/page_map.hpp>
+#include <astia/arch/user_layout.hpp>
 #include <astia/init.hpp>
 #include <astia/memory.hpp>
 #include <astia/mm/heap.hpp>
@@ -61,14 +62,22 @@ namespace astia::boot::armv7::sun4i::early {
         const astia::u32* identity = astia::arch::armv7::mmu::identity_root();
 
         // Adopt the early identity map, but drop user access from the
-        // kernel sections.  The A10 device window starts below the ARMv7
-        // user-layout kernel window, so sanitize from the device window.
+        // kernel sections.  The A10 device window may start below the ARMv7
+        // user-layout kernel window (sun4i overrides it to 0x01000000), so
+        // sanitize from whichever is lower.
+        constexpr astia::usz policy_window_slot =
+            static_cast<astia::usz>(
+                astia::arch::user_layout_policy::kernel_window_base) >>
+            20;
         constexpr astia::usz device_window_slot = 0x01c00000u >> 20;
+        constexpr astia::usz first_kernel_slot  = policy_window_slot < device_window_slot
+                                                      ? policy_window_slot
+                                                      : device_window_slot;
 
         for (astia::usz slot = 0; slot < 4096; ++slot) {
             astia::u32 entry = identity[slot];
 
-            if (slot >= device_window_slot && (entry & 0x3u) == 0x2u) {
+            if (slot >= first_kernel_slot && (entry & 0x3u) == 0x2u) {
                 // Section: AP[1:0]=01, AP[2]=0 -> privileged RW, user none.
                 entry = (entry & ~(0x3u << 10)) | (0x1u << 10);
             }
