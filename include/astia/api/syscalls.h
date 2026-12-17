@@ -39,13 +39,17 @@
 
 #include <stdint.h>
 
-#if defined(__mips__)
-/* The 32-bit MIPS userspace ABI is not frozen yet (M2b).  The kernel builds
- * against this header for the syscall table and ring constants, but
- * pointer-sized fields stay 32-bit until the O32 userspace ABI decision
- * lands; no user mode exists before then. */
-#elif (!defined(__x86_64__) && !defined(__aarch64__)) || UINTPTR_MAX != UINT64_MAX
-#error "Astia userspace ABI requires a 64-bit x86_64 or aarch64 target"
+#if defined(__x86_64__) || defined(__aarch64__) || defined(__powerpc64__)
+#if UINTPTR_MAX != UINT64_MAX
+#error "Astia userspace ABI requires a 64-bit pointer width on this target"
+#endif
+#elif defined(__arm__) || defined(__i386__) || defined(__mips__) || \
+    defined(__powerpc__) || defined(__riscv) || defined(__sparc__)
+#if UINTPTR_MAX != UINT32_MAX
+#error "Astia userspace ABI requires a 32-bit pointer width on this target"
+#endif
+#else
+#error "Astia userspace ABI is unsupported on this target"
 #endif
 
 #if defined(__cplusplus)

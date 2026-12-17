@@ -6,20 +6,22 @@
 // tests.  The checks are pure so they can be exercised without a live heap;
 // the allocator wraps them with its panic path.
 namespace astia::mm::heap::detail {
-    /// One block: header directly precedes the payload. sizeof() is a
-    /// multiple of 16, so a 16-aligned region start keeps every payload
-    /// 16-byte aligned.
+    /// One block: header directly precedes the payload.  The header is
+    /// aligned and sized to a multiple of 16, so a 16-aligned region start
+    /// keeps every payload 16-byte aligned (on ILP32 the fields alone would
+    /// only reach 20 bytes).
     inline constexpr u32 block_magic = 0x4c415247; // "LARG"
 
-    struct block {
+    struct alignas(16) block {
         usz    size; // payload bytes
         block* prev;
         block* next;
         u32    magic; // identifies a live header for O(1) free
         bool   free;
-#if __SIZEOF_POINTER__ == 4
-        // 32-bit pointers make the header 20 bytes; pad to the 16-byte
-        // multiple the payload alignment contract requires.
+
+#if UINTPTR_MAX != UINT64_MAX
+        // On 32-bit targets the fields above add up to 20 bytes; pad the
+        // header back to the 16-byte multiple the payload alignment relies on.
         u32 padding[3];
 #endif
     };

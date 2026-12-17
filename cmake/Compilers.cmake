@@ -23,6 +23,13 @@ if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -mcmodel=kernel")
     endif ()
 
+    if (ARCH STREQUAL "ppc")
+        # 32-bit PowerPC has no 64-bit atomic instructions: Clang lowers
+        # 8-byte atomics to compiler-runtime calls (provided by arch/ppc's
+        # runtime.cpp).  That is a deliberate, documented cost, not a bug.
+        set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-atomic-alignment")
+    endif ()
+
     # GCC 16 reports its runtime through pass-through options such as
     # "-pass-through=-lgcc_s_asneeded".  CMake's compiler ABI probe turns
     # those into implicit "-lgcc_s_asneeded"/"-latomic_asneeded" libraries,
@@ -41,6 +48,10 @@ if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         endif ()
     endif ()
 
-    # Produce a static, non-PIE ELF that fits QEMU's -kernel loader.
-    add_link_options(-nostdlib -nostartfiles -nodefaultlibs -static -Wl,-no-pie -Wl,--build-id=none)
+    # Produce a static, non-PIE ELF that fits QEMU's -kernel loader.  A port
+    # that links with GNU ld directly (SPARC) gets the equivalent flags from
+    # its own toolchain file instead of the Clang driver.
+    if (NOT ARCH STREQUAL "sparc")
+        add_link_options(-nostdlib -nostartfiles -nodefaultlibs -static -Wl,-no-pie -Wl,--build-id=none)
+    endif ()
 endif ()

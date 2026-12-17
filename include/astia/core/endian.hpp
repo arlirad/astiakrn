@@ -222,4 +222,99 @@ namespace astia::core {
         private:
         u8 _bytes[sizeof(T)]{};
     };
+
+    /// The CPU's own byte order: no swap on load or store.  This is the right
+    /// wire for a register block whose byte order follows the CPU (the common
+    /// MMIO case); le/be are for buses that fix an order.
+    template <typename T>
+    class native {
+        using storage_type = typename detail::wire_type<T>::type;
+
+        static_assert(sizeof(storage_type) == 1 || sizeof(storage_type) == 2 ||
+                      sizeof(storage_type) == 4 || sizeof(storage_type) == 8);
+
+        public:
+        using value_type = T;
+
+        native() = default;
+
+        explicit native(T value) {
+            set(value);
+        }
+
+        T get() const {
+            storage_type value{};
+
+            for (usz index = 0; index < sizeof(storage_type); ++index) {
+                reinterpret_cast<u8*>(&value)[index] = _bytes[index];
+            }
+
+            return static_cast<T>(value);
+        }
+
+        /// MMIO form: one wide volatile access, because a device register is a
+        /// single unit and byte accesses are not equivalent for every device.
+        T get() const volatile {
+            return static_cast<T>(
+                *reinterpret_cast<const volatile storage_type*>(_bytes));
+        }
+
+        operator T() const {
+            return get();
+        }
+
+        operator T() const volatile {
+            return get();
+        }
+
+        native& operator=(T value) {
+            set(value);
+
+            return *this;
+        }
+
+        /// void on purpose: a discarded volatile reference would make GCC
+        /// warn that the implicit dereference does not access the object.
+        void operator=(T value) volatile {
+            set(value);
+        }
+
+        void set(T value) {
+            const storage_type wire = static_cast<storage_type>(value);
+
+            for (usz index = 0; index < sizeof(storage_type); ++index) {
+                _bytes[index] = reinterpret_cast<const u8*>(&wire)[index];
+            }
+        }
+
+        /// MMIO form: one wide volatile access, because a device register is a
+        /// single unit and byte accesses are not equivalent for every device.
+        void set(T value) volatile {
+            *reinterpret_cast<volatile storage_type*>(_bytes) =
+                static_cast<storage_type>(value);
+        }
+
+        static T load(const void* source) {
+            storage_type value{};
+
+            for (usz index = 0; index < sizeof(storage_type); ++index) {
+                reinterpret_cast<u8*>(&value)[index] =
+                    static_cast<const u8*>(source)[index];
+            }
+
+            return static_cast<T>(value);
+        }
+
+        void store(void* destination) const {
+            const storage_type wire = static_cast<storage_type>(get());
+
+            for (usz index = 0; index < sizeof(storage_type); ++index) {
+                static_cast<u8*>(destination)[index] =
+                    reinterpret_cast<const u8*>(&wire)[index];
+            }
+        }
+
+        private:
+        u8 _bytes[sizeof(T)]{};
+    };
 } // namespace astia::core

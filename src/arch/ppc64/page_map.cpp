@@ -1,0 +1,549 @@
+// ppc64 hash-MMU page map for the generic kernel graph.
+//
+// Under PAPR the hypervisor owns the hash page table.  A page map here is a
+// software identity plus the per-address-space SLB segments: mappings are
+// inserted with H_ENTER, looked up with H_READ, and made reachable by loading
+// the segment SLB entries.  The early identity map (arch/ppc64/mmu.cpp) seeds
+// the ESID-0 segment so both paths share the same VSID.
+#include <astia/arch/page_flags.hpp>
+#include <astia/arch/page_map.hpp>
+#include <astia/arch/ppc64/hypercall.hpp>
+#include <astia/arch/ppc64/page_map.hpp>
+#include <astia/arch/spinlock_guard.hpp>
+#include <astia/core/spinlock.hpp>
+
+namespace astia::arch {
+    namespace {
+        constexpr u32 max_roots      = 8;
+        constexpr u32 max_segments   = 64;
+        constexpr u32 slb_index_base = 3; // 0..2 belong to the early stage.
+
+        constexpr u64 segment_size = 0x10000000;
+        constexpr u64 segment_mask = ~(segment_size - 1);
+
+        constexpr u64 h_enter     = 0x08;
+        constexpr u64 h_success   = 0;
+        constexpr u64 h_pteg_full = static_cast<u64>(-6);
+
+        constexpr u64 hpte_v_valid     = 0x0000000000000001;
+        constexpr u64 hpte_v_secondary = 0x0000000000000002;
+        constexpr u64 hpte_v_compare   = 0xffffffffffffff80;
+        constexpr u64 hpte_r_rpn_mask  = 0x0ffffffffffff000;
+        constexpr u64 hpte_r_n         = 0x0000000000000004;
+        constexpr u64 hpte_r_pp        = 0x0000000000000003;
+
+        constexpr u64 hpte_r_m = 0x0000000000000010;
+        constexpr u64 hpte_r_c = 0x0000000000000080;
+        constexpr u64 hpte_r_r = 0x0000000000000100;
+
+        constexpr u64 seed_vsid = 0x0000000000001234;
+
+        struct segment {
+            u64  esid          = 0;
+            u64  vsid          = 0;
+            bool used          = false;
+            bool slb_installed = false;
+        };
+
+        struct root_table {
+            bool    used   = false;
+            bool    kernel = false;
+            segment segments[max_segments]{};
+            u32     count = 0;
+        };
+
+        root_table     roots[max_roots]{};
+        page_map       kernel_map_storage;
+        u32            htab_bits        = 0;
+        u64            hash_mask        = 0;
+        u64            next_vsid        = 0x2000;
+        u64            last_hash_status = 0;
+        core::spinlock global_lock{};
+
+        root_table* root_of(const page_map& map) {
+            return reinterpret_cast<root_table*>(static_cast<usz>(map.root()));
+        }
+
+        root_table* root_of(page_map& map) {
+            return reinterpret_cast<root_table*>(static_cast<usz>(map.root()));
+        }
+
+        segment* find_segment(root_table& root, u64 esid) {
+            for (u32 index = 0; index < root.count; ++index) {
+                if (root.segments[index].used && root.segments[index].esid == esid)
+                    return &root.segments[index];
+            }
+
+            return nullptr;
+        }
+
+        const segment* find_segment(const root_table& root, u64 esid) {
+            for (u32 index = 0; index < root.count; ++index) {
+                if (root.segments[index].used && root.segments[index].esid == esid)
+                    return &root.segments[index];
+            }
+
+            return nullptr;
+        }
+
+        segment* add_segment(root_table& root, u64 esid) {
+            segment* existing = find_segment(root, esid);
+            if (existing != nullptr)
+                return existing;
+
+            if (root.count >= max_segments)
+                return nullptr;
+
+            segment& value = root.segments[root.count];
+
+            value      = segment{};
+            value.esid = esid;
+            value.vsid = next_vsid++;
+            value.used = true;
+
+            ++root.count;
+
+            return &value;
+        }
+
+        u32 segment_index(const root_table& root, const segment& value) {
+            for (u32 index = 0; index < root.count; ++index) {
+                if (&root.segments[index] == &value)
+                    return index;
+            }
+
+            return 0;
+        }
+
+        void install_slb_entry(const root_table& root, segment& value) {
+            if (value.slb_installed)
+                return;
+
+            const u32 index = slb_index_base + segment_index(root, value);
+            if (index >= 64)
+                return;
+
+            const u64 vsid_data = (value.vsid << 12) | 0x400; // Kp, 256 MiB, 4 KiB
+            const u64 esid_data = (value.esid & segment_mask) | 0x08000000 | index;
+
+            asm volatile("slbmte %0, %1" : : "r"(vsid_data), "r"(esid_data) : "memory");
+            asm volatile("isync" : : : "memory");
+
+            value.slb_installed = true;
+        }
+
+        u64 hpte_v_for(u64 vpn) {
+            return ((vpn >> 11) << 7) | hpte_v_valid;
+        }
+
+        u64 hpte_r_for(u64 phys, page_flags flags) {
+            u64 value = (phys & hpte_r_rpn_mask) | hpte_r_m | hpte_r_r;
+
+            if (has_flag(flags, page_flags::writable))
+                value |= hpte_r_c;
+
+            u64 pp = 0;
+
+            if (has_flag(flags, page_flags::user))
+                pp = has_flag(flags, page_flags::writable) ? 2 : 1;
+            else if (!has_flag(flags, page_flags::writable))
+                pp = 3;
+
+            value |= pp;
+
+            if (has_flag(flags, page_flags::no_execute))
+                value |= hpte_r_n;
+
+            return value;
+        }
+
+        bool enter_hpte(const segment& value, u64 virt, u64 phys, page_flags flags) {
+            const u64 vpn    = (value.vsid << 16) | ((virt >> 12) & 0xffff);
+            u64       hpte_v = hpte_v_for(vpn);
+            const u64 hpte_r = hpte_r_for(phys, flags);
+            const u64 hash   = ((vpn >> 16) ^ (vpn & 0xffff)) & hash_mask;
+            u64       group  = hash * 8;
+            u64       status = ppc64::hypercall(h_enter, 0, group, hpte_v, hpte_r);
+
+            if (status == h_pteg_full) {
+                hpte_v |= hpte_v_secondary;
+                group  = (~hash & hash_mask) * 8;
+                status = ppc64::hypercall(h_enter, 0, group, hpte_v, hpte_r);
+            }
+
+            if (status != h_success)
+                last_hash_status = status;
+
+            return status == h_success;
+        }
+
+        bool find_hpte(const root_table& root, u64 virt, u64& hpte_v, u64& hpte_r) {
+            const segment* value = find_segment(root, virt & segment_mask);
+
+            if (value == nullptr || htab_bits == 0)
+                return false;
+
+            const u64 vpn    = (value->vsid << 16) | ((virt >> 12) & 0xffff);
+            const u64 want_v = hpte_v_for(vpn) & hpte_v_compare;
+            const u64 hash   = ((vpn >> 16) ^ (vpn & 0xffff)) & hash_mask;
+
+            for (u32 attempt = 0; attempt < 2; ++attempt) {
+                const u64 base_group = (attempt == 0 ? hash : (~hash & hash_mask)) * 8;
+
+                for (u32 chunk = 0; chunk < 2; ++chunk) {
+                    u64 entries[8]{};
+
+                    if (ppc64::hypercall_read4(base_group + chunk * 4, entries) !=
+                        h_success)
+                        continue;
+
+                    for (u32 slot = 0; slot < 4; ++slot) {
+                        const u64 candidate_v = entries[slot * 2];
+                        const u64 candidate_r = entries[slot * 2 + 1];
+
+                        if ((candidate_v & hpte_v_valid) == 0)
+                            continue;
+
+                        if (((candidate_v ^ want_v) & hpte_v_compare) != 0)
+                            continue;
+
+                        hpte_v = candidate_v;
+                        hpte_r = candidate_r;
+
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+    } // namespace
+
+    void ppc64::configure_hash_mmu(u32 htab_shift) {
+        htab_bits = htab_shift;
+        hash_mask = htab_shift == 0 ? 0 : ((1ULL << htab_shift) >> 7) - 1;
+    }
+
+    u32 ppc64::hash_htab_shift() {
+        return htab_bits;
+    }
+
+    u64 ppc64::last_hash_error() {
+        return last_hash_status;
+    }
+
+    bool ppc64::initialize_kernel_page_map() {
+        if (kernel_page_map() != nullptr && kernel_page_map()->valid())
+            return true;
+
+        if (htab_bits < 18 || htab_bits > 46)
+            return false;
+
+        page_map map = page_map::create();
+
+        if (!map.valid())
+            return false;
+
+        // The early identity map installed ESID 0 at SLB index 0 with this
+        // VSID; record the same segment so H_READ and future mappings agree.
+        root_table& root  = *root_of(map);
+        segment&    first = root.segments[root.count];
+
+        first               = segment{};
+        first.esid          = 0;
+        first.vsid          = seed_vsid;
+        first.used          = true;
+        first.slb_installed = true;
+
+        ++root.count;
+
+        root.kernel = true;
+
+        kernel_map_storage = static_cast<page_map&&>(map);
+
+        kernel_map_storage.activate();
+
+        return true;
+    }
+
+    page_map page_map::create(const page_map* parent) {
+        interrupt_spinlock_guard guard(global_lock);
+
+        for (u32 index = 0; index < max_roots; ++index) {
+            root_table& root = roots[index];
+
+            if (root.used)
+                continue;
+
+            root      = root_table{};
+            root.used = true;
+
+            if (parent != nullptr && parent->root() != 0) {
+                const root_table& source = *root_of(*parent);
+
+                root.kernel = source.kernel;
+
+                for (u32 entry = 0; entry < source.count; ++entry) {
+                    root.segments[entry] = source.segments[entry];
+                }
+
+                root.count = source.count;
+            }
+
+            return page_map(reinterpret_cast<paddr_t>(&root), parent);
+        }
+
+        return page_map{};
+    }
+
+    page_map::page_map(page_map&& other) noexcept
+        : _root(other._root), _parent(other._parent), _first_child(other._first_child),
+          _next_sibling(other._next_sibling), _lock() {
+        other._root         = 0;
+        other._parent       = nullptr;
+        other._first_child  = nullptr;
+        other._next_sibling = nullptr;
+    }
+
+    page_map& page_map::operator=(page_map&& other) noexcept {
+        if (this == &other)
+            return *this;
+
+        unlink_from_parent();
+
+        _root         = other._root;
+        _parent       = other._parent;
+        _first_child  = other._first_child;
+        _next_sibling = other._next_sibling;
+
+        other._root         = 0;
+        other._parent       = nullptr;
+        other._first_child  = nullptr;
+        other._next_sibling = nullptr;
+
+        return *this;
+    }
+
+    page_map::~page_map() {
+        unlink_from_parent();
+
+        if (_root == 0)
+            return;
+
+        root_table* root = root_of(*this);
+
+        if (root != nullptr && !root->kernel)
+            root->used = false;
+    }
+
+    void page_map::unlink_from_parent() {
+        if (_parent == nullptr || _root == 0)
+            return;
+
+        page_map* child    = const_cast<page_map*>(_parent)->_first_child;
+        page_map* previous = nullptr;
+
+        while (child != nullptr) {
+            if (child == this) {
+                if (previous == nullptr)
+                    const_cast<page_map*>(_parent)->_first_child = _next_sibling;
+                else
+                    previous->_next_sibling = _next_sibling;
+
+                break;
+            }
+
+            previous = child;
+            child    = child->_next_sibling;
+        }
+
+        _parent = nullptr;
+    }
+
+    void page_map::migrate_registry(page_map& source) {
+        (void) source;
+    }
+
+    void page_map::publish_kernel_entry(usz slot, u64 entry) {
+        (void) slot;
+        (void) entry;
+    }
+
+    void page_map::publish_kernel_entry_locked(usz slot, u64 entry) {
+        (void) slot;
+        (void) entry;
+    }
+
+    bool page_map::slot_is_shared(usz slot) const {
+        (void) slot;
+
+        return false;
+    }
+
+    core::spinlock& page_map::table_lock(usz slot) {
+        (void) slot;
+
+        return _lock;
+    }
+
+    bool page_map::map_4k(vaddr_t virt, paddr_t phys, page_flags flags) {
+        if (_root == 0 || htab_bits == 0) {
+            last_hash_status = 0xffff0001;
+
+            return false;
+        }
+
+        if (((virt | phys) & (astia::mm::page_size - 1)) != 0) {
+            last_hash_status = 0xffff0002;
+
+            return false;
+        }
+
+        interrupt_spinlock_guard guard(global_lock);
+
+        root_table& root = *root_of(*this);
+
+        segment* value = add_segment(root, virt & segment_mask);
+
+        if (value == nullptr) {
+            last_hash_status = 0xffff0003;
+
+            return false;
+        }
+
+        if (root.kernel)
+            install_slb_entry(root, *value);
+
+        return enter_hpte(*value, virt, phys, flags);
+    }
+
+    bool page_map::map_2m(vaddr_t virt, paddr_t phys, page_flags flags) {
+        if ((virt & 0x1fffff) != 0 || (phys & 0x1fffff) != 0)
+            return false;
+
+        // The stage inserts 4 KiB HPTEs; a 2 MiB request is 512 of them.
+        for (u64 offset = 0; offset < 0x200000; offset += astia::mm::page_size) {
+            if (!map_4k(virt + offset, phys + offset, flags))
+                return false;
+        }
+
+        return true;
+    }
+
+    bool page_map::unmap(vaddr_t virt) {
+        (void) virt;
+
+        // H_REMOVE is not implemented yet: nothing in the phase-1 init path
+        // unmaps heap or image pages.
+        return false;
+    }
+
+    bool page_map::protect_4k(vaddr_t virt, page_flags flags) {
+        (void) virt;
+        (void) flags;
+
+        // H_PROTECT follows with the user-address-space work.
+        return false;
+    }
+
+    paddr_t page_map::translate(vaddr_t virt) const {
+        if (_root == 0)
+            return invalid;
+
+        interrupt_spinlock_guard guard(global_lock);
+
+        u64 hpte_v = 0;
+        u64 hpte_r = 0;
+
+        if (find_hpte(*root_of(*this), virt, hpte_v, hpte_r))
+            return (hpte_r & hpte_r_rpn_mask) | (virt & (astia::mm::page_size - 1));
+
+        if (_parent != nullptr)
+            return _parent->translate(virt);
+
+        return invalid;
+    }
+
+    bool page_map::writable(vaddr_t virt) const {
+        const paddr_t physical = translate(virt);
+        if (physical == invalid)
+            return false;
+
+        interrupt_spinlock_guard guard(global_lock);
+
+        u64 hpte_v = 0;
+        u64 hpte_r = 0;
+
+        if (!find_hpte(*root_of(*this), virt, hpte_v, hpte_r))
+            return false;
+
+        const u64 pp = hpte_r & hpte_r_pp;
+
+        return pp == 0 || pp == 2;
+    }
+
+    bool page_map::user_accessible(vaddr_t virt) const {
+        const paddr_t physical = translate(virt);
+        if (physical == invalid)
+            return false;
+
+        interrupt_spinlock_guard guard(global_lock);
+
+        u64 hpte_v = 0;
+        u64 hpte_r = 0;
+
+        if (!find_hpte(*root_of(*this), virt, hpte_v, hpte_r))
+            return false;
+
+        const u64 pp = hpte_r & hpte_r_pp;
+
+        return pp == 1 || pp == 2 || pp == 3;
+    }
+
+    bool page_map::executable(vaddr_t virt) const {
+        const paddr_t physical = translate(virt);
+        if (physical == invalid)
+            return false;
+
+        interrupt_spinlock_guard guard(global_lock);
+
+        u64 hpte_v = 0;
+        u64 hpte_r = 0;
+
+        if (!find_hpte(*root_of(*this), virt, hpte_v, hpte_r))
+            return false;
+
+        return (hpte_r & hpte_r_n) == 0;
+    }
+
+    void page_map::activate() const {
+        if (_root == 0)
+            return;
+
+        interrupt_spinlock_guard guard(global_lock);
+
+        root_table& root = *root_of(*this);
+
+        for (u32 index = 0; index < root.count; ++index) {
+            segment& value = root.segments[index];
+
+            if (value.used)
+                install_slb_entry(root, value);
+        }
+
+        asm volatile("isync" : : : "memory");
+    }
+
+    void page_map::invalidate(vaddr_t virt) {
+        const u64 address = virt & segment_mask;
+
+        asm volatile("tlbie %0" : : "r"(address) : "memory");
+        asm volatile("eieio" : : : "memory");
+        asm volatile("tlbsync" : : : "memory");
+        asm volatile("sync" : : : "memory");
+    }
+
+    page_map* kernel_page_map() {
+        return &kernel_map_storage;
+    }
+} // namespace astia::arch

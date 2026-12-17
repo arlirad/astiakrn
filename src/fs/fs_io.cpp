@@ -233,11 +233,6 @@ namespace astia::fs {
                         co_return error_t::ebusy;
                     }
 
-                    // A poll-driven backend needs the queue re-driven even
-                    // when it cannot raise an interrupt; keep the file in the
-                    // deferred-ready set until the queue drains.
-                    sys::io_device_ready_context(node);
-
                     auto result = co_await *request.completion();
 
                     request.acknowledge();
@@ -393,8 +388,6 @@ namespace astia::fs {
 
                             break;
                         }
-
-                        sys::io_device_ready_context(node);
 
                         state[i].parked = true;
                     }
