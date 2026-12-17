@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -12,8 +13,12 @@ def run(*args: str) -> str:
     return subprocess.check_output(args, text=True, stderr=subprocess.STDOUT)
 
 
+def tool(name: str) -> str:
+    return os.environ.get(name.upper().replace("-", "_"), name)
+
+
 def section_size(image: str) -> int:
-    for line in run("readelf", "-SW", image).splitlines():
+    for line in run(tool("llvm-readelf"), "-SW", image).splitlines():
         if ".init_array" not in line:
             continue
         fields = line.split()
@@ -25,11 +30,11 @@ def section_size(image: str) -> int:
 def init_addresses(image: str, size: int) -> list[int]:
     if size == 0:
         return []
-    header = run("readelf", "-h", image)
+    header = run(tool("llvm-readelf"), "-h", image)
     little = "little endian" in header.lower()
     width = 8 if "ELF64" in header else 4
     raw = bytearray()
-    for line in run("objdump", "-s", "-j", ".init_array", image).splitlines():
+    for line in run(tool("llvm-objdump"), "-s", "-j", ".init_array", image).splitlines():
         fields = line.split()
         if not fields or not re.fullmatch(r"[0-9a-fA-F]+", fields[0]):
             continue
@@ -45,7 +50,7 @@ def init_addresses(image: str, size: int) -> list[int]:
 
 def symbols(image: str) -> dict[int, str]:
     result: dict[int, str] = {}
-    for line in run("nm", "-n", image).splitlines():
+    for line in run(tool("llvm-nm"), "--numeric-sort", "--no-demangle", image).splitlines():
         fields = line.split(maxsplit=2)
         if len(fields) == 3:
             try:
