@@ -9,6 +9,15 @@ namespace astia::arch::riscv32 {
         return cause == 12 || cause == 13 || cause == 15;
     }
 
+    /// Causes whose stval carries the faulting effective address: the three
+    /// page faults plus the misaligned/access faults of load and store.
+    /// Illegal instruction and breakpoint put instruction bits or zero
+    /// there, so the signal reports sepc for those.
+    constexpr bool fault_carries_address(u32 cause) {
+        return cause == 4 || cause == 5 || cause == 6 || cause == 7 ||
+               is_user_fault_cause(cause);
+    }
+
     /// Try to repair a U-mode page fault (lazy stack growth, copy-on-write)
     /// and, failing that, turn it into a signal.  `frame` is the trap frame;
     /// true means the trap may return to the interrupted instruction.
