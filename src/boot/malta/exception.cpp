@@ -1,3 +1,4 @@
+#include <astia/arch/interrupt_frame.hpp>
 #include <astia/arch/syscall_image.hpp>
 #include <astia/common.hpp>
 #include <astia/hw/uart16550.hpp>
@@ -46,6 +47,7 @@ namespace astia::arch {
 
     // Provided by src/arch/mips64/port.cpp.
     bool offer_user_fault(u64 address, bool write);
+    bool offer_user_fault_signal(interrupt_frame* frame, u64 address, u64 error);
 } // namespace astia::arch
 
 namespace {
@@ -97,6 +99,73 @@ namespace {
     static_assert(__builtin_offsetof(exception_frame, cause) == 224);
     static_assert(__builtin_offsetof(exception_frame, status) == 232);
     static_assert(__builtin_offsetof(exception_frame, sp) == 240);
+
+    /// A fault is a user fault only when the saved mode is user AND the
+    /// faulting address is in the user half: the syscall return path and the
+    /// bootstrap windows carry KSU=user while still executing kernel code, and
+    /// a kernel fault there must not be delivered as a user signal.
+    bool user_mode(const exception_frame& frame, u64 address) {
+        constexpr u64 user_limit = 0x80000000ull; // USEG on this port
+
+        return (frame.status & 0x18u) != 0 && address < user_limit;
+    }
+
+    /// Offer an unrepairable user fault to the process layer, which may
+    /// redirect the frame at a signal handler.  True when it did.
+    bool deliver_user_fault(exception_frame& frame, u64 address, u64 error) {
+        astia::arch::interrupt_frame signal_frame{};
+
+        signal_frame.v0       = frame.v0;
+        signal_frame.v1       = frame.v1;
+        signal_frame.a0       = frame.a0;
+        signal_frame.a1       = frame.a1;
+        signal_frame.a2       = frame.a2;
+        signal_frame.a3       = frame.a3;
+        signal_frame.s0       = frame.s0;
+        signal_frame.s1       = frame.s1;
+        signal_frame.s2       = frame.s2;
+        signal_frame.s3       = frame.s3;
+        signal_frame.s4       = frame.s4;
+        signal_frame.s5       = frame.s5;
+        signal_frame.s6       = frame.s6;
+        signal_frame.s7       = frame.s7;
+        signal_frame.fp       = frame.fp;
+        signal_frame.ra       = frame.ra;
+        signal_frame.hi       = frame.hi;
+        signal_frame.lo       = frame.lo;
+        signal_frame.epc      = frame.epc;
+        signal_frame.status   = frame.status;
+        signal_frame.badvaddr = address;
+        signal_frame.sp       = frame.sp;
+
+        if (!astia::arch::offer_user_fault_signal(&signal_frame, address, error))
+            return false;
+
+        frame.v0     = signal_frame.v0;
+        frame.v1     = signal_frame.v1;
+        frame.a0     = signal_frame.a0;
+        frame.a1     = signal_frame.a1;
+        frame.a2     = signal_frame.a2;
+        frame.a3     = signal_frame.a3;
+        frame.s0     = signal_frame.s0;
+        frame.s1     = signal_frame.s1;
+        frame.s2     = signal_frame.s2;
+        frame.s3     = signal_frame.s3;
+        frame.s4     = signal_frame.s4;
+        frame.s5     = signal_frame.s5;
+        frame.s6     = signal_frame.s6;
+        frame.s7     = signal_frame.s7;
+        frame.fp     = signal_frame.fp;
+        frame.ra     = signal_frame.ra;
+        frame.hi     = signal_frame.hi;
+        frame.lo     = signal_frame.lo;
+        frame.epc    = signal_frame.epc;
+        frame.status = signal_frame.status;
+        frame.sp     = signal_frame.sp;
+
+        return true;
+    }
+
     static_assert(__builtin_offsetof(exception_frame, hi) == 248);
     static_assert(__builtin_offsetof(exception_frame, lo) == 256);
     static_assert(__builtin_offsetof(exception_frame, pad) == 264);
@@ -273,7 +342,7 @@ namespace {
 // and moved to the exception stack, so this may use the C stack.  It resolves
 // the faulting address in the kernel TLB window and installs the entry; an
 // unmapped address is fatal here until user address spaces exist.
-extern "C" int astia_mips64_tlb_refill() {
+extern "C" int astia_mips64_tlb_refill(astia::u64 frame_address) {
     using namespace astia;
 
     u64 bad = 0;
@@ -300,6 +369,19 @@ extern "C" int astia_mips64_tlb_refill() {
 
         if (arch::offer_user_fault(bad & ~0xfffull, write) &&
             arch::mips::handle_tlb_refill(bad))
+            return 1;
+    }
+
+    auto& fault_frame = *reinterpret_cast<exception_frame*>(frame_address);
+
+    if (user_mode(fault_frame, bad)) {
+        u64 cause = 0;
+
+        __asm__ volatile("mfc0 %0, $13" : "=r"(cause));
+
+        const u64 error = (static_cast<u32>(cause) >> 2) & 0x1fu;
+
+        if (deliver_user_fault(fault_frame, bad, error))
             return 1;
     }
 
@@ -372,7 +454,7 @@ extern "C" int astia_mips64_exception_entry(astia::u32 cause, astia::u64 epc,
     // (the sibling half had V=0, or D=0 on a write).  Fill it from the software
     // table exactly like a refill.
     if (code == 1 || code == 2 || code == 3)
-        return astia_mips64_tlb_refill();
+        return astia_mips64_tlb_refill(frame_address);
 
     if (code_is_interrupt) {
         // Device lines other than the timer: dispatch whatever is pending and
@@ -511,6 +593,19 @@ extern "C" int astia_mips64_exception_entry(astia::u32 cause, astia::u64 epc,
         }
 
         return 1;
+    }
+
+    {
+        auto& fault_frame = *reinterpret_cast<exception_frame*>(frame_address);
+
+        u64 address = 0;
+
+        __asm__ volatile("dmfc0 %0, $8" : "=r"(address));
+
+        if (user_mode(fault_frame, address)) {
+            if (deliver_user_fault(fault_frame, address, code))
+                return 1;
+        }
     }
 
     console.write("exception: code=0x");
