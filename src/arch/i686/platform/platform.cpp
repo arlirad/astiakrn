@@ -136,47 +136,78 @@ namespace astia::arch {
         // the index port is shared state.
         core::spinlock_guard guard(cmos_lock);
 
-        // A read during the once-a-second update can tear: wait for UIP
-        // (register A bit 7) to clear, bounded so a broken RTC cannot hang.
-        for (u32 spins = 0; spins < 1'000'000; ++spins) {
-            if ((cmos_read(cmos_register_status_a) & 0x80u) == 0)
-                break;
-        }
+        for (u32 attempt = 0; attempt < 4; ++attempt) {
+            // A read during the once-a-second update can tear: wait for UIP
+            // (register A bit 7) to clear, bounded so a broken RTC cannot
+            // hang.
+            for (u32 spins = 0; spins < 1'000'000; ++spins) {
+                if ((cmos_read(cmos_register_status_a) & 0x80u) == 0)
+                    break;
+            }
 
-        const u8   status_b = cmos_read(cmos_register_status_b);
-        const bool binary   = (status_b & 0x04u) != 0;
-        const bool hour_24  = (status_b & 0x02u) != 0;
+            constexpr u8  time_registers[] = {0x00, 0x02, 0x04, 0x07, 0x08, 0x09};
+            constexpr usz register_count   = sizeof time_registers;
 
-        const u32 second = rtc_component(cmos_read(0x00), binary);
-        const u32 minute = rtc_component(cmos_read(0x02), binary);
-        u32       hour   = rtc_component(cmos_read(0x04), binary);
-        const u32 day    = rtc_component(cmos_read(0x07), binary);
-        const u32 month  = rtc_component(cmos_read(0x08), binary);
-        u32       year   = rtc_component(cmos_read(0x09), binary);
+            u8 fields[register_count]{};
 
-        if (!hour_24) {
-            const bool afternoon = (hour & 0x80u) != 0;
+            for (usz i = 0; i < register_count; ++i) {
+                fields[i] = cmos_read(time_registers[i]);
+            }
 
-            hour &= 0x7Fu;
+            // A second read that agrees proves no update slipped in between.
+            bool stable = true;
 
-            if (afternoon && hour != 12)
-                hour += 12;
-            else if (!afternoon && hour == 12)
-                hour = 0;
-        }
+            for (usz i = 0; i < register_count; ++i) {
+                if (fields[i] != cmos_read(time_registers[i]))
+                    stable = false;
+            }
 
-        // Two-digit year with no century register: the POSIX window.
-        year += year < 70 ? 2000 : 1900;
+            if (!stable)
+                continue;
 
-        if (second > 59 || minute > 59 || hour > 23 || day == 0 || day > 31 ||
-            month == 0 || month > 12)
-            return false;
+            const u8   status_b = cmos_read(cmos_register_status_b);
+            const bool binary   = (status_b & 0x04u) != 0;
+            const bool hour_24  = (status_b & 0x02u) != 0;
 
-        stamp = static_cast<u64>(days_from_civil(static_cast<i64>(year), month, day)) *
+            const u32 second = rtc_component(fields[0], binary);
+            const u32 minute = rtc_component(fields[1], binary);
+            const u32 day    = rtc_component(fields[3], binary);
+            const u32 month  = rtc_component(fields[4], binary);
+            u32       year   = rtc_component(fields[5], binary);
+            u32       hour   = 0;
+
+            if (hour_24) {
+                hour = rtc_component(fields[2], binary);
+            }
+            else {
+                // In 12-hour mode bit 7 is the PM flag - it is not part of
+                // the BCD digits and must be taken before the conversion.
+                const bool afternoon = (fields[2] & 0x80u) != 0;
+
+                hour = rtc_component(static_cast<u8>(fields[2] & 0x7Fu), binary);
+
+                if (afternoon && hour != 12)
+                    hour += 12;
+                else if (!afternoon && hour == 12)
+                    hour = 0;
+            }
+
+            // Two-digit year with no century register: the POSIX window.
+            year += year < 70 ? 2000 : 1900;
+
+            if (second > 59 || minute > 59 || hour > 23 || day == 0 || day > 31 ||
+                month == 0 || month > 12)
+                continue;
+
+            stamp =
+                static_cast<u64>(days_from_civil(static_cast<i64>(year), month, day)) *
                     86'400 +
                 hour * 3'600 + minute * 60 + second;
 
-        return true;
+            return true;
+        }
+
+        return false;
     }
 
     bool set_wall_clock(u64 stamp) {
