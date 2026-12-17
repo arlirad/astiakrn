@@ -839,6 +839,7 @@ namespace astia::boot::aarch64::fdt {
                         return error::bad_cells;
 
                     const u8*  entry        = frame.ranges_data + offset;
+
                     const u32  flags        = core::be<u32>::load(entry);
                     const u32  space        = (flags >> 24) & 0x3u;
                     const bool prefetchable = (flags & (1u << 30)) != 0;
