@@ -7,6 +7,7 @@
 #include "../../dev/console.hpp"
 #include "board.hpp"
 #include "boot_state.hpp"
+#include "smp.hpp"
 
 // Generic init steps the RISC-V port must register: the boot information
 // handoff, the heap virtual window on top of the kernel page map, and the
@@ -89,8 +90,8 @@ namespace astia::boot::riscv64::virt::early {
     }
 
     core::task<void> step_smp(init::context&) {
-        // Single-hart bring-up: the other harts are parked in the entry stub.
-        co_return astia::error_t::enone;
+        co_return astia::arch::riscv64::smp::start_harts() ? astia::error_t::enone
+                                                           : astia::error_t::eio;
     }
 
     core::task<void> step_interrupts(init::context&) {
