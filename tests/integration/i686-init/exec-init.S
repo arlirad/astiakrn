@@ -1,7 +1,7 @@
 /*
  * Minimal static i686 /sbin/init for the exec-rollback smoke: it execs a
  * dynamic payload whose PT_INTERP is missing.  The exec must fail with
- * ENOENT and leave this image running, so the init exits with the errno -
+ * ENOEXEC and leave this image running, so the init exits with the errno -
  * a kernel that adopted the half-loaded address space would crash instead
  * (issue #569).
  */
