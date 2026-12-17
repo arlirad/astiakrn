@@ -15,7 +15,7 @@
  *   0  back chain          4  callee LR save
  *   8  interrupted r1     12  r0       16  exception number
  *   20 CR                 24  LR       28  XER
- *   32 r2 ... 72 r12      76  SRR0     80  SRR1     84..95 reserved
+ *   32 r2 ... 72 r12      76  SRR0     80  SRR1     84 CTR   88 r13   92 pad
  *
  * The first two words are the ABI linkage area: the C dispatcher stores its
  * caller's LR at offset 4, so the frame keeps them free.
@@ -32,6 +32,8 @@
 .set FRAME_GPR12, 72
 .set FRAME_SRR0, 76
 .set FRAME_SRR1, 80
+.set FRAME_CTR,  84
+.set FRAME_R13,  88
 
 /* Scratch SPRs for the entry path: this port reserves SPRG0..SPRG3.
  * SPRG3 holds the current thread's kernel stack top (the scheduler writes it
@@ -72,6 +74,17 @@ ppc_vector_\number:
     stw %r0, FRAME_CR(%r1)
     mfspr %r0, SPRG0
     stw %r0, FRAME_R0(%r1)
+
+    /* Handlers run in the kernel's normal translation space: Book E clears
+     * MSR[IS] and MSR[DS] on a fault, but the C paths copy directly to and
+     * from user virtual addresses (signal frames, syscall buffers), which
+     * live in translation space 1.  The vector fetch and the frame push
+     * above already happened in space 0.  MSR[EE] stays clear. */
+    mfmsr %r0
+    ori %r0, %r0, 0x30
+    mtmsr %r0
+    isync
+
     li %r0, \number
     stw %r0, FRAME_EXC(%r1)
     mfsrr0 %r0
@@ -104,7 +117,7 @@ ASTIA_VECTOR 7
  * Frame layout, in bytes (must match ppc_syscall_frame in generic_support.cpp):
  *   0 back chain  4 callee LR save
  *   8 sp   12 nr   16 srr0  20 srr1  24 cr  28 lr
- *   32..55 r3..r8          56..95 r14..r23          96..111 padding
+ *   32..55 r3..r8          56..95 r14..r23          96 CTR  100 r13  104..111 pad
  * SPRG0/SPRG1 are scratch: this port reserves them for the trap path
  * (SPRG2 holds CR in the generic entry below).
  * ------------------------------------------------------------------------ */
@@ -116,6 +129,8 @@ ASTIA_VECTOR 7
 .set SYSCALL_LR,     28
 .set SYSCALL_ARGS,   32
 .set SYSCALL_CALLEE, 56
+.set SYSCALL_CTR,    96
+.set SYSCALL_R13,    100
 .set SYSCALL_FRAME_SIZE, 112
 
 .p2align 4
@@ -157,6 +172,17 @@ ppc_vector_8:
     stw %r21, SYSCALL_CALLEE + 28(%r1)
     stw %r22, SYSCALL_CALLEE + 32(%r1)
     stw %r23, SYSCALL_CALLEE + 36(%r1)
+    mfctr %r0
+    stw %r0, SYSCALL_CTR(%r1)
+    stw %r13, SYSCALL_R13(%r1)
+
+    /* Syscall handlers copy directly to and from user virtual addresses,
+     * which live in translation space 1; Book E entered us with MSR[IS|DS]
+     * cleared.  The frame is already on the kernel stack. */
+    mfmsr %r0
+    ori %r0, %r0, 0x30
+    mtmsr %r0
+    isync
 
     mr %r3, %r1
     bl ppc_syscall_entry
@@ -178,6 +204,9 @@ ppc_vector_8:
     lwz %r21, SYSCALL_CALLEE + 28(%r1)
     lwz %r22, SYSCALL_CALLEE + 32(%r1)
     lwz %r23, SYSCALL_CALLEE + 36(%r1)
+    lwz %r0, SYSCALL_CTR(%r1)
+    mtctr %r0
+    lwz %r13, SYSCALL_R13(%r1)
 
     lwz %r0, SYSCALL_SRR0(%r1)
     mtsrr0 %r0
@@ -208,6 +237,9 @@ ppc_exception_common:
     stw %r0, FRAME_LR(%r1)
     mfxer %r0
     stw %r0, FRAME_XER(%r1)
+    mfctr %r0
+    stw %r0, FRAME_CTR(%r1)
+    stw %r13, FRAME_R13(%r1)
     stw %r2, FRAME_GPR2(%r1)
     stw %r3, FRAME_GPR3(%r1)
     stw %r4, FRAME_GPR3 + 4(%r1)
@@ -236,6 +268,9 @@ ppc_exception_common:
     mtlr %r0
     lwz %r0, FRAME_XER(%r1)
     mtxer %r0
+    lwz %r0, FRAME_CTR(%r1)
+    mtctr %r0
+    lwz %r13, FRAME_R13(%r1)
     lwz %r2, FRAME_GPR2(%r1)
     lwz %r3, FRAME_GPR3(%r1)
     lwz %r4, FRAME_GPR3 + 4(%r1)

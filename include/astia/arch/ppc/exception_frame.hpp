@@ -36,7 +36,9 @@ namespace astia::arch::ppc {
         u32 gpr12;
         u32 srr0;
         u32 srr1;
-        u32 reserved[3];
+        u32 ctr;
+        u32 gpr13; ///< ppc32 thread pointer (TLS).
+        u32 reserved[1];
     };
 
     inline constexpr u32 exception_frame_size = 96;
