@@ -383,16 +383,28 @@ ASTIA_TEST(heap_alloc_traps_when_walk_budget_is_exhausted) {
 namespace {
     astia::u32 failing_map_calls = 0;
     astia::u32 rollback_unmaps   = 0;
+    astia::u64 mapped_frames[8]{};
+    astia::u32 mapped_frame_count = 0;
 
     // Succeeds twice, then reports the machine out of memory.
-    bool failing_map(astia::u64, astia::u64) {
+    bool failing_map(astia::u64, astia::u64 physical) {
         ++failing_map_calls;
 
-        return failing_map_calls <= 2;
+        if (failing_map_calls <= 2) {
+            mapped_frames[mapped_frame_count++] = physical;
+
+            return true;
+        }
+
+        return false;
     }
 
+    // The documented contract: unmap the page and give its frame back.
     void counting_unmap(astia::u64) {
         ++rollback_unmaps;
+
+        if (mapped_frame_count != 0)
+            astia::mm::kernel_frames().release(mapped_frames[--mapped_frame_count], 1);
     }
 } // namespace
 
@@ -401,13 +413,17 @@ namespace {
 ASTIA_TEST(heap_failed_mapping_rolls_back_and_stays_unpublished) {
     init_frames();
 
-    failing_map_calls = 0;
-    rollback_unmaps   = 0;
+    failing_map_calls  = 0;
+    rollback_unmaps    = 0;
+    mapped_frame_count = 0;
 
     astia::mm::heap::configure(region, sizeof(region), failing_map, counting_unmap);
 
     ASTIA_CHECK(!astia::mm::heap::init());
     ASTIA_CHECK(!astia::mm::heap::ready());
-    // The two pages that were installed before the failure are unwound.
+    // Three attempts: two installed, the third refused.
+    ASTIA_CHECK(failing_map_calls == 3);
+    // The two installed pages are unwound and their frames released.
     ASTIA_CHECK(rollback_unmaps == 2);
+    ASTIA_CHECK(mapped_frame_count == 0);
 }

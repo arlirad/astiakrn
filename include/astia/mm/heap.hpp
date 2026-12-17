@@ -9,7 +9,9 @@ namespace astia::mm::heap {
     /// sees the page map itself. Returns false if the mapping failed.
     using map_fn = bool (*)(u64 virt, u64 phys);
 
-    /// Optional rollback hook: drop one page previously installed by map_fn.
+    /// Optional rollback hook for init().  For one page previously installed
+    /// by map_fn it must remove the mapping AND release the backing frame to
+    /// the frame allocator (the arch page map knows the physical address).
     /// Without it a failed init leaves the heap unpublished and the pages
     /// leaked, which the boot treats as fatal anyway.
     using unmap_fn = void (*)(u64 virt);
