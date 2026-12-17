@@ -278,6 +278,31 @@ namespace astia::arch {
             return virt >= user_layout_policy::image_base - (16u << 20) &&
                    virt < user_layout_policy::address_limit;
         }
+
+        /// Release the SRMMU context-table entry and the context slot that
+        /// belong to a root table, then return the root table itself.  The
+        /// lower-level tables are not walked: kernel entries are shared with
+        /// the parent map and cannot be freed from here.
+        void release_address_space(paddr_t root) {
+            if (root == 0)
+                return;
+
+            const u32 value = static_cast<u32>(root);
+
+            for (context_slot& slot : contexts) {
+                if (!slot.used || slot.root != value)
+                    continue;
+
+                if (context_table()[slot.context] == table_pointer(value))
+                    context_table()[slot.context] = 0;
+
+                slot = {};
+
+                break;
+            }
+
+            release_table(reinterpret_cast<u32*>(static_cast<usz>(root)));
+        }
     } // namespace
 
     page_map* kernel_page_map() {
@@ -326,6 +351,10 @@ namespace astia::arch {
 
     page_map::~page_map() {
         unlink_from_parent();
+
+        release_address_space(_root);
+
+        _root = 0;
     }
 
     page_map::page_map(page_map&& other) noexcept
@@ -344,6 +373,8 @@ namespace astia::arch {
             return *this;
 
         unlink_from_parent();
+
+        release_address_space(_root);
 
         _root         = other._root;
         _parent       = other._parent;
