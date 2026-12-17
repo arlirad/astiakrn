@@ -248,6 +248,12 @@ namespace astia::elf::loader::detail {
         u32 r_info;
     };
 
+    struct elf32_rela {
+        u32 r_offset;
+        u32 r_info;
+        i32 r_addend;
+    };
+
     struct elf32_dyn {
         i32 d_tag;
         u32 d_val;
@@ -264,11 +270,13 @@ namespace astia::elf::loader::detail {
     static_assert(sizeof(elf32_shdr) == 40, "Elf32_Shdr layout");
     static_assert(sizeof(elf32_sym) == 16, "Elf32_Sym layout");
     static_assert(sizeof(elf32_rel) == 8, "Elf32_Rel layout");
+    static_assert(sizeof(elf32_rela) == 12, "Elf32_Rela layout");
     static_assert(sizeof(elf32_dyn) == 8, "Elf32_Dyn layout");
 
-    // Native ELF view: 32-bit ARM uses the short structures above, every
-    // other supported target the 64-bit ones.  The field names match, so
-    // consumers read offsets, sizes and values through u64 without caring.
+    // Native ELF view: 32-bit targets use the short structures above, the
+    // 64-bit ones the long structures.  The field names match, so consumers
+    // read offsets, sizes and values through u64 without caring.  ARM's 32-bit
+    // ABI is REL-only; RISC-V 32-bit modules use RELA.
 #if defined(__arm__)
     using elf_ehdr = elf32_ehdr;
     using elf_phdr = elf32_phdr;
@@ -276,6 +284,14 @@ namespace astia::elf::loader::detail {
     using elf_sym  = elf32_sym;
     using elf_rel  = elf32_rel;
     using elf_rela = elf32_rel;
+    using elf_dyn  = elf32_dyn;
+#elif defined(__riscv) && __riscv_xlen == 32
+    using elf_ehdr = elf32_ehdr;
+    using elf_phdr = elf32_phdr;
+    using elf_shdr = elf32_shdr;
+    using elf_sym  = elf32_sym;
+    using elf_rel  = elf32_rel;
+    using elf_rela = elf32_rela;
     using elf_dyn  = elf32_dyn;
 #else
     using elf_ehdr = elf64_ehdr;
