@@ -88,10 +88,6 @@ namespace astia::arch {
         return 16;
     }
 
-    u64 interrupt_stack_pointer(const interrupt_frame* frame) {
-        return frame != nullptr ? frame->sp : 0;
-    }
-
     namespace {
         [[maybe_unused]] user_fault_handler        fault_handler        = nullptr;
         [[maybe_unused]] user_fault_signal_handler fault_signal_handler = nullptr;

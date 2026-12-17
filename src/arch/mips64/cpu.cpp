@@ -95,4 +95,12 @@ namespace astia::arch {
     u32 cpu::current_index() {
         return 0;
     }
+
+    bool init_scheduler() {
+        interrupt_depth  = 0;
+        local_reschedule = false;
+        yielded          = false;
+
+        return true;
+    }
 } // namespace astia::arch
