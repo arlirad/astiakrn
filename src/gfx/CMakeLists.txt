@@ -10,6 +10,9 @@ if (ARCH STREQUAL "x86_64")
 elseif (ARCH STREQUAL "aarch64")
     list(APPEND _gfx_sources
             aarch64_stub.cpp)
+elseif (ARCH STREQUAL "armv7")
+    list(APPEND _gfx_sources
+            armv7_stub.cpp)
 endif ()
 
 add_library(gfx STATIC ${_gfx_sources})

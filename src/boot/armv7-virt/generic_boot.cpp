@@ -1,7 +1,11 @@
+#include "generic_boot.hpp"
+
 #include <astia/arch/page_map.hpp>
 #include <astia/boot/armv7/fdt.hpp>
 #include <astia/common.hpp>
+#include <astia/memory.hpp>
 
+#include "../../arch/armv7/module_layout.hpp"
 #include "../../dev/console.hpp"
 #include "board.hpp"
 #include "cpu.hpp"
@@ -10,6 +14,8 @@
 #include "pl011.hpp"
 
 extern "C" char __vector_table[];
+extern "C" char __image_start[];
+extern "C" char __image_end[];
 
 extern "C" void kmain_entry(void* start_info);
 
@@ -21,7 +27,9 @@ namespace {
 
     class pl011_console_backend final : public astia::dev::console_backend {
         public:
-        explicit pl011_console_backend(astia::u64 base) : base_(base) {}
+        void set_base(astia::u64 base) {
+            base_ = base;
+        }
 
         bool write_byte(astia::u8 byte) override {
             auto* data = reinterpret_cast<volatile astia::u32*>(base_);
@@ -42,7 +50,7 @@ namespace {
         astia::u64 base_ = 0;
     };
 
-    pl011_console_backend console_backend{pl011_base};
+    pl011_console_backend console_backend{};
 
     /// True only when the hint points into RAM and the FDT magic is there.
     bool fdt_at(astia::u64 address) {
@@ -60,6 +68,72 @@ namespace {
         return magic == 0xd00dfeedull;
     }
 } // namespace
+
+namespace astia::boot::armv7::virt {
+    namespace {
+        struct boot_state {
+            boot_info              parsed{};
+            astia::boot::boot_info generic{};
+        };
+
+        boot_state& state() {
+            static boot_state value{};
+
+            return value;
+        }
+    } // namespace
+
+    const boot_info& platform_info() {
+        return state().parsed;
+    }
+
+    const astia::boot::boot_info& generic_info() {
+        return state().generic;
+    }
+
+    astia::dev::console_backend* serial_console_backend() {
+        return &console_backend;
+    }
+
+    void publish_handoff(const boot_info& parsed, astia::u64 dtb_base) {
+        boot_state& st = state();
+
+        st.parsed  = parsed;
+        st.generic = {};
+
+        for (astia::usz index = 0; index < parsed.memory_count; ++index) {
+            (void) st.generic.memory.try_add(parsed.memory[index].base,
+                                             parsed.memory[index].size,
+                                             astia::mm::memory_type::usable);
+        }
+
+        // The image and the loader's device tree live in RAM but are not the
+        // frame allocator's to hand out.
+        const astia::u64 image_start = astia::align_down(
+            static_cast<astia::u64>(reinterpret_cast<astia::usz>(__image_start)),
+            astia::mm::page_size);
+        const astia::u64 image_end = astia::align_up(
+            static_cast<astia::u64>(reinterpret_cast<astia::usz>(__image_end)),
+            astia::mm::page_size);
+
+        (void) st.generic.memory.try_add(image_start, image_end - image_start,
+                                         astia::mm::memory_type::reserved);
+
+        // Module images execute from a window within ARM branch range of the
+        // kernel text; nothing else may own those frames.
+        (void) st.generic.memory.try_add(astia::arch::armv7::module_window_base,
+                                         astia::arch::armv7::module_window_size,
+                                         astia::mm::memory_type::reserved);
+
+        if (parsed.dtb_size != 0) {
+            (void) st.generic.memory.try_add(dtb_base, parsed.dtb_size,
+                                             astia::mm::memory_type::reserved);
+
+            st.generic.boot_data.paddr = dtb_base;
+            st.generic.boot_data.size  = parsed.dtb_size;
+        }
+    }
+} // namespace astia::boot::armv7::virt
 
 // Generic kernel entry for the ARMv7 port: prepare the boot environment the
 // generic graph assumes, then hand over to kmain_entry.  The path grows
@@ -85,6 +159,8 @@ astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_id, astia::u32 en
         }
     }
 
+    astia::boot::armv7::virt::publish_handoff(info, dtb_base);
+
     astia::plat::armv7_virt::pl011_uart console{info.console.base};
 
     console.initialize(static_cast<astia::u32>(pl011_clock));
@@ -108,8 +184,8 @@ astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_id, astia::u32 en
         }
     }
 
+    console_backend.set_base(info.console.base);
     (void) astia::dev::register_console("/dev/ttyS0", &console_backend);
-
     console.write_line("ASTIA ARMV7 GENERIC: ENTERING KMAIN");
 
     kmain_entry(nullptr);

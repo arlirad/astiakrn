@@ -5,6 +5,7 @@
 // the address-space constants.  The boot stage owns device setup; this file
 // supplies the state and the operations the generic code polls.
 #include <astia/arch/cpu.hpp>
+#include <astia/arch/interrupts.hpp>
 #include <astia/arch/layout.hpp>
 #include <astia/arch/mmio.hpp>
 #include <astia/arch/platform.hpp>
@@ -12,6 +13,7 @@
 #include <astia/arch/tls.hpp>
 #include <astia/atomic.hpp>
 #include <astia/common.hpp>
+#include <astia/log.hpp>
 
 #include "cpu.hpp"
 #include "gicv2.hpp"
@@ -48,6 +50,16 @@ namespace astia::arch {
 
         timer_hook tick_hook = nullptr;
 
+        /// Reload value of the periodic tick, in counter ticks.
+        u32 timer_interval_ticks = 0;
+
+        void timer_interrupt() {
+            astia::arch::armv7::timer::set_physical_interval(timer_interval_ticks);
+
+            if (tick_hook != nullptr)
+                tick_hook(false);
+        }
+
         [[nodiscard]] u32 cpu_index() {
             u32 value = 0;
 
@@ -68,6 +80,11 @@ namespace astia::arch {
 
         void debug_exit(u32 status) {
             (void) status;
+
+            // The panic is already formatted into the log buffers; drain them
+            // through the console backend so the reason reaches the serial
+            // line before the CPU stops.
+            astia::log::flush();
 
             while (true) {
                 cpu::halt();
@@ -220,9 +237,34 @@ namespace astia::arch {
     }
 
     bool init_interrupts() {
-        // The boot stage initializes the GIC; the generic IRQ graph is the
-        // next step.
-        return false;
+        // 100 Hz tick: the scheduler accounts time from the free-running
+        // counter, the period only bounds how late a deadline can fire.
+        constexpr u32 tick_hz = 100;
+
+        const u32 frequency = astia::arch::armv7::timer::frequency();
+
+        if (frequency == 0)
+            return false;
+
+        const u32 ppi = astia::arch::armv7::gicv2::timer_irq;
+
+        if (!register_irq_handler(static_cast<u8>(ppi), timer_interrupt))
+            return false;
+
+        timer_interval_ticks = frequency / tick_hz;
+
+        // QEMU's Non-secure view only delivers group-0 PPIs to IRQ on this
+        // machine, so the timer stays in group 0 (the bring-up proof found
+        // the same).
+        astia::arch::armv7::gicv2::set_group(ppi, false);
+        astia::arch::armv7::gicv2::set_priority(ppi, 0xa0);
+        astia::arch::armv7::gicv2::set_target(ppi, 0x01);
+        astia::arch::armv7::gicv2::enable_interrupt(ppi);
+
+        astia::arch::armv7::timer::set_physical_interval(timer_interval_ticks);
+        astia::arch::armv7::timer::enable_physical_interrupt();
+
+        return true;
     }
 
     u64 timer_ticks() {

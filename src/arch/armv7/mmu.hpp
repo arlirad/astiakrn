@@ -17,6 +17,10 @@ namespace astia::arch::armv7::mmu {
     /// memory.  Returns false when the section count is out of range.
     bool enable_identity(u32 device_limit, u32 ram_limit);
 
+    /// The 16 KiB level-1 table the identity map lives in.  The generic
+    /// page map adopts its entries when it takes over translation.
+    u32* identity_root();
+
     /// SCTLR value, for the post-enable diagnostic.
     u32 read_sctlr();
 } // namespace astia::arch::armv7::mmu

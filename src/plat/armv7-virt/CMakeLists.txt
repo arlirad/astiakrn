@@ -1,5 +1,6 @@
 add_library(plat_armv7_virt STATIC
         pl011.cpp
+        platform.cpp
         psci.cpp
 )
 
