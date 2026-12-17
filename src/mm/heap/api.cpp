@@ -1,3 +1,4 @@
+#include <astia/arch/page_map.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
 #include <astia/core/spinlock.hpp>
