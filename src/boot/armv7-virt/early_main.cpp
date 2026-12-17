@@ -11,6 +11,7 @@
 #include "psci.hpp"
 #include "scheduler.hpp"
 #include "timer.hpp"
+#include "timer_source.hpp"
 #include "user.hpp"
 
 extern "C" char __vector_table[];
@@ -138,9 +139,15 @@ extern "C" void astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_i
     console.write_line("");
     console.write_line("ASTIA ARMV7 VIRT BOOT: GIC READY");
 
+    if (!astia::arch::armv7::timer::install_source(
+            astia::plat::armv7_virt::timer_source())) {
+        console.write_line("timer: error no platform timer source");
+        halt();
+    }
+
     const astia::u32 frequency = astia::arch::armv7::timer::frequency();
     if (frequency == 0) {
-        console.write_line("timer: error no generic timer");
+        console.write_line("timer: error no platform timer source");
         halt();
     }
 
@@ -163,8 +170,7 @@ extern "C" void astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_i
     astia::arch::armv7::gicv2::set_target(astia::arch::armv7::gicv2::timer_irq, 0x01);
     astia::arch::armv7::gicv2::enable_interrupt(astia::arch::armv7::gicv2::timer_irq);
 
-    astia::arch::armv7::timer::set_physical_interval(interval);
-    astia::arch::armv7::timer::enable_physical_interrupt();
+    astia::arch::armv7::timer::arm(interval);
 
     console.write_line("ASTIA ARMV7 VIRT BOOT: TIMER ARMED");
 
@@ -175,13 +181,12 @@ extern "C" void astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_i
     }
 
     astia::arch::armv7::cpu::nointerrupts();
-    astia::arch::armv7::timer::disable_physical_interrupt();
 
     console.write("timer: delivered=0x");
     console.write_hex(astia::boot::armv7::virt::irq::timer_ticks, 8);
     console.write(" count=0x");
-    console.write_hex(astia::arch::armv7::timer::physical_count() >> 32, 8);
-    console.write_hex(astia::arch::armv7::timer::physical_count() & 0xffffffffu, 8);
+    console.write_hex(astia::arch::armv7::timer::count() >> 32, 8);
+    console.write_hex(astia::arch::armv7::timer::count() & 0xffffffffu, 8);
     console.write_line("");
     console.write_line("ASTIA ARMV7 VIRT BOOT: TIMER TICK OK");
 

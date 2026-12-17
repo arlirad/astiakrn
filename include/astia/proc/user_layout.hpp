@@ -19,8 +19,12 @@ namespace astia::proc {
     /// lazy (phys_region::create_lazy), so untouched pages cost no frames.
     /// The default stays at 256 KiB to keep spawn/frame accounting stable;
     /// programs that need more (compilers, deeply recursive tools) raise it
-    /// with setrlimit(RLIMIT_STACK) up to this ceiling.
-    inline constexpr u64 user_stack_bytes             = 8_mib;
+    /// with setrlimit(RLIMIT_STACK) up to this ceiling.  The ceiling is half
+    /// the stack window (capped at 8 MiB) so a port with a small user address
+    /// limit, such as the ARMv7 A10 layout, still leaves room above the stack.
+    inline constexpr u64 user_stack_bytes = user_layout_policy::stack_top / 2 < 8_mib
+                                                ? user_layout_policy::stack_top / 2
+                                                : 8_mib;
     inline constexpr u64 user_stack_default_bytes     = 256_kib;
     inline constexpr u64 thread_stack_alignment_bytes = 16;
     inline constexpr u64 thread_stack_alignment_mask  = thread_stack_alignment_bytes - 1;

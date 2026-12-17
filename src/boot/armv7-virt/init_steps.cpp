@@ -1,6 +1,7 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/page_map.hpp>
+#include <astia/arch/user_layout.hpp>
 #include <astia/init.hpp>
 #include <astia/mm/heap.hpp>
 
@@ -47,7 +48,10 @@ namespace astia::boot::armv7::virt::early {
         // window: it is shared into every process root, so the device and RAM
         // sections must stay privileged-only.  (The bring-up stage keeps its
         // own table, where the user-mode proof runs from identity RAM.)
-        constexpr astia::usz kernel_window_slot = 0x08000000u >> 20;
+        constexpr astia::usz kernel_window_slot =
+            static_cast<astia::usz>(
+                astia::arch::user_layout_policy::kernel_window_base) >>
+            20;
 
         for (astia::usz slot = 0; slot < 4096; ++slot) {
             astia::u32 entry = identity[slot];
