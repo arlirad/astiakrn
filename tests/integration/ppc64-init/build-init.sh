@@ -7,7 +7,7 @@ clang_bin="${CLANG:-clang}"
     -mabi=elfv2 -fuse-ld=lld -Wl,-T,"$here/init.ld" -Wl,--build-id=none \
     -o "$here/init" "$here/init.S"
 rm -rf "$here/root"
-mkdir -p "$here/root/sbin"
+mkdir -p "$here/root/sbin" "$here/root/dev" "$here/root/tmp"
 cp "$here/init" "$here/root/sbin/init"
 (cd "$here/root" && find . | cpio -o -H newc --quiet > "$here/initrd.cpio")
 printf 'built %s (%s bytes)\n' "$here/initrd.cpio" "$(wc -c < "$here/initrd.cpio")"
