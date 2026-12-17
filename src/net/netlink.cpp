@@ -33,7 +33,7 @@ namespace astia::net {
 
         enum class dump_kind : u8 { none, links, addresses, routes, family };
 
-        constexpr usz handler_capacity = 16;
+        constexpr usz handler_capacity = 24;
 
         // Registration happens at boot or module init; dispatch reads the
         // table under the socket lock.  Entries are values, never instances,
