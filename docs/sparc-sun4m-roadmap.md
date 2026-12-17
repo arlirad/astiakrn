@@ -184,11 +184,14 @@ Open issues, in order:
    `page_map::create(parent)` clones), so any user trap entry can store its
    frame.  Shared with MIPS and AArch64 address-space work - no SPARC
    workaround.
-2. Syscall return to user: the TA path currently reports the syscall number
-   and powers down.  The ABI plumbing (capture the user window into a
-   `syscall_return` image, call `astia_syscall_dispatch`, write the result
-   into the user `%o0`, RETT to ring 3) is the next implementation, needed to
-   reach Porter's `init: userspace entry pid=<n>`.
+2. Syscall return to user: wired for the ordinary path.  A ring-3 TA saves
+   the user `%o0-%o5`, `%o6`, PC/PSR and the callee-saved window (CWP+1) into
+   the trap frame, calls `astia_syscall_dispatch` when the generic graph is
+   linked, writes the result into the user `%o0`, and RETTs to ring 3 (the
+   bring-up image without the machinery keeps the proof behaviour).  `/init`'s
+   getpid TA returns 1 and the user resumes after the `ta`.  Remaining:
+   signal/sigreturn write-back of the user window, and a reschedule boundary
+   for blocking syscalls.
 3. The ELF loader needs the full SPARC relocation set once init is linked
    with REL relocations; the shared relocation-test design from the RISC-V
    port should include the WDISP30 opcode-preservation regression and the
