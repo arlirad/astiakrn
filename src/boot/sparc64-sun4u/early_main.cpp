@@ -9,6 +9,7 @@
 extern "C" astia::u64 handoff_regs[8];
 extern "C" char       astia_sparc64_trap_table[];
 extern "C" char       astia_sparc64_miss_handlers_start[];
+extern "C" char       astia_sparc64_trap_code_end[];
 extern "C" char       astia_sparc64_miss_handlers_end[];
 extern "C" void       astia_sparc64_adopt_windows();
 extern "C" void       astia_sparc64_reset_window_state();
@@ -211,7 +212,7 @@ extern "C" void astia_sparc64_early_main() {
             {reinterpret_cast<astia::u64>(astia_sparc64_trap_table),
              reinterpret_cast<astia::u64>(astia_sparc64_trap_table) + 0x8000},
             {reinterpret_cast<astia::u64>(astia_sparc64_miss_handlers_start),
-             reinterpret_cast<astia::u64>(astia_sparc64_miss_handlers_end)},
+             reinterpret_cast<astia::u64>(astia_sparc64_trap_code_end)},
             {reinterpret_cast<astia::u64>(trap_stack_bottom),
              reinterpret_cast<astia::u64>(trap_stack_top)},
             {reinterpret_cast<astia::u64>(trap_frame_storage),

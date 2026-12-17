@@ -531,6 +531,13 @@ nested_miss:
     stxa  %g7, [%g1] 0x15
 
     rdpr  %tt, %g2
+    sethi %hi(miss_debug), %g4
+    or    %g4, %lo(miss_debug), %g4
+    sethi %hi(KERNEL_LOAD_DELTA), %g5
+    or    %g5, %lo(KERNEL_LOAD_DELTA), %g5
+    sub   %g4, %g5, %g4
+    add   %g4, 32, %g5
+    stxa  %g2, [%g5] 0x15
     and   %g2, 8, %g2
     brz   %g2, .Lnest_instruction
     nop
@@ -620,6 +627,19 @@ nested_miss:
     retry
 
 .Lnest_park:
+    /* Capture the failure inputs for the monitor: miss_debug =
+       {{way0 PA, target, way0 tag, way1 tag, TT}}. */
+    sethi %hi(miss_debug), %g4
+    or    %g4, %lo(miss_debug), %g4
+    sethi %hi(KERNEL_LOAD_DELTA), %g5
+    or    %g5, %lo(KERNEL_LOAD_DELTA), %g5
+    sub   %g4, %g5, %g4
+    stxa  %g2, [%g4] 0x15
+    add   %g4, 8, %g5
+    stxa  %g3, [%g5] 0x15
+    ldxa  [%g2] 0x15, %g1
+    add   %g5, 8, %g5
+    stxa  %g1, [%g5] 0x15
     ba    .Lnest_park
     nop
 
@@ -767,6 +787,9 @@ tick_irq:
 
     retry
 
+    .globl astia_sparc64_trap_code_end
+astia_sparc64_trap_code_end:
+
     .section .data, "aw"
     .balign 8
     .globl firmware_tba
@@ -797,7 +820,7 @@ nested_scratch:
     .xword 0, 0, 0, 0, 0, 0, 0, 0
     .globl miss_debug
 miss_debug:
-    .xword 0, 0, 0, 0
+    .xword 0, 0, 0, 0, 0, 0, 0, 0
 
     /*
      * Stack for the C trap dispatcher.  It is used instead of the interrupted
