@@ -482,6 +482,13 @@ namespace astia::arch {
         (void) source;
     }
 
+    // #530: there is nothing to publish on ppc32.  Kernel mappings are
+    // supervisor TLB1 windows, and TLB1 entries carry no PID/TID (MAS1[TID]
+    // stays 0), so every address space - including a child created before the
+    // window existed - resolves them in hardware.  The per-map software table
+    // only ever records user mappings (the TLB0, PID-tagged half), and those
+    // are never inherited.  Hence no map or unmap path calls
+    // publish_kernel_entry(), and no slot is shared with a parent or child.
     void page_map::publish_kernel_entry(usz slot, u64 entry) {
         (void) slot;
         (void) entry;
@@ -497,6 +504,8 @@ namespace astia::arch {
     }
 
     core::spinlock& page_map::table_lock(usz) {
+        // No slot is shared, so the per-map lock always suffices; the global
+        // kernel-slot lock of the shared contract has no ppc32 counterpart.
         return _lock;
     }
 
