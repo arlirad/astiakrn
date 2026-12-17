@@ -64,6 +64,12 @@ namespace astia::arch {
             return _root;
         }
 
+        /// Arch address-space identifier (ppc32 PID).  Zero is the kernel's
+        /// own map; user address spaces get a nonzero id.
+        u32 address_space_id() const {
+            return _pid;
+        }
+
         /// The parent this map was created with, or nullptr.
         const page_map* parent() const {
             return _parent;
@@ -117,6 +123,10 @@ namespace astia::arch {
         page_map*       _first_child  = nullptr;
         page_map*       _next_sibling = nullptr;
         core::spinlock  _lock;
+        /// Arch address-space id (ppc32 PID) and software page-table root
+        /// (ppc32: physical address of the two-level table).
+        u32     _pid   = 0;
+        paddr_t _table = 0;
     };
 
     /// The kernel's own address space, installed by the arch paging init
