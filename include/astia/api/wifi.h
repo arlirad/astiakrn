@@ -103,11 +103,12 @@ typedef struct astia_wifi_connect {
 #define ASTIA_WIFI_EAPOL_MAX 248
 
 /* One EAPOL frame, an ASTIA_NL_WIFI_EAPOL event row or the body of
- * ASTIA_NL_WIFI_EAPOL_SEND. */
+ * ASTIA_NL_WIFI_EAPOL_SEND.  `address` is the station the frame belongs
+ * to. */
 typedef struct astia_wifi_eapol {
     uint32_t index;
     uint16_t length;
-    uint8_t  reserved[2];
+    uint8_t  address[ASTIA_WIFI_BSSID_MAX];
     uint8_t  frame[ASTIA_WIFI_EAPOL_MAX];
 } astia_wifi_eapol;
 
