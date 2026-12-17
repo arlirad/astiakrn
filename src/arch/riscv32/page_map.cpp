@@ -18,8 +18,9 @@
 //
 // The kernel occupies the upper half at 0x80000000, so level-1 slots 0..511
 // (below 2 GiB) are the private user half and slots 512..1023 are the shared
-// kernel half that a child map clones from its parent.  Devices below 2 GiB
-// are reachable from the kernel map itself.
+// kernel half that a child map clones from its parent.  Children of the kernel
+// map also clone its low-half supervisor mappings (devices and the heap
+// window), so the kernel stays reachable while a user satp is active.
 
 namespace astia::arch {
     namespace {
@@ -344,10 +345,17 @@ namespace astia::arch {
         if (parent != nullptr && parent->valid()) {
             // Clone the kernel half; the user half stays private.  Later
             // parent updates reach children through publish_kernel_entry.
+            // A child of the kernel map also clones the kernel's low-half
+            // mappings (devices and heap window) so the kernel stays
+            // reachable while the child's satp is active; those entries are
+            // supervisor-only, and user mappings are added on top of the
+            // private copies afterwards.
             u32* source      = table_pointer(parent->root());
             u32* destination = table_pointer(frame);
 
-            for (usz slot = kernel_split_slot; slot < table_entries; ++slot) {
+            const usz first_slot = parent == &kernel_map_storage ? 0 : kernel_split_slot;
+
+            for (usz slot = first_slot; slot < table_entries; ++slot) {
                 if (!is_table(source[slot])) {
                     destination[slot] = source[slot];
 
