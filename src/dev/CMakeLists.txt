@@ -39,7 +39,7 @@ if (ARCH STREQUAL "mips")
             "    .global _binary_aex2_font_psf_size\n"
             "    .set _binary_aex2_font_psf_size, _binary_aex2_font_psf_end - _binary_aex2_font_psf_start\n")
     target_sources(dev PRIVATE ${ASTIA_TTV0_FONT_OBJECT})
-elseif (ARCH MATCHES "^riscv" OR ARCH STREQUAL "armv7")
+elseif (ARCH MATCHES "^riscv" OR ARCH STREQUAL "armv7" OR ARCH STREQUAL "ppc")
     # The font blob becomes an object through the target assembler.  objcopy's
     # output carries no target e_flags, so a non-host target rejects it as an
     # incompatible object; the assembler emits a matching object.
