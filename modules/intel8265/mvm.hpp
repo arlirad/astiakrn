@@ -1,6 +1,7 @@
 #pragma once
 
 #include <astia/common.hpp>
+#include <astia/span.hpp>
 
 namespace astia::intel8265 {
     // Host command order captured from iwlwifi running on the same 8265
@@ -26,6 +27,10 @@ namespace astia::intel8265 {
     inline constexpr u8 group_dqa          = 0x05;
     inline constexpr u8 hcmd_scd_queue_cfg = 0x1d;
     inline constexpr u8 hcmd_mac_context   = 0x28;
+    inline constexpr u8 hcmd_sf_cfg        = 0xd1;
+    inline constexpr u8 hcmd_add_sta       = 0x18;
+
+    inline constexpr usz phy_db_header_bytes = 4;
 
     inline constexpr usz tx_ant_cmd_bytes        = 4;
     inline constexpr usz phy_cfg_cmd_bytes       = 12;
@@ -74,4 +79,21 @@ namespace astia::intel8265 {
 
     /// Classify a received RX packet by its command id and group.
     mvm_notification classify_notification(u8 cmd, u8 group);
+
+    /// struct iwl_phy_db_cmd: section type plus opaque calibration data.
+    bool build_phy_db_cmd(u16 type, span<const u8> data, u8* out, usz capacity,
+                          usz& length);
+
+    /// One host command in the order iwlwifi sends it.
+    struct mvm_command_desc {
+        u8          cmd;
+        u8          group;
+        const char* name;
+    };
+
+    /// Commands sent while the runtime image starts (after ALIVE).
+    span<const mvm_command_desc> mvm_boot_sequence();
+
+    /// Commands sent when the interface is started, through ADD_STA.
+    span<const mvm_command_desc> mvm_interface_sequence();
 } // namespace astia::intel8265

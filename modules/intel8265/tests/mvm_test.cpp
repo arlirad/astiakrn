@@ -3,6 +3,7 @@
 #include <cstdio>
 
 namespace {
+    using astia::span;
     using astia::u32;
     using astia::u8;
     using astia::usz;
@@ -92,6 +93,35 @@ int main() {
           "init complete is classified");
     check(classify_notification(0x1, 2) == mvm_notification::other,
           "grouped packets are other");
+
+    const u8 phy_data[] = {0xaa, 0xbb, 0xcc};
+    usz      phy_length = 0;
+
+    check(build_phy_db_cmd(0x2, span<const u8>(phy_data, sizeof phy_data), command,
+                           sizeof command, phy_length),
+          "PHY DB payload builds");
+    check(phy_length == 7, "PHY DB length is header plus data");
+    check(command[0] == 0x2 && command[1] == 0x0, "PHY DB type is little endian");
+    check(command[2] == 0x3 && command[3] == 0x0, "PHY DB data length");
+    check(command[4] == 0xaa && command[6] == 0xcc, "PHY DB data follows the header");
+    check(!build_phy_db_cmd(0x2, span<const u8>(phy_data, sizeof phy_data), command, 6,
+                            phy_length),
+          "PHY DB payload respects capacity");
+
+    const span<const mvm_command_desc> boot = mvm_boot_sequence();
+
+    check(boot.size() == 3, "boot sequence has three commands");
+    check(boot[0].cmd == hcmd_tx_ant && boot[0].group == 1, "boot starts with TX_ANT");
+    check(boot[2].cmd == hcmd_mcc_update, "boot ends with MCC_UPDATE");
+
+    const span<const mvm_command_desc> iface = mvm_interface_sequence();
+
+    check(iface.size() == 28, "interface sequence through ADD_STA");
+    check(iface[3].cmd == hcmd_shared_mem && iface[3].group == group_shared_mem,
+          "shared mem config uses the system group");
+    check(iface[25].cmd == hcmd_dqa_enable && iface[25].group == group_dqa,
+          "DQA enable uses its own group");
+    check(iface[27].cmd == hcmd_add_sta, "interface sequence ends at ADD_STA");
 
     if (failures != 0) {
         std::printf("%d failure(s)\n", failures);
