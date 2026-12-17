@@ -375,6 +375,10 @@ namespace astia::elf::loader {
                         case r_mips_hi16:
                         case r_mips_lo16:
                         case r_mips_gprel16:
+                        case r_mips_pc16:
+                        case r_mips_64:
+                        case r_mips_higher:
+                        case r_mips_highest:
                             break;
                         default:
                             return detail::note(
@@ -527,6 +531,10 @@ namespace astia::elf::loader {
                     case r_mips_hi16:
                     case r_mips_lo16:
                     case r_mips_gprel16:
+                    case r_mips_pc16:
+                    case r_mips_64:
+                    case r_mips_higher:
+                    case r_mips_highest:
                         break;
                     default:
                         return detail::note(diagnostic,
