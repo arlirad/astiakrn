@@ -22,6 +22,7 @@ namespace astia::arch {
 
         constexpr u64 kseg0_start = 0x80000000ull;
         constexpr u64 kseg1_start = 0xa0000000ull;
+        constexpr u64 kseg2_start = 0xc0000000ull;
         constexpr u64 kseg_window = 0x20000000ull;
         constexpr u64 direct_mask = kseg_window - 1;
 
@@ -469,7 +470,11 @@ namespace astia::arch::mips {
 
         map_entry* entry = nullptr;
 
-        if (asid == 0)
+        // KSEG2 is kernel-only.  Resolve it in the kernel map regardless of
+        // the ASID still held in EntryHi from the interrupted context: the
+        // 1024-entry L1 index aliases KSEG2 with high USEG addresses, so
+        // walking the user table first would find the wrong PTE.
+        if (fault_address >= kseg2_start || asid == 0)
             entry = kernel_map_entry;
         else
             entry = static_cast<map_entry*>(asids.owner(asid));

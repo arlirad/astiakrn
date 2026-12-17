@@ -51,20 +51,20 @@ __mips_exception_vector:
 .global __mips_exception_handler
 .type __mips_exception_handler, @function
 __mips_exception_handler:
-    /* Reentrancy: a kernel-mode exception (including a nested TLB refill
-       during a syscall) saves its frame on the interrupted kernel stack,
-       which is valid.  Only a user-mode exception needs the dedicated
-       exception stack, because the user $sp cannot be trusted.  Select with
-       EPC bit 31 and Status.KSU using only $k0/$k1. */
+    /* Reentrancy: a nested exception (kernel code already running with EXL
+       or on a kernel stack) must keep the interrupted $sp, or it overwrites
+       the outer frame.  Only a user-mode exception whose $sp is still in USEG
+       switches to the dedicated exception stack.  KSU can still name the user
+       context during a nested exception, so also check the stack address. */
     move $k1, $sp
-    mfc0 $k0, $14, 0
-    bgez $k0, 9f
-    nop
     mfc0 $k0, $12, 0
     andi $k0, $k0, 0x18
     beqz $k0, 8f
     nop
-9:
+    lui $k0, %hi(__exception_stack)
+    sltu $k0, $k1, $k0
+    beqz $k0, 8f
+    nop
     lui $sp, %hi(__exception_stack_top)
     addiu $sp, $sp, %lo(__exception_stack_top)
 8:
