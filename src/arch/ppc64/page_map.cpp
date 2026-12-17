@@ -124,10 +124,20 @@ namespace astia::arch {
             return 0;
         }
 
-        void install_slb_entry(root_table& root, segment& value) {
-            if (value.slb_installed)
-                return;
+        /// True when the hardware SLB entry at `index` is valid and already
+        /// carries `vsid`.  Address spaces share SLB slots over time, so the
+        /// software `slb_installed` flag alone is not trustworthy.
+        bool slb_entry_matches(u32 index, u64 vsid) {
+            u64 esid_value = 0;
+            u64 vsid_value = 0;
 
+            asm volatile("slbmfee %0, %1" : "=r"(esid_value) : "r"(index));
+            asm volatile("slbmfev %0, %1" : "=r"(vsid_value) : "r"(index));
+
+            return (esid_value & 0x08000000) != 0 && (vsid_value >> 12) == vsid;
+        }
+
+        void install_slb_entry(root_table& root, segment& value) {
             u32 index = 0;
 
             if (root.kernel)
@@ -144,6 +154,9 @@ namespace astia::arch {
             }
 
             if (index >= 64)
+                return;
+
+            if (value.slb_installed && slb_entry_matches(index, value.vsid))
                 return;
 
             // Kernel segments are supervisor-only (Kp is the key the kernel
