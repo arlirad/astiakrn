@@ -97,6 +97,9 @@ if (ARCH STREQUAL "sparc64")
             libcore_freestanding
             dbg
             -Wl,--no-whole-archive
+            # Compiler runtime helpers (__clzdi2, __multi3): compiler-rt has
+            # no SPARC backend, the sparc64-elf GCC's libgcc provides them.
+            gcc
     )
 
     add_executable(astiakrn kmain.cpp)
@@ -236,6 +239,9 @@ if (ARCH STREQUAL "aarch64")
             libcore_freestanding
             dbg
             -Wl,--no-whole-archive
+            # Compiler runtime helpers (__clzdi2, __multi3): compiler-rt has
+            # no SPARC backend, the sparc64-elf GCC's libgcc provides them.
+            gcc
     )
 
     add_executable(astiakrn kmain.cpp)

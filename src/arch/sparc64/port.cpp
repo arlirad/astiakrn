@@ -5,6 +5,7 @@
 // current_index() is always 0 until secondary CPUs exist.
 
 #include <astia/arch/cpu.hpp>
+#include <astia/arch/entropy.hpp>
 #include <astia/arch/layout.hpp>
 #include <astia/arch/mmio.hpp>
 #include <astia/arch/platform.hpp>
@@ -206,5 +207,35 @@ namespace astia::arch {
 
     bool write_combining_supported() {
         return false;
+    }
+
+    // No PCI or generic MMIO ownership on SPARC64 yet: fail closed rather
+    // than hand out extents nothing maps.
+    mmio_conflict_status mmio_conflict_status_of(u64, u64) {
+        return mmio_conflict_status::absent;
+    }
+
+    mmio_reserve_result mmio_reserve_generic(u64, u64, u64) {
+        return mmio_reserve_result::invalid;
+    }
+
+    bool mmio_release_generic(u64, u64) {
+        return false;
+    }
+
+    bool pci_mmio_map(u64, u64, bool, pci_mmio_mapping&) {
+        return false;
+    }
+
+    void pci_mmio_unmap(u64, u64) {}
+
+    u64 cycle_counter() {
+        return timer_ticks();
+    }
+
+    bool wall_clock(u64& stamp) {
+        stamp = timer_ns();
+
+        return true;
     }
 } // namespace astia::arch

@@ -79,6 +79,27 @@ set(CMAKE_OBJCOPY "${_astia_sparc64_objcopy}")
 set(CMAKE_OBJDUMP "${_astia_sparc64_objdump}")
 set(CMAKE_READELF "${_astia_sparc64_readelf}")
 
+# The compiler runtime helpers (__clzdi2, __multi3, ...) come from the
+# sparc64-elf GCC's libgcc: LLVM's compiler-rt has no SPARC backend.  Only the
+# helper library is linked, never GCC's startup or C library.
+set(ASTIA_SPARC64_LIBGCC "" CACHE FILEPATH
+        "sparc64 libgcc.a providing the compiler runtime helpers")
+if (NOT ASTIA_SPARC64_LIBGCC)
+    file(GLOB _astia_sparc64_libgcc_candidates
+            "/home/tymk/Projects/_prg/tools/cross/sparc64-elf/install/lib/gcc/sparc64-elf/*/libgcc.a")
+    if (_astia_sparc64_libgcc_candidates)
+        list(SORT _astia_sparc64_libgcc_candidates)
+        list(GET _astia_sparc64_libgcc_candidates -1 ASTIA_SPARC64_LIBGCC)
+    endif ()
+endif ()
+if (ASTIA_SPARC64_LIBGCC)
+    get_filename_component(ASTIA_PORT_RUNTIME_LIBRARY_DIR
+            "${ASTIA_SPARC64_LIBGCC}" DIRECTORY)
+    # The shared toolchain file already ran, so add the search path here.
+    string(APPEND CMAKE_EXE_LINKER_FLAGS_INIT
+            " -L${ASTIA_PORT_RUNTIME_LIBRARY_DIR}")
+endif ()
+
 # The compiler driver still performs the link; point it at GNU ld and keep the
 # freestanding flags the shared file installed.
 string(REPLACE "-fuse-ld=lld" "--ld-path=${_astia_sparc64_ld}"
