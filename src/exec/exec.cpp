@@ -14,6 +14,14 @@
 
 namespace astia::proc {
     namespace {
+        extern "C" void astia_init_trace(const char*, int) __attribute__((weak));
+
+        void trace_stage(const char* label) {
+            if (astia_init_trace != nullptr)
+                astia_init_trace(label, 0);
+        }
+    } // namespace
+    namespace {
         bool is_power_of_two(u64 value) {
             return value != 0 && (value & (value - 1)) == 0;
         }
@@ -85,8 +93,11 @@ namespace astia::proc {
         void* map_user(void* opaque, u64 hint, usz size, usz align, bool fixed) {
             auto& image = *static_cast<image_map*>(opaque);
 
-            if (align == 0 || (align & (align - 1)) != 0)
+            if (align == 0 || (align & (align - 1)) != 0) {
+                trace_stage("mu:align");
+
                 return nullptr;
+            }
 
             u64 base = hint;
 
@@ -104,8 +115,11 @@ namespace astia::proc {
             }
 
             if (base < user_image_base || base + size >= user_address_limit ||
-                image.count >= elf::loader::max_segments)
+                image.count >= elf::loader::max_segments) {
+                trace_stage("mu:range");
+
                 return nullptr;
+            }
 
             // One contiguous frame run per segment: the VMA that files
             // this range adopts it as a single phys_region — the unit
@@ -114,8 +128,11 @@ namespace astia::proc {
                 (size + elf::loader::page_size - 1) / elf::loader::page_size;
             const u64 frames = mm::kernel_frames().alloc(pages, mm::frame_flags::zeroed);
 
-            if (frames == mm::allocator::invalid_frame)
+            if (frames == mm::allocator::invalid_frame) {
+                trace_stage("mu:frames");
+
                 return nullptr;
+            }
 
             for (u64 page = 0; page < pages; ++page) {
                 if (!image.map->map_4k(
@@ -125,6 +142,8 @@ namespace astia::proc {
                             mm::mapping_flags::user | mm::mapping_flags::no_execute)) {
                     unmap_run(*image.map, base, page);
                     mm::kernel_frames().release(frames, pages);
+
+                    trace_stage("mu:map");
 
                     return nullptr;
                 }
@@ -865,13 +884,19 @@ namespace astia::proc {
     core::task<bool> process::load_user_file_async(const process&           caller,
                                                    mm::shptr<fs::open_file> file,
                                                    usz length, u64* entry_out) {
-        if (!file || length == 0 || entry_out == nullptr || _address_space.attached())
+        if (!file || length == 0 || entry_out == nullptr || _address_space.attached()) {
+            trace_stage("ld:args");
+
             co_return false;
+        }
 
         mm::address_space map = mm::address_space::create();
 
-        if (!map.valid())
+        if (!map.valid()) {
+            trace_stage("ld:map");
+
             co_return false;
+        }
 
         stream_context stream{{&map, user_image_base}, file, _cancellation_root.token()};
         elf::loader::async_env environment{&stream,    map_user_stream,
@@ -884,6 +909,8 @@ namespace astia::proc {
         if (!loaded) {
             cleanup_pending(stream.map, map);
 
+            astia_init_trace("ld:err", static_cast<int>(loaded.error));
+
             co_return false;
         }
 
@@ -894,11 +921,15 @@ namespace astia::proc {
         if (!_address_space.attached()) {
             cleanup_pending(stream.map, map);
 
+            trace_stage("ld:attach");
+
             co_return false;
         }
 
         if (!validate_image_segments(image)) {
             cleanup_pending(stream.map, _address_space);
+
+            trace_stage("ld:segments");
 
             co_return false;
         }

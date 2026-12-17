@@ -19,7 +19,7 @@
 namespace astia::arch {
     namespace {
         constexpr usz table_entries  = 512;
-        constexpr usz table_capacity = 64;
+        constexpr usz table_capacity = 512;
         constexpr u64 table_bytes    = table_entries * sizeof(u64);
 
         constexpr usz level2_shift = 30;
