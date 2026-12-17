@@ -13,6 +13,9 @@ namespace astia::net {
         // for the whole read-modify-publish sequence, so concurrent control
         // plane updates cannot lose each other.
         rcu::vector<route, 8>& routes() {
+            // Boot-time net initialization is single-threaded.  Keep this
+            // first use before concurrent packet-path access because port
+            // builds disable thread-safe static guards.
             static rcu::vector<route, 8> value;
 
             return value;
