@@ -392,6 +392,7 @@ namespace astia::arch {
 
     namespace {
         static_assert(sizeof(ppc::user_image) <= max_user_context_bytes);
+        static_assert(sizeof(ppc::user_image) == syscall_return::bytes);
     } // namespace
 
     usz user_context_bytes() {
@@ -432,6 +433,7 @@ namespace astia::arch {
 
         out.lr = image.raw_.lr;
         out.cr = image.raw_.cr;
+        out.tp = image.raw_.tp;
 
         return result;
     }

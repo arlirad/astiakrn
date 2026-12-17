@@ -505,6 +505,8 @@ set_target_properties(astia_ppc_syscall_image_test PROPERTIES LINK_OPTIONS "")
 target_link_libraries(astia_ppc_syscall_image_test PRIVATE c astia_test_support)
 target_include_directories(astia_ppc_syscall_image_test BEFORE PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/ppc)
+target_include_directories(astia_ppc_syscall_image_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/ppc)
 target_include_directories(astia_ppc_syscall_image_test PRIVATE ${_astia_test_includes})
 astia_apply_host_sanitizers(astia_ppc_syscall_image_test)
 if (ASTIA_HOST_TEST_LAUNCHER)
