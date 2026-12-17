@@ -484,8 +484,6 @@ fast_instruction_miss:
     sub   %g2, %g4, %g2         ! physical address of the tag
     ldxa  [%g2] 0x15, %g4        ! tag stored in the TSB
     xor   %g3, %g4, %g4
-    sllx  %g4, 16, %g4          ! compare the VA only: the firmware runs these
-    srlx  %g4, 16, %g4          ! accesses in a context C cannot observe
     brz   %g4, 1f
     nop
     sethi %hi(TSB_WAY_BYTES), %g4 ! way 1 lives one TSB size above; the
@@ -493,8 +491,6 @@ fast_instruction_miss:
     add   %g2, %g4, %g2
     ldxa  [%g2] 0x15, %g4
     xor   %g3, %g4, %g4
-    sllx  %g4, 16, %g4
-    srlx  %g4, 16, %g4
     brz   %g4, 1f
     nop
     ba    c_trap
@@ -521,8 +517,6 @@ fast_data_miss:
     sub   %g2, %g4, %g2         ! physical address of the tag
     ldxa  [%g2] 0x15, %g4        ! tag stored in the TSB
     xor   %g3, %g4, %g4
-    sllx  %g4, 16, %g4          ! compare the VA only: the firmware runs these
-    srlx  %g4, 16, %g4          ! accesses in a context C cannot observe
     brz   %g4, 1f
     nop
     sethi %hi(TSB_WAY_BYTES), %g4 ! way 1 lives one TSB size above; the
@@ -530,8 +524,6 @@ fast_data_miss:
     add   %g2, %g4, %g2
     ldxa  [%g2] 0x15, %g4
     xor   %g3, %g4, %g4
-    sllx  %g4, 16, %g4
-    srlx  %g4, 16, %g4
     brz   %g4, 1f
     nop
     ! Debug: miss_debug = {way0 PA, target, way0 tag, way1 tag}.  Values are
