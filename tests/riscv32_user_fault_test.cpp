@@ -1,5 +1,6 @@
 #include <astia/arch/interrupt_frame.hpp>
 #include <astia/arch/interrupts.hpp>
+#include <astia/signal.hpp>
 
 #include "../src/arch/riscv32/fault.hpp"
 #include "support/test.hpp"
@@ -76,6 +77,41 @@ namespace {
         ASTIA_CHECK(resolver_calls == resolver_before);
         ASTIA_CHECK(signal_calls == signal_before + 1);
         ASTIA_CHECK(signal_cause == 2);
+    }
+
+    ASTIA_TEST(riscv32_user_fault_plans_the_dispatch) {
+        using astia::arch::riscv32::plan_user_trap;
+
+        // Interrupt, ecall door and S-mode traps are not user exceptions.
+        ASTIA_CHECK(!plan_user_trap(0x80000005u, 0u).deliver);
+        ASTIA_CHECK(!plan_user_trap(8, 0u).deliver);
+        ASTIA_CHECK(!plan_user_trap(13, 0x100u).deliver); // SPP set
+
+        // Page fault: deliver, address from stval, terminate boundary after.
+        const auto fault = plan_user_trap(13, 0u);
+
+        ASTIA_CHECK(fault.deliver);
+        ASTIA_CHECK(fault.address_is_stval);
+        ASTIA_CHECK(fault.terminate_after);
+
+        // Illegal instruction: deliver, but the address is sepc.
+        const auto illegal = plan_user_trap(2, 0u);
+
+        ASTIA_CHECK(illegal.deliver);
+        ASTIA_CHECK(!illegal.address_is_stval);
+        ASTIA_CHECK(illegal.terminate_after);
+
+        // Misaligned load carries stval.
+        ASTIA_CHECK(plan_user_trap(4, 0u).address_is_stval);
+    }
+
+    ASTIA_TEST(riscv32_user_fault_classifies_exceptions) {
+        using astia::arch::user_exception_signal;
+
+        ASTIA_CHECK(user_exception_signal(2) == astia::signal_number::ill);
+        ASTIA_CHECK(user_exception_signal(3) == astia::signal_number::trap);
+        ASTIA_CHECK(user_exception_signal(13) == astia::signal_number{});
+        ASTIA_CHECK(user_exception_signal(15) == astia::signal_number{});
     }
 
     ASTIA_TEST(riscv32_user_fault_cause_classification) {
