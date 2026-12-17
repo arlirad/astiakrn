@@ -3,11 +3,11 @@
 #include <astia/mm/heap.hpp>
 #include <astia/mm/shptr.hpp>
 
+#include <new>
+
 // Construct a heap-backed object and return it in an mm::shptr.  This
 // is the astia equivalent of aretev's mm::share(): allocation failure
 // is represented by an empty shptr instead of a kernel panic.
-
-void* operator new(astia::usz size, void* where) noexcept;
 
 namespace astia::mm {
     namespace detail {

@@ -1,0 +1,112 @@
+#pragma once
+
+#include <astia/common.hpp>
+
+#include <concepts>
+
+namespace astia::arch {
+    class user_context;
+
+    /// Selects what the exit path does with the return image.
+    enum class return_mode : u64 {
+        ordinary  = 0,
+        signal    = 1,
+        sigreturn = 2,
+    };
+
+    /// Return-side register image of a ring-3 caller on SPARC V9.  The
+    /// generic code only selects a return path or adopts a signal context;
+    /// the entry owns the byte layout.
+    class syscall_return {
+        public:
+        static constexpr usz bytes = 22 * sizeof(u64);
+
+        void set_mode(return_mode mode) noexcept {
+            raw_.mode = static_cast<u64>(mode);
+        }
+
+        return_mode mode() const noexcept {
+            return static_cast<return_mode>(raw_.mode);
+        }
+
+        u64 stack_pointer() const noexcept {
+            return raw_.sp;
+        }
+
+        void set_resume_point(u64 tpc, u64 sp, u64 tstate) noexcept {
+            raw_.tpc    = tpc;
+            raw_.tnpc   = tpc + 4;
+            raw_.sp     = sp;
+            raw_.tstate = tstate;
+        }
+
+        void enter_signal(u64 handler, u64 stack, u64 signo, u64 info, u64 context,
+                          u64 restorer) noexcept {
+            raw_.mode   = static_cast<u64>(return_mode::signal);
+            raw_.o[0]   = signo;
+            raw_.o[1]   = info;
+            raw_.o[2]   = context;
+            raw_.o[3]   = 0;
+            raw_.o[4]   = 0;
+            raw_.o[5]   = 0;
+            raw_.tpc    = handler;
+            raw_.tnpc   = handler + 4;
+            raw_.sp     = stack;
+            raw_.tstate = 0; // User mode, interrupts open for the handler.
+
+            for (u64& value : raw_.callee) {
+                value = 0;
+            }
+
+            raw_.i6 = 0;
+            // The handler returns through %i7 + 8; the restorer trampoline
+            // must be there, not the usual stack slot.
+            raw_.i7 = restorer;
+        }
+
+        i64 restore_signal(const void* storage) noexcept {
+            if (storage == nullptr)
+                return -1;
+
+            raw_      = *static_cast<const layout*>(storage);
+            raw_.mode = static_cast<u64>(return_mode::sigreturn);
+
+            return static_cast<i64>(raw_.o[0]);
+        }
+
+        private:
+        struct layout {
+            u64 mode;
+            u64 o[6];      ///< %o0..%o5 (return value / syscall arguments).
+            u64 tpc;       ///< Resume PC.
+            u64 tnpc;      ///< Resume next PC.
+            u64 tstate;    ///< Saved trap state (PSTATE, CWP, ASI).
+            u64 sp;        ///< %o6 at resume.
+            u64 o7;        ///< %o7 at resume (return address of the stub).
+            u64 callee[8]; ///< %l0..%l7.
+            u64 i6;        ///< %i6 (frame pointer).
+            u64 i7;        ///< %i7.
+        };
+
+        static_assert(sizeof(layout) == bytes);
+
+        layout raw_{};
+
+        friend user_context caller_image(const syscall_return& image, u64, u64, u64, u64,
+                                         u64, u64, u64);
+    };
+
+    static_assert(sizeof(syscall_return) == syscall_return::bytes);
+
+    template <typename Image>
+    concept syscall_return_image = requires(Image image) {
+        { image.set_mode(return_mode::ordinary) };
+        { image.mode() } -> std::same_as<return_mode>;
+        { image.stack_pointer() } -> std::convertible_to<u64>;
+        { image.set_resume_point(u64{}, u64{}, u64{}) };
+        { image.enter_signal(u64{}, u64{}, u64{}, u64{}, u64{}, u64{}) };
+        { image.restore_signal(static_cast<const void*>(nullptr)) } -> std::same_as<i64>;
+    };
+
+    static_assert(syscall_return_image<syscall_return>);
+} // namespace astia::arch

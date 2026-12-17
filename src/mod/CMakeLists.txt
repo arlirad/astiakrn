@@ -11,6 +11,8 @@ endif ()
 
 set(ASTIA_DEVFS_MODULE_BLOB ${CMAKE_CURRENT_BINARY_DIR}/devfs_resident_blob.cpp)
 
+separate_arguments(_astia_mod_cxx_flags NATIVE_COMMAND "${CMAKE_CXX_FLAGS}")
+
 # The resident devfs is a module from the integration tree.  A bare kernel
 # checkout has no modules/, so link an empty image instead and let the
 # integration build provide the real one.
@@ -19,7 +21,7 @@ if(EXISTS "${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp")
 
     add_custom_command(
             OUTPUT ${ASTIA_DEVFS_MODULE_OBJECT}
-            COMMAND ${CMAKE_CXX_COMPILER}
+            COMMAND ${CMAKE_CXX_COMPILER} ${_astia_mod_cxx_flags}
                     -std=c++20 -ffreestanding -fno-builtin -fno-pic -fno-pie
                     -fno-exceptions -fno-rtti -fno-threadsafe-statics
                     -fno-stack-protector -fno-omit-frame-pointer

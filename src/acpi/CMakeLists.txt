@@ -1,4 +1,4 @@
-if (ARCH STREQUAL "aarch64")
+if (ARCH STREQUAL "aarch64" OR ARCH STREQUAL "sparc64")
     add_library(acpi STATIC stub.cpp)
 
     target_include_directories(acpi PUBLIC

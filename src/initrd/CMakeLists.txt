@@ -33,4 +33,13 @@ target_include_directories(initrd PUBLIC
         ${ASTIA_KERNEL_SOURCE_DIR}/include
 )
 
+# decompress.cpp reaches miniz through <miniz_tinfl.h>, whose upstream headers
+# include <stdlib.h>/<string.h>/<assert.h>; the freestanding shims must be on
+# this target's path too, not just the decoder library's.
+target_include_directories(initrd PRIVATE ${_astia_third_party}/compat)
+
 target_link_libraries(initrd PUBLIC libcore mm PRIVATE initrd_decoders)
+
+# decompress.cpp includes the miniz headers directly; keep them on the
+# freestanding subset the decoder library uses (no stdio, no time).
+target_compile_definitions(initrd PRIVATE MINIZ_NO_STDIO MINIZ_NO_TIME)

@@ -21,6 +21,19 @@ void* calloc(size_t count, size_t size);
 void* realloc(void* pointer, size_t size);
 void  free(void* pointer);
 
+typedef struct {
+    long int quot;
+    long int rem;
+} ldiv_t;
+
+typedef struct {
+    long long int quot;
+    long long int rem;
+} lldiv_t;
+
+ldiv_t  ldiv(long int numerator, long int denominator);
+lldiv_t lldiv(long long int numerator, long long int denominator);
+
 #ifdef __cplusplus
 }
 #endif

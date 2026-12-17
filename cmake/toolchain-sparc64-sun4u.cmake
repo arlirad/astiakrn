@@ -19,6 +19,27 @@ set(CMAKE_C_FLAGS_INIT "${CMAKE_C_FLAGS_INIT} -DASTIA_PAGE_SIZE_OVERRIDE=8192")
 set(CMAKE_CXX_FLAGS_INIT "${CMAKE_CXX_FLAGS_INIT} -DASTIA_PAGE_SIZE_OVERRIDE=8192")
 set(CMAKE_ASM_FLAGS_INIT "${CMAKE_ASM_FLAGS_INIT} -DASTIA_PAGE_SIZE_OVERRIDE=8192")
 
+# The kernel uses a small freestanding subset of the C++ standard library
+# (<type_traits>, <concepts>, <coroutine>, <cstddef>, <new>).  There is no
+# sparcv9 libstdc++, so use the host's libc++ headers: that subset is
+# architecture-independent and nothing from libc++ is linked.
+set(ASTIA_SPARC64_LIBCXX_INCLUDE "/usr/include/c++/v1" CACHE PATH
+        "libc++ header directory used for the freestanding C++ subset")
+if (NOT EXISTS "${ASTIA_SPARC64_LIBCXX_INCLUDE}/type_traits")
+    message(FATAL_ERROR
+            "libc++ headers not found in ${ASTIA_SPARC64_LIBCXX_INCLUDE}; "
+            "set ASTIA_SPARC64_LIBCXX_INCLUDE")
+endif ()
+string(APPEND CMAKE_CXX_FLAGS_INIT
+        " -nostdinc++ -isystem ${ASTIA_SPARC64_LIBCXX_INCLUDE}")
+
+# No sparc64 C library headers exist, so the freestanding shims the vendored
+# decoders already use also stand in for the C headers libc++ wraps.
+get_filename_component(_astia_sparc64_compat
+        "${CMAKE_CURRENT_LIST_DIR}/../vendor/compat" ABSOLUTE)
+string(APPEND CMAKE_C_FLAGS_INIT " -isystem ${_astia_sparc64_compat}")
+string(APPEND CMAKE_CXX_FLAGS_INIT " -isystem ${_astia_sparc64_compat}")
+
 set(ASTIA_SPARC64_BINUTILS "" CACHE PATH
         "sparc64-linux-gnu binutils prefix (GNU ld is required)")
 

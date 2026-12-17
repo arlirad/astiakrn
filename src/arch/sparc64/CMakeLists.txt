@@ -8,6 +8,10 @@ if (ARCH STREQUAL "sparc64")
             trap_dispatch.cpp
     )
 
+    if (ASTIA_SPARC64_GENERIC)
+        target_sources(arch_sparc64 PRIVATE port.cpp)
+    endif ()
+
     target_include_directories(arch_sparc64 PUBLIC
             ${ASTIA_KERNEL_SOURCE_DIR}/include
             ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc64-sun4u)
