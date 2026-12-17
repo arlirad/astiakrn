@@ -132,6 +132,12 @@ if (ARCH STREQUAL "armv7")
     option(ASTIA_SUN4I_GENERIC
             "Build the generic kernel graph for the Allwinner A10 (link work in progress)"
             OFF)
+    option(ASTIA_SUN4I_LCD
+            "Bring up the A10 LCD scanout on hardware (QEMU's cubieboard has no display)"
+            OFF)
+    option(ASTIA_SUN4I_LCD_RAM
+            "With ASTIA_SUN4I_LCD: skip the DE/TCON registers and render into the reserved RAM buffer, so QEMU can test the console path"
+            OFF)
 
     # The shared arch contract (real page map from the allocator instead of
     # the boot arena) is keyed off ASTIA_ARMV7_GENERIC; the sun4i graph opts

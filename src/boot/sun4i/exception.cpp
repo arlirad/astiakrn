@@ -6,6 +6,13 @@
 #include "sun4i_uart.hpp"
 #include "syscall_entry.hpp"
 
+namespace astia::proc {
+    /// src/proc/proc.cpp: exits the current thread once a fatal signal or a
+    /// process exit marked it.  Weak: the bring-up image links this boot
+    /// library without the process layer.
+    void terminate_current_if_killed() __attribute__((weak));
+}
+
 namespace {
     using namespace astia::plat::sun4i;
 
@@ -38,6 +45,14 @@ namespace {
         __asm__ volatile("mrs %0, cpsr" : "=r"(value));
 
         return value;
+    }
+
+    /// Exception return boundary for a fault the process layer took: a
+    /// fatal delivery only marks the thread for kill, so the exit happens
+    /// before RFEIA would resume the faulting instruction.
+    void user_fault_epilogue() {
+        if (astia::proc::terminate_current_if_killed != nullptr)
+            astia::proc::terminate_current_if_killed();
     }
 
     [[noreturn]] void halt() {
@@ -103,7 +118,76 @@ extern "C" void armv7_data_abort_dispatch(astia::arch::armv7::exception_frame* f
     if (from_user && astia::arch::repair_user_fault(fault_address, write))
         return;
 
+    if (from_user &&
+        astia::arch::deliver_user_fault(*frame, fault_address, fault_status)) {
+        user_fault_epilogue();
+
+        return;
+    }
+
+    if (from_user) {
+        // Diagnostic: the banked USR sp/lr are not in the exception frame,
+        // and reading them by switching to USR would fault on the next
+        // instruction fetch (kernel text is privileged-only), so report
+        // only what the frame carries.
+        astia::plat::sun4i::sun4i_uart console{astia::plat::sun4i::uart0_base};
+
+        console.write("user-abort: pc=0x");
+        console.write_hex(frame->pc, 8);
+        console.write(" spsr=0x");
+        console.write_hex(frame->cpsr, 8);
+        console.write(" dfsr=0x");
+        console.write_hex(fault_status, 8);
+        console.write(" dfar=0x");
+        console.write_hex(fault_address, 8);
+        console.write_line("");
+    }
+
     armv7_exception_report(4, frame->pc + 8);
+}
+
+// Prefetch abort: IFAR/IFSR carry the address and cause.  The stub already
+// rewound lr to the aborted instruction, so a delivered signal resumes or
+// terminates from the same frame shape as a data abort.
+extern "C" void
+armv7_prefetch_abort_dispatch(astia::arch::armv7::exception_frame* frame) {
+    if (frame == nullptr)
+        return;
+
+    astia::u32 fault_status  = 0;
+    astia::u32 fault_address = 0;
+
+    __asm__ volatile("mrc p15, 0, %0, c5, c0, 1" : "=r"(fault_status));
+    __asm__ volatile("mrc p15, 0, %0, c6, c0, 2" : "=r"(fault_address));
+
+    const bool from_user = (frame->cpsr & 0x1fu) == 0x10u;
+
+    if (from_user &&
+        astia::arch::deliver_user_fault(*frame, fault_address, fault_status)) {
+        user_fault_epilogue();
+
+        return;
+    }
+
+    armv7_exception_report(3, frame->pc + 4);
+}
+
+// Undefined instruction: there is no fault address register, so report the
+// instruction itself with a zero syndrome (the generic hook maps it to
+// SIGSEGV).
+extern "C" void armv7_undefined_dispatch(astia::arch::armv7::exception_frame* frame) {
+    if (frame == nullptr)
+        return;
+
+    const bool from_user = (frame->cpsr & 0x1fu) == 0x10u;
+
+    if (from_user && astia::arch::deliver_user_fault(*frame, frame->pc, 0)) {
+        user_fault_epilogue();
+
+        return;
+    }
+
+    armv7_exception_report(1, frame->pc + 4);
 }
 
 // Runs on the supervisor stack with the interrupted context saved at
