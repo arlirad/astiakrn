@@ -119,6 +119,15 @@ namespace astia::intel8265 {
      * through mvm_init_engine and stays off until the command queue can drain
      * the sequence; the interface sequence beyond it is captured but not yet
      * replayed.
+     *
+     * Remaining hardware blockers:
+     *  - the SCD command queue stops after at most two fetched TFDs, even
+     *    though every comparable register matches a healthy iwlwifi run and a
+     *    full queue restart does not revive it;
+     *  - a warm restart of a running uCode never releases the CPU again, so
+     *    init and runtime cannot be chained in one boot (parked);
+     *  - PCIe FLR is not advertised, and iwlwifi register ground truth needs
+     *    root on the host.
      */
 
     /// Data the init image produces and the runtime image consumes: NVM-derived
