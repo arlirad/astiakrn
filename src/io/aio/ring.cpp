@@ -24,7 +24,7 @@ namespace astia::io::aio::ring {
         /// bitmaps, so a slot keeps its id for the rest of the boot and is
         /// reused once it is free.  The tree gives lock-free readers.
         rcu::tree<u32, mm::shptr<ring_slot>> g_rings;
-        atomic<u64>                          g_ring_ids{0};
+        alignas(8) atomic<u64> g_ring_ids{0};
 
         constexpr u32 waiter_index_buckets = resource_limits::queue::aio_waiter_buckets;
         constexpr u16 waiter_index_none    = 0xffff;
@@ -45,7 +45,7 @@ namespace astia::io::aio::ring {
             waiter_index_none, waiter_index_none, waiter_index_none, waiter_index_none,
             waiter_index_none, waiter_index_none, waiter_index_none, waiter_index_none};
         waiter_index_entry g_waiter_index[slot_count * parked_slot_count];
-        atomic<u64>        g_ready_generation{0};
+        alignas(8) atomic<u64> g_ready_generation{0};
 
         u32 waiter_index_hash(const fs::file* key) {
             return (static_cast<u32>(reinterpret_cast<u64>(key) >> 4) &

@@ -23,6 +23,9 @@ namespace astia::net {
             atomic<u64>    next{1};
         };
 
+        static_assert(alignof(link_registry) >= 8,
+                      "8-byte atomics must be 8-byte aligned on ILP32");
+
         link_registry& live_links() {
             static link_registry value;
 

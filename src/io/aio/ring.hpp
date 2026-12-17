@@ -164,10 +164,10 @@ namespace astia::io::aio::ring {
         u32                  notify_signaled;
         u32                  pool_index;
         /// Next ring owned by the same process; guarded by the owner lock.
-        ring_slot*     next_owner = nullptr;
-        bool           kernel_buffers;
-        atomic<u64>    armed_mask;
-        atomic<u64>    signal_mask;
+        ring_slot* next_owner = nullptr;
+        bool       kernel_buffers;
+        alignas(8) atomic<u64> armed_mask;
+        alignas(8) atomic<u64> signal_mask;
         parked_op      park[parked_slot_count];
         parked_cleanup cleanup;
         alignas(mm::page_size) u8 map[mapping_pages * mm::page_size];
@@ -260,7 +260,7 @@ namespace astia::io::aio::ring {
     /// Parked deadlines are tracked as a per-ring bitmask so the timer tick
     /// can skip rings with no armed sleep/timeout/poll operation.  The global
     /// bitmap makes the idle tick O(1).
-    inline atomic<u64> g_armed_ring_bitmap{0};
+    alignas(8) inline atomic<u64> g_armed_ring_bitmap{0};
 
     inline bool any_armed() {
         return g_armed_ring_bitmap.load(memory_order::acquire) != 0;

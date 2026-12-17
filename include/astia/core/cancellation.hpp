@@ -80,8 +80,8 @@ namespace astia::core {
     /// A parent must outlive its children.  Resetting a source bumps its
     /// generation, which makes tokens of every descendant stale.
     class clsource {
-        atomic<u32>                _state{0};
-        atomic<u64>                _generation{1};
+        atomic<u32> _state{0};
+        alignas(8) atomic<u64> _generation{1};
         const clsource*            _parent            = nullptr;
         u64                        _parent_generation = 0;
         mutable spinlock           _wake_lock;

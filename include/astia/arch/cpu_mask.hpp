@@ -75,7 +75,7 @@ namespace astia::arch {
         }
 
         private:
-        astia::atomic<u64> _words[word_count]{};
+        alignas(8) astia::atomic<u64> _words[word_count]{};
     };
 
     /// The CPUs a scheduler IPI may target, with the online/offline transition

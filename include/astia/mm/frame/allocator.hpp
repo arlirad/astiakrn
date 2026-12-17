@@ -179,8 +179,8 @@ namespace astia::mm {
         usz               _frame_count    = 0;
         usz               _zone_count     = 0;
         unsigned          _max_order      = 0;
-        atomic<u64>       _free_count{0};
-        bool              _ready = false;
+        alignas(8) atomic<u64> _free_count{0};
+        bool _ready = false;
     };
 
     /// The kernel's single physical frame allocator.
