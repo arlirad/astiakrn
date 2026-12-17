@@ -28,5 +28,9 @@ typedef struct astia_armv7_signal_context {
     astia_armv7_syscall_image_t image;
     uint32_t                    blocked;
     uint32_t                    flags; /* bit 0: alt stack, bit 1: fault */
-    uint32_t                    fault_pc;
+    /* Resume PC of a fault image.  sigreturn refuses (default SIGSEGV) a
+     * fault image that still resumes here: a handler retries the faulting
+     * instruction by clearing the fault flag after repairing the mapping,
+     * or skips it by rewriting image.pc. */
+    uint32_t fault_pc;
 } astia_armv7_signal_context_t;
