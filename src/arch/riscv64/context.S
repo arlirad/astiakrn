@@ -139,6 +139,7 @@ astia_riscv64_user_fork_bootstrap:
     ld x27, 168(t0)
 
     ld x4, 184(t0)
+    ld x3, 192(t0)
     ld x1, 176(t0)
     ld x11, 16(t0)
     ld x12, 24(t0)

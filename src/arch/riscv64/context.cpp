@@ -139,6 +139,7 @@ namespace astia::arch {
         image.raw_.sp      = frame[2];
         image.raw_.ra      = frame[1];
         image.raw_.tp      = frame[4];
+        image.raw_.gp      = frame[3];
 
         for (usz index = 0; index < 12; ++index) {
             image.raw_.callee[index] = frame[callee_slots[index]];
@@ -163,6 +164,7 @@ namespace astia::arch {
 
         frame[1] = image.raw_.ra;
         frame[2] = image.raw_.sp;
+        frame[3] = image.raw_.gp;
         frame[4] = image.raw_.tp;
 
         for (usz index = 0; index < 6; ++index) {
@@ -205,6 +207,7 @@ namespace astia::arch {
 
         packed.ra = image.raw_.ra;
         packed.tp = fs_base;
+        packed.gp = image.raw_.gp;
 
         for (usz index = 0; index < sizeof(user_image); ++index) {
             static_cast<u8*>(result.data())[index] =
