@@ -170,6 +170,22 @@ int main() {
     check(finishing_engine.state() == mvm_engine_state::complete,
           "engine completes the sequence");
 
+    mvm_calibration calibration;
+
+    check(!calibration_complete(calibration), "empty calibration is incomplete");
+
+    calibration.phy_cfg       = 0x330018;
+    calibration.calib_flow    = 0x88e10db;
+    calibration.calib_event   = 0xb02909b;
+    calibration.sections[0]   = {0x2, span<const u8>(phy_data, sizeof phy_data)};
+    calibration.section_count = 1;
+
+    check(calibration_complete(calibration), "filled calibration is complete");
+
+    build_phy_config_from_calibration(calibration, command);
+    check(equals(command, expected_phy, sizeof expected_phy),
+          "calibration feeds the PHY config payload");
+
     if (failures != 0) {
         std::printf("%d failure(s)\n", failures);
 
