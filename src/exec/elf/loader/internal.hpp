@@ -70,8 +70,10 @@ namespace astia::elf::loader::detail {
     inline constexpr u32 r_native_none     = 0;  // R_ARM_NONE
     inline constexpr u32 r_native_relative = 23; // R_ARM_RELATIVE
 #elif defined(__aarch64__)
-    inline constexpr u16 em_native       = em_aarch64;
-    inline constexpr u8  elfclass_native = elfclass64;
+    inline constexpr u16 em_native         = em_aarch64;
+    inline constexpr u8  elfclass_native   = elfclass64;
+    inline constexpr u32 r_native_none     = 0;    // R_AARCH64_NONE
+    inline constexpr u32 r_native_relative = 1027; // R_AARCH64_RELATIVE
 #elif defined(ASTIA_ELF_RISCV)
     inline constexpr u16 em_native = em_riscv;
     inline constexpr u8  elfclass_native =

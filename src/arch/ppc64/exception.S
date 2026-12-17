@@ -49,7 +49,7 @@ fatal_stub __ppc64_vector_program, 0x700
  * deliberately not touched because the firmware's hypercall path owns it.
  *
  * Stack frame below the interrupted SP (u64 slots):
- *   16 saved r0, 24 saved r3, 32 saved r9, 72 saved CR.
+ *   8 saved r1, 16 saved r0, 24 saved r3, 32 saved r9, 72 saved CR.
  * __ppc64_dec_state (u64, native big-endian):
  *   24 handled count, 32 interval, 40 budget.
  */
@@ -57,16 +57,21 @@ fatal_stub __ppc64_vector_program, 0x700
     .type __ppc64_decrementer_handler, @function
 __ppc64_decrementer_handler:
     /* Do not build the frame on the user stack in real mode.  SPRG1 keeps
-       the interrupted r12, which the handler does not otherwise use. */
+       the interrupted r12, which the handler does not otherwise use; the
+       interrupted r1 is stashed in r12 until it is saved in the frame. */
     mtsprg 1, 12
     mfsrr1 12
     andi. 12, 12, 0x4000
     beq 1f
+    mr 12, 1
     lis 1, __ppc64_exception_stack_end@h
     ori 1, 1, __ppc64_exception_stack_end@l
+    b 2f
 1:
-    mfsprg 12, 1
+    mr 12, 1
+2:
     stdu 1, -80(1)
+    std 12, 8(1)
     std 0, 16(1)
     std 3, 24(1)
     std 9, 32(1)
@@ -100,7 +105,8 @@ __ppc64_decrementer_handler:
     ld 0, 16(1)
     ld 3, 24(1)
     ld 9, 32(1)
-    addi 1, 1, 80
+    mfsprg 12, 1
+    ld 1, 8(1)
     rfid
     .size __ppc64_decrementer_handler, . - __ppc64_decrementer_handler
 
