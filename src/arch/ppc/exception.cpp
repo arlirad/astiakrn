@@ -191,7 +191,9 @@ namespace astia::arch::ppc {
             const bool instruction =
                 number == static_cast<u32>(exception_number::instruction_tlb);
             const u64 address = instruction ? read_spr<spr_srr0>() : read_spr<spr_dear>();
-            const bool write  = (read_spr<spr_esr>() & esr_store) != 0;
+            // ESR[ST] describes the last storage access; an instruction miss
+            // is never a write, so a stale store bit must not mark it so.
+            const bool write = !instruction && (read_spr<spr_esr>() & esr_store) != 0;
 
             if (page_map_refill != nullptr &&
                 page_map_refill(address, instruction, write))
