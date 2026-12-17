@@ -29,6 +29,15 @@ namespace astia::plat::sun4i {
     constexpr u64 intc_base = 0x01c20400;
     constexpr u64 intc_size = 0x400;
 
+    // First A10 peripheral block; everything from here up to RAM is mapped
+    // as device memory by the early MMU setup.
+    constexpr u64 device_window_base = 0x01c00000;
+
+    // QEMU's cubieboard machine offers no device tree to a bare-metal ELF
+    // handoff, so the port assumes this much DRAM there.  Hardware sizes come
+    // from ATAGS/FDT.
+    constexpr u64 qemu_default_ram = 0x20000000; // 512 MiB
+
     // Clock control unit: gates the UART/timer module clocks on hardware.
     constexpr u64 ccu_base = 0x01c20000;
     constexpr u64 ccu_size = 0x400;

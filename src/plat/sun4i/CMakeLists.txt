@@ -1,5 +1,6 @@
 add_library(plat_sun4i STATIC
         intc.cpp
+        platform.cpp
         timer.cpp
         uart.cpp
 )

@@ -17,12 +17,14 @@ namespace astia::plat::sun4i {
         void write_line(const char* text) const;
         void write_hex(u64 value, u32 digits) const;
 
+        /// Wait for the transmitter and send one byte.  False when the
+        /// transmitter never drained within the spin limit.
+        bool write_byte(u8 value) const;
+
         /// Read LSR. Used as the post-MMU MMIO read marker and for diagnostics.
         u32 read_flags() const;
 
         private:
-        void write_char(char value) const;
-
         u64 base_;
     };
 } // namespace astia::plat::sun4i

@@ -1,12 +1,20 @@
 # ARMv7 boot support for the Allwinner A10 (sun4i).
 #
-# boot_sun4i carries the pieces the generic kernel image will need (exception
-# dispatch, INTC IRQ routing).  astia_sun4i_bringup is the self-contained
-# early-boot proof image.
+# boot_sun4i carries the pieces both images need (exception dispatch, handoff
+# parsing, runtime stubs).  astia_sun4i_bringup is the self-contained early
+# boot proof; the generic kernel adds generic_boot.cpp, boot_sun4i_init and the
+# init steps behind ASTIA_SUN4I_GENERIC.
 add_library(boot_sun4i STATIC
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../init.cpp
         exception.cpp
-        irq.cpp
+        handoff.cpp
+        runtime.cpp
 )
+
+if (ASTIA_SUN4I_GENERIC)
+    target_sources(boot_sun4i PRIVATE generic_boot.cpp)
+endif ()
 
 target_include_directories(boot_sun4i PUBLIC
         ${ASTIA_KERNEL_SOURCE_DIR}/include
@@ -19,8 +27,26 @@ target_include_directories(boot_sun4i PRIVATE
 
 target_link_libraries(boot_sun4i PUBLIC libcore)
 
+# Generic-graph platform steps live apart from the bring-up image: the proof
+# image must not pull the heap or page map in.
+if (ASTIA_SUN4I_GENERIC)
+    add_library(boot_sun4i_init STATIC
+            generic_irq.cpp
+            init_steps.cpp
+    )
+
+    target_include_directories(boot_sun4i_init PRIVATE
+            ${ASTIA_KERNEL_SOURCE_DIR}/include
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/armv7
+            ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sun4i
+    )
+
+    target_link_libraries(boot_sun4i_init PUBLIC libcore)
+endif ()
+
 add_executable(astia_sun4i_bringup
         early_main.cpp
+        irq.cpp
 )
 
 target_include_directories(astia_sun4i_bringup PRIVATE

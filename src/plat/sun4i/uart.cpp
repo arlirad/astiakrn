@@ -47,7 +47,7 @@ namespace astia::plat::sun4i {
         *reinterpret_cast<volatile u32*>(base_ + modem_control) = modem_dtr_rts;
     }
 
-    void sun4i_uart::write_char(char value) const {
+    bool sun4i_uart::write_byte(u8 value) const {
         auto* flags = reinterpret_cast<volatile u32*>(base_ + line_status);
 
         u32 spins = 0;
@@ -57,21 +57,23 @@ namespace astia::plat::sun4i {
         }
 
         if (spins == transmit_spin_limit)
-            return;
+            return false;
 
         *reinterpret_cast<volatile u32*>(base_ + transmit_register) =
-            static_cast<u32>(static_cast<u8>(value));
+            static_cast<u32>(value);
+
+        return true;
     }
 
     void sun4i_uart::write(const char* text) const {
         while (*text != '\0') {
-            write_char(*text++);
+            (void) write_byte(static_cast<u8>(*text++));
         }
     }
 
     void sun4i_uart::write_line(const char* text) const {
         write(text);
-        write_char('\n');
+        (void) write_byte(static_cast<u8>('\n'));
     }
 
     void sun4i_uart::write_hex(u64 value, u32 digits) const {
@@ -81,7 +83,8 @@ namespace astia::plat::sun4i {
         for (u32 index = 0; index < digits; ++index) {
             const u32 shift = (digits - 1 - index) * 4;
 
-            write_char(hex_digit(static_cast<u32>((value >> shift) & 0xfULL)));
+            (void) write_byte(
+                static_cast<u8>(hex_digit(static_cast<u32>((value >> shift) & 0xfULL))));
         }
     }
 
