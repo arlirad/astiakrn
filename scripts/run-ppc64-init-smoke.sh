@@ -37,5 +37,5 @@ cat "$log"
 printf '%s\n' '--- end QEMU serial output ---'
 [[ "$status" -eq 0 || "$status" -eq 124 ]] || die "QEMU exited with status $status"
 grep -Fq 'init launched pid=1' "$log" || die "init was not launched"
-grep -Eq '^init exited pid=1 status=' "$log" || die "init was not reaped"
+grep -Eq 'init exited pid=1 status=23040' "$log" || die "init was not reaped"
 printf 'ppc64 init smoke: PASS\n'
