@@ -12,6 +12,7 @@ set(ASTIA_PORT_ARCH mips)
 set(ASTIA_PORT_TRIPLE mips-unknown-elf)
 # QEMU's malta machine is big-endian.
 set(ASTIA_PORT_ENDIAN big)
+set(ASTIA_PORT_ENDIAN_FLAGS "-mbig-endian")
 # Clang rejects GCC's `-meb` spelling for MIPS; `-mbig-endian` selects the
 # same big-endian ABI.
 set(ASTIA_PORT_MACHINE_FLAGS
