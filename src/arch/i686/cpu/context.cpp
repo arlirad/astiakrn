@@ -67,9 +67,12 @@ namespace astia::arch {
         }
 
         if (next_context != nullptr && next_context->user) {
-            // The ring-0 entry stack for the next privilege change: the iret
-            // frame sits at the top of it, so the stack top is right above.
-            i686::gdt::set_kernel_stack(next_context->esp + 5 * sizeof(u32));
+            // The ring-0 entry stack (TSS esp0) is the thread's kernel stack
+            // top, which the scheduler sets from the thread metadata before
+            // this call.  Do not derive it from next_context->esp: a thread
+            // switched out inside a syscall has a deep esp, and esp + 20
+            // would leave an interrupt handler almost no room above the
+            // stack guard.
 
             asm volatile("fxrstor %0" : : "m"(next_context->fx));
 
