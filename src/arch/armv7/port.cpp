@@ -55,9 +55,7 @@ namespace astia::arch {
 
         void timer_interrupt() {
             (void) astia::arch::armv7::timer::arm(timer_interval_ticks);
-
-            if (tick_hook != nullptr)
-                tick_hook(false);
+            astia::arch::armv7::timer::notify_timer_tick(false);
         }
 
         // TPIDRPRW is the privileged-only register: the kernel keeps its
@@ -338,6 +336,13 @@ namespace astia::arch {
 
         return true;
     }
+
+    namespace armv7::timer {
+        void notify_timer_tick(bool from_user) {
+            if (tick_hook != nullptr)
+                tick_hook(from_user);
+        }
+    } // namespace armv7::timer
 
     u32 hardware_random(u64*, u32) {
         // No entropy source on the port yet (the DTB rng-seed is the next
