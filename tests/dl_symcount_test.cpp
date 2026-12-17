@@ -2,7 +2,7 @@
 #include "test.hpp"
 
 namespace {
-    constexpr uint64_t symbol_slot    = sizeof(Elf64_Sym);
+    constexpr uint64_t symbol_slot    = sizeof(ld_sym);
     constexpr uint64_t symtab_address = 0x10000000;
 
     ld_symcount_input make_input(const uint32_t* hash, uint64_t hash_bytes,
