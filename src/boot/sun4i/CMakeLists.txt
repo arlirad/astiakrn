@@ -16,6 +16,16 @@ if (ASTIA_SUN4I_GENERIC)
     target_sources(boot_sun4i PRIVATE generic_boot.cpp)
 endif ()
 
+# The LCD scanout is hardware-only: QEMU's cubieboard does not model the A10
+# display engine, so the QEMU builds keep it off.
+if (ASTIA_SUN4I_LCD)
+    target_compile_definitions(boot_sun4i PUBLIC ASTIA_SUN4I_LCD=1)
+
+    if (ASTIA_SUN4I_LCD_RAM)
+        target_compile_definitions(boot_sun4i PUBLIC ASTIA_SUN4I_LCD_RAM=1)
+    endif ()
+endif ()
+
 target_include_directories(boot_sun4i PUBLIC
         ${ASTIA_KERNEL_SOURCE_DIR}/include
         ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sun4i

@@ -12,6 +12,7 @@
 #include <astia/arch/platform.hpp>
 #include <astia/arch/timer.hpp>
 #include <astia/arch/tls.hpp>
+#include <astia/arch/user_layout.hpp>
 #include <astia/atomic.hpp>
 #include <astia/common.hpp>
 #include <astia/log.hpp>
@@ -246,7 +247,13 @@ namespace astia::arch {
     const u64 kernel_base = 0x40000000ull;
 
     mmio_window_bounds mmio_window() {
-        return {0, kernel_base};
+        // The generic window lives in the kernel half of the address space
+        // ([kernel_window_base, kernel_base)): process page tables only
+        // inherit slots at or above kernel_window_base, so a mapping below it
+        // would exist solely in the kernel root and fault as soon as a user
+        // address space is installed.  The null page is therefore never
+        // handed out either.
+        return {user_layout_policy::kernel_window_base, kernel_base};
     }
 
     mmio_window_bounds pci_high_window() {

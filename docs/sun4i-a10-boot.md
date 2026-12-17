@@ -111,10 +111,39 @@ override. Virt keeps `0x08000000`; sun4i sets `0x01000000` so the A10
 peripheral window at `0x01c00000` falls inside `[base, 4G)` that child address
 spaces share.
 
+## Display (LCD)
+
+`ASTIA_SUN4I_LCD=ON` brings up the tablet's LCD scanout: the Port D pin mux
+(PD0-PD27 as LCD0), PLL3 at 270 MHz in integer mode, the TCON0 timing below
+and a single opaque XRGB8888 layer on DE-BE0 scanning the 1024x600 frame
+reserved at the top of DRAM. The panel timing was measured from the running
+vendor kernel through `FBIOGET_VSCREENINFO`:
+
+| Field              | Value      |
+| ------------------ | ---------- |
+| Pixel clock        | 45 MHz     |
+| Resolution         | 1024x600   |
+| HBP / HFP / HSW    | 159 / 160 / 1 |
+| VBP / VFP / VSW    | 22 / 12 / 1   |
+
+QEMU's cubieboard does not model the A10 display engine, so the QEMU builds
+keep the option off. `ASTIA_SUN4I_LCD_RAM=ON` (together with the LCD option)
+skips exactly the hardware register programming - pin mux, PLL/CCU, TCON0 and
+DE-BE0 - while still reserving the frame and publishing it as the boot
+framebuffer, so the framebuffer console can be exercised against the reserved
+RAM buffer in QEMU. The register writes themselves are still untested on
+hardware, the panel's sync polarity is unverified, and the backlight control
+is unknown.
+
 ## Hardware notes
 
-- Flashing/loading path (SD card vs. fastboot), serial pin access and the
-  plugged-in tablet's feasibility matrix are pending from the hardware
-  investigation. On real hardware the CCU gates for UART0 and the timer must
-  be enabled before their registers respond; that step is not needed in
-  QEMU and lands with the first hardware milestone.
+The plugged-in tablet (A10, exDroid 4.0.3, rooted adb shell) is NAND-only with
+a microSD slot on MMC0 - the BROM's first boot source, so an SD boot chain
+needs no flashing. NAND layout: `nanda` bootloader, `nandc` boot image
+(kernel 0x40008000, ramdisk 0x41000000, tags 0x40000100), `nandd` system,
+`nande` data. U-Boot's env reads `bootcmd=nand read 40007800 boot; boota
+40007800` and offers `boot_fastboot=fastboot`; its console is
+`ttyS0,115200` (UART0). The tablet exposes no UART to the outside, so the LCD
+is the only usable output path, and serial pin access is still unknown. The
+UART0 CCU gate is enabled by the port; the A10 timer runs from OSC24M
+directly.
