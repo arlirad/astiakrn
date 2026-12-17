@@ -11,6 +11,8 @@ set(ASTIA_PORT_ARCH sparc64)
 set(ASTIA_PORT_TRIPLE sparcv9-linux-gnu)
 set(ASTIA_PORT_MACHINE_FLAGS "-mcpu=ultrasparc")
 set(ASTIA_PORT_ENDIAN big)
+# GNU SPARC selects big-endian by default and rejects -mbig-endian.
+set(ASTIA_PORT_ENDIAN_FLAGS "")
 
 include(${CMAKE_CURRENT_LIST_DIR}/toolchain-port-common.cmake)
 
