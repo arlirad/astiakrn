@@ -45,10 +45,18 @@ armv7_vector_reset:
     b armv7_exception_report
 
 armv7_vector_undefined:
-    mov r0, #1
-    mov r1, lr
+    /* Undefined instruction: LR is the undefined instruction plus four
+       (the port is ARM-state only).  Save the interrupted context so the
+       dispatcher can deliver the fault as a signal; RFEIA returns to the
+       handler or the SVC stub's frame is abandoned when the thread dies. */
+    sub lr, lr, #4
+    srsdb sp!, #0x13
     cps #0x13
-    b armv7_exception_report
+    push {r0-r12, lr}
+    mov r0, sp
+    bl armv7_undefined_dispatch
+    pop {r0-r12, lr}
+    rfeia sp!
 
 armv7_vector_svc:
     /* SVC from user or supervisor mode.  SRSDB stores the return pc/cpsr on
@@ -65,10 +73,16 @@ armv7_vector_svc:
     rfeia sp!
 
 armv7_vector_prefetch:
-    mov r0, #3
-    mov r1, lr
+    /* Prefetch abort: LR is the aborted instruction plus four (ARM state).
+       Same frame and return path as the data abort. */
+    sub lr, lr, #4
+    srsdb sp!, #0x13
     cps #0x13
-    b armv7_exception_report
+    push {r0-r12, lr}
+    mov r0, sp
+    bl armv7_prefetch_abort_dispatch
+    pop {r0-r12, lr}
+    rfeia sp!
 
 armv7_vector_data:
     /* Data abort: LR is the faulting instruction plus eight.  Save the
