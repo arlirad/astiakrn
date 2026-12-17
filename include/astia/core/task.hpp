@@ -25,6 +25,13 @@ namespace astia::core {
             std::coroutine_handle<> pending{};
             task_link*              links = nullptr;
         };
+
+#if defined(ASTIA_TASK_POOL_TEST_HOOK)
+        // Test-only observation point for the frame-pool ABA regression test:
+        // called after allocate_frame loads the pool head and before it
+        // compares and exchanges, so the test can recycle the loaded slot.
+        void frame_pool_test_hook(u32 index, u32 next);
+#endif
     }
 
     struct task_link {
@@ -702,6 +709,10 @@ namespace astia::core {
                 const u32 index = static_cast<u32>(head & frame_head_index_mask);
                 const u32 next  = _frame_pool[index].next;
 
+#if defined(ASTIA_TASK_POOL_TEST_HOOK)
+                detail::frame_pool_test_hook(index, next);
+#endif
+
                 const frame_head_type desired =
                     static_cast<frame_head_type>((head & ~frame_head_index_mask) | next);
 
@@ -769,6 +780,18 @@ namespace astia::core {
             return astia::atomic_ref<u32>(_pool_allocations)
                 .load(astia::memory_order::relaxed);
         }
+
+#if defined(ASTIA_TASK_POOL_TEST_HOOK)
+        // Test-only pool access for the ABA regression test: it holds a frame
+        // across an interrupted pop and releases it afterwards.
+        static void* test_allocate_frame() {
+            return allocate_frame(frame_slot_bytes);
+        }
+
+        static void test_release_frame(void* frame) {
+            release_frame(frame);
+        }
+#endif
 
         private:
         handle  _coroutine{};
