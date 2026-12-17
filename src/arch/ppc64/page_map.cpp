@@ -17,6 +17,11 @@ namespace astia::arch {
         constexpr u32 max_roots      = 8;
         constexpr u32 max_segments   = 64;
         constexpr u32 slb_index_base = 3; // 0..2 belong to the early stage.
+        // User segments are installed downward from the last entry on
+        // POWER8/POWER9-class CPUs (32 SLB entries); the floor keeps them
+        // clear of the kernel's low indices.
+        constexpr u32 user_slb_top   = 31;
+        constexpr u32 user_slb_floor = 16;
 
         constexpr u64 segment_size = 0x10000000;
         constexpr u64 segment_mask = ~(segment_size - 1);
@@ -57,12 +62,8 @@ namespace astia::arch {
             bool    used   = false;
             bool    kernel = false;
             segment segments[max_segments]{};
-            u32     count = 0;
-            // User segments are installed downward from index 31: that is the
-            // last entry on POWER9-class CPUs with 32 SLB entries, and still
-            // valid on CPUs with 64, while staying clear of the kernel's low
-            // entries.
-            u32 next_user_slb = 31;
+            u32     count         = 0;
+            u32     next_user_slb = user_slb_top;
         };
 
         root_table     roots[max_roots]{};
@@ -151,7 +152,7 @@ namespace astia::arch {
             }
             else {
                 if (value.slb_index == 0) {
-                    if (root.next_user_slb < 16)
+                    if (root.next_user_slb < user_slb_floor)
                         return;
 
                     value.slb_index = root.next_user_slb--;
@@ -176,6 +177,25 @@ namespace astia::arch {
             asm volatile("isync" : : : "memory");
 
             value.slb_installed = true;
+        }
+
+        /// Drop every user-range SLB entry.  Address spaces reuse the high
+        /// slots, so entries left by the previously active root must not
+        /// survive a switch (the ISA does not define which duplicate wins).
+        void clear_user_slb_entries() {
+            for (u32 index = user_slb_floor; index <= user_slb_top; ++index) {
+                u64 esid_value = 0;
+
+                asm volatile("slbmfee %0, %1" : "=r"(esid_value) : "r"(index));
+
+                if ((esid_value & 0x08000000) == 0)
+                    continue;
+
+                asm volatile("slbie %0" : : "r"(esid_value & segment_mask) : "memory");
+                asm volatile("slbmte %0, %1" : : "r"(u64{0}), "r"(index) : "memory");
+            }
+
+            asm volatile("isync" : : : "memory");
         }
 
         /// Install a kernel-owned segment at an explicit SLB index with the
@@ -636,16 +656,19 @@ namespace astia::arch {
 
         root_table& root = *root_of(*this);
 
+        if (!root.kernel)
+            clear_user_slb_entries();
+
         root_table* kernel_root = nullptr;
 
         if (!root.kernel && kernel_map_storage.valid())
             kernel_root = root_of(kernel_map_storage);
 
         if (kernel_root != nullptr && kernel_root != &root) {
-            // The kernel root owns the kernel half.  Install its segments (or
-            // this root's copy of the same ESID) at the kernel's low SLB
-            // indices: a segment added after this root was created must still
-            // be reachable, and no ESID may have two SLB entries.
+            // The kernel root owns the kernel half.  Install its segments at
+            // the kernel's low SLB indices: a segment added after this root
+            // was created must still be reachable, and no ESID may have two
+            // SLB entries.
             for (u32 index = 0; index < kernel_root->count; ++index) {
                 segment& kernel_value = kernel_root->segments[index];
 
