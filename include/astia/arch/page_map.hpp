@@ -126,7 +126,7 @@ namespace astia::arch {
         /// Arch address-space id (ppc32 PID) and software page-table root
         /// (ppc32: physical address of the two-level table).  The table root is
         /// ppc-only state in this shared contract, hence maybe_unused.
-        u32                  _pid   = 0;
+        u32                      _pid   = 0;
         [[maybe_unused]] paddr_t _table = 0;
     };
 
