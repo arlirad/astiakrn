@@ -3597,87 +3597,7 @@ if (ARCH STREQUAL "x86_64")
                 PYTHON=${Python3_EXECUTABLE}
                 sh ${CMAKE_CURRENT_SOURCE_DIR}/integration/run_init_exit.sh)
 
-        # Native PID-1 split: init only bootstraps/waits for daemond; daemond owns
-        # the fixed-capacity, non-shell rc file.  Keep this as a separate image
-        # from init_user, whose purpose is the raw syscall ABI regression.
-        function(astia_add_native_program name source extra_include)
-            set(_native_object ${_fix_dir}/${name}.o)
-            set(_native_objects ${_native_object})
-            set(_native_extra_objects)
-            set(_native_sources ${source})
-            if (extra_include)
-                set(_native_extra_include -I${extra_include})
-            else ()
-                set(_native_extra_include)
-            endif ()
-            foreach (_extra_source IN LISTS ARGN)
-                get_filename_component(_extra_name ${_extra_source} NAME_WE)
-                set(_extra_object ${_fix_dir}/${name}-${_extra_name}.o)
-                astia_add_compile_command(${_extra_object}
-                        COMMAND ${CMAKE_C_COMPILER} -c -fPIE -ffreestanding
-                        -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone
-                        -fno-builtin -I${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
-                        -I${ASTIA_KERNEL_SOURCE_DIR}/../utils/astiautils/include
-                        -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH} ${_native_extra_include}
-                        -o ${_extra_object} ${_extra_source}
-                        DEPENDS ${_extra_source}
-                        COMMENT "Building native ${name} ${_extra_name} object")
-                list(APPEND _native_objects ${_extra_object})
-                list(APPEND _native_extra_objects ${_extra_object})
-                list(APPEND _native_sources ${_extra_source})
-            endforeach ()
-            astia_add_compile_command(${_native_object}
-                    COMMAND ${CMAKE_C_COMPILER} -c -fPIE -ffreestanding
-                    -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone
-                    -fno-builtin -I${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
-                    -I${ASTIA_KERNEL_SOURCE_DIR}/../utils/astiautils/include
-                    -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH} ${_native_extra_include}
-                    -o ${_native_object} ${source}
-                    DEPENDS ${source}
-                    COMMENT "Building native ${name} object")
-            add_custom_command(
-                    OUTPUT ${_fix_dir}/${name}
-                    COMMAND ${CMAKE_C_COMPILER} -nostdlib -pie -Wl,-e,_start
-                    -Wl,--dynamic-linker=/lib/ld.astia.so
-                    -Wl,-rpath-link,${_fix_dir}
-                    -o ${_fix_dir}/${name} ${_fix_dir}/crt0.o ${_native_objects}
-                    ${_libc_shared_so} $<TARGET_FILE:astia_userspace_utils> -lgcc
-                    DEPENDS ${_native_object} ${_native_extra_objects}
-                    ${_fix_dir}/crt0.o ${_init_libc_dep}
-                    ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/daemond.h
-                    ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/reply.h
-                    ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/units.h
-                    ${ASTIA_KERNEL_SOURCE_DIR}/../libc/include/daemon_protocol.h
-                    ${ASTIA_KERNEL_SOURCE_DIR}/../utils/coreutils/src/common.h
-                    astia_userspace_crt0 astia_userspace_libc_shared
-                    astia_userspace_utils
-                    ${_libc_shared_target}
-                    COMMENT "Building native ${name} image")
-            add_custom_target(astia_build_${name}
-                    DEPENDS ${_fix_dir}/${name})
-        endfunction()
-        astia_add_native_program(native_init
-                ${ASTIA_KERNEL_SOURCE_DIR}/../init/init.c "")
-        astia_add_native_program(native_daemond
-                ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/daemond.c ""
-                ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/units.c
-                ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/stop.c
-                ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/reply.c)
-        astia_add_native_program(native_daemondctl
-                ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/daemonctl.c
-                ${ASTIA_KERNEL_SOURCE_DIR}/../daemond)
-        astia_add_native_program(native_ps
-                ${ASTIA_KERNEL_SOURCE_DIR}/../utils/coreutils/src/ps.c
-                ${ASTIA_KERNEL_SOURCE_DIR}/../utils/coreutils/src)
-        astia_add_native_program(native_true
-                ${ASTIA_KERNEL_SOURCE_DIR}/../utils/coreutils/src/true.c
-                ${ASTIA_KERNEL_SOURCE_DIR}/../utils/coreutils/src)
-        astia_add_native_program(native_stop_client
-                ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/tests/stop_client.c "")
-        add_custom_target(astia_native_programs
-                DEPENDS astia_build_native_init astia_build_native_daemond
-                astia_build_native_daemondctl astia_build_native_ps
-                astia_build_native_true astia_build_native_stop_client)
+        add_subdirectory(native)
         add_custom_command(
                 OUTPUT ${_fix_dir}/native_boot_initrd.cpio
                 COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}/native_stage/sbin
@@ -3701,6 +3621,7 @@ if (ARCH STREQUAL "x86_64")
                 lib/libc.so lib/ld.astia.so
                 DEPENDS ${_fix_dir}/native_init ${_fix_dir}/native_daemond
                 ${_fix_dir}/native_daemondctl ${_fix_dir}/native_ps
+                astia_native_programs
                 ${_init_libc_dep} astia_boot_initrd
                 ${_libc_shared_target} astia_userspace_libc_shared
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
@@ -3748,6 +3669,7 @@ if (ARCH STREQUAL "x86_64")
                 lib/libc.so lib/ld.astia.so
                 DEPENDS ${_fix_dir}/native_init ${_fix_dir}/native_daemond
                 ${_fix_dir}/native_true
+                astia_native_programs
                 ${_init_libc_dep} astia_boot_initrd
                 ${_libc_shared_target} astia_userspace_libc_shared
                 ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/tests/units/service/true.yaml
@@ -3794,6 +3716,7 @@ if (ARCH STREQUAL "x86_64")
                 lib/libc.so lib/ld.astia.so
                 DEPENDS ${_fix_dir}/native_init ${_fix_dir}/native_daemond
                 ${_fix_dir}/native_daemondctl ${_fix_dir}/native_stop_client
+                astia_native_programs
                 ${_init_libc_dep} astia_boot_initrd
                 ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/tests/units/escalation/stop-client.yaml
                 ${_libc_shared_target} astia_userspace_libc_shared
@@ -3836,6 +3759,7 @@ if (ARCH STREQUAL "x86_64")
                 lib/libc.so lib/ld.astia.so
                 DEPENDS ${_fix_dir}/native_init ${_fix_dir}/native_daemond
                 ${_fix_dir}/native_daemondctl ${_fix_dir}/native_ps
+                astia_native_programs
                 ${_init_libc_dep} astia_boot_initrd
                 ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/tests/units/failure/malformed.yaml
                 ${_libc_shared_target} astia_userspace_libc_shared
@@ -3884,6 +3808,7 @@ if (ARCH STREQUAL "x86_64")
                 lib/libc.so lib/ld.astia.so
                 DEPENDS ${_fix_dir}/native_init ${_fix_dir}/native_daemond
                 ${_fix_dir}/native_daemondctl ${_fix_dir}/native_ps
+                astia_native_programs
                 ${_init_libc_dep} astia_boot_initrd
                 ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/tests/units/visibility/ps.yaml
                 ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/tests/units/visibility/daemonctl.yaml
@@ -3928,6 +3853,7 @@ if (ARCH STREQUAL "x86_64")
                 lib/libc.so lib/ld.astia.so
                 DEPENDS ${_fix_dir}/native_init ${_fix_dir}/native_daemond
                 ${_fix_dir}/native_daemondctl
+                astia_native_programs
                 ${_init_libc_dep} astia_boot_initrd
                 ${_libc_shared_target} astia_userspace_libc_shared
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
@@ -3963,6 +3889,7 @@ if (ARCH STREQUAL "x86_64")
                 sbin/init
                 lib/libc.so lib/ld.astia.so
                 DEPENDS ${_fix_dir}/native_init
+                astia_native_programs
                 ${_init_libc_dep} astia_boot_initrd
                 ${_libc_shared_target} astia_userspace_libc_shared
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
