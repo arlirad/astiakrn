@@ -155,11 +155,22 @@ namespace astia::proc {
                 return false;
             };
 
+            /* The AIO ring slots are mapped directly, bypassing the VMA
+             * list, so placement must keep their whole window free even
+             * though no region describes it. */
+            const u64 ring_first = user_ring_base;
+            const u64 ring_last =
+                ring_first + static_cast<u64>(resource_limits::abi::aio_ring_slots) *
+                                 user_ring_slot_span;
+
             /* The VMA list and the page tables can disagree (a range may be
              * reserved without an entry, or entries may outlive the node).
              * Never hand out a span whose ends are already present. */
             auto available = [&](u64 at) -> bool {
                 if (at == 0)
+                    return false;
+
+                if (at < ring_last && ring_first < at + want)
                     return false;
 
                 if (space == nullptr)
