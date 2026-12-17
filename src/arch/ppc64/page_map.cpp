@@ -129,16 +129,18 @@ namespace astia::arch {
         }
 
         /// True when the hardware SLB entry at `index` is valid and already
-        /// carries `vsid`.  Address spaces share SLB slots over time, so the
-        /// software `slb_installed` flag alone is not trustworthy.
-        bool slb_entry_matches(u32 index, u64 vsid) {
+        /// carries `esid`/`vsid`.  Address spaces share SLB slots over time,
+        /// so the software `slb_installed` flag alone is not trustworthy.
+        bool slb_entry_matches(u32 index, u64 esid, u64 vsid) {
             u64 esid_value = 0;
             u64 vsid_value = 0;
 
             asm volatile("slbmfee %0, %1" : "=r"(esid_value) : "r"(index));
             asm volatile("slbmfev %0, %1" : "=r"(vsid_value) : "r"(index));
 
-            return (esid_value & 0x08000000) != 0 && (vsid_value >> 12) == vsid;
+            return (esid_value & 0x08000000) != 0 &&
+                   (esid_value & segment_mask) == (esid & segment_mask) &&
+                   (vsid_value >> 12) == vsid;
         }
 
         void install_slb_entry(root_table& root, segment& value) {
@@ -161,7 +163,7 @@ namespace astia::arch {
             if (index >= 64)
                 return;
 
-            if (value.slb_installed && slb_entry_matches(index, value.vsid))
+            if (value.slb_installed && slb_entry_matches(index, value.esid, value.vsid))
                 return;
 
             // Kernel segments are supervisor-only (Kp is the key the kernel
@@ -184,7 +186,7 @@ namespace astia::arch {
             if (index >= 64)
                 return;
 
-            if (value.slb_installed && slb_entry_matches(index, value.vsid))
+            if (value.slb_installed && slb_entry_matches(index, value.esid, value.vsid))
                 return;
 
             const u64 vsid_data = (value.vsid << 12) | 0x400;
@@ -650,11 +652,10 @@ namespace astia::arch {
                 if (!kernel_value.used)
                     continue;
 
-                segment* local_value = find_segment(root, kernel_value.esid);
-
-                install_kernel_slb_at(local_value != nullptr ? *local_value
-                                                             : kernel_value,
-                                      slb_index_base + index);
+                // The kernel slot belongs to the kernel root: install its
+                // segment even when this root carries a local copy of the
+                // ESID, so the kernel half is never shadowed by a child.
+                install_kernel_slb_at(kernel_value, slb_index_base + index);
             }
         }
 
