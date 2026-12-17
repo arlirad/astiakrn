@@ -54,6 +54,10 @@ UNSUPPORTED_PREFIXES = (
     "src/plat/sparc64-sun4u/",
 )
 UNSUPPORTED_FILES = {
+    # Moved to src/arch/x86-common in the shared-x86 extraction; a PR whose
+    # base predates the move still lists them as changed.
+    "src/arch/x86_64/irq/pic.cpp",
+    "src/arch/x86_64/irq/pit.cpp",
     "src/gfx/aarch64_stub.cpp",
     "src/test/selftest_aarch64.cpp",
     "tests/public_header_alone.cpp",
@@ -600,6 +604,11 @@ def main():
             headers.append(path)
             continue
         absolute = str((pathlib.Path(args.root) / path).resolve())
+        if not pathlib.Path(absolute).is_file():
+            # Deleted at the checked-out head (a branch behind main): there is
+            # nothing to analyze and no compile database entry can exist.
+            print(f"clang-tidy: source absent at head: {path}")
+            continue
         if absolute in db:
             sources.append((path, absolute))
         elif (source_path_key(path).startswith(UNSUPPORTED_PREFIXES) or
