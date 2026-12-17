@@ -12,6 +12,9 @@ namespace astia::arch::riscv64 {
         u64 sstatus;
         u64 scause;
         u64 stval;
+        u64 f[32];
+        u64 fcsr;
+        u64 reserved;
     };
 
     inline constexpr u64 exception_frame_gpr_count      = 32;
@@ -19,7 +22,9 @@ namespace astia::arch::riscv64 {
     inline constexpr u64 exception_frame_sstatus_offset = 0x108;
     inline constexpr u64 exception_frame_scause_offset  = 0x110;
     inline constexpr u64 exception_frame_stval_offset   = 0x118;
-    inline constexpr u64 exception_frame_size           = 0x120;
+    inline constexpr u64 exception_frame_fp_offset      = 0x120;
+    inline constexpr u64 exception_frame_fcsr_offset    = 0x220;
+    inline constexpr u64 exception_frame_size           = 0x230;
 
     static_assert(sizeof(exception_frame) == exception_frame_size);
     static_assert(alignof(exception_frame) == 8);
