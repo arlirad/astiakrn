@@ -87,6 +87,80 @@ cat >"$work/init.c" <<'EOF'
 
 #define STDOUT_FD 1
 
+#define AT_PHDR  3
+#define AT_ENTRY 9
+#define AT_NULL  0
+
+static int streq(const char* a, const char* b) {
+    while (*a != '\0' && *a == *b) {
+        ++a;
+        ++b;
+    }
+
+    return *a == *b;
+}
+
+/* The initial stack is a native-word vector.  On ppc32 big-endian each slot is
+ * 4 bytes: a kernel that wrote 8-byte u64 slots would put argc in the high half
+ * of its slot and a native-word reader would see 0, and every pointer/auxv
+ * entry would be shifted.  Assert the whole shape the ABI promises:
+ *   argc, argv[0], argv NULL, envp..., envp NULL, auxv pairs..., AT_NULL.
+ * Returns 0 when the layout matches, else a distinct nonzero code. */
+static int initial_stack_ok(unsigned long* stack) {
+    if (stack[0] != 1)
+        return 1;
+
+    if (stack[1] == 0 || !streq((const char*) stack[1], "/sbin/init"))
+        return 2;
+
+    unsigned long* cursor = stack + 2; /* argv NULL */
+
+    if (*cursor != 0)
+        return 3;
+
+    ++cursor; /* envp entries */
+
+    unsigned long budget = 64;
+
+    while (*cursor != 0) {
+        if (--budget == 0)
+            return 4;
+
+        ++cursor;
+    }
+
+    ++cursor; /* auxv pairs */
+
+    int saw_phdr = 0;
+    int saw_entry = 0;
+
+    budget = 64;
+
+    while (cursor[0] != AT_NULL) {
+        if (--budget == 0)
+            return 5;
+
+        if (cursor[0] == AT_PHDR && cursor[1] != 0)
+            saw_phdr = 1;
+
+        if (cursor[0] == AT_ENTRY && cursor[1] != 0)
+            saw_entry = 1;
+
+        cursor += 2;
+    }
+
+    if (cursor[1] != 0)
+        return 6;
+
+    /* AT_PHDR may be 0 when the phdr table is not inside a PT_LOAD (this
+     * fixture links with 4 KiB max-page-size), so require at least one of
+     * the address auxv entries to be live. */
+    if (!saw_phdr && !saw_entry)
+        return 7;
+
+    return 0;
+}
+
 static astia_sqe* claim_write(astia_rings* ring, uint64_t address, uint32_t length,
                              uint64_t tag) {
     astia_sqe* sqe = astia_sqe_slot(ring);
@@ -168,6 +242,12 @@ __attribute__((noreturn)) static void crash_with_unmapped_stack(void) {
 void init_main(unsigned long* initial_stack) {
     const unsigned long argc = initial_stack[0];
     static const char greeting[] = "hello from ppc32 init\n";
+
+    /* 0x50 + code: the native-word startup vector did not match the ABI. */
+    const int stack_status = initial_stack_ok(initial_stack);
+
+    if (stack_status != 0)
+        astia_exit(0x50 + stack_status);
 
     astia_rings* ring = 0;
     if (astia_io_setup(16, 0, &ring) < 0)
