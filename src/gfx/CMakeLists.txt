@@ -22,7 +22,8 @@ elseif (ARCH STREQUAL "mips")
             mips_stub.cpp)
 elseif (ARCH STREQUAL "armv7")
     list(APPEND _gfx_sources
-            armv7_stub.cpp)
+            armv7_stub.cpp
+            boot_linear.cpp)
 elseif (ARCH STREQUAL "ppc64")
     list(APPEND _gfx_sources
             ppc64_stub.cpp)
