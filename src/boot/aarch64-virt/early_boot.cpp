@@ -203,23 +203,12 @@ namespace astia::boot::aarch64::virt::early {
         if (parse_error != fdt::error::none)
             return false;
 
-        // Publish the host bridge's MMIO windows before any BAR is mapped:
-        // the PCI mapper accepts a BAR only inside one of them.
+        // Publish the host bridge windows and the ECAM backend before any
+        // BAR or config access: the mapper accepts a BAR only inside a
+        // window, and PCI config needs the ECAM base.
         if (st.parsed.pci.present) {
-            using pci_mmio_window = astia::arch::aarch64::pci_mmio_window;
-
-            pci_mmio_window windows[astia::arch::aarch64::max_pci_mmio_windows]{};
-            const u32       count =
-                st.parsed.pci.mmio_count < astia::arch::aarch64::max_pci_mmio_windows
-                    ? st.parsed.pci.mmio_count
-                    : astia::arch::aarch64::max_pci_mmio_windows;
-
-            for (u32 index = 0; index < count; ++index) {
-                windows[index].base = st.parsed.pci.mmio[index].base;
-                windows[index].size = st.parsed.pci.mmio[index].size;
-            }
-
-            astia::arch::aarch64::set_pci_mmio_windows(windows, count);
+            astia::arch::aarch64::set_pci_mmio_windows(st.parsed.pci.mmio,
+                                                       st.parsed.pci.mmio_count);
 
             astia::arch::aarch64::set_pci_ecam(st.parsed.pci.base, st.parsed.pci.size,
                                                st.parsed.pci.bus_start,
