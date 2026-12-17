@@ -14,13 +14,15 @@
 
 namespace astia::boot::malta::early {
     namespace {
-        // KSEG2 is TLB-mapped in 32-bit compatible mode, so the generic heap
-        // is not limited by the KSEG0 direct window or the TLB entry count
-        // (the software table + refill back it).  The address must be
-        // sign-extended: MIPS64 requires bits 63:32 to equal bit 31 of a
-        // KSEG address, and 0x00000000c8000000 is an address error.
-        constexpr u64 heap_base  = 0xffffffffc8000000ull;
-        constexpr usz heap_bytes = 16_mib;
+        // Bring-up heap in the KSEG0 direct window: physical memory is
+        // reachable without a TLB entry, so an exception handler that touches
+        // the heap can never take a nested TLB fault (which would ERET out of
+        // the outer handler and clear EXL).  The physical range is reserved so
+        // nothing else uses it; the frames the heap allocator hands out are
+        // accepted and leaked on purpose.
+        constexpr u64 heap_physical = 0x08000000ull;
+        constexpr u64 heap_base     = 0xffffffff88000000ull;
+        constexpr usz heap_bytes    = 16_mib;
 
         // Debug guard: a frame handed out twice aliases two virtual pages
         // onto one physical page and silently corrupts heap metadata.  The
@@ -70,11 +72,12 @@ namespace astia::boot::malta::early {
         }
 
         bool heap_map(u64 virtual_address, u64 physical_address) {
-            auto* map = arch::kernel_page_map();
+            // The heap lives in the direct window: the backing is already
+            // addressable, so only the range matters and the frame is unused.
+            (void) physical_address;
 
-            return map != nullptr &&
-                   map->map_4k(virtual_address, physical_address,
-                               arch::page_flags::present | arch::page_flags::writable);
+            return virtual_address >= heap_base &&
+                   virtual_address < heap_base + heap_bytes;
         }
     } // namespace
 
@@ -120,6 +123,9 @@ namespace astia::boot::malta::early {
 
         if (!arch::mips::kernel_tlb_initialize(allocator, arch::mips64::tlb::backend()))
             co_return error_t::eio;
+
+        // Keep the direct window private to the heap.
+        mm::kernel_frames().reserve(heap_physical, heap_bytes);
 
         mm::heap::configure(reinterpret_cast<void*>(heap_base), heap_bytes, heap_map);
 
