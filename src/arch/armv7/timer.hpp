@@ -39,4 +39,10 @@ namespace astia::arch::armv7::timer {
     /// source's safe interval.  False when there is no one-shot or no
     /// ticks were requested.
     bool arm(u64 relative_ticks);
+
+    /// Invoke the registered scheduler tick hook.  A platform timer IRQ
+    /// handler calls this after acknowledging its source, with interrupts
+    /// masked; `from_user` says whether the interrupted context was a
+    /// userspace thread (the scheduler splits CPU accounting on it).
+    void notify_timer_tick(bool from_user);
 } // namespace astia::arch::armv7::timer
