@@ -1382,6 +1382,32 @@ astia_add_host_test(astia_elf_riscv_reloc_test
 target_compile_definitions(astia_elf_riscv_reloc_test PRIVATE ASTIA_ELF_TEST_RISCV32=1)
 astia_add_test_label(astia_elf_riscv_reloc_test "elf;riscv;host;deterministic")
 
+# mips: the R_MIPS relocation cases are selected by the port macro, which an
+# x86_64 host build leaves unset.  This target rebuilds the shipping loader
+# sources for the MIPS O32 port and drives synthetic ET_REL objects through
+# them, so the shared MIPS relocation code runs on the host.
+astia_add_host_test(astia_elf_mips_reloc_test
+        elf_mips_reloc_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/elf.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/loader/exec.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/loader/reloc.cpp
+)
+target_compile_definitions(astia_elf_mips_reloc_test PRIVATE ASTIA_ELF_TEST_MIPS32=1)
+astia_add_test_label(astia_elf_mips_reloc_test "elf;mips;host;deterministic")
+
+# sparc: the R_SPARC relocation cases are selected by the port macro, which an
+# x86_64 host build leaves unset.  This target rebuilds the shipping loader
+# sources for the SPARC V8 port and drives synthetic big-endian ELF32 ET_REL
+# objects through them, so the shared SPARC relocation code runs on the host.
+astia_add_host_test(astia_elf_sparc_reloc_test
+        elf_sparc_reloc_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/elf.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/loader/exec.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/exec/elf/loader/reloc.cpp
+)
+target_compile_definitions(astia_elf_sparc_reloc_test PRIVATE ASTIA_ELF_TEST_SPARC32=1)
+astia_add_test_label(astia_elf_sparc_reloc_test "elf;sparc;host;deterministic")
+
 add_subdirectory(initrd)
 astia_embed_blob(_initrd_newc_cpp ${_fix_dir}/initrd_newc.cpio initrd_newc_blob)
 
