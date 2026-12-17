@@ -544,8 +544,9 @@ namespace astia::proc {
 
                     return write_user(owner, base, top, address, &narrow, sizeof(narrow));
                 }
-                else
+                else {
                     return write_user(owner, base, top, address, &value, sizeof(value));
+                }
             };
 
             if (!write_word(at, argc))

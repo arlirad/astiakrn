@@ -43,8 +43,8 @@ namespace astia::arch {
         if (frame == nullptr)
             return;
 
-        frame->epc    = static_cast<u32>(handler);
-        frame->sp     = static_cast<u32>(stack);
+        frame->epc = static_cast<u32>(handler);
+        frame->sp  = static_cast<u32>(stack);
         // Return to user mode: keep the saved KSU and interrupt mask, clear
         // EXL, and open interrupts.  eret only clears EXL, so IE has to be
         // set here or the handler would run with interrupts disabled, and a

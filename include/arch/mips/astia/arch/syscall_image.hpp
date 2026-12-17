@@ -44,15 +44,15 @@ namespace astia::arch {
 
         void enter_signal(u64 handler, u64 stack, u64 signo, u64 info, u64 context,
                           u64 restorer) noexcept {
-            raw_.mode   = static_cast<u64>(return_mode::signal);
-            raw_.a0     = signo;
-            raw_.a1     = info;
-            raw_.a2     = context;
-            raw_.a3     = 0;
-            raw_.arg4   = 0;
-            raw_.arg5   = 0;
-            raw_.epc    = handler;
-            raw_.sp     = stack;
+            raw_.mode = static_cast<u64>(return_mode::signal);
+            raw_.a0   = signo;
+            raw_.a1   = info;
+            raw_.a2   = context;
+            raw_.a3   = 0;
+            raw_.arg4 = 0;
+            raw_.arg5 = 0;
+            raw_.epc  = handler;
+            raw_.sp   = stack;
             // Return to user mode: keep the saved KSU and interrupt mask,
             // clear EXL, and open interrupts.  eret only clears EXL.
             raw_.status = (raw_.status & ~0x2u) | 0x1u;
