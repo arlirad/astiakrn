@@ -72,6 +72,11 @@
     andi    $27, $27, 0x18          /* KSU: 0 = kernel mode */
     beq     $27, $zero, 1f
     nop
+    /* KSU can still name the user context during a nested exception, so
+       only switch when the interrupted SP is really in USEG (< 2 GiB). */
+    dsrl    $27, $29, 31
+    bnez    $27, 1f
+    nop
     dla     $27, astia_mips64_kernel_stack_top
     ld      $29, 0($27)
     bnez    $29, 1f
