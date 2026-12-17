@@ -55,6 +55,30 @@ astia_sparc64_trap_table:
     nop
     .endm
 
+    /* %g7 := physical base of the nested-trap scratch area.  At TL=1 the
+       alternate globals are scratch, so a handler may reserve it before it
+       touches memory; a nested trap can then save them there. */
+    .macro SET_NESTED_SCRATCH
+    sethi %hi(nested_scratch), %g7
+    or    %g7, %lo(nested_scratch), %g7
+    sethi %hi(KERNEL_LOAD_DELTA), %g6
+    or    %g6, %lo(KERNEL_LOAD_DELTA), %g6
+    sub   %g7, %g6, %g7
+    .endm
+
+    /* Raw entry for TL>1 miss vectors: no %g register is touched before the
+       nested handler saved the alternate globals. */
+    .macro NESTED_MISS_ENTRY
+    ba    nested_miss
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    .endm
+
     .macro TRAP_ENTRY handler
     ba    \handler
     mov   trap_index, %g1
@@ -145,7 +169,14 @@ astia_sparc64_trap_table:
      * instead of corrupting the outer handler.
      */
     .set trap_index, 0
-    .rept 0x200
+    .rept 0x64
+    TRAP_ENTRY bad_trap
+    .endr
+    .rept 8
+    NESTED_MISS_ENTRY
+    .endr
+    .set trap_index, 0x6c
+    .rept 0x200 - 0x6c
     TRAP_ENTRY bad_trap
     .endr
 
@@ -156,6 +187,7 @@ astia_sparc64_trap_table:
  * as we enter them in exactly the state a trap delivers.  %g1 carries TT.
  */
 delegate_trap:
+    SET_NESTED_SCRATCH
     /*
      * Only traps taken outside the kernel image are delegated.  OpenBIOS
      * handlers must run with firmware windows and a firmware stack; a trap
@@ -205,6 +237,7 @@ delegate_trap:
  * fault.
  */
 spill_handler:
+    SET_NESTED_SCRATCH
     stx   %l0, [%sp + 2047]
     stx   %l1, [%sp + 2055]
     stx   %l2, [%sp + 2063]
@@ -231,6 +264,7 @@ spill_handler:
 
 /* Window fill (TT 0xc0-0xdf): mirror of the spill handler. */
 fill_handler:
+    SET_NESTED_SCRATCH
     ldx   [%sp + 2047], %l0
     ldx   [%sp + 2055], %l1
     ldx   [%sp + 2063], %l2
@@ -312,6 +346,7 @@ astia_sparc64_handlers_probe:
  * retry the SAVE.
  */
 clean_window:
+    SET_NESTED_SCRATCH
     rdpr  %cleanwin, %g1
     add   %g1, 1, %g1
     wrpr  %g1, 0x0, %cleanwin
@@ -378,6 +413,7 @@ delegate_always:
     .globl astia_sparc64_miss_handlers_start
 astia_sparc64_miss_handlers_start:
 fast_instruction_miss:
+    SET_NESTED_SCRATCH
     ldxa  [%g0] 0x51, %g2        ! I-TSB 8K pointer (virtual address)
     ldxa  [%g0] 0x50, %g3        ! I Tag Target
     sethi %hi(KERNEL_LOAD_DELTA), %g4   ! kernel virtual minus physical
@@ -413,6 +449,7 @@ fast_instruction_miss:
     retry
 
 fast_data_miss:
+    SET_NESTED_SCRATCH
     ldxa  [%g0] 0x59, %g2        ! D-TSB 8K pointer (virtual address)
     ldxa  [%g0] 0x58, %g3        ! D Tag Target
     sethi %hi(KERNEL_LOAD_DELTA), %g4   ! kernel virtual minus physical
@@ -467,6 +504,120 @@ fast_data_miss:
 
     .globl astia_sparc64_miss_handlers_end
 astia_sparc64_miss_handlers_end:
+
+
+/*
+ * TL>1 TLB miss.  The alternate globals already hold the TL=1 handler's
+ * state, so they are saved in nested_scratch through the bypass ASI (base in
+ * %g7, reserved by the TL=1 handler) before the TSB lookup runs.  On success
+ * the TTE is installed and the globals restored before retry.  Only one
+ * nesting level is supported: TL=3 reuses the slot.
+ */
+nested_miss:
+    stxa  %g1, [%g7] 0x15
+    add   %g7, 8, %g1
+    stxa  %g2, [%g1] 0x15
+    add   %g1, 8, %g1
+    stxa  %g3, [%g1] 0x15
+    add   %g1, 8, %g1
+    stxa  %g4, [%g1] 0x15
+    add   %g1, 8, %g1
+    stxa  %g5, [%g1] 0x15
+    add   %g1, 8, %g1
+    stxa  %g6, [%g1] 0x15
+    add   %g1, 8, %g1
+    stxa  %g7, [%g1] 0x15
+
+    rdpr  %tt, %g2
+    and   %g2, 8, %g2
+    brz   %g2, .Lnest_instruction
+    nop
+
+    /* Data miss */
+    ldxa  [%g0] 0x59, %g2
+    ldxa  [%g0] 0x58, %g3
+    sethi %hi(KERNEL_LOAD_DELTA), %g4
+    or    %g4, %lo(KERNEL_LOAD_DELTA), %g4
+    sub   %g2, %g4, %g2
+    ldxa  [%g2] 0x15, %g4
+    xor   %g3, %g4, %g4
+    sllx  %g4, 16, %g4
+    srlx  %g4, 16, %g4
+    brz   %g4, .Lnest_data_hit
+    nop
+    sethi %hi(TSB_WAY_BYTES), %g4
+    or    %g4, %lo(TSB_WAY_BYTES), %g4
+    add   %g2, %g4, %g2
+    ldxa  [%g2] 0x15, %g4
+    xor   %g3, %g4, %g4
+    sllx  %g4, 16, %g4
+    srlx  %g4, 16, %g4
+    brz   %g4, .Lnest_data_hit
+    nop
+    ba    .Lnest_park
+    nop
+.Lnest_data_hit:
+    add   %g2, 8, %g2
+    ldxa  [%g2] 0x15, %g5
+    stxa  %g5, [%g0] 0x5c       ! D-TLB Data In
+    membar #Sync
+    ba    .Lnest_restore
+    nop
+
+.Lnest_instruction:
+    ldxa  [%g0] 0x51, %g2
+    ldxa  [%g0] 0x50, %g3
+    sethi %hi(KERNEL_LOAD_DELTA), %g4
+    or    %g4, %lo(KERNEL_LOAD_DELTA), %g4
+    sub   %g2, %g4, %g2
+    ldxa  [%g2] 0x15, %g4
+    xor   %g3, %g4, %g4
+    sllx  %g4, 16, %g4
+    srlx  %g4, 16, %g4
+    brz   %g4, .Lnest_instruction_hit
+    nop
+    sethi %hi(TSB_WAY_BYTES), %g4
+    or    %g4, %lo(TSB_WAY_BYTES), %g4
+    add   %g2, %g4, %g2
+    ldxa  [%g2] 0x15, %g4
+    xor   %g3, %g4, %g4
+    sllx  %g4, 16, %g4
+    srlx  %g4, 16, %g4
+    brz   %g4, .Lnest_instruction_hit
+    nop
+    ba    .Lnest_park
+    nop
+.Lnest_instruction_hit:
+    add   %g2, 8, %g2
+    ldxa  [%g2] 0x15, %g5
+    stxa  %g5, [%g0] 0x54       ! I-TLB Data In
+    membar #Sync
+
+.Lnest_restore:
+    /* scratch = {g1, g2, g3, g4, g5, g6, g7} at +0..+48 */
+    sethi %hi(nested_scratch), %g1
+    or    %g1, %lo(nested_scratch), %g1
+    sethi %hi(KERNEL_LOAD_DELTA), %g2
+    or    %g2, %lo(KERNEL_LOAD_DELTA), %g2
+    sub   %g1, %g2, %g1
+    add   %g1, 40, %g7
+    ldxa  [%g7] 0x15, %g6
+    sub   %g7, 8, %g7
+    ldxa  [%g7] 0x15, %g5
+    sub   %g7, 8, %g7
+    ldxa  [%g7] 0x15, %g4
+    sub   %g7, 8, %g7
+    ldxa  [%g7] 0x15, %g3
+    sub   %g7, 8, %g7
+    ldxa  [%g7] 0x15, %g2
+    add   %g1, 48, %g7
+    ldxa  [%g7] 0x15, %g7
+    ldxa  [%g1] 0x15, %g1
+    retry
+
+.Lnest_park:
+    ba    .Lnest_park
+    nop
 
 /*
  * Unhandled trap: print TT, TPC, TNPC and TSTATE compactly, then park.
@@ -587,6 +738,7 @@ c_trap:
  * swaps back on retry, so they need no saving either.
  */
 tick_irq:
+    SET_NESTED_SCRATCH
     mov   1, %g2
     wr    %g2, 0, %clear_softint
     sllx  %g2, 14, %g2
@@ -634,6 +786,11 @@ window_fill_count:
     .globl tsb_ready
 tsb_ready:
     .xword 0
+    /* Alternate-global save area for one nested trap level. */
+    .balign 32
+    .globl nested_scratch
+nested_scratch:
+    .xword 0, 0, 0, 0, 0, 0, 0, 0
     .globl miss_debug
 miss_debug:
     .xword 0, 0, 0, 0
