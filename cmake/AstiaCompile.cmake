@@ -28,7 +28,12 @@ function(astia_add_module_object)
     # `movaps` spill assumes a 16-byte-aligned stack that not every kernel
     # entry path provides.  Apply the flags here so a module cannot forget
     # them; the per-module lists that already carry them stay harmless.
-    set(_astia_module_register_flags -mno-sse -mno-mmx)
+    # -mno-sse/-mno-mmx are x86-only flags; other arches keep only the
+    # general-registers rule below.
+    set(_astia_module_register_flags)
+    if (ARCH STREQUAL "x86_64" OR ARCH STREQUAL "i686")
+        set(_astia_module_register_flags -mno-sse -mno-mmx)
+    endif ()
     # 32-bit x86 keeps x87 (libc++ headers instantiate long double), and the
     # MIPS clang targets reject -mgeneral-regs-only entirely.
     if (NOT ARCH STREQUAL "i686" AND NOT ARCH STREQUAL "mips" AND
@@ -45,6 +50,9 @@ function(astia_add_module_object)
     # (-mcmodel=large, -mno-red-zone) that a 32-bit x86 target rejects.
     if (ARCH STREQUAL "i686")
         list(FILTER M_COMPILE_OPTIONS EXCLUDE REGEX "^-m(cmodel|no-red-zone)")
+    elseif (NOT ARCH STREQUAL "x86_64")
+        # -mno-red-zone is x86-only; other arches reject it.
+        list(FILTER M_COMPILE_OPTIONS EXCLUDE REGEX "^-mno-red-zone")
     endif ()
     # CMAKE_CXX_FLAGS carries the port identity (--target, CPU flags): a
     # module is kernel code for the same target as the kernel.  Split it back

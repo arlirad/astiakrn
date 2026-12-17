@@ -1,5 +1,15 @@
 #include "e1000e.hpp"
 
+/* Spin-wait hint: x86 uses pause, AArch64 yield. */
+static inline void cpu_relax_hint() {
+#if defined(__x86_64__) || defined(__i386__)
+    cpu_relax_hint();
+#elif defined(__aarch64__)
+    asm volatile("yield");
+#endif
+}
+
+
 namespace {
     constexpr u32 tx_descriptor_bytes =
         astia::e1000e::tx_descriptor_count * sizeof(tx_descriptor);
@@ -79,7 +89,7 @@ bool e1000e::power_on(astia::hw::pci_device* device) {
         // PCIe requires 10 ms after the D0 transition before the function is
         // usable again.
         for (u32 wait = 0; wait < 200000; ++wait) {
-            asm volatile("pause");
+            cpu_relax_hint();
         }
 
         return true;
@@ -100,7 +110,7 @@ bool e1000e::reset_hardware() {
              static_cast<u32>(astia::e1000e::ctrl_reset)) == 0)
             return true;
 
-        asm volatile("pause");
+        cpu_relax_hint();
     }
 
     return false;
@@ -188,7 +198,7 @@ bool e1000e::wait_phy_idle() {
         if ((_registers.ref(_registers.mdi_control) & astia::e1000e::mdic_ready) != 0)
             return true;
 
-        asm volatile("pause");
+        cpu_relax_hint();
     }
 
     return false;
@@ -228,7 +238,7 @@ bool e1000e::wait_for_link(u64 timeout_ns) {
             return true;
 
         for (u32 spin = 0; spin < 200000; ++spin) {
-            asm volatile("pause");
+            cpu_relax_hint();
         }
 
         if (astia::arch::timer_ns() - start > timeout_ns)
@@ -707,7 +717,7 @@ int e1000e::packet_selftest() {
         }
 
         for (u32 wait = 0; wait < 1000; ++wait) {
-            asm volatile("pause");
+            cpu_relax_hint();
         }
     }
 
