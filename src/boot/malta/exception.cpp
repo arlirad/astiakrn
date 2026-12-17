@@ -1,12 +1,24 @@
-#include <astia/common.hpp>
 #include <astia/arch/syscall_image.hpp>
+#include <astia/common.hpp>
 #include <astia/hw/uart16550.hpp>
+
+// Debug canary for the syscall save area, enabled by the
+// ASTIA_MIPS64_SYSCALL_CANARY CMake option: vectors.S paints the exception
+// frame before saving registers and this file verifies it after every stage
+// that could write it.  An anomaly is printed on the polled UART and halts.
+#ifndef ASTIA_MIPS64_SYSCALL_CANARY
+#define ASTIA_MIPS64_SYSCALL_CANARY 0
+#endif
+
+#if ASTIA_MIPS64_SYSCALL_CANARY
+#include "syscall_canary.h"
+#endif
 
 // Weak: the self-contained bring-up image links no syscall layer.
 extern "C" astia::i64 astia_syscall_dispatch(astia::u64 nr, astia::u64 a0, astia::u64 a1,
-                                            astia::u64 a2, astia::u64 a3, astia::u64 a4,
-                                            astia::u64 a5,
-                                            astia::arch::syscall_return* image)
+                                             astia::u64 a2, astia::u64 a3, astia::u64 a4,
+                                             astia::u64                   a5,
+                                             astia::arch::syscall_return* image)
     __attribute__((weak));
 
 namespace astia::arch {
@@ -49,13 +61,47 @@ namespace {
         u64 t8, t9, fp, ra, epc, cause, status, sp, hi, lo, pad;
     };
 
+    // The mirror is exactly the FRAME_SIZE block vectors.S reserves at
+    // [sp..sp+FRAME_SIZE); every field must sit where the assembly stores it,
+    // or the C entry reads some other register's slot.  The first 0x90 bytes
+    // are the GPR save area, so the mirror must cover all of it.
     static_assert(sizeof(exception_frame) == 272);
+    static_assert(__builtin_offsetof(exception_frame, at) == 0);
+    static_assert(__builtin_offsetof(exception_frame, v0) == 8);
+    static_assert(__builtin_offsetof(exception_frame, v1) == 16);
     static_assert(__builtin_offsetof(exception_frame, a0) == 24);
+    static_assert(__builtin_offsetof(exception_frame, a1) == 32);
+    static_assert(__builtin_offsetof(exception_frame, a2) == 40);
+    static_assert(__builtin_offsetof(exception_frame, a3) == 48);
+    static_assert(__builtin_offsetof(exception_frame, t0) == 56);
+    static_assert(__builtin_offsetof(exception_frame, t1) == 64);
+    static_assert(__builtin_offsetof(exception_frame, t2) == 72);
+    static_assert(__builtin_offsetof(exception_frame, t3) == 80);
+    static_assert(__builtin_offsetof(exception_frame, t4) == 88);
+    static_assert(__builtin_offsetof(exception_frame, t5) == 96);
+    static_assert(__builtin_offsetof(exception_frame, t6) == 104);
+    static_assert(__builtin_offsetof(exception_frame, t7) == 112);
     static_assert(__builtin_offsetof(exception_frame, s0) == 120);
+    static_assert(__builtin_offsetof(exception_frame, s1) == 128);
+    static_assert(__builtin_offsetof(exception_frame, s2) == 136);
+    static_assert(__builtin_offsetof(exception_frame, s3) == 144);
+    static_assert(__builtin_offsetof(exception_frame, s4) == 152);
+    static_assert(__builtin_offsetof(exception_frame, s5) == 160);
+    static_assert(__builtin_offsetof(exception_frame, s6) == 168);
+    static_assert(__builtin_offsetof(exception_frame, s7) == 176);
+    static_assert(__builtin_offsetof(exception_frame, t8) == 184);
+    static_assert(__builtin_offsetof(exception_frame, t9) == 192);
+    static_assert(__builtin_offsetof(exception_frame, fp) == 200);
     static_assert(__builtin_offsetof(exception_frame, ra) == 208);
     static_assert(__builtin_offsetof(exception_frame, epc) == 216);
+    static_assert(__builtin_offsetof(exception_frame, cause) == 224);
     static_assert(__builtin_offsetof(exception_frame, status) == 232);
     static_assert(__builtin_offsetof(exception_frame, sp) == 240);
+    static_assert(__builtin_offsetof(exception_frame, hi) == 248);
+    static_assert(__builtin_offsetof(exception_frame, lo) == 256);
+    static_assert(__builtin_offsetof(exception_frame, pad) == 264);
+    // [sp..sp+0x90) is the GPR save area: it ends right after s2.
+    static_assert(__builtin_offsetof(exception_frame, s2) + sizeof(u64) == 0x90);
 
     using namespace astia;
 
@@ -103,6 +149,127 @@ namespace {
 
         return "unknown";
     }
+
+#if ASTIA_MIPS64_SYSCALL_CANARY
+    // Stage ids reported with a canary failure:
+    //   0 - assembly save: a frame word still holds the paint pattern
+    //   1 - mirror build (args/callee/image): the frame changed
+    //   2 - C dispatch entry/exit: the frame changed
+    //   3 - return copy: a word outside the return image's write set changed
+    constexpr u64 canary_pattern = ASTIA_MIPS64_CANARY_PATTERN;
+
+    struct canary_snapshot {
+        u64 words[ASTIA_MIPS64_CANARY_WORDS];
+    };
+
+    hw::uart16550 canary_console() {
+        return hw::uart16550{plat::malta::uart_base, plat::malta::uart_register_shift,
+                             plat::malta::uart_access};
+    }
+
+    [[noreturn]] void canary_halt() {
+        canary_console().write_line("ASTIA MIPS64 MALTA BOOT: SYSCALL CANARY HALT");
+
+        while (true) {
+            arch::mips64::cpu::wait();
+        }
+    }
+
+    // Raw polled UART only: the canary runs inside the exception path, where
+    // the buffered console and its lock are not safe to touch.
+    [[noreturn]] void canary_fail(u32 stage, u32 offset, u64 old_value, u64 new_value) {
+        auto console = canary_console();
+
+        console.write("canary: stage=");
+        console.write_hex(stage, 1);
+        console.write(" offset=0x");
+        console.write_hex(offset, 3);
+        console.write(" old=0x");
+        console.write_hex(old_value, 16);
+        console.write(" new=0x");
+        console.write_hex(new_value, 16);
+        console.write_line("");
+
+        canary_halt();
+    }
+
+    canary_snapshot canary_take(const exception_frame& frame) {
+        canary_snapshot snapshot{};
+
+        const auto* words = reinterpret_cast<const u64*>(&frame);
+
+        for (u32 index = 0; index < ASTIA_MIPS64_CANARY_WORDS; ++index) {
+            snapshot.words[index] = words[index];
+        }
+
+        return snapshot;
+    }
+
+    // Stage 0: every word the save sequence owns must differ from the paint.
+    // A word still holding it is a slot enter_frame never wrote.
+    void canary_require_complete(const exception_frame& frame) {
+        const auto* words = reinterpret_cast<const u64*>(&frame);
+
+        for (u32 index = 0; index < ASTIA_MIPS64_CANARY_WORDS; ++index) {
+            if (words[index] == canary_pattern) {
+                canary_fail(0, index * 8, canary_pattern, words[index]);
+            }
+        }
+    }
+
+    void canary_require_unchanged(u32 stage, const exception_frame& frame,
+                                  const canary_snapshot& snapshot) {
+        const auto* words = reinterpret_cast<const u64*>(&frame);
+
+        for (u32 index = 0; index < ASTIA_MIPS64_CANARY_WORDS; ++index) {
+            if (words[index] != snapshot.words[index]) {
+                canary_fail(stage, index * 8, snapshot.words[index], words[index]);
+            }
+        }
+    }
+
+    // The return copy may only rewrite the slots the n64 image owns.
+    constexpr bool canary_return_owned(u32 offset) {
+        switch (offset) {
+        case 8:   // v0
+        case 24:  // a0
+        case 32:  // a1
+        case 40:  // a2
+        case 48:  // a3
+        case 56:  // t0 (a4)
+        case 64:  // t1 (a5)
+        case 120: // s0
+        case 128: // s1
+        case 136: // s2
+        case 144: // s3
+        case 152: // s4
+        case 160: // s5
+        case 168: // s6
+        case 176: // s7
+        case 200: // fp
+        case 208: // ra
+        case 216: // epc
+        case 232: // status
+        case 240: // sp
+            return true;
+        }
+
+        return false;
+    }
+
+    void canary_check_return(const exception_frame& frame,
+                             const canary_snapshot& snapshot) {
+        const auto* words = reinterpret_cast<const u64*>(&frame);
+
+        for (u32 index = 0; index < ASTIA_MIPS64_CANARY_WORDS; ++index) {
+            const u32 offset = index * 8;
+
+            if (words[index] != snapshot.words[index] && !canary_return_owned(offset)) {
+                canary_fail(3, offset, snapshot.words[index], words[index]);
+            }
+        }
+    }
+#endif
 } // namespace
 
 // TLB refill entry.  The assembly stub already saved the full frame, set EXL
@@ -225,8 +392,15 @@ extern "C" int astia_mips64_exception_entry(astia::u32 cause, astia::u64 epc,
     if (code == 8) {
         auto& frame = *reinterpret_cast<exception_frame*>(frame_address);
 
-        u64 args[6] = {frame.a0, frame.a1, frame.a2,
-                       frame.a3, frame.t0, frame.t1};
+#if ASTIA_MIPS64_SYSCALL_CANARY
+        // The mirror must sit exactly on the saved frame and be complete, or
+        // every later stage reads some other slot than it names.
+        canary_require_complete(frame);
+
+        const canary_snapshot canary_after_save = canary_take(frame);
+#endif
+
+        u64 args[6]   = {frame.a0, frame.a1, frame.a2, frame.a3, frame.t0, frame.t1};
         u64 callee[8] = {frame.s0, frame.s1, frame.s2, frame.s3,
                          frame.s4, frame.s5, frame.s6, frame.s7};
 
@@ -236,20 +410,29 @@ extern "C" int astia_mips64_exception_entry(astia::u32 cause, astia::u64 epc,
 
         astia::arch::syscall_return image{};
 
+#if ASTIA_MIPS64_SYSCALL_CANARY
+        canary_require_unchanged(1, frame, canary_after_save);
+#endif
+
         console.write("epc in=0x");
         console.write_hex(frame.epc, 16);
         console.write_line("");
 
-        astia::arch::syscall_entry_capture(image, args, frame.epc + advance,
-                                          frame.status, frame.sp, callee, frame.fp,
-                                          frame.ra);
+        astia::arch::syscall_entry_capture(image, args, frame.epc + advance, frame.status,
+                                           frame.sp, callee, frame.fp, frame.ra);
 
         const u64 number = frame.v0;
         i64       result = 0;
 
         if (astia_syscall_dispatch != nullptr) {
+#if ASTIA_MIPS64_SYSCALL_CANARY
+            canary_require_unchanged(2, frame, canary_after_save);
+#endif
             result = astia_syscall_dispatch(number, args[0], args[1], args[2], args[3],
                                             args[4], args[5], &image);
+#if ASTIA_MIPS64_SYSCALL_CANARY
+            canary_require_unchanged(2, frame, canary_after_save);
+#endif
         }
 
         // Selective trace: which daemons init spawns and what waitpid gets.
@@ -281,9 +464,12 @@ extern "C" int astia_mips64_exception_entry(astia::u32 cause, astia::u64 epc,
             }
         }
 
-        astia::arch::syscall_entry_return(image, args, frame.epc, frame.status,
-                                         frame.sp, callee, frame.fp, frame.ra,
-                                         result);
+#if ASTIA_MIPS64_SYSCALL_CANARY
+        const canary_snapshot canary_before_return = canary_take(frame);
+#endif
+
+        astia::arch::syscall_entry_return(image, args, frame.epc, frame.status, frame.sp,
+                                          callee, frame.fp, frame.ra, result);
 
         console.write("epc out=0x");
         console.write_hex(frame.epc, 16);
@@ -309,12 +495,18 @@ extern "C" int astia_mips64_exception_entry(astia::u32 cause, astia::u64 epc,
 
         frame.v0 = static_cast<u64>(result);
 
+#if ASTIA_MIPS64_SYSCALL_CANARY
+        canary_check_return(frame, canary_before_return);
+#endif
+
         if (astia_syscall_dispatch != nullptr) {
             // The image owns EPC and Status: a signal-delivery path may have
             // redirected them.
             __asm__ volatile("dmtc0 %0, $14" : : "r"(frame.epc) : "memory");
-            __asm__ volatile("mtc0 %0, $12" : : "r"(static_cast<u32>(frame.status))
-                                              : "memory");
+            __asm__ volatile("mtc0 %0, $12"
+                             :
+                             : "r"(static_cast<u32>(frame.status))
+                             : "memory");
             __asm__ volatile("ehb");
         }
         else {

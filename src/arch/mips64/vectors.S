@@ -26,6 +26,11 @@
     .set noreorder
     .set noat
 
+#if defined(ASTIA_MIPS64_SYSCALL_CANARY)
+    /* Pattern shared with exception.cpp's frame verification. */
+    #include "syscall_canary.h"
+#endif
+
     .equ FRAME_AT,      0
     .equ FRAME_V0,      8
     .equ FRAME_V1,      16
@@ -84,6 +89,22 @@
     dla     $29, mips64_exception_stack_top
 1:
     daddiu  $29, $29, -FRAME_SIZE
+#if defined(ASTIA_MIPS64_SYSCALL_CANARY)
+    /* Paint the whole frame before anything is saved.  The C side then
+       reports the first word still holding the pattern, i.e. the first
+       slot this save sequence forgot to write. */
+    lui     $27, 0xdead
+    ori     $27, $27, 0xbeef
+    dsll    $27, $27, 16
+    ori     $27, $27, 0xcafe
+    dsll    $27, $27, 16
+    ori     $27, $27, 0xf00d
+    .set    canary_at, 0
+    .rept   34
+    sd      $27, canary_at($29)
+    .set    canary_at, canary_at + 8
+    .endr
+#endif
     sd      $1, FRAME_AT($29)
     sd      $2, FRAME_V0($29)
     sd      $3, FRAME_V1($29)
@@ -116,6 +137,16 @@
     sd      $27, FRAME_HI($29)
     mflo    $27
     sd      $27, FRAME_LO($29)
+    /* The C entry reads EPC/Cause/Status back out of the frame: a syscall
+       handler advances EPC and may rewrite it for signal delivery, and the
+       delay-slot resume depends on Cause.BD.  Save them here or the mirror
+       reads stale stack memory. */
+    mfc0    $27, $14
+    sd      $27, FRAME_EPC($29)
+    mfc0    $27, $13
+    sd      $27, FRAME_CAUSE($29)
+    mfc0    $27, $12
+    sd      $27, FRAME_STATUS($29)
     .endm
 
     .macro restore_frame
