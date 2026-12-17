@@ -7,7 +7,8 @@ if (ARCH STREQUAL "x86_64")
             amdgpu/amdgpu.cpp
             i915/i915_cmd.cpp
             i915/i915.cpp)
-elseif (ARCH STREQUAL "aarch64")
+elseif (ARCH STREQUAL "aarch64" OR ARCH STREQUAL "ppc")
+    # No GPU probes on these ports yet: the stub returns no device.
     list(APPEND _gfx_sources
             aarch64_stub.cpp)
 elseif (ARCH STREQUAL "armv7")

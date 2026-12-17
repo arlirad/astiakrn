@@ -342,15 +342,16 @@ namespace astia::elf::loader {
                 return false;
 
             for (u16 i = 0; i < v.shnum; ++i) {
-                const elf_shdr& sh = v.sh[i];
+                const u64 flags = sh_flags(v, i);
 
-                if ((sh.sh_flags & shf_alloc) == 0)
+                if ((flags & shf_alloc) == 0)
                     continue;
 
-                if (((sh.sh_flags & shf_execinstr) != 0) != executable)
+                if (((flags & shf_execinstr) != 0) != executable)
                     continue;
 
-                const u64 align = sh.sh_addralign == 0 ? 1 : sh.sh_addralign;
+                const u64 declared = sh_addralign(v, i);
+                const u64 align    = declared == 0 ? 1 : declared;
 
                 if (!is_power_of_two(align))
                     return false;
@@ -361,7 +362,7 @@ namespace astia::elf::loader {
                 u64 aligned = 0;
 
                 if (!checked_align_up(offset, align, aligned) ||
-                    !checked_add(aligned, sh.sh_size, offset))
+                    !checked_add(aligned, sh_size(v, i), offset))
                     return false;
 
                 any_alloc = true;
@@ -421,20 +422,21 @@ namespace astia::elf::loader {
             const bool executable = group == 0;
 
             for (u16 i = 0; i < v.shnum; ++i) {
-                const elf_shdr& sh = v.sh[i];
+                const u64 flags = sh_flags(v, i);
 
-                if ((sh.sh_flags & shf_alloc) == 0) {
+                if ((flags & shf_alloc) == 0) {
                     if (group == 0)
                         sec_base_storage[i] = nullptr;
 
                     continue;
                 }
 
-                if (((sh.sh_flags & shf_execinstr) != 0) != executable)
+                if (((flags & shf_execinstr) != 0) != executable)
                     continue;
 
-                const u64 align   = sh.sh_addralign == 0 ? 1 : sh.sh_addralign;
-                u64       aligned = 0;
+                const u64 declared = sh_addralign(v, i);
+                const u64 align    = declared == 0 ? 1 : declared;
+                u64       aligned  = 0;
 
                 if (!checked_align_up(offset, align, aligned))
                     return false;
@@ -447,18 +449,21 @@ namespace astia::elf::loader {
 
                 // SHT_NOBITS (.bss) occupies memory but has no file bytes;
                 // the block was zeroed above, so nothing to copy.
-                if (sh.sh_type != sht_nobits) {
-                    if (!in_bounds(sh.sh_offset, sh.sh_size, len))
+                if (sh_type(v, i) != sht_nobits) {
+                    const u64 section_offset = sh_offset(v, i);
+                    const u64 section_size   = sh_size(v, i);
+
+                    if (!in_bounds(section_offset, section_size, len))
                         return false;
 
-                    const u8* src = v.base + sh.sh_offset;
+                    const u8* src = v.base + section_offset;
 
-                    for (u64 k = 0; k < sh.sh_size; ++k) {
+                    for (u64 k = 0; k < section_size; ++k) {
                         dst[k] = src[k];
                     }
                 }
 
-                if (!checked_add(offset, sh.sh_size, offset))
+                if (!checked_add(offset, sh_size(v, i), offset))
                     return false;
             }
 
@@ -473,60 +478,62 @@ namespace astia::elf::loader {
         // (sh_link).  RELA carries the addend explicitly; REL - the only form
         // 32-bit ARM emits - stores it in the field being patched.
         for (u16 i = 0; i < v.shnum; ++i) {
-            const elf_shdr& sh = v.sh[i];
+            const u32 section_type = sh_type(v, i);
 
-            const bool is_rela = sh.sh_type == sht_rela;
+            const bool is_rela = section_type == sht_rela;
 
-            if (!is_rela && sh.sh_type != sht_rel)
+            if (!is_rela && section_type != sht_rel)
                 continue;
 
-            if (sh.sh_info >= v.shnum)
+            const u32 info = sh_info(v, i);
+
+            if (info >= v.shnum)
                 return false;
 
-            const usz entry_size = is_rela ? sizeof(elf_rela) : sizeof(elf_rel);
+            const usz entry_size = is_rela ? rela_entsize(v) : rel_entsize(v);
 
-            if (sh.sh_link != v.sym_index || sh.sh_entsize != entry_size ||
-                sh.sh_size % entry_size != 0 || !in_bounds(sh.sh_offset, sh.sh_size, len))
+            if (sh_link(v, i) != v.sym_index || sh_entsize(v, i) != entry_size ||
+                sh_size(v, i) % entry_size != 0 ||
+                !in_bounds(sh_offset(v, i), sh_size(v, i), len))
                 return false;
 
             // A relocation against a section we did not load (.comment,
             // .debug_*, ...) patches data that is not in memory; skip it.
-            if (sec_base[sh.sh_info] == nullptr)
+            if (sec_base[info] == nullptr)
                 continue;
 
-            u8* target = static_cast<u8*>(sec_base_storage[sh.sh_info]);
+            u8* target = static_cast<u8*>(sec_base_storage[info]);
 
-            u64 target_size = v.sh[sh.sh_info].sh_size;
-            usz count       = sh.sh_size / entry_size;
+            const u64 target_size = sh_size(v, static_cast<u16>(info));
+            const usz count       = static_cast<usz>(sh_size(v, i) / entry_size);
 
-            const u8* entries = v.base + sh.sh_offset;
+            const u8* entries = v.base + sh_offset(v, i);
 
             for (usz k = 0; k < count; ++k) {
-                u64 r_offset = 0;
-                u64 info     = 0;
-                i64 a        = 0;
+                const u8* const entry = entries + k * entry_size;
+
+                u64 r_offset  = 0;
+                u32 sym_index = 0;
+                u32 type      = 0;
+                i64 a         = 0;
 
                 if (is_rela) {
-#if defined(__arm__)
-                    // The 32-bit ARM ABI has no RELA form.
-                    return false;
-#else
-                    const elf_rela& r = reinterpret_cast<const elf_rela*>(entries)[k];
+                    if (eh_machine(v) == em_arm)
+                        return false; // The 32-bit ARM ABI has no RELA form.
 
-                    r_offset = r.r_offset;
-                    info     = r.r_info;
-                    a        = r.r_addend;
-#endif
+                    r_offset  = rela_offset(v, entry);
+                    sym_index = rela_symbol(v, entry);
+                    type      = rela_type(v, entry);
+                    a         = rela_addend(v, entry);
                 }
                 else {
-                    const elf_rel& r = reinterpret_cast<const elf_rel*>(entries)[k];
-
-                    r_offset = r.r_offset;
-                    info     = r.r_info;
+                    r_offset  = rel_offset(v, entry);
+                    sym_index = rel_symbol(v, entry);
+                    type      = rel_type(v, entry);
                 }
 
-                const u32 type = r_type(info);
-                if (type == r_native_none)
+                if (type == r_native_none ||
+                    (eh_machine(v) == em_aarch64 && type == r_aarch64_none))
                     continue;
 
 #if defined(__riscv)
@@ -537,35 +544,54 @@ namespace astia::elf::loader {
 #endif
 
                 // The widest store below is 8 bytes; make sure the slot lies
-                // inside the section it patches.
+                // inside the section it patches.  Relocation type numbers are
+                // machine-specific, so the width is chosen per machine.
                 u64 wsize = 4;
 
                 // Relocation type numbers are architecture-specific, so each
-                // width test must be guarded by the architecture that defines
-                // the constant (R_RISCV_32 and R_X86_64_64 are both 1).
-#if defined(__x86_64__)
-                if (type == r_x86_64_64)
-                    wsize = 8;
-#elif defined(__aarch64__)
-                if (type == r_aarch64_abs64 || type == r_aarch64_prel64)
-                    wsize = 8;
-#elif defined(__riscv)
-                if (type == r_riscv_64 || type == r_riscv_call ||
-                    type == r_riscv_call_plt)
-                    wsize = 8;
-                else if (type == r_riscv_rvc_branch || type == r_riscv_rvc_jump)
-                    wsize = 2;
-#endif
+                // width test is guarded by the machine that defines the
+                // constant (R_RISCV_32 and R_X86_64_64 are both 1).
+                switch (eh_machine(v)) {
+                case em_x86_64:
+                    if (type == r_x86_64_64)
+                        wsize = 8;
+
+                    break;
+                case em_aarch64:
+                    if (type == r_aarch64_abs64 || type == r_aarch64_prel64)
+                        wsize = 8;
+
+                    break;
+                case em_riscv:
+                    if (type == r_riscv_64 || type == r_riscv_call ||
+                        type == r_riscv_call_plt)
+                        wsize = 8;
+                    else if (type == r_riscv_rvc_branch || type == r_riscv_rvc_jump)
+                        wsize = 2;
+
+                    break;
+                case em_ppc:
+                    if (type == r_ppc_addr16 || type == r_ppc_uaddr16 ||
+                        type == r_ppc_addr16_lo || type == r_ppc_addr16_hi ||
+                        type == r_ppc_addr16_ha)
+                        wsize = 2;
+
+                    break;
+                case em_arm:
+                    break;
+                default:
+                    return false;
+                }
 
                 if (r_offset > target_size || wsize > target_size - r_offset)
                     return false;
 
                 u64 s = 0;
 
-                if (!sym_addr(v, e, sec_base, r_sym(info), s))
+                if (!sym_addr(v, e, sec_base, sym_index, s))
                     return false;
 
-                u64 p = reinterpret_cast<u64>(target) + r_offset;
+                const u64 p = reinterpret_cast<u64>(target) + r_offset;
 
                 if (!is_rela) {
 #if defined(__arm__)
@@ -576,385 +602,499 @@ namespace astia::elf::loader {
 #endif
                 }
 
-                switch (type) {
-#if defined(__x86_64__)
-                case r_x86_64_64: {
-                    write_u64(reinterpret_cast<u8*>(p), s + static_cast<u64>(a));
-                    break;
-                }
-                case r_x86_64_pc32:
-                case r_x86_64_plt32: {
-                    i64 rel = static_cast<i64>(s) + a - static_cast<i64>(p);
-
-                    if (rel < -2147483648LL || rel > 2147483647LL) {
-                        return false; // does not fit signed 32-bit
+                switch (eh_machine(v)) {
+                case em_x86_64:
+                    switch (type) {
+                    case r_x86_64_64: {
+                        write_u64(reinterpret_cast<u8*>(p), s + static_cast<u64>(a));
+                        break;
                     }
+                    case r_x86_64_pc32:
+                    case r_x86_64_plt32: {
+                        i64 rel = static_cast<i64>(s) + a - static_cast<i64>(p);
 
-                    write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(rel));
-                    break;
-                }
-                case r_x86_64_32: {
-                    u64 val = s + static_cast<u64>(a);
-                    if (val > 0xffffffffull)
-                        return false;
-
-                    write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(val));
-                    break;
-                }
-                case r_x86_64_32s: {
-                    i64 val = static_cast<i64>(s) + a;
-
-                    if (val < -2147483648LL || val > 2147483647LL)
-                        return false;
-
-                    write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(val));
-                    break;
-                }
-#endif
-#if defined(__aarch64__)
-                case r_aarch64_abs64:
-                    write_u64(reinterpret_cast<u8*>(p), s + static_cast<u64>(a));
-                    break;
-                case r_aarch64_abs32: {
-                    const u64 val = s + static_cast<u64>(a);
-                    if (val > 0xffffffffull)
-                        return false;
-
-                    write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(val));
-                    break;
-                }
-                case r_aarch64_prel64:
-                    write_u64(reinterpret_cast<u8*>(p), s + static_cast<u64>(a) - p);
-                    break;
-                case r_aarch64_prel32: {
-                    const i64 rel = static_cast<i64>(s) + a - static_cast<i64>(p);
-
-                    if (rel < -2147483648LL || rel > 2147483647LL)
-                        return false;
-
-                    write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(rel));
-                    break;
-                }
-                case r_aarch64_adr_prel_pg_hi21: {
-                    const u64 sa = s + static_cast<u64>(a);
-
-                    const i64 page_delta =
-                        static_cast<i64>(sa >> 12) - static_cast<i64>(p >> 12);
-
-                    if (page_delta < -(1LL << 20) || page_delta >= (1LL << 20))
-                        return false;
-
-                    const u32 imm = static_cast<u32>(page_delta) & 0x1fffffu;
-
-                    u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
-
-                    instr &= ~((0x3u << 29) | (0x7ffffu << 5));
-                    instr |= ((imm & 0x3u) << 29) | (((imm >> 2) & 0x7ffffu) << 5);
-
-                    write_u32(reinterpret_cast<u8*>(p), instr);
-                    break;
-                }
-                case r_aarch64_add_abs_lo12_nc:
-                case r_aarch64_ldst8_abs_lo12_nc: {
-                    const u32 imm = static_cast<u32>(s + static_cast<u64>(a)) & 0xfffu;
-
-                    u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
-
-                    instr &= ~(0xfffu << 10);
-                    instr |= imm << 10;
-
-                    write_u32(reinterpret_cast<u8*>(p), instr);
-                    break;
-                }
-                case r_aarch64_ldst16_abs_lo12_nc:
-                case r_aarch64_ldst32_abs_lo12_nc:
-                case r_aarch64_ldst64_abs_lo12_nc: {
-                    const u32 shift = type == r_aarch64_ldst16_abs_lo12_nc   ? 1
-                                      : type == r_aarch64_ldst32_abs_lo12_nc ? 2
-                                                                             : 3;
-
-                    const u32 imm =
-                        (static_cast<u32>(s + static_cast<u64>(a)) & 0xfffu) >> shift;
-
-                    u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
-
-                    instr &= ~(0xfffu << 10);
-                    instr |= imm << 10;
-
-                    write_u32(reinterpret_cast<u8*>(p), instr);
-                    break;
-                }
-                case r_aarch64_call26:
-                case r_aarch64_jump26: {
-                    const i64 delta =
-                        static_cast<i64>(s + static_cast<u64>(a)) - static_cast<i64>(p);
-
-                    if ((delta & 3) != 0)
-                        return false;
-
-                    const i64 words = delta >> 2;
-
-                    if (words < -(1LL << 25) || words >= (1LL << 25))
-                        return false;
-
-                    u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
-
-                    instr &= ~0x03ffffffu;
-                    instr |= static_cast<u32>(words) & 0x03ffffffu;
-
-                    write_u32(reinterpret_cast<u8*>(p), instr);
-                    break;
-                }
-#endif
-#if defined(__arm__)
-                case r_arm_v4bx:
-                    break;
-                case r_arm_abs32:
-                case r_arm_target1:
-                    write_u32(reinterpret_cast<u8*>(p),
-                              static_cast<u32>(s + static_cast<u64>(a)));
-                    break;
-                case r_arm_rel32:
-                    write_u32(reinterpret_cast<u8*>(p),
-                              static_cast<u32>(s + static_cast<u64>(a) - p));
-                    break;
-                case r_arm_call:
-                case r_arm_jump24:
-                case r_arm_pc24: {
-                    const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
-
-                    if ((delta & 3) != 0)
-                        return false;
-
-                    const i64 words = delta >> 2;
-
-                    if (words < -(1LL << 23) || words >= (1LL << 23))
-                        return false;
-
-                    u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
-
-                    instr &= 0xff000000u;
-                    instr |= static_cast<u32>(words) & 0x00ffffffu;
-
-                    write_u32(reinterpret_cast<u8*>(p), instr);
-                    break;
-                }
-                case r_arm_prel31:
-                    write_u32(
-                        reinterpret_cast<u8*>(p),
-                        static_cast<u32>(static_cast<i64>(s) + a - static_cast<i64>(p)) &
-                            0x7fffffffu);
-                    break;
-                case r_arm_movw_abs_nc:
-                case r_arm_movw_prel_nc: {
-                    const u64 value = type == r_arm_movw_prel_nc
-                                          ? s + static_cast<u64>(a) - p
-                                          : s + static_cast<u64>(a);
-
-                    const u32 imm   = static_cast<u32>(value) & 0xffffu;
-                    u32       instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
-
-                    instr &= ~((0xfu << 16) | 0xfffu);
-                    instr |= ((imm >> 12) & 0xfu) << 16;
-                    instr |= imm & 0xfffu;
-
-                    write_u32(reinterpret_cast<u8*>(p), instr);
-                    break;
-                }
-                case r_arm_movt_abs:
-                case r_arm_movt_prel: {
-                    const u64 value = type == r_arm_movt_prel
-                                          ? s + static_cast<u64>(a) - p
-                                          : s + static_cast<u64>(a);
-
-                    const u32 imm   = static_cast<u32>(value >> 16) & 0xffffu;
-                    u32       instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
-
-                    instr &= ~((0xfu << 16) | 0xfffu);
-                    instr |= ((imm >> 12) & 0xfu) << 16;
-                    instr |= imm & 0xfffu;
-
-                    write_u32(reinterpret_cast<u8*>(p), instr);
-                    break;
-                }
-#endif
-#if defined(__riscv)
-                case r_riscv_relax:
-                case r_riscv_align:
-                    break;
-                case r_riscv_64:
-                    write_u64(reinterpret_cast<u8*>(p), s + static_cast<u64>(a));
-                    break;
-                case r_riscv_32: {
-                    const u64 value = s + static_cast<u64>(a);
-                    if (value > 0xffffffffull)
-                        return false;
-
-                    write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(value));
-                    break;
-                }
-                case r_riscv_32_pcrel: {
-                    const i64 rel = static_cast<i64>(s) + a - static_cast<i64>(p);
-
-                    if (rel < -2147483648LL || rel > 2147483647LL)
-                        return false;
-
-                    write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(rel));
-                    break;
-                }
-                case r_riscv_branch: {
-                    const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
-
-                    if ((delta & 1) != 0 || delta < -4096 || delta > 4094)
-                        return false;
-
-                    write_u32(reinterpret_cast<u8*>(p),
-                              riscv_patch_b(
-                                  read_u32_bytes(reinterpret_cast<const u8*>(p)), delta));
-                    break;
-                }
-                case r_riscv_jal: {
-                    const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
-
-                    if ((delta & 1) != 0 || delta < -(1LL << 20) || delta >= (1LL << 20))
-                        return false;
-
-                    write_u32(reinterpret_cast<u8*>(p),
-                              riscv_patch_j(
-                                  read_u32_bytes(reinterpret_cast<const u8*>(p)), delta));
-                    break;
-                }
-                case r_riscv_call:
-                case r_riscv_call_plt: {
-                    if (r_offset > target_size || 8 > target_size - r_offset)
-                        return false;
-
-                    const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
-                    const i64 hi20  = (delta + 0x800) >> 12;
-                    const i64 lo12  = delta - (hi20 << 12);
-
-                    u8* const location = reinterpret_cast<u8*>(p);
-
-                    const u32 auipc = read_u32_bytes(location);
-                    const u32 jalr  = read_u32_bytes(location + 4);
-
-                    write_u32(location, (auipc & 0xfffu) |
-                                            ((static_cast<u32>(hi20) & 0xfffffu) << 12));
-                    write_u32(location + 4, riscv_patch_i(jalr, lo12));
-                    break;
-                }
-                case r_riscv_pcrel_hi20: {
-                    const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
-
-                    write_u32(reinterpret_cast<u8*>(p),
-                              riscv_patch_u(
-                                  read_u32_bytes(reinterpret_cast<const u8*>(p)), delta));
-                    break;
-                }
-                case r_riscv_pcrel_lo12_i:
-                case r_riscv_pcrel_lo12_s: {
-                    // The LO12 symbol names the matching HI20 site; recover
-                    // the value that HI20 encoded.
-                    const u64 target_address = reinterpret_cast<u64>(target);
-                    i64       hi_delta       = 0;
-                    bool      found_hi       = false;
-
-                    if (s >= target_address) {
-                        const u64 label_offset = s - target_address;
-
-                        for (usz j = 0; j < count; ++j) {
-                            const u8* entry = entries + j * entry_size;
-
-                            const u32 e_offset = read_u32_bytes(entry);
-                            const u64 e_info =
-                                sizeof(elf_rela) == sizeof(elf64_rela)
-                                    ? read_u64_bytes(entry +
-                                                     __builtin_offsetof(elf_rela, r_info))
-                                    : read_u32_bytes(
-                                          entry + __builtin_offsetof(elf_rela, r_info));
-
-                            if (r_type(e_info) != r_riscv_pcrel_hi20 ||
-                                e_offset != label_offset)
-                                continue;
-
-                            i64 e_addend = 0;
-
-                            if (is_rela) {
-                                const u8* addend =
-                                    entry + __builtin_offsetof(elf_rela, r_addend);
-
-                                e_addend = sizeof(elf_rela) == sizeof(elf64_rela)
-                                               ? static_cast<i64>(read_u64_bytes(addend))
-                                               : static_cast<i32>(read_u32_bytes(addend));
-                            }
-
-                            u64 hi_s = 0;
-
-                            if (!sym_addr(v, e, sec_base, r_sym(e_info), hi_s))
-                                return false;
-
-                            hi_delta = static_cast<i64>(hi_s) + e_addend -
-                                       static_cast<i64>(target_address + e_offset);
-                            found_hi = true;
-
-                            break;
+                        if (rel < -2147483648LL || rel > 2147483647LL) {
+                            return false; // does not fit signed 32-bit
                         }
+
+                        write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(rel));
+                        break;
+                    }
+                    case r_x86_64_32: {
+                        u64 val = s + static_cast<u64>(a);
+                        if (val > 0xffffffffull)
+                            return false;
+
+                        write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(val));
+                        break;
+                    }
+                    case r_x86_64_32s: {
+                        i64 val = static_cast<i64>(s) + a;
+
+                        if (val < -2147483648LL || val > 2147483647LL)
+                            return false;
+
+                        write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(val));
+                        break;
+                    }
+                    default:
+                        return false;
                     }
 
-                    if (!found_hi)
+                    break;
+                case em_aarch64:
+                    switch (type) {
+                    case r_aarch64_abs64:
+                        write_u64(reinterpret_cast<u8*>(p), s + static_cast<u64>(a));
+                        break;
+                    case r_aarch64_abs32: {
+                        const u64 val = s + static_cast<u64>(a);
+                        if (val > 0xffffffffull)
+                            return false;
+
+                        write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(val));
+                        break;
+                    }
+                    case r_aarch64_prel64:
+                        write_u64(reinterpret_cast<u8*>(p), s + static_cast<u64>(a) - p);
+                        break;
+                    case r_aarch64_prel32: {
+                        const i64 rel = static_cast<i64>(s) + a - static_cast<i64>(p);
+
+                        if (rel < -2147483648LL || rel > 2147483647LL)
+                            return false;
+
+                        write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(rel));
+                        break;
+                    }
+                    case r_aarch64_adr_prel_pg_hi21: {
+                        const u64 sa = s + static_cast<u64>(a);
+
+                        const i64 page_delta =
+                            static_cast<i64>(sa >> 12) - static_cast<i64>(p >> 12);
+
+                        if (page_delta < -(1LL << 20) || page_delta >= (1LL << 20))
+                            return false;
+
+                        const u32 imm = static_cast<u32>(page_delta) & 0x1fffffu;
+
+                        u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
+
+                        instr &= ~((0x3u << 29) | (0x7ffffu << 5));
+                        instr |= ((imm & 0x3u) << 29) | (((imm >> 2) & 0x7ffffu) << 5);
+
+                        write_u32(reinterpret_cast<u8*>(p), instr);
+                        break;
+                    }
+                    case r_aarch64_add_abs_lo12_nc:
+                    case r_aarch64_ldst8_abs_lo12_nc: {
+                        const u32 imm =
+                            static_cast<u32>(s + static_cast<u64>(a)) & 0xfffu;
+
+                        u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
+
+                        instr &= ~(0xfffu << 10);
+                        instr |= imm << 10;
+
+                        write_u32(reinterpret_cast<u8*>(p), instr);
+                        break;
+                    }
+                    case r_aarch64_ldst16_abs_lo12_nc:
+                    case r_aarch64_ldst32_abs_lo12_nc:
+                    case r_aarch64_ldst64_abs_lo12_nc: {
+                        const u32 shift = type == r_aarch64_ldst16_abs_lo12_nc   ? 1
+                                          : type == r_aarch64_ldst32_abs_lo12_nc ? 2
+                                                                                 : 3;
+
+                        const u32 imm =
+                            (static_cast<u32>(s + static_cast<u64>(a)) & 0xfffu) >> shift;
+
+                        u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
+
+                        instr &= ~(0xfffu << 10);
+                        instr |= imm << 10;
+
+                        write_u32(reinterpret_cast<u8*>(p), instr);
+                        break;
+                    }
+                    case r_aarch64_call26:
+                    case r_aarch64_jump26: {
+                        const i64 delta = static_cast<i64>(s + static_cast<u64>(a)) -
+                                          static_cast<i64>(p);
+
+                        if ((delta & 3) != 0)
+                            return false;
+
+                        const i64 words = delta >> 2;
+
+                        if (words < -(1LL << 25) || words >= (1LL << 25))
+                            return false;
+
+                        u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
+
+                        instr &= ~0x03ffffffu;
+                        instr |= static_cast<u32>(words) & 0x03ffffffu;
+
+                        write_u32(reinterpret_cast<u8*>(p), instr);
+                        break;
+                    }
+                    default:
                         return false;
+                    }
 
-                    const u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
+                    break;
+                case em_ppc:
+                    switch (type) {
+                    case r_ppc_addr32:
+                    case r_ppc_uaddr32: {
+                        const u64 val = s + static_cast<u64>(a);
+                        if (val > 0xffffffffull)
+                            return false;
 
-                    write_u32(reinterpret_cast<u8*>(p),
-                              type == r_riscv_pcrel_lo12_i
-                                  ? riscv_patch_i(instr, hi_delta)
-                                  : riscv_patch_s(instr, hi_delta));
-                    break;
-                }
-                case r_riscv_hi20:
-                    write_u32(
-                        reinterpret_cast<u8*>(p),
-                        riscv_patch_u(read_u32_bytes(reinterpret_cast<const u8*>(p)),
-                                      static_cast<i64>(s) + a));
-                    break;
-                case r_riscv_lo12_i:
-                    write_u32(
-                        reinterpret_cast<u8*>(p),
-                        riscv_patch_i(read_u32_bytes(reinterpret_cast<const u8*>(p)),
-                                      static_cast<i64>(s) + a));
-                    break;
-                case r_riscv_lo12_s:
-                    write_u32(
-                        reinterpret_cast<u8*>(p),
-                        riscv_patch_s(read_u32_bytes(reinterpret_cast<const u8*>(p)),
-                                      static_cast<i64>(s) + a));
-                    break;
-                case r_riscv_rvc_branch: {
-                    const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
+                        write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(val), v.big);
+                        break;
+                    }
+                    case r_ppc_addr16:
+                    case r_ppc_uaddr16:
+                    case r_ppc_addr16_lo:
+                        write_u16(reinterpret_cast<u8*>(p),
+                                  static_cast<u16>(s + static_cast<u64>(a)), v.big);
+                        break;
+                    case r_ppc_addr16_hi:
+                        write_u16(reinterpret_cast<u8*>(p),
+                                  static_cast<u16>((s + static_cast<u64>(a)) >> 16),
+                                  v.big);
+                        break;
+                    case r_ppc_addr16_ha: {
+                        const u64 val = s + static_cast<u64>(a) + 0x8000u;
 
-                    if ((delta & 1) != 0 || delta < -256 || delta > 254)
+                        write_u16(reinterpret_cast<u8*>(p), static_cast<u16>(val >> 16),
+                                  v.big);
+                        break;
+                    }
+                    case r_ppc_rel24:
+                    case r_ppc_pltrel24: {
+                        const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
+
+                        if (delta < -0x02000000LL || delta > 0x01fffffcLL ||
+                            (delta & 3) != 0)
+                            return false;
+
+                        u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
+
+                        instr = (instr & 0xfc000003u) |
+                                (static_cast<u32>(delta) & 0x03fffffcu);
+
+                        write_u32(reinterpret_cast<u8*>(p), instr, v.big);
+                        break;
+                    }
+                    case r_ppc_rel14:
+                    case r_ppc_rel14_brtaken:
+                    case r_ppc_rel14_brntaken: {
+                        const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
+
+                        if (delta < -0x8000LL || delta > 0x7ffcLL || (delta & 3) != 0)
+                            return false;
+
+                        u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
+
+                        instr = (instr & 0xffff0003u) |
+                                (static_cast<u32>(delta) & 0x0000fffc);
+
+                        if (type == r_ppc_rel14_brtaken)
+                            instr |= 0x00200000u;
+                        else if (type == r_ppc_rel14_brntaken)
+                            instr &= ~0x00200000u;
+
+                        write_u32(reinterpret_cast<u8*>(p), instr, v.big);
+                        break;
+                    }
+                    case r_ppc_rel32:
+                    case r_ppc_plt32:
+                    case r_ppc_pltrel32: {
+                        const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
+
+                        if (delta < -2147483648LL || delta > 2147483647LL)
+                            return false;
+
+                        write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(delta),
+                                  v.big);
+                        break;
+                    }
+                    default:
                         return false;
-
-                    u16* const location = reinterpret_cast<u16*>(p);
-
-                    *location = riscv_patch_cb(*location, delta);
+                    }
 
                     break;
-                }
-                case r_riscv_rvc_jump: {
-                    const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
+#if defined(__arm__)
+                case em_arm:
+                    switch (type) {
+                    case r_arm_v4bx:
+                        break;
+                    case r_arm_abs32:
+                    case r_arm_target1:
+                        write_u32(reinterpret_cast<u8*>(p),
+                                  static_cast<u32>(s + static_cast<u64>(a)));
+                        break;
+                    case r_arm_rel32:
+                        write_u32(reinterpret_cast<u8*>(p),
+                                  static_cast<u32>(s + static_cast<u64>(a) - p));
+                        break;
+                    case r_arm_call:
+                    case r_arm_jump24:
+                    case r_arm_pc24: {
+                        const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
 
-                    if ((delta & 1) != 0 || delta < -2048 || delta > 2046)
+                        if ((delta & 3) != 0)
+                            return false;
+
+                        const i64 words = delta >> 2;
+
+                        if (words < -(1LL << 23) || words >= (1LL << 23))
+                            return false;
+
+                        u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
+
+                        instr &= 0xff000000u;
+                        instr |= static_cast<u32>(words) & 0x00ffffffu;
+
+                        write_u32(reinterpret_cast<u8*>(p), instr);
+                        break;
+                    }
+                    case r_arm_prel31:
+                        write_u32(reinterpret_cast<u8*>(p),
+                                  static_cast<u32>(static_cast<i64>(s) + a -
+                                                   static_cast<i64>(p)) &
+                                      0x7fffffffu);
+                        break;
+                    case r_arm_movw_abs_nc:
+                    case r_arm_movw_prel_nc: {
+                        const u64 value = type == r_arm_movw_prel_nc
+                                              ? s + static_cast<u64>(a) - p
+                                              : s + static_cast<u64>(a);
+
+                        const u32 imm   = static_cast<u32>(value) & 0xffffu;
+                        u32       instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
+
+                        instr &= ~((0xfu << 16) | 0xfffu);
+                        instr |= ((imm >> 12) & 0xfu) << 16;
+                        instr |= imm & 0xfffu;
+
+                        write_u32(reinterpret_cast<u8*>(p), instr);
+                        break;
+                    }
+                    case r_arm_movt_abs:
+                    case r_arm_movt_prel: {
+                        const u64 value = type == r_arm_movt_prel
+                                              ? s + static_cast<u64>(a) - p
+                                              : s + static_cast<u64>(a);
+
+                        const u32 imm   = static_cast<u32>(value >> 16) & 0xffffu;
+                        u32       instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
+
+                        instr &= ~((0xfu << 16) | 0xfffu);
+                        instr |= ((imm >> 12) & 0xfu) << 16;
+                        instr |= imm & 0xfffu;
+
+                        write_u32(reinterpret_cast<u8*>(p), instr);
+                        break;
+                    }
+                    default:
                         return false;
-
-                    u16* const location = reinterpret_cast<u16*>(p);
-
-                    *location = riscv_patch_cj(*location, delta);
+                    }
 
                     break;
-                }
 #endif
+                case em_riscv:
+                    switch (type) {
+#if defined(__riscv)
+                    case r_riscv_relax:
+                    case r_riscv_align:
+                        break;
+                    case r_riscv_64:
+                        write_u64(reinterpret_cast<u8*>(p), s + static_cast<u64>(a));
+                        break;
+                    case r_riscv_32: {
+                        const u64 value = s + static_cast<u64>(a);
+                        if (value > 0xffffffffull)
+                            return false;
+
+                        write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(value));
+                        break;
+                    }
+                    case r_riscv_32_pcrel: {
+                        const i64 rel = static_cast<i64>(s) + a - static_cast<i64>(p);
+
+                        if (rel < -2147483648LL || rel > 2147483647LL)
+                            return false;
+
+                        write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(rel));
+                        break;
+                    }
+                    case r_riscv_branch: {
+                        const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
+
+                        if ((delta & 1) != 0 || delta < -4096 || delta > 4094)
+                            return false;
+
+                        write_u32(
+                            reinterpret_cast<u8*>(p),
+                            riscv_patch_b(read_u32_bytes(reinterpret_cast<const u8*>(p)),
+                                          delta));
+                        break;
+                    }
+                    case r_riscv_jal: {
+                        const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
+
+                        if ((delta & 1) != 0 || delta < -(1LL << 20) ||
+                            delta >= (1LL << 20))
+                            return false;
+
+                        write_u32(
+                            reinterpret_cast<u8*>(p),
+                            riscv_patch_j(read_u32_bytes(reinterpret_cast<const u8*>(p)),
+                                          delta));
+                        break;
+                    }
+                    case r_riscv_call:
+                    case r_riscv_call_plt: {
+                        if (r_offset > target_size || 8 > target_size - r_offset)
+                            return false;
+
+                        const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
+                        const i64 hi20  = (delta + 0x800) >> 12;
+                        const i64 lo12  = delta - (hi20 << 12);
+
+                        u8* const location = reinterpret_cast<u8*>(p);
+
+                        const u32 auipc = read_u32_bytes(location);
+                        const u32 jalr  = read_u32_bytes(location + 4);
+
+                        write_u32(location,
+                                  (auipc & 0xfffu) |
+                                      ((static_cast<u32>(hi20) & 0xfffffu) << 12));
+                        write_u32(location + 4, riscv_patch_i(jalr, lo12));
+                        break;
+                    }
+                    case r_riscv_pcrel_hi20: {
+                        const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
+
+                        write_u32(
+                            reinterpret_cast<u8*>(p),
+                            riscv_patch_u(read_u32_bytes(reinterpret_cast<const u8*>(p)),
+                                          delta));
+                        break;
+                    }
+                    case r_riscv_pcrel_lo12_i:
+                    case r_riscv_pcrel_lo12_s: {
+                        // The LO12 symbol names the matching HI20 site; recover
+                        // the value that HI20 encoded.
+                        const u64 target_address = reinterpret_cast<u64>(target);
+                        i64       hi_delta       = 0;
+                        bool      found_hi       = false;
+
+                        if (s >= target_address) {
+                            const u64 label_offset = s - target_address;
+
+                            for (usz j = 0; j < count; ++j) {
+                                const u8* entry = entries + j * entry_size;
+
+                                const u32 e_offset = read_u32_bytes(entry);
+                                const u64 e_info =
+                                    sizeof(elf_rela) == sizeof(elf64_rela)
+                                        ? read_u64_bytes(entry + __builtin_offsetof(
+                                                                     elf_rela, r_info))
+                                        : read_u32_bytes(entry + __builtin_offsetof(
+                                                                     elf_rela, r_info));
+
+                                if (r_type(e_info) != r_riscv_pcrel_hi20 ||
+                                    e_offset != label_offset)
+                                    continue;
+
+                                i64 e_addend = 0;
+
+                                if (is_rela) {
+                                    const u8* addend =
+                                        entry + __builtin_offsetof(elf_rela, r_addend);
+
+                                    e_addend =
+                                        sizeof(elf_rela) == sizeof(elf64_rela)
+                                            ? static_cast<i64>(read_u64_bytes(addend))
+                                            : static_cast<i32>(read_u32_bytes(addend));
+                                }
+
+                                u64 hi_s = 0;
+
+                                if (!sym_addr(v, e, sec_base, r_sym(e_info), hi_s))
+                                    return false;
+
+                                hi_delta = static_cast<i64>(hi_s) + e_addend -
+                                           static_cast<i64>(target_address + e_offset);
+                                found_hi = true;
+
+                                break;
+                            }
+                        }
+
+                        if (!found_hi)
+                            return false;
+
+                        const u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
+
+                        write_u32(reinterpret_cast<u8*>(p),
+                                  type == r_riscv_pcrel_lo12_i
+                                      ? riscv_patch_i(instr, hi_delta)
+                                      : riscv_patch_s(instr, hi_delta));
+                        break;
+                    }
+                    case r_riscv_hi20:
+                        write_u32(
+                            reinterpret_cast<u8*>(p),
+                            riscv_patch_u(read_u32_bytes(reinterpret_cast<const u8*>(p)),
+                                          static_cast<i64>(s) + a));
+                        break;
+                    case r_riscv_lo12_i:
+                        write_u32(
+                            reinterpret_cast<u8*>(p),
+                            riscv_patch_i(read_u32_bytes(reinterpret_cast<const u8*>(p)),
+                                          static_cast<i64>(s) + a));
+                        break;
+                    case r_riscv_lo12_s:
+                        write_u32(
+                            reinterpret_cast<u8*>(p),
+                            riscv_patch_s(read_u32_bytes(reinterpret_cast<const u8*>(p)),
+                                          static_cast<i64>(s) + a));
+                        break;
+                    case r_riscv_rvc_branch: {
+                        const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
+
+                        if ((delta & 1) != 0 || delta < -256 || delta > 254)
+                            return false;
+
+                        u16* const location = reinterpret_cast<u16*>(p);
+
+                        *location = riscv_patch_cb(*location, delta);
+
+                        break;
+                    }
+                    case r_riscv_rvc_jump: {
+                        const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
+
+                        if ((delta & 1) != 0 || delta < -2048 || delta > 2046)
+                            return false;
+
+                        u16* const location = reinterpret_cast<u16*>(p);
+
+                        *location = riscv_patch_cj(*location, delta);
+
+                        break;
+                    }
+#endif
+                    default:
+                        return false;
+                    }
+
+                    break;
                 default:
                     return false;
                 }
@@ -966,23 +1106,25 @@ namespace astia::elf::loader {
         u32 entry_index = ~u32{0};
 
         for (usz i = 0; i < v.symcount; ++i) {
-            const elf_sym& sym = v.sym[i];
-
             const char* name = nullptr;
 
-            if (!symbol_name(v, sym, name))
+            if (!symbol_name(v, i, name))
                 return false;
 
             if (!str_eq(name, module_entry_symbol))
                 continue;
 
-            if (entry_index != ~u32{0} || sym.st_shndx == shn_undef ||
-                sym.st_shndx >= v.shnum || st_type(sym.st_info) != stt_func ||
-                st_bind(sym.st_info) != stb_global || st_visibility(sym.st_other) != 0 ||
-                (v.sh[sym.st_shndx].sh_flags & (shf_alloc | shf_execinstr)) !=
+            const u16 shndx = sym_shndx(v, i);
+            const u64 size  = shndx < v.shnum ? sh_size(v, shndx) : 0;
+            const u64 value = sym_value(v, i);
+
+            if (entry_index != ~u32{0} || shndx == shn_undef || shndx >= v.shnum ||
+                st_type(sym_info(v, i)) != stt_func ||
+                st_bind(sym_info(v, i)) != stb_global ||
+                st_visibility(sym_other(v, i)) != 0 ||
+                (sh_flags(v, shndx) & (shf_alloc | shf_execinstr)) !=
                     (shf_alloc | shf_execinstr) ||
-                sym.st_value >= v.sh[sym.st_shndx].sh_size ||
-                sym.st_size > v.sh[sym.st_shndx].sh_size - sym.st_value)
+                value >= size || sym_size(v, i) > size - value)
                 return false;
 
             entry_index = static_cast<u32>(i);
@@ -994,20 +1136,20 @@ namespace astia::elf::loader {
         bool coroutine_entry = false;
 
         for (usz i = 0; i < v.symcount; ++i) {
-            const elf_sym& sym = v.sym[i];
+            const u16 shndx = sym_shndx(v, i);
 
-            if (sym.st_shndx == shn_undef || sym.st_shndx >= v.shnum)
+            if (shndx == shn_undef || shndx >= v.shnum)
                 continue;
 
             const char* name = nullptr;
 
-            if (!symbol_name(v, sym, name))
+            if (!symbol_name(v, i, name))
                 return false;
 
             if (!is_coroutine_frame_symbol(name))
                 continue;
 
-            if ((v.sh[sym.st_shndx].sh_flags & shf_execinstr) == 0)
+            if ((sh_flags(v, shndx) & shf_execinstr) == 0)
                 continue;
 
             coroutine_entry = true;
@@ -1020,16 +1162,14 @@ namespace astia::elf::loader {
 
         auto executable_address = [&](u64 address) {
             for (u16 i = 0; i < v.shnum; ++i) {
-                const elf_shdr& section = v.sh[i];
-
-                if ((section.sh_flags & (shf_alloc | shf_execinstr)) !=
+                if ((sh_flags(v, i) & (shf_alloc | shf_execinstr)) !=
                         (shf_alloc | shf_execinstr) ||
                     sec_base[i] == nullptr)
                     continue;
 
                 const u64 base = reinterpret_cast<u64>(sec_base[i]);
 
-                if (address >= base && address - base < section.sh_size)
+                if (address >= base && address - base < sh_size(v, i))
                     return true;
             }
 
@@ -1044,8 +1184,10 @@ namespace astia::elf::loader {
         usz init_entry_count   = 0;
         usz fini_entry_count   = 0;
 
+        const usz ptr_size = pointer_size(v);
+
         for (u16 i = 0; i < v.shnum; ++i) {
-            const elf_shdr& section = v.sh[i];
+            const u32 section_type = sh_type(v, i);
 
             const char* name = nullptr;
 
@@ -1058,19 +1200,21 @@ namespace astia::elf::loader {
                 str_eq(name, ".fini") || str_eq(name, ".ctors") || str_eq(name, ".dtors"))
                 return false;
 
-            if (section.sh_type != sht_init_array && section.sh_type != sht_fini_array)
+            if (section_type != sht_init_array && section_type != sht_fini_array)
                 continue;
 
-            if ((section.sh_flags & (shf_alloc | shf_write)) != (shf_alloc | shf_write) ||
-                (section.sh_entsize != 0 && section.sh_entsize != sizeof(void*)) ||
-                section.sh_size % sizeof(void*) != 0)
+            const u64 section_size = sh_size(v, i);
+
+            if ((sh_flags(v, i) & (shf_alloc | shf_write)) != (shf_alloc | shf_write) ||
+                (sh_entsize(v, i) != 0 && sh_entsize(v, i) != ptr_size) ||
+                section_size % ptr_size != 0)
                 return false;
 
-            const usz count    = section.sh_size / sizeof(void*);
+            const usz count    = static_cast<usz>(section_size / ptr_size);
             u16       priority = 0;
 
             const char* base =
-                section.sh_type == sht_init_array ? ".init_array" : ".fini_array";
+                section_type == sht_init_array ? ".init_array" : ".fini_array";
 
             if (!array_priority(name, name_size, base, priority))
                 return false;
@@ -1079,11 +1223,11 @@ namespace astia::elf::loader {
                 continue;
 
             array_section* sections =
-                section.sh_type == sht_init_array ? init_sections : fini_sections;
-            usz* section_count = section.sh_type == sht_init_array ? &init_section_count
-                                                                   : &fini_section_count;
+                section_type == sht_init_array ? init_sections : fini_sections;
+            usz* section_count = section_type == sht_init_array ? &init_section_count
+                                                                : &fini_section_count;
             usz* entry_count =
-                section.sh_type == sht_init_array ? &init_entry_count : &fini_entry_count;
+                section_type == sht_init_array ? &init_entry_count : &fini_entry_count;
 
             if (*section_count == max_init_array_entries ||
                 count > max_init_array_entries - *entry_count) {
@@ -1113,7 +1257,10 @@ namespace astia::elf::loader {
                 const array_section& section = sections[i];
 
                 for (usz j = 0; j < section.count; ++j) {
-                    const u64 address = elf_pointer(section.data + j * sizeof(void*));
+                    u64 address = 0;
+
+                    if (!read_pointer(v, section.data + j * ptr_size, address))
+                        return false;
 
                     if (address != 0 && !executable_address(address))
                         return false;
