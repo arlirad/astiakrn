@@ -385,6 +385,8 @@ target_include_directories(astia_aarch64_gic_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64)
 astia_add_host_test(astia_aarch64_user_layout_test aarch64_user_layout_test.cpp)
 astia_add_test_label(astia_aarch64_user_layout_test "aarch64;host;deterministic")
+astia_add_host_test(astia_riscv32_user_layout_test riscv32_user_layout_test.cpp)
+astia_add_test_label(astia_riscv32_user_layout_test "riscv32;host;deterministic")
 astia_add_host_test(astia_aarch64_irq_test aarch64_irq_test.cpp)
 target_include_directories(astia_aarch64_irq_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64)
