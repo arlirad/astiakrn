@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/arch/mips/cp0.hpp>
 #include <astia/common.hpp>
 
 #include <concepts>
@@ -42,8 +43,9 @@ namespace astia::arch {
             raw_.status = status;
         }
 
-        /// Build the image that enters a user signal handler.  Status is
-        /// KSU=user with IE set (0x11): user mode, interrupts open, EXL clear.
+        /// Build the image that enters a user signal handler.  Status keeps
+        /// EXL set (see mips::cp0::status_user_entry) so ERET performs the
+        /// switch into user mode.
         void enter_signal(u64 handler, u64 stack, u64 signo, u64 info, u64 context,
                           u64 restorer) noexcept {
             raw_.mode   = static_cast<u64>(return_mode::signal);
@@ -55,7 +57,7 @@ namespace astia::arch {
             raw_.arg5   = 0;
             raw_.epc    = handler;
             raw_.sp     = stack;
-            raw_.status = 0x11;
+            raw_.status = mips::cp0::status_user_entry;
 
             for (u64& value : raw_.callee) {
                 value = 0;
