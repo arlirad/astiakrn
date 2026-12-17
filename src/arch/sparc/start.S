@@ -57,7 +57,9 @@ _start:
         nop
         nop
         set     __stack_top, %sp
-        sub     %sp, 0x4000, %sp
+        sethi   %hi(0x4000), %g1
+        or      %g1, %lo(0x4000), %g1
+        sub     %sp, %g1, %sp
         save    %sp, -96, %sp
         save    %sp, -96, %sp
         save    %sp, -96, %sp
