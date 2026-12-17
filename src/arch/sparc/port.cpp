@@ -344,7 +344,7 @@ namespace astia::arch {
     }
 
     u32 cpu::current_index() {
-        return 16;
+        return 0;
     }
 
     bool init_interrupts() {
@@ -354,7 +354,7 @@ namespace astia::arch {
     }
 
     u64 breakpoint_hits() {
-        return 16;
+        return 0;
     }
 
     u64 timer_ticks() {
