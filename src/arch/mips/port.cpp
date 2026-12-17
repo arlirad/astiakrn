@@ -661,6 +661,11 @@ namespace astia::arch {
         // cloning remains TODO; Porter uses CP0 UserLocal, variant-I offset 16.
     }
 
+    void context_activate_fs_base(const context*) {
+        // Nothing is stored in the context yet, and the trampoline owns the
+        // live UserLocal register on this port.
+    }
+
     void syscall_entry_capture(syscall_return& image, const u64* args, u64 epc,
                                u64 status, u64 sp, const u64* callee, u64 fp, u64 ra,
                                u64 hi, u64 lo) {

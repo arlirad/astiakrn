@@ -7,7 +7,18 @@ namespace astia::arch {
     /// Opaque architecture-owned execution context.  The selected
     /// architecture defines its register layout and allocates it.
     struct context;
+
+    /// Store the thread pointer in `value`'s saved register image.  This
+    /// never touches the live register: the value is installed when the
+    /// context is switched in, or explicitly by context_activate_fs_base.
     void context_set_fs_base(context* value, u64 fs_base);
+
+    /// Install the thread pointer saved in `value` into the live register.
+    /// Only valid for the context of the currently running thread: use it
+    /// when that thread resumes its own saved user frame directly instead of
+    /// going through a context switch (execve).  Ports whose thread pointer
+    /// is an ordinary context-switched register implement this as a no-op.
+    void context_activate_fs_base(const context* value);
 
     /// Upper bound on a port's resumable user-context image.  Generic code
     /// owns an opaque buffer of this size; the port asserts its own layout

@@ -134,9 +134,14 @@ namespace astia::arch {
     void context_set_fs_base(context* value, u64 fs_base) {
         if (value != nullptr)
             value->userlocal = fs_base;
+    }
+
+    void context_activate_fs_base(const context* value) {
+        if (value == nullptr)
+            return;
 
         // UserLocal (CP0 4, select 2) is the MIPS64 TLS thread pointer.
-        __asm__ volatile("mtc0 %0, $4, 2" : : "r"(fs_base) : "memory");
+        __asm__ volatile("mtc0 %0, $4, 2" : : "r"(value->userlocal) : "memory");
         __asm__ volatile("ehb");
     }
 

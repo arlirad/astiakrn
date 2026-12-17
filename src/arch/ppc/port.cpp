@@ -222,6 +222,11 @@ namespace astia::arch {
             value->tls = static_cast<u32>(fs_base);
     }
 
+    void context_activate_fs_base(const context*) {
+        // The thread pointer is r13, part of the switched context image: it
+        // is installed by context_switch, not by a separate register write.
+    }
+
     namespace {
         /// The ppc32 SysV TLS ABI reserves r2 as the compiler's thread pointer
         /// and fixes it 0x7000 bytes past the first byte of the static TLS

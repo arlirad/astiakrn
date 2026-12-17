@@ -110,6 +110,12 @@ namespace astia::arch {
             value->tp = user_thread_pointer(fs_base);
     }
 
+    void context_activate_fs_base(const context*) {
+        // tp is carried in the switched context, so it is installed by
+        // context_switch.  A thread resuming its own trap frame gets tp from
+        // that frame; there is no separate live register to program here.
+    }
+
     u64 user_resume_flags() {
         // sret to U-mode (SPP=0) with interrupts open (SPIE=1).
         return u64{1} << 5;

@@ -122,6 +122,12 @@ namespace astia::arch {
             value->tp = user_thread_pointer(fs_base);
     }
 
+    void context_activate_fs_base(const context*) {
+        // In S-mode tp holds this hart's per-CPU index, so the kernel must
+        // not write it.  A thread's user thread pointer travels in its trap
+        // frame or user image and is restored on return to U-mode.
+    }
+
     u64 user_resume_flags() {
         // sret to U-mode (SPP=0) with interrupts open (SPIE=1).
         return u64{1} << 5;

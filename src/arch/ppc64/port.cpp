@@ -493,11 +493,14 @@ namespace astia::arch {
     }
 
     void context_set_fs_base(context* value, u64 fs_base) {
-        (void) fs_base;
-
         if (value != nullptr) {
             // ppc64 has no FS/GS base; the ELFv2 thread pointer is r13.
             value->registers[2] = fs_base;
         }
+    }
+
+    void context_activate_fs_base(const context*) {
+        // The thread pointer is part of the switched register image and is
+        // installed by context_switch; there is no separate live register.
     }
 } // namespace astia::arch

@@ -91,10 +91,17 @@ namespace astia::arch {
     void context_set_fs_base(context* value, u64 fs_base) {
         if (value != nullptr)
             value->fs_base = static_cast<u32>(fs_base);
+    }
+
+    void context_activate_fs_base(const context* value) {
+        if (value == nullptr)
+            return;
 
         // Publish the TLS base for the calling thread: the %gs descriptor in
-        // 32-bit protected mode (the MSR is long-mode only).
-        i686::gdt::set_user_tls(static_cast<u32>(fs_base));
+        // 32-bit protected mode (the MSR is long-mode only).  Only a thread
+        // resuming its own saved frame (execve) may write it; another
+        // thread's TLS is installed when its context is switched in.
+        i686::gdt::set_user_tls(value->fs_base);
     }
 
     u64 user_resume_flags() {
