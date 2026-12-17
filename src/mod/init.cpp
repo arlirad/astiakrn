@@ -25,6 +25,12 @@
 extern unsigned char astia_devfs_module_image[];
 extern unsigned int  astia_devfs_module_image_len;
 
+#if defined(__powerpc64__)
+// The generic pseries kernel links devfs directly, because the ppc64 ET_REL
+// loader is not reliable yet (astiakrn#422).
+astia::core::task<void> module_main();
+#endif
+
 namespace astia::mod {
     namespace {
         using astia::u64;
@@ -155,7 +161,7 @@ namespace astia::mod {
         }
 
         // Load the required resident devfs module from the embedded image.
-        bool load_required_devfs() {
+        [[maybe_unused]] bool load_required_devfs() {
             module_load_options options{};
 
             options.resident = true;
@@ -277,8 +283,14 @@ namespace astia::mod {
         net::set_driver_lifetime_hooks(
             {&resolve_net_owner, &acquire_net_owner, &release_net_owner});
 
+#if defined(__powerpc64__)
+        if (const astia::error_t devfs_error = co_await ::module_main();
+            devfs_error != astia::error_t::enone)
+            co_return devfs_error;
+#else
         if (!load_required_devfs())
             co_return astia::error_t::eio;
+#endif
 
         // This step runs before the fs mount, so it loads and publishes the
         // normalized archive first; fs/initrd_init.cpp later reuses it for
