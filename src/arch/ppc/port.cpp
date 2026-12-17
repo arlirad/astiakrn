@@ -133,9 +133,34 @@ namespace astia::arch {
 
         context context_pool[context_pool_size]{};
         bool    context_pool_used[context_pool_size]{};
+
+        // MSR[PR] is bit 14 in the LSB-numbered 32-bit MSR (bit 17 in the
+        // e500 manual's MSB-first numbering).
+        constexpr u32 msr_problem_state = 0x4000;
+        constexpr u32 msr_recoverable   = 0x2; // MSR[RI]
+
+        /// First-fixture user MSR policy: problem state, translation space 1
+        /// for instruction and data fetches (the space the user TLB1 windows
+        /// are tagged with), interrupts disabled.  With MSR[EE]=0 the
+        /// decrementer cannot preempt a user thread, so the port makes no
+        /// claim about running a kernel handler on a user stack yet; the
+        /// fixture's ring wait yields through syscalls instead.  Preemptive
+        /// user scheduling is later work.
+        u32 user_msr() {
+            return (ppc::read_msr() | msr_problem_state | ppc::msr_instruction_space |
+                    ppc::msr_data_space | msr_recoverable) &
+                   ~ppc::msr_external_interrupt;
+        }
     } // namespace
 
     extern "C" void astia_ppc_context_bootstrap();
+    extern "C" void astia_ppc_user_bootstrap();
+
+    /// Kernel stack top published for the syscall vector stub.  It is the
+    /// stack of the thread the scheduler most recently switched to; on this
+    /// uniprocessor port that is exactly the thread a trap from user mode
+    /// belongs to.  Volatile: the store is only observed by assembly.
+    extern "C" volatile u32 ppc_syscall_stack_top = 0;
 
     context* context_create() {
         if (mm::heap::ready()) {
@@ -180,15 +205,35 @@ namespace astia::arch {
             value->tls = static_cast<u32>(fs_base);
     }
 
-    bool context_prepare_user(context*, u64, u64, u64, u64) {
-        // User mode (MSR[PR], TLB PID isolation, rfi entry) is not part of M1.
-        log::context<"arch">::error("ppc: user context entry not implemented");
-
-        return false;
+    bool context_prepare_user(context* value, u64 kernel_stack_top, u64 user_stack_top,
+                              u64 entry, u64 fs_base) {
+        return context_prepare_user_start(value, kernel_stack_top, user_stack_top, entry,
+                                          fs_base, 0, 0);
     }
 
-    bool context_prepare_user_start(context*, u64, u64, u64, u64, u64, u64) {
-        return false;
+    bool context_prepare_user_start(context* value, u64 kernel_stack_top,
+                                    u64 user_stack_top, u64 entry, u64 fs_base,
+                                    u64 argument0, u64 argument1) {
+        if (value == nullptr || kernel_stack_top == 0 || user_stack_top == 0 ||
+            entry == 0 || (kernel_stack_top & 15u) != 0 || (user_stack_top & 15u) != 0)
+            return false;
+
+        *value = context{};
+
+        // The bootstrap in context.S consumes these before rfi.
+        value->gpr[0] = static_cast<u32>(entry);
+        value->gpr[1] = static_cast<u32>(user_stack_top);
+        value->gpr[2] = static_cast<u32>(argument0);
+        value->gpr[3] = static_cast<u32>(argument1);
+        value->gpr[4] = user_msr();
+
+        value->sp  = static_cast<u32>(kernel_stack_top);
+        value->lr  = reinterpret_cast<u32>(&astia_ppc_user_bootstrap);
+        value->tls = static_cast<u32>(fs_base);
+        // The switch itself stays masked; the user image's EE bit is in SRR1.
+        value->msr = ppc::read_msr() & ~ppc::msr_external_interrupt;
+
+        return true;
     }
 
     bool context_prepare_fork(context*, u64, const user_context*) {
@@ -212,8 +257,6 @@ namespace astia::arch {
 
     namespace {
         static_assert(sizeof(ppc::user_image) <= max_user_context_bytes);
-
-        constexpr u32 msr_problem_state = 1u << 17;
     } // namespace
 
     usz user_context_bytes() {
@@ -225,8 +268,8 @@ namespace astia::arch {
     }
 
     u64 user_resume_flags() {
-        // rfi to user mode with interrupts open.
-        return msr_problem_state | ppc::msr_external_interrupt;
+        // rfi image for a user resume point: same MSR policy as first entry.
+        return user_msr();
     }
 
     user_context caller_image(const syscall_return& image, u64 r3, u64 r4, u64 r5, u64 r6,
@@ -416,6 +459,7 @@ namespace astia::arch {
 
     void cpu::set_kernel_stack(u64 stack_top) {
         local().kernel_stack_top = static_cast<u32>(stack_top);
+        ppc_syscall_stack_top    = static_cast<u32>(stack_top);
     }
 
     void cpu::interrupt_enter() {

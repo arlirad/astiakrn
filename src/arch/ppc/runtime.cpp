@@ -93,6 +93,14 @@ extern "C" [[noreturn]] __attribute__((weak)) void __cxa_pure_virtual() {
     astia::arch::ppc::halt();
 }
 
+// Static C++ objects with destructors register through atexit.  The bring-up
+// image has no teardown to run them; the generic graph links the real one.
+extern "C" __attribute__((weak)) int atexit(void (*function)(void)) {
+    (void) function;
+
+    return 0;
+}
+
 // <assert.h> in the ppc overlay: the vendored zstd headers include it.  A
 // failed assertion is unrecoverable; park so the debugger can read SRR0.
 extern "C" [[noreturn]] void astia_assert_failed(const char*, const char*, unsigned) {
