@@ -339,6 +339,13 @@ target_include_directories(astia_aarch64_fdt_test PRIVATE
 astia_add_host_test(astia_fdt_walker_test fdt_walker_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp)
 astia_add_test_label(astia_fdt_walker_test "boot;fdt;host;deterministic")
+astia_add_host_test(astia_sun4i_handoff_test sun4i_handoff_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/sun4i/handoff.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp)
+target_include_directories(astia_sun4i_handoff_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/sun4i
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sun4i)
+astia_add_test_label(astia_sun4i_handoff_test "boot;fdt;host;deterministic")
 astia_add_host_test(astia_pl011_test pl011_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/serial/pl011.cpp)
 target_include_directories(astia_pl011_test PRIVATE
