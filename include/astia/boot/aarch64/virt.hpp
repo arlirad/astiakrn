@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/arch/mmio.hpp>
 #include <astia/common.hpp>
 #include <astia/mm/memory_map.hpp>
 
@@ -50,10 +51,7 @@ namespace astia::boot::aarch64::virt {
     inline constexpr u32 max_pci_mmio_windows = 4;
 
     /// One CPU-address MMIO window from the PCI host bridge `ranges`.
-    struct pci_mmio_window {
-        u64 base = 0;
-        u64 size = 0;
-    };
+    using pci_mmio_window = astia::arch::pci_mmio_window;
 
     struct pci_ecam_info {
         u64  base      = 0;

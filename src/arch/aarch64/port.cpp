@@ -221,8 +221,7 @@ namespace astia::arch {
         return {kernel_base, kernel_base + 0x400000000000ull};
     }
 
-    // PCI BARs are identity mapped at their physical address (see
-    // pci_mmio.cpp), so there is no separate high-BAR virtual window.
+    // No high-BAR window yet (the port has no page_map or PCI host).
     mmio_window_bounds pci_high_window() {
         return {0, 0};
     }

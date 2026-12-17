@@ -630,6 +630,7 @@ namespace astia::boot::aarch64::fdt {
                 for (u32 offset = 0; offset < frame.ranges_length;
                      offset += entry_bytes) {
                     const u8* entry = frame.ranges_value + offset;
+
                     const u32 flags = core::be<u32>::load(entry);
                     const u32 space = (flags >> 24) & 0x3u;
 
