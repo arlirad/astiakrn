@@ -39,6 +39,9 @@
 
 fatal_stub __ppc64_vector_data_storage, 0x300
 fatal_stub __ppc64_vector_instruction_storage, 0x400
+/* External interrupts (XICS/IPIs) are not delivered to the guest kernel yet:
+   during M1/M2 bring-up the stage's IVT owns them.  Tracked for the next
+   interrupt milestone. */
 fatal_stub __ppc64_vector_external, 0x500
 fatal_stub __ppc64_vector_program, 0x700
 

@@ -2011,8 +2011,11 @@ namespace astia::proc {
         if (!loaded)
             co_return loaded.error;
 
+        // A plain false carries no error: returning loaded.error (enone)
+        // here would make the caller see a successful exec with a zero
+        // entry point and resume the process at address zero.
         if (!loaded.value)
-            co_return loaded.error;
+            co_return error_t::enoexec;
 
         if (!staging.build_user_stack(exec_argv, envp, &stack))
             co_return error_t::e2big;
