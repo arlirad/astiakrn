@@ -38,6 +38,11 @@ namespace astia::arch::riscv32 {
         inline static constexpr u64 mmap_top = 0x0000000050000000ull;
         inline static constexpr u64 tls_base = 0x0000000058000000ull;
 
+        /// Lowest address anonymous mappings may take.  It sits above the
+        /// whole per-thread TLS arena (nominal slots and the worst-case
+        /// walk), so mmap pressure can never consume the TLS slots.
+        inline static constexpr u64 mmap_floor = 0x0000000042010000ull;
+
         /// AIO ring window; one slot is `ring_slot_span` apart.
         inline static constexpr u64 ring_base      = 0x0000000060000000ull;
         inline static constexpr u64 ring_slot_span = 0x0000000000010000ull;

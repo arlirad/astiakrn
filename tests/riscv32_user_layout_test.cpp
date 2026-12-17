@@ -92,6 +92,17 @@ namespace {
     static_assert(tls_slots * policy::process_tls_stride <= policy::process_tls_first,
                   "TLS arena floor underflows below address zero");
 
+    // The mmap floor must protect the whole arena (nominal slots and the
+    // worst-case walk), stay below the placement ceiling and above the stack.
+    static_assert(policy::mmap_floor >= tls_arena_top,
+                  "mmap floor does not cover the TLS arena image");
+    static_assert(policy::mmap_floor > tls_walk_base,
+                  "mmap floor does not cover the worst-case TLS slot walk");
+    static_assert(policy::mmap_floor > policy::stack_top,
+                  "mmap floor is below the main stack top");
+    static_assert(policy::mmap_floor < policy::mmap_top,
+                  "mmap floor leaves no anonymous-mapping window");
+
     ASTIA_TEST(riscv32_user_layout_matches_the_pinned_windows) {
         ASTIA_CHECK(policy::virtual_address_bits == 32);
         ASTIA_CHECK(policy::image_base == 0x00400000);
