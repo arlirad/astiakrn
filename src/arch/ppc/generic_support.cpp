@@ -548,26 +548,28 @@ namespace astia::arch {
         if (sink == nullptr)
             return;
 
-        if (frame != nullptr) {
-            const auto& value = *static_cast<const exception_frame*>(frame);
-
+        const auto* value = static_cast<const exception_frame*>(frame);
+        if (value != nullptr) {
             line registers;
 
             registers.add("ppc: exception=");
-            registers.add_hex(value.exception, 2);
+            registers.add_hex(value->exception, 2);
             registers.add(" r1=");
-            registers.add_hex(value.interrupted_stack);
+            registers.add_hex(value->interrupted_stack);
             registers.add(" r3=");
-            registers.add_hex(value.gpr3);
+            registers.add_hex(value->gpr3);
             registers.emit(sink, context);
         }
 
+        // The frame's srr0/srr1 hold the image from the interrupt class's own
+        // pair (SRR, CSRR or MCSRR); fall back to the raw SRR pair when there
+        // is no frame.
         line registers;
 
         registers.add("ppc: srr0=");
-        registers.add_hex(ppc::read_spr<26>());
+        registers.add_hex(value != nullptr ? value->srr0 : ppc::read_spr<26>());
         registers.add(" srr1=");
-        registers.add_hex(ppc::read_spr<27>());
+        registers.add_hex(value != nullptr ? value->srr1 : ppc::read_spr<27>());
         registers.add(" dar=");
         registers.add_hex(ppc::read_spr<61>());
         registers.add(" dsisr=");
