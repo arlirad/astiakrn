@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/atomic.hpp>
 #include <astia/common.hpp>
 
 // Generic boot-CPU local IRQ routing contract for AArch64, following GICv3
@@ -160,6 +161,23 @@ namespace astia::arch::aarch64::irq {
     inline handoff  handoff_callback = nullptr;
     inline evidence counters{};
 
+    /// Dispatch may run concurrently on every CPU the GIC targets, so the
+    /// depth guard is accessed atomically (the storage stays a plain u32 for
+    /// the fixed, allocation-free table).
+    [[nodiscard]] inline u32 dispatch_depth_value() {
+        return astia::atomic_ref<u32>(dispatch_depth).load(astia::memory_order::acquire);
+    }
+
+    inline void enter_dispatch() {
+        (void) astia::atomic_ref<u32>(dispatch_depth)
+            .fetch_add(1, astia::memory_order::acq_rel);
+    }
+
+    inline void leave_dispatch() {
+        (void) astia::atomic_ref<u32>(dispatch_depth)
+            .fetch_sub(1, astia::memory_order::release);
+    }
+
     [[nodiscard]] inline route* find_spi_route(u32 intid) {
         for (u32 index = 0; index < max_spi_routes; ++index) {
             if (spi_routes[index].callback != nullptr && spi_routes[index].intid == intid)
@@ -194,7 +212,7 @@ namespace astia::arch::aarch64::irq {
         if (routes[intid].callback == nullptr)
             return route_error::not_registered;
 
-        if (dispatch_depth != 0)
+        if (dispatch_depth_value() != 0)
             return route_error::busy;
 
         routes[intid] = route{};
@@ -236,7 +254,7 @@ namespace astia::arch::aarch64::irq {
         if (slot == nullptr)
             return route_error::not_registered;
 
-        if (dispatch_depth != 0)
+        if (dispatch_depth_value() != 0)
             return route_error::busy;
 
         *slot = route{};
@@ -274,9 +292,9 @@ namespace astia::arch::aarch64::irq {
             return result;
         }
 
-        ++dispatch_depth;
+        enter_dispatch();
         result.owner.callback(result.owner.context);
-        --dispatch_depth;
+        leave_dispatch();
 
         ++counters.handled;
 
@@ -295,7 +313,7 @@ namespace astia::arch::aarch64::irq {
         if (callback == nullptr)
             return handoff_error::null_callback;
 
-        if (dispatch_depth != 0)
+        if (dispatch_depth_value() != 0)
             return handoff_error::busy;
 
         if (handoff_callback != nullptr)
@@ -310,7 +328,7 @@ namespace astia::arch::aarch64::irq {
         if (handoff_callback == nullptr)
             return handoff_error::not_registered;
 
-        if (dispatch_depth != 0)
+        if (dispatch_depth_value() != 0)
             return handoff_error::busy;
 
         handoff_callback = nullptr;
@@ -319,7 +337,7 @@ namespace astia::arch::aarch64::irq {
     }
 
     [[nodiscard]] inline bool run_handoff() {
-        if (dispatch_depth != 0 || handoff_callback == nullptr)
+        if (dispatch_depth_value() != 0 || handoff_callback == nullptr)
             return false;
 
         ++counters.handoffs;
@@ -341,7 +359,7 @@ namespace astia::arch::aarch64::irq {
             spi_routes[index] = route{};
         }
 
-        dispatch_depth   = 0;
+        astia::atomic_ref<u32>(dispatch_depth).store(0, astia::memory_order::release);
         handoff_callback = nullptr;
         counters         = evidence{};
     }

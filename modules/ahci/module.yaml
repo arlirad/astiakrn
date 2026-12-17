@@ -1,0 +1,7 @@
+name: ahci
+load: ahci.km
+match:
+  - bus: pci
+    class: 0x01
+    subclass: 0x06
+    prog-if: 0x01

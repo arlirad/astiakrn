@@ -1530,7 +1530,10 @@ namespace astia::fs {
 
         mount_operation operation(path);
 
-        if (!operation)
+        // A resolved mount entry can still lack an attached filesystem
+        // instance (a type that was registered but never mounted).  Treat it
+        // like an unresolvable path instead of dereferencing null ops.
+        if (!operation || operation.instance() == nullptr)
             co_return directory_unknown;
 
         mount_entry* entry = operation.entry();

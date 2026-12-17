@@ -3,11 +3,11 @@
 #include <astia/api/syscalls.h>
 #include <astia/arch/context.hpp>
 #include <astia/arch/cpu.hpp>
-#include <astia/arch/layout.hpp>
 #include <astia/core/task.hpp>
 #include <astia/fs.hpp>
 #include <astia/log.hpp>
 #include <astia/mm/heap.hpp>
+#include <astia/proc/user_layout.hpp>
 
 #include "../../../ipc/futex.hpp"
 #include "../../../ipc/mapping.hpp"
@@ -31,8 +31,10 @@ namespace astia::proc::syscalls {
 
             const u64 length = static_cast<u64>(len);
 
-            if (addr >= astia::arch::kernel_base ||
-                length > astia::arch::kernel_base - addr)
+            // The user half comes from the layout policy, not kernel_base
+            // (0 on unified-address-space ports such as ppc32).  Null is
+            // never a valid mapping address here: the VMA placer refuses it.
+            if (addr == 0 || !is_user_address_range(addr, length))
                 co_return -EINVAL;
 
             co_return process->unmap(addr, static_cast<usz>(length));

@@ -172,10 +172,11 @@ namespace {
     struct fake_link final : astia::net::link {
         astia::net::address     address{};
         astia::net::packet_view last{};
-        int                     received = 0;
+        int                     received   = 0;
+        astia::net::link_kind   kind_value = astia::net::link_kind::ethernet;
 
         astia::net::link_kind kind() const override {
-            return astia::net::link_kind::ethernet;
+            return kind_value;
         }
 
         astia::net::hardware_type hardware() const override {
@@ -970,6 +971,25 @@ int main() {
         assert(stored->protocol == astia::net::protocol_id::ipv4);
         assert(stored->length == 4);
         assert(link.address_at(1) == nullptr);
+    }
+
+    {
+        // A point-to-point link needs no neighbour discovery: the send path
+        // ignores the link destination.
+        fake_link link;
+
+        link.kind_value = astia::net::link_kind::point_to_point;
+
+        const astia::u8 target[] = {10, 0, 2, 3};
+
+        auto resolved = astia::net::discover(link, astia::net::protocol_id::ipv4,
+                                             astia::span<const astia::u8>(target, 4));
+
+        resolved.resume();
+
+        assert(resolved.done());
+        assert(resolved.value() != nullptr);
+        assert(resolved.value()->valid());
     }
 
     {

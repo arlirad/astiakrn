@@ -54,7 +54,9 @@ namespace astia::mm {
             }
 
             private:
-            static constexpr usz max_ranges = memory_map::max_regions + 2;
+            // A full reservation map plus the low 1 MiB, the kernel image
+            // and the allocator's own metadata span.
+            static constexpr usz max_ranges = memory_map::max_regions + 3;
 
             occupied_range _ranges[max_ranges]{};
             usz            _count = 0;

@@ -10,16 +10,11 @@ using logs = astia::log::context<"proc">;
 #include "shutdown_executor.hpp"
 
 namespace astia::proc {
-    extern "C" void astia_init_trace(const char*, int) __attribute__((weak));
-
     bool register_proc_hooks();
 
     static core::task<void> step_proc(init::context&) {
         if (!proc::init()) {
             logs::error("process registry init failed");
-
-            if (astia_init_trace != nullptr)
-                astia_init_trace("proc::init", 0);
 
             astia::log::flush();
 
@@ -29,9 +24,6 @@ namespace astia::proc {
         if (!scheduler::init()) {
             logs::error("scheduler init failed");
 
-            if (astia_init_trace != nullptr)
-                astia_init_trace("scheduler::init", 0);
-
             astia::log::flush();
 
             co_return astia::error_t::eio;
@@ -40,9 +32,6 @@ namespace astia::proc {
         if (!shutdown::detail::set_dispatch_executor(&shutdown_executor)) {
             logs::error("shutdown executor rejected");
 
-            if (astia_init_trace != nullptr)
-                astia_init_trace("shutdown-executor", 0);
-
             astia::log::flush();
 
             co_return astia::error_t::eio;
@@ -50,9 +39,6 @@ namespace astia::proc {
 
         if (!register_proc_hooks()) {
             logs::error("hook registration failed");
-
-            if (astia_init_trace != nullptr)
-                astia_init_trace("register_proc_hooks", 0);
 
             astia::log::flush();
 

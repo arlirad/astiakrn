@@ -161,6 +161,89 @@ namespace astia::wifi {
             return entry->connect(ssid, secret) ? 0 : -EACCES;
         }
 
+        i32 mutate_ap_eapol_send(span<const u8> body) {
+            if (body.size() < sizeof(astia_wifi_eapol))
+                return -EINVAL;
+
+            astia_wifi_eapol frame{};
+
+            __builtin_memcpy(&frame, body.data(), sizeof frame);
+
+            if (frame.length > ASTIA_WIFI_EAPOL_MAX)
+                return -EINVAL;
+
+            device* entry = device_at(frame.index);
+            if (entry == nullptr)
+                return -ENODEV;
+
+            return entry->ap_eapol(frame.frame, frame.length) ? 0 : -EIO;
+        }
+
+        i32 mutate_start_ap(span<const u8> body) {
+            if (body.size() < sizeof(astia_wifi_ap))
+                return -EINVAL;
+
+            astia_wifi_ap request{};
+
+            __builtin_memcpy(&request, body.data(), sizeof request);
+
+            if (request.ssid_length == 0 || request.ssid_length > ASTIA_WIFI_SSID_MAX ||
+                request.passphrase_length > ASTIA_WIFI_PASSPHRASE_MAX)
+                return -EINVAL;
+
+            char ssid[ASTIA_WIFI_SSID_MAX + 1]{};
+            char passphrase[ASTIA_WIFI_PASSPHRASE_MAX + 1]{};
+
+            if (!read_text(request.ssid, request.ssid_length, ssid, sizeof ssid))
+                return -EINVAL;
+
+            if (request.passphrase_length != 0 &&
+                !read_text(request.passphrase, request.passphrase_length, passphrase,
+                           sizeof passphrase))
+                return -EINVAL;
+
+            device* entry = device_at(request.index);
+            if (entry == nullptr)
+                return -ENODEV;
+
+            const char* secret = request.passphrase_length != 0 ? passphrase : nullptr;
+
+            return entry->start_ap(ssid, secret, request.channel) ? 0 : -EACCES;
+        }
+
+        i32 mutate_stop_ap(span<const u8> body) {
+            if (body.size() < sizeof(astia_wifi_interface))
+                return -EINVAL;
+
+            astia_wifi_interface request{};
+
+            __builtin_memcpy(&request, body.data(), sizeof request);
+
+            device* entry = device_at(request.index);
+            if (entry == nullptr)
+                return -ENODEV;
+
+            return entry->stop_ap() ? 0 : -EACCES;
+        }
+
+        i32 mutate_station(span<const u8> body, bool add) {
+            if (body.size() < sizeof(astia_wifi_station))
+                return -EINVAL;
+
+            astia_wifi_station request{};
+
+            __builtin_memcpy(&request, body.data(), sizeof request);
+
+            device* entry = device_at(request.index);
+            if (entry == nullptr)
+                return -ENODEV;
+
+            if (add)
+                return entry->add_station(request.address, request.aid) ? 0 : -EACCES;
+
+            return entry->remove_station(request.address) ? 0 : -EACCES;
+        }
+
         struct device_list : astia::net::handler<device_list, ASTIA_NL_WIFI_GET_DEVICES,
                                                  astia::net::message_kind::dump> {
             static i32 fill(usz index, span<u8> payload) {
@@ -260,14 +343,85 @@ namespace astia::wifi {
                 return entry->eapol(frame.frame, frame.length) ? 0 : -EIO;
             }
         };
+
+        struct station_event : astia::net::handler<station_event, ASTIA_NL_WIFI_STATION,
+                                                   astia::net::message_kind::event,
+                                                   ASTIA_WIFI_STATION_GROUP> {
+            static usz event(const void* value, span<u8> payload) {
+                if (value == nullptr || payload.size() < sizeof(astia_wifi_station_event))
+                    return 0;
+
+                __builtin_memcpy(payload.data(), value, sizeof(astia_wifi_station_event));
+
+                return sizeof(astia_wifi_station_event);
+            }
+        };
+
+        struct ap_eapol_event
+            : astia::net::handler<ap_eapol_event, ASTIA_NL_WIFI_AP_EAPOL,
+                                  astia::net::message_kind::event,
+                                  ASTIA_WIFI_EAPOL_GROUP> {
+            static usz event(const void* value, span<u8> payload) {
+                if (value == nullptr || payload.size() < sizeof(astia_wifi_eapol))
+                    return 0;
+
+                __builtin_memcpy(payload.data(), value, sizeof(astia_wifi_eapol));
+
+                return sizeof(astia_wifi_eapol);
+            }
+        };
+
+        struct ap_eapol_send
+            : astia::net::handler<ap_eapol_send, ASTIA_NL_WIFI_AP_EAPOL_SEND,
+                                  astia::net::message_kind::request> {
+            static i32 mutate(span<const u8> body) {
+                return mutate_ap_eapol_send(body);
+            }
+        };
+
+        struct start_ap_request
+            : astia::net::handler<start_ap_request, ASTIA_NL_WIFI_START_AP,
+                                  astia::net::message_kind::request> {
+            static i32 mutate(span<const u8> body) {
+                return mutate_start_ap(body);
+            }
+        };
+
+        struct stop_ap_request
+            : astia::net::handler<stop_ap_request, ASTIA_NL_WIFI_STOP_AP,
+                                  astia::net::message_kind::request> {
+            static i32 mutate(span<const u8> body) {
+                return mutate_stop_ap(body);
+            }
+        };
+
+        struct add_station_request
+            : astia::net::handler<add_station_request, ASTIA_NL_WIFI_ADD_STATION,
+                                  astia::net::message_kind::request> {
+            static i32 mutate(span<const u8> body) {
+                return mutate_station(body, true);
+            }
+        };
+
+        struct remove_station_request
+            : astia::net::handler<remove_station_request, ASTIA_NL_WIFI_REMOVE_STATION,
+                                  astia::net::message_kind::request> {
+            static i32 mutate(span<const u8> body) {
+                return mutate_station(body, false);
+            }
+        };
     } // namespace
 
     bool netlink_init() {
         const astia::net::netlink_descriptor* const descriptors[] = {
-            &device_list::descriptor,        &scan_results::descriptor,
-            &scan_request::descriptor,       &connect_request::descriptor,
-            &disconnect_request::descriptor, &eapol_event::descriptor,
-            &eapol_send::descriptor,         &set_key_request::descriptor,
+            &device_list::descriptor,         &scan_results::descriptor,
+            &scan_request::descriptor,        &connect_request::descriptor,
+            &disconnect_request::descriptor,  &eapol_event::descriptor,
+            &eapol_send::descriptor,          &set_key_request::descriptor,
+            &start_ap_request::descriptor,    &stop_ap_request::descriptor,
+            &add_station_request::descriptor, &remove_station_request::descriptor,
+            &station_event::descriptor,       &ap_eapol_event::descriptor,
+            &ap_eapol_send::descriptor,
         };
 
         for (const astia::net::netlink_descriptor* descriptor : descriptors) {

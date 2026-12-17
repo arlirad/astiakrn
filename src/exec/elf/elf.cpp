@@ -375,6 +375,10 @@ namespace astia::elf::loader {
                         case r_mips_hi16:
                         case r_mips_lo16:
                         case r_mips_gprel16:
+                        case r_mips_pc16:
+                        case r_mips_64:
+                        case r_mips_higher:
+                        case r_mips_highest:
                             break;
                         default:
                             return detail::note(
@@ -527,6 +531,10 @@ namespace astia::elf::loader {
                     case r_mips_hi16:
                     case r_mips_lo16:
                     case r_mips_gprel16:
+                    case r_mips_pc16:
+                    case r_mips_64:
+                    case r_mips_higher:
+                    case r_mips_highest:
                         break;
                     default:
                         return detail::note(diagnostic,
@@ -564,6 +572,23 @@ namespace astia::elf::loader {
                     case r_ppc_rel32:
                     case r_ppc_plt32:
                     case r_ppc_pltrel32:
+                        break;
+                    default:
+                        return detail::note(diagnostic,
+                                            relocatable_problem::unsupported_relocation);
+                    }
+
+                    break;
+                case em_ppc64:
+                    switch (reloc) {
+                    case r_ppc64_none:
+                    case r_ppc64_addr64:
+                    case r_ppc64_toc16_lo:
+                    case r_ppc64_toc16_ha:
+                    case r_ppc64_toc16_lo_ds:
+                    case r_ppc64_rel16_lo:
+                    case r_ppc64_rel16_ha:
+                    case r_ppc64_rel24:
                         break;
                     default:
                         return detail::note(diagnostic,

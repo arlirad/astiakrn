@@ -9,7 +9,6 @@ _GLOBAL__sub_I__ZN5astia4arch23interrupt_stack_pointerEPKNS0_15interrupt_frameE
 _GLOBAL__sub_I__ZN5astia2mm4heap9configureEPvmPFbyyE
 _GLOBAL__sub_I__ZN5astia3gfx24gfx_register_i915_driverERNS_4init7contextE
 _GLOBAL__sub_I__ZN5astia3dev9uart165507tx_byteEh
-_GLOBAL__sub_I__ZN5astia3dev7pci_irqD2Ev
 _GLOBAL__sub_I__ZN5astia4acpi4rsdpEv
 _GLOBAL__sub_I_api.cpp
 _GLOBAL__sub_I_dl.cpp
@@ -18,8 +17,6 @@ _GLOBAL__sub_I_epoll.cpp
 _GLOBAL__sub_I_futex.cpp
 _GLOBAL__sub_I_i915.cpp
 _GLOBAL__sub_I_init.cpp
-_GLOBAL__sub_I_interrupts.cpp
-_GLOBAL__sub_I_pci_irq.cpp
 _GLOBAL__sub_I_pty_vfs.cpp
 _GLOBAL__sub_I_uart16550.cpp
 _GLOBAL__sub_I_init.cpp

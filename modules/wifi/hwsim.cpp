@@ -12,6 +12,7 @@
 namespace astia::wifi {
     namespace {
         constexpr usz simulated_bss_count = 2;
+        constexpr usz station_max         = 8;
 
         struct simulated_bss {
             const char* ssid;
@@ -38,6 +39,15 @@ namespace astia::wifi {
             return length;
         }
 
+        bool same_address(const u8* left, const u8* right) {
+            for (usz index = 0; index < bssid_bytes; ++index) {
+                if (left[index] != right[index])
+                    return false;
+            }
+
+            return true;
+        }
+
         bool text_equal(const char* left, const char* right) {
             if (left == nullptr || right == nullptr)
                 return false;
@@ -60,7 +70,8 @@ namespace astia::wifi {
             }
         }
 
-        void emit_eapol(const u8* frame, usz length) {
+        void emit_eapol(const u8* frame, usz length,
+                        astia::u32 type = ASTIA_NL_WIFI_EAPOL) {
             astia_wifi_eapol message{};
 
             message.index  = 0;
@@ -70,7 +81,7 @@ namespace astia::wifi {
                 message.frame[index] = frame[index];
             }
 
-            (void) astia::net::broadcast_netlink_event(ASTIA_NL_WIFI_EAPOL, &message);
+            (void) astia::net::broadcast_netlink_event(type, &message);
         }
 
         class simulated final : public device {
@@ -113,10 +124,83 @@ namespace astia::wifi {
                     }
                 }
 
-                return count;
+                usz total = count;
+
+                if (_ap_active && total < capacity) {
+                    bss_info& info = out[total++];
+
+                    info          = {};
+                    info.bssid[0] = 0x02;
+                    info.bssid[5] = 0x02;
+                    info.channel  = _ap_channel;
+                    info.signal   = -30;
+                    info.cipher =
+                        _ap_passphrase[0] != '\0' ? security::wpa2_psk : security::open;
+
+                    const usz length = text_length(_ap_ssid);
+
+                    info.ssid_length = static_cast<u8>(length);
+
+                    for (usz byte = 0; byte < length && byte < ssid_max; ++byte) {
+                        info.ssid[byte] = static_cast<u8>(_ap_ssid[byte]);
+                    }
+                }
+
+                return total;
             }
 
             bool connect(const char* ssid, const char* passphrase) override {
+                if (_ap_active && text_equal(ssid, _ap_ssid)) {
+                    const bool keyed = _ap_passphrase[0] != '\0';
+
+                    if (keyed && (passphrase == nullptr || passphrase[0] == '\0'))
+                        return false;
+
+                    if (keyed && !text_equal(passphrase, _ap_passphrase))
+                        return false;
+
+                    u8 bssid[6];
+                    u8 sta[6];
+
+                    simulation_addresses(bssid, sta);
+
+                    // Each association gets its own station address so the
+                    // station table can hold more than one.
+                    sta[5] = static_cast<u8>(0x10 + _station_count);
+
+                    const u8 aid = static_cast<u8>(_station_count + 1);
+
+                    if (!add_station(sta, aid))
+                        return false;
+
+                    connected_ = true;
+
+                    if (_relay) {
+                        // Userspace owns the authenticator: announce the
+                        // station and let wpad run the handshake.
+                        astia_wifi_station_event event{};
+
+                        event.index = 0;
+                        event.aid   = aid;
+                        event.flags = 1;
+
+                        for (usz byte = 0; byte < bssid_bytes; ++byte) {
+                            event.address[byte] = sta[byte];
+                            event.bssid[byte]   = bssid[byte];
+                        }
+
+                        (void) astia::net::broadcast_netlink_event(ASTIA_NL_WIFI_STATION,
+                                                                   &event);
+
+                        return true;
+                    }
+
+                    if (keyed && !start_handshake(_ap_ssid, _ap_passphrase))
+                        return false;
+
+                    return true;
+                }
+
                 for (const simulated_bss& entry : simulated_bss_table) {
                     if (!text_equal(ssid, entry.ssid))
                         continue;
@@ -168,6 +252,12 @@ namespace astia::wifi {
             }
 
             bool eapol(const u8* frame, usz length) override {
+                if (_relay && frame != nullptr) {
+                    emit_eapol(frame, length, ASTIA_NL_WIFI_AP_EAPOL);
+
+                    return true;
+                }
+
                 if (frame == nullptr || _stage == 0)
                     return false;
 
@@ -212,6 +302,90 @@ namespace astia::wifi {
                         return false;
 
                     _stage = 3;
+
+                    return true;
+                }
+
+                return false;
+            }
+
+            bool start_ap(const char* ssid, const char* passphrase,
+                          u16 channel) override {
+                const usz length = text_length(ssid);
+                const usz secret = text_length(passphrase);
+
+                if (length == 0 || length >= sizeof _ap_ssid || channel == 0 ||
+                    secret >= sizeof _ap_passphrase)
+                    return false;
+
+                for (usz index = 0; index < length; ++index) {
+                    _ap_ssid[index] = ssid[index];
+                }
+
+                _ap_ssid[length] = '\0';
+
+                for (usz index = 0; index < secret; ++index) {
+                    _ap_passphrase[index] = passphrase[index];
+                }
+
+                _ap_passphrase[secret] = '\0';
+                _ap_channel            = channel;
+                _ap_active             = true;
+                _relay                 = true;
+                _station_count         = 0;
+
+                return true;
+            }
+
+            bool stop_ap() override {
+                _ap_active     = false;
+                _station_count = 0;
+
+                return true;
+            }
+
+            bool add_station(const u8* address, u8 aid) override {
+                (void) aid;
+
+                if (!_ap_active || address == nullptr || _station_count == station_max)
+                    return false;
+
+                for (usz index = 0; index < _station_count; ++index) {
+                    if (same_address(_stations[index], address))
+                        return false;
+                }
+
+                for (usz byte = 0; byte < bssid_bytes; ++byte) {
+                    _stations[_station_count][byte] = address[byte];
+                }
+
+                ++_station_count;
+
+                return true;
+            }
+
+            bool ap_eapol(const u8* frame, usz length) override {
+                if (!_relay || frame == nullptr)
+                    return false;
+
+                emit_eapol(frame, length);
+
+                return true;
+            }
+
+            bool remove_station(const u8* address) override {
+                if (address == nullptr)
+                    return false;
+
+                for (usz index = 0; index < _station_count; ++index) {
+                    if (!same_address(_stations[index], address))
+                        continue;
+
+                    for (usz byte = 0; byte < bssid_bytes; ++byte) {
+                        _stations[index][byte] = _stations[_station_count - 1][byte];
+                    }
+
+                    --_station_count;
 
                     return true;
                 }
@@ -342,6 +516,13 @@ namespace astia::wifi {
             u8   _stage     = 0;
             bool connected_ = false;
             bool scanned_   = false;
+            char _ap_ssid[ssid_max + 1]{};
+            char _ap_passphrase[65]{};
+            u16  _ap_channel = 0;
+            bool _ap_active  = false;
+            bool _relay      = false;
+            u8   _stations[station_max][bssid_bytes]{};
+            usz  _station_count = 0;
         };
 
         constinit simulated simulated_instance;

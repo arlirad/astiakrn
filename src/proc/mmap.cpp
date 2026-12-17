@@ -136,6 +136,19 @@ namespace astia::proc {
             node->file_offset = source.file_offset + (base - source.base);
         }
 
+        /// The AIO ring slots are mapped directly, bypassing the VMA list, so
+        /// no ordinary mapping (placed or fixed) may cover their window even
+        /// though no region describes it.  The window follows the ring's own
+        /// slot count, not the smaller ABI hint.
+        bool in_aio_ring_window(u64 at, u64 want) {
+            const u64 ring_first = user_ring_base;
+            const u64 ring_last =
+                ring_first + static_cast<u64>(resource_limits::queue::aio_ring_slots) *
+                                 user_ring_slot_span;
+
+            return at < ring_last && ring_first < at + want;
+        }
+
         /// Placement over a base-sorted list: an aligned, free hint
         /// wins (a busy hint is ignored, Linux-style); otherwise the
         /// highest hole that fits below the ceiling — first-fit from
@@ -158,10 +171,6 @@ namespace astia::proc {
             /* The AIO ring slots are mapped directly, bypassing the VMA
              * list, so placement must keep their whole window free even
              * though no region describes it. */
-            const u64 ring_first = user_ring_base;
-            const u64 ring_last =
-                ring_first + static_cast<u64>(resource_limits::abi::aio_ring_slots) *
-                                 user_ring_slot_span;
 
             /* The VMA list and the page tables can disagree (a range may be
              * reserved without an entry, or entries may outlive the node).
@@ -170,7 +179,7 @@ namespace astia::proc {
                 if (at == 0)
                     return false;
 
-                if (at < ring_last && ring_first < at + want)
+                if (in_aio_ring_window(at, want))
                     return false;
 
                 if (space == nullptr)
@@ -434,7 +443,9 @@ namespace astia::proc {
                 base = fixed_base;
 
                 if ((base % page_bytes) != 0 || base + want < base ||
-                    base + want > user_address_limit)
+                    base + want > user_address_limit ||
+                    !is_user_address_canonical(base) ||
+                    !is_user_address_canonical(base + want - 1))
                     base = 0;
 
                 for (mmap_region* it = _mmap_regions; base != 0 && it != nullptr;
@@ -695,7 +706,7 @@ namespace astia::proc {
         const int fixed = has(flags, map_flags::fixed);
 
         if (fixed && (addr == 0 || (addr % page_bytes) != 0 || addr + want < addr ||
-                      addr + want > user_address_limit))
+                      addr + want > user_address_limit || in_aio_ring_window(addr, want)))
             return -EINVAL;
 
         astia_rlimit address_limit{};
@@ -768,7 +779,7 @@ namespace astia::proc {
         const int fixed = has(flags, map_flags::fixed);
 
         if (fixed && (addr == 0 || (addr % page_bytes) != 0 || addr + want < addr ||
-                      addr + want > user_address_limit))
+                      addr + want > user_address_limit || in_aio_ring_window(addr, want)))
             co_return -EINVAL;
 
         astia_rlimit address_limit{};

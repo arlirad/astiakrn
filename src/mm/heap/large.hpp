@@ -24,6 +24,10 @@ namespace astia::mm::heap::detail {
         usz used() const;
         usz capacity() const;
 
+        /// Walk the block list and report the first inconsistency through
+        /// report_fatal.  Cheap enough for debug builds only.
+        void audit(const char* where) const;
+
         private:
         [[gnu::always_inline]] inline void split(block* b, usz need);
         [[gnu::always_inline]] inline void free_insert(block* b);

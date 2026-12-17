@@ -45,6 +45,54 @@ namespace astia::mm::heap::detail {
         _head->magic     = block_magic;
         _head->free      = true;
         _free            = _head;
+
+#if defined(ASTIA_HEAP_DEBUG)
+        // Self-read through the real TLB mapping (a debugger read of this
+        // not-yet-faulted VA is unreliable).  If this differs from what was
+        // just stored, the store and the load used different translations.
+        if (_head->size != bytes - sizeof(block) || _head->magic != block_magic ||
+            !_head->free || _free != _head)
+            report_fatal("initialize", "header self-read mismatch",
+                         reinterpret_cast<u64>(_head), reinterpret_cast<u64>(base),
+                         _head->size);
+#endif
+    }
+
+    void large_allocator::audit(const char* where) const {
+        if (_head == nullptr)
+            return;
+
+        const u64 base  = reinterpret_cast<u64>(_base);
+        const u64 limit = base + _bytes;
+
+        const block* previous = nullptr;
+        const block* current  = _head;
+
+        const u64 maximum_blocks = _bytes / (sizeof(block) + alignment) + 1;
+        u64       count          = 0;
+
+        while (current != nullptr) {
+            const u64 address = reinterpret_cast<u64>(current);
+
+            if (address < base || address > limit - sizeof(block))
+                report_fatal(where, "block outside the heap window", address, base,
+                             _bytes);
+
+            if (current->magic != block_magic)
+                report_fatal(where, "bad block magic", address, base, current->size);
+
+            if (current->prev != previous)
+                report_fatal(where, "bad prev link", address, base, current->size);
+
+            if (current->size == 0 || current->size > limit - address - sizeof(block))
+                report_fatal(where, "bad block size", address, base, current->size);
+
+            previous = current;
+            current  = current->next;
+
+            if (++count > maximum_blocks)
+                report_fatal(where, "block list cycle", address, base, _bytes);
+        }
     }
 
     /// Carve `need` bytes off `b` when the leftover could stand on its own
@@ -160,6 +208,8 @@ namespace astia::mm::heap::detail {
 
         arch::interrupt_spinlock_guard guard(_lock);
 
+        audit("alloc");
+
         if (!_head)
             return error_t::enomem;
 
@@ -220,6 +270,8 @@ namespace astia::mm::heap::detail {
             return;
 
         arch::interrupt_spinlock_guard guard(_lock);
+
+        audit("free");
 
         if (!_head)
             return;

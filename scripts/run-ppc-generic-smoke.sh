@@ -6,6 +6,10 @@
 #   - without one: a bad load from an unmapped stack is terminated by the
 #     default action (status 11), which also proves the kernel switched to its
 #     own stack first.
+# In both runs the init also exercises timer preemption, creates a second user
+# thread (context_prepare_user_start) and forks a child process
+# (context_prepare_fork): both run in problem state with the registers their
+# creator passed, and the parent joins/reaps them.
 # The kernel reaps pid 1 and panics with "init terminated" by design, so the
 # marker assertions are the verification.
 #
@@ -84,6 +88,7 @@ EOF
 cat >"$work/init.c" <<'EOF'
 #include <astia/api/aio.h>
 #include <astia/api/signal.h>
+#include <astia/api/syscalls.h>
 
 #define STDOUT_FD 1
 
@@ -180,6 +185,233 @@ static astia_sqe* claim_write(astia_rings* ring, uint64_t address, uint32_t leng
     return sqe;
 }
 
+/* One AIO write on a private ring: threads and forked children print through
+ * this instead of sharing the parent's ring. */
+static long say(const char* text, unsigned long length) {
+    astia_rings* ring = 0;
+
+    if (astia_io_setup(8, 0, &ring) < 0)
+        return -1;
+
+    if (claim_write(ring, (uint64_t) (uintptr_t) text, (uint32_t) length, 0x77) == 0) {
+        (void) astia_io_destroy(ring);
+        return -2;
+    }
+
+    astia_sq_publish(ring, 1);
+
+    if (astia_io_submit(ring, 1) < 0) {
+        (void) astia_io_destroy(ring);
+        return -3;
+    }
+
+    astia_cqe* cqe = 0;
+    while ((cqe = astia_cq_peek(ring)) == 0)
+        astia_yield();
+
+    const long result = cqe->result;
+
+    astia_cq_consume(ring, 1);
+    (void) astia_io_destroy(ring);
+    return result;
+}
+
+/* ---- TLS ---------------------------------------------------------------
+ * Settled convention (issue #544): r13 is the astia thread pointer.  The TCB
+ * header sits at r13 and the PT_TLS image at r13 + tls_thread_pointer_offset()
+ * (16 bytes), so the first TLS variable is TP + 16.
+ *
+ * Compiler @tprel sequences do not address r13: the ppc32 SysV ABI reserves
+ * r2 as the thread pointer used by codegen and fixes it 0x7000 bytes past the
+ * first byte of the static TLS block (glibc's TLS_TCB_OFFSET).  The kernel
+ * derives r2 = r13 + 0x7000 + 16 on user entry, so ordinary __thread code
+ * works while r13 still owns the astia TCB.  tls_probe is accessed both
+ * through clang-generated code and explicitly through r13, and the two views
+ * must name the same object. */
+#define TLS_HEADER_BYTES 16
+/* Keep in sync with tls_codegen_offset in kernel/src/arch/ppc/port.cpp. */
+#define TLS_CODEGEN_OFFSET (0x7000 + TLS_HEADER_BYTES)
+
+__thread volatile unsigned long tls_probe = 0xA5A5A5A5ul;
+
+static unsigned long tls_load(unsigned int offset) {
+    unsigned long value;
+
+    __asm__ volatile("lwzx %0, 13, %1" : "=r"(value) : "r"(offset) : "memory");
+
+    return value;
+}
+
+static void tls_store(unsigned int offset, unsigned long value) {
+    __asm__ volatile("stwx %0, 13, %1" : : "r"(value), "r"(offset) : "memory");
+}
+
+static unsigned long thread_pointer(void) {
+    unsigned long value;
+
+    __asm__ volatile("mr %0, 13" : "=r"(value));
+
+    return value;
+}
+
+/* r2, the base clang's ppc32 @tprel sequences address. */
+static unsigned long compiler_thread_pointer(void) {
+    unsigned long value;
+
+    __asm__ volatile("mr %0, 2" : "=r"(value));
+
+    return value;
+}
+
+/* The kernel writes the thread pointer as a u64 self reference at TP; ppc32
+ * is big-endian, so the low word of the 32-bit pointer sits at TP + 4. */
+static int tcb_self_matches(unsigned long thread_pointer_value) {
+    return tls_load(0) == 0 && tls_load(4) == thread_pointer_value;
+}
+
+static volatile unsigned long tls_thread_tp;
+static volatile unsigned long tls_thread_seen;
+static volatile unsigned long tls_thread_readback;
+static volatile unsigned long tls_thread_compiler_seen;
+static volatile unsigned long tls_thread_compiler_readback;
+static volatile unsigned long tls_thread_compiler_address;
+static volatile int          tls_thread_ok;
+static volatile int          tls_thread_compiler_ok;
+
+static void tls_thread_main(void* argument0, void* argument1) {
+    (void) argument0;
+    (void) argument1;
+
+    tls_thread_tp   = thread_pointer();
+    tls_thread_seen = tls_load(TLS_HEADER_BYTES);
+
+    /* Ordinary __thread code first: at clone time this thread's copy still
+     * holds main's 0xA5A5A5A5.  The kernel-derived r2 must address this
+     * thread's copy, not main's. */
+    tls_thread_compiler_seen     = tls_probe;
+    tls_probe                    = 0xCCCCCCCCul;
+    tls_thread_compiler_readback = tls_probe;
+    tls_thread_compiler_address  = (unsigned long) &tls_probe;
+    tls_thread_compiler_ok =
+        tls_thread_compiler_seen == 0xA5A5A5A5ul &&
+        tls_thread_compiler_readback == 0xCCCCCCCCul &&
+        tls_thread_compiler_address == tls_thread_tp + TLS_HEADER_BYTES &&
+        compiler_thread_pointer() == tls_thread_tp + TLS_CODEGEN_OFFSET;
+
+    tls_store(TLS_HEADER_BYTES, 0xBBBBBBBBul);
+    tls_thread_readback = tls_load(TLS_HEADER_BYTES);
+
+    tls_thread_ok = tcb_self_matches(tls_thread_tp) &&
+                    tls_thread_seen == 0xA5A5A5A5ul &&
+                    tls_thread_readback == 0xBBBBBBBBul;
+
+    astia_thread_exit((void*) 0xabcUL);
+}
+
+/* Main thread: the template reaches TP + 16, a new thread gets its own copy
+ * at its own TP and its writes stay private.  Returns 0 on success, or the
+ * 1-based stage that failed (reported as exit status 0x60 + stage). */
+static int tls_check(void) {
+    static char thread_stack[8192] __attribute__((aligned(16)));
+
+    const unsigned long tp = thread_pointer();
+
+    if (tp == 0)
+        return 1;
+
+    if (!tcb_self_matches(tp))
+        return 2;
+
+    if (tls_load(TLS_HEADER_BYTES) != 0xA5A5A5A5ul)
+        return 3;
+
+    /* Compiler-generated local-exec accesses: r2 is the ppc32 TLS base the
+     * kernel derived from r13, and tls_probe is the first byte of the image. */
+    if (compiler_thread_pointer() != tp + TLS_CODEGEN_OFFSET)
+        return 14;
+
+    if (tls_probe != 0xA5A5A5A5ul)
+        return 15;
+
+    if ((unsigned long) &tls_probe != tp + TLS_HEADER_BYTES)
+        return 16;
+
+    tls_probe = 0x12345678ul;
+
+    if (tls_load(TLS_HEADER_BYTES) != 0x12345678ul)
+        return 17;
+
+    tls_probe = 0xA5A5A5A5ul; /* the new thread clones this value */
+
+    const long tid = astia_thread_create2(
+        tls_thread_main, thread_stack + sizeof thread_stack, (void*) &tls_thread_tp,
+        0, 0, 0);
+
+    if (tid < 0) {
+        if (tid == -14) /* EFAULT: entry/stack rejected */
+            return 11;
+
+        if (tid == -11) /* EAGAIN: thread or TLS clone could not be built */
+            return 12;
+
+        return 13;
+    }
+
+    void* joined = 0;
+
+    if (astia_thread_join((uint32_t) tid, &joined) < 0)
+        return 5;
+
+    if (joined != (void*) 0xabcUL)
+        return 6;
+
+    /* The thread wrote 0xBBBBBBBB to its copy: main's copy is untouched. */
+    if (tls_load(TLS_HEADER_BYTES) != 0xA5A5A5A5ul)
+        return 7;
+
+    tls_store(TLS_HEADER_BYTES, 0x11111111ul);
+
+    if (!tls_thread_ok)
+        return 8;
+
+    if (!tls_thread_compiler_ok)
+        return 18;
+
+    if (tls_thread_tp == tp)
+        return 9;
+
+    if (tls_load(TLS_HEADER_BYTES) != 0x11111111ul)
+        return 10;
+
+    if (tls_probe != 0x11111111ul)
+        return 19;
+
+    return 0;
+}
+
+/* One synchronous AIO write: submit on the ring and wait for its CQE. */
+static int emit(astia_rings* ring, const void* data, unsigned long length,
+                uint64_t tag) {
+    if (claim_write(ring, (uint64_t) (uintptr_t) data, (uint32_t) length, tag) == 0)
+        return -1;
+
+    astia_sq_publish(ring, 1);
+
+    if (astia_io_submit(ring, 1) < 0)
+        return -1;
+
+    astia_cqe* cqe = 0;
+
+    while ((cqe = astia_cq_peek(ring)) == 0)
+        astia_yield();
+
+    const int32_t result = cqe->result;
+
+    astia_cq_consume(ring, 1);
+
+    return result;
+}
+
 /* Pure user-mode work, long enough (tens of millions of instructions) that
  * the decrementer tick lands here and has to preempt and resume this thread. */
 static void busy_loop(void) {
@@ -239,9 +471,375 @@ __attribute__((noreturn)) static void crash_with_unmapped_stack(void) {
     __builtin_unreachable();
 }
 
+/* A second user thread in the same address space: context_prepare_user_start
+ * builds its first ring-3 entry, the argument is the ABI's first register and
+ * the thread must run on the stack the creator supplied. */
+static volatile long init_pid;
+static char          thread_stack[8192] __attribute__((aligned(16)));
+
+static void thread_main(void* argument) {
+    if ((unsigned long) argument != 0x5eedUL)
+        astia_exit(0x71);
+
+    if (astia_getpid() != init_pid)
+        astia_exit(0x72);
+
+    unsigned long sp;
+    __asm__ volatile("mr %0, 1" : "=r"(sp));
+
+    if (sp < (unsigned long) thread_stack ||
+        sp >= (unsigned long) (thread_stack + sizeof thread_stack))
+        astia_exit(0x74);
+
+    /* The entry linkage word (top-16) was pre-filled by the creator; the
+     * kernel must have terminated it (back chain 0) before entering here. */
+    if (((volatile unsigned long*) (thread_stack + sizeof thread_stack))[-4] != 0)
+        astia_exit(0x75);
+
+    static const char line[] = "thread: ppc32 user thread running\n";
+
+    if (say(line, sizeof line - 1) < 0)
+        astia_exit(0x73);
+
+    astia_thread_exit((void*) 0xabcUL);
+}
+
+static void thread_check(void) {
+    init_pid = astia_getpid();
+
+    /* Garbage in the linkage area: only the entry path can clear it. */
+    ((volatile unsigned long*) (thread_stack + sizeof thread_stack))[-4] = 0xaaaaaaaaUL;
+
+    const long tid = astia_thread_create(
+        thread_main, thread_stack + sizeof thread_stack, (void*) 0x5eedUL);
+    if (tid <= 0)
+        astia_exit(0x10);
+
+    void* joined = 0;
+    if (astia_thread_join((uint32_t) tid, &joined) < 0)
+        astia_exit(0x11);
+
+    if ((unsigned long) joined != 0xabcUL)
+        astia_exit(0x12);
+}
+
+/* A second thread with an ordinary C entry: the compiler emits a real
+ * prologue that stores to the stack before the first call, and the frame is
+ * larger than a page so the prologue reaches a stack page the entry linkage
+ * stores did not warm.  The body runs long enough to be timer-preempted and
+ * writes a global, so a lost or foreign context shows up in the joined
+ * result.  This is the #584 shape: a C entry, unlike the naked thread below,
+ * uses its user stack before its first syscall. */
+static volatile unsigned long cprologue_marker;
+static char cprologue_stack[8192] __attribute__((aligned(16)));
+
+__attribute__((noinline)) static unsigned long cprologue_sum(unsigned long base,
+                                                            unsigned long count) {
+    unsigned long slots[24];
+
+    for (unsigned long i = 0; i < 24; ++i)
+        slots[i] = base + i * count;
+
+    unsigned long sum = 0;
+
+    for (unsigned long i = 0; i < 24; ++i)
+        sum += slots[i];
+
+    return sum;
+}
+
+static void cprologue_thread_main(void* argument) {
+    /* Reach past the page the entry linkage stores warmed: the second stack
+     * page is mapped in the page table but absent from the software TLB. */
+    volatile unsigned long big[1200];
+
+    for (unsigned long i = 0; i < 1200; ++i)
+        big[i] = i;
+
+    if (big[1199] != 1199)
+        astia_thread_exit((void*) 0x1fd);
+
+    unsigned long frame[32];
+
+    for (unsigned long i = 0; i < 32; ++i)
+        frame[i] = (unsigned long) argument + i;
+
+    cprologue_marker = frame[7];
+
+    unsigned long sum = 0;
+
+    for (unsigned long round = 0; round < 200000; ++round)
+        sum += cprologue_sum(round, 3);
+
+    if (sum == 0 || cprologue_marker != (unsigned long) argument + 7)
+        astia_thread_exit((void*) 0x1ff);
+
+    astia_thread_exit((void*) 0xabe);
+}
+
+static void thread_cprologue_check(void) {
+    const long tid = astia_thread_create(
+        cprologue_thread_main, cprologue_stack + sizeof cprologue_stack,
+        (void*) 0x1234UL);
+    if (tid <= 0)
+        astia_exit(0x1c);
+
+    void* joined = 0;
+    if (astia_thread_join((uint32_t) tid, &joined) < 0)
+        astia_exit(0x1d);
+
+    if ((unsigned long) joined != 0xabeUL)
+        astia_exit(0x1e);
+}
+
+/* The same C-prologue shape on a lazy MAP_STACK mapping: only the top page
+ * is resident at entry, so the prologue's >4 KiB frame faults the second page
+ * in on demand - in user mode, with SPRG3 as the entry stack. */
+static volatile unsigned long mmap_cprologue_marker;
+
+static void mmap_cprologue_thread_main(void* argument) {
+    unsigned long frame[1200];
+
+    for (unsigned long i = 0; i < 1200; ++i)
+        frame[i] = (unsigned long) argument * 3 + i;
+
+    if (frame[1199] != (unsigned long) argument * 3 + 1199)
+        astia_thread_exit((void*) 0x1fc);
+
+    mmap_cprologue_marker = frame[1199];
+
+    astia_thread_exit((void*) 0xac0UL);
+}
+
+static void thread_mmap_cprologue_check(void) {
+    const long stack = astia_mmap(0, 16384, PROT_READ | PROT_WRITE,
+                                  MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
+    if (stack <= 0)
+        astia_exit(0x47);
+
+    const long tid = astia_thread_create(mmap_cprologue_thread_main,
+                                         (char*) stack + 16384, (void*) 0x77UL);
+    if (tid <= 0)
+        astia_exit(0x48);
+
+    void* joined = 0;
+    if (astia_thread_join((uint32_t) tid, &joined) < 0)
+        astia_exit(0x49);
+
+    if ((unsigned long) joined != 0xac0UL)
+        astia_exit(0x4a);
+
+    if (mmap_cprologue_marker == 0)
+        astia_exit(0x4b);
+
+    if (astia_munmap((char*) stack, 16384) < 0)
+        astia_exit(0x4c);
+}
+
+/* A second thread whose stack is an mmap'd page range instead of .bss: the
+ * libc pthreads shape, and the mapping must be a VMA the thread can use.
+ * The entry is naked: a C prologue would itself use the fresh stack, muddying
+ * whether the stack mapping or the bootstrap is at fault.  Exit with a known
+ * result through the raw trap instead. */
+__attribute__((naked, noreturn)) static void mmap_thread_main(void*) {
+    __asm__ volatile(
+        "li 0, 17\n\t"  /* SYS_THREAD_EXIT */
+        "li 3, 0xabd\n\t"
+        "sc\n\t"
+        "1: b 1b\n\t");
+}
+
+static void thread_mmap_stack_check(void) {
+    const long stack = astia_mmap(0, 16384, PROT_READ | PROT_WRITE,
+                                  MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (stack <= 0)
+        astia_exit(0x17);
+
+    char* const stack_base = (char*) stack;
+
+    /* Touch every page from the init thread: anonymous mappings are eager,
+     * so a fault here would mean the mmap itself is wrong. */
+    for (unsigned long offset = 0; offset < 16384; offset += 4096)
+        stack_base[offset] = 0x33;
+
+    const long tid = astia_thread_create(mmap_thread_main, stack_base + 16384, (void*) 0);
+    if (tid <= 0)
+        astia_exit(0x18);
+
+    void* joined = 0;
+    if (astia_thread_join((uint32_t) tid, &joined) < 0)
+        astia_exit(0x19);
+
+    if ((unsigned long) joined != 0xabdUL)
+        astia_exit(0x1a);
+
+    if (astia_munmap(stack_base, 16384) < 0)
+        astia_exit(0x1b);
+}
+
+/* mmap on a unified-address-space port: the hint check must accept the user
+ * window even though kernel_base is 0, while non-user and overflowing ranges
+ * stay rejected.  Anonymous private memory is the normal libc request. */
+static void mmap_check(void) {
+    const unsigned long page = 4096;
+
+    /* No hint: the placer chooses an address in the user arena. */
+    long mapped = astia_mmap(0, page, PROT_READ | PROT_WRITE,
+                             MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (mapped <= 0)
+        astia_exit(0x30);
+
+    volatile unsigned char* data = (volatile unsigned char*) mapped;
+
+    data[0]        = 0x5a;
+    data[page - 1] = 0xa5;
+
+    if (data[0] != 0x5a || data[page - 1] != 0xa5)
+        astia_exit(0x31);
+
+    /* mprotect: drop write, read back, restore write. */
+    if (astia_mprotect((void*) data, page, PROT_READ) < 0)
+        astia_exit(0x32);
+
+    if (data[0] != 0x5a)
+        astia_exit(0x33);
+
+    if (astia_mprotect((void*) data, page, PROT_READ | PROT_WRITE) < 0)
+        astia_exit(0x34);
+
+    /* msync on a real (private anonymous) mapping: nothing to write back. */
+    if (astia_msync((void*) data, page, MS_SYNC) < 0)
+        astia_exit(0x35);
+
+    /* MAP_FIXED inside the user window lands exactly where asked. */
+    mapped = astia_mmap((void*) 0x50000000ul, page, PROT_READ | PROT_WRITE,
+                        MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    if (mapped != 0x50000000l)
+        astia_exit(0x36);
+
+    volatile unsigned char* fixed = (volatile unsigned char*) mapped;
+
+    fixed[0] = 0x11;
+    if (fixed[0] != 0x11)
+        astia_exit(0x37);
+
+    /* Non-user and limit-crossing hints stay rejected. */
+    if (astia_mmap((void*) 0x80000000ul, page, PROT_READ | PROT_WRITE,
+                   MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) >= 0)
+        astia_exit(0x38);
+
+    if (astia_mmap((void*) 0x7ffff000ul, 2 * page, PROT_READ | PROT_WRITE,
+                   MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) >= 0)
+        astia_exit(0x39);
+
+    if (astia_munmap(0, page) >= 0)
+        astia_exit(0x3a);
+
+    if (astia_munmap((void*) fixed, page) < 0)
+        astia_exit(0x3b);
+
+    if (astia_munmap((void*) data, page) < 0)
+        astia_exit(0x3c);
+}
+
+/* Fork: the child must resume inside the syscall with its own pid, the
+ * parent's callee-saved register image and a private address space.  The
+ * probe drives the trap from inline asm so r20/r30 are provably live across
+ * it (a register variable would only promise the register at asm operands). */
+static volatile unsigned long shared_marker;
+
+static long fork_child(void) {
+    shared_marker = 0x1111UL;
+
+    unsigned long observed20 = 0;
+    unsigned long observed30 = 0;
+
+    register long r0 __asm__("r0") = SYS_FORK;
+    register long r3 __asm__("r3") = 0;
+
+    /* r13 is the thread pointer: plant a value the child must inherit.
+     * r13 is reserved for it, so the compiler never allocates it and no
+     * clobber is needed (declaring one would itself be undefined). */
+    __asm__ volatile("mr 13, %0" : : "r"(0x1313UL));
+
+    __asm__ volatile(
+        "mr 20, %[magic]\n\t"
+        "mr 30, %[magic]\n\t"
+        "sc\n\t"
+        "mr %[o20], 20\n\t"
+        "mr %[o30], 30\n\t"
+        : [o20] "=r"(observed20), [o30] "=r"(observed30), "+r"(r3)
+        : [magic] "r"(0x1111UL), "r"(r0)
+        : "r9", "r10", "r11", "r12", "r20", "r30", "xer", "ctr", "memory", "cr0");
+
+    const long child = r3;
+
+    if (child == 0) {
+        if (observed20 != 0x1111UL || observed30 != 0x1111UL)
+            astia_exit(0x21);
+
+        unsigned long observed13;
+        __asm__ volatile("mr %0, 13" : "=r"(observed13));
+
+        if (observed13 != 0x1313UL)
+            astia_exit(0x25);
+
+        /* The fork bootstrap derives the compiler TLS base from the thread
+         * pointer it inherited, even though this probe made r13 deliberately
+         * non-canonical. */
+        unsigned long observed2;
+        __asm__ volatile("mr %0, 2" : "=r"(observed2));
+
+        if (observed2 != 0x1313UL + TLS_CODEGEN_OFFSET)
+            astia_exit(0x26);
+
+        if (astia_getpid() == init_pid || astia_getppid() != init_pid)
+            astia_exit(0x22);
+
+        shared_marker = 0x2222UL;
+
+        if (shared_marker != 0x2222UL)
+            astia_exit(0x23);
+
+        static const char line[] = "fork: ppc32 child running\n";
+
+        if (say(line, sizeof line - 1) < 0)
+            astia_exit(0x24);
+
+        astia_exit(0x42);
+    }
+
+    return child;
+}
+
+static void fork_check(void) {
+    const long child = fork_child();
+
+    if (child <= 0)
+        astia_exit(0x13);
+
+    int status = 0;
+
+    const long reaped = astia_waitpid((int32_t) child, &status);
+
+    if (reaped != child || (status & 0x7f) != 0 || ((status >> 8) & 0xff) != 0x42)
+        astia_exit(0x14);
+
+    /* The child wrote the same virtual address; the parent still reads its
+     * own value, so the two address spaces are isolated. */
+    if (shared_marker != 0x1111UL)
+        astia_exit(0x15);
+
+    static const char line[] = "init: ppc32 fork child and thread ok\n";
+
+    if (say(line, sizeof line - 1) < 0)
+        astia_exit(0x16);
+}
+
 void init_main(unsigned long* initial_stack) {
     const unsigned long argc = initial_stack[0];
     static const char greeting[] = "hello from ppc32 init\n";
+    static const char tls_line[] = "ppc32 tls: main and thread copies ok\n";
 
     /* 0x50 + code: the native-word startup vector did not match the ABI. */
     const int stack_status = initial_stack_ok(initial_stack);
@@ -249,30 +847,23 @@ void init_main(unsigned long* initial_stack) {
     if (stack_status != 0)
         astia_exit(0x50 + stack_status);
 
+    /* 0x60 + stage: TLS did not resolve through the thread pointer in main or
+     * in a created thread. */
+    const int tls_status = tls_check();
+
+    if (tls_status != 0)
+        astia_exit(0x60 + tls_status);
+
     astia_rings* ring = 0;
     if (astia_io_setup(16, 0, &ring) < 0)
         astia_exit(1);
 
-    if (claim_write(ring, (uint64_t) (uintptr_t) greeting, sizeof greeting - 1,
-                    argc + 0x5a) == 0)
+    if (emit(ring, greeting, sizeof greeting - 1, argc + 0x5a) < 0)
         astia_exit(2);
-
-    astia_sq_publish(ring, 1);
-
-    if (astia_io_submit(ring, 1) < 0)
-        astia_exit(3);
-
-    astia_cqe* cqe = 0;
-    while ((cqe = astia_cq_peek(ring)) == 0)
-        astia_yield();
-
-    const int32_t result = cqe->result;
-
-    astia_cq_consume(ring, 1);
 
     live_ring = ring;
 
-    if (result < 0)
+    if (emit(ring, tls_line, sizeof tls_line - 1, 0x713) < 0)
         astia_exit(4);
 
 #if WITH_SIGNAL_HANDLER
@@ -286,6 +877,13 @@ void init_main(unsigned long* initial_stack) {
 #endif
 
     busy_loop();
+
+    thread_check();
+    thread_cprologue_check();
+    thread_mmap_cprologue_check();
+    thread_mmap_stack_check();
+    fork_check();
+    mmap_check();
 
 #if WITH_SIGNAL_HANDLER
     crash_with_bad_access();
@@ -311,6 +909,8 @@ SECTIONS
     .rodata : { *(.rodata .rodata.*) }
     . = ALIGN(4096);
     .data   : { *(.data .data.*) }
+    .tdata  : { *(.tdata .tdata.*) }
+    .tbss   : { *(.tbss .tbss.*) }
     .bss    : { *(.bss .bss.*) *(COMMON) }
 }
 EOF
@@ -365,8 +965,19 @@ run_case() {
     # the console.
     port_require_pattern 'init launched pid=1'
     port_require_pattern 'hello from ppc32 init'
+    # r13 addressed the TCB header, PT_TLS landed at TP + 16 in the main
+    # thread, and a created thread read and wrote its own cloned copy.
+    port_require_pattern 'ppc32 tls: main and thread copies ok'
     # The timer preempts the busy loop under the process PID.
     port_require_pattern 'sched: preempted user context tick=[0-9]+ pid=[1-9][0-9]*'
+    # context_prepare_user_start entered a second user thread with the argument
+    # the creator passed, on the creator's stack; it exited through thread_exit.
+    port_require_pattern 'thread: ppc32 user thread running'
+    # context_prepare_fork resumed a child process inside fork() with its own
+    # pid, the parent callee-saved register image and a private (copy-on-write)
+    # address space; the parent reaped it and read its unchanged marker.
+    port_require_pattern 'fork: ppc32 child running'
+    port_require_pattern 'init: ppc32 fork child and thread ok'
     port_require_pattern "$expected"
 
     if [[ -n "$extra" ]]; then
@@ -374,6 +985,7 @@ run_case() {
     fi
 
     port_reject_pattern 'fault: exception='
+    port_reject_pattern 'user context entry not implemented'
     port_reject_pattern 'unable to launch init'
 }
 

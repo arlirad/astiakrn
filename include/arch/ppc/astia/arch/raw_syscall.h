@@ -3,10 +3,11 @@
 /* Raw six-argument trap: the ppc32 EABI syscall convention is r0 = number,
  * r3..r8 = arguments, result in r3.
  *
- * The kernel entry preserves r3..r8, r14..r23, LR, CR and the stack, but its
- * C handlers are free to use r9..r12, XER and CTR, so those are clobbers: a
- * value the compiler keeps live across the trap in one of them would not
- * survive.  r0 holds the number and is dead afterwards. */
+ * The kernel entry preserves r3..r8, r14..r31, r13, LR, CR and the stack, but
+ * its C handlers are free to use r9..r12, XER and CTR, so those are clobbers:
+ * a value the compiler keeps live across the trap in one of them would not
+ * survive.  r0 and r3 are in-out so the compiler re-materializes the number
+ * before every trap instead of caching it in a clobbered register. */
 static inline long astia_raw6(long nr, long a0, long a1, long a2, long a3, long a4,
                               long a5) {
     register long r0 __asm__("r0") = nr;

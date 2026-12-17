@@ -65,16 +65,6 @@ SECTIONS
         *(.srodata .srodata.*)
     } :rodata
 
-    /* Fixed module-symbol table, filled by generate_module_symbols.py after
-       the link.  The module loader reads it through the start/end symbols. */
-    . = ALIGN(8);
-    .kernel_symbols : {
-        __kernel_symbol_table_start = .;
-        FILL(0)
-        BYTE(0)
-        . += 1048575;
-        __kernel_symbol_table_end = .;
-    } :rodata
 
     .initcall : ALIGN(8)
     {
@@ -93,6 +83,26 @@ SECTIONS
         *(.sdata .sdata.*)
         *(.data .data.*)
         __data_end = .;
+    } :data
+
+    /* Fixed module-symbol table, filled by generate_module_symbols.py after
+       the link.  The module loader reads it through the start/end symbols. */
+    . = ALIGN(8);
+    .kernel_symbols : {
+        __kernel_symbol_table_start = .;
+        FILL(0)
+        BYTE(0)
+        . += 1048575;
+        __kernel_symbol_table_end = .;
+    } :data
+
+    /* C++ static constructors: _start runs them before any C++ code, and
+       namespace-scope objects with virtual functions need their vtables. */
+    .init_array : ALIGN(8)
+    {
+        __init_array_start = .;
+        KEEP(*(.init_array .init_array.*))
+        __init_array_end = .;
     } :data
 
     .bss (NOLOAD) : ALIGN(16)

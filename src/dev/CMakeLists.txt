@@ -22,7 +22,8 @@ add_library(dev STATIC
         pci_irq.cpp
 )
 
-if (ARCH MATCHES "^riscv" OR ARCH STREQUAL "armv7" OR ARCH STREQUAL "ppc")
+if (ARCH MATCHES "^riscv" OR ARCH STREQUAL "armv7" OR ARCH STREQUAL "ppc"
+    OR ARCH STREQUAL "ppc64")
     # The font blob becomes an object through the target assembler.  objcopy's
     # output carries no target e_flags, so a non-host target rejects it as an
     # incompatible object; the assembler emits a matching object.
@@ -42,6 +43,13 @@ else ()
     if (ARCH STREQUAL "aarch64")
         set(ASTIA_TTV0_FONT_ARCH aarch64)
         set(ASTIA_TTV0_FONT_FORMAT elf64-littleaarch64)
+    elseif (ARCH STREQUAL "mips" OR ARCH STREQUAL "mips64")
+        set(ASTIA_TTV0_FONT_ARCH mips)
+        if (ARCH STREQUAL "mips64")
+            set(ASTIA_TTV0_FONT_FORMAT elf64-tradbigmips)
+        else ()
+            set(ASTIA_TTV0_FONT_FORMAT elf32-tradbigmips)
+        endif ()
     elseif (ARCH STREQUAL "i686")
         set(ASTIA_TTV0_FONT_ARCH i386)
         set(ASTIA_TTV0_FONT_FORMAT elf32-i386)

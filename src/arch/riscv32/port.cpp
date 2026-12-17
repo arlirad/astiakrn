@@ -477,8 +477,11 @@ namespace astia::arch {
         (void) size;
     }
 
+    // RISC-V uses TLS variant I: tp points at the thread control block and
+    // the static TLS image follows it.  Reserve the psABI TCB lead (two
+    // pointer-sized words) so the toolchain's tp-relative offsets
+    // (tp + lead + tprel) resolve.
     u64 tls_thread_pointer_offset() {
-        // RISC-V TLS layout is settled with the user-mode entry milestone.
-        return 0;
+        return 16;
     }
 } // namespace astia::arch

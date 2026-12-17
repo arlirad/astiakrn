@@ -15,11 +15,13 @@ namespace astia::plat::pseries {
             private:
             console output_{0};
         };
-
-        virtual_terminal_backend backend{};
     } // namespace
 
     astia::dev::console_backend* serial_console_backend() {
+        // Function-local so the vtable is installed on first use: the generic
+        // kernel does not run C++ static constructors from .init_array.
+        static virtual_terminal_backend backend{};
+
         return &backend;
     }
 } // namespace astia::plat::pseries
