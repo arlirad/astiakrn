@@ -216,35 +216,56 @@ namespace astia::arch {
             value->tls = static_cast<u32>(fs_base);
     }
 
+    namespace {
+        /// Shared user-entry context builder.  `called_entry` is true for a new
+        /// thread, whose entry is entered like a called function, and false for
+        /// a process entry point, which receives the startup vector at SP.
+        bool prepare_user_context(context* value, u64 kernel_stack_top,
+                                  u64 user_stack_top, u64 entry, u64 fs_base,
+                                  u64 argument0, u64 argument1, bool called_entry) {
+            if (value == nullptr || kernel_stack_top == 0 || user_stack_top == 0 ||
+                entry == 0 || (kernel_stack_top & 15u) != 0 ||
+                (user_stack_top & 15u) != 0)
+                return false;
+
+            *value = context{};
+
+            // The bootstrap in context.S consumes these before rfi.
+            value->gpr[0] = static_cast<u32>(entry);
+            // A thread entry is entered as a called function: the 8-byte
+            // linkage area above its first frame lives at [top-16, top), so
+            // enter one 16-byte slot below the top and let the bootstrap
+            // terminate it.  A process entry point keeps SP at the startup
+            // vector.
+            value->gpr[1] =
+                static_cast<u32>(called_entry ? user_stack_top - 16 : user_stack_top);
+            value->gpr[2] = static_cast<u32>(argument0);
+            value->gpr[3] = static_cast<u32>(argument1);
+            value->gpr[4] = user_msr();
+            value->gpr[5] = called_entry ? 1u : 0u; // Zero the linkage area.
+
+            value->sp  = static_cast<u32>(kernel_stack_top);
+            value->lr  = reinterpret_cast<u32>(&astia_ppc_user_bootstrap);
+            value->tls = static_cast<u32>(fs_base);
+            // The switch itself stays masked; the user image's EE bit is in
+            // SRR1.
+            value->msr = ppc::read_msr() & ~ppc::msr_external_interrupt;
+
+            return true;
+        }
+    } // namespace
+
     bool context_prepare_user(context* value, u64 kernel_stack_top, u64 user_stack_top,
                               u64 entry, u64 fs_base) {
-        return context_prepare_user_start(value, kernel_stack_top, user_stack_top, entry,
-                                          fs_base, 0, 0);
+        return prepare_user_context(value, kernel_stack_top, user_stack_top, entry,
+                                    fs_base, 0, 0, false);
     }
 
     bool context_prepare_user_start(context* value, u64 kernel_stack_top,
                                     u64 user_stack_top, u64 entry, u64 fs_base,
                                     u64 argument0, u64 argument1) {
-        if (value == nullptr || kernel_stack_top == 0 || user_stack_top == 0 ||
-            entry == 0 || (kernel_stack_top & 15u) != 0 || (user_stack_top & 15u) != 0)
-            return false;
-
-        *value = context{};
-
-        // The bootstrap in context.S consumes these before rfi.
-        value->gpr[0] = static_cast<u32>(entry);
-        value->gpr[1] = static_cast<u32>(user_stack_top);
-        value->gpr[2] = static_cast<u32>(argument0);
-        value->gpr[3] = static_cast<u32>(argument1);
-        value->gpr[4] = user_msr();
-
-        value->sp  = static_cast<u32>(kernel_stack_top);
-        value->lr  = reinterpret_cast<u32>(&astia_ppc_user_bootstrap);
-        value->tls = static_cast<u32>(fs_base);
-        // The switch itself stays masked; the user image's EE bit is in SRR1.
-        value->msr = ppc::read_msr() & ~ppc::msr_external_interrupt;
-
-        return true;
+        return prepare_user_context(value, kernel_stack_top, user_stack_top, entry,
+                                    fs_base, argument0, argument1, true);
     }
 
     bool context_prepare_fork(context* value, u64 kernel_stack_top,

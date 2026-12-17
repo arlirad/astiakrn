@@ -296,6 +296,11 @@ static void thread_main(void* argument) {
         sp >= (unsigned long) (thread_stack + sizeof thread_stack))
         astia_exit(0x74);
 
+    /* The entry linkage word (top-16) was pre-filled by the creator; the
+     * kernel must have terminated it (back chain 0) before entering here. */
+    if (((volatile unsigned long*) (thread_stack + sizeof thread_stack))[-4] != 0)
+        astia_exit(0x75);
+
     static const char line[] = "thread: ppc32 user thread running\n";
 
     if (say(line, sizeof line - 1) < 0)
@@ -306,6 +311,9 @@ static void thread_main(void* argument) {
 
 static void thread_check(void) {
     init_pid = astia_getpid();
+
+    /* Garbage in the linkage area: only the entry path can clear it. */
+    ((volatile unsigned long*) (thread_stack + sizeof thread_stack))[-4] = 0xaaaaaaaaUL;
 
     const long tid = astia_thread_create(
         thread_main, thread_stack + sizeof thread_stack, (void*) 0x5eedUL);
