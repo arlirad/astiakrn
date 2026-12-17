@@ -52,4 +52,11 @@ if (ASTIA_RISCV64_GENERIC)
 
     target_link_libraries(boot_riscv64_virt PUBLIC arch_riscv64 plat_riscv64_virt
             libcore)
+
+    # Reusable bring-up initrd: a freestanding /sbin/init that stays resident.
+    add_custom_target(riscv64_initrd
+            COMMAND ${ASTIA_KERNEL_SOURCE_DIR}/scripts/make-riscv-initrd.sh
+                    ${CMAKE_BINARY_DIR}/riscv64-initrd.cpio
+            BYPRODUCTS ${CMAKE_BINARY_DIR}/riscv64-initrd.cpio
+            COMMENT "Building the RISC-V bring-up initrd")
 endif ()
