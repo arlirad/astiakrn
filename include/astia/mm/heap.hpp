@@ -1,6 +1,8 @@
 #pragma once
 
+#include <astia/arch/page_map.hpp>
 #include <astia/common.hpp>
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/optional.hpp>
 
 namespace astia::mm::heap {
@@ -38,8 +40,25 @@ namespace astia::mm::heap {
 
     /// Boot-time rollback hook for ports whose heap window is backed by
     /// kernel_page_map(): unmap the page and release its frame.  It runs
-    /// single-threaded (no lock is held).
-    void unmap_kernel_page(u64 virt);
+    /// single-threaded (no lock is held).  Inline so a host test that links the
+    /// heap but never rolls back does not need the arch page map.
+    inline void unmap_kernel_page(u64 virt) {
+        arch::page_map* map = arch::kernel_page_map();
+
+        if (map == nullptr || !map->valid())
+            return;
+
+        const u64 physical = map->translate(virt);
+
+        // Unmap before releasing: while the PTE still maps the frame another
+        // allocation could take it and this VA would still reach it.  If the
+        // unmap fails the frame stays mapped, so it must not be released.
+        if (!map->unmap(virt))
+            return;
+
+        if (physical != arch::page_map::invalid)
+            kernel_frames().release(physical & ~static_cast<u64>(4095), 1);
+    }
 
     /// Back the region with frames and build the free list. Registered as a
     /// DAG step (needs "paging"); also callable directly in tests.  Idempotent
