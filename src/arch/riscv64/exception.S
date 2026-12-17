@@ -12,7 +12,7 @@
  * sepc) for sret.
  */
 
-.equ FRAME_SIZE,    288
+.equ FRAME_SIZE,    560
 .equ FRAME_SP,      16
 .equ FRAME_SEPC,    256
 .equ FRAME_SSTATUS, 264
@@ -85,6 +85,57 @@ __trap_vector:
     csrr t0, stval
     sd t0, 280(sp)
 
+    /* Floating-point state, lazy at frame granularity: only FS == Dirty
+       (the user touched FP since the last trap) is saved, then marked
+       Clean.  The saved sstatus restores the original FS on return. */
+    csrr t0, sstatus
+    li t1, 0x6000
+    and t0, t0, t1
+    li t1, 0x6000
+    bne t0, t1, 8f
+    .option push
+    .option arch, +d
+    fsd f0, 288(sp)
+    fsd f1, 296(sp)
+    fsd f2, 304(sp)
+    fsd f3, 312(sp)
+    fsd f4, 320(sp)
+    fsd f5, 328(sp)
+    fsd f6, 336(sp)
+    fsd f7, 344(sp)
+    fsd f8, 352(sp)
+    fsd f9, 360(sp)
+    fsd f10, 368(sp)
+    fsd f11, 376(sp)
+    fsd f12, 384(sp)
+    fsd f13, 392(sp)
+    fsd f14, 400(sp)
+    fsd f15, 408(sp)
+    fsd f16, 416(sp)
+    fsd f17, 424(sp)
+    fsd f18, 432(sp)
+    fsd f19, 440(sp)
+    fsd f20, 448(sp)
+    fsd f21, 456(sp)
+    fsd f22, 464(sp)
+    fsd f23, 472(sp)
+    fsd f24, 480(sp)
+    fsd f25, 488(sp)
+    fsd f26, 496(sp)
+    fsd f27, 504(sp)
+    fsd f28, 512(sp)
+    fsd f29, 520(sp)
+    fsd f30, 528(sp)
+    fsd f31, 536(sp)
+    frcsr t0
+    sd t0, 544(sp)
+    .option pop
+    li t0, 0x6000
+    csrc sstatus, t0
+    li t0, 0x4000
+    csrs sstatus, t0
+8:
+
     /* The generic kernel copies to/from user memory from the trap handler
        (copy_in/copy_out).  Sv39 requires SUM for S-mode access to U pages;
        the saved sstatus is restored before sret, so this is scoped to the
@@ -112,6 +163,51 @@ __trap_vector:
 4:
     csrw sscratch, zero
 5:
+
+    /* Restore the floating-point state if the frame saved one (FS was
+       Dirty on entry).  GPRs are restored afterwards, so t0 is scratch. */
+    li t1, 0x6000
+    and t2, t0, t1
+    li t1, 0x6000
+    bne t2, t1, 9f
+    .option push
+    .option arch, +d
+    fld f0, 288(sp)
+    fld f1, 296(sp)
+    fld f2, 304(sp)
+    fld f3, 312(sp)
+    fld f4, 320(sp)
+    fld f5, 328(sp)
+    fld f6, 336(sp)
+    fld f7, 344(sp)
+    fld f8, 352(sp)
+    fld f9, 360(sp)
+    fld f10, 368(sp)
+    fld f11, 376(sp)
+    fld f12, 384(sp)
+    fld f13, 392(sp)
+    fld f14, 400(sp)
+    fld f15, 408(sp)
+    fld f16, 416(sp)
+    fld f17, 424(sp)
+    fld f18, 432(sp)
+    fld f19, 440(sp)
+    fld f20, 448(sp)
+    fld f21, 456(sp)
+    fld f22, 464(sp)
+    fld f23, 472(sp)
+    fld f24, 480(sp)
+    fld f25, 488(sp)
+    fld f26, 496(sp)
+    fld f27, 504(sp)
+    fld f28, 512(sp)
+    fld f29, 520(sp)
+    fld f30, 528(sp)
+    fld f31, 536(sp)
+    ld t2, 544(sp)
+    fscsr t2
+    .option pop
+9:
 
     /* Restore the interrupted sstatus (SIE stays closed until sret). */
     li t1, ~0x2

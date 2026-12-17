@@ -85,6 +85,10 @@ astia_riscv64_user_start:
     mv sp, s1
     li t0, 0x102            /* SIE | SPP */
     csrc sstatus, t0
+    li t0, 0x6000           /* FS = Initial: U-mode may use FP */
+    csrc sstatus, t0
+    li t0, 0x2000
+    csrs sstatus, t0
     li t0, 0x20             /* SPIE: interrupts open in U-mode */
     csrs sstatus, t0
     sret
