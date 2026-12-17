@@ -8,15 +8,32 @@
 #include <astia/hw/uart16550.hpp>
 #include <astia/mm/memory_map.hpp>
 
-#include "../arch/riscv32/fault.hpp"
 #include "board.hpp"
 #include "boot_state.hpp"
 #include "csr.hpp"
+#include "fault.hpp"
 #include "plic.hpp"
 #include "sbi.hpp"
 #include "timer.hpp"
 
 extern "C" void kmain_entry(void* start_info);
+
+namespace astia::proc {
+    /// src/proc/proc.cpp: exits the current thread once a fatal signal or a
+    /// process exit marked it.  Weak: the bring-up image links this boot
+    /// library without the process layer.
+    void terminate_current_if_killed() __attribute__((weak));
+} // namespace astia::proc
+
+namespace {
+    /// Exception-return boundary: a fatal delivery only marks the thread for
+    /// kill, so the exit has to happen before sret resumes the faulting
+    /// instruction.
+    void terminate_if_killed() {
+        if (astia::proc::terminate_current_if_killed != nullptr)
+            astia::proc::terminate_current_if_killed();
+    }
+} // namespace
 extern "C" char __trap_vector[];
 
 extern "C" astia::i64 astia_syscall_dispatch(astia::u64 number, astia::u64 a0,
@@ -330,16 +347,21 @@ extern "C" void riscv32_trap_dispatch(astia::u32 cause, astia::u32 epc, astia::u
 
         astia::arch::riscv32_syscall_return(image, frame, result);
 
+        terminate_if_killed();
+
         return;
     }
 
     // U-mode page faults: let the process layer grow the stack or resolve
     // copy-on-write, then fall back to signal delivery.  sstatus.SPP (bit 8)
     // in the frame tells whether the fault came from user mode.
-    if ((cause & interrupt_bit) == 0 && cause >= 12 && cause <= 15 &&
-        (frame[33] & 0x100) == 0) {
-        if (astia::arch::riscv32::handle_user_fault(cause, tval, frame))
+    if ((cause & interrupt_bit) == 0 &&
+        astia::arch::riscv32::is_user_fault_cause(cause) && (frame[33] & 0x100) == 0) {
+        if (astia::arch::riscv32::handle_user_fault(cause, tval, frame)) {
+            terminate_if_killed();
+
             return;
+        }
     }
 
     ensure_console();
