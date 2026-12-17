@@ -85,11 +85,41 @@ namespace astia::intel8265 {
                           usz& length);
 
     inline constexpr usz phy_db_section_max = 6;
+    inline constexpr usz nvm_section_max    = 8;
 
     struct phy_db_section {
         u16            type = 0;
         span<const u8> data;
     };
+
+    struct nvm_section {
+        u16            type = 0;
+        span<const u8> data;
+    };
+
+    /*
+     * Calibration hand-off, as iwlwifi does it on the 8265:
+     *
+     * The init image is booted first and produces:
+     *  - NVM data (NVM_ACCESS_CMD reads): antenna masks, SKU/regulatory data,
+     *    the PHY configuration value and the MAC address.
+     *  - PHY DB sections (CALIB_RES_NOTIF_PHY_DB): calibration results the
+     *    runtime image re-uploads with PHY_DB_CMD.
+     *  - The default calibration triggers from the firmware's DEF_CALIB TLV.
+     *
+     * The runtime image then consumes:
+     *  - PHY_CONFIGURATION_CMD(phy_cfg, flow_trigger, event_trigger).
+     *  - PHY_DB_CMD(type, data) for each collected section.
+     *  - MAC_CONTEXT/ADD_STA built from the NVM data.
+     *
+     * On this 8265 the warm restart between the two images is parked (the CPU
+     * never leaves reset after it), so the hand-off has to run across two
+     * cold boots: collect in the init boot, persist, then feed the runtime
+     * boot.  The driver's replay_with_engine switch drives mvm_boot_sequence()
+     * through mvm_init_engine and stays off until the command queue can drain
+     * the sequence; the interface sequence beyond it is captured but not yet
+     * replayed.
+     */
 
     /// Data the init image produces and the runtime image consumes: NVM-derived
     /// antenna/PHY values, the calibration triggers, and the PHY DB sections the
@@ -100,9 +130,18 @@ namespace astia::intel8265 {
         u32            calib_event      = 0;
         u32            antenna_valid_tx = 0;
         u32            antenna_valid_rx = 0;
+        nvm_section    nvm[nvm_section_max];
+        usz            nvm_count = 0;
         phy_db_section sections[phy_db_section_max];
         usz            section_count = 0;
     };
+
+    /// Append one NVM section; false when the calibration is full.
+    bool calibration_add_nvm(mvm_calibration& calibration, u16 type, span<const u8> data);
+
+    /// Append one PHY DB section; false when the calibration is full.
+    bool calibration_add_phy_db(mvm_calibration& calibration, u16 type,
+                                span<const u8> data);
 
     /// True when the calibration carries what the runtime init needs.
     bool calibration_complete(const mvm_calibration& calibration);
