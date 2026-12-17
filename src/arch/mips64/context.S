@@ -34,6 +34,7 @@
     .equ CONTEXT_EPC,       0x78
     .equ CONTEXT_CAUSE,     0x80
     .equ CONTEXT_ERROREPC,  0x88
+    .equ CONTEXT_GP,        0x90
 
     .text
     .balign 16
@@ -66,6 +67,7 @@ context_switch:
     sd      $8, CONTEXT_CAUSE($4)
     dmfc0   $8, $30
     sd      $8, CONTEXT_ERROREPC($4)
+    sd      $28, CONTEXT_GP($4)
 
     ld      $16, CONTEXT_S0($5)
     ld      $17, CONTEXT_S1($5)
@@ -93,6 +95,7 @@ context_switch:
     mtc0    $8, $13
     ld      $8, CONTEXT_ERROREPC($5)
     dmtc0   $8, $30
+    ld      $28, CONTEXT_GP($5)
 
     jr      $31
     nop
