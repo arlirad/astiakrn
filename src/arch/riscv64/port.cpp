@@ -261,6 +261,22 @@ namespace astia::arch {
         return true;
     }
 
+    namespace riscv64 {
+        bool handle_user_fault(u64 cause, u64 address, u64* frame) {
+            if (fault_handler != nullptr && fault_handler(address, cause == 15))
+                return true;
+
+            if (fault_signal_handler != nullptr) {
+                auto* interrupt = reinterpret_cast<interrupt_frame*>(frame);
+
+                if (fault_signal_handler(interrupt, address, cause))
+                    return true;
+            }
+
+            return false;
+        }
+    } // namespace riscv64
+
     u64 interrupt_stack_pointer(const interrupt_frame* frame) {
         if (frame == nullptr)
             return 0;
