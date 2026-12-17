@@ -36,13 +36,19 @@ astia_sparc64_trap_table:
 
     .macro PUTHEX reg
     mov   64, %g3
-    sethi %hi(hex_digits), %g4
-    or    %g4, %lo(hex_digits), %g4
 1\@:
     sub   %g3, 4, %g3
     srlx  \reg, %g3, %g5
     and   %g5, 0xf, %g5
-    ldub  [%g4 + %g5], %g5
+    cmp   %g5, 10
+    bl,pn %xcc, 2\@
+    nop
+    add   %g5, 0x57, %g5
+    ba    3\@
+    nop
+2\@:
+    add   %g5, 0x30, %g5
+3\@:
     PUTC  %g5
     brgz  %g3, 1\@b
     nop
@@ -508,10 +514,6 @@ tick_irq:
     wr    %g6, %tick_cmpr
 
     retry
-
-    .section .rodata, "a"
-hex_digits:
-    .asciz "0123456789abcdef"
 
     .section .data, "aw"
     .balign 8
