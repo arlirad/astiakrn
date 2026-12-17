@@ -21,6 +21,8 @@ namespace astia::arch {
         constexpr u64 segment_size = 0x10000000;
         constexpr u64 segment_mask = ~(segment_size - 1);
 
+        constexpr u64 h_remove    = 0x01;
+        constexpr u64 h_protect   = 0x04;
         constexpr u64 h_enter     = 0x08;
         constexpr u64 h_success   = 0;
         constexpr u64 h_pteg_full = static_cast<u64>(-6);
@@ -31,6 +33,7 @@ namespace astia::arch {
         constexpr u64 hpte_r_rpn_mask  = 0x0ffffffffffff000;
         constexpr u64 hpte_r_n         = 0x0000000000000004;
         constexpr u64 hpte_r_pp        = 0x0000000000000003;
+        constexpr u64 hpte_r_wimg      = 0x0000000000000078;
 
         constexpr u64 hpte_r_m = 0x0000000000000010;
         constexpr u64 hpte_r_c = 0x0000000000000080;
@@ -177,7 +180,8 @@ namespace astia::arch {
             return status == h_success;
         }
 
-        bool find_hpte(const root_table& root, u64 virt, u64& hpte_v, u64& hpte_r) {
+        bool find_hpte(const root_table& root, u64 virt, u64& hpte_v, u64& hpte_r,
+                       u64* hpte_index = nullptr) {
             const segment* value = find_segment(root, virt & segment_mask);
 
             if (value == nullptr || htab_bits == 0)
@@ -209,6 +213,9 @@ namespace astia::arch {
 
                         hpte_v = candidate_v;
                         hpte_r = candidate_r;
+
+                        if (hpte_index != nullptr)
+                            *hpte_index = base_group + chunk * 4 + slot;
 
                         return true;
                     }
@@ -431,19 +438,53 @@ namespace astia::arch {
     }
 
     bool page_map::unmap(vaddr_t virt) {
-        (void) virt;
+        if (_root == 0 || htab_bits == 0 ||
+            (virt & (astia::mm::page_size - 1)) != 0)
+            return false;
 
-        // H_REMOVE is not implemented yet: nothing in the phase-1 init path
-        // unmaps heap or image pages.
-        return false;
+        interrupt_spinlock_guard guard(global_lock);
+
+        u64 hpte_v     = 0;
+        u64 hpte_r     = 0;
+        u64 hpte_index = 0;
+
+        if (!find_hpte(*root_of(*this), virt, hpte_v, hpte_r, &hpte_index))
+            return false;
+
+        const u64 status = ppc64::hypercall(h_remove, hpte_index, 0, 0, 0);
+
+        if (status != h_success)
+            last_hash_status = status;
+
+        return status == h_success;
     }
 
     bool page_map::protect_4k(vaddr_t virt, page_flags flags) {
-        (void) virt;
-        (void) flags;
+        if (_root == 0 || htab_bits == 0 ||
+            (virt & (astia::mm::page_size - 1)) != 0)
+            return false;
 
-        // H_PROTECT follows with the user-address-space work.
-        return false;
+        interrupt_spinlock_guard guard(global_lock);
+
+        u64 hpte_v     = 0;
+        u64 hpte_r     = 0;
+        u64 hpte_index = 0;
+
+        if (!find_hpte(*root_of(*this), virt, hpte_v, hpte_r, &hpte_index))
+            return false;
+
+        // Keep the RPN, M and the referenced/changed bits; replace only the
+        // protection fields (WIMG, N and PP).
+        const u64 new_r = (hpte_r & ~(hpte_r_wimg | hpte_r_n | hpte_r_pp)) |
+                          (hpte_r_for(0, flags) &
+                           (hpte_r_wimg | hpte_r_n | hpte_r_pp));
+
+        const u64 status = ppc64::hypercall(h_protect, hpte_index, new_r, 0, 0);
+
+        if (status != h_success)
+            last_hash_status = status;
+
+        return status == h_success;
     }
 
     paddr_t page_map::translate(vaddr_t virt) const {
