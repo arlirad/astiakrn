@@ -238,6 +238,7 @@ namespace astia::arch {
 
         psr &= ~sparc_cpu::psr_pil_mask;
         psr &= ~0x40u; // PS = 0: RETT returns to user mode.
+        psr &= ~0x20u; // ET = 0: the user trampoline RETTs with traps off.
         psr = (psr & ~0x1fu) | ((user_window + 7) & 7u);
 
         const u32 trampoline = reinterpret_cast<u32>(&astia_sparc_user_entry);
@@ -467,6 +468,7 @@ namespace astia::arch {
 
         void start_periodic_timer(u32 interval_ms) {
             tick_interval_ms = interval_ms;
+
             astia::plat::sparc_sun4m::intc::disable(
                 astia::plat::sparc_sun4m::interrupt_master_base, 0x7fffffffu);
             astia::plat::sparc_sun4m::intc::set_target_cpu(
