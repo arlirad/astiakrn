@@ -25,7 +25,11 @@ namespace astia::arch {
 
     namespace riscv32 {
         bool handle_user_fault(u32 cause, u32 address, u32* frame) {
-            if (fault_handler != nullptr && fault_handler(address, cause == 15))
+            // The resolver repairs memory faults only; other U-mode
+            // exceptions (illegal instruction, breakpoint, misaligned
+            // access) go straight to the signal path.
+            if (is_user_fault_cause(cause) && fault_handler != nullptr &&
+                fault_handler(address, cause == 15))
                 return true;
 
             if (fault_signal_handler != nullptr) {
