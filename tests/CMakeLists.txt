@@ -2716,80 +2716,26 @@ if (ARCH STREQUAL "x86_64")
         # Prefer the standalone Clang sysroot so this image cannot silently
         # depend on the host compiler's headers or libgcc.
         find_program(ASTIA_CLANG clang)
-        astia_add_compile_command(${_fix_dir}/crt0.o
-                COMMAND ${CMAKE_C_COMPILER} -c -ffreestanding -fPIE -fno-builtin
-                -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone
-                -o ${_fix_dir}/crt0.o ${CMAKE_CURRENT_SOURCE_DIR}/crt0.S
-                DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/crt0.S
-                COMMENT "Compiling userspace CRT0 fixture")
-        add_custom_target(astia_userspace_crt0
-                DEPENDS ${_fix_dir}/crt0.o)
         if (ASTIA_CROSS_USERSPACE AND ASTIA_CLANG)
             set(_cross_dir ${_fix_dir}/clang)
-            set(_cross_libc_sources ${_astia_libc_abs_sources})
-            file(GLOB _cross_abi_headers CONFIGURE_DEPENDS
-                    ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/api/*.h)
-            file(GLOB_RECURSE _cross_libc_headers CONFIGURE_DEPENDS
-                    ${ASTIA_KERNEL_SOURCE_DIR}/../libc/include/*.h
-                    ${ASTIA_KERNEL_SOURCE_DIR}/../libc/src/*.h
-                    ${ASTIA_KERNEL_SOURCE_DIR}/../libc/src/*.inc)
-            add_custom_command(
-                    OUTPUT ${_cross_dir}/image/init_libc
-                    BYPRODUCTS ${_cross_dir}/image/libc.so
-                    COMMAND ${CMAKE_COMMAND} -E env
-                    ASTIA_CROSS_BUILD=${_cross_dir}
-                    ASTIA_SYSROOT=${_cross_dir}/sysroot
-                    CLANG=${ASTIA_CLANG}
-                    ${ASTIA_KERNEL_SOURCE_DIR}/../toolchain/build-init-libc.sh
-                    DEPENDS
-                    ${ASTIA_KERNEL_SOURCE_DIR}/../toolchain/build-init-libc.sh
-                    ${ASTIA_KERNEL_SOURCE_DIR}/../toolchain/astia-x86_64-clang.cmake
-                    ${CMAKE_CURRENT_SOURCE_DIR}/crt0.S
-                    ${CMAKE_CURRENT_SOURCE_DIR}/init_libc.c
-                    ${_cross_libc_sources}
-                    ${ASTIA_KERNEL_SOURCE_DIR}/../libc/CMakeLists.txt
-                    ${_cross_abi_headers}
-                    ${_cross_libc_headers}
-                    COMMENT "Cross-building libc-backed userspace image init_libc"
-            )
-            add_custom_target(astia_cross_libc_fixture
-                    DEPENDS ${_cross_dir}/image/init_libc)
             set(_libc_shared_target astia_cross_libc_fixture)
             set(_init_libc_image ${_cross_dir}/image/init_libc)
+            set(_init_libc_target astia_cross_libc_fixture)
             set(_libc_shared_so ${_cross_dir}/image/libc.so)
         else ()
-            astia_add_compile_command(${_fix_dir}/init_libc_main.o
-                    COMMAND ${CMAKE_C_COMPILER} -c -fPIE -ffreestanding
-                    -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone
-                    -fno-builtin -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
-                    -I${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
-                    -o ${_fix_dir}/init_libc_main.o
-                    ${CMAKE_CURRENT_SOURCE_DIR}/init_libc.c
-                    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/init_libc.c
-                    COMMENT "Compiling libc-backed userspace image init_libc")
-            add_custom_command(
-                    OUTPUT ${_fix_dir}/init_libc
-                    COMMAND ${CMAKE_C_COMPILER} -nostdlib -pie -Wl,-e,_start
-                    -Wl,--dynamic-linker=/lib/ld.astia.so
-                    -Wl,-rpath-link,${_fix_dir} -lgcc
-                    -o ${_fix_dir}/init_libc ${_fix_dir}/crt0.o
-                    ${_fix_dir}/init_libc_main.o ${_libc_shared_so}
-                    DEPENDS ${_fix_dir}/crt0.o ${_fix_dir}/init_libc_main.o
-                    ${CMAKE_CURRENT_SOURCE_DIR}/crt0.S
-                    ${CMAKE_CURRENT_SOURCE_DIR}/init_libc.c
-                    astia_userspace_libc_shared
-                    COMMENT "Linking libc-backed userspace image init_libc"
-            )
-            add_custom_target(astia_init_libc
-                    DEPENDS ${_fix_dir}/init_libc)
             set(_libc_shared_target astia_userspace_libc_shared)
             set(_init_libc_image ${_fix_dir}/init_libc)
+            set(_init_libc_target astia_init_libc)
         endif ()
 
-    # The initrd recipes copy this artifact into their staging trees, so they
-    # must depend on the generated file: a custom target in DEPENDS is only an
-    # order-only dependency and leaves the archive stale after a rebuild.
-    set(_init_libc_dep ${_init_libc_image})
+        # The ring-3 fixture commands live in their own subdirectory.  A custom
+        # command OUTPUT is copied into every consumer target in the SAME
+        # directory, and the Unix Makefiles generator drives each target with
+        # its own recursive make, so parallel builds linked init_libc
+        # concurrently (astiakrn#397).  Consumers keep the file in DEPENDS for
+        # timestamp tracking and add the producing target for ordering.
+        add_subdirectory(userspace)
+        set(_init_libc_dep ${_init_libc_image} ${_init_libc_target})
 
     # The exec long-path test runs a fixture from an absolute path well past
     # the old 256-byte staging buffer.  Two 130-byte components keep the path
