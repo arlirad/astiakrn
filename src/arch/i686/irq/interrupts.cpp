@@ -2,6 +2,13 @@
 
 #include <astia/arch/x86/descriptor.hpp>
 
+namespace astia::proc {
+    /// src/proc/proc.cpp: exits the current thread when a signal marked it.
+    /// Weak: the bring-up image links this arch library without the process
+    /// layer.
+    void terminate_current_if_killed() __attribute__((weak));
+}
+
 namespace astia::arch::i686::interrupts {
     namespace {
         struct [[gnu::packed]] idt_entry {
@@ -329,6 +336,16 @@ namespace astia::arch {
 
         frame->eip = static_cast<u32>(handler);
         frame->esp = static_cast<u32>(stack);
+    }
+
+    extern "C" void astia_i686_interrupt_user_return(interrupt_frame* frame) {
+        // The exception path queues a fatal signal's termination but has no
+        // syscall exit hook to run it (issue #407): returning to ring 3 would
+        // retry the faulting instruction forever.  Terminate here instead,
+        // exactly like the x86_64 reference's astia_interrupt_user_return.
+        if (frame != nullptr && (frame->cs & 3u) != 0 &&
+            astia::proc::terminate_current_if_killed != nullptr)
+            astia::proc::terminate_current_if_killed();
     }
 } // namespace astia::arch
 
