@@ -150,20 +150,10 @@ extern "C" void astia_i686_interrupt_dispatch(astia::arch::i686::interrupt_frame
     }
 
     if (frame->vector == 0x80) {
-        console.write("syscall: nr=0x");
-        console.write_hex(frame->eax, 8);
-        console.write(" cs=0x");
-        console.write_hex(frame->cs, 4);
-        console.write_line("");
-
         astia::arch::syscall_return image{};
         const astia::i64            result =
             astia_syscall_dispatch(frame->eax, frame->ebx, frame->ecx, frame->edx,
                                    frame->esi, frame->edi, frame->ebp, &image);
-
-        console.write("syscall: ret=0x");
-        console.write_hex(static_cast<astia::u32>(result), 8);
-        console.write_line("");
 
         frame->eax = static_cast<astia::u32>(result);
 
