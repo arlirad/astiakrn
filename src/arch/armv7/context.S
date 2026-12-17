@@ -48,7 +48,7 @@ armv7_context_kernel_bootstrap:
 .global armv7_context_user_bootstrap
 .type armv7_context_user_bootstrap, %function
 armv7_context_user_bootstrap:
-    mcr p15, 0, r6, c13, c0, 2       /* TPIDRURW = thread pointer */
+    mcr p15, 0, r6, c13, c0, 3       /* TPIDRURO = user thread pointer */
     cps #0x1f
     mov sp, r5
     cps #0x13
