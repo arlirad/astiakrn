@@ -324,11 +324,23 @@ namespace astia::elf::loader {
             const usz count = sh.sh_size / sizeof(elf64_rela);
 
             for (usz k = 0; k < count; ++k) {
+                // Relocation encodings overlap between architectures
+                // (R_RISCV_32 == R_X86_64_64 == 1), so every case is guarded
+                // by the native architecture: the audit only ever sees a
+                // module for the machine it is built for.
                 switch (r_type(rela[k].r_info)) {
+#if defined(__x86_64__)
                 case r_x86_64_none:
                 case r_x86_64_64:
                 case r_x86_64_pc32:
                 case r_x86_64_plt32:
+                    break;
+                case r_x86_64_32:
+                case r_x86_64_32s:
+                    return detail::note(diagnostic,
+                                        relocatable_problem::incompatible_code_model);
+#endif
+#if defined(__aarch64__)
                 case r_aarch64_none:
                 case r_aarch64_abs64:
                 case r_aarch64_prel64:
@@ -342,8 +354,13 @@ namespace astia::elf::loader {
                 case r_aarch64_call26:
                 case r_aarch64_jump26:
                     break;
+                case r_aarch64_abs32:
+                    return detail::note(diagnostic,
+                                        relocatable_problem::incompatible_code_model);
+#endif
 #if defined(__riscv)
-                // R_RISCV_64 (2) shares the already-allowed x86_64 PC32 slot.
+                case r_riscv_none:
+                case r_riscv_64:
                 case r_riscv_branch:
                 case r_riscv_jal:
                 case r_riscv_call:
@@ -352,14 +369,13 @@ namespace astia::elf::loader {
                 case r_riscv_pcrel_lo12_i:
                 case r_riscv_rvc_branch:
                 case r_riscv_rvc_jump:
+                case r_riscv_align:
                 case r_riscv_relax:
                     break;
-#endif
-                case r_x86_64_32:
-                case r_x86_64_32s:
-                case r_aarch64_abs32:
+                case r_riscv_32:
                     return detail::note(diagnostic,
                                         relocatable_problem::incompatible_code_model);
+#endif
                 default:
                     if (diagnostic != nullptr)
                         diagnostic->observed = r_type(rela[k].r_info);
