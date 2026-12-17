@@ -33,6 +33,11 @@ namespace astia::intel8265 {
 
     inline constexpr usz phy_db_header_bytes = 4;
 
+    inline constexpr usz sf_cfg_cmd_bytes = 92;
+
+    /// Smart-fifo configuration captured from iwlwifi on the same 8265.
+    span<const u8> default_sf_cfg();
+
     inline constexpr usz tx_ant_cmd_bytes        = 4;
     inline constexpr usz phy_cfg_cmd_bytes       = 12;
     inline constexpr usz mcc_update_cmd_bytes    = 28;

@@ -404,6 +404,13 @@ int main() {
     check(command[36] == 0x34 && command[37] == 0x12, "ADD_STA assoc id");
     check(command[40] == 0x01 && command[43] == 0x80, "ADD_STA tfd queue mask");
 
+    const span<const u8> sf_cfg = default_sf_cfg();
+
+    check(sf_cfg.size() == sf_cfg_cmd_bytes, "SF config has the captured size");
+    check(sf_cfg[0] == 0x03 && sf_cfg[4] == 0x00 && sf_cfg[5] == 0x10,
+          "SF config header");
+    check(sf_cfg[12] == 0x40 && sf_cfg[15] == 0x00, "SF config watermark");
+
     if (failures != 0) {
         std::printf("%d failure(s)\n", failures);
 
