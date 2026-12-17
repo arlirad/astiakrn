@@ -125,6 +125,13 @@ __ppc64_dec_state:
     .type __ppc64_syscall_entry, @function
 __ppc64_syscall_entry:
     mr 12, 1
+    /* The sc exception leaves MSR[IR|DR] clear, but the running thread's
+       kernel stack is a translated heap address.  The entry code itself is
+       in the identity-mapped low segment, so re-enable translation first. */
+    mfmsr 11
+    ori 11, 11, 0x30 /* MSR[IR] | MSR[DR] in the low half of the 64-bit MSR. */
+    mtmsrd 11
+    isync
     lis 11, __ppc64_syscall_stack_top@h
     ori 11, 11, __ppc64_syscall_stack_top@l
     ld 11, 0(11)

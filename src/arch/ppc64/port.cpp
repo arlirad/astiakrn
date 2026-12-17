@@ -18,6 +18,9 @@
 
 #include "context.hpp"
 
+// Published for the assembly 0xC00 syscall entry, which cannot walk per_cpu.
+extern "C" astia::u64 __ppc64_syscall_stack_top;
+
 namespace astia::arch {
     namespace {
         constexpr u32 max_cpus = platform::max_cpu_count;
@@ -166,6 +169,10 @@ namespace astia::arch {
 
     void cpu::set_kernel_stack(u64 stack_top) {
         local().kernel_stack_top = stack_top;
+
+        // The 0xC00 syscall entry is assembly and cannot walk per_cpu: publish
+        // the running thread's kernel stack top where it loads it from.
+        __ppc64_syscall_stack_top = stack_top;
     }
 
     void cpu::interrupt_enter() {
