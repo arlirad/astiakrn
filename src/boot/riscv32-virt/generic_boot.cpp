@@ -8,6 +8,7 @@
 #include <astia/hw/uart16550.hpp>
 #include <astia/mm/memory_map.hpp>
 
+#include "../arch/riscv32/fault.hpp"
 #include "board.hpp"
 #include "boot_state.hpp"
 #include "csr.hpp"
@@ -330,6 +331,15 @@ extern "C" void riscv32_trap_dispatch(astia::u32 cause, astia::u32 epc, astia::u
         astia::arch::riscv32_syscall_return(image, frame, result);
 
         return;
+    }
+
+    // U-mode page faults: let the process layer grow the stack or resolve
+    // copy-on-write, then fall back to signal delivery.  sstatus.SPP (bit 8)
+    // in the frame tells whether the fault came from user mode.
+    if ((cause & interrupt_bit) == 0 && cause >= 12 && cause <= 15 &&
+        (frame[33] & 0x100) == 0) {
+        if (astia::arch::riscv32::handle_user_fault(cause, tval, frame))
+            return;
     }
 
     ensure_console();
