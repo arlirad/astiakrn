@@ -180,7 +180,11 @@ namespace astia::mm {
         usz               _zone_count     = 0;
         unsigned          _max_order      = 0;
         atomic<u64>       _free_count{0};
-        bool              _ready = false;
+        /// Free blocks per order.  A scan for an empty order would otherwise
+        /// walk its whole bitmap before falling through to a split, which on
+        /// a large address space costs more than the allocation it serves.
+        atomic<u64> _order_free[max_orders]{};
+        bool        _ready = false;
     };
 
     /// The kernel's single physical frame allocator.
