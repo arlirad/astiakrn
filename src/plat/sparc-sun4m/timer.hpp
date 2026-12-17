@@ -17,6 +17,11 @@ namespace astia::plat::sparc_sun4m::timer {
     /// Mask kept by the limit register (bit 31 is the "reached" flag).
     inline constexpr u32 limit_mask = 0x7fffffff;
 
+    /// Periodic system-timer interval programmed by the boot step (and the
+    /// stage proof) and assumed by the arch timer accounting.  One place so
+    /// the programming and tick-to-nanoseconds conversion cannot disagree.
+    inline constexpr u32 interrupt_interval_ms = 10;
+
     /// Program the limit from a page-aligned base.  The register is 31 bits
     /// with the low nine bits fixed at zero.
     void set_limit(u32 base, u32 limit);

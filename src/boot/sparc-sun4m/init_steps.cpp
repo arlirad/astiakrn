@@ -21,7 +21,8 @@ namespace astia::boot::sparc::sun4m::early {
         constexpr astia::u64 heap_base  = 0x72000000;
         constexpr astia::usz heap_bytes = 32 * 1024 * 1024;
 
-        constexpr astia::u32 timer_interval_ms = 10;
+        constexpr astia::u32 timer_interval_ms =
+            astia::plat::sparc_sun4m::timer::interrupt_interval_ms;
 
         /// Heap backing pages are freshly allocated frames mapped into the
         /// identity page map at their physical address.

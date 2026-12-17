@@ -10,8 +10,8 @@ namespace astia::boot::sparc::sun4m::irq {
     namespace {
         namespace platform = astia::plat::sparc_sun4m;
 
-        // 10 ms at one 500 ns counter period.
-        constexpr u32 timer_interval_ms = 10;
+        // The boot step and the arch timer share one interval constant.
+        constexpr u32 timer_interval_ms = platform::timer::interrupt_interval_ms;
         constexpr u32 cpu_timer_pil     = 14;
 
         volatile u32 delivered = 0;
