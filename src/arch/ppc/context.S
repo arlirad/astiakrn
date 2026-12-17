@@ -81,6 +81,7 @@ context_switch:
     lwz %r13, CONTEXT_TLS(%r4)
     lwz %r0, CONTEXT_MSR(%r4)
     mtmsr %r0
+    isync
     blr
 .size context_switch, . - context_switch
 

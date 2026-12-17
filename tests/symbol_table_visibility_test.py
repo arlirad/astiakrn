@@ -114,7 +114,7 @@ def main():
         assert result.returncode != 0
         assert "section is too small" in result.stderr
         assert str(total_size) in result.stderr, result.stderr
-        assert "virt-x86_64.ld" in result.stderr, result.stderr
+        assert "linker script" in result.stderr, result.stderr
 
         exact = root / "exact.elf"
         corrupted = bytearray(data)
