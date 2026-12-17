@@ -48,13 +48,29 @@ namespace astia::arch::armv7::gicv2 {
     /// visible depends on the security state of the GIC the guest runs on.
     void set_group(u32 irq, bool group_one);
 
+    /// True when the distributor implements the Security extensions
+    /// (GICD_TYPER.SecurityExtn).  The port then runs Non-secure and uses
+    /// Group 1 SGIs; without them there is a single security state and the
+    /// Group 0 path is the working one.
+    bool security_extensions();
+
     /// Send SGI `irq` to every CPU interface selected by `targets` (bit n is
-    /// CPU interface n).  Uses the target-list form of GICD_SGIR.
+    /// CPU interface n).  Uses the target-list form of GICD_SGIR, with NSATT
+    /// set exactly when the GIC has Security extensions (a Non-secure sender
+    /// then signals a Group 1 SGI).
     void send_sgi(u32 irq, u8 targets);
 
-    /// Acknowledge the highest pending interrupt, or `spurious_irq`.
+    /// The INTID field of a GICC_IAR image.
+    constexpr u32 intid(u32 iar) {
+        return iar & 0x3ff;
+    }
+
+    /// Acknowledge the highest pending interrupt.  Returns the raw GICC_IAR
+    /// image (INTID plus CPUID); hand it back to end() unchanged.
     u32 acknowledge();
 
-    /// Signal end of interrupt processing for an acknowledged ID.
-    void end(u32 irq);
+    /// Signal end of interrupt processing for an acknowledged IAR image.
+    /// GICC_EOIR must receive the same value GICC_IAR returned, CPUID
+    /// included, or a conforming GIC may not deactivate the interrupt.
+    void end(u32 iar);
 } // namespace astia::arch::armv7::gicv2

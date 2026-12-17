@@ -14,4 +14,15 @@ namespace astia::arch::armv7::smp {
 
     /// True once the boot CPU published every online CPU's scheduler state.
     bool scheduler_ready();
+
+    /// Reschedule SGIs taken by the CPU with logical index `index`.
+    u32 ipi_count(u32 index);
+
+    /// Whether the CPU with logical index `index` has reported online.
+    bool cpu_online(u32 index);
+
+    /// Record whether the IRQ being dispatched interrupted user mode, so
+    /// the timer tick can split CPU accounting.
+    void note_irq_context(bool from_user);
+    bool irq_from_user();
 } // namespace astia::arch::armv7::smp

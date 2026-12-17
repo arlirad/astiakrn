@@ -39,6 +39,30 @@ namespace astia::boot::armv7::fdt {
             return equal_bytes(reinterpret_cast<const u8*>(name), base_length, text);
         }
 
+        /// True for a direct child of /cpus ("/cpus/cpu@N"): the CPU nodes
+        /// only, not cpu-map entries or other nodes that happen to share the
+        /// base name.
+        [[nodiscard]] bool path_is_cpu_child(const char* path) {
+            const char* prefix = "/cpus/";
+
+            while (*prefix != '\0') {
+                if (*path++ != *prefix++)
+                    return false;
+            }
+
+            if (*path == '\0')
+                return false;
+
+            while (*path != '\0') {
+                if (*path == '/')
+                    return false;
+
+                ++path;
+            }
+
+            return true;
+        }
+
         /// Copy a NUL-terminated path into `destination`, failing instead of
         /// leaving it unterminated when it does not fit.
         [[nodiscard]] bool copy_path(const char* source, char* destination,
@@ -103,6 +127,7 @@ namespace astia::boot::armv7::fdt {
             bool      is_chosen         = false;
             bool      is_cpu            = false;
             bool      is_psci           = false;
+            bool      disabled          = false;
             const u8* reg               = nullptr;
             u32       reg_length        = 0;
             bool      enable_psci       = false;
@@ -128,8 +153,9 @@ namespace astia::boot::armv7::fdt {
 
                 states_[value.depth]           = node_state{};
                 states_[value.depth].is_chosen = base_name_is(value.name, "chosen");
-                states_[value.depth].is_cpu =
-                    value.depth != 0 && base_name_is(value.name, "cpu");
+                states_[value.depth].is_cpu    = value.depth != 0 &&
+                                              path_is_cpu_child(value.path) &&
+                                              base_name_is(value.name, "cpu");
                 states_[value.depth].is_psci = equal_text(value.path, "/psci");
                 current_depth_               = value.depth;
 
@@ -176,6 +202,21 @@ namespace astia::boot::armv7::fdt {
 
                     state.has_enable_method = true;
                     state.enable_psci       = equal_text(method, "psci");
+
+                    return true;
+                }
+
+                if (state.is_cpu && equal_text(value.name, "status")) {
+                    char status[16]{};
+
+                    if (!read_string(value.value, value.length, status, sizeof status)) {
+                        status_ = error::bad_string;
+
+                        return false;
+                    }
+
+                    state.disabled =
+                        !(equal_text(status, "okay") || equal_text(status, "ok"));
 
                     return true;
                 }
@@ -280,6 +321,11 @@ namespace astia::boot::armv7::fdt {
             bool end_node(const astia::boot::fdt::node& value) override {
                 const node_state& state = states_[value.depth];
 
+                // A /psci node without an explicit method keeps the HVC
+                // default: QEMU virt uses HVC whenever EL2 is provided.
+                if (state.is_psci && !info_.psci.present)
+                    info_.psci.present = true;
+
                 if (base_name_is(value.name, "memory"))
                     return finish_memory(state, value);
 
@@ -370,17 +416,17 @@ namespace astia::boot::armv7::fdt {
                             const astia::boot::fdt::node& value) {
                 const u32 cells = value.address_cells == 0 ? 1 : value.address_cells;
 
-                if (state.reg == nullptr || state.reg_length < cells * 4)
+                if (state.disabled || state.reg == nullptr ||
+                    state.reg_length < cells * 4)
                     return true;
 
                 if (state.has_enable_method && !state.enable_psci)
                     return true;
 
-                if (info_.cpu_count >= virt::max_cpus) {
-                    status_ = error::too_many_regions;
-
-                    return false;
-                }
+                // GICv2 tops out at eight CPU interfaces; a larger tree is
+                // clamped rather than rejected.
+                if (info_.cpu_count >= virt::max_cpus)
+                    return true;
 
                 info_.cpus[info_.cpu_count++] = {
                     astia::core::be<u32>::load(state.reg + (cells - 1) * 4)};

@@ -51,6 +51,11 @@ namespace astia::arch {
             u64                kernel_stack_top = 0;
             /// GICv2 target-list bit of this CPU (CPU interface number).
             u32 gic_target = 0;
+            /// Reschedule SGIs taken by this CPU; a bring-up probe reads it
+            /// to prove the IPI path works before the scheduler relies on it.
+            astia::atomic<u32> ipi_count{0};
+            /// Whether the IRQ being dispatched interrupted user mode.
+            volatile bool irq_from_user = false;
         };
 
         per_cpu cpus[max_cpus]{};
@@ -75,11 +80,7 @@ namespace astia::arch {
         void timer_interrupt() {
             (void) astia::arch::armv7::timer::arm(
                 timer_interval_ticks.load(memory_order::acquire));
-            astia::arch::armv7::timer::notify_timer_tick(false);
-        }
-
-        void reschedule_interrupt() {
-            astia::arch::cpu::request_local_reschedule();
+            astia::arch::armv7::timer::notify_timer_tick(armv7::smp::irq_from_user());
         }
 
         // TPIDRPRW is the privileged-only register: the kernel keeps its
@@ -92,8 +93,23 @@ namespace astia::arch {
             return value < max_cpus ? value : 0;
         }
 
+        /// MPIDR affinity field of the calling CPU (U and reserved bits
+        /// dropped).  The device tree's CPU `reg` values use the same form.
+        [[nodiscard]] u32 current_affinity() {
+            u32 value = 0;
+
+            __asm__ volatile("mrc p15, 0, %0, c0, c0, 5" : "=r"(value));
+
+            return value & 0x00ffffffu;
+        }
+
         per_cpu& local() {
             return cpus[cpu_index()];
+        }
+
+        void reschedule_interrupt() {
+            local().ipi_count.add_fetch(1, memory_order::acq_rel);
+            astia::arch::cpu::request_local_reschedule();
         }
     } // namespace
 
@@ -103,7 +119,10 @@ namespace astia::arch {
             if (index >= max_cpus)
                 return false;
 
-            const u32 target = 1u << (mpidr & 0x7u);
+            // GICv2 target-list bit n selects CPU interface n; on the QEMU
+            // virt machine that number is MPIDR.Aff0, so the affinity field
+            // is the only platform-specific part of the derivation.
+            const u32 target = 1u << ((mpidr & 0x00ffffffu) & 0x7u);
 
             cpus[index].gic_target = target;
 
@@ -111,7 +130,11 @@ namespace astia::arch {
             // boot CPU's writes do not configure a secondary's interface.
             const u32 sgi = armv7::gicv2::reschedule_sgi;
 
-            armv7::gicv2::set_group(sgi, false);
+            // The port runs Non-secure.  On a GIC with Security extensions
+            // the firmware owns private-IRQ grouping, so this write may be
+            // ignored; the SGI is sent with NSATT matching Group 1 there.
+            // With a single security state Group 0 is the working path.
+            armv7::gicv2::set_group(sgi, armv7::gicv2::security_extensions());
             armv7::gicv2::set_priority(sgi, 0xa0);
             armv7::gicv2::set_target(sgi, static_cast<u8>(target));
             armv7::gicv2::enable_interrupt(sgi);
@@ -124,8 +147,9 @@ namespace astia::arch {
             const u32 target = cpus[index].gic_target;
             const u32 ppi    = armv7::gicv2::timer_irq;
 
-            // QEMU's Non-secure view only delivers group-0 PPIs to IRQ on
-            // this machine, so the timer stays in group 0.
+            // The timer stays in Group 0: with GICC_CTLR.FIQEn clear the
+            // interface signals Group 0 on IRQ, which is the vector the port
+            // services.  Group bits are ignored on the default QEMU virt GIC.
             armv7::gicv2::set_group(ppi, false);
             armv7::gicv2::set_priority(ppi, 0xa0);
             armv7::gicv2::set_target(ppi, static_cast<u8>(target));
@@ -138,6 +162,24 @@ namespace astia::arch {
 
         bool scheduler_ready() {
             return scheduler_online.load(memory_order::acquire) != 0;
+        }
+
+        u32 ipi_count(u32 index) {
+            return index < max_cpus ? cpus[index].ipi_count.load(memory_order::acquire)
+                                    : 0;
+        }
+
+        bool cpu_online(u32 index) {
+            return index < max_cpus &&
+                   (online_bits.load(memory_order::acquire) & (1u << index)) != 0;
+        }
+
+        void note_irq_context(bool from_user) {
+            local().irq_from_user = from_user;
+        }
+
+        bool irq_from_user() {
+            return local().irq_from_user;
         }
     } // namespace armv7::smp
 
@@ -173,7 +215,7 @@ namespace astia::arch {
         self.reschedule_pending.store(0, memory_order::release);
 
         if (cpus[0].gic_target == 0)
-            cpus[0].gic_target = 1;
+            cpus[0].gic_target = 1u << (current_affinity() & 0x7u);
 
         cpu::note_online(0);
 
@@ -379,7 +421,7 @@ namespace astia::arch {
 
         // The boot CPU configures its own banked lines and starts the tick;
         // every secondary repeats this for itself in its entry path.
-        if (!armv7::smp::configure_local_interrupts(0, 0))
+        if (!armv7::smp::configure_local_interrupts(0, current_affinity()))
             return false;
 
         return armv7::smp::arm_local_timer();

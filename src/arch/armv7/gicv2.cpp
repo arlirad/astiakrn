@@ -5,6 +5,7 @@
 namespace astia::arch::armv7::gicv2 {
     namespace {
         constexpr u32 distributor_control  = 0x000;
+        constexpr u32 distributor_type     = 0x004;
         constexpr u32 distributor_group    = 0x080;
         constexpr u32 distributor_enable   = 0x100;
         constexpr u32 distributor_priority = 0x400;
@@ -23,14 +24,14 @@ namespace astia::arch::armv7::gicv2 {
         constexpr u32 priority_mask_all = 0xf0;
         constexpr u32 binary_point_1bit = 3;
 
-        constexpr u32 irq_id_mask = 0x3ff;
-
         /// The distributor is set up once by the boot CPU, but every core
         /// reads it afterwards; atomics keep that publication defined.
         astia::atomic<u32> distributor{0};
         /// The CPU interface base is the same address on every core (the
         /// registers are banked), yet each core stores it for itself.
         astia::atomic<u32> interface{0};
+        /// GICD_TYPER.SecurityExtn, latched with the distributor setup.
+        astia::atomic<u32> has_security_extensions{0};
 
         [[nodiscard]] volatile u32& word(u32 base, u32 offset) {
             return *reinterpret_cast<volatile u32*>(static_cast<usz>(base) + offset);
@@ -43,9 +44,18 @@ namespace astia::arch::armv7::gicv2 {
 
         distributor.store(distributor_base, astia::memory_order::release);
 
+        // Latch the security state before any group decision is made.
+        const u32 type = word(distributor_base, distributor_type);
+
+        has_security_extensions.store((type >> 10) & 1u, astia::memory_order::release);
+
         word(distributor_base, distributor_control) = control_enable | group1_enable;
 
         return true;
+    }
+
+    bool security_extensions() {
+        return has_security_extensions.load(astia::memory_order::acquire) != 0;
     }
 
     bool initialize_cpu_interface(u32 cpu_interface_base) {
@@ -133,7 +143,12 @@ namespace astia::arch::armv7::gicv2 {
         // Make the caller's prior stores visible before the IPI is issued.
         __asm__ volatile("dsb" ::: "memory");
 
-        word(base, distributor_sgi) = (irq & 0xfu) | (static_cast<u32>(targets) << 16);
+        // NSATT (bit 15): a Non-secure sender signals a Group 1 SGI.  It only
+        // has meaning when the GIC implements the Security extensions.
+        const u32 nsatt = security_extensions() ? (1u << 15) : 0;
+
+        word(base, distributor_sgi) =
+            (irq & 0xfu) | nsatt | (static_cast<u32>(targets) << 16);
     }
 
     u32 acknowledge() {
@@ -141,14 +156,14 @@ namespace astia::arch::armv7::gicv2 {
         if (base == 0)
             return spurious_irq;
 
-        return word(base, cpu_acknowledge) & irq_id_mask;
+        return word(base, cpu_acknowledge);
     }
 
-    void end(u32 irq) {
+    void end(u32 iar) {
         const u32 base = interface.load(astia::memory_order::acquire);
         if (base == 0)
             return;
 
-        word(base, cpu_end) = irq;
+        word(base, cpu_end) = iar;
     }
 } // namespace astia::arch::armv7::gicv2
