@@ -14,6 +14,7 @@
  */
 
 #include "trap_frame_defs.h"
+#include "tsb_defs.h"
 
     .section .vectors, "ax"
     .balign 32768
@@ -313,7 +314,7 @@ fast_instruction_miss:
     xor   %g3, %g4, %g4
     brz   %g4, 1f
     nop
-    add   %g2, 0x8000, %g2       ! way 1 lives one TSB size above
+    add   %g2, TSB_WAY_BYTES, %g2 ! way 1 lives one TSB size above
     ldxa  [%g2] 0x15, %g4
     xor   %g3, %g4, %g4
     brz   %g4, 1f
@@ -323,6 +324,11 @@ fast_instruction_miss:
 1:
     add   %g2, 8, %g2
     ldxa  [%g2] 0x15, %g5
+    brlz,pn %g5, 2f            ! V is bit 63: only a valid TTE is installed
+    nop
+    ba    c_trap
+    nop
+2:
     stxa  %g5, [%g0] 0x54       ! I-TLB Data In
     membar #Sync
     retry
@@ -337,7 +343,7 @@ fast_data_miss:
     xor   %g3, %g4, %g4
     brz   %g4, 1f
     nop
-    add   %g2, 0x8000, %g2       ! way 1 lives one TSB size above
+    add   %g2, TSB_WAY_BYTES, %g2 ! way 1 lives one TSB size above
     ldxa  [%g2] 0x15, %g4
     xor   %g3, %g4, %g4
     brz   %g4, 1f
@@ -347,6 +353,11 @@ fast_data_miss:
 1:
     add   %g2, 8, %g2
     ldxa  [%g2] 0x15, %g5
+    brlz,pn %g5, 2f            ! V is bit 63: only a valid TTE is installed
+    nop
+    ba    c_trap
+    nop
+2:
     stxa  %g5, [%g0] 0x5c       ! D-TLB Data In
     membar #Sync
     retry
@@ -510,9 +521,6 @@ timer_interval:
     .xword 1000000
     .globl bad_trap_count
 bad_trap_count:
-    .xword 0
-    .globl tick_trace_count
-tick_trace_count:
     .xword 0
     .globl window_spill_count
 window_spill_count:
