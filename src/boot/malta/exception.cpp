@@ -100,8 +100,14 @@ namespace {
     static_assert(__builtin_offsetof(exception_frame, status) == 232);
     static_assert(__builtin_offsetof(exception_frame, sp) == 240);
 
-    bool user_mode(const exception_frame& frame) {
-        return (frame.status & 0x18u) != 0; // KSU != kernel
+    /// A fault is a user fault only when the saved mode is user AND the
+    /// faulting address is in the user half: the syscall return path and the
+    /// bootstrap windows carry KSU=user while still executing kernel code, and
+    /// a kernel fault there must not be delivered as a user signal.
+    bool user_mode(const exception_frame& frame, u64 address) {
+        constexpr u64 user_limit = 0x80000000ull; // USEG on this port
+
+        return (frame.status & 0x18u) != 0 && address < user_limit;
     }
 
     /// Offer an unrepairable user fault to the process layer, which may
@@ -151,7 +157,8 @@ namespace {
         frame.s7            = signal_frame.s7;
         frame.fp            = signal_frame.fp;
         frame.ra            = signal_frame.ra;
-        signal_frame.status = signal_frame.status;
+        frame.hi            = signal_frame.hi;
+        frame.lo            = signal_frame.lo;
         frame.epc           = signal_frame.epc;
         frame.status        = signal_frame.status;
         frame.sp            = signal_frame.sp;
@@ -367,7 +374,7 @@ extern "C" int astia_mips64_tlb_refill(astia::u64 frame_address) {
 
     auto& fault_frame = *reinterpret_cast<exception_frame*>(frame_address);
 
-    if (user_mode(fault_frame)) {
+    if (user_mode(fault_frame, bad)) {
         u64 cause = 0;
 
         __asm__ volatile("mfc0 %0, $13" : "=r"(cause));
@@ -591,11 +598,11 @@ extern "C" int astia_mips64_exception_entry(astia::u32 cause, astia::u64 epc,
     {
         auto& fault_frame = *reinterpret_cast<exception_frame*>(frame_address);
 
-        if (user_mode(fault_frame)) {
-            u64 address = 0;
+        u64 address = 0;
 
-            __asm__ volatile("dmfc0 %0, $8" : "=r"(address));
+        __asm__ volatile("dmfc0 %0, $8" : "=r"(address));
 
+        if (user_mode(fault_frame, address)) {
             if (deliver_user_fault(fault_frame, address, code))
                 return 1;
         }
