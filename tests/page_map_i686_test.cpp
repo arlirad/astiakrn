@@ -4,6 +4,10 @@
 
 #include "arena.hpp"
 #include "test.hpp"
+#include <sys/wait.h>
+
+#include <signal.h>
+#include <unistd.h>
 
 // Host-side tests of the 32-bit x86 page_map.  The arena backs "physical"
 // memory (see tests/support/arena.hpp); ASTIA_HOST_TEST compiles out the
@@ -141,4 +145,52 @@ ASTIA_TEST(i686_page_map_unmap) {
     ASTIA_CHECK(map.map_4k(0x00100000, 0x00200000, rw));
     ASTIA_CHECK(map.unmap(0x00100000));
     ASTIA_CHECK(map.translate(0x00100000) == page_map::invalid);
+}
+
+ASTIA_TEST(i686_page_map_record_table_exhaustion_traps) {
+    const pid_t child = fork();
+
+    ASTIA_CHECK(child >= 0);
+
+    if (child == 0) {
+        // Every live map holds one ownership record; keep them alive until
+        // the fixed table is full, then one more create() must trap rather
+        // than return a map the registry cannot see. The exact index depends
+        // on records leaked by earlier tests, so the loop just over-fills.
+        page_map maps[65];
+
+        for (auto& map : maps) {
+            map = make_map();
+        }
+
+        _exit(0);
+    }
+
+    int status = 0;
+
+    ASTIA_CHECK(waitpid(child, &status, 0) == child);
+    ASTIA_CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGILL);
+}
+
+ASTIA_TEST(i686_page_map_installed_root_destruction_traps) {
+    const pid_t child = fork();
+
+    ASTIA_CHECK(child >= 0);
+
+    if (child == 0) {
+        alignas(page_map) static astia::u8 storage[sizeof(page_map)];
+        auto*                              map = new (storage) page_map(make_map());
+
+        // The CPU walks this root right now: destroying it cannot return its
+        // tables, so the host test traps instead of silently leaking.
+        map->activate();
+        map->~page_map();
+
+        _exit(0);
+    }
+
+    int status = 0;
+
+    ASTIA_CHECK(waitpid(child, &status, 0) == child);
+    ASTIA_CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGILL);
 }
