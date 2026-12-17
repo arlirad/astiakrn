@@ -125,5 +125,27 @@ extern "C" void astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_i
     console.write_line("");
     console.write_line("ASTIA SUN4I A10 BOOT: TIMER TICK OK");
 
+    // Arch timer contract: the PIT descriptor's counter is monotonic.
+    const astia::arch::timers::timer_source source = astia::plat::sun4i::timer::source();
+    const astia::u64                        first  = source.counter(source.context);
+
+    for (astia::u32 spin = 0; spin < 0x40000; ++spin) {
+        astia::arch::armv7::cpu::relax();
+    }
+
+    const astia::u64 delta =
+        (source.counter(source.context) - first) & source.counter_mask;
+
+    console.write("timer-source: hz=0x");
+    console.write_hex(source.frequency_hz, 8);
+    console.write(" mask=0x");
+    console.write_hex(source.counter_mask, 8);
+    console.write(" max=0x");
+    console.write_hex(source.max_interval_ticks, 8);
+    console.write_line("");
+    console.write("timer-source: delta=0x");
+    console.write_hex(delta, 8);
+    console.write_line("");
+
     halt();
 }
