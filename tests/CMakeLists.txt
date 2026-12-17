@@ -402,6 +402,10 @@ astia_add_host_test(astia_aarch64_user_layout_test aarch64_user_layout_test.cpp)
 astia_add_test_label(astia_aarch64_user_layout_test "aarch64;host;deterministic")
 astia_add_host_test(astia_riscv32_user_layout_test riscv32_user_layout_test.cpp)
 astia_add_test_label(astia_riscv32_user_layout_test "riscv32;host;deterministic")
+# Threaded-userland TLS slots: the placement arithmetic shared with
+# process::clone_tls_for_thread stays clear of the virt MMIO block.
+astia_add_host_test(astia_riscv32_tls_slot_test riscv32_tls_slot_test.cpp)
+astia_add_test_label(astia_riscv32_tls_slot_test "riscv32;tls;host;deterministic")
 
 # riscv32 signal: compile the shipping port sources against the riscv32 arch
 # headers.  The host build selects include/arch/x86_64 first, so this target

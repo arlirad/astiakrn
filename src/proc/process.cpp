@@ -23,6 +23,7 @@
 #include "scheduler.hpp"
 #include "search_permission.hpp"
 #include "tls_clone.hpp"
+#include "tls_slot.hpp"
 
 void* operator new[](astia::usz size, void* where) noexcept;
 
@@ -2154,28 +2155,17 @@ namespace astia::proc {
         if (source == nullptr)
             return false;
 
-        u64 base = process_tls_first -
-                   (static_cast<u64>(id % max_threads_per_process) * process_tls_stride);
-        bool free = false;
+        u64 base = 0;
 
-        for (u32 attempt = 0; attempt < max_threads_per_process; ++attempt) {
-            free = true;
+        const tls_slot_layout layout{process_tls_first, process_tls_stride,
+                                     max_threads_per_process};
 
-            for (mmap_region* it = _mmap_regions; it != nullptr; it = it->next) {
-                if (base < it->end() && it->base < base + source->size()) {
-                    free = false;
-
-                    break;
-                }
-            }
-
-            if (free)
-                break;
-
-            base -= process_tls_stride;
-        }
-
-        if (!free)
+        if (!place_tls_slot(
+                layout, id, source->size(),
+                [this](u64 candidate, u64 bytes) {
+                    return tls_slot_range_free(_mmap_regions, candidate, bytes);
+                },
+                base))
             return false;
 
         tls_thread_pointer tp{};
