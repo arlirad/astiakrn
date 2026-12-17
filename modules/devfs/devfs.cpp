@@ -438,14 +438,27 @@ namespace astia::fs::filesystems {
 
 #ifndef ASTIA_DEVFS_HOST_TEST
 namespace {
-    astia::fs::filesystems::devfs       devfs_type_instance;
-    astia::fs::filesystems::devfs_mount devfs_mount_instance;
+    // Construct on first use: the mount and its type are interdependent, and
+    // .init_array order is not guaranteed, so a virtual call must never run
+    // before the vptr is valid.  The function-local static's lifetime also
+    // registers its destructor (__cxa_atexit) the first time it is built.
+    astia::fs::filesystems::devfs& devfs_type() {
+        static astia::fs::filesystems::devfs instance;
+
+        return instance;
+    }
+
+    astia::fs::filesystems::devfs_mount& devfs_mount() {
+        static astia::fs::filesystems::devfs_mount instance;
+
+        return instance;
+    }
 } // namespace
 
 astia::core::task<void> module_main() {
-    devfs_type_instance.attach(&devfs_mount_instance);
+    devfs_type().attach(&devfs_mount());
 
-    if (astia::fs::register_type(&devfs_type_instance) < 0) {
+    if (astia::fs::register_type(&devfs_type()) < 0) {
         devfs_logs::error("register_type failed");
 
         co_return astia::error_t::eio;
