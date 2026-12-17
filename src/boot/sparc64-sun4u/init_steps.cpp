@@ -50,6 +50,40 @@ namespace astia::boot::sparc64::sun4u {
                 astia::arch::page_flags::present | astia::arch::page_flags::writable |
                     astia::arch::page_flags::no_execute);
         }
+
+        // QEMU sun4u exposes fw_cfg on ISA IO ports 0x510 (selector) and
+        // 0x511 (data) of the ebus window; OpenBIOS publishes the initrd it
+        // was given there, not in the device tree.  The selector is written
+        // as a little-endian halfword (OpenBIOS out_le16): a big-endian
+        // halfword store of the byte-swapped value.
+        constexpr astia::u64 fw_cfg_selector_port = 0x1fe02000510ull;
+        constexpr astia::u64 fw_cfg_data_port     = 0x1fe02000511ull;
+        constexpr astia::u16 fw_cfg_initrd_addr   = 0x0a;
+        constexpr astia::u16 fw_cfg_initrd_size   = 0x0b;
+
+        astia::u32 fw_cfg_read_u32(astia::u16 selector) {
+            const astia::u16 swapped =
+                static_cast<astia::u16>((selector << 8) | (selector >> 8));
+
+            __asm__ volatile("stha %0, [%1] 0x15"
+                             :
+                             : "r"(swapped), "r"(fw_cfg_selector_port)
+                             : "memory");
+
+            astia::u32 value = 0;
+
+            for (astia::u32 i = 0; i < 4; ++i) {
+                astia::u8 byte = 0;
+
+                __asm__ volatile("lduba [%1] 0x15, %0"
+                                 : "=r"(byte)
+                                 : "r"(fw_cfg_data_port));
+
+                value |= static_cast<astia::u32>(byte) << (i * 8);
+            }
+
+            return value;
+        }
     } // namespace
 
     astia::core::task<void> step_boot(astia::init::context& ctx) {
@@ -69,6 +103,17 @@ namespace astia::boot::sparc64::sun4u {
                                         astia::mm::memory_type::reserved);
             boot_information.memory.add(image_end, ram_window - image_end,
                                         astia::mm::memory_type::usable);
+
+            // The firmware was handed the initrd through fw_cfg; publish it
+            // so the initrd step can mount it.  The initrd lives in RAM
+            // outside the loaded image.
+            const astia::u32 initrd_size = fw_cfg_read_u32(fw_cfg_initrd_size);
+
+            if (initrd_size != 0) {
+                boot_information.initrd.paddr =
+                    fw_cfg_read_u32(fw_cfg_initrd_addr);
+                boot_information.initrd.size = initrd_size;
+            }
 
             boot_information_ready = true;
         }
