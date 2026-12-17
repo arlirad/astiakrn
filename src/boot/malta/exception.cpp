@@ -236,6 +236,10 @@ extern "C" int astia_mips64_exception_entry(astia::u32 cause, astia::u64 epc,
 
         astia::arch::syscall_return image{};
 
+        console.write("epc in=0x");
+        console.write_hex(frame.epc, 16);
+        console.write_line("");
+
         astia::arch::syscall_entry_capture(image, args, frame.epc + advance,
                                           frame.status, frame.sp, callee, frame.fp,
                                           frame.ra);
@@ -280,6 +284,12 @@ extern "C" int astia_mips64_exception_entry(astia::u32 cause, astia::u64 epc,
         astia::arch::syscall_entry_return(image, args, frame.epc, frame.status,
                                          frame.sp, callee, frame.fp, frame.ra,
                                          result);
+
+        console.write("epc out=0x");
+        console.write_hex(frame.epc, 16);
+        console.write(" sp out=0x");
+        console.write_hex(frame.sp, 16);
+        console.write_line("");
 
         frame.a0 = args[0];
         frame.a1 = args[1];
