@@ -14,17 +14,32 @@ namespace astia::elf::loader::detail {
     inline constexpr u32 ei_data      = 5;
     inline constexpr u8  elfclass64   = 2;
     inline constexpr u8  elfdatal2lsb = 1;
+    inline constexpr u8  elfdatal2msb = 2;
+
+    // The loader reads ELF structures by reinterpreting the image, so it
+    // accepts the byte order of the host it runs on: little-endian for the
+    // x86_64/AArch64 hosts, big-endian for MIPS/PPC.
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    inline constexpr u8 elf_native_data = elfdatal2lsb;
+#else
+    inline constexpr u8 elf_native_data = elfdatal2msb;
+#endif
 
     inline constexpr u16 et_rel     = 1;
     inline constexpr u16 et_exec    = 2;
     inline constexpr u16 et_dyn     = 3;
     inline constexpr u16 em_x86_64  = 62;
     inline constexpr u16 em_aarch64 = 183;
+    inline constexpr u16 em_mips    = 8;
 
 #if defined(__aarch64__)
     inline constexpr u16 em_native         = em_aarch64;
     inline constexpr u32 r_native_none     = 0;    // R_AARCH64_NONE
     inline constexpr u32 r_native_relative = 1027; // R_AARCH64_RELATIVE
+#elif defined(__mips__)
+    inline constexpr u16 em_native         = em_mips;
+    inline constexpr u32 r_native_none     = 0; // R_MIPS_NONE
+    inline constexpr u32 r_native_relative = 3; // R_MIPS_REL32
 #else
     inline constexpr u16 em_native         = em_x86_64;
     inline constexpr u32 r_native_none     = 0;
@@ -168,6 +183,19 @@ namespace astia::elf::loader::detail {
         return static_cast<u32>(info & 0xffffffffu);
     }
 
+    inline constexpr u32 r_mips_none    = 0;
+    inline constexpr u32 r_mips_16      = 1;
+    inline constexpr u32 r_mips_32      = 2;
+    inline constexpr u32 r_mips_rel32   = 3;
+    inline constexpr u32 r_mips_26      = 4;
+    inline constexpr u32 r_mips_hi16    = 5;
+    inline constexpr u32 r_mips_lo16    = 6;
+    inline constexpr u32 r_mips_gprel16 = 7;
+    inline constexpr u32 r_mips_pc16    = 10;
+    inline constexpr u32 r_mips_64      = 18;
+    inline constexpr u32 r_mips_higher  = 28;
+    inline constexpr u32 r_mips_highest = 29;
+
     inline constexpr u8 stb_local  = 0;
     inline constexpr u8 stb_global = 1;
     inline constexpr u8 stb_weak   = 2;
@@ -294,8 +322,8 @@ namespace astia::elf::loader::detail {
             eh->e_ident[2] != elf_magic[2] || eh->e_ident[3] != elf_magic[3])
             return false;
 
-        if (eh->e_ident[ei_class] != elfclass64 || eh->e_ident[ei_data] != elfdatal2lsb ||
-            eh->e_machine != em_native)
+        if (eh->e_ident[ei_class] != elfclass64 ||
+            eh->e_ident[ei_data] != elf_native_data || eh->e_machine != em_native)
             return false;
 
         type_out = eh->e_type;
