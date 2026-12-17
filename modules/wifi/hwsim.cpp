@@ -12,6 +12,7 @@
 namespace astia::wifi {
     namespace {
         constexpr usz simulated_bss_count = 2;
+        constexpr usz station_max         = 8;
 
         struct simulated_bss {
             const char* ssid;
@@ -36,6 +37,15 @@ namespace astia::wifi {
             }
 
             return length;
+        }
+
+        bool same_address(const u8* left, const u8* right) {
+            for (usz index = 0; index < bssid_bytes; ++index) {
+                if (left[index] != right[index])
+                    return false;
+            }
+
+            return true;
         }
 
         bool text_equal(const char* left, const char* right) {
@@ -219,6 +229,74 @@ namespace astia::wifi {
                 return false;
             }
 
+            bool start_ap(const char* ssid, const char* passphrase,
+                          u16 channel) override {
+                (void) passphrase;
+
+                const usz length = text_length(ssid);
+
+                if (length == 0 || length >= sizeof _ap_ssid || channel == 0)
+                    return false;
+
+                for (usz index = 0; index < length; ++index) {
+                    _ap_ssid[index] = ssid[index];
+                }
+
+                _ap_ssid[length] = '\0';
+                _ap_channel      = channel;
+                _ap_active       = true;
+                _station_count   = 0;
+
+                return true;
+            }
+
+            bool stop_ap() override {
+                _ap_active     = false;
+                _station_count = 0;
+
+                return true;
+            }
+
+            bool add_station(const u8* address, u8 aid) override {
+                (void) aid;
+
+                if (!_ap_active || address == nullptr || _station_count == station_max)
+                    return false;
+
+                for (usz index = 0; index < _station_count; ++index) {
+                    if (same_address(_stations[index], address))
+                        return false;
+                }
+
+                for (usz byte = 0; byte < bssid_bytes; ++byte) {
+                    _stations[_station_count][byte] = address[byte];
+                }
+
+                ++_station_count;
+
+                return true;
+            }
+
+            bool remove_station(const u8* address) override {
+                if (address == nullptr)
+                    return false;
+
+                for (usz index = 0; index < _station_count; ++index) {
+                    if (!same_address(_stations[index], address))
+                        continue;
+
+                    for (usz byte = 0; byte < bssid_bytes; ++byte) {
+                        _stations[index][byte] = _stations[_station_count - 1][byte];
+                    }
+
+                    --_station_count;
+
+                    return true;
+                }
+
+                return false;
+            }
+
             private:
             bool start_handshake(const char* ssid, const char* passphrase) {
                 const span<const u8> ssid_bytes(reinterpret_cast<const u8*>(ssid),
@@ -342,6 +420,11 @@ namespace astia::wifi {
             u8   _stage     = 0;
             bool connected_ = false;
             bool scanned_   = false;
+            char _ap_ssid[ssid_max + 1]{};
+            u16  _ap_channel = 0;
+            bool _ap_active  = false;
+            u8   _stations[station_max][bssid_bytes]{};
+            usz  _station_count = 0;
         };
 
         constinit simulated simulated_instance;

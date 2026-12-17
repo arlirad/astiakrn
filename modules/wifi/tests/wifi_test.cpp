@@ -58,6 +58,29 @@ int main() {
     check(sim.disconnect(), "disconnect succeeds");
     check(!sim.connected(), "disconnected after disconnect");
 
+    astia::u8 station_address[6] = {0x02, 0x00, 0x00, 0x00, 0x00, 0x20};
+
+    check(!sim.start_ap("", nullptr, 6), "an AP needs an SSID");
+    check(!sim.start_ap("astia-ap", nullptr, 0), "an AP needs a channel");
+    check(sim.start_ap("astia-ap", "secret123", 6), "the AP starts");
+    check(sim.add_station(station_address, 1), "a station is added");
+    check(!sim.add_station(station_address, 2), "a duplicate station is refused");
+    check(sim.remove_station(station_address), "the station is removed");
+    check(!sim.remove_station(station_address), "an unknown station is refused");
+
+    for (astia::usz index = 0; index < 8; ++index) {
+        station_address[5] = static_cast<astia::u8>(0x20 + index);
+
+        check(sim.add_station(station_address, static_cast<astia::u8>(index + 1)),
+              "stations fill up");
+    }
+
+    station_address[5] = 0x40;
+
+    check(!sim.add_station(station_address, 9), "station capacity is enforced");
+    check(sim.stop_ap(), "the AP stops");
+    check(!sim.add_station(station_address, 1), "no stations without an AP");
+
     unregister_device(sim);
     check(device_count() == 0, "registry is empty again");
 
