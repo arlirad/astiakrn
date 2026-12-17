@@ -84,6 +84,33 @@ namespace astia::intel8265 {
     bool build_phy_db_cmd(u16 type, span<const u8> data, u8* out, usz capacity,
                           usz& length);
 
+    inline constexpr usz phy_db_section_max = 6;
+
+    struct phy_db_section {
+        u16            type = 0;
+        span<const u8> data;
+    };
+
+    /// Data the init image produces and the runtime image consumes: NVM-derived
+    /// antenna/PHY values, the calibration triggers, and the PHY DB sections the
+    /// init image reports through CALIB_RES_NOTIF_PHY_DB.
+    struct mvm_calibration {
+        u32            phy_cfg          = 0;
+        u32            calib_flow       = 0;
+        u32            calib_event      = 0;
+        u32            antenna_valid_tx = 0;
+        u32            antenna_valid_rx = 0;
+        phy_db_section sections[phy_db_section_max];
+        usz            section_count = 0;
+    };
+
+    /// True when the calibration carries what the runtime init needs.
+    bool calibration_complete(const mvm_calibration& calibration);
+
+    /// Build a PHY_CONFIGURATION payload from the calibration data.
+    void build_phy_config_from_calibration(const mvm_calibration& calibration,
+                                           u8                     out[phy_cfg_cmd_bytes]);
+
     /// One host command in the order iwlwifi sends it.
     struct mvm_command_desc {
         u8          cmd;

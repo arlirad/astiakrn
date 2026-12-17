@@ -113,6 +113,16 @@ namespace astia::intel8265 {
         return true;
     }
 
+    bool calibration_complete(const mvm_calibration& calibration) {
+        return calibration.phy_cfg != 0 && calibration.section_count != 0;
+    }
+
+    void build_phy_config_from_calibration(const mvm_calibration& calibration,
+                                           u8 out[phy_cfg_cmd_bytes]) {
+        build_phy_cfg_cmd(calibration.phy_cfg, calibration.calib_flow,
+                          calibration.calib_event, out);
+    }
+
     span<const mvm_command_desc> mvm_boot_sequence() {
         static constexpr mvm_command_desc sequence[] = {
             {hcmd_tx_ant, 0x1, "TX_ANT"},
