@@ -75,11 +75,11 @@ namespace {
 
         *probe = marker_b;
 
-        const bool       ok_a   = enter(pid_a);
+        const bool ok_a = enter(pid_a);
 
         const astia::u32 read_a = ok_a ? *probe : 0;
 
-        const bool       ok_b   = enter(pid_b);
+        const bool ok_b = enter(pid_b);
 
         const astia::u32 read_b = ok_b ? *probe : 0;
 
