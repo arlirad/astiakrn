@@ -25,6 +25,13 @@ namespace astia::core {
             std::coroutine_handle<> pending{};
             task_link*              links = nullptr;
         };
+
+#if defined(ASTIA_TASK_POOL_TEST_HOOK)
+        // Test-only observation point for the frame-pool ABA regression test:
+        // called after allocate_frame loads the pool head and before it
+        // compares and exchanges, so the test can recycle the loaded slot.
+        void frame_pool_test_hook(u32 index, u32 next);
+#endif
     }
 
     struct task_link {
@@ -630,12 +637,35 @@ namespace astia::core {
         };
 
         inline static frame_slot _frame_pool[frame_slot_count]{};
-        // Tagged Treiber-stack head: [31:0] slot index, [63:32] generation.
-        // The generation is bumped on every push so a pop that raced with a
-        // push cannot succeed on a recycled index (ABA).
-        inline static u64 _frame_head        = 0;
-        inline static u32 _frame_initialized = 0;
-        inline static u32 _pool_allocations  = 0;
+        // Tagged Treiber-stack head: low bits are the slot index, the rest a
+        // generation bumped on every push so a pop that raced with a push
+        // cannot succeed on a recycled index (ABA).
+        //
+        // On ILP32 the head is packed into 32 bits: 6 index bits cover the 32
+        // slots and 26 tag bits still make ABA unreachable in practice, while a
+        // 32-bit CAS stays lock-free on every target (RV32 has no 64-bit AMO,
+        // so atomic<u64> would take a libatomic lock that an interrupt could
+        // deadlock against).  On LP64 a 64-bit head is used.
+#if UINTPTR_MAX == 0xffffffffu
+        using frame_head_type = u32;
+
+        static constexpr u32 frame_head_index_bits = 6;
+#else
+        using frame_head_type = u64;
+
+        static constexpr u32 frame_head_index_bits = 32;
+#endif
+        static constexpr frame_head_type frame_head_index_mask =
+            (frame_head_type{1} << frame_head_index_bits) - 1;
+
+        static_assert(frame_slot_count <= frame_head_index_mask,
+                      "the packed head must cover every frame slot");
+
+        // Accessed through atomic_ref: 8-byte alignment is required for the
+        // 64-bit CAS to be atomic where alignof(u64) is 4 (i686).
+        alignas(8) inline static frame_head_type _frame_head = 0;
+        inline static u32 _frame_initialized                 = 0;
+        inline static u32 _pool_allocations                  = 0;
 
         static void initialize_pool() {
             u32 state = astia::atomic_ref<u32>(_frame_initialized)
@@ -654,7 +684,7 @@ namespace astia::core {
 
                 _frame_pool[frame_slot_count - 1].next = frame_slot_count;
 
-                astia::atomic_ref<u64>(_frame_head)
+                astia::atomic_ref<frame_head_type>(_frame_head)
                     .store(0, astia::memory_order::release);
                 astia::atomic_ref<u32>(_frame_initialized)
                     .store(2, astia::memory_order::release);
@@ -672,16 +702,21 @@ namespace astia::core {
 
             initialize_pool();
 
-            u64 head =
-                astia::atomic_ref<u64>(_frame_head).load(astia::memory_order::acquire);
+            auto head = astia::atomic_ref<frame_head_type>(_frame_head)
+                            .load(astia::memory_order::acquire);
 
-            while (static_cast<u32>(head) != frame_slot_count) {
-                const u32 index = static_cast<u32>(head);
+            while ((head & frame_head_index_mask) != frame_slot_count) {
+                const u32 index = static_cast<u32>(head & frame_head_index_mask);
                 const u32 next  = _frame_pool[index].next;
 
-                const u64 desired = (head & 0xffffffff00000000ull) | next;
+#if defined(ASTIA_TASK_POOL_TEST_HOOK)
+                detail::frame_pool_test_hook(index, next);
+#endif
 
-                if (astia::atomic_ref<u64>(_frame_head)
+                const frame_head_type desired =
+                    static_cast<frame_head_type>((head & ~frame_head_index_mask) | next);
+
+                if (astia::atomic_ref<frame_head_type>(_frame_head)
                         .compare_exchange_weak(head, desired,
                                                astia::memory_order::acq_rel,
                                                astia::memory_order::acquire)) {
@@ -722,15 +757,17 @@ namespace astia::core {
             if (!owns_frame(value, index))
                 return;
 
-            u64 head =
-                astia::atomic_ref<u64>(_frame_head).load(astia::memory_order::relaxed);
+            auto head = astia::atomic_ref<frame_head_type>(_frame_head)
+                            .load(astia::memory_order::relaxed);
 
             while (true) {
-                _frame_pool[index].next = static_cast<u32>(head);
+                _frame_pool[index].next = static_cast<u32>(head & frame_head_index_mask);
 
-                const u64 desired = (((head >> 32) + 1) << 32) | index;
+                const frame_head_type desired = static_cast<frame_head_type>(
+                    (((head >> frame_head_index_bits) + 1) << frame_head_index_bits) |
+                    index);
 
-                if (astia::atomic_ref<u64>(_frame_head)
+                if (astia::atomic_ref<frame_head_type>(_frame_head)
                         .compare_exchange_weak(head, desired,
                                                astia::memory_order::release,
                                                astia::memory_order::relaxed))
@@ -743,6 +780,18 @@ namespace astia::core {
             return astia::atomic_ref<u32>(_pool_allocations)
                 .load(astia::memory_order::relaxed);
         }
+
+#if defined(ASTIA_TASK_POOL_TEST_HOOK)
+        // Test-only pool access for the ABA regression test: it holds a frame
+        // across an interrupted pop and releases it afterwards.
+        static void* test_allocate_frame() {
+            return allocate_frame(frame_slot_bytes);
+        }
+
+        static void test_release_frame(void* frame) {
+            release_frame(frame);
+        }
+#endif
 
         private:
         handle  _coroutine{};

@@ -233,6 +233,12 @@ namespace astia::fs {
                         co_return error_t::ebusy;
                     }
 
+                    // One service pass after parking: the ready list does not
+                    // re-note pending work, so this cannot turn into polling,
+                    // but a device whose completion races the park still gets
+                    // its request re-driven.
+                    sys::io_device_ready_context(node);
+
                     auto result = co_await *request.completion();
 
                     request.acknowledge();
@@ -390,6 +396,9 @@ namespace astia::fs {
                         }
 
                         state[i].parked = true;
+
+                        // Same single service pass as the request path.
+                        sys::io_device_ready_context(node);
                     }
                     else {
                         request.acknowledge();

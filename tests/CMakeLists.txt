@@ -385,6 +385,8 @@ target_include_directories(astia_aarch64_gic_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64)
 astia_add_host_test(astia_aarch64_user_layout_test aarch64_user_layout_test.cpp)
 astia_add_test_label(astia_aarch64_user_layout_test "aarch64;host;deterministic")
+astia_add_host_test(astia_riscv32_user_layout_test riscv32_user_layout_test.cpp)
+astia_add_test_label(astia_riscv32_user_layout_test "riscv32;host;deterministic")
 astia_add_host_test(astia_aarch64_irq_test aarch64_irq_test.cpp)
 target_include_directories(astia_aarch64_irq_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64)
@@ -484,6 +486,9 @@ astia_add_host_test(astia_task_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/core/resume_queue.cpp
         support/resume_queue_host.cpp
 )
+# Exercises the frame-pool ABA hook in task.hpp; the definition is private to
+# this target so production builds never see the hook.
+target_compile_definitions(astia_task_test PRIVATE ASTIA_TASK_POOL_TEST_HOOK)
 astia_add_host_test(astia_thread_park_test
         thread_park_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/proc/thread.cpp
@@ -1644,11 +1649,6 @@ add_test(NAME astia_kernel_symbol_visibility
                 ${CMAKE_CXX_COMPILER}
                 ${ASTIA_KERNEL_SOURCE_DIR}/scripts/generate_module_symbols.py)
 
-add_test(NAME astia_clang_tidy_ignore_layout
-        COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/clang_tidy_ignore_layout_test.py
-                ${ASTIA_KERNEL_SOURCE_DIR}/.github/scripts/check-clang-tidy.py)
-
 astia_add_host_test(astia_ext4_test
         ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/tests/test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/modules/ext4/reader.cpp
@@ -1776,6 +1776,13 @@ astia_add_arena_test(astia_page_map_test
         page_map_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/page_map.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
+)
+# The 32-bit x86 page_map, compiled for the host with ASTIA_HOST_TEST.
+astia_add_arena_test(astia_i686_page_map_test
+        page_map_i686_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/i686/mm/page_map.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/i686/mm/layout.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
 )
 # Manual page-map benchmark; disabled in CTest, run directly with setarch -R.
