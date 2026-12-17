@@ -679,11 +679,19 @@ namespace astia::intel8265 {
     }
 
     bool mvm_step_payload(const mvm_command_desc& step, u8* out, usz capacity,
-                          usz& length) {
+                          usz& length, const mvm_calibration* calibration,
+                          usz* phy_db_index) {
         length = 0;
 
         if (out == nullptr)
             return false;
+
+        if (step.cmd == hcmd_phy_db && calibration != nullptr &&
+            phy_db_index != nullptr && *phy_db_index < calibration->section_count) {
+            const phy_db_section& section = calibration->sections[(*phy_db_index)++];
+
+            return build_phy_db_cmd(section.type, section.data, out, capacity, length);
+        }
 
         if (step.cmd == hcmd_shared_mem && step.group == group_shared_mem)
             return true;

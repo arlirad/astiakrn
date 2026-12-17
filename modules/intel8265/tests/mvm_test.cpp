@@ -532,6 +532,42 @@ int main() {
     check(error_collector.calibration().nvm_count == 0,
           "an error NVM reply stores nothing");
 
+    mvm_calibration paged;
+
+    paged.phy_cfg = 0x330018;
+
+    (void) calibration_add_phy_db(paged, 0x1, span<const u8>(phy_data, sizeof phy_data));
+    (void) calibration_add_phy_db(paged, 0x2, span<const u8>(phy_data, sizeof phy_data));
+
+    usz paged_index  = 0;
+    usz paged_filled = 0;
+
+    for (usz index = 0; index < mvm_interface_sequence().size(); ++index) {
+        const mvm_command_desc step = mvm_interface_sequence()[index];
+
+        if (step.cmd != hcmd_phy_db)
+            continue;
+
+        u8  payload[160];
+        usz payload_length = 0;
+
+        const bool available = paged_index < paged.section_count;
+        const bool filled    = mvm_step_payload(step, payload, sizeof payload,
+                                                payload_length, &paged, &paged_index);
+
+        check(filled == available, "PHY DB steps consume the stash in order");
+
+        if (!filled)
+            continue;
+
+        ++paged_filled;
+        check(payload_length == 4 + sizeof phy_data, "PHY DB payload length");
+        check(payload[0] == static_cast<u8>(paged_filled), "PHY DB section type");
+    }
+
+    check(paged_filled == paged.section_count && paged_index == paged.section_count,
+          "the whole stash is replayed once");
+
     if (failures != 0) {
         std::printf("%d failure(s)\n", failures);
 

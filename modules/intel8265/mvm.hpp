@@ -245,9 +245,12 @@ namespace astia::intel8265 {
     span<const mvm_command_desc> mvm_interface_sequence();
 
     /// Fill the payload for one captured step.  False when the payload is not
-    /// available (dynamic data such as PHY DB, MAC context or ADD_STA).
+    /// available (dynamic data such as MAC context or ADD_STA).  PHY DB steps
+    /// take the next section from `calibration` when one is supplied, and
+    /// `phy_db_index` tracks which section is next.
     bool mvm_step_payload(const mvm_command_desc& step, u8* out, usz capacity,
-                          usz& length);
+                          usz& length, const mvm_calibration* calibration = nullptr,
+                          usz* phy_db_index = nullptr);
 
     /// One EDCA access category as the firmware expects it.
     struct ac_qos {
