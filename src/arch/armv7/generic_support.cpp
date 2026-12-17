@@ -1,5 +1,8 @@
 #include <astia/arch/interrupts.hpp>
+#include <astia/arch/mmio.hpp>
 #include <astia/common.hpp>
+
+#include "irq_dispatch.hpp"
 
 namespace astia::arch {
     namespace {
@@ -18,7 +21,69 @@ namespace astia::arch {
         };
 
         irq_route routes[irq_lines]{};
+
+        constexpr usz max_mmio_reservations = 64;
+
+        struct mmio_reservation {
+            u64  base            = 0;
+            u64  size            = 0;
+            u64  virtual_address = 0;
+            bool used            = false;
+        };
+
+        mmio_reservation reservations[max_mmio_reservations]{};
+
+        [[nodiscard]] bool ranges_overlap(u64 first, u64 first_size, u64 second,
+                                          u64 second_size) {
+            return first < second + second_size && second < first + first_size;
+        }
     } // namespace
+
+    mmio_conflict_status mmio_conflict_status_of(u64 base, u64 mapped_bytes) {
+        for (const mmio_reservation& reservation : reservations) {
+            if (reservation.used &&
+                ranges_overlap(base, mapped_bytes, reservation.base, reservation.size))
+                return mmio_conflict_status::generic_owned;
+        }
+
+        return mmio_conflict_status::direct_mapped;
+    }
+
+    mmio_reserve_result mmio_reserve_generic(u64 base, u64 mapped_bytes,
+                                             u64 virtual_address) {
+        if (mapped_bytes == 0 || (base & (mm::page_size - 1)) != 0 ||
+            (mapped_bytes & (mm::page_size - 1)) != 0)
+            return mmio_reserve_result::invalid;
+
+        for (const mmio_reservation& reservation : reservations) {
+            if (reservation.used &&
+                ranges_overlap(base, mapped_bytes, reservation.base, reservation.size))
+                return mmio_reserve_result::busy;
+        }
+
+        for (mmio_reservation& reservation : reservations) {
+            if (!reservation.used) {
+                reservation = {base, mapped_bytes, virtual_address, true};
+
+                return mmio_reserve_result::ok;
+            }
+        }
+
+        return mmio_reserve_result::full;
+    }
+
+    bool mmio_release_generic(u64 virtual_address, u64 mapped_bytes) {
+        for (mmio_reservation& reservation : reservations) {
+            if (reservation.used && reservation.virtual_address == virtual_address &&
+                reservation.size == mapped_bytes) {
+                reservation = {};
+
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     bool register_irq_handler(u8 irq, irq_handler handler) {
         return register_irq_handler(irq, handler, nullptr, nullptr, nullptr);
@@ -85,6 +150,29 @@ namespace astia::arch {
             return false;
 
         routes[irq] = irq_route{};
+
+        return true;
+    }
+
+    bool dispatch_irq_handler(u8 irq) {
+        irq_route& route = routes[irq];
+
+        if (!route.used || route.handler == nullptr)
+            return false;
+
+        if (route.enter != nullptr && !route.enter(route.context))
+            return false;
+
+        route.handler();
+
+        for (irq_callback* callback = route.callbacks; callback != nullptr;
+             callback               = callback->next) {
+            if (callback->handler != nullptr)
+                callback->handler(callback->context);
+        }
+
+        if (route.leave != nullptr)
+            route.leave(route.context);
 
         return true;
     }

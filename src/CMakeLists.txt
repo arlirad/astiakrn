@@ -31,14 +31,15 @@ endfunction()
 
 # Core source directories
 if (ARCH STREQUAL "armv7")
+    option(ASTIA_ARMV7_GENERIC
+            "Build the generic kernel graph for ARMv7 (link work in progress)" OFF)
+
     add_subdirectory(lib)
     add_subdirectory(arch)
     add_subdirectory(dbg)
     add_subdirectory(plat/armv7-virt)
     add_subdirectory(boot/armv7-virt)
 
-    option(ASTIA_ARMV7_GENERIC
-            "Build the generic kernel graph for ARMv7 (link work in progress)" OFF)
     if (NOT ASTIA_ARMV7_GENERIC)
         return()
     endif ()
@@ -89,6 +90,7 @@ if (ARCH STREQUAL "armv7")
             initrd
             mod
             boot_armv7_virt
+            boot_armv7_init
             acpi
             plat_armv7_virt
             util
