@@ -33,6 +33,11 @@ namespace astia::intel8265 {
 
     inline constexpr usz phy_db_header_bytes = 4;
 
+    inline constexpr usz sf_cfg_cmd_bytes = 92;
+
+    /// Smart-fifo configuration captured from iwlwifi on the same 8265.
+    span<const u8> default_sf_cfg();
+
     inline constexpr usz tx_ant_cmd_bytes        = 4;
     inline constexpr usz phy_cfg_cmd_bytes       = 12;
     inline constexpr usz mcc_update_cmd_bytes    = 28;
@@ -171,6 +176,33 @@ namespace astia::intel8265 {
     /// must outlive the calibration.
     bool calibration_restore(span<const u8> data, mvm_calibration& calibration);
 
+    inline constexpr usz calibration_storage_bytes = 64 * 1024;
+
+    /// Gathers the init image's NVM and PHY DB replies into a calibration
+    /// that can be stashed for the runtime boot.
+    class calibration_collector {
+        public:
+        /// Store one NVM_ACCESS reply for `section`.
+        bool on_nvm_response(u16 section, span<const u8> payload);
+
+        /// Store one RX notification; true when it was calibration data.
+        bool on_notification(u8 cmd, u8 group, span<const u8> payload);
+
+        const mvm_calibration& calibration() const {
+            return _calibration;
+        }
+
+        /// Serialize the collected data for the second cold boot.
+        bool stash(u8* out, usz capacity, usz& length) const;
+
+        private:
+        bool store(span<const u8> data, span<const u8>& stored);
+
+        mvm_calibration _calibration;
+        u8              _storage[calibration_storage_bytes];
+        usz             _used = 0;
+    };
+
     /// One CALIB_RES_NOTIF_PHY_DB payload.
     struct phy_db_notification {
         u16            type = 0;
@@ -212,6 +244,110 @@ namespace astia::intel8265 {
     /// Commands sent when the interface is started, through ADD_STA.
     span<const mvm_command_desc> mvm_interface_sequence();
 
+    /// Fill the payload for one captured step.  False when the payload is not
+    /// available (dynamic data such as PHY DB, MAC context or ADD_STA).
+    bool mvm_step_payload(const mvm_command_desc& step, u8* out, usz capacity,
+                          usz& length);
+
+    /// One EDCA access category as the firmware expects it.
+    struct ac_qos {
+        u16 cw_min     = 0;
+        u16 cw_max     = 0;
+        u8  aifsn      = 0;
+        u8  fifos_mask = 0;
+        u16 edca_txop  = 0;
+    };
+
+    /// struct iwl_mac_ctx_cmd fields for a station interface.
+    struct mac_ctx_sta {
+        u32    id_and_color = 0;
+        u32    action       = 0;
+        u32    mac_type     = 0;
+        u32    tsf_id       = 0;
+        u8     node_addr[6]{};
+        u8     bssid_addr[6]{};
+        u32    cck_rates          = 0;
+        u32    ofdm_rates         = 0;
+        u32    protection_flags   = 0;
+        u32    cck_short_preamble = 0;
+        u32    short_slot         = 0;
+        u32    filter_flags       = 0;
+        u32    qos_flags          = 0;
+        ac_qos ac[5];
+        u32    is_assoc                 = 0;
+        u32    dtim_time                = 0;
+        u64    dtim_tsf                 = 0;
+        u32    bi                       = 0;
+        u32    reserved1                = 0;
+        u32    dtim_interval            = 0;
+        u32    data_policy              = 0;
+        u32    listen_interval          = 0;
+        u32    assoc_id                 = 0;
+        u32    assoc_beacon_arrive_time = 0;
+    };
+
+    inline constexpr usz mac_ctx_cmd_bytes = 148;
+
+    /// Serialize struct iwl_mac_ctx_cmd (API v1) with the STA union variant.
+    void build_mac_ctx_sta_cmd(const mac_ctx_sta& config, u8 out[mac_ctx_cmd_bytes]);
+
+    /// struct iwl_mvm_add_sta_cmd_v7 fields.
+    struct add_sta_cmd {
+        u8  add_modify     = 0;
+        u8  awake_acs      = 0;
+        u16 tid_disable_tx = 0;
+        u32 mac_id_n_color = 0;
+        u8  addr[6]{};
+        u8  sta_id                  = 0;
+        u8  modify_mask             = 0;
+        u32 station_flags           = 0;
+        u32 station_flags_msk       = 0;
+        u8  add_immediate_ba_tid    = 0;
+        u8  remove_immediate_ba_tid = 0;
+        u16 add_immediate_ba_ssn    = 0;
+        u16 sleep_tx_count          = 0;
+        u16 sleep_state_flags       = 0;
+        u16 assoc_id                = 0;
+        u16 beamform_flags          = 0;
+        u32 tfd_queue_msk           = 0;
+    };
+
+    inline constexpr usz add_sta_cmd_bytes = 44;
+
+    /// Serialize struct iwl_mvm_add_sta_cmd_v7.
+    void build_add_sta_cmd(const add_sta_cmd& config, u8 out[add_sta_cmd_bytes]);
+
+    /// struct iwl_mvm_add_sta_cmd (API v10) fields.
+    struct add_sta_cmd_v10 {
+        u8  add_modify     = 0;
+        u8  awake_acs      = 0;
+        u16 tid_disable_tx = 0;
+        u32 mac_id_n_color = 0;
+        u8  addr[6]{};
+        u8  sta_id                  = 0;
+        u8  modify_mask             = 0;
+        u32 station_flags           = 0;
+        u32 station_flags_msk       = 0;
+        u8  add_immediate_ba_tid    = 0;
+        u8  remove_immediate_ba_tid = 0;
+        u16 add_immediate_ba_ssn    = 0;
+        u16 sleep_tx_count          = 0;
+        u8  sleep_state_flags       = 0;
+        u8  station_type            = 0;
+        u16 assoc_id                = 0;
+        u16 beamform_flags          = 0;
+        u32 tfd_queue_msk           = 0;
+        u16 rx_ba_window            = 0;
+        u8  sp_length               = 0;
+        u8  uapsd_acs               = 0;
+    };
+
+    inline constexpr usz add_sta_v10_cmd_bytes = 48;
+
+    /// Serialize struct iwl_mvm_add_sta_cmd (API v10).
+    void build_add_sta_cmd_v10(const add_sta_cmd_v10& config,
+                               u8                     out[add_sta_v10_cmd_bytes]);
+
     enum class mvm_engine_state : u8 { idle, running, complete, failed };
 
     enum class mvm_event_result : u8 { ignored, matched, error };
@@ -230,6 +366,9 @@ namespace astia::intel8265 {
 
         /// Feed one received packet.
         mvm_event_result on_notification(u8 cmd, u8 group);
+
+        /// Skip the outstanding command (payload not available yet).
+        void skip();
 
         /// The outstanding command timed out.
         void on_timeout();

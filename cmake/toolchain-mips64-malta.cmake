@@ -17,3 +17,16 @@ set(ASTIA_PORT_MACHINE_FLAGS
 set(ASTIA_PORT_ENDIAN big)
 
 include(${CMAKE_CURRENT_LIST_DIR}/toolchain-port-common.cmake)
+
+# There is no MIPS-target libstdc++ on this host (only binutils), but the
+# kernel headers use the freestanding parts of the C++ standard library
+# (<new>, <type_traits>, <concepts>, <coroutine>).  Use the newest installed
+# host libstdc++ headers header-only: nothing from the library is linked
+# (-nostdlib), and the templates are compiled for the MIPS target.
+astia_port_find_host_cxx_includes()
+# The host libstdc++ headers still include glibc <features.h>; with no MIPS C
+# library installed on the runner that breaks.  The shim answers libstdc++'s
+# C-library probes without pulling in host glibc headers.
+string(APPEND CMAKE_CXX_FLAGS_INIT
+        " -nostdinc++ ${ASTIA_PORT_HOST_CXX_INCLUDES} -isystem ${CMAKE_CURRENT_LIST_DIR}/freestanding-libc-shim")
+string(APPEND CMAKE_EXE_LINKER_FLAGS_INIT " -Wno-unused-command-line-argument")

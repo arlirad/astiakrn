@@ -8,6 +8,7 @@
 #include <astia/arch/signal.hpp>
 #include <astia/arch/syscall_image.hpp>
 #include <astia/arch/user_layout.hpp>
+#include <astia/atomic.hpp>
 #include <astia/dbg/panic_report.hpp>
 
 #include "context.hpp"
@@ -87,6 +88,54 @@ namespace astia::arch {
 
         irq_route irq_routes[max_irq_routes]{};
         u32       irq_dispatch_depth = 0;
+
+        // Dispatch runs on every CPU the GIC targets while registration and
+        // teardown run in process context on the boot CPU, so the depth guard,
+        // the mask flag, and the callback links are accessed atomically.
+        [[nodiscard]] u32 dispatch_depth_value() {
+            return astia::atomic_ref<u32>(irq_dispatch_depth)
+                .load(astia::memory_order::acquire);
+        }
+
+        void enter_line_dispatch() {
+            (void) astia::atomic_ref<u32>(irq_dispatch_depth)
+                .fetch_add(1, astia::memory_order::acq_rel);
+        }
+
+        void leave_line_dispatch() {
+            (void) astia::atomic_ref<u32>(irq_dispatch_depth)
+                .fetch_sub(1, astia::memory_order::release);
+        }
+
+        [[nodiscard]] irq_callback* callback_head(irq_route& route) {
+            return astia::atomic_ref<irq_callback*>(route.callbacks)
+                .load(astia::memory_order::acquire);
+        }
+
+        [[nodiscard]] irq_callback* callback_next(irq_callback& node) {
+            return astia::atomic_ref<irq_callback*>(node.next).load(
+                astia::memory_order::acquire);
+        }
+
+        void publish_next(irq_callback& node, irq_callback* value) {
+            astia::atomic_ref<irq_callback*>(node.next).store(
+                value, astia::memory_order::release);
+        }
+
+        void publish_head(irq_route& route, irq_callback* value) {
+            astia::atomic_ref<irq_callback*>(route.callbacks)
+                .store(value, astia::memory_order::release);
+        }
+
+        [[nodiscard]] bool line_masked(irq_route& route) {
+            return astia::atomic_ref<bool>(route.masked)
+                .load(astia::memory_order::acquire);
+        }
+
+        void set_line_masked(irq_route& route, bool value) {
+            astia::atomic_ref<bool>(route.masked)
+                .store(value, astia::memory_order::release);
+        }
     } // namespace
 
     mmio_conflict_status mmio_conflict_status_of(u64 base, u64 mapped_bytes) {
@@ -151,45 +200,59 @@ namespace astia::arch {
     }
 
     bool register_irq_callback(u8 irq, irq_callback& callback) {
-        if (callback.handler == nullptr || callback.next != nullptr)
+        if (callback.handler == nullptr || callback_next(callback) != nullptr)
             return false;
 
-        irq_callback*& head = irq_routes[irq].callbacks;
-        if (head == nullptr) {
-            head = &callback;
+        irq_route& route = irq_routes[irq];
+
+        irq_callback* node = callback_head(route);
+
+        if (node == nullptr) {
+            publish_head(route, &callback);
 
             return true;
         }
 
-        for (irq_callback* node = head; node != nullptr; node = node->next) {
+        while (node != nullptr) {
             if (node == &callback)
                 return false;
 
-            if (node->next == nullptr) {
-                node->next = &callback;
+            irq_callback* next = callback_next(*node);
+
+            if (next == nullptr) {
+                publish_next(*node, &callback);
 
                 return true;
             }
+
+            node = next;
         }
 
         return false;
     }
 
     bool unregister_irq_callback(u8 irq, irq_callback& callback) {
-        if (irq_dispatch_depth != 0)
+        if (dispatch_depth_value() != 0)
             return false;
 
-        irq_callback** link = &irq_routes[irq].callbacks;
+        irq_route& route = irq_routes[irq];
 
-        while (*link != nullptr) {
-            if (*link == &callback) {
-                *link         = callback.next;
-                callback.next = nullptr;
+        if (callback_head(route) == &callback) {
+            publish_head(route, callback_next(callback));
+            publish_next(callback, nullptr);
 
-                return true;
-            }
+            return true;
+        }
 
-            link = &(*link)->next;
+        for (irq_callback* node = callback_head(route); node != nullptr;
+             node               = callback_next(*node)) {
+            if (callback_next(*node) != &callback)
+                continue;
+
+            publish_next(*node, callback_next(callback));
+            publish_next(callback, nullptr);
+
+            return true;
         }
 
         return false;
@@ -198,10 +261,10 @@ namespace astia::arch {
     bool mask_irq_handler(u8 irq) {
         irq_route& route = irq_routes[irq];
 
-        if (!route.used && route.callbacks == nullptr)
+        if (!route.used && callback_head(route) == nullptr)
             return false;
 
-        route.masked = true;
+        set_line_masked(route, true);
 
         return true;
     }
@@ -209,16 +272,16 @@ namespace astia::arch {
     bool unmask_irq_handler(u8 irq) {
         irq_route& route = irq_routes[irq];
 
-        if (!route.used && route.callbacks == nullptr)
+        if (!route.used && callback_head(route) == nullptr)
             return false;
 
-        route.masked = false;
+        set_line_masked(route, false);
 
         return true;
     }
 
     bool unregister_irq_handler(u8 irq) {
-        if (!irq_routes[irq].used || irq_dispatch_depth != 0)
+        if (!irq_routes[irq].used || dispatch_depth_value() != 0)
             return false;
 
         irq_routes[irq] = {};
@@ -239,24 +302,24 @@ namespace astia::arch {
         void dispatch_line(u8 line) {
             irq_route& route = irq_routes[line];
 
-            if (route.masked)
+            if (line_masked(route))
                 return;
 
             if (route.enter != nullptr && !route.enter(route.context))
                 return;
 
-            ++irq_dispatch_depth;
+            enter_line_dispatch();
 
             if (route.handler != nullptr)
                 route.handler();
 
-            for (irq_callback* node = route.callbacks; node != nullptr;
-                 node               = node->next) {
+            for (irq_callback* node = callback_head(route); node != nullptr;
+                 node               = callback_next(*node)) {
                 if (node->handler != nullptr)
                     node->handler(node->context);
             }
 
-            --irq_dispatch_depth;
+            leave_line_dispatch();
 
             if (route.leave != nullptr)
                 route.leave(route.context);

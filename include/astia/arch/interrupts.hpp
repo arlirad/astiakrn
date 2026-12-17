@@ -68,6 +68,16 @@ namespace astia::arch {
 
     /// One node of the callback list attached to an interrupt line.  The
     /// owner embeds it and keeps it alive until unregister returns true.
+    ///
+    /// Concurrency contract for the registration family below:
+    /// - Registration, unregistration, mask and unmask run in process context
+    ///   on the boot CPU, never from interrupt context.
+    /// - Dispatch may run concurrently on any CPU.  Implementations publish
+    ///   callback links atomically and refuse unregistration while a dispatch
+    ///   is in flight, so the owner retries after references drain.  The
+    ///   callback storage must stay alive until unregister returns true.
+    /// - A line is shared: dispatch calls every registered callback in
+    ///   registration order, and the handler table entry once.
     struct irq_callback {
         irq_context_handler handler = nullptr;
         void*               context = nullptr;

@@ -481,9 +481,10 @@ namespace astia::arch {
             table(_root)[slot] = static_cast<u32>(entry);
         }
 
-        // Every child that still inherits this slot sees the new entry.  A
-        // child with a private table there (a user mapping cloned it) keeps
-        // its own mapping.
+        // Every child that still inherits this slot sees the new entry, and
+        // its own inheriting descendants do too.  A child with a private
+        // table there (a user mapping cloned it) keeps its own mapping and
+        // stops the walk - its subtree inherits from it, not from us.
         for (page_map* child = _first_child; child != nullptr;
              child           = child->_next_sibling) {
             if (child->_root == 0)
@@ -492,7 +493,7 @@ namespace astia::arch {
             auto* child_root = table(child->_root);
 
             if (child_root[slot] == 0 || child_root[slot] == previous)
-                child_root[slot] = static_cast<u32>(entry);
+                child->publish_kernel_entry_locked(slot, entry);
         }
     }
 
@@ -558,10 +559,21 @@ namespace astia::arch {
 
             page_table = table(static_cast<u32>(frame));
 
-            root[slot] =
-                (static_cast<u32>(frame) & address_mask) | entry_present | entry_writable;
+            // The PDE's U/S bit gates the whole 4 MiB region: a fresh table
+            // for a user mapping must be user-reachable from the start, not
+            // only after a later mapping in the same slot upgrades it.
+            root[slot] = (static_cast<u32>(frame) & address_mask) | entry_present |
+                         entry_writable |
+                         (has_flag(flags, page_flags::user) ? entry_user : 0);
 
             mark_owned(static_cast<u32>(_root), slot);
+
+            // A kernel slot that did not exist when a child was created must
+            // reach that child's own root too (the hardware walk does not
+            // consult the parent): publish under the kernel-slot lock the
+            // guard above already holds.
+            if (is_kernel_slot(slot))
+                publish_kernel_entry_locked(slot, root[slot]);
         }
         else {
             if ((entry & entry_huge) != 0)
@@ -671,6 +683,12 @@ namespace astia::arch {
             return false;
 
         page_table[index] = (old & address_mask) | entry_flags(flags);
+
+        // A user PTE under a supervisor PDE still faults (the CPU checks
+        // U/S at both levels): upgrade the top-level entry exactly like
+        // map_4k does when it adds a page to an existing table.
+        if (has_flag(flags, page_flags::user) && (root[slot] & entry_user) == 0)
+            root[slot] |= entry_user;
 
         invalidate(virt);
 

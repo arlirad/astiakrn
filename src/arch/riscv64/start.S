@@ -14,14 +14,18 @@
 .type _start, @function
 _start:
     csrw sscratch, zero
+    /* Per-CPU identity: in S-mode tp holds the logical CPU index, read back
+       by arch::cpu::current_index().  The boot hart is logical CPU 0. */
+    li tp, 0
 
     .option push
     .option norelax
     la gp, __global_pointer$
     .option pop
 
-    /* Only the boot hart runs the stage; the rest stay parked. */
-    bnez a0, 2f
+    /* OpenSBI enters the payload on the boot hart only; the other harts stay
+       in the HSM stopped state until smp::start_harts() starts them.  The
+       boot hart is logical CPU 0 whatever its physical id (a0). */
 
     la t0, __bss_start
     la t1, __bss_end

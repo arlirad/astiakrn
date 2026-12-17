@@ -13,6 +13,8 @@
 #include <astia/core/task.hpp>
 #include <astia/error.hpp>
 #include <astia/module.hpp>
+
+#include <new>
 #endif
 
 namespace {
@@ -454,30 +456,37 @@ namespace {
     }
 } // namespace
 
-astia::core::task<void> module_main() {
+/// Mount /dev without the module loader.  Ports that link devfs into the
+/// kernel (big-endian 64-bit targets have no ELF64 module loader yet) call
+/// this from their init step; the module path below uses the same sequence.
+bool astia_devfs_builtin_mount() {
     devfs_type_instance().attach(&devfs_mount_instance());
 
     if (astia::fs::register_type(&devfs_type_instance()) < 0) {
         devfs_logs::error("register_type failed");
 
-        co_return astia::error_t::eio;
+        return false;
     }
 
     const long mount_rc = astia::fs::mount_type("devfs", "/dev");
     if (mount_rc < 0) {
         devfs_logs::error("mount_type /dev rc=%ld", mount_rc);
 
-        co_return astia::error_t::eio;
+        return false;
     }
 
     if (astia::fs::activate_device_namespace() < 0) {
         devfs_logs::error("activate_device_namespace failed");
 
-        co_return astia::error_t::eio;
+        return false;
     }
 
     devfs_logs::info("mounted /dev");
 
-    co_return astia::error_t::enone;
+    return true;
+}
+
+astia::core::task<void> module_main() {
+    co_return astia_devfs_builtin_mount() ? astia::error_t::enone : astia::error_t::eio;
 }
 #endif

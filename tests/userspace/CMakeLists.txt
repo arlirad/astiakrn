@@ -39,7 +39,7 @@ if (ASTIA_CROSS_USERSPACE AND ASTIA_CLANG)
             DEPENDS ${_cross_dir}/image/init_libc)
 else ()
     astia_add_compile_command(${_fix_dir}/init_libc_main.o
-            COMMAND ${CMAKE_C_COMPILER} -c -fPIE -ffreestanding
+            COMMAND ${CMAKE_C_COMPILER} ${ASTIA_API_WIDTH_FLAGS} -c -fPIE -ffreestanding
             -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone
             -fno-builtin -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
             -I${ASTIA_KERNEL_SOURCE_DIR}/../libc/include

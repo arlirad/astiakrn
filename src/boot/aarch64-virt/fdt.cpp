@@ -345,6 +345,7 @@ namespace astia::boot::aarch64::fdt {
                     gic_parent_address_cells_ = frame.has_declared_address_cells
                                                     ? frame.declared_address_cells
                                                     : frame.address_cells;
+                    gic_interrupt_cells_      = frame.interrupt_cells;
                 }
 
                 if (frame.is_cpu && frame.enable_psci && frame.has_register) {
@@ -1028,9 +1029,12 @@ namespace astia::boot::aarch64::fdt {
             /// Translate the host bridge interrupt-map entries whose parent is
             /// the GICv3 into the runtime INTx table.  One entry is <child
             /// unit address, child interrupt specifier, parent phandle, parent
-            /// unit address, parent interrupt specifier>; entries resolving to
-            /// another controller are skipped.  The parent cell counts come
-            /// from the GIC node, so the map is resolved after the walk.
+            /// unit address, parent interrupt specifier>.  Every entry must
+            /// name the GIC as its parent: the stride depends on the parent's
+            /// cell counts, so a foreign parent cannot be skipped without
+            /// losing the position of the remaining entries.  The parent cell
+            /// counts come from the GIC node, so the map is resolved after the
+            /// walk.
             [[nodiscard]] error resolve_pci_intx() {
                 if (!has_pci_intx_ || gic_phandle_ == 0 || !info_.gic.present)
                     return error::none;
@@ -1039,10 +1043,13 @@ namespace astia::boot::aarch64::fdt {
                     intx_child_interrupt_cells != 1 || (intx_map_length_ & 3U) != 0)
                     return error::bad_cells;
 
+                if (gic_interrupt_cells_ != gic_interrupt_cells)
+                    return error::bad_cells;
+
                 const u32 total_cells = intx_map_length_ / 4;
                 const u32 entry_cells = intx_child_address_cells +
                                         intx_child_interrupt_cells + 1 +
-                                        gic_parent_address_cells_ + gic_interrupt_cells;
+                                        gic_parent_address_cells_ + gic_interrupt_cells_;
 
                 if (total_cells == 0 || entry_cells == 0 ||
                     (total_cells % entry_cells) != 0)
@@ -1084,14 +1091,16 @@ namespace astia::boot::aarch64::fdt {
                     const u32 pin    = core::be<u32>::load(entry + (cursor++) * 4);
                     const u32 parent = core::be<u32>::load(entry + (cursor++) * 4);
 
+                    // A foreign interrupt parent has its own cell counts, so
+                    // the rest of the map cannot be walked reliably.
+                    if (parent != gic_phandle_)
+                        return error::bad_cells;
+
                     cursor += gic_parent_address_cells_;
 
                     const u32 type   = core::be<u32>::load(entry + (cursor++) * 4);
                     const u32 number = core::be<u32>::load(entry + (cursor++) * 4);
                     const u32 flags  = core::be<u32>::load(entry + (cursor++) * 4);
-
-                    if (parent != gic_phandle_)
-                        continue;
 
                     const u32 intid = gic_intid(type, number);
 
@@ -1246,6 +1255,7 @@ namespace astia::boot::aarch64::fdt {
             bool      has_pci_intx_              = false;
             u32       gic_phandle_               = 0;
             u32       gic_parent_address_cells_  = 0;
+            u32       gic_interrupt_cells_       = 0;
         };
     } // namespace
 

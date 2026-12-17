@@ -1,5 +1,7 @@
 #include "rtl8139.hpp"
 
+#include <astia/arch/cpu.hpp>
+
 device_state rtl8139::state() const {
     return _state.load(astia::memory_order::acquire);
 }
@@ -26,7 +28,7 @@ bool rtl8139::reset_hardware() {
         if ((_registers.ref(_registers.command) & astia::rtl8139::command_reset) == 0)
             return true;
 
-        asm volatile("pause");
+        astia::arch::cpu::relax();
     }
 
     return false;

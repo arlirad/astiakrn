@@ -1,6 +1,7 @@
 add_library(arch_ppc STATIC
         start.S
         vectors.S
+        cpu.cpp
         exception.cpp
         runtime.cpp
         tlb.cpp

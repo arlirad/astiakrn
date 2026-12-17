@@ -30,10 +30,15 @@ namespace astia::mm::heap {
     void configure(void* base, usz bytes, map_fn map);
 
     /// Back the region with frames and build the free list. Registered as a
-    /// DAG step (needs "paging"); also callable directly in tests.
+    /// DAG step (needs "paging"); also callable directly in tests.  Idempotent
+    /// after success; configure() resets it.
     bool init();
 
     bool ready();
+
+    /// Walk the large allocator's block list and report the first
+    /// inconsistency.  A no-op unless the heap debug canary is enabled.
+    void debug_audit(const char* where);
 
     /// Allocate `bytes` (16-byte aligned) or say why not: enomem when the
     /// heap cannot satisfy the request (including before init() ran),

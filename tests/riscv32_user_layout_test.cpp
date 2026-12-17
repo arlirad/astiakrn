@@ -77,6 +77,20 @@ namespace {
         max_of(virtio_mmio_base + virtio_mmio_window,
                plat::riscv32_virt::uart_base + plat::riscv32_virt::uart_size);
 
+    // The arena band is pinned at compile time, not just in the test bodies:
+    // a layout change that pushes a slot (nominal or worst-case walk) into
+    // the device block, the image or past the mmap ceiling fails the build.
+    static_assert(tls_arena_base > device_window_top,
+                  "TLS arena band reaches the virt device MMIO window");
+    static_assert(tls_walk_base > device_window_top,
+                  "TLS slot walk reaches the virt device MMIO window");
+    static_assert(tls_walk_base > policy::image_base,
+                  "TLS slot walk reaches the user image");
+    static_assert(tls_arena_top <= policy::mmap_top,
+                  "TLS arena image overlaps the mmap ceiling");
+    static_assert(tls_slots * policy::process_tls_stride <= policy::process_tls_first,
+                  "TLS arena floor underflows below address zero");
+
     ASTIA_TEST(riscv32_user_layout_matches_the_pinned_windows) {
         ASTIA_CHECK(policy::virtual_address_bits == 32);
         ASTIA_CHECK(policy::image_base == 0x00400000);

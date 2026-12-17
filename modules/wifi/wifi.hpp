@@ -60,6 +60,40 @@ namespace astia::wifi {
 
             return false;
         }
+
+        /// Access-point mode.  Drivers without AP support reject it.
+        virtual bool start_ap(const char* ssid, const char* passphrase, u16 channel) {
+            (void) ssid;
+            (void) passphrase;
+            (void) channel;
+
+            return false;
+        }
+
+        virtual bool stop_ap() {
+            return false;
+        }
+
+        virtual bool add_station(const u8* address, u8 aid) {
+            (void) address;
+            (void) aid;
+
+            return false;
+        }
+
+        virtual bool remove_station(const u8* address) {
+            (void) address;
+
+            return false;
+        }
+
+        /// Send an EAPOL frame from the AP to a station.
+        virtual bool ap_eapol(const u8* frame, usz length) {
+            (void) frame;
+            (void) length;
+
+            return false;
+        }
     };
 
     bool    register_device(device& value);

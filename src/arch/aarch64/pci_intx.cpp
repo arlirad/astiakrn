@@ -88,8 +88,13 @@ namespace astia::arch::aarch64 {
 
                 if (!gicv3::enable_spi(distributor, intid, affinity,
                                        (trigger & 1u) != 0 ? gicv3::trigger::edge
-                                                           : gicv3::trigger::level))
+                                                           : gicv3::trigger::level)) {
+                    // Do not leave a registered-but-disabled route behind:
+                    // a retry would skip enable_spi and report success.
+                    (void) irq::unregister_spi_route(intid);
+
                     return false;
+                }
             }
 
             for (const line_route& entry : routes) {

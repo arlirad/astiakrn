@@ -27,4 +27,11 @@ namespace astia::arch::mips64::timer {
 
     /// Clear Status.IE.  Count and Compare keep running.
     void disable();
+
+    /// Advance the generic tick counter and run the registered scheduler
+    /// hook.  Called from the timer interrupt entry.
+    void account_tick(bool from_user);
+
+    /// Last deadline passed to arm_next_event(), 0 when unarmed.
+    u64 next_event_deadline_ns();
 } // namespace astia::arch::mips64::timer

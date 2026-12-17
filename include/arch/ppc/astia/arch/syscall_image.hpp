@@ -6,8 +6,10 @@
 
 // ppc32 syscall return image.  The Book E/EABI convention is: syscall number
 // in r0, arguments in r3..r8, return value in r3, resume point in SRR0/SRR1
-// and the interrupted stack in r1.  The layout is 22 words so it lines up
-// with the kernel's generic syscall_return prefix.
+// and the interrupted stack in r1.  The callee-saved integer set (r14..r31)
+// is part of the image so fork can hand the child the parent's whole
+// non-volatile state.  The layout lines up with the kernel's generic
+// syscall_return prefix (which is opaque to generic code).
 namespace astia::arch {
     class user_context;
 
@@ -23,7 +25,7 @@ namespace astia::arch {
     /// owns the byte layout.
     class syscall_return {
         public:
-        static constexpr usz bytes = 22 * sizeof(u32);
+        static constexpr usz bytes = 30 * sizeof(u32);
 
         void set_mode(return_mode mode) noexcept {
             raw_.mode = static_cast<u32>(mode);
@@ -80,7 +82,7 @@ namespace astia::arch {
             u32 srr0;       ///< Interrupted NIP.
             u32 srr1;       ///< Interrupted MSR.
             u32 sp;         ///< Interrupted r1.
-            u32 callee[10]; ///< r14..r23.
+            u32 callee[18]; ///< r14..r31.
             u32 lr;
             u32 cr;
         };

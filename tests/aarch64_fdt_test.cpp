@@ -1108,17 +1108,6 @@ namespace {
         0,
         5,
         4,
-        // Foreign interrupt parent: not the GIC, so it is skipped.
-        0,
-        0,
-        0,
-        1,
-        0x9999,
-        0,
-        0,
-        0,
-        7,
-        4,
         // Invalid GIC specifier type (2 is neither SPI nor PPI): skipped.
         0,
         0,
@@ -1285,6 +1274,25 @@ namespace {
         ASTIA_CHECK(fdt::parse(blob, blob_capacity, trusted_console, info) ==
                     fdt::error::none);
         ASTIA_CHECK(info.pci.intx.count == 0);
+    }
+
+    ASTIA_TEST(aarch64_fdt_rejects_foreign_intx_parent) {
+        // A foreign interrupt parent has its own cell counts: continuing
+        // with the GIC's stride would desynchronise the rest of the map.
+        constexpr u32 map[] = {0, 0, 0, 1, 0x9999, 0, 0, 0, 7, 4};
+
+        alignas(8) u8 blob[blob_capacity]{};
+        intx_fixture  fixture;
+
+        fixture.map       = map;
+        fixture.map_cells = sizeof(map) / sizeof(map[0]);
+
+        (void) build_pci_intx_tree(blob, fixture);
+
+        virt::boot_info info{};
+
+        ASTIA_CHECK(fdt::parse(blob, blob_capacity, trusted_console, info) ==
+                    fdt::error::bad_cells);
     }
 
     ASTIA_TEST(aarch64_fdt_rejects_partial_intx_entry) {
