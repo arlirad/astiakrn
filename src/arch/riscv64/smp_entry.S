@@ -34,6 +34,7 @@ astia_secondary_entry:
 
     la t0, __trap_vector
     csrw stvec, t0
+    csrw sscratch, zero
 
     call astia_riscv64_secondary_main
 1:
