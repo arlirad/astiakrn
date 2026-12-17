@@ -390,7 +390,9 @@ namespace astia::proc {
             return true;
         }
 
-        bool write_user_u64(process* owner, u64 base, u64 top, u64 vaddr, u64 value) {
+        // The initial stack is a native-word ABI: argc, pointers, auxv
+        // entries and the AT_NULL terminator are all sizeof(usz) slots.
+        bool write_user_word(process* owner, u64 base, u64 top, u64 vaddr, usz value) {
             return write_user(owner, base, top, vaddr, &value, sizeof(value));
         }
 
@@ -480,22 +482,22 @@ namespace astia::proc {
                 return false;
 
             const struct {
-                u64 type;
-                u64 value;
+                usz type;
+                usz value;
             } auxv[] = {
-                {3, info.phdr},         // AT_PHDR
-                {4, info.phent},        // AT_PHENT
-                {5, info.phnum},        // AT_PHNUM
-                {7, info.interp},       // AT_BASE
-                {9, info.entry},        // AT_ENTRY
-                {0x41, info.tls_base},  // AT_ASTIA_TLS_BASE
-                {0x42, info.tls_tp},    // AT_ASTIA_TLS_TP
-                {0x43, info.tls_limit}, // AT_ASTIA_TLS_LIMIT
-                {0x44, info.base},      // AT_ASTIA_PAYLOAD_BASE
+                {3, static_cast<usz>(info.phdr)},         // AT_PHDR
+                {4, static_cast<usz>(info.phent)},        // AT_PHENT
+                {5, static_cast<usz>(info.phnum)},        // AT_PHNUM
+                {7, static_cast<usz>(info.interp)},       // AT_BASE
+                {9, static_cast<usz>(info.entry)},        // AT_ENTRY
+                {0x41, static_cast<usz>(info.tls_base)},  // AT_ASTIA_TLS_BASE
+                {0x42, static_cast<usz>(info.tls_tp)},    // AT_ASTIA_TLS_TP
+                {0x43, static_cast<usz>(info.tls_limit)}, // AT_ASTIA_TLS_LIMIT
+                {0x44, static_cast<usz>(info.base)},      // AT_ASTIA_PAYLOAD_BASE
             };
 
             const u64 block =
-                sizeof(u64) * (1 + argc + 1 + envc + 1) + sizeof(auxv) + 2 * sizeof(u64);
+                sizeof(usz) * (1 + argc + 1 + envc + 1) + sizeof(auxv) + 2 * sizeof(usz);
 
             if (cursor < base + block)
                 return false;
@@ -506,44 +508,46 @@ namespace astia::proc {
 
             u64 at = cursor;
 
-            if (!write_user_u64(owner, base, top, at, argc))
+            if (!write_user_word(owner, base, top, at, argc))
                 return false;
 
-            at += sizeof(u64);
+            at += sizeof(usz);
 
-            for (u32 i = 0; i < argc; ++i, at += sizeof(u64)) {
-                if (!write_user_u64(owner, base, top, at, argv_address[i]))
+            for (u32 i = 0; i < argc; ++i, at += sizeof(usz)) {
+                if (!write_user_word(owner, base, top, at,
+                                     static_cast<usz>(argv_address[i])))
                     return false;
             }
 
-            if (!write_user_u64(owner, base, top, at, 0)) { // argv NULL
+            if (!write_user_word(owner, base, top, at, 0)) { // argv NULL
                 return false;
             }
 
-            at += sizeof(u64);
+            at += sizeof(usz);
 
-            for (u32 i = 0; i < envc; ++i, at += sizeof(u64)) {
-                if (!write_user_u64(owner, base, top, at, envp_address[i]))
+            for (u32 i = 0; i < envc; ++i, at += sizeof(usz)) {
+                if (!write_user_word(owner, base, top, at,
+                                     static_cast<usz>(envp_address[i])))
                     return false;
             }
 
-            if (!write_user_u64(owner, base, top, at, 0)) { // envp NULL
+            if (!write_user_word(owner, base, top, at, 0)) { // envp NULL
                 return false;
             }
 
-            at += sizeof(u64);
+            at += sizeof(usz);
 
             for (const auto& entry : auxv) {
-                if (!write_user_u64(owner, base, top, at, entry.type) ||
-                    !write_user_u64(owner, base, top, at + sizeof(u64), entry.value))
+                if (!write_user_word(owner, base, top, at, entry.type) ||
+                    !write_user_word(owner, base, top, at + sizeof(usz), entry.value))
                     return false;
 
-                at += sizeof(u64) * 2;
+                at += sizeof(usz) * 2;
             }
 
             // AT_NULL terminator (type = 0, value = 0).
-            if (!write_user_u64(owner, base, top, at, 0) ||
-                !write_user_u64(owner, base, top, at + sizeof(u64), 0))
+            if (!write_user_word(owner, base, top, at, 0) ||
+                !write_user_word(owner, base, top, at + sizeof(usz), 0))
                 return false;
 
             *rsp_out = cursor;
