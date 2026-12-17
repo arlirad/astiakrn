@@ -166,9 +166,24 @@ Open issues, in order:
    back; do not reserve the trap window in WIM.
 3. The unaligned trap during initrd processing decodes to `ld [%fp - 16]`
    in `initrd_mount::attach` with an odd, PSR-like `%fp`: a window restore of
-   the wrong window's data.  Next instrumentation: log CWP and the save-area
-   address before/after `wof_entry` and `wuf_entry`, and round-trip a canary
-   per window (spill window N, immediately fill it, compare `%l0`/`%i0`).
+   the wrong window's data.  QEMU's `-d int` log of a failing boot shows the
+   corrupting sequence, and upstream `win_helper.c`/`int32_helper.c` confirm
+   the semantics:
+   - `SAVE`/`RESTORE` raise window overflow/underflow *without* committing
+     `CWP`, and trap entry unconditionally does `CWP <- CWP - 1` - a trap can
+     run in the invalid window while that window's spill area is stale.
+   - Captured: an external interrupt taken with the trap window invalid
+     (`CWP=2`, `WIM=0x02`); on the dispatcher epilogue a `RESTORE` into that
+     window underflows and refills it from stale memory.  In one capture the
+     spill area *was* the trap frame, because `trap_common` set `%sp = %l5`,
+     so spilling a window overwrote the saved `%l5`/PSR/PC/nPC; the return
+     path then wrote a zero PSR and `RETT` took a Privileged Instruction trap
+     with `ET=0` ("Error state").
+   - Two fixes were prototyped and rejected as unproven: `%sp` 64 bytes below
+     the trap frame, and rotating WIM at trap entry when the trap window is
+     invalid.  Each removed one signature, but the boot stayed flaky
+     (2/20 failures vs 4/30 baseline - not significant), so the ring handling
+     needs a more complete design before M4 is claimed.
 4. The ELF loader needs the full SPARC relocation set once init is linked
    with REL relocations; the shared relocation-test design from the RISC-V
    port should include the WDISP30 opcode-preservation regression and the
