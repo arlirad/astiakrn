@@ -123,6 +123,53 @@ int main() {
           "DQA enable uses its own group");
     check(iface[27].cmd == hcmd_add_sta, "interface sequence ends at ADD_STA");
 
+    mvm_init_engine engine(mvm_boot_sequence());
+
+    check(engine.state() == mvm_engine_state::idle, "engine starts idle");
+    check(engine.next() == nullptr, "no command before start");
+
+    engine.start();
+    check(engine.state() == mvm_engine_state::running, "engine starts running");
+
+    const mvm_command_desc* step = engine.next();
+
+    check(step != nullptr && step->cmd == hcmd_tx_ant, "first command is TX_ANT");
+    check(engine.next() == nullptr, "one command outstanding at a time");
+    check(engine.on_notification(0x99, 0x1) == mvm_event_result::ignored,
+          "unrelated packet is ignored");
+    check(engine.on_notification(hcmd_tx_ant, 0x1) == mvm_event_result::matched,
+          "TX_ANT reply matches");
+    check(engine.completed() == 1, "one command completed");
+
+    step = engine.next();
+
+    check(step != nullptr && step->cmd == hcmd_phy_cfg, "second command is PHY");
+    check(engine.on_notification(0x2, 0x0) == mvm_event_result::error,
+          "error reply fails the engine");
+    check(engine.state() == mvm_engine_state::failed, "engine failed after error");
+
+    mvm_init_engine timeout_engine(mvm_boot_sequence());
+
+    timeout_engine.start();
+    (void) timeout_engine.next();
+    timeout_engine.on_timeout();
+    check(timeout_engine.state() == mvm_engine_state::failed, "timeout fails the engine");
+
+    mvm_init_engine finishing_engine(mvm_boot_sequence());
+
+    finishing_engine.start();
+
+    for (usz step_index = 0; step_index < mvm_boot_sequence().size(); ++step_index) {
+        const mvm_command_desc* desc = finishing_engine.next();
+        if (desc == nullptr)
+            break;
+
+        (void) finishing_engine.on_notification(desc->cmd, desc->group);
+    }
+
+    check(finishing_engine.state() == mvm_engine_state::complete,
+          "engine completes the sequence");
+
     if (failures != 0) {
         std::printf("%d failure(s)\n", failures);
 

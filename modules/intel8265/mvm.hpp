@@ -96,4 +96,51 @@ namespace astia::intel8265 {
 
     /// Commands sent when the interface is started, through ADD_STA.
     span<const mvm_command_desc> mvm_interface_sequence();
+
+    enum class mvm_engine_state : u8 { idle, running, complete, failed };
+
+    enum class mvm_event_result : u8 { ignored, matched, error };
+
+    /// Walks a command sequence with one outstanding command at a time.
+    class mvm_init_engine {
+        public:
+        explicit mvm_init_engine(span<const mvm_command_desc> sequence)
+            : _sequence(sequence) {}
+
+        void start();
+
+        /// The command to send now, or nullptr when one is outstanding or
+        /// the sequence is finished.
+        const mvm_command_desc* next();
+
+        /// Feed one received packet.
+        mvm_event_result on_notification(u8 cmd, u8 group);
+
+        /// The outstanding command timed out.
+        void on_timeout();
+
+        mvm_engine_state state() const {
+            return _state;
+        }
+
+        usz index() const {
+            return _index;
+        }
+
+        usz sent() const {
+            return _sent;
+        }
+
+        usz completed() const {
+            return _completed;
+        }
+
+        private:
+        span<const mvm_command_desc> _sequence;
+        usz                          _index     = 0;
+        usz                          _sent      = 0;
+        usz                          _completed = 0;
+        bool                         _awaiting  = false;
+        mvm_engine_state             _state     = mvm_engine_state::idle;
+    };
 } // namespace astia::intel8265

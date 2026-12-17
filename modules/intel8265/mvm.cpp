@@ -159,4 +159,60 @@ namespace astia::intel8265 {
         return span<const mvm_command_desc>(sequence,
                                             sizeof sequence / sizeof sequence[0]);
     }
+
+    void mvm_init_engine::start() {
+        _index     = 0;
+        _sent      = 0;
+        _completed = 0;
+        _awaiting  = false;
+        _state     = _sequence.size() == 0 ? mvm_engine_state::complete
+                                           : mvm_engine_state::running;
+    }
+
+    const mvm_command_desc* mvm_init_engine::next() {
+        if (_state != mvm_engine_state::running || _awaiting ||
+            _index >= _sequence.size())
+            return nullptr;
+
+        _awaiting = true;
+
+        ++_sent;
+
+        return &_sequence[_index];
+    }
+
+    mvm_event_result mvm_init_engine::on_notification(u8 cmd, u8 group) {
+        if (_state != mvm_engine_state::running || !_awaiting)
+            return mvm_event_result::ignored;
+
+        const mvm_command_desc& expected = _sequence[_index];
+
+        if (cmd == expected.cmd && group == expected.group) {
+            _awaiting = false;
+
+            ++_index;
+            ++_completed;
+
+            _state = _index >= _sequence.size() ? mvm_engine_state::complete
+                                                : mvm_engine_state::running;
+
+            return mvm_event_result::matched;
+        }
+
+        if (classify_notification(cmd, group) == mvm_notification::error) {
+            _awaiting = false;
+            _state    = mvm_engine_state::failed;
+
+            return mvm_event_result::error;
+        }
+
+        return mvm_event_result::ignored;
+    }
+
+    void mvm_init_engine::on_timeout() {
+        if (_state == mvm_engine_state::running && _awaiting) {
+            _awaiting = false;
+            _state    = mvm_engine_state::failed;
+        }
+    }
 } // namespace astia::intel8265
