@@ -28,9 +28,10 @@ namespace astia::arch {
         u64 epc;       ///< CP0 EPC of the suspended exception context.
         u64 cause;     ///< CP0 Cause (software bits and pending snapshot).
         u64 errorepc;  ///< CP0 ErrorEPC.
+        u64 gp;        ///< Global pointer (callee-saved, constant in this kernel).
     };
 
-    static_assert(sizeof(context) == 144);
+    static_assert(sizeof(context) == 152);
     static_assert(__builtin_offsetof(context, fp) == 64);
     static_assert(__builtin_offsetof(context, ra) == 72);
     static_assert(__builtin_offsetof(context, sp) == 80);
@@ -41,6 +42,7 @@ namespace astia::arch {
     static_assert(__builtin_offsetof(context, epc) == 120);
     static_assert(__builtin_offsetof(context, cause) == 128);
     static_assert(__builtin_offsetof(context, errorepc) == 136);
+    static_assert(__builtin_offsetof(context, gp) == 144);
 
     /// Switch from `old_context` to `next_context`.
     extern "C" void context_switch(context* old_context, const context* next_context);
