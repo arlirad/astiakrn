@@ -36,6 +36,14 @@ namespace astia::arch::mips::cp0 {
     inline constexpr u32 status_im_mask          = 0xffu << 8;
     inline constexpr u32 status_bev              = 1u << 22;
     inline constexpr u32 status_cu0              = 1u << 28;
+    inline constexpr u32 status_cu1              = 1u << 29;
+
+    // Pre-ERET Status that enters user mode: EXL stays set so the KSU change
+    // only takes effect when ERET clears it (writing KSU=user with EXL clear
+    // would switch mode on the next instruction, in kernel code), 64-bit user
+    // addressing for n64, userspace FPU, interrupts open.
+    inline constexpr u32 status_user_entry =
+        status_exl | status_cu1 | status_ux | status_ksu_user | status_interrupt_enable;
 
     constexpr u32 status_im(u32 line) {
         return 1u << (8 + line);
@@ -80,9 +88,11 @@ namespace astia::arch::mips::cp0 {
     inline constexpr u32 index_probe_failure = 1u << 31;
 
     // Config1.
-    inline constexpr u32 config1_select         = 1;
-    inline constexpr u32 config1_mmu_size_shift = 22;
-    inline constexpr u32 config1_mmu_size_mask  = 0xfu << 22;
+    inline constexpr u32 config1_select = 1;
+    // Config1.MMUSize is bits [30:25] (QEMU CP0C1_MMU = 25): one minus the
+    // number of TLB entries.
+    inline constexpr u32 config1_mmu_size_shift = 25;
+    inline constexpr u32 config1_mmu_size_mask  = 0x3fu << 25;
 
     // PageMask: 0 selects 4 KiB pages.
     inline constexpr u32 page_mask_4k = 0;
@@ -232,18 +242,34 @@ namespace astia::arch::mips::cp0 {
     }
 
     inline void tlb_write_indexed() {
+        // Consume the CP0 writes that set up this operation, then let it
+        // complete: both sides of the hazard (Linux's mtc0_tlbw_hazard).
+        __asm__ volatile("ehb");
         __asm__ volatile("tlbwi" ::: "memory");
+        __asm__ volatile("ehb");
     }
 
     inline void tlb_write_random() {
+        // Consume the CP0 writes that set up this operation, then let it
+        // complete: both sides of the hazard (Linux's mtc0_tlbw_hazard).
+        __asm__ volatile("ehb");
         __asm__ volatile("tlbwr" ::: "memory");
+        __asm__ volatile("ehb");
     }
 
     inline void tlb_read() {
+        // Consume the CP0 writes that set up this operation, then let it
+        // complete: both sides of the hazard (Linux's mtc0_tlbw_hazard).
+        __asm__ volatile("ehb");
         __asm__ volatile("tlbr" ::: "memory");
+        __asm__ volatile("ehb");
     }
 
     inline void tlb_probe() {
+        // Consume the CP0 writes that set up this operation, then let it
+        // complete: both sides of the hazard (Linux's mtc0_tlbw_hazard).
+        __asm__ volatile("ehb");
         __asm__ volatile("tlbp" ::: "memory");
+        __asm__ volatile("ehb");
     }
 } // namespace astia::arch::mips::cp0

@@ -56,6 +56,32 @@ ASTIA_TEST(i686_page_map_child_sees_parent) {
     ASTIA_CHECK(child.translate(0x00100000) == 0x00200000);
 }
 
+ASTIA_TEST(i686_page_map_new_user_slot_is_user_accessible) {
+    page_map map = make_map();
+
+    // A fresh top-level slot: the PDE itself must carry the user bit, not
+    // only the PTE - the CPU checks both, so a supervisor PDE faults the
+    // first ring-3 access even though the PTE is user.
+    ASTIA_CHECK(
+        map.map_4k(0x10000000, 0x00200000,
+                   page_flags::present | page_flags::writable | page_flags::user));
+    ASTIA_CHECK(map.user_accessible(0x10000000));
+}
+
+ASTIA_TEST(i686_page_map_protect_upgrades_user_pde) {
+    page_map map = make_map();
+
+    // A supervisor mapping first: the fresh PDE carries no user bit.
+    ASTIA_CHECK(
+        map.map_4k(0x10000000, 0x00200000, page_flags::present | page_flags::writable));
+    ASTIA_CHECK(!map.user_accessible(0x10000000));
+
+    // Making the page user must upgrade the PDE too, or ring 3 still faults.
+    ASTIA_CHECK(map.protect_4k(0x10000000, page_flags::present | page_flags::writable |
+                                               page_flags::user));
+    ASTIA_CHECK(map.user_accessible(0x10000000));
+}
+
 ASTIA_TEST(i686_page_map_late_kernel_slot_reaches_existing_children) {
     page_map parent = make_map();
     page_map child  = make_map(&parent);

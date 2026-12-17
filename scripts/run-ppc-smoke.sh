@@ -73,6 +73,13 @@ port_require_marker 'ASTIA PPC BOOT: TLB0 PID ISOLATION'
 port_require_pattern '^tlb0: pid-a=0xaaaaaaaa pid-b=0xbbbbbbbb$'
 port_require_marker 'ASTIA PPC BOOT: TLB0 PID ISOLATION OK'
 
+# A kernel window installed in the parent after the child address space was
+# created still resolves in the child (and in a parentless map) through the
+# global TLB1: ppc32 has no kernel-half top-level entries to propagate (#530).
+port_require_marker 'ASTIA PPC BOOT: PAGE MAP KERNEL-HALF'
+port_require_pattern '^page-map: child=0x[0-9a-f]{2} parent-translate=0x[0-9a-f]{8} child-translate=0x[0-9a-f]{8} orphan-translate=0x[0-9a-f]{8}$'
+port_require_marker 'ASTIA PPC BOOT: PAGE MAP KERNEL-HALF OK'
+
 port_require_ordered \
     'ASTIA PPC BOOT: TIMER TICK 1' \
     'ASTIA PPC BOOT: TIMER TICK 2' \

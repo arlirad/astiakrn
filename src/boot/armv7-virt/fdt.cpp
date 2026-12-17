@@ -39,6 +39,30 @@ namespace astia::boot::armv7::fdt {
             return equal_bytes(reinterpret_cast<const u8*>(name), base_length, text);
         }
 
+        /// True for a direct child of /cpus ("/cpus/cpu@N"): the CPU nodes
+        /// only, not cpu-map entries or other nodes that happen to share the
+        /// base name.
+        [[nodiscard]] bool path_is_cpu_child(const char* path) {
+            const char* prefix = "/cpus/";
+
+            while (*prefix != '\0') {
+                if (*path++ != *prefix++)
+                    return false;
+            }
+
+            if (*path == '\0')
+                return false;
+
+            while (*path != '\0') {
+                if (*path == '/')
+                    return false;
+
+                ++path;
+            }
+
+            return true;
+        }
+
         /// Copy a NUL-terminated path into `destination`, failing instead of
         /// leaving it unterminated when it does not fit.
         [[nodiscard]] bool copy_path(const char* source, char* destination,
@@ -98,11 +122,16 @@ namespace astia::boot::armv7::fdt {
         /// Per-node classification state.  Nodes nest, so it is indexed by
         /// depth; the walker hands the path and bus cells back at end_node.
         struct node_state {
-            bool      is_pl011   = false;
-            bool      is_gic     = false;
-            bool      is_chosen  = false;
-            const u8* reg        = nullptr;
-            u32       reg_length = 0;
+            bool      is_pl011          = false;
+            bool      is_gic            = false;
+            bool      is_chosen         = false;
+            bool      is_cpu            = false;
+            bool      is_psci           = false;
+            bool      disabled          = false;
+            const u8* reg               = nullptr;
+            u32       reg_length        = 0;
+            bool      enable_psci       = false;
+            bool      has_enable_method = false;
 
             bool has_initrd_start = false;
             bool has_initrd_end   = false;
@@ -124,7 +153,11 @@ namespace astia::boot::armv7::fdt {
 
                 states_[value.depth]           = node_state{};
                 states_[value.depth].is_chosen = base_name_is(value.name, "chosen");
-                current_depth_                 = value.depth;
+                states_[value.depth].is_cpu    = value.depth != 0 &&
+                                              path_is_cpu_child(value.path) &&
+                                              base_name_is(value.name, "cpu");
+                states_[value.depth].is_psci = equal_text(value.path, "/psci");
+                current_depth_               = value.depth;
 
                 return true;
             }
@@ -154,6 +187,66 @@ namespace astia::boot::armv7::fdt {
                                                               "arm,cortex-a9-gic") ||
                         astia::boot::fdt::compatible_contains(compatible, "arm,gic"))
                         state.is_gic = true;
+
+                    return true;
+                }
+
+                if (state.is_cpu && equal_text(value.name, "enable-method")) {
+                    char method[16]{};
+
+                    if (!read_string(value.value, value.length, method, sizeof method)) {
+                        status_ = error::bad_string;
+
+                        return false;
+                    }
+
+                    state.has_enable_method = true;
+                    state.enable_psci       = equal_text(method, "psci");
+
+                    return true;
+                }
+
+                if (state.is_cpu && equal_text(value.name, "status")) {
+                    char status[16]{};
+
+                    if (!read_string(value.value, value.length, status, sizeof status)) {
+                        status_ = error::bad_string;
+
+                        return false;
+                    }
+
+                    state.disabled =
+                        !(equal_text(status, "okay") || equal_text(status, "ok"));
+
+                    return true;
+                }
+
+                if (state.is_psci && equal_text(value.name, "method")) {
+                    char method[8]{};
+
+                    if (!read_string(value.value, value.length, method, sizeof method)) {
+                        status_ = error::bad_string;
+
+                        return false;
+                    }
+
+                    info_.psci.present = true;
+                    info_.psci.smc     = equal_text(method, "smc");
+
+                    return true;
+                }
+
+                if (state.is_psci && equal_text(value.name, "cpu_on")) {
+                    u64 function = 0;
+
+                    if (!read_be_value(value.value, value.length, function)) {
+                        status_ = error::bad_cells;
+
+                        return false;
+                    }
+
+                    info_.psci.present         = true;
+                    info_.psci.cpu_on_function = static_cast<u32>(function);
 
                     return true;
                 }
@@ -228,8 +321,16 @@ namespace astia::boot::armv7::fdt {
             bool end_node(const astia::boot::fdt::node& value) override {
                 const node_state& state = states_[value.depth];
 
+                // A /psci node without an explicit method keeps the HVC
+                // default: QEMU virt uses HVC whenever EL2 is provided.
+                if (state.is_psci && !info_.psci.present)
+                    info_.psci.present = true;
+
                 if (base_name_is(value.name, "memory"))
                     return finish_memory(state, value);
+
+                if (state.is_cpu)
+                    return finish_cpu(state, value);
 
                 if (state.is_chosen) {
                     if (!state.has_initrd_start && !state.has_initrd_end)
@@ -268,6 +369,10 @@ namespace astia::boot::armv7::fdt {
                     return false;
                 }
 
+                // A tree without CPU nodes still describes the boot CPU.
+                if (info_.cpu_count == 0)
+                    info_.cpus[info_.cpu_count++] = {};
+
                 if (!found_console_) {
                     status_ = error::no_console;
 
@@ -299,6 +404,34 @@ namespace astia::boot::armv7::fdt {
                 return astia::boot::fdt::decode_reg(
                     bus, astia::boot::fdt::property{"reg", state.reg, state.reg_length},
                     ranges, capacity, count);
+            }
+
+            /// A CPU node is a candidate when it carries a `reg` (the MPIDR)
+            /// and does not opt out of PSCI through `enable-method`.  The
+            /// custom arm32 DTBs used by the port sometimes omit
+            /// enable-method entirely, so absence means PSCI when /psci is
+            /// present.  The MPIDR is the low 32-bit cell of the address,
+            /// whichever #address-cells the /cpus node declares.
+            bool finish_cpu(const node_state&             state,
+                            const astia::boot::fdt::node& value) {
+                const u32 cells = value.address_cells == 0 ? 1 : value.address_cells;
+
+                if (state.disabled || state.reg == nullptr ||
+                    state.reg_length < cells * 4)
+                    return true;
+
+                if (state.has_enable_method && !state.enable_psci)
+                    return true;
+
+                // GICv2 tops out at eight CPU interfaces; a larger tree is
+                // clamped rather than rejected.
+                if (info_.cpu_count >= virt::max_cpus)
+                    return true;
+
+                info_.cpus[info_.cpu_count++] = {
+                    astia::core::be<u32>::load(state.reg + (cells - 1) * 4)};
+
+                return true;
             }
 
             bool finish_memory(const node_state&             state,

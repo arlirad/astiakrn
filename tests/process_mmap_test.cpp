@@ -6,9 +6,12 @@
 #include <astia/mm/heap.hpp>
 #include <astia/mm/memory_map.hpp>
 #include <astia/mm/share.hpp>
+#include <astia/proc/user_layout.hpp>
+#include <astia/resource_limits.hpp>
 
 #include "../src/proc/process.hpp"
 #include "arena.hpp"
+#include "support/task_host.hpp"
 #include "support/test.hpp"
 
 #include <atomic>
@@ -328,6 +331,63 @@ ASTIA_TEST(process_mmap_rlimit_as_blocks_mapping_growth) {
     ASTIA_CHECK(base != 0);
     ASTIA_CHECK(p->map_anonymous(0, page, read_write,
                                  map_flags::priv | map_flags::anonymous) == enomem);
+}
+
+ASTIA_TEST(process_mmap_fixed_inside_aio_ring_window_denied) {
+    using namespace astia;
+
+    init_world();
+
+    alignas(proc::process) static unsigned char  storage[sizeof(proc::process)];
+    alignas(arch::page_map) static unsigned char map_storage[sizeof(arch::page_map)];
+    auto*                                        p = make_process(storage, map_storage);
+
+    const u64 page   = mm::phys_region::frame_size;
+    const u64 einval = static_cast<u64>(-static_cast<i64>(EINVAL));
+    const u64 window = static_cast<u64>(resource_limits::queue::aio_ring_slots) *
+                       proc::user_ring_slot_span;
+
+    const map_flags anon_private = map_flags::priv | map_flags::anonymous;
+
+    // The ring slots are mapped directly, bypassing the VMA list: a fixed
+    // mapping may not cover any part of the window.
+    ASTIA_CHECK(p->map_anonymous(proc::user_ring_base, page, read_write,
+                                 anon_private | map_flags::fixed) == einval);
+    ASTIA_CHECK(p->map_anonymous(proc::user_ring_base + window - page, page, read_write,
+                                 anon_private | map_flags::fixed) == einval);
+
+    // Straddling the window's lower edge: neither page is inside on its own
+    // as the first page, but the range covers the first ring slot.
+    ASTIA_CHECK(p->map_anonymous(proc::user_ring_base - page, 2 * page, read_write,
+                                 anon_private | map_flags::fixed) == einval);
+
+    // Directly above the window is ordinary address space.
+    ASTIA_CHECK(p->map_anonymous(proc::user_ring_base + window, page, read_write,
+                                 anon_private | map_flags::fixed) ==
+                proc::user_ring_base + window);
+}
+
+ASTIA_TEST(process_mmap_file_fixed_inside_aio_ring_window_denied) {
+    using namespace astia;
+
+    init_world();
+
+    alignas(proc::process) static unsigned char  storage[sizeof(proc::process)];
+    alignas(arch::page_map) static unsigned char map_storage[sizeof(arch::page_map)];
+    auto*                                        p = make_process(storage, map_storage);
+
+    const u64 page   = mm::phys_region::frame_size;
+    const u64 einval = static_cast<u64>(-static_cast<i64>(EINVAL));
+
+    // An unset fd would be EBADF further down: the window rejection must come
+    // first, covering the file-backed fixed path too.
+    u64 result = 0;
+
+    ASTIA_CHECK(astia_test::run_task(p->map_file(fd_t{}, proc::user_ring_base, page,
+                                                 map_protection::read,
+                                                 map_flags::priv | map_flags::fixed, 0),
+                                     result));
+    ASTIA_CHECK(result == einval);
 }
 
 ASTIA_TEST(process_mmap_mapping_may_write_matrix) {
