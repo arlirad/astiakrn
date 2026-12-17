@@ -45,7 +45,7 @@
  * CTR, XER and CR are saved because the C handler may clobber them.
  *
  * Frame (u64 slots): 0 r0, 8..80 r3..r12, 88 LR, 96 CTR, 104 interrupted r1,
- * 112 XER, 120 CR, 128 repair result.
+ * 112 XER, 120 CR, 128 repair result, 136 interrupted r2.
  */
     .globl __ppc64_vector_data_storage
     .type __ppc64_vector_data_storage, @function
@@ -55,6 +55,7 @@ __ppc64_vector_data_storage:
     ori 12, 12, __ppc64_exception_stack_end@l
     stdu 12, -144(12)
     std 1, 104(12)
+    std 2, 136(12)
     std 0, 0(12)
     std 3, 8(12)
     std 4, 16(12)
@@ -77,6 +78,11 @@ __ppc64_vector_data_storage:
     std 0, 120(12)
 
     mr 1, 12
+    /* Only problem-state faults are repairable; a kernel fault keeps its own
+       fatal diagnostic. */
+    mfsrr1 0
+    andi. 0, 0, 0x4000
+    beq 3f
     /* The fault handler walks process and heap objects, which only exist in
        the translated kernel half: turn the MMU back on for the C call. */
     mfmsr 0
@@ -108,6 +114,7 @@ __ppc64_vector_data_storage:
     ld 10, 64(1)
     ld 11, 72(1)
     ld 12, 80(1)
+    ld 2, 136(1)
     ld 0, 128(1)
     cmpdi 0, 0
     ld 0, 0(1)
