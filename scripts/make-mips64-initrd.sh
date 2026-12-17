@@ -9,7 +9,7 @@
 # image base, read from include/arch/mips64/astia/arch/user_layout.hpp.
 #
 # Boot it with:
-#   qemu-system-mips64 -M malta -cpu MIPS64R2-generic -m 256M \
+#   qemu-system-mips64 -M malta -cpu Loongson-3A4000 -m 256M \
 #       -display none -monitor none \
 #       -serial null -serial null -serial stdio \
 #       -initrd <output.cpio> -kernel <build>/src/astiakrn
