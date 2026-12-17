@@ -718,7 +718,7 @@ namespace astia::mod {
                 elf::loader::relocatable_problem::none) {
                 if (astia_init_trace != nullptr)
                     astia_init_trace("mod:audit",
-                                     static_cast<int>(audit_diagnostic.observed));
+                                     static_cast<int>(audit_diagnostic.problem));
 
                 return module_error::load_failed;
             }

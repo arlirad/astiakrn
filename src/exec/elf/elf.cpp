@@ -383,6 +383,7 @@ namespace astia::elf::loader {
                 case r_aarch64_jump26:
 #if defined(__riscv)
                 case r_riscv_none:
+                case r_riscv_64:
                 case r_riscv_32:
                 case r_riscv_relative:
                 case r_riscv_branch:
