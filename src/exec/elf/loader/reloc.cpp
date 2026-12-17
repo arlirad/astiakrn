@@ -414,6 +414,12 @@ namespace astia::elf::loader {
                 u64 p = reinterpret_cast<u64>(target) + r.r_offset;
                 i64 a = r.r_addend;
 
+                // The 44-bit sequence can only encode a 44-bit absolute
+                // value; anything wider would be silently truncated.
+                if ((type == r_sparc_h44 || type == r_sparc_m44 || type == r_sparc_l44) &&
+                    ((s + static_cast<u64>(a)) >> 44) != 0)
+                    return fail(__LINE__);
+
                 switch (type) {
                 case r_sparc_64:
                     write_u64(reinterpret_cast<u8*>(p), s + static_cast<u64>(a));
