@@ -165,7 +165,7 @@ trap_spill_area:
 
         .align 16
 astia_sparc_kernel_stack:
-        .skip 0x2000
+        .skip 0x10000
         .global astia_sparc_kernel_stack_top
 astia_sparc_kernel_stack_top:
 
