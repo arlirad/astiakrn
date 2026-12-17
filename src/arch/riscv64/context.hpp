@@ -29,4 +29,29 @@ namespace astia::arch {
     static_assert(sizeof(context) == 15 * sizeof(u64));
     static_assert(__builtin_offsetof(context, sp) == 8);
     static_assert(__builtin_offsetof(context, tp) == 112);
+
+    /// Resumable user image stored inside arch::user_context.  It mirrors the
+    /// syscall_return layout: mode, a0-a5, sepc, sstatus, sp, s0-s11, ra, tp,
+    /// gp.
+    struct user_image {
+        u64 mode;
+        u64 a[6];
+        u64 sepc;
+        u64 sstatus;
+        u64 sp;
+        u64 callee[12];
+        u64 ra;
+        u64 tp;
+        u64 gp;
+    };
+
+    static_assert(sizeof(user_image) == 25 * sizeof(u64));
+    static_assert(sizeof(user_image) <= 256);
+    static_assert(__builtin_offsetof(user_image, sepc) == 56);
+    static_assert(__builtin_offsetof(user_image, sstatus) == 64);
+    static_assert(__builtin_offsetof(user_image, sp) == 72);
+    static_assert(__builtin_offsetof(user_image, callee) == 80);
+    static_assert(__builtin_offsetof(user_image, ra) == 176);
+    static_assert(__builtin_offsetof(user_image, tp) == 184);
+    static_assert(__builtin_offsetof(user_image, gp) == 192);
 } // namespace astia::arch

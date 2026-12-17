@@ -19,7 +19,7 @@ namespace astia::arch {
     /// owns the byte layout.
     class syscall_return {
         public:
-        static constexpr usz bytes = 24 * sizeof(u64);
+        static constexpr usz bytes = 25 * sizeof(u64);
 
         void set_mode(return_mode mode) noexcept {
             raw_.mode = static_cast<u64>(mode);
@@ -68,6 +68,16 @@ namespace astia::arch {
             raw_      = *static_cast<const layout*>(storage);
             raw_.mode = static_cast<u64>(return_mode::sigreturn);
 
+            // The context is user-supplied: a resumed user image never
+            // returns to S-mode and never carries S-mode-only overrides or
+            // floating-point enablement (FP is scoped out until ownership
+            // is explicit).
+            raw_.sstatus &= ~(u64{1} << 8);  // SPP
+            raw_.sstatus &= ~(u64{1} << 17); // MPRV
+            raw_.sstatus &= ~(u64{1} << 18); // SUM
+            raw_.sstatus &= ~(u64{1} << 19); // MXR
+            raw_.sstatus &= ~(u64{3} << 13); // FS
+
             return static_cast<i64>(raw_.a[0]);
         }
 
@@ -81,6 +91,7 @@ namespace astia::arch {
             u64 callee[12]; ///< s0..s11.
             u64 ra;
             u64 tp;
+            u64 gp;
         };
 
         static_assert(sizeof(layout) == bytes);
@@ -91,9 +102,19 @@ namespace astia::arch {
                                          u64, u64, u64);
         friend void capture_signal_context(void* storage, const syscall_return& image,
                                            i64 result, u32 blocked, bool alt_stack);
+        friend void riscv64_syscall_capture(syscall_return& image, const u64* frame);
+        friend void riscv64_syscall_return(syscall_return& image, u64* frame, i64 result);
     };
 
     static_assert(sizeof(syscall_return) == syscall_return::bytes);
+
+    /// Capture the U-mode trap frame into a syscall return image.  sepc is
+    /// stored as the post-ecall resume point, so a handler may replace it
+    /// with set_resume_point().
+    void riscv64_syscall_capture(syscall_return& image, const u64* frame);
+
+    /// Apply a return image to the trap frame (sepc/sstatus/sp/a0-a5/callee).
+    void riscv64_syscall_return(syscall_return& image, u64* frame, i64 result);
 
     template <typename Image>
     concept syscall_return_image = requires(Image image) {
