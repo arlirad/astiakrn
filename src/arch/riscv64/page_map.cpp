@@ -552,6 +552,9 @@ namespace astia::arch {
 
         const usz slot = level2_index(virt);
 
+        if (_parent != nullptr && slot < kernel_split_slot)
+            return false;
+
         core::spinlock_guard guard(table_lock(slot));
 
         u64* level2 = table_pointer(_root);
@@ -596,6 +599,9 @@ namespace astia::arch {
 
         const usz slot = level2_index(virt);
 
+        if (_parent != nullptr && slot < kernel_split_slot)
+            return false;
+
         core::spinlock_guard guard(table_lock(slot));
 
         u64* level2 = table_pointer(_root);
@@ -631,6 +637,9 @@ namespace astia::arch {
             return false;
 
         const usz slot = level2_index(virt);
+
+        if (_parent != nullptr && slot < kernel_split_slot)
+            return false;
 
         core::spinlock_guard guard(table_lock(slot));
 
@@ -726,6 +735,9 @@ namespace astia::arch {
 
     bool page_map::protect_4k(vaddr_t virt, page_flags flags) {
         if (!valid() || !canonical(virt) || (virt & (mm::page_size - 1)) != 0)
+            return false;
+
+        if (_parent != nullptr && level2_index(virt) < kernel_split_slot)
             return false;
 
         core::spinlock_guard guard(table_lock(level2_index(virt)));
