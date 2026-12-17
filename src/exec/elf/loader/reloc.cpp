@@ -693,7 +693,7 @@ namespace astia::elf::loader {
                     if ((delta & 1) != 0 || delta < -2048 || delta > 2046)
                         return false;
 
-                    const u32 imm     = static_cast<u32>(delta) & 0x7ff;
+                    const u32 imm     = static_cast<u32>(delta) & 0xfff;
                     u32       encoded = 0;
 
                     encoded |= ((imm >> 11) & 1u) << 12;
