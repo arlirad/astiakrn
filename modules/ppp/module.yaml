@@ -1,0 +1,4 @@
+name: ppp
+# No device match: a PPP link is brought up by netctl on a serial port,
+# never by devd.
+autoload: false
