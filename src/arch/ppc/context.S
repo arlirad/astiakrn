@@ -113,15 +113,12 @@ astia_ppc_context_bootstrap:
 .global astia_ppc_user_bootstrap
 .type astia_ppc_user_bootstrap, @function
 astia_ppc_user_bootstrap:
-    mtsrr0 %r14
-    mtsrr1 %r18
     mr %r3, %r16
     mr %r4, %r17
     li %r0, 0
     mtlr %r0
     mtcrf 255, %r0
     mr %r2, %r0
-    mr %r1, %r15
     cmpwi %r19, 0
     beq 1f
     /*
@@ -129,15 +126,26 @@ astia_ppc_user_bootstrap:
      * its first frame must be writable and terminated.  context_prepare_user_start
      * validated [top-16, top) as mapped, entered at top-16 and set r19; zero
      * the back chain and LR slot through translation space 1 (the thread's
-     * address space is already active).
+     * address space is already active).  r1 stays the kernel stack until the
+     * stores are done: a fault here is handled on a valid stack, whereas
+     * pushing a vector frame onto the user stack would fault forever.
      */
     mfmsr %r19
-    ori %r19, %r19, 0x20
+    ori %r19, %r19, 0x10
     mtmsr %r19
     isync
-    stw %r0, 0(%r1)
-    stw %r0, 4(%r1)
+    stw %r0, 0(%r15)
+    stw %r0, 4(%r15)
 1:
+    mr %r1, %r15
+    /*
+     * Set the rfi state last: a fault above returns through the exception
+     * handler, whose rfi does not consume SRR0/SRR1 - writing them here,
+     * after every operation that can fault, keeps its stale values from
+     * hijacking our return.
+     */
+    mtsrr0 %r14
+    mtsrr1 %r18
     rfi
 .size astia_ppc_user_bootstrap, . - astia_ppc_user_bootstrap
 
