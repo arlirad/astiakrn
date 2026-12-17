@@ -558,8 +558,12 @@ namespace astia::arch {
 
             page_table = table(static_cast<u32>(frame));
 
-            root[slot] =
-                (static_cast<u32>(frame) & address_mask) | entry_present | entry_writable;
+            // The PDE's U/S bit gates the whole 4 MiB region: a fresh table
+            // for a user mapping must be user-reachable from the start, not
+            // only after a later mapping in the same slot upgrades it.
+            root[slot] = (static_cast<u32>(frame) & address_mask) | entry_present |
+                         entry_writable |
+                         (has_flag(flags, page_flags::user) ? entry_user : 0);
 
             mark_owned(static_cast<u32>(_root), slot);
 
