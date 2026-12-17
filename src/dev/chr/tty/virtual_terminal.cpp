@@ -318,8 +318,10 @@ namespace astia::dev {
 
         manager.slots[0].tty->bind_backend(backend);
 
-        if (!register_node("console", manager.slots[0].file))
-            return false;
+        // The 16550 tty may already own /dev/console on ports that register
+        // it; the serial backend is still bound to the virtual terminal, so
+        // keep the existing node instead of failing the console bring-up.
+        (void) register_node("console", manager.slots[0].file);
 
         return select_console_path("/dev/console");
     }
