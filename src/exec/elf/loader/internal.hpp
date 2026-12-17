@@ -87,6 +87,7 @@ namespace astia::elf::loader::detail {
     inline constexpr u32 r_riscv_lo12_s       = 28;
     inline constexpr u32 r_riscv_rvc_branch   = 44;
     inline constexpr u32 r_riscv_rvc_jump     = 45;
+    inline constexpr u32 r_riscv_align        = 43;
     inline constexpr u32 r_riscv_relax        = 51;
 
     // AArch64 ELF relocation types (ELF for the Arm 64-bit Architecture).

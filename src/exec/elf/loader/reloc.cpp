@@ -383,9 +383,10 @@ namespace astia::elf::loader {
                     continue;
 
 #if defined(__riscv)
-                // RELAX carries no symbol: it only allows the linker to
-                // shrink a sequence, which a non-relaxing loader ignores.
-                if (type == r_riscv_relax)
+                // RELAX/ALIGN carry no symbol: RELAX only allows the linker
+                // to shrink a sequence and ALIGN only pads it, so a
+                // non-relaxing loader ignores both.
+                if (type == r_riscv_relax || type == r_riscv_align)
                     continue;
 #endif
 
