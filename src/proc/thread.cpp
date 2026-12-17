@@ -1,6 +1,8 @@
 #include "thread.hpp"
 
+#if defined(__mips__)
 extern "C" volatile astia::u32 astia_mips_thread_prepare_snapshot[5]{};
+#endif
 
 #include <astia/api/errno.h>
 #include <astia/arch/cpu.hpp>
@@ -182,12 +184,14 @@ namespace astia::proc {
             return false;
         }
 
+#if defined(__mips__)
         astia_mips_thread_prepare_snapshot[0] = 1;
         astia_mips_thread_prepare_snapshot[1] = static_cast<u32>(entry);
         astia_mips_thread_prepare_snapshot[2] =
             static_cast<u32>(reinterpret_cast<usz>(_context));
         astia_mips_thread_prepare_snapshot[3] = static_cast<u32>(_kernel_stack_top);
         astia_mips_thread_prepare_snapshot[4] = static_cast<u32>(_user_stack_top);
+#endif
 
         return true;
     }
@@ -207,12 +211,14 @@ namespace astia::proc {
             return false;
         }
 
+#if defined(__mips__)
         astia_mips_thread_prepare_snapshot[0] = 2;
         astia_mips_thread_prepare_snapshot[1] = static_cast<u32>(entry);
         astia_mips_thread_prepare_snapshot[2] =
             static_cast<u32>(reinterpret_cast<usz>(_context));
         astia_mips_thread_prepare_snapshot[3] = static_cast<u32>(_kernel_stack_top);
         astia_mips_thread_prepare_snapshot[4] = static_cast<u32>(_user_stack_top);
+#endif
 
         return true;
     }

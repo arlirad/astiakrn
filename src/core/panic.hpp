@@ -4,7 +4,7 @@
 #include <astia/dbg/panic_report.hpp>
 #include <astia/log.hpp>
 
-#include "debug_exit.hpp"
+#include "../dev/debug_exit.hpp"
 
 namespace astia::core {
     template <typename... arg_types>
