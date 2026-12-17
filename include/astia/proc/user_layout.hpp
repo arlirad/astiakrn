@@ -29,12 +29,20 @@ namespace astia::proc {
     inline constexpr u64 thread_stack_alignment_bytes = 16;
     inline constexpr u64 thread_stack_alignment_mask  = thread_stack_alignment_bytes - 1;
 
+#if defined(__mips64__)
+    // MIPS64 has a dedicated dynamic-loader window in its layout policy.
     inline constexpr u64 user_dynamic_image_first =
         user_layout_policy::dynamic_image_first;
     inline constexpr u64 user_dynamic_image_last = user_layout_policy::dynamic_image_last;
-    inline constexpr u64 user_ring_base          = user_layout_policy::ring_base;
-    inline constexpr u64 user_ring_slot_span     = user_layout_policy::ring_slot_span;
-    inline constexpr u64 user_tls_tcb_headroom   = user_layout_policy::tls_tcb_headroom;
+#else
+    // Other ports have no dedicated window yet: keep the dl allocator's
+    // historical arguments unchanged until their layouts define one.
+    inline constexpr u64 user_dynamic_image_first = user_mmap_top;
+    inline constexpr u64 user_dynamic_image_last  = user_tls_base;
+#endif
+    inline constexpr u64 user_ring_base        = user_layout_policy::ring_base;
+    inline constexpr u64 user_ring_slot_span   = user_layout_policy::ring_slot_span;
+    inline constexpr u64 user_tls_tcb_headroom = user_layout_policy::tls_tcb_headroom;
 
     /// Space reserved below the payload's static TLS block for the static TLS
     /// blocks of interpreted shared objects.  The interpreter lays them out
