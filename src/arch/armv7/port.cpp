@@ -60,10 +60,12 @@ namespace astia::arch {
                 tick_hook(false);
         }
 
+        // TPIDRPRW is the privileged-only register: the kernel keeps its
+        // per-CPU index there so user TLS (TPIDRURO) is never clobbered.
         [[nodiscard]] u32 cpu_index() {
             u32 value = 0;
 
-            __asm__ volatile("mrc p15, 0, %0, c13, c0, 3" : "=r"(value));
+            __asm__ volatile("mrc p15, 0, %0, c13, c0, 4" : "=r"(value));
 
             return value < 8 ? value : 0;
         }
@@ -93,7 +95,7 @@ namespace astia::arch {
     } // namespace platform
 
     bool init_scheduler() {
-        __asm__ volatile("mcr p15, 0, %0, c13, c0, 3" : : "r"(0) : "memory");
+        __asm__ volatile("mcr p15, 0, %0, c13, c0, 4" : : "r"(0) : "memory");
 
         per_cpu& self = local();
 
