@@ -5,6 +5,7 @@
 #include <astia/dev/tty_input.hpp>
 
 #include "../../arch/aarch64/entropy.hpp"
+#include "../../arch/aarch64/pci_config.hpp"
 #include "board.hpp"
 #include "boot_handoff.hpp"
 #include "console.hpp"
@@ -302,6 +303,13 @@ namespace astia::boot::aarch64::virt::early {
         *astia::arch::kernel_page_map() = static_cast<page_map&&>(st.map);
 
         astia::arch::kernel_page_map()->activate();
+
+        // The PCI ECAM window is identity mapped above; hand it to the
+        // config-space accessors so drivers can enumerate the bus.
+        if (st.parsed.pci.present)
+            astia::arch::aarch64::set_pci_ecam(st.parsed.pci.base, st.parsed.pci.size,
+                                               st.parsed.pci.bus_start,
+                                               st.parsed.pci.bus_end);
 
         if (!fill_boot_info(st.parsed, st.generic))
             return false;
