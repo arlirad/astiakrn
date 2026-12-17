@@ -7,10 +7,10 @@
 # inside the reserved span is handed out.
 #
 # By default the port's own 8-byte atomic helpers
-# (src/arch/i686/support.cpp) are linked - that is the configuration that
-# reproduces the bug.  Pass --libatomic to link the system libatomic instead
-# as a control: the test passes there, which isolates the defect to the
-# port's __atomic emulation.
+# (src/arch/i686/support.cpp) are linked, with ASTIA_HOST_TEST making the
+# interrupt mask a no-op (the host runs in user mode).  Pass --libatomic to
+# link the system libatomic instead as a control: both configurations must
+# exhaust the arena without handing out a reserved or repeated frame.
 #
 # Requirements: clang++ with 32-bit multilib (x86_64 host), no QEMU.
 set -Eeuo pipefail
@@ -26,7 +26,7 @@ if [[ "${1:-}" == "--libatomic" ]]; then
     extra=(-latomic)
 fi
 
-"$cxx" -m32 -std=c++20 -O1 -g -Wno-atomic-alignment \
+"$cxx" -m32 -std=c++20 -O1 -g -Wno-atomic-alignment -DASTIA_HOST_TEST \
     -I "${root}/include" \
     "${root}/tests/frame_allocator_32_test.cpp" \
     "${root}/src/mm/frame/allocator.cpp" \
