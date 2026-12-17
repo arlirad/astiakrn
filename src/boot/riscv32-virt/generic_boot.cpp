@@ -361,7 +361,7 @@ extern "C" void riscv32_trap_dispatch(astia::u32 cause, astia::u32 epc, astia::u
     // machine.
     if ((cause & interrupt_bit) == 0 && cause != 8 && (frame[33] & 0x100) == 0) {
         const astia::u32 address =
-            astia::arch::riscv32::is_user_fault_cause(cause) ? tval : epc;
+            astia::arch::riscv32::fault_carries_address(cause) ? tval : epc;
 
         if (astia::arch::riscv32::handle_user_fault(cause, address, frame)) {
             terminate_if_killed();
