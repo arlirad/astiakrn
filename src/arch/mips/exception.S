@@ -54,26 +54,40 @@ __mips_exception_vector:
 __mips_exception_handler:
     /* Reentrancy: a nested exception (kernel code already running with EXL
        set) must keep the interrupted $sp, or it overwrites the outer frame.
-       Only a first-level exception taken from user code switches stacks, and
-       the origin is decided by EPC: user code runs below 0x80000000, kernel
-       code above it.  KSU can still name the user context during a nested
-       exception, so it is combined with the EPC check.  $sp itself is
-       user-controlled until the switch and is never trusted to decide.
        User exceptions run on the current thread's 64 KiB kernel stack; early
-       boot (no thread yet) falls back to the dedicated exception stack. */
+       boot (no thread yet) falls back to the dedicated exception stack.
+       $sp is user-controlled until a switch, so it never decides alone:
+       - KSU must name user mode.
+       - A $sp already in (top - 64 KiB, top) is a nested handler frame and
+         is kept.  This also covers a nested exception taken while handling
+         a USER-origin exception: EPC is not updated when EXL is already 1,
+         so it still names user space and cannot distinguish that case.
+       - Otherwise EPC decides the origin: user code runs below 0x80000000,
+         kernel code above it.  A user-origin entry switches to the stack top.
+       A user-chosen $sp inside the window is bounded by the thread's own
+       stack and its guard. */
     move $k1, $sp
     mfc0 $k0, $12, 0
     andi $k0, $k0, 0x18
     beqz $k0, 8f
     nop
+    lui $k0, %hi(astia_mips_kernel_stack_top)
+    lw $k0, %lo(astia_mips_kernel_stack_top)($k0)
+    beqz $k0, 7f
+    nop
+    subu $k0, $k0, $k1
+    blez $k0, 5f
+    nop
+    srl $k0, $k0, 16
+    beqz $k0, 8f
+    nop
+5:
     mfc0 $k0, $14, 0
     srl $k0, $k0, 31
     bnez $k0, 8f
     nop
     lui $k0, %hi(astia_mips_kernel_stack_top)
     lw $k0, %lo(astia_mips_kernel_stack_top)($k0)
-    beqz $k0, 7f
-    nop
     move $sp, $k0
     b 8f
     nop

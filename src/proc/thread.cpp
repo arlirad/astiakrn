@@ -27,6 +27,12 @@ namespace astia::proc {
         constexpr u32 kernel_stack_sample_period = 16;
         constexpr usz kernel_stack_sample_bytes  = 256;
 
+        // The MIPS exception vector tells a nested handler frame from a user
+        // entry by checking $sp against the top of the thread kernel stack
+        // within this window; keep both in sync.
+        static_assert(kernel_stack_bytes == 0x10000,
+                      "src/arch/mips/exception.S assumes 64 KiB kernel stacks");
+
         extern "C" [[noreturn]] void thread_trampoline() {
             thread* current = proc::current_thread();
 
