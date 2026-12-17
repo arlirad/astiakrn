@@ -1,6 +1,7 @@
 #include <astia/arch/page_map.hpp>
 #include <astia/common.hpp>
 #include <astia/init.hpp>
+#include <astia/log.hpp>
 #include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 
@@ -21,10 +22,48 @@ namespace astia::boot::malta::early {
         constexpr u64 heap_base  = 0xffffffffc8000000ull;
         constexpr usz heap_bytes = 16_mib;
 
+        // Debug guard: a frame handed out twice aliases two virtual pages
+        // onto one physical page and silently corrupts heap metadata.  The
+        // bitmap covers the 256 MiB Malta RAM window.
+        constexpr u32 tracked_limit_bytes = 0x10000000;
+        constexpr u32 tracked_frames      = tracked_limit_bytes / 4096;
+        u64           frame_bitmap[tracked_frames / 64];
+
+        bool frame_taken(u64 frame) {
+            const u32 index = static_cast<u32>(frame / 4096);
+
+            if (index >= tracked_frames)
+                return false;
+
+            const u64 bit = 1ull << (index % 64);
+
+            if ((frame_bitmap[index / 64] & bit) != 0)
+                return true;
+
+            frame_bitmap[index / 64] |= bit;
+
+            return false;
+        }
+
         u64 allocate_frame(void*, u32 pages) {
             const auto frame = mm::kernel_frames().alloc(pages, mm::frame_flags::zeroed);
 
-            return frame == mm::allocator::invalid_frame ? 0 : frame;
+            if (frame == mm::allocator::invalid_frame)
+                return 0;
+
+            for (u32 page = 0; page < pages; ++page) {
+                if (frame_taken(frame + static_cast<u64>(page) * 4096)) {
+                    astia::log::print(astia::log::level::error,
+                                      "frame allocator handed out a frame twice");
+                    astia::log::flush();
+
+                    while (true) {
+                        __asm__ volatile("wait");
+                    }
+                }
+            }
+
+            return frame;
         }
 
         void release_frame(void*, u64 physical, u32 pages) {
