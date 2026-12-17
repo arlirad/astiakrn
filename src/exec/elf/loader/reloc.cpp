@@ -480,6 +480,24 @@ namespace astia::elf::loader {
 
         const void* const* sec_base = sec_base_storage;
 
+        // ELFv2 TOC base: .toc + 0x8000.  `.TOC.` is an undefined global in
+        // the module object and must resolve to the module's own TOC, not a
+        // kernel symbol.
+        u64 toc_base = 0;
+
+        for (u16 i = 0; i < v.shnum; ++i) {
+            const char* name = nullptr;
+
+            usz size = 0;
+
+            if (section_name(v, i, name, size) && str_eq(name, ".toc") &&
+                sec_base[i] != nullptr) {
+                toc_base = reinterpret_cast<u64>(sec_base[i]) + 0x8000;
+
+                break;
+            }
+        }
+
         // --- Apply relocations. Each SHT_RELA/SHT_REL section names the
         // section it patches (sh_info) and the symbol table it uses
         // (sh_link).  RELA carries the addend explicitly; REL - the only form
@@ -602,6 +620,11 @@ namespace astia::elf::loader {
                         wsize = 2;
 
                     break;
+                case em_ppc64:
+                    if (type == r_ppc64_addr64)
+                        wsize = 8;
+
+                    break;
                 case em_arm:
                 case em_i386:
                     break;
@@ -619,7 +642,19 @@ namespace astia::elf::loader {
 
                 u64 s = 0;
 
-                if (!sym_addr(v, e, sec_base, sym_index, s))
+                const elf64_sym& symbol = v.sym[sym_index];
+
+                const char* symbol_text = nullptr;
+
+                if (symbol.st_shndx == shn_undef &&
+                    symbol_name(v, symbol, symbol_text) &&
+                    str_eq(symbol_text, ".TOC.")) {
+                    if (toc_base == 0)
+                        return false;
+
+                    s = toc_base;
+                }
+                else if (!sym_addr(v, e, sec_base, sym_index, s))
                     return false;
 
                 const u64 p = reinterpret_cast<u64>(target) + r_offset;
@@ -884,6 +919,97 @@ namespace astia::elf::loader {
 
                         write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(delta),
                                   v.big);
+                        break;
+                    }
+                    default:
+                        return false;
+                    }
+
+                    break;
+                case em_ppc64:
+                    switch (type) {
+                    case r_ppc64_addr64:
+                        write_u64(reinterpret_cast<u8*>(p), s + static_cast<u64>(a));
+                        break;
+                    case r_ppc64_rel24: {
+                        const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
+
+                        if ((delta & 3) != 0)
+                            return false;
+
+                        const i64 words = delta >> 2;
+
+                        if (words < -(1LL << 25) || words >= (1LL << 25))
+                            return false;
+
+                        u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
+
+                        instr &= 0xfc000003u;
+                        instr |= static_cast<u32>(words) & 0x03fffffcu;
+
+                        write_u32(reinterpret_cast<u8*>(p), instr, v.big);
+                        break;
+                    }
+                    case r_ppc64_rel16_ha:
+                    case r_ppc64_rel16_lo: {
+                        const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
+
+                        u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
+
+                        if (type == r_ppc64_rel16_ha) {
+                            const u32 high = static_cast<u32>(
+                                ((delta >> 16) + ((delta & 0x8000) != 0)) & 0xffff);
+
+                            instr = (instr & ~0xffffu) | high;
+                        }
+                        else {
+                            instr = (instr & ~0xffffu) |
+                                    (static_cast<u32>(delta) & 0xffff);
+                        }
+
+                        write_u32(reinterpret_cast<u8*>(p), instr, v.big);
+                        break;
+                    }
+                    case r_ppc64_toc16_ha:
+                    case r_ppc64_toc16_lo: {
+                        if (toc_base == 0)
+                            return false;
+
+                        const i64 delta =
+                            static_cast<i64>(s) + a - static_cast<i64>(toc_base);
+
+                        u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
+
+                        if (type == r_ppc64_toc16_ha) {
+                            const u32 high = static_cast<u32>(
+                                ((delta >> 16) + ((delta & 0x8000) != 0)) & 0xffff);
+
+                            instr = (instr & ~0xffffu) | high;
+                        }
+                        else {
+                            instr = (instr & ~0xffffu) |
+                                    (static_cast<u32>(delta) & 0xffff);
+                        }
+
+                        write_u32(reinterpret_cast<u8*>(p), instr, v.big);
+                        break;
+                    }
+                    case r_ppc64_toc16_lo_ds: {
+                        if (toc_base == 0)
+                            return false;
+
+                        const i64 delta =
+                            static_cast<i64>(s) + a - static_cast<i64>(toc_base);
+
+                        u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
+
+                        if ((delta & 3) != (instr & 3))
+                            return false;
+
+                        instr = (instr & 0xffff0003u) |
+                                (static_cast<u32>(delta) & 0xfffcu);
+
+                        write_u32(reinterpret_cast<u8*>(p), instr, v.big);
                         break;
                     }
                     default:
