@@ -363,12 +363,13 @@ extern "C" void riscv64_trap_dispatch(astia::u64 cause, astia::u64 epc, astia::u
     if (cause == 8) {
         astia::arch::syscall_return image{};
 
+        astia::arch::riscv64_syscall_capture(image, frame);
+
         const astia::i64 result =
             astia_syscall_dispatch(frame[17], frame[10], frame[11], frame[12], frame[13],
                                    frame[14], frame[15], &image);
 
-        frame[10] = static_cast<astia::u64>(result);
-        frame[32] = frame[32] + 4; // sepc: skip the ecall instruction
+        astia::arch::riscv64_syscall_return(image, frame, result);
 
         return;
     }

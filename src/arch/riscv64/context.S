@@ -85,7 +85,64 @@ astia_riscv64_user_start:
     mv sp, s1
     li t0, 0x102            /* SIE | SPP */
     csrc sstatus, t0
+    /* FP is scoped out of this PR: U-mode runs with FS=Off, so an FP
+       instruction traps instead of observing another thread's state.
+       The FP-ownership follow-up re-enables it per thread. */
+    li t0, 0x6000
+    csrc sstatus, t0
     li t0, 0x20             /* SPIE: interrupts open in U-mode */
     csrs sstatus, t0
     sret
 .size astia_riscv64_user_start, . - astia_riscv64_user_start
+
+/*
+ * First entry of a forked user context.  context_prepare_fork stores a
+ * user_image (see context.hpp) on the child's kernel stack and sets s0 to it;
+ * sp is the kernel stack top.  Restore the parent's image, publish the kernel
+ * stack in sscratch for the trap entry, and drop to U-mode with a0 = 0 - the
+ * child's fork() return value.
+ */
+.balign 4
+.global astia_riscv64_user_fork_bootstrap
+.type astia_riscv64_user_fork_bootstrap, @function
+astia_riscv64_user_fork_bootstrap:
+    mv t0, s0
+    csrw sscratch, sp
+
+    ld t1, 56(t0)
+    csrw sepc, t1
+
+    ld t1, 64(t0)
+    li t2, ~0x2
+    and t1, t1, t2
+    /* FP is scoped out: never let the parent image enable it in the child. */
+    li t2, 0x6000
+    not t2, t2
+    and t1, t1, t2
+    csrw sstatus, t1
+
+    ld x8, 80(t0)
+    ld x9, 88(t0)
+    ld x18, 96(t0)
+    ld x19, 104(t0)
+    ld x20, 112(t0)
+    ld x21, 120(t0)
+    ld x22, 128(t0)
+    ld x23, 136(t0)
+    ld x24, 144(t0)
+    ld x25, 152(t0)
+    ld x26, 160(t0)
+    ld x27, 168(t0)
+
+    ld x4, 184(t0)
+    ld x3, 192(t0)
+    ld x1, 176(t0)
+    ld x11, 16(t0)
+    ld x12, 24(t0)
+    ld x13, 32(t0)
+    ld x14, 40(t0)
+    ld x15, 48(t0)
+    ld x2, 72(t0)
+    li x10, 0
+    sret
+.size astia_riscv64_user_fork_bootstrap, . - astia_riscv64_user_fork_bootstrap

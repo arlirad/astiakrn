@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Build the minimal RISC-V 64-bit bring-up initrd.
 #
-#   make-riscv-initrd.sh <output.cpio>
+#   make-riscv-initrd.sh [--signal] <output.cpio>
+#
+# --signal packs fixtures/init_signal_stub.c instead of the resident stub: it
+# installs a SIGUSR1 handler that exits 7, so a successful run logs
+# "init exited ... status=1792".
 #
 # The archive is a newc/cpio image carrying a freestanding /sbin/init that
 # yields forever (src/boot/riscv64-virt/fixtures/init_stub.S), plus the /dev
@@ -15,14 +19,25 @@
 #       -initrd <output.cpio> -kernel <build>/src/astiakrn
 set -Eeuo pipefail
 
+mode="resident"
+
+if [[ $# -eq 2 && "$1" == "--signal" ]]; then
+    mode="signal"
+    shift
+fi
+
 if [[ $# -ne 1 ]]; then
-    printf 'usage: %s <output.cpio>\n' "$0" >&2
+    printf 'usage: %s [--signal] <output.cpio>\n' "$0" >&2
     exit 2
 fi
 
 output="$1"
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 stub="${root}/src/boot/riscv64-virt/fixtures/init_stub.S"
+
+if [[ "$mode" == "signal" ]]; then
+    stub="${root}/src/boot/riscv64-virt/fixtures/init_signal_stub.c"
+fi
 layout="${root}/include/arch/riscv64/astia/arch/user_layout.hpp"
 cc="${CC:-clang}"
 march="${MARCH:-rv64gc_zicsr_zifencei_zicntr}"
@@ -44,15 +59,15 @@ ENTRY(_start)
 SECTIONS
 {
     . = ${base};
-    .text : { *(.text .text.*) }
-    .rodata : { *(.rodata .rodata.*) }
+    .text : { *(.text .text.*) *(.rodata .rodata.*) }
+    . = ALIGN(0x1000);
     .data : { *(.data .data.*) }
     .bss : { *(.bss .bss.*) *(COMMON) }
 }
 EOF
 
 "$cc" --target=riscv64-unknown-elf \
-    "-march=${march}" "-mabi=${mabi}" \
+    "-march=${march}" "-mabi=${mabi}" -mcmodel=medany \
     -nostdlib -fuse-ld=lld -T "$work/init.ld" \
     "$stub" -o "$work/init.elf"
 
