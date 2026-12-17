@@ -422,6 +422,7 @@ namespace astia::elf::loader {
                     u8* const location = reinterpret_cast<u8*>(static_cast<usz>(address));
 
                     switch (type) {
+#if defined(__sparc__)
                     case r_sparc_32: {
                         const u64 value = s + static_cast<u32>(r_addend);
                         if (value > 0xffffffffull)
@@ -463,6 +464,7 @@ namespace astia::elf::loader {
                                                 (static_cast<u32>(value) & 0x3ffu));
                         break;
                     }
+#endif
                     case r_mips_32: {
                         const u32 addend = is_rela ? static_cast<u32>(r_addend)
                                                    : read_u32_bytes(location);
