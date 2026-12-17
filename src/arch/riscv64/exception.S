@@ -1,18 +1,20 @@
 /*
  * RISC-V 64-bit supervisor trap vector and entry stub.
  *
- * stvec is programmed in direct mode: every trap enters __trap_vector with
- * sepc, scause and stval describing the interrupted context.  A trap from
- * U-mode arrives with the user stack pointer in sp, so the kernel stack is
- * taken from sscratch (set by the user-entry bootstrap) and the user sp is
- * stashed back there for the return path.  The stub saves the full integer
- * register file on the supervisor stack, calls the C++ dispatcher and
- * restores the context for sret.
+ * stvec is programmed in direct mode.  sscratch is the stack handoff:
+ * while running in U-mode it holds the kernel stack top, while in S-mode
+ * it is zero.  The entry swaps sp with sscratch without clobbering any
+ * general register: from U-mode sp becomes the kernel stack and sscratch
+ * the user sp; from S-mode the swap yields zero and is undone.
+ *
+ * The stub saves the full integer register file on the supervisor stack,
+ * calls the C++ dispatcher and restores the context (including sstatus and
+ * sepc) for sret.
  */
 
-.equ FRAME_SIZE,  288
-.equ FRAME_SP,    16
-.equ FRAME_SEPC,  256
+.equ FRAME_SIZE,    288
+.equ FRAME_SP,      16
+.equ FRAME_SEPC,    256
 .equ FRAME_SSTATUS, 264
 
 .section .vectors, "ax"
@@ -20,11 +22,10 @@
 .global __trap_vector
 .type __trap_vector, @function
 __trap_vector:
-    /* Trap from U-mode? sstatus.SPP is clear there. */
-    csrr t0, sstatus
-    andi t0, t0, 0x100
-    bnez t0, 1f
+    /* Normalize the stack before touching any general register. */
     csrrw sp, sscratch, sp
+    bnez sp, 1f
+    csrr sp, sscratch
 1:
     addi sp, sp, -FRAME_SIZE
     sd x1, 8(sp)
@@ -60,7 +61,8 @@ __trap_vector:
     sd zero, 0(sp)
 
     /* x2 is the interrupted stack pointer: the user sp stashed in sscratch
-       for a U-mode trap, the pre-frame sp for an S-mode trap. */
+       for a U-mode trap, the pre-frame sp for an S-mode trap.  t0 is saved
+       above, so it may be used freely from here. */
     csrr t0, sstatus
     andi t0, t0, 0x100
     bnez t0, 2f
@@ -89,14 +91,22 @@ __trap_vector:
     ld t0, FRAME_SEPC(sp)
     csrw sepc, t0
 
-    /* Returning to U-mode re-arms sscratch with the kernel stack for the next
-       trap; the interrupted sp comes back from the frame either way. */
+    /* Prepare the stack handoff for the return: kernel traps leave sscratch
+       clear, U-mode traps re-arm it with the kernel stack. */
     ld t0, FRAME_SSTATUS(sp)
-    andi t0, t0, 0x100
-    bnez t0, 4f
-    addi t0, sp, FRAME_SIZE
-    csrw sscratch, t0
+    andi t1, t0, 0x100
+    bnez t1, 4f
+    addi t1, sp, FRAME_SIZE
+    csrw sscratch, t1
+    j 5f
 4:
+    csrw sscratch, zero
+5:
+
+    /* Restore the interrupted sstatus (SIE stays closed until sret). */
+    li t1, ~0x2
+    and t0, t0, t1
+    csrw sstatus, t0
 
     ld x1, 8(sp)
     ld x3, 24(sp)
