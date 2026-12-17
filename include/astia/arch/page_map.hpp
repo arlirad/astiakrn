@@ -124,9 +124,10 @@ namespace astia::arch {
         page_map*       _next_sibling = nullptr;
         core::spinlock  _lock;
         /// Arch address-space id (ppc32 PID) and software page-table root
-        /// (ppc32: physical address of the two-level table).
-        u32     _pid   = 0;
-        paddr_t _table = 0;
+        /// (ppc32: physical address of the two-level table).  The table root is
+        /// ppc-only state in this shared contract, hence maybe_unused.
+        u32                  _pid   = 0;
+        [[maybe_unused]] paddr_t _table = 0;
     };
 
     /// The kernel's own address space, installed by the arch paging init
