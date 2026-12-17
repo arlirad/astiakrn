@@ -1,8 +1,10 @@
 #include <astia/arch/exception_frame.hpp>
 #include <astia/common.hpp>
 
+#include "../../arch/armv7/fault_dispatch.hpp"
 #include "board.hpp"
 #include "sun4i_uart.hpp"
+#include "syscall_entry.hpp"
 
 namespace {
     using namespace astia::plat::sun4i;
@@ -81,18 +83,33 @@ extern "C" void armv7_exception_report(astia::u32 kind, astia::u32 address) {
 }
 
 // Runs on the supervisor stack with the interrupted context saved at
-// `frame`: r0-r12, the banked lr, then the retry pc and cpsr.  The M1 proof
-// has no user address space to repair faults in, so every abort is fatal.
+// `frame`: r0-r12, the banked lr, then the retry pc and cpsr.  A user fault
+// the process layer can repair (lazy stack growth, copy-on-write) returns
+// through RFEIA and retries the faulting instruction; everything else is
+// fatal until the signal path gets the same entry.
 extern "C" void armv7_data_abort_dispatch(astia::arch::armv7::exception_frame* frame) {
     if (frame == nullptr)
+        return;
+
+    astia::u32 fault_status  = 0;
+    astia::u32 fault_address = 0;
+
+    __asm__ volatile("mrc p15, 0, %0, c5, c0, 0" : "=r"(fault_status));
+    __asm__ volatile("mrc p15, 0, %0, c6, c0, 0" : "=r"(fault_address));
+
+    const bool from_user = (frame->cpsr & 0x1fu) == 0x10u;
+    const bool write     = (fault_status & (1u << 11)) != 0;
+
+    if (from_user && astia::arch::repair_user_fault(fault_address, write))
         return;
 
     armv7_exception_report(4, frame->pc + 8);
 }
 
 // Runs on the supervisor stack with the interrupted context saved at
-// `frame`.  The M1 proof only needs the diagnostic: RFEIA returns to the
-// instruction after the SVC.
+// `frame`.  A user SVC is a syscall: the frozen ABI dispatches it and
+// RFEIA returns to the caller unless the handler stops the stage.  A
+// supervisor SVC is a diagnostic probe.
 extern "C" void armv7_svc_dispatch(astia::arch::armv7::exception_frame* frame) {
     if (frame == nullptr)
         return;
@@ -105,6 +122,25 @@ extern "C" void armv7_svc_dispatch(astia::arch::armv7::exception_frame* frame) {
     // The SVC immediate lives in the low 24 bits of the calling instruction.
     const auto* instruction    = reinterpret_cast<const astia::u32*>(return_address - 4);
     const astia::u32 immediate = *instruction & 0xffffffu;
+
+    if ((saved_spsr & 0x1fu) == 0x10u) {
+        if (astia::arch::armv7::handle_user_svc(*frame))
+            return;
+
+        if (immediate == 4) {
+            console.write_line("user: exit");
+
+            while (true) {
+                __asm__ volatile("wfi");
+            }
+        }
+
+        console.write("user: syscall=0x");
+        console.write_hex(immediate, 8);
+        console.write_line("");
+
+        return;
+    }
 
     console.write("svc: imm=0x");
     console.write_hex(immediate, 8);
