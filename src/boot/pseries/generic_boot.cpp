@@ -98,9 +98,11 @@ extern "C" [[noreturn]] void astia_ppc64_early_main(u64 handoff_r3, u64 handoff_
     if (parse_error != astia::boot::pseries::error::none)
         fail(output, "pseries device-tree interpretation failed");
 
-    if (tree.source == astia::boot::pseries::dtb_source::client_interface) {
-        // SLOF's client handoff puts the initrd bounds in r3/r4.  When r3 was
-        // the DTB instead, the initrd is not known from the registers.
+    if (tree.source == astia::boot::pseries::dtb_source::client_interface &&
+        info.initrd_end <= info.initrd_start) {
+        // SLOF's client handoff can put the initrd bounds in r3/r4, but they
+        // are not reliable (r3 may be the DTB).  Prefer the /chosen values
+        // parsed above and use the registers only as a sane fallback.
         info.initrd_start = handoff_r3;
         info.initrd_end   = handoff_r4;
     }

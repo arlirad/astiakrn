@@ -21,6 +21,9 @@ namespace astia::arch {
         constexpr u64 segment_size = 0x10000000;
         constexpr u64 segment_mask = ~(segment_size - 1);
 
+        // PAPR hypercall opcodes (byte offsets into the hcall vector).
+        constexpr u64 h_remove    = 0x04;
+        constexpr u64 h_protect   = 0x18;
         constexpr u64 h_enter     = 0x08;
         constexpr u64 h_success   = 0;
         constexpr u64 h_pteg_full = static_cast<u64>(-6);
@@ -31,16 +34,21 @@ namespace astia::arch {
         constexpr u64 hpte_r_rpn_mask  = 0x0ffffffffffff000;
         constexpr u64 hpte_r_n         = 0x0000000000000004;
         constexpr u64 hpte_r_pp        = 0x0000000000000003;
+        constexpr u64 hpte_r_wimg      = 0x0000000000000078;
 
         constexpr u64 hpte_r_m = 0x0000000000000010;
         constexpr u64 hpte_r_c = 0x0000000000000080;
         constexpr u64 hpte_r_r = 0x0000000000000100;
+
+        constexpr u64 hpte_r_key_hi = 0x3000000000000000;
+        constexpr u64 hpte_r_pp0    = 0x4000000000000000;
 
         constexpr u64 seed_vsid = 0x0000000000001234;
 
         struct segment {
             u64  esid          = 0;
             u64  vsid          = 0;
+            u32  slb_index     = 0;
             bool used          = false;
             bool slb_installed = false;
         };
@@ -50,6 +58,11 @@ namespace astia::arch {
             bool    kernel = false;
             segment segments[max_segments]{};
             u32     count = 0;
+            // User segments are installed downward from index 31: that is the
+            // last entry on POWER9-class CPUs with 32 SLB entries, and still
+            // valid on CPUs with 64, while staying clear of the kernel's low
+            // entries.
+            u32 next_user_slb = 31;
         };
 
         root_table     roots[max_roots]{};
@@ -115,15 +128,46 @@ namespace astia::arch {
             return 0;
         }
 
-        void install_slb_entry(const root_table& root, segment& value) {
-            if (value.slb_installed)
-                return;
+        /// True when the hardware SLB entry at `index` is valid and already
+        /// carries `vsid`.  Address spaces share SLB slots over time, so the
+        /// software `slb_installed` flag alone is not trustworthy.
+        bool slb_entry_matches(u32 index, u64 vsid) {
+            u64 esid_value = 0;
+            u64 vsid_value = 0;
 
-            const u32 index = slb_index_base + segment_index(root, value);
+            asm volatile("slbmfee %0, %1" : "=r"(esid_value) : "r"(index));
+            asm volatile("slbmfev %0, %1" : "=r"(vsid_value) : "r"(index));
+
+            return (esid_value & 0x08000000) != 0 && (vsid_value >> 12) == vsid;
+        }
+
+        void install_slb_entry(root_table& root, segment& value) {
+            u32 index = 0;
+
+            if (root.kernel) {
+                index = slb_index_base + segment_index(root, value);
+            }
+            else {
+                if (value.slb_index == 0) {
+                    if (root.next_user_slb < 16)
+                        return;
+
+                    value.slb_index = root.next_user_slb--;
+                }
+
+                index = value.slb_index;
+            }
+
             if (index >= 64)
                 return;
 
-            const u64 vsid_data = (value.vsid << 12) | 0x400; // Kp, 256 MiB, 4 KiB
+            if (value.slb_installed && slb_entry_matches(index, value.vsid))
+                return;
+
+            // Kernel segments are supervisor-only (Kp is the key the kernel
+            // runs with); user segments must also be reachable while the
+            // kernel copies to/from user memory, so they carry Ks and Kp.
+            const u64 vsid_data = (value.vsid << 12) | (root.kernel ? 0x400 : 0xC00);
             const u64 esid_data = (value.esid & segment_mask) | 0x08000000 | index;
 
             asm volatile("slbmte %0, %1" : : "r"(vsid_data), "r"(esid_data) : "memory");
@@ -177,7 +221,8 @@ namespace astia::arch {
             return status == h_success;
         }
 
-        bool find_hpte(const root_table& root, u64 virt, u64& hpte_v, u64& hpte_r) {
+        bool find_hpte(const root_table& root, u64 virt, u64& hpte_v, u64& hpte_r,
+                       u64* hpte_index = nullptr) {
             const segment* value = find_segment(root, virt & segment_mask);
 
             if (value == nullptr || htab_bits == 0)
@@ -209,6 +254,9 @@ namespace astia::arch {
 
                         hpte_v = candidate_v;
                         hpte_r = candidate_r;
+
+                        if (hpte_index != nullptr)
+                            *hpte_index = base_group + chunk * 4 + slot;
 
                         return true;
                     }
@@ -281,7 +329,7 @@ namespace astia::arch {
             if (parent != nullptr && parent->root() != 0) {
                 const root_table& source = *root_of(*parent);
 
-                root.kernel = source.kernel;
+                root.kernel = false;
 
                 for (u32 entry = 0; entry < source.count; ++entry) {
                     root.segments[entry] = source.segments[entry];
@@ -411,8 +459,7 @@ namespace astia::arch {
             return false;
         }
 
-        if (root.kernel)
-            install_slb_entry(root, *value);
+        install_slb_entry(root, *value);
 
         return enter_hpte(*value, virt, phys, flags);
     }
@@ -431,33 +478,76 @@ namespace astia::arch {
     }
 
     bool page_map::unmap(vaddr_t virt) {
-        (void) virt;
+        if (_root == 0 || htab_bits == 0 || (virt & (astia::mm::page_size - 1)) != 0)
+            return false;
 
-        // H_REMOVE is not implemented yet: nothing in the phase-1 init path
-        // unmaps heap or image pages.
-        return false;
+        interrupt_spinlock_guard guard(global_lock);
+
+        u64 hpte_v     = 0;
+        u64 hpte_r     = 0;
+        u64 hpte_index = 0;
+
+        if (!find_hpte(*root_of(*this), virt, hpte_v, hpte_r, &hpte_index))
+            return false;
+
+        // PAPR H_REMOVE: R4 = flags (0), R5 = HPTE index.
+        const u64 status = ppc64::hypercall(h_remove, 0, hpte_index, 0, 0);
+        if (status != h_success)
+            last_hash_status = status;
+
+        return status == h_success;
     }
 
     bool page_map::protect_4k(vaddr_t virt, page_flags flags) {
-        (void) virt;
-        (void) flags;
+        if (_root == 0 || htab_bits == 0 || (virt & (astia::mm::page_size - 1)) != 0)
+            return false;
 
-        // H_PROTECT follows with the user-address-space work.
-        return false;
+        interrupt_spinlock_guard guard(global_lock);
+
+        u64 hpte_v     = 0;
+        u64 hpte_r     = 0;
+        u64 hpte_index = 0;
+
+        if (!find_hpte(*root_of(*this), virt, hpte_v, hpte_r, &hpte_index))
+            return false;
+
+        // Keep the RPN, M and the referenced/changed bits; replace only the
+        // protection fields (WIMG, N and PP).
+        const u64 new_r = (hpte_r & ~(hpte_r_wimg | hpte_r_n | hpte_r_pp)) |
+                          (hpte_r_for(0, flags) & (hpte_r_wimg | hpte_r_n | hpte_r_pp));
+
+        // PAPR H_PROTECT: R4 carries the new protection bits (its layout
+        // mirrors the HPTE R word at documented positions), R5 = HPTE index.
+        const u64 protect_flags = (new_r & 0xf) | ((new_r & hpte_r_key_hi) >> 48) |
+                                  ((new_r & hpte_r_pp0) >> 55);
+        const u64 status = ppc64::hypercall(h_protect, protect_flags, hpte_index, 0, 0);
+
+        if (status != h_success)
+            last_hash_status = status;
+
+        return status == h_success;
     }
 
     paddr_t page_map::translate(vaddr_t virt) const {
         if (_root == 0)
             return invalid;
 
-        interrupt_spinlock_guard guard(global_lock);
+        bool found = false;
 
         u64 hpte_v = 0;
         u64 hpte_r = 0;
 
-        if (find_hpte(*root_of(*this), virt, hpte_v, hpte_r))
+        {
+            interrupt_spinlock_guard guard(global_lock);
+
+            found = find_hpte(*root_of(*this), virt, hpte_v, hpte_r);
+        }
+
+        if (found)
             return (hpte_r & hpte_r_rpn_mask) | (virt & (astia::mm::page_size - 1));
 
+        // The parent lock must be taken without holding ours: global_lock is
+        // shared and not recursive.
         if (_parent != nullptr)
             return _parent->translate(virt);
 

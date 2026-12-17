@@ -70,12 +70,15 @@ namespace {
 
         const char* path = selected.path;
 
-        auto opened = co_await astia::fs::open_path(path);
+        long open_error = 0;
+
+        auto opened = co_await astia::fs::open_path(path, 0, &open_error);
 
         if (!opened || !opened.value) {
             if (astia_init_trace != nullptr)
                 astia_init_trace("kmain:open", 0);
 
+            logs::error("unable to open init path=%s error=%ld", path, open_error);
             launch_failed(path);
         }
 
@@ -86,6 +89,7 @@ namespace {
             if (astia_init_trace != nullptr)
                 astia_init_trace("kmain:size", 0);
 
+            logs::error("init image is empty path=%s size=%ld", path, size);
             launch_failed(path);
         }
 
@@ -101,6 +105,8 @@ namespace {
             if (astia_init_trace != nullptr)
                 astia_init_trace("kmain:spawn", static_cast<int>(result.error));
 
+            logs::error("spawnve failed path=%s error=%d", path,
+                        static_cast<int>(result.error));
             launch_failed(path);
         }
 

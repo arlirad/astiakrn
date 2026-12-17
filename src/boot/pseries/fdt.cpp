@@ -175,6 +175,16 @@ namespace astia::boot::pseries {
                     if (text_equals(value.name, "bootargs") &&
                         !read_string(value, info_.cmdline, console_path_capacity))
                         return false;
+
+                    // QEMU pseries advertises the initrd in /chosen; the
+                    // registers are only a fallback.
+                    if (text_equals(value.name, "linux,initrd-start") &&
+                        !read_cells(value, info_.initrd_start))
+                        return false;
+
+                    if (text_equals(value.name, "linux,initrd-end") &&
+                        !read_cells(value, info_.initrd_end))
+                        return false;
                 }
 
                 if (text_equals(value.name, "device_type") &&
@@ -282,6 +292,24 @@ namespace astia::boot::pseries {
                 destination[index] = '\0';
 
                 return true;
+            }
+
+            /// Decode a big-endian 1- or 2-cell property into an integer.
+            bool read_cells(const devtree::property& value, u64& result) {
+                if (value.length == 4) {
+                    result = core::be<u32>::load(value.value);
+
+                    return true;
+                }
+
+                if (value.length == 8) {
+                    result = (static_cast<u64>(core::be<u32>::load(value.value)) << 32) |
+                             core::be<u32>::load(value.value + 4);
+
+                    return true;
+                }
+
+                return false;
             }
 
             bool compatible_equals(const devtree::property& value, const char* expected) {
