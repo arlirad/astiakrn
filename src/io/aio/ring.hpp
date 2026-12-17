@@ -254,7 +254,7 @@ namespace astia::io::aio::ring {
     bool cq_has_capacity(const ring_slot& slot, const astia_rings* ring, u32 count);
     void cq_retrigger(ring_slot& slot);
 
-    u64  ready_generation();
+    u32  ready_generation();
     void note_device_ready(const fs::file* device);
 
     /// Parked deadlines are tracked as a per-ring bitmask so the timer tick
