@@ -198,6 +198,12 @@ namespace astia::arch {
         if (frame == nullptr)
             return;
 
+        // srr1 is deliberately left alone: it is the complete interrupted MSR
+        // (Book E saves it in SRR1), and this path is only reached for a
+        // problem-state fault (dispatch_user_fault checks MSR[PR]).  The rfi
+        // therefore returns the handler to user mode with the interrupted
+        // context's own EE/IS/DS.  A syscall-exit delivery has no such frame,
+        // so enter_signal() composes the equivalent image there.
         frame->srr0              = static_cast<u32>(handler);
         frame->interrupted_stack = static_cast<u32>(stack);
         frame->gpr[0]            = static_cast<u32>(signo);
