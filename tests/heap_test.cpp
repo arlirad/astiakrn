@@ -379,3 +379,63 @@ ASTIA_TEST(heap_alloc_traps_when_walk_budget_is_exhausted) {
     ASTIA_CHECK(waitpid(child, &status, 0) == child);
     ASTIA_CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGILL);
 }
+
+namespace {
+    astia::u32 failing_map_calls = 0;
+    astia::u32 rollback_unmaps   = 0;
+    astia::u64 mapped_frames[8]{};
+    astia::u32 mapped_frame_count = 0;
+
+    // Succeeds twice, then reports the machine out of memory.
+    bool failing_map(astia::u64, astia::u64 physical) {
+        ++failing_map_calls;
+
+        if (failing_map_calls <= 2) {
+            mapped_frames[mapped_frame_count++] = physical;
+
+            return true;
+        }
+
+        return false;
+    }
+
+    // The documented contract: unmap the page and give its frame back.
+    void counting_unmap(astia::u64) {
+        ++rollback_unmaps;
+
+        if (mapped_frame_count != 0)
+            astia::mm::kernel_frames().release(mapped_frames[--mapped_frame_count], 1);
+    }
+} // namespace
+
+// Runs in a child process: configure() resets the global heap and init()
+// then fails, so the parent must keep its own ready heap untouched.
+ASTIA_TEST(heap_failed_mapping_rolls_back_and_stays_unpublished) {
+    init_frames();
+
+    const pid_t child = fork();
+
+    ASTIA_CHECK(child >= 0);
+
+    if (child == 0) {
+        failing_map_calls  = 0;
+        rollback_unmaps    = 0;
+        mapped_frame_count = 0;
+
+        astia::mm::heap::configure(region, sizeof(region), failing_map, counting_unmap);
+
+        const bool ok = !astia::mm::heap::init() && !astia::mm::heap::ready() &&
+                        // Three attempts: two installed, the third refused.
+                        failing_map_calls == 3 &&
+                        // The two installed pages are unwound and released.
+                        rollback_unmaps == 2 && mapped_frame_count == 0;
+
+        _exit(ok ? 0 : 1);
+    }
+
+    int status = 0;
+
+    ASTIA_CHECK(waitpid(child, &status, 0) == child);
+    ASTIA_CHECK(WIFEXITED(status));
+    ASTIA_CHECK(WEXITSTATUS(status) == 0);
+}
