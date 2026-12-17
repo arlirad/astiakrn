@@ -140,6 +140,48 @@ trap_common:
         sub     %l7, 64, %sp
 
         /*
+         * Syscall entry state.  %i0-%i5 of this window are the caller's
+         * %o0-%o5: save them unconditionally (identity for non-syscall
+         * traps; the return path only reloads them for TA).  For a TA from
+         * ring 3 the caller's callee-saved window is CWP+1: enter it, copy
+         * %l0-%l7, %i0, %i1, %i6 and %i7 out, and come back.  It is valid
+         * because the interrupted code was executing in it; the C dispatch
+         * may later spill and refill it, but that preserves its contents
+         * through the user stack, so this snapshot is the reliable one.
+         */
+        st      %i0, [%l5 + 0x38]
+        st      %i1, [%l5 + 0x3c]
+        st      %i2, [%l5 + 0x40]
+        st      %i3, [%l5 + 0x44]
+        st      %i4, [%l5 + 0x48]
+        st      %i5, [%l5 + 0x4c]
+
+        srl     %l3, 4, %l6
+        and     %l6, 0xff, %l6
+        cmp     %l6, 0x90
+        bne     2f
+        nop
+        andcc   %l0, 0x40, %g0   /* PSR.PS: set when trapped from supervisor */
+        bnz     2f
+        nop
+        mov     %l5, %g1
+        restore
+        st      %l0, [%g1 + 0x50]
+        st      %l1, [%g1 + 0x54]
+        st      %l2, [%g1 + 0x58]
+        st      %l3, [%g1 + 0x5c]
+        st      %l4, [%g1 + 0x60]
+        st      %l5, [%g1 + 0x64]
+        st      %l6, [%g1 + 0x68]
+        st      %l7, [%g1 + 0x6c]
+        st      %i0, [%g1 + 0x70]
+        st      %i1, [%g1 + 0x74]
+        st      %i6, [%g1 + 0x78]
+        st      %i7, [%g1 + 0x7c]
+        save
+2:
+
+        /*
          * Run the C dispatcher with synchronous traps enabled: window
          * spill/fill are handled normally, which is the only way a deep
          * call chain fits in eight windows.  External interrupts stay
@@ -157,6 +199,7 @@ trap_common:
         ld      [%l5 + 0x1c], %o2
         ld      [%l5 + 0x20], %o3
         ld      [%l5 + 0x00], %o4
+        mov     %l5, %o5
         call    astia_sparc_trap_dispatch
         nop
 
@@ -189,16 +232,32 @@ trap_common:
         wr      %l4, %y
         ld      [%l5 + 0x24], %l1
         ld      [%l5 + 0x28], %l2
-        /*
-         * A software trap (TA) is a call: resume at the instruction after it
-         * by moving the return state one instruction forward.
-         */
         ld      [%l5 + 0x20], %l3
         srl     %l3, 4, %l3
         and     %l3, 0xff, %l3
         cmp     %l3, 0x80
         bl      3f
         nop
+        /*
+         * The generic syscall path rewrote the caller-visible registers in
+         * the frame: %i0-%i5 are the user's %o0-%o5 (%i0 holds the result)
+         * and %i6 is the user stack pointer.
+         */
+        cmp     %l3, 0x90
+        bne     6f
+        nop
+        ld      [%l5 + 0x38], %i0
+        ld      [%l5 + 0x3c], %i1
+        ld      [%l5 + 0x40], %i2
+        ld      [%l5 + 0x44], %i3
+        ld      [%l5 + 0x48], %i4
+        ld      [%l5 + 0x4c], %i5
+        ld      [%l5 + 0x30], %i6
+6:
+        /*
+         * A software trap (TA) is a call: resume at the instruction after it
+         * by moving the return state one instruction forward.
+         */
         mov     %l2, %l1
         add     %l2, 4, %l2
 3:

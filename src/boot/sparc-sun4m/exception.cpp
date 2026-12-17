@@ -1,10 +1,23 @@
 #include "exception.hpp"
 
+#include <astia/arch/syscall_image.hpp>
 #include <astia/common.hpp>
 
 #include "emergency_console.hpp"
 #include "irq.hpp"
 #include "power.hpp"
+
+// The bring-up stage links neither the generic syscall machinery nor the arch
+// contract around it, so every entry point is a weak reference and the trap
+// dispatcher falls back to the ring-3 proof when they are absent.
+namespace astia::arch {
+    void syscall_entry_capture(syscall_return& image, const u64* args, u64 pc, u64 psr,
+                               u64 sp, const u64* callee, u64 fp, u64 lr)
+        __attribute__((weak));
+    void syscall_entry_return(syscall_return& image, u64* args, u64& pc, u64& psr,
+                              u64& sp, u64* callee, u64& fp, u64& lr, i64 result)
+        __attribute__((weak));
+} // namespace astia::arch
 
 namespace {
     astia::u32 software_traps     = 0;
@@ -16,6 +29,87 @@ namespace {
         __asm__ volatile("lda [%1] 0x04, %0" : "=r"(value) : "r"(address) : "memory");
 
         return value;
+    }
+
+    /// One nesting level of the trap area, shared with src/arch/sparc/trap.S.
+    /// The assembly writes the same offsets; keep the two sides in sync.
+    struct trap_frame {
+        astia::u32 g1;        ///< 0x00
+        astia::u32 g2;        ///< 0x04
+        astia::u32 g3;        ///< 0x08
+        astia::u32 g4;        ///< 0x0c
+        astia::u32 g5;        ///< 0x10
+        astia::u32 g6;        ///< 0x14
+        astia::u32 g7;        ///< 0x18
+        astia::u32 psr;       ///< 0x1c
+        astia::u32 tbr;       ///< 0x20
+        astia::u32 pc;        ///< 0x24
+        astia::u32 npc;       ///< 0x28
+        astia::u32 y;         ///< 0x2c
+        astia::u32 sp;        ///< 0x30
+        astia::u32 wim;       ///< 0x34
+        astia::u32 o[6];      ///< 0x38: trap window %i0-%i5, the user's %o0-%o5
+        astia::u32 user_l[8]; ///< 0x50: CWP+1 %l0-%l7
+        astia::u32 user_i0;   ///< 0x70
+        astia::u32 user_i1;   ///< 0x74
+        astia::u32 user_i6;   ///< 0x78
+        astia::u32 user_i7;   ///< 0x7c
+    };
+
+    static_assert(sizeof(trap_frame) == 128);
+
+    extern "C" astia::i64
+    astia_syscall_dispatch(astia::u64 nr, astia::u64 a0, astia::u64 a1, astia::u64 a2,
+                           astia::u64 a3, astia::u64 a4, astia::u64 a5,
+                           astia::arch::syscall_return* image) __attribute__((weak));
+
+    /// Hand a ring-3 TA to the generic syscall graph and fold its return image
+    /// back into the trap frame.  The frame keeps the TA address as the resume
+    /// PC: the trap return path advances it past the TA afterwards.
+    void run_syscall(astia::u32 number, trap_frame& frame) {
+        astia::u64 args[6]    = {frame.o[0], frame.o[1], frame.o[2],
+                                 frame.o[3], frame.o[4], frame.o[5]};
+        astia::u64 callee[10] = {frame.user_l[0], frame.user_l[1], frame.user_l[2],
+                                 frame.user_l[3], frame.user_l[4], frame.user_l[5],
+                                 frame.user_l[6], frame.user_l[7], frame.user_i0,
+                                 frame.user_i1};
+        astia::u64 fp         = frame.user_i6;
+        astia::u64 lr         = frame.user_i7;
+        astia::u64 sp         = frame.sp;
+
+        astia::u64 resume_pc  = frame.pc;
+        astia::u64 resume_psr = frame.psr;
+
+        astia::arch::syscall_return image{};
+
+        astia::arch::syscall_entry_capture(image, args, resume_pc, resume_psr, sp, callee,
+                                           fp, lr);
+
+        const astia::i64 result = astia_syscall_dispatch(
+            number, args[0], args[1], args[2], args[3], args[4], args[5], &image);
+
+        astia::arch::syscall_entry_return(image, args, resume_pc, resume_psr, sp, callee,
+                                          fp, lr, result);
+
+        if (image.mode() != astia::arch::return_mode::ordinary) {
+            // Signal entry replaces the whole user window; that write-back
+            // belongs to the M4 signal work and is not wired for SPARC yet.
+            namespace emergency = astia::boot::sparc::sun4m::emergency;
+
+            emergency::put_text(
+                "\nASTIA SPARC SUN4M BOOT: SYSCALL RETURN MODE UNSUPPORTED\n");
+
+            astia::plat::sparc_sun4m::power::power_down();
+        }
+
+        for (astia::u32 index = 0; index < 6; ++index) {
+            frame.o[index] = static_cast<astia::u32>(args[index]);
+        }
+
+        frame.sp  = static_cast<astia::u32>(sp);
+        frame.pc  = static_cast<astia::u32>(resume_pc);
+        frame.npc = static_cast<astia::u32>(resume_pc) + 4;
+        frame.psr = static_cast<astia::u32>(resume_psr);
     }
 } // namespace
 
@@ -40,7 +134,8 @@ namespace astia::boot::sparc::sun4m::exception {
 extern "C" void astia_sparc_timer_tick(void) __attribute__((weak));
 
 extern "C" void astia_sparc_trap_dispatch(astia::u32 pc, astia::u32 npc, astia::u32 psr,
-                                          astia::u32 tbr, astia::u32 syscall_number) {
+                                          astia::u32 tbr, astia::u32 syscall_number,
+                                          trap_frame* frame) {
     const astia::u32 type = (tbr >> 4) & 0xff;
 
     if (type >= 0x11 && type <= 0x1f) {
@@ -53,14 +148,28 @@ extern "C" void astia_sparc_trap_dispatch(astia::u32 pc, astia::u32 npc, astia::
     }
 
     if (type == 0x90) {
-        // First ring-3 syscall proof: report the number and stop.
-        namespace emergency = astia::boot::sparc::sun4m::emergency;
+        // Ring-3 TA: the generic syscall graph owns it when this image links
+        // it.  A TA from the kernel (PSR.PS set) has no user window to
+        // capture and falls through to the software-trap record.
+        if (frame != nullptr && (psr & 0x40) == 0) {
+            if (astia_syscall_dispatch != nullptr &&
+                astia::arch::syscall_entry_capture != nullptr &&
+                astia::arch::syscall_entry_return != nullptr) {
+                run_syscall(syscall_number, *frame);
 
-        emergency::put_text("\nASTIA SPARC SUN4M BOOT: USER SYSCALL nr=0x");
-        emergency::put_hex(syscall_number);
-        emergency::put_text("\nASTIA SPARC SUN4M BOOT: USER MODE OK\n");
+                return;
+            }
 
-        astia::plat::sparc_sun4m::power::power_down();
+            // First ring-3 syscall proof: no generic syscall machinery in
+            // this image, so report the number and stop.
+            namespace emergency = astia::boot::sparc::sun4m::emergency;
+
+            emergency::put_text("\nASTIA SPARC SUN4M BOOT: USER SYSCALL nr=0x");
+            emergency::put_hex(syscall_number);
+            emergency::put_text("\nASTIA SPARC SUN4M BOOT: USER MODE OK\n");
+
+            astia::plat::sparc_sun4m::power::power_down();
+        }
     }
 
     if (type >= 0x80) {
