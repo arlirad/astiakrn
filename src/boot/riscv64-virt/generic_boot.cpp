@@ -259,7 +259,8 @@ extern "C" [[noreturn]] void astia_riscv64_early_main(astia::u64 hart_id,
         halt();
     }
 
-    astia::arch::riscv64::smp::configure(info.hart_count);
+    astia::arch::riscv64::smp::configure(info.hart_ids, info.hart_count,
+                                         static_cast<astia::u32>(hart_id));
 
     console.write_line("ASTIA RISCV GENERIC BOOT: SV39 ON");
     console.write("page-map: satp=0x");
@@ -279,8 +280,6 @@ extern "C" [[noreturn]] void astia_riscv64_early_main(astia::u64 hart_id,
     console.write_line("ASTIA RISCV GENERIC BOOT: TIMER READY");
 
     build_boot_info(info, dtb_base);
-
-    (void) hart_id;
 
     kmain_entry(nullptr);
     halt();
