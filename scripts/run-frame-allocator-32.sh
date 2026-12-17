@@ -12,6 +12,10 @@
 # link the system libatomic instead as a control: both configurations must
 # exhaust the arena without handing out a reserved or repeated frame.
 #
+# Set ASTIA_ALLOC32_RUNTIME to another port's atomic-helper source to audit
+# that port's atomics instead of i686's (for example
+# src/arch/ppc/runtime.cpp).
+#
 # Requirements: clang++ with 32-bit multilib (x86_64 host), no QEMU.
 set -Eeuo pipefail
 
@@ -19,7 +23,7 @@ root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 out="${ASTIA_ALLOC32_OUTPUT:-${root}/build/frame_allocator_32_test}"
 cxx="${CXX:-clang++}"
 
-runtime=("${root}/src/arch/i686/support.cpp")
+runtime=("${ASTIA_ALLOC32_RUNTIME:-${root}/src/arch/i686/support.cpp}")
 extra=()
 if [[ "${1:-}" == "--libatomic" ]]; then
     runtime=()
