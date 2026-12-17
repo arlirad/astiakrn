@@ -35,7 +35,7 @@ M2a; both ports must agree.
 - `PageMask = 0` selects 4 KiB pages.
 - `Status`: IE 0, EXL 1, ERL 2, KSU `[4:3]`, UX 5, SX 6, KX 7, IM `[15:8]`,
   BEV 22, CU0 28.
-- `Config1.MMUSize` is `[25:22]`; entry count is the field plus one.
+- `Config1.MMUSize` is `[30:25]`; entry count is the field plus one.
 
 Width rule: on MIPS64 use `dmtc0`/`dmfc0` for EntryHi and EntryLo0/1, because a
 32-bit write zeroes the upper VPN2 half. MIPS32 uses `mtc0`/`mfc0`.
