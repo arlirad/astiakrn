@@ -56,12 +56,13 @@ EOF
     -nostdlib -fuse-ld=lld -T "$work/init.ld" \
     "$stub" -o "$work/init.elf"
 
-python3 - "$work/init.elf" "$output" <<'PY'
+python3 - "$work/init.elf" "$output" "${ASTIA_DEVFS_MODULE:-}" <<'PY'
 import pathlib
 import sys
 
 init = pathlib.Path(sys.argv[1]).read_bytes()
 output = pathlib.Path(sys.argv[2])
+devfs = pathlib.Path(sys.argv[3]) if sys.argv[3] else None
 
 
 def entry(name, data, mode, ino):
@@ -73,9 +74,13 @@ def entry(name, data, mode, ino):
 
 
 archive = b''
-for index, (name, mode) in enumerate(
-        [('sbin', 0o040755), ('dev', 0o040755), ('tmp', 0o040777)]):
+directories = [('sbin', 0o040755), ('dev', 0o040755), ('tmp', 0o040777)]
+if devfs is not None and devfs.is_file():
+    directories += [('mod', 0o040755), ('mod/boot', 0o040755)]
+for index, (name, mode) in enumerate(directories):
     archive += entry(name, b'', mode, index + 1)
+if devfs is not None and devfs.is_file():
+    archive += entry('mod/boot/devfs', devfs.read_bytes(), 0o100644, 9)
 archive += entry('sbin/init', init, 0o100755, 10)
 archive += entry('TRAILER!!!', b'', 0, 0)
 
