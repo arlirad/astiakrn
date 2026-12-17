@@ -45,10 +45,10 @@ enum {
     /* Event: a station associated with or left the AP,
      * astia_wifi_station_event. */
     ASTIA_NL_WIFI_STATION = 76,
-    /* Event: an EAPOL frame from a station to the AP, astia_wifi_eapol. */
+    /* Event: an EAPOL frame from a station to the AP, astia_wifi_ap_eapol. */
     ASTIA_NL_WIFI_AP_EAPOL = 77,
     /* Request: hand an EAPOL frame from the AP to a station,
-     * astia_wifi_eapol. */
+     * astia_wifi_ap_eapol. */
     ASTIA_NL_WIFI_AP_EAPOL_SEND = 78,
 };
 
@@ -147,6 +147,15 @@ typedef struct astia_wifi_station {
     uint8_t  aid;
     uint8_t  reserved[3];
 } astia_wifi_station;
+
+/* One EAPOL frame in the AP direction, an ASTIA_NL_WIFI_AP_EAPOL event row
+ * or the body of ASTIA_NL_WIFI_AP_EAPOL_SEND.  `address` is the station. */
+typedef struct astia_wifi_ap_eapol {
+    uint32_t index;
+    uint16_t length;
+    uint8_t  address[ASTIA_WIFI_BSSID_MAX];
+    uint8_t  frame[ASTIA_WIFI_EAPOL_MAX];
+} astia_wifi_ap_eapol;
 
 /* One station of the AP, an ASTIA_NL_WIFI_STATION event row.  `address` is
  * the station and `bssid` the AP. */
