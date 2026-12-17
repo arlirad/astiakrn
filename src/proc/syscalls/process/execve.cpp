@@ -89,6 +89,10 @@ namespace astia::proc::syscalls {
             self_ref->user_stack_top(result.value.stack);
             self_ref->user_stack_metadata(user_stack_top - stack_bytes, stack_bytes);
             arch::context_set_fs_base(self_ref->context(), owner_ref->tls_tp());
+            // execve resumes the caller's saved exception frame directly
+            // instead of switching contexts, so the thread pointer must reach
+            // the register or trap-frame slot that return path restores.
+            arch::context_activate_fs_base(self_ref->context(), trap.image);
             trap.image.set_resume_point(result.value.entry, result.value.stack,
                                         arch::user_resume_flags());
 

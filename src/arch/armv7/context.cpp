@@ -196,14 +196,18 @@ namespace astia::arch {
     }
 
     void context_set_fs_base(context* value, u64 fs_base) {
-        const u32 tpidr = static_cast<u32>(fs_base);
-
         if (value != nullptr)
-            value->tpidr = tpidr;
+            value->tpidr = static_cast<u32>(fs_base);
+    }
 
-        // The syscall return path (execve) resumes the caller's saved
-        // exception frame directly, so the live register must change too.
-        __asm__ volatile("mcr p15, 0, %0, c13, c0, 3" : : "r"(tpidr) : "memory");
+    void context_activate_fs_base(const context* value, syscall_return&) {
+        if (value == nullptr)
+            return;
+
+        // TPIDRURO holds the user thread pointer.  Only a thread resuming
+        // its own saved frame (execve) may write it; another thread's TLS is
+        // installed when its context is switched in.
+        __asm__ volatile("mcr p15, 0, %0, c13, c0, 3" : : "r"(value->tpidr) : "memory");
     }
 
     bool context_prepare_fork(context* value, u64 kernel_stack_top,

@@ -25,7 +25,7 @@ namespace astia::arch {
     /// owns the byte layout.
     class syscall_return {
         public:
-        static constexpr usz bytes = 30 * sizeof(u32);
+        static constexpr usz bytes = 31 * sizeof(u32);
 
         void set_mode(return_mode mode) noexcept {
             raw_.mode = static_cast<u32>(mode);
@@ -75,6 +75,27 @@ namespace astia::arch {
             return static_cast<i64>(static_cast<i32>(raw_.gpr[0]));
         }
 
+        u32 thread_pointer() const noexcept {
+            return raw_.tp;
+        }
+
+        void set_thread_pointer(u64 tp) noexcept {
+            raw_.tp = static_cast<u32>(tp);
+        }
+
+        /// Round-trip the trap frame's r13 save slot through the image.  The
+        /// syscall entry captures it, and applies it again on return so
+        /// execve can replace the thread pointer of the resumed frame.
+        template <typename Frame>
+        void capture_thread_pointer(const Frame& frame) noexcept {
+            raw_.tp = frame.gpr13;
+        }
+
+        template <typename Frame>
+        void apply_thread_pointer(Frame& frame) const noexcept {
+            frame.gpr13 = raw_.tp;
+        }
+
         private:
         struct layout {
             u32 mode;
@@ -85,6 +106,7 @@ namespace astia::arch {
             u32 callee[18]; ///< r14..r31.
             u32 lr;
             u32 cr;
+            u32 tp; ///< Interrupted r13 (thread pointer).
         };
 
         static_assert(sizeof(layout) == bytes);

@@ -77,6 +77,7 @@ namespace astia::arch::ppc {
             out.gpr[7]            = frame.gpr10;
             out.lr                = frame.lr;
             out.cr                = frame.cr;
+            out.tp                = frame.gpr13;
 
             return out;
         }
@@ -100,6 +101,7 @@ namespace astia::arch::ppc {
             frame.gpr10             = image.gpr[7];
             frame.lr                = image.lr;
             frame.cr                = image.cr;
+            frame.gpr13             = image.tp;
         }
 
         /// Offer a user-mode fault to the process layer.  Returns true when

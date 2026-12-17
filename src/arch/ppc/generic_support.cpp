@@ -47,7 +47,7 @@ namespace astia::arch {
         }
 
         // Saved signal context handed to a handler and back through
-        // sigreturn.  `image` is the 22-word syscall_return prefix the entry
+        // sigreturn.  `image` is the 31-word syscall_return layout the entry
         // restores; the trailing fields describe what restoring it implies.
         struct signal_context {
             ppc::user_image image;
@@ -58,6 +58,8 @@ namespace astia::arch {
 
         static_assert(sizeof(signal_context) <= max_signal_context_bytes);
         static_assert(sizeof(signal_context) == sizeof(astia_ppc_signal_context_t));
+        static_assert(__builtin_offsetof(ppc::user_image, tp) ==
+                      __builtin_offsetof(astia_ppc_signal_context_t, tp));
         static_assert(__builtin_offsetof(signal_context, blocked) ==
                       __builtin_offsetof(astia_ppc_signal_context_t, blocked));
         static_assert(__builtin_offsetof(signal_context, flags) ==
@@ -236,6 +238,7 @@ namespace astia::arch {
 
         out.image.lr   = image.raw_.lr;
         out.image.cr   = image.raw_.cr;
+        out.image.tp   = image.raw_.tp;
         out.blocked    = blocked;
         out.flags      = alt_stack ? signal_context_alt_stack : 0;
         out.fault_srr0 = image.raw_.srr0;
@@ -261,6 +264,7 @@ namespace astia::arch {
         out.image.sp   = frame.interrupted_stack;
         out.image.lr   = frame.lr;
         out.image.cr   = frame.cr;
+        out.image.tp   = frame.tp;
         out.blocked    = blocked;
         out.flags = signal_context_fault | (alt_stack ? signal_context_alt_stack : 0);
         out.fault_srr0 = frame.srr0;
@@ -411,6 +415,7 @@ namespace astia::arch {
         syscall_return image{};
 
         syscall_entry_capture(image, args, srr0, srr1, sp, callee, lr, cr);
+        image.capture_thread_pointer(*frame);
 
         const i64 result =
             astia_syscall_dispatch == nullptr
@@ -424,6 +429,7 @@ namespace astia::arch {
             astia_reschedule_if_needed();
 
         syscall_entry_return(image, args, srr0, srr1, sp, callee, lr, cr, result);
+        image.apply_thread_pointer(*frame);
 
         for (u32 index = 0; index < 6; ++index) {
             frame->args[index] = static_cast<u32>(args[index]);

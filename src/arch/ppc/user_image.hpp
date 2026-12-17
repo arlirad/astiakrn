@@ -1,11 +1,12 @@
 #pragma once
 
+#include <astia/arch/syscall_image.hpp>
 #include <astia/common.hpp>
 
 // ppc32 user register image.  It mirrors astia::arch::syscall_return's private
-// layout word for word (30 words): mode, r3..r8, SRR0/SRR1, r1, r14..r31,
-// LR, CR.  The syscall image class owns the ABI; this is the plain copy the
-// generic context/signal code stores.
+// layout word for word (31 words): mode, r3..r8, SRR0/SRR1, r1, r14..r31,
+// LR, CR, r13 (thread pointer).  The syscall image class owns the ABI; this is
+// the plain copy the generic context/signal code stores.
 namespace astia::arch::ppc {
     struct user_image {
         u32 mode;
@@ -16,7 +17,8 @@ namespace astia::arch::ppc {
         u32 callee[18];
         u32 lr;
         u32 cr;
+        u32 tp; ///< r13, the ppc32 thread pointer.
     };
 
-    static_assert(sizeof(user_image) == 30 * sizeof(u32));
+    static_assert(sizeof(user_image) == astia::arch::syscall_return::bytes);
 } // namespace astia::arch::ppc
