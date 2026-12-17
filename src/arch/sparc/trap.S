@@ -59,6 +59,16 @@ __trap_table:
         .section .text, "ax"
         .align 4
 
+/*
+ * User address policy (include/astia/arch/sparc/user_layout.hpp): user
+ * mappings live in [image_base, address_limit).  The window handlers run
+ * with traps disabled and cannot consult the policy, so the bounds are
+ * repeated here; they only gate the user-window spill/fill paths, whose
+ * addresses are ring-3 controlled.
+ */
+        .equ USER_ADDRESS_FLOOR, 0x40000000
+        .equ USER_ADDRESS_LIMIT, 0x70000000
+
 /* One nesting level of the trap area: a 160-byte frame and 64 KiB of C stack. */
         .equ TRAP_NEST_SLICE, 0x10000
         .equ TRAP_MAX_NEST,   3
@@ -335,6 +345,24 @@ trap_common:
         nop
         nop
         nop
+        /*
+         * The refill below reads the window from [%i6] in the window RETT
+         * will enter (%i6 of this window is that window's %o6).  For a ring-3
+         * return that address is user controlled: keep it inside the user
+         * policy range so a bad stack cannot leak supervisor words.
+         */
+        rd      %psr, %l6
+        andcc   %l6, 0x40, %g0   /* PSR.PS: set when trapped from supervisor */
+        bnz     5f
+        nop
+        sethi   %hi(USER_ADDRESS_FLOOR), %l6
+        cmp     %i6, %l6
+        blu     fill_fault
+        sethi   %hi(USER_ADDRESS_LIMIT), %l7
+        cmp     %i6, %l7
+        bgeu    fill_fault
+        nop
+5:
         restore
         ldd     [%sp + 0x00], %l0
         ldd     [%sp + 0x08], %l2
@@ -409,15 +437,32 @@ trap_common:
 /*
  * Trap nesting exhausted: every slice is owned by an outer trap, so reusing
  * one would corrupt its frame and C stack.  A correctly budgeted path cannot
- * get here; report the condition on ttya and power the machine down.  This
- * path never returns, so the interrupted context's %g registers may be
- * clobbered.
+ * get here; report the condition on ttya and power the machine down.
  */
 trap_nest_overflow:
+        sethi   %hi(trap_nest_message), %g2
+        ba      astia_sparc_fatal_report
+        or      %g2, %lo(trap_nest_message), %g2
+
+/*
+ * The pre-RETT refill (and the window handlers in window.S) read a ring-3
+ * window from the user's %sp.  Report an address outside the user range
+ * instead of touching supervisor memory; this never returns.
+ */
+fill_fault:
+        sethi   %hi(fill_fault_message), %g2
+        ba      astia_sparc_fatal_report
+        or      %g2, %lo(fill_fault_message), %g2
+
+/*
+ * %g2 points at a NUL-terminated message.  Write it straight to the ESCC and
+ * power the machine down.  This path never returns, so the interrupted
+ * context's %g registers may be clobbered.
+ */
+        .global astia_sparc_fatal_report
+astia_sparc_fatal_report:
         sethi   %hi(0x71100004), %g1
         or      %g1, %lo(0x71100004), %g1
-        sethi   %hi(trap_nest_message), %g2
-        or      %g2, %lo(trap_nest_message), %g2
         sethi   %hi(0x71100006), %g5
         or      %g5, %lo(0x71100006), %g5
 1:
@@ -446,6 +491,8 @@ trap_nest_overflow:
         .align 4
 trap_nest_message:
         .asciz "\nTRAP NEST OVERFLOW\n"
+fill_fault_message:
+        .asciz "\nWINDOW SPILL/FILL ADDRESS FAULT\n"
 
         .section .bss
         .align 64
