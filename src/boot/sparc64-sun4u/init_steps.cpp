@@ -26,22 +26,28 @@ namespace astia::boot::sparc64::sun4u {
         bool heap_map(astia::u64 virt, astia::u64 phys) {
             return astia::arch::kernel_page_map()->map_4k(
                 virt, phys,
-                astia::arch::page_flags::present |
-                    astia::arch::page_flags::writable |
+                astia::arch::page_flags::present | astia::arch::page_flags::writable |
                     astia::arch::page_flags::no_execute);
         }
     } // namespace
 
     astia::core::task<void> step_boot(astia::init::context& ctx) {
         if (!boot_information_ready) {
-            // QEMU sun4u: 128 MiB of RAM at address zero.
-            boot_information.memory.add(ram_base, ram_window,
+            // QEMU sun4u: 128 MiB of RAM at address zero.  The map must be
+            // disjoint (the frame allocator walks usable regions only and
+            // does not subtract overlapping reserved ones), so the loaded
+            // image splits the RAM window.
+            const astia::u64 image_size =
+                reinterpret_cast<astia::u64>(__image_end) - kernel_virtual_base;
+            const astia::u64 image_end = 0x400000 + image_size;
+
+            boot_information.memory.add(ram_base, 0x400000,
                                         astia::mm::memory_type::usable);
             // The loaded image (entry, trap table, TSB, stacks) is live.
-            boot_information.memory.add(
-                0x400000, reinterpret_cast<astia::u64>(__image_end) -
-                              kernel_virtual_base,
-                astia::mm::memory_type::reserved);
+            boot_information.memory.add(0x400000, image_size,
+                                        astia::mm::memory_type::reserved);
+            boot_information.memory.add(image_end, ram_window - image_end,
+                                        astia::mm::memory_type::usable);
             boot_information_ready = true;
         }
 
