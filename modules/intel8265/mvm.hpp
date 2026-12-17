@@ -32,6 +32,9 @@ namespace astia::intel8265 {
     inline constexpr usz mcc_update_cmd_bytes    = 28;
     inline constexpr usz dqa_enable_cmd_bytes    = 4;
     inline constexpr usz scd_queue_cfg_cmd_bytes = 12;
+    inline constexpr usz paging_block_cmd_bytes  = 144;
+    inline constexpr usz paging_block_max        = 33;
+    inline constexpr usz bt_config_cmd_bytes     = 8;
 
     /// struct iwl_tx_ant_cfg_cmd: the valid antenna bitmap.
     void build_tx_ant_cmd(u32 valid, u8 out[tx_ant_cmd_bytes]);
@@ -51,4 +54,24 @@ namespace astia::intel8265 {
     void build_scd_queue_cfg_cmd(u8 token, u8 sta_id, u8 tid, u8 scd_queue, u8 action,
                                  u8 aggregate, u8 tx_fifo, u8 window, u16 ssn,
                                  u8 out[scd_queue_cfg_cmd_bytes]);
+
+    /// struct iwl_fw_paging_cmd: paging layout handed to the FW.
+    void build_paging_block_cmd(u32 flags, u32 block_size, u32 block_num,
+                                const u32* addresses, usz count,
+                                u8 out[paging_block_cmd_bytes]);
+
+    /// struct iwl_bt_coex_cmd: BT coexistence configuration.
+    void build_bt_config_cmd(u32 mode, u32 enabled_modules, u8 out[bt_config_cmd_bytes]);
+
+    /// Kinds of RX notification the bring-up path cares about.
+    enum class mvm_notification : u8 {
+        other,
+        alive,
+        error,
+        echo,
+        init_complete,
+    };
+
+    /// Classify a received RX packet by its command id and group.
+    mvm_notification classify_notification(u8 cmd, u8 group);
 } // namespace astia::intel8265

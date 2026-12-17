@@ -59,4 +59,40 @@ namespace astia::intel8265 {
         put_le16(out + 8, ssn);
         put_le16(out + 10, 0);
     }
+
+    void build_paging_block_cmd(u32 flags, u32 block_size, u32 block_num,
+                                const u32* addresses, usz count,
+                                u8 out[paging_block_cmd_bytes]) {
+        put_le32(out, flags);
+        put_le32(out + 4, block_size);
+        put_le32(out + 8, block_num);
+
+        for (usz index = 0; index < paging_block_max; ++index) {
+            put_le32(out + 12 + index * 4,
+                     index < count && addresses != nullptr ? addresses[index] : 0);
+        }
+    }
+
+    void build_bt_config_cmd(u32 mode, u32 enabled_modules, u8 out[bt_config_cmd_bytes]) {
+        put_le32(out, mode);
+        put_le32(out + 4, enabled_modules);
+    }
+
+    mvm_notification classify_notification(u8 cmd, u8 group) {
+        if (group != 0)
+            return mvm_notification::other;
+
+        switch (cmd) {
+        case 0x1:
+            return mvm_notification::alive;
+        case 0x2:
+            return mvm_notification::error;
+        case 0x3:
+            return mvm_notification::echo;
+        case 0x4:
+            return mvm_notification::init_complete;
+        default:
+            return mvm_notification::other;
+        }
+    }
 } // namespace astia::intel8265

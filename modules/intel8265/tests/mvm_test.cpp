@@ -3,6 +3,7 @@
 #include <cstdio>
 
 namespace {
+    using astia::u32;
     using astia::u8;
     using astia::usz;
     using namespace astia::intel8265;
@@ -28,7 +29,7 @@ namespace {
 } // namespace
 
 int main() {
-    u8 command[32];
+    u8 command[256];
 
     build_tx_ant_cmd(3, command);
 
@@ -69,6 +70,28 @@ int main() {
           "SCD queue cfg action and fifo");
     check(command[8] == 0x34 && command[9] == 0x12, "SCD queue cfg ssn is little endian");
     check(command[10] == 0 && command[11] == 0, "SCD queue cfg reserved is zero");
+
+    const u32 paging_addresses[] = {0x11223344, 0x55667788};
+
+    build_paging_block_cmd(0x1, 0x8, 0x2, paging_addresses, 2, command);
+    check(command[0] == 1 && command[4] == 8 && command[8] == 2, "paging header");
+    check(command[12] == 0x44 && command[13] == 0x33 && command[14] == 0x22 &&
+              command[15] == 0x11,
+          "paging address zero is little endian");
+    check(command[16] == 0x88 && command[17] == 0x77, "paging address one");
+    check(command[20] == 0, "unused paging addresses are zero");
+
+    build_bt_config_cmd(1, 0x11, command);
+    check(command[0] == 1 && command[4] == 0x11, "BT config payload");
+
+    check(classify_notification(0x1, 0) == mvm_notification::alive,
+          "alive is classified");
+    check(classify_notification(0x2, 0) == mvm_notification::error,
+          "error is classified");
+    check(classify_notification(0x4, 0) == mvm_notification::init_complete,
+          "init complete is classified");
+    check(classify_notification(0x1, 2) == mvm_notification::other,
+          "grouped packets are other");
 
     if (failures != 0) {
         std::printf("%d failure(s)\n", failures);
