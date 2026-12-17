@@ -106,6 +106,22 @@ namespace astia::boot::riscv32::fdt {
             return result;
         }
 
+        /// Decodes a big-endian integer property of 4 or 8 bytes.
+        [[nodiscard]] bool decode_integer(const u8* value, u32 length, u64& out) {
+            if (value == nullptr || (length != 4 && length != 8))
+                return false;
+
+            u64 result = 0;
+
+            for (u32 index = 0; index < length; ++index) {
+                result = (result << 8) | value[index];
+            }
+
+            out = result;
+
+            return true;
+        }
+
         /// One open node: its name plus the properties that classify it.
         /// Properties may arrive in any order, so classification is deferred
         /// to the node's end.  The name is copied because the walker only
@@ -178,6 +194,14 @@ namespace astia::boot::riscv32::fdt {
                         frame.timebase_frequency = core::be<u32>::load(value.value);
                         frame.has_timebase       = true;
                     }
+                }
+                else if (equal_text(value.name, "linux,initrd-start") ||
+                         equal_text(value.name, "initrd-start")) {
+                    (void) decode_integer(value.value, value.length, info_.initrd_start);
+                }
+                else if (equal_text(value.name, "linux,initrd-end") ||
+                         equal_text(value.name, "initrd-end")) {
+                    (void) decode_integer(value.value, value.length, info_.initrd_end);
                 }
                 else if (equal_text(value.name, "stdout-path") ||
                          equal_text(value.name, "stdout")) {
