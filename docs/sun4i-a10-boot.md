@@ -101,11 +101,10 @@ sizes come from ATAGS/FDT.
 Timer source (M2): `arch/armv7` no longer executes `CNTFRQ`/`CNTPCT` itself.
 `plat/sun4i` installs the PIT descriptor through
 `astia::arch::armv7::timer::install_source()` (24 MHz frequency, monotonic
-counter, one-shot arm through INTC IRQ 22). Remaining integration gap (arch
-lane, Reviewer 6 finding): the PIT handler clears the interrupt but cannot
-reach the scheduler tick hook registered with
-`astia::arch::register_timer_hook()` - only the arch GIC timer path invokes
-it - so time slices and sleeping deadlines do not expire on sun4i yet.
+counter, one-shot arm through INTC IRQ 22). The PIT IRQ handler reports each
+tick through `astia::arch::armv7::timer::notify_timer_tick(from_user)` (arch
+PR #513), which invokes the scheduler tick hook; `from_user` is decoded from
+the saved CPSR in `boot/sun4i/generic_irq.cpp`.
 
 Memory layout: `kernel_window_base` becomes a per-platform compile-time
 override. Virt keeps `0x08000000`; sun4i sets `0x01000000` so the A10
