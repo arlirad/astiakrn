@@ -186,9 +186,15 @@ namespace astia::arch {
         if (state == nullptr)
             return false;
 
-        if ((virt & (mmu::page_size_8k - 1)) != 0 ||
-            (phys & (mmu::page_size_8k - 1)) != 0)
+        // The MMU page is 8 KiB: collapse 4 KiB-granular requests onto it.
+        // The offset within the page must agree for both addresses.
+        constexpr u64 page_mask = mmu::page_size_8k - 1;
+
+        if ((virt & page_mask) != (phys & page_mask))
             return false;
+
+        virt &= ~page_mask;
+        phys &= ~page_mask;
 
         entry* recorded = record_entry(*state, virt);
         if (recorded == nullptr)

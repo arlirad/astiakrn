@@ -6,9 +6,12 @@
 
 #include "module.hpp"
 
+extern "C" astia::u32 astia_elf_load_failure;
+
 #include <astia/api/aio.h>
 #include <astia/api/errno.h>
 #include <astia/arch/cpu.hpp>
+#include <astia/arch/layout.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/atomic.hpp>
@@ -610,8 +613,13 @@ namespace astia::mod {
             constexpr u64 image_page = 4096;
 
             for (u64 offset = 0; offset < frames * fa::frame_size; offset += image_page) {
+                // where the frame allocator hands the frame out as a pointer
+                const u64 virt = astia::arch::direct_map_limit == 0
+                                     ? phys + offset
+                                     : astia::arch::kernel_base + phys + offset;
+
                 if (!astia::arch::kernel_page_map()->map_4k(
-                        phys + offset, phys + offset,
+                        virt, phys + offset,
                         astia::arch::page_flags::present |
                             astia::arch::page_flags::writable)) {
                     mm::kernel_frames().release(phys, frames);
@@ -676,9 +684,18 @@ namespace astia::mod {
             if (format_error != module_error::ok)
                 return format_error;
 
-            if (elf::loader::audit_relocatable(image) !=
-                elf::loader::relocatable_problem::none)
+            if (elf::loader::relocatable_diagnostic diagnostic{};
+                elf::loader::audit_relocatable(image, &diagnostic) !=
+                elf::loader::relocatable_problem::none) {
+                astia::log::context<"mod">::error(
+                    "module image rejected: problem=%d observed=%llu limit=%llu",
+                    static_cast<int>(diagnostic.problem),
+                    static_cast<unsigned long long>(diagnostic.observed),
+                    static_cast<unsigned long long>(diagnostic.limit));
+                astia::log::flush();
+
                 return module_error::load_failed;
+            }
 
             if (options.dependencies.size() > max_module_dependencies)
                 return module_error::limit;

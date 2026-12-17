@@ -22,10 +22,9 @@
 // Depends on `frames` (the frame allocator places section contents) and
 // `boot_info` (the ramdisk and the module list).
 
-// The loader overlays ELF structs on this image: on strict-alignment targets
-// (SPARC) the base must be 8-byte aligned.
-extern unsigned char astia_devfs_module_image[] __attribute__((aligned(8)));
-extern unsigned int  astia_devfs_module_image_len;
+extern unsigned char  astia_devfs_module_image[];
+extern unsigned int   astia_devfs_module_image_len;
+extern "C" astia::u32 astia_elf_load_failure;
 
 namespace astia::mod {
     namespace {
@@ -185,8 +184,8 @@ namespace astia::mod {
             const module_error load_error = load_image(image, options, id);
 
             if (load_error != module_error::ok) {
-                logs::error("required devfs module failed to load: error=%d",
-                            static_cast<int>(load_error));
+                logs::error("required devfs module failed to load: error=%d line=%u",
+                            static_cast<int>(load_error), astia_elf_load_failure);
 
                 log::flush();
 

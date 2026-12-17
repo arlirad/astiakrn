@@ -1,6 +1,19 @@
 #include "internal.hpp"
 
+extern "C" {
+astia::u32 astia_elf_load_failure = 0;
+}
+
 namespace astia::elf::loader {
+    namespace {
+        bool fail(int line) {
+            if (astia_elf_load_failure == 0)
+                astia_elf_load_failure = static_cast<u32>(line);
+
+            return false;
+        }
+    } // namespace
+
     using namespace detail;
 
     namespace {
@@ -153,20 +166,20 @@ namespace astia::elf::loader {
             *diagnostic = {};
 
         if (e.map == nullptr || e.unmap == nullptr)
-            return false;
+            return fail(__LINE__);
 
         // Defence in depth: every ET_REL entry point re-checks the relocation
         // contract, so a direct caller cannot map an image the registry would
         // have refused.
         if (audit_relocatable(bytes, diagnostic) != relocatable_problem::none)
-            return false;
+            return fail(__LINE__);
 
         out = {};
 
         view v;
 
         if (!parse_relocatable(bytes, v, diagnostic))
-            return false;
+            return fail(__LINE__);
 
         // --- Pass 1: compute a contiguous layout for the SHF_ALLOC sections.
         // Keeping every section in one block guarantees internal PC32
@@ -187,7 +200,7 @@ namespace astia::elf::loader {
         void* sec_base_raw = e.map(e.ctx, 0, sec_base_bytes, alignof(void*), false);
 
         if (sec_base_raw == nullptr)
-            return false;
+            return fail(__LINE__);
 
         struct section_base_table {
             const env& environment;
@@ -215,7 +228,7 @@ namespace astia::elf::loader {
             const bool executable = group == 0;
 
             if (executable && !checked_align_up(offset, permission_page, offset))
-                return false;
+                return fail(__LINE__);
 
             for (u16 i = 0; i < v.shnum; ++i) {
                 const elf64_shdr& sh = v.sh[i];
@@ -229,7 +242,7 @@ namespace astia::elf::loader {
                 const u64 align = sh.sh_addralign == 0 ? 1 : sh.sh_addralign;
 
                 if (!is_power_of_two(align))
-                    return false;
+                    return fail(__LINE__);
 
                 if (align > max_align)
                     max_align = align;
@@ -238,32 +251,32 @@ namespace astia::elf::loader {
 
                 if (!checked_align_up(offset, align, aligned) ||
                     !checked_add(aligned, sh.sh_size, offset))
-                    return false;
+                    return fail(__LINE__);
 
                 any_alloc = true;
             }
 
             if (executable) {
                 if (!checked_align_up(offset, permission_page, offset))
-                    return false;
+                    return fail(__LINE__);
 
                 exec_size = offset;
             }
         }
 
         if (!any_alloc || offset == 0)
-            return false;
+            return fail(__LINE__);
 
         if (!checked_align_up(offset, permission_page, offset))
-            return false;
+            return fail(__LINE__);
 
         if (offset > static_cast<u64>(~usz{0}))
-            return false;
+            return fail(__LINE__);
 
         void* block =
             e.map(e.ctx, 0, static_cast<usz>(offset), static_cast<usz>(max_align), false);
         if (block == nullptr)
-            return false;
+            return fail(__LINE__);
 
         struct mapped_block {
             const env& environment;
@@ -313,7 +326,7 @@ namespace astia::elf::loader {
                 u64       aligned = 0;
 
                 if (!checked_align_up(offset, align, aligned))
-                    return false;
+                    return fail(__LINE__);
 
                 offset = aligned;
 
@@ -325,7 +338,7 @@ namespace astia::elf::loader {
                 // the block was zeroed above, so nothing to copy.
                 if (sh.sh_type != sht_nobits) {
                     if (!in_bounds(sh.sh_offset, sh.sh_size, len))
-                        return false;
+                        return fail(__LINE__);
 
                     const u8* src = v.base + sh.sh_offset;
 
@@ -335,7 +348,7 @@ namespace astia::elf::loader {
                 }
 
                 if (!checked_add(offset, sh.sh_size, offset))
-                    return false;
+                    return fail(__LINE__);
             }
 
             if (executable)
@@ -353,12 +366,12 @@ namespace astia::elf::loader {
                 continue;
 
             if (sh.sh_info >= v.shnum)
-                return false;
+                return fail(__LINE__);
 
             if (sh.sh_link != v.sym_index || sh.sh_entsize != sizeof(elf64_rela) ||
                 sh.sh_size % sizeof(elf64_rela) != 0 ||
                 !in_bounds(sh.sh_offset, sh.sh_size, len))
-                return false;
+                return fail(__LINE__);
 
             // A relocation against a section we did not load (.comment,
             // .debug_*, ...) patches data that is not in memory; skip it.
@@ -391,12 +404,12 @@ namespace astia::elf::loader {
                     wsize = 8;
 
                 if (r.r_offset > target_size || wsize > target_size - r.r_offset)
-                    return false;
+                    return fail(__LINE__);
 
                 u64 s = 0;
 
                 if (!sym_addr(v, e, sec_base, r_sym(r.r_info), s))
-                    return false;
+                    return fail(__LINE__);
 
                 u64 p = reinterpret_cast<u64>(target) + r.r_offset;
                 i64 a = r.r_addend;
@@ -410,6 +423,7 @@ namespace astia::elf::loader {
                     u32       instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
 
                     instr |= (static_cast<u32>(rel) >> 2) & 0x3fffffffu;
+
                     write_u32(reinterpret_cast<u8*>(p), instr);
                     break;
                 }
@@ -418,6 +432,7 @@ namespace astia::elf::loader {
                     u32       instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
 
                     instr |= static_cast<u32>(value >> 22) & 0x3fffffu;
+
                     write_u32(reinterpret_cast<u8*>(p), instr);
                     break;
                 }
@@ -426,6 +441,7 @@ namespace astia::elf::loader {
                     u32       instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
 
                     instr |= static_cast<u32>(value >> 12) & 0x3ffu;
+
                     write_u32(reinterpret_cast<u8*>(p), instr);
                     break;
                 }
@@ -434,6 +450,7 @@ namespace astia::elf::loader {
                     u32       instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
 
                     instr |= static_cast<u32>(value) & 0xfffu;
+
                     write_u32(reinterpret_cast<u8*>(p), instr);
                     break;
                 }
@@ -446,7 +463,7 @@ namespace astia::elf::loader {
                     i64 rel = static_cast<i64>(s) + a - static_cast<i64>(p);
 
                     if (rel < -2147483648LL || rel > 2147483647LL) {
-                        return false; // does not fit signed 32-bit
+                        return fail(__LINE__); // does not fit signed 32-bit
                     }
 
                     write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(rel));
@@ -455,7 +472,7 @@ namespace astia::elf::loader {
                 case r_x86_64_32: {
                     u64 val = s + static_cast<u64>(a);
                     if (val > 0xffffffffull)
-                        return false;
+                        return fail(__LINE__);
 
                     write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(val));
                     break;
@@ -464,7 +481,7 @@ namespace astia::elf::loader {
                     i64 val = static_cast<i64>(s) + a;
 
                     if (val < -2147483648LL || val > 2147483647LL)
-                        return false;
+                        return fail(__LINE__);
 
                     write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(val));
                     break;
@@ -475,7 +492,7 @@ namespace astia::elf::loader {
                 case r_aarch64_abs32: {
                     const u64 val = s + static_cast<u64>(a);
                     if (val > 0xffffffffull)
-                        return false;
+                        return fail(__LINE__);
 
                     write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(val));
                     break;
@@ -487,7 +504,7 @@ namespace astia::elf::loader {
                     const i64 rel = static_cast<i64>(s) + a - static_cast<i64>(p);
 
                     if (rel < -2147483648LL || rel > 2147483647LL)
-                        return false;
+                        return fail(__LINE__);
 
                     write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(rel));
                     break;
@@ -499,7 +516,7 @@ namespace astia::elf::loader {
                         static_cast<i64>(sa >> 12) - static_cast<i64>(p >> 12);
 
                     if (page_delta < -(1LL << 20) || page_delta >= (1LL << 20))
-                        return false;
+                        return fail(__LINE__);
 
                     const u32 imm = static_cast<u32>(page_delta) & 0x1fffffu;
 
@@ -547,12 +564,12 @@ namespace astia::elf::loader {
                         static_cast<i64>(s + static_cast<u64>(a)) - static_cast<i64>(p);
 
                     if ((delta & 3) != 0)
-                        return false;
+                        return fail(__LINE__);
 
                     const i64 words = delta >> 2;
 
                     if (words < -(1LL << 25) || words >= (1LL << 25))
-                        return false;
+                        return fail(__LINE__);
 
                     u32 instr = read_u32_bytes(reinterpret_cast<const u8*>(p));
 
@@ -563,7 +580,7 @@ namespace astia::elf::loader {
                     break;
                 }
                 default:
-                    return false;
+                    return fail(__LINE__);
                 }
             }
         }
@@ -578,7 +595,7 @@ namespace astia::elf::loader {
             const char* name = nullptr;
 
             if (!symbol_name(v, sym, name))
-                return false;
+                return fail(__LINE__);
 
             if (!str_eq(name, module_entry_symbol))
                 continue;
@@ -590,13 +607,13 @@ namespace astia::elf::loader {
                     (shf_alloc | shf_execinstr) ||
                 sym.st_value >= v.sh[sym.st_shndx].sh_size ||
                 sym.st_size > v.sh[sym.st_shndx].sh_size - sym.st_value)
-                return false;
+                return fail(__LINE__);
 
             entry_index = static_cast<u32>(i);
         }
 
         if (entry_index == ~u32{0})
-            return false;
+            return fail(__LINE__);
 
         bool coroutine_entry = false;
 
@@ -609,7 +626,7 @@ namespace astia::elf::loader {
             const char* name = nullptr;
 
             if (!symbol_name(v, sym, name))
-                return false;
+                return fail(__LINE__);
 
             if (!is_coroutine_frame_symbol(name))
                 continue;
@@ -623,7 +640,7 @@ namespace astia::elf::loader {
         }
 
         if (!coroutine_entry)
-            return false;
+            return fail(__LINE__);
 
         auto executable_address = [&](u64 address) {
             for (u16 i = 0; i < v.shnum; ++i) {
@@ -640,7 +657,7 @@ namespace astia::elf::loader {
                     return true;
             }
 
-            return false;
+            return fail(__LINE__);
         };
 
         array_section init_sections[max_init_array_entries] = {};
@@ -659,11 +676,11 @@ namespace astia::elf::loader {
             usz name_size = 0;
 
             if (!section_name(v, i, name, name_size))
-                return false;
+                return fail(__LINE__);
 
             if (str_eq(name, ".preinit_array") || str_eq(name, ".init") ||
                 str_eq(name, ".fini") || str_eq(name, ".ctors") || str_eq(name, ".dtors"))
-                return false;
+                return fail(__LINE__);
 
             if (section.sh_type != sht_init_array && section.sh_type != sht_fini_array)
                 continue;
@@ -671,7 +688,7 @@ namespace astia::elf::loader {
             if ((section.sh_flags & (shf_alloc | shf_write)) != (shf_alloc | shf_write) ||
                 (section.sh_entsize != 0 && section.sh_entsize != sizeof(u64)) ||
                 section.sh_size % sizeof(u64) != 0)
-                return false;
+                return fail(__LINE__);
 
             const usz count    = section.sh_size / sizeof(u64);
             u16       priority = 0;
@@ -680,7 +697,7 @@ namespace astia::elf::loader {
                 section.sh_type == sht_init_array ? ".init_array" : ".fini_array";
 
             if (!array_priority(name, name_size, base, priority))
-                return false;
+                return fail(__LINE__);
 
             if (count == 0)
                 continue;
@@ -700,7 +717,7 @@ namespace astia::elf::loader {
                     diagnostic->limit    = max_init_array_entries;
                 }
 
-                return false;
+                return fail(__LINE__);
             }
 
             sections[*section_count] = {static_cast<const u8*>(sec_base[i]), count, i,
@@ -723,7 +740,7 @@ namespace astia::elf::loader {
                     const u64 address = read_u64_bytes(section.data + j * sizeof(u64));
 
                     if (address != 0 && !executable_address(address))
-                        return false;
+                        return fail(__LINE__);
 
                     destination[destination_count++] = reinterpret_cast<init_fn>(address);
                 }
@@ -736,12 +753,12 @@ namespace astia::elf::loader {
                           out.init_count) ||
             !append_array(fini_sections, fini_section_count, out.fini_array,
                           out.fini_count))
-            return false;
+            return fail(__LINE__);
 
         u64 addr = 0;
 
         if (!sym_addr(v, e, sec_base, entry_index, addr) || !executable_address(addr))
-            return false;
+            return fail(__LINE__);
 
         out.entry       = reinterpret_cast<void*>(addr);
         out.base        = block;

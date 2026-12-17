@@ -84,9 +84,9 @@ namespace astia::elf::loader::detail {
     inline constexpr u32 r_sparc_none    = 0;
     inline constexpr u32 r_sparc_wdisp30 = 7;
     inline constexpr u32 r_sparc_64      = 32;
-    inline constexpr u32 r_sparc_h44     = 38;
-    inline constexpr u32 r_sparc_m44     = 39;
-    inline constexpr u32 r_sparc_l44     = 40;
+    inline constexpr u32 r_sparc_h44     = 50;
+    inline constexpr u32 r_sparc_m44     = 51;
+    inline constexpr u32 r_sparc_l44     = 52;
 
     inline constexpr u32 r_aarch64_none               = 256;
     inline constexpr u32 r_aarch64_abs64              = 257;

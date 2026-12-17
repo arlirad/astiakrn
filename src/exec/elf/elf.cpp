@@ -341,6 +341,11 @@ namespace astia::elf::loader {
                 case r_aarch64_ldst64_abs_lo12_nc:
                 case r_aarch64_call26:
                 case r_aarch64_jump26:
+                case r_sparc_wdisp30:
+                case r_sparc_64:
+                case r_sparc_h44:
+                case r_sparc_m44:
+                case r_sparc_l44:
                     break;
                 case r_x86_64_32:
                 case r_x86_64_32s:

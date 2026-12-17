@@ -126,7 +126,9 @@ def main():
         name_offset = len(names)
         names.extend(name)
         names.append(0)
-        encoded_entries.extend(struct.pack(order + "QI", address, name_offset))
+        # The table wire format is little-endian: the kernel reader in
+        # src/mod/exports.cpp assembles words byte by byte.
+        encoded_entries.extend(struct.pack("<QI", address, name_offset))
         encoded_entries.extend(b"\0\0\0\0")
     strings_offset = HEADER_SIZE + len(encoded_entries)
     total_size = strings_offset + len(names)
