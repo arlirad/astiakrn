@@ -1,6 +1,7 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/page_flags.hpp>
 #include <astia/arch/page_map.hpp>
+#include <astia/arch/syscall_image.hpp>
 #include <astia/boot.hpp>
 #include <astia/boot/riscv32/fdt.hpp>
 #include <astia/common.hpp>
@@ -16,6 +17,11 @@
 
 extern "C" void kmain_entry(void* start_info);
 extern "C" char __trap_vector[];
+
+extern "C" astia::i64 astia_syscall_dispatch(astia::u64 number, astia::u64 a0,
+                                             astia::u64 a1, astia::u64 a2, astia::u64 a3,
+                                             astia::u64 a4, astia::u64 a5,
+                                             astia::arch::syscall_return* image);
 
 namespace {
     using namespace astia::plat::riscv32_virt;
@@ -304,8 +310,6 @@ namespace astia::boot::riscv32::virt {
 // S-mode trap dispatcher installed through stvec by the generic boot path.
 extern "C" void riscv32_trap_dispatch(astia::u32 cause, astia::u32 epc, astia::u32 tval,
                                       astia::u32* frame) {
-    (void) frame;
-
     if ((cause & interrupt_bit) != 0) {
         const astia::u32 code = cause & ~interrupt_bit;
         if (code == cause_supervisor_timer) {
@@ -329,6 +333,20 @@ extern "C" void riscv32_trap_dispatch(astia::u32 cause, astia::u32 epc, astia::u
 
             return;
         }
+    }
+
+    // Environment call from U-mode: the generic syscall door.
+    if (cause == 8) {
+        astia::arch::syscall_return image{};
+
+        const astia::i64 result =
+            astia_syscall_dispatch(frame[17], frame[10], frame[11], frame[12], frame[13],
+                                   frame[14], frame[15], &image);
+
+        frame[10] = static_cast<astia::u32>(result);
+        frame[32] = frame[32] + 4; // sepc: skip the ecall instruction
+
+        return;
     }
 
     ensure_console();
