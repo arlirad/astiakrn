@@ -23,6 +23,7 @@ int main() {
     identify[101] = 0x1234;
     identify[102] = 0x0000;
     identify[103] = 0x0001;
+    identify[83]  = (1u << 10) | 0x4000u;
 
     identify_geometry geometry{};
 
@@ -53,6 +54,12 @@ int main() {
     identify[103] = 0;
     identify[60]  = 0x1000;
     identify[61]  = 0;
+
+    assert(identify_geometry_of(identify, geometry));
+    assert(geometry.sectors == 0x1000);
+
+    identify[83]  = 0;
+    identify[100] = 0xffff;
 
     assert(identify_geometry_of(identify, geometry));
     assert(geometry.sectors == 0x1000);
