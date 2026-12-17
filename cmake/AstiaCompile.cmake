@@ -33,6 +33,12 @@ function(astia_add_module_object)
     if (NOT ARCH STREQUAL "i686")
         list(APPEND _astia_module_register_flags -mgeneral-regs-only)
     endif ()
+    # Custom commands do not inherit add_compile_definitions: pass the
+    # 32-bit userspace ABI marker explicitly, like the kernel targets get it.
+    set(_astia_module_api_flags)
+    if (ASTIA_TARGET_32BIT)
+        set(_astia_module_api_flags -DASTIA_API_32BIT)
+    endif ()
     # The per-module option lists carry x86_64-only tuning flags
     # (-mcmodel=large, -mno-red-zone) that a 32-bit x86 target rejects.
     if (ARCH STREQUAL "i686")
@@ -45,7 +51,7 @@ function(astia_add_module_object)
     _astia_add_compile_command(
             "${M_OUTPUT}"
             COMMAND ${CMAKE_CXX_COMPILER} ${_astia_module_target_flags} ${M_COMPILE_OPTIONS}
-                    ${_astia_module_register_flags}
+                    ${_astia_module_register_flags} ${_astia_module_api_flags}
                     -c "${M_SOURCE}" -o "${M_OUTPUT}"
             DEPENDS "${M_SOURCE}" ${M_DEPENDS}
             COMMENT "${M_COMMENT}")

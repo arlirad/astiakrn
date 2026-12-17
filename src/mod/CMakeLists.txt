@@ -35,6 +35,13 @@ if (ASTIA_PORT_MODULE_FLAGS)
     set(_astia_mod_arch_flags ${_astia_mod_arch_flags} ${_astia_port_module_flags})
 endif ()
 
+# Custom commands do not inherit add_compile_definitions: pass the 32-bit
+# ABI marker explicitly, like the kernel targets get it.
+set(_astia_mod_api_flags)
+if (ASTIA_TARGET_32BIT)
+    set(_astia_mod_api_flags -DASTIA_API_32BIT)
+endif ()
+
 set(ASTIA_DEVFS_MODULE_BLOB ${CMAKE_CURRENT_BINARY_DIR}/devfs_resident_blob.cpp)
 
 # The resident devfs is a module from the integration tree.  A bare kernel
@@ -52,7 +59,7 @@ if(EXISTS "${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp")
             COMMAND ${CMAKE_CXX_COMPILER}
                     -std=c++20
                     ${_astia_mod_cxx_flags}
-                    ${_astia_mod_arch_flags}
+                    ${_astia_mod_arch_flags} ${_astia_mod_api_flags}
                     -Wall -Wextra -Werror -pedantic
                     -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                     
