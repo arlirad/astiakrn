@@ -3,6 +3,8 @@
 #include <astia/arch/signal.hpp>
 #include <astia/arch/syscall_image.hpp>
 
+#include "gdt.hpp"
+
 // 32-bit x86 cooperative context: the callee-saved registers, stack
 // pointer and resume/entry instruction pointer, mirroring the x86_64 port.
 // The user-mode half (TSS-backed ring-3 entry, fork image restore) is built
@@ -70,6 +72,10 @@ namespace astia::arch {
         }
 
         if (next_context != nullptr && next_context->user) {
+            // The ring-0 entry stack for the next privilege change: the iret
+            // frame sits at the top of it, so the stack top is right above.
+            i686::gdt::set_kernel_stack(next_context->esp + 5 * sizeof(u32));
+
             asm volatile("fxrstor %0" : : "m"(next_context->fx));
 
             write_gs_base(next_context->fs_base);
