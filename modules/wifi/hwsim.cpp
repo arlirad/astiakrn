@@ -71,11 +71,18 @@ namespace astia::wifi {
         }
 
         void emit_eapol(const u8* frame, usz length,
-                        astia::u32 type = ASTIA_NL_WIFI_EAPOL) {
+                        astia::u32 type    = ASTIA_NL_WIFI_EAPOL,
+                        const u8*  address = nullptr) {
             astia_wifi_eapol message{};
 
             message.index  = 0;
             message.length = static_cast<u16>(length);
+
+            if (address != nullptr) {
+                for (usz index = 0; index < bssid_bytes; ++index) {
+                    message.address[index] = address[index];
+                }
+            }
 
             for (usz index = 0; index < length && index < ASTIA_WIFI_EAPOL_MAX; ++index) {
                 message.frame[index] = frame[index];
@@ -395,7 +402,7 @@ namespace astia::wifi {
                 if (!known)
                     return false;
 
-                emit_eapol(frame, length);
+                emit_eapol(frame, length, ASTIA_NL_WIFI_EAPOL, _current_station);
 
                 return true;
             }
@@ -459,7 +466,7 @@ namespace astia::wifi {
                 if (length == 0)
                     return false;
 
-                emit_eapol(frame, length);
+                emit_eapol(frame, length, ASTIA_NL_WIFI_EAPOL, _current_station);
 
                 return true;
             }
@@ -501,7 +508,7 @@ namespace astia::wifi {
                     return false;
 
                 eapol_mic(_ptk + kck_offset, frame, length);
-                emit_eapol(frame, length);
+                emit_eapol(frame, length, ASTIA_NL_WIFI_EAPOL, _current_station);
 
                 return true;
             }
