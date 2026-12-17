@@ -7,9 +7,11 @@
 #include <astia/arch/page_map.hpp>
 #include <astia/boot.hpp>
 #include <astia/init.hpp>
+#include <astia/log.hpp>
 #include <astia/mm/heap.hpp>
 
 #include "board.hpp"
+#include "trap_state.hpp"
 
 extern "C" char __image_end[];
 
@@ -22,6 +24,22 @@ namespace astia::boot::sparc64::sun4u {
 
         astia::boot::boot_info boot_information{};
         bool                   boot_information_ready = false;
+
+        // Recursion deeper than the window file: a wrong spill/fill corrupts
+        // the per-frame marker kept in a local register.
+        [[gnu::noinline]] astia::u64 walk_windows(astia::u64 depth) {
+            register astia::u64 marker asm("l3") = 0x1234 + depth;
+
+            if (depth == 0)
+                return marker;
+
+            const astia::u64 inner = walk_windows(depth - 1);
+
+            if (marker != 0x1234 + depth)
+                return ~astia::u64{0};
+
+            return inner;
+        }
 
         bool heap_map(astia::u64 virt, astia::u64 phys) {
             return astia::arch::kernel_page_map()->map_4k(
@@ -48,6 +66,7 @@ namespace astia::boot::sparc64::sun4u {
                                         astia::mm::memory_type::reserved);
             boot_information.memory.add(image_end, ram_window - image_end,
                                         astia::mm::memory_type::usable);
+
             boot_information_ready = true;
         }
 
@@ -59,6 +78,18 @@ namespace astia::boot::sparc64::sun4u {
     astia::core::task<void> step_paging(astia::init::context&) {
         astia::mm::heap::configure(reinterpret_cast<void*>(heap_base), heap_bytes,
                                    heap_map);
+
+        const astia::u64 canary = walk_windows(20);
+
+        astia::log::context<"boot">::info(
+            "window canary=%llx spills=%llu fills=%llu",
+            static_cast<unsigned long long>(canary),
+            static_cast<unsigned long long>(window_spill_count),
+            static_cast<unsigned long long>(window_fill_count));
+        astia::log::flush();
+
+        if (canary != 0x1234)
+            co_return astia::error_t::eio;
 
         co_return astia::error_t::enone;
     }
