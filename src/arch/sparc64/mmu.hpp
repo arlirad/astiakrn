@@ -32,6 +32,13 @@ namespace astia::arch::sparc64::mmu {
     bool tsb_add_mapping(astia::u64 virtual_address, astia::u64 physical_address,
                          page_kind kind, astia::u64 load_delta);
 
+    /// Remove both TSB entries for `virtual_address` and demap the page from
+    /// the I/D TLBs.  `load_delta` is virtual minus physical for the image.
+    void tsb_remove_mapping(astia::u64 virtual_address, astia::u64 load_delta);
+
+    /// Demap one page from both TLBs (no TSB change).
+    void demap(astia::u64 virtual_address);
+
     /// Raw I/D TSB register values, for saving and restoring firmware state.
     [[nodiscard]] astia::u64 read_tsb_register(bool instruction);
     void                     write_tsb_register(bool instruction, astia::u64 value);

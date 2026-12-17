@@ -4,6 +4,7 @@
 #include "serial.hpp"
 
 extern "C" void kmain_entry(void* start_info);
+extern "C" void astia_sparc64_initialize_page_map();
 
 namespace {
     namespace serial = astia::arch::sparc64::serial;
@@ -14,6 +15,8 @@ namespace {
 extern "C" [[noreturn]] void astia_sparc64_early_main() {
     serial::initialize();
     serial::write_line("ASTIA SPARC64 SUN4U GENERIC: enter");
+
+    astia_sparc64_initialize_page_map();
 
     kmain_entry(nullptr);
 

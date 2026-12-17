@@ -262,6 +262,24 @@ namespace astia::arch::sparc64::mmu {
         return asi_load<dmmu>(primary_context_address) & context_mask;
     }
 
+    void demap(astia::u64 virtual_address) {
+        asi_store<dmmu_demap>(virtual_address, 0);
+        asi_store<immu_demap>(virtual_address, 0);
+        __asm__ volatile("membar #Sync" : : : "memory");
+    }
+
+    void tsb_remove_mapping(astia::u64 virtual_address, astia::u64 load_delta) {
+        for (astia::u32 way = 0; way < tsb_ways; ++way) {
+            const astia::u64 slot =
+                tsb_address() + tsb_word_index(virtual_address, way) * 8;
+
+            bypass_store(slot, load_delta, 0);
+            bypass_store(slot + 8, load_delta, 0);
+        }
+
+        demap(virtual_address);
+    }
+
     astia::u64 tsb_address() {
         return reinterpret_cast<astia::u64>(&tsb.words[0]);
     }
