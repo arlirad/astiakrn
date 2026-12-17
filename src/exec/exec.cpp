@@ -159,23 +159,29 @@ namespace astia::proc {
                 __builtin_memcpy(written, source.data(), source.size());
 
 #if defined(__mips__)
-                // On MIPS the text was written through the KSEG0 alias: write
-                // back/invalidate the data lines and invalidate the
-                // instruction lines for the range before it can execute.  The
-                // cache op is MIPS III (synci would need MIPS64r2).  QEMU
-                // treats it as a no-op.
-                for (usz line = 0; line < source.size(); line += 64) {
+                // On MIPS the text was written through the KSEG0 alias.  The
+                // canonical sequence for instruction modification is: all
+                // data writebacks, sync, all instruction invalidates, ehb.
+                // The cache op is MIPS III (synci would need MIPS64r2); ehb
+                // is a NOP encoding before r2.  QEMU treats them as no-ops.
+                for (usz line = 0; line < source.size();
+                     line += astia::cache_line_bytes) {
                     __asm__ volatile("cache 0x15, 0(%0)"
-                                     :
-                                     : "r"(written + line)
-                                     : "memory");
-                    __asm__ volatile("cache 0x10, 0(%0)"
                                      :
                                      : "r"(written + line)
                                      : "memory");
                 }
 
                 __asm__ volatile("sync" ::: "memory");
+
+                for (usz line = 0; line < source.size();
+                     line += astia::cache_line_bytes) {
+                    __asm__ volatile("cache 0x10, 0(%0)"
+                                     :
+                                     : "r"(written + line)
+                                     : "memory");
+                }
+
                 __asm__ volatile("ehb" ::: "memory");
 #endif
 
