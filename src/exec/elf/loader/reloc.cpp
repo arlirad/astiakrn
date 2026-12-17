@@ -683,9 +683,15 @@ namespace astia::elf::loader {
                 case em_i386:
                     break;
                 case em_mips:
+                    if (type == r_mips_64)
+                        wsize = 8;
+
+                    // Every other MIPS relocation implemented here patches
+                    // one 32-bit instruction word or data word.
+                    break;
                 case em_sparc:
-                    // Every MIPS O32 / SPARC V8 relocation implemented here
-                    // patches one 32-bit instruction word or data word.
+                    // Every SPARC V8 relocation implemented here patches one
+                    // 32-bit instruction word or data word.
                     break;
                 default:
                     return false;
@@ -721,8 +727,9 @@ namespace astia::elf::loader {
                     // patched 32-bit word (ELF psABI).
                     a = static_cast<i64>(read_u32_bytes(reinterpret_cast<const u8*>(p)));
 #elif defined(ASTIA_ELF_MIPS)
-                    // MIPS O32 modules are REL: the addend lives in the
-                    // field, and each case below knows how to read it.
+                    // MIPS modules may be REL (O32) or REL (N64) as well as
+                    // RELA: the addend lives in the field, and each case below
+                    // knows how to read it.
                     if (eh_machine(v) != em_mips)
                         return false;
 #else
@@ -1389,6 +1396,16 @@ namespace astia::elf::loader {
                 case em_mips:
                     switch (type) {
 #if defined(ASTIA_ELF_MIPS)
+                    case r_mips_64: {
+                        // N64 data pointer: the widest MIPS relocation.
+                        const u64 addend =
+                            is_rela
+                                ? static_cast<u64>(a)
+                                : read_u64_bytes(reinterpret_cast<const u8*>(p), v.big);
+
+                        write_u64(reinterpret_cast<u8*>(p), s + addend, v.big);
+                        break;
+                    }
                     case r_mips_32: {
                         // O32 is ILP32: a KSEG0 symbol may arrive
                         // sign-extended on a 64-bit host, but the
@@ -1422,6 +1439,29 @@ namespace astia::elf::loader {
                                       (static_cast<u32>(value >> 2) & 0x03ffffffu);
 
                         write_u32(reinterpret_cast<u8*>(p), instruction, v.big);
+                        break;
+                    }
+                    case r_mips_pc16: {
+                        const u32 instruction =
+                            read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
+
+                        // REL stores the branch displacement in the field as
+                        // a signed 16-bit word count.
+                        const i64 addend = is_rela ? a
+                                                   : (static_cast<i64>(static_cast<i16>(
+                                                          instruction & 0xffffu))
+                                                      << 2);
+
+                        const i64 value =
+                            static_cast<i64>(s) + addend - static_cast<i64>(p);
+
+                        if ((value & 3) != 0 || value < -0x20000 || value > 0x1fffc)
+                            return false;
+
+                        write_u32(reinterpret_cast<u8*>(p),
+                                  (instruction & ~0xffffu) |
+                                      (static_cast<u32>(value >> 2) & 0xffffu),
+                                  v.big);
                         break;
                     }
                     case r_mips_hi16: {
@@ -1470,6 +1510,43 @@ namespace astia::elf::loader {
 
                         write_u32(reinterpret_cast<u8*>(p),
                                   (instruction & ~0xffffu) | (value & 0xffffu), v.big);
+                        break;
+                    }
+                    case r_mips_higher: {
+                        const u32 instruction =
+                            read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
+
+                        const u64 addend =
+                            is_rela ? static_cast<u64>(a)
+                                    : static_cast<u64>(static_cast<i64>(
+                                          static_cast<i16>(instruction & 0xffffu)));
+
+                        // binutils propagates the carry out of the lower
+                        // fields before extracting bits 32..47.
+                        const u64 value = s + addend + 0x80008000ull;
+
+                        write_u32(reinterpret_cast<u8*>(p),
+                                  (instruction & ~0xffffu) |
+                                      (static_cast<u32>(value >> 32) & 0xffffu),
+                                  v.big);
+                        break;
+                    }
+                    case r_mips_highest: {
+                        const u32 instruction =
+                            read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
+
+                        const u64 addend =
+                            is_rela ? static_cast<u64>(a)
+                                    : static_cast<u64>(static_cast<i64>(
+                                          static_cast<i16>(instruction & 0xffffu)));
+
+                        // Bits 48..63 with the carries from every lower field.
+                        const u64 value = s + addend + 0x800080008000ull;
+
+                        write_u32(reinterpret_cast<u8*>(p),
+                                  (instruction & ~0xffffu) |
+                                      (static_cast<u32>(value >> 48) & 0xffffu),
+                                  v.big);
                         break;
                     }
                     case r_mips_gprel16: {
