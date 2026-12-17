@@ -18,3 +18,7 @@ add_library(arch_riscv32 STATIC
 target_include_directories(arch_riscv32 PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${ASTIA_KERNEL_SOURCE_DIR}/include)
+
+if (ASTIA_RISCV32_GENERIC)
+    target_compile_definitions(arch_riscv32 PRIVATE ASTIA_RISCV32_GENERIC=1)
+endif ()
