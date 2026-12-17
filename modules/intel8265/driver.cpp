@@ -27,7 +27,8 @@ namespace astia::intel8265 {
                                                           << 8;
         }
 
-        constexpr char firmware_path[] = "/firmware/iwlwifi-8265-36.ucode";
+        constexpr char firmware_path[]    = "/firmware/iwlwifi-8265-36.ucode";
+        constexpr char calibration_path[] = "/firmware/calibration.bin";
         // DMA region slot for the paging blocks (RX uses 0-2, TX 3-5).
         constexpr astia::usz paging_region      = 6;
         constexpr astia::usz firmware_max_bytes = 4 * 1024 * 1024;
@@ -225,6 +226,29 @@ namespace astia::intel8265 {
             co_return -EINVAL;
         }
 
+        mvm_calibration calibration;
+
+        {
+            astia::mm::dma_buffer stored;
+
+            if (stored.allocate(4, true)) {
+                const auto stash_result = co_await astia::module::read_registered(
+                    calibration_path, stored.data(),
+                    static_cast<astia::u32>(stored.pages() * astia::mm::heap::page_bytes),
+                    0);
+                const astia::i64 stash_bytes = stash_result ? stash_result.value : 0;
+
+                if (stash_bytes > 0 &&
+                    calibration_restore(astia::span<const astia::u8>(
+                                            static_cast<astia::u8*>(stored.data()),
+                                            static_cast<astia::usz>(stash_bytes)),
+                                        calibration))
+                    logs::info("calibration nvm=%u phy_db=%u",
+                               static_cast<unsigned>(calibration.nvm_count),
+                               static_cast<unsigned>(calibration.section_count));
+            }
+        }
+
         _link.enable_fw_load();
 
         logs::info("fw load armed gp_cntrl=%x gp1=%x",
@@ -297,9 +321,24 @@ namespace astia::intel8265 {
             (void) send_mvm_command(hcmd_tx_ant, 0x1,
                                     span<const u8>(mvm_command, tx_ant_cmd_bytes));
 
-            build_phy_cfg_cmd(0x330018, 0x88e10db, 0xb02909b, mvm_command);
+            if (calibration.phy_cfg != 0)
+                build_phy_config_from_calibration(calibration, mvm_command);
+            else
+                build_phy_cfg_cmd(0x330018, 0x88e10db, 0xb02909b, mvm_command);
+
             (void) send_mvm_command(hcmd_phy_cfg, 0x1,
                                     span<const u8>(mvm_command, phy_cfg_cmd_bytes));
+
+            for (usz index = 0; index < calibration.section_count; ++index) {
+                u8  phy_db[160];
+                usz phy_db_length = 0;
+
+                if (build_phy_db_cmd(calibration.sections[index].type,
+                                     calibration.sections[index].data, phy_db,
+                                     sizeof phy_db, phy_db_length))
+                    (void) send_mvm_command(hcmd_phy_db, 0x1,
+                                            span<const u8>(phy_db, phy_db_length));
+            }
 
             // iwlwifi asks for the world regulatory domain ("ZZ", source 16).
             build_mcc_update_cmd(0x5a5a, 0x10, 0, mvm_command);

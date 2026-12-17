@@ -28,8 +28,11 @@
 - Captured boot and interface command order, the init engine (one command at a
   time, reply matching, error and timeout handling), and the calibration
   hand-off: NVM and PHY DB section models, NVM_ACCESS and
-  CALIB_RES_NOTIF_PHY_DB parsers, stash/restore across cold boots, and the
-  captured SF_CFG payload.
+  CALIB_RES_NOTIF_PHY_DB parsers, a collector that copies both into owned
+  storage, stash/restore across cold boots, and the captured SF_CFG payload.
+- The runtime boot reads `/firmware/calibration.bin`, restores it, uses its
+  PHY values for PHY_CONFIGURATION and re-uploads each PHY DB section; without
+  a stash it keeps the fixed bring-up values.
 - Full iwlwifi command payloads for this card were captured from the
   ground-truth VM with a kprobe module on `iwl_pcie_enqueue_hcmd`.
 

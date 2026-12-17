@@ -473,6 +473,65 @@ int main() {
     check(command[44] == 0x40 && command[46] == 3 && command[47] == 5,
           "ADD_STA v10 tail fields");
 
+    calibration_collector collector;
+
+    u8 nvm_payload[] = {0x00, 0x00, 0x03, 0x00, 0xe4, 0x01, 0x00, 0x00, 0x11, 0x22, 0x33};
+
+    check(collector.on_nvm_response(10, span<const u8>(nvm_payload, sizeof nvm_payload)),
+          "NVM reply is collected");
+
+    nvm_payload[8] = 0x99;
+
+    check(collector.calibration().nvm_count == 1 &&
+              collector.calibration().nvm[0].type == 10 &&
+              collector.calibration().nvm[0].data[0] == 0x11,
+          "NVM section is copied into the collector");
+
+    const u8 collect_phy[] = {0x03, 0x00, 0x02, 0x00, 0xaa, 0xbb};
+
+    check(collector.on_notification(hcmd_calib_phy_db, 0,
+                                    span<const u8>(collect_phy, sizeof collect_phy)),
+          "PHY DB notification is collected");
+    check(collector.calibration().section_count == 1 &&
+              collector.calibration().sections[0].data[1] == 0xbb,
+          "PHY DB section is copied");
+    check(!collector.on_notification(0x99, 0, span<const u8>()),
+          "unrelated notification is ignored");
+
+    u8  collector_stash[512];
+    usz collector_length = 0;
+
+    check(collector.stash(collector_stash, sizeof collector_stash, collector_length),
+          "collector stashes");
+
+    mvm_calibration collector_restored;
+
+    check(calibration_restore(span<const u8>(collector_stash, collector_length),
+                              collector_restored),
+          "collector stash restores");
+    check(collector_restored.nvm_count == 1 && collector_restored.section_count == 1,
+          "collector stash contents");
+
+    const u8 nvm_empty[] = {0x00, 0x00, 0x00, 0x00, 0xe4, 0x01, 0x00, 0x00};
+
+    for (usz index = 1; index < nvm_section_max; ++index) {
+        check(collector.on_nvm_response(10, span<const u8>(nvm_empty, sizeof nvm_empty)),
+              "NVM section fills");
+    }
+
+    check(!collector.on_nvm_response(10, span<const u8>(nvm_empty, sizeof nvm_empty)),
+          "NVM section capacity is enforced");
+
+    calibration_collector error_collector;
+
+    const u8 nvm_error[] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x00};
+
+    check(
+        error_collector.on_nvm_response(10, span<const u8>(nvm_error, sizeof nvm_error)),
+        "an error NVM reply is consumed");
+    check(error_collector.calibration().nvm_count == 0,
+          "an error NVM reply stores nothing");
+
     if (failures != 0) {
         std::printf("%d failure(s)\n", failures);
 

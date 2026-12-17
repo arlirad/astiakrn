@@ -176,6 +176,33 @@ namespace astia::intel8265 {
     /// must outlive the calibration.
     bool calibration_restore(span<const u8> data, mvm_calibration& calibration);
 
+    inline constexpr usz calibration_storage_bytes = 64 * 1024;
+
+    /// Gathers the init image's NVM and PHY DB replies into a calibration
+    /// that can be stashed for the runtime boot.
+    class calibration_collector {
+        public:
+        /// Store one NVM_ACCESS reply for `section`.
+        bool on_nvm_response(u16 section, span<const u8> payload);
+
+        /// Store one RX notification; true when it was calibration data.
+        bool on_notification(u8 cmd, u8 group, span<const u8> payload);
+
+        const mvm_calibration& calibration() const {
+            return _calibration;
+        }
+
+        /// Serialize the collected data for the second cold boot.
+        bool stash(u8* out, usz capacity, usz& length) const;
+
+        private:
+        bool store(span<const u8> data, span<const u8>& stored);
+
+        mvm_calibration _calibration;
+        u8              _storage[calibration_storage_bytes];
+        usz             _used = 0;
+    };
+
     /// One CALIB_RES_NOTIF_PHY_DB payload.
     struct phy_db_notification {
         u16            type = 0;
