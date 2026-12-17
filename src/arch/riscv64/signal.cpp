@@ -2,11 +2,26 @@
 #include <astia/arch/signal.hpp>
 #include <astia/arch/signal_context.h>
 #include <astia/arch/syscall_image.hpp>
+#include <astia/arch/user_layout.hpp>
 
-// Minimal RISC-V signal-context ABI.  The user signal path is a later
-// milestone; this layer round-trips the opaque context through the generic
-// interfaces without claiming to resume a handler yet.
 namespace astia::arch {
+    namespace {
+        using policy = riscv64::user_layout_policy;
+
+        constexpr u64 flag_alt_stack = 1;
+
+        [[nodiscard]] bool user_span_ok(u64 address, u64 bytes) {
+            if (bytes == 0 || address >= policy::address_limit ||
+                bytes > policy::address_limit - address)
+                return false;
+
+            return policy::is_canonical(address) &&
+                   policy::is_canonical(address + bytes - 1);
+        }
+
+        constexpr u32 callee_slots[12] = {8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27};
+    } // namespace
+
     usz signal_context_bytes() {
         return sizeof(astia_riscv64_signal_context_t);
     }
@@ -18,12 +33,27 @@ namespace astia::arch {
 
         auto* saved = static_cast<astia_riscv64_signal_context_t*>(storage);
 
-        *saved         = astia_riscv64_signal_context_t{};
-        saved->mode    = static_cast<u64>(image.mode());
-        saved->a0      = static_cast<u64>(result);
-        saved->sp      = image.stack_pointer();
-        saved->blocked = blocked;
-        saved->flags   = alt_stack ? 1u : 0u;
+        *saved      = astia_riscv64_signal_context_t{};
+        saved->mode = static_cast<u64>(return_mode::signal);
+        saved->a[0] = static_cast<u64>(result);
+
+        for (usz index = 1; index < 6; ++index) {
+            saved->a[index] = image.raw_.a[index];
+        }
+
+        saved->sepc    = image.raw_.sepc;
+        saved->sstatus = image.raw_.sstatus;
+        saved->sp      = image.raw_.sp;
+
+        for (usz index = 0; index < 12; ++index) {
+            saved->callee[index] = image.raw_.callee[index];
+        }
+
+        saved->ra         = image.raw_.ra;
+        saved->tp         = image.raw_.tp;
+        saved->blocked    = blocked;
+        saved->flags      = alt_stack ? flag_alt_stack : 0;
+        saved->fault_sepc = image.raw_.sepc;
     }
 
     void capture_fault_signal_context(void* storage, const interrupt_frame& frame,
@@ -33,18 +63,49 @@ namespace astia::arch {
 
         auto* saved = static_cast<astia_riscv64_signal_context_t*>(storage);
 
-        *saved            = astia_riscv64_signal_context_t{};
-        saved->sepc       = frame.sepc;
-        saved->sstatus    = frame.sstatus;
-        saved->sp         = frame.x[2];
+        *saved         = astia_riscv64_signal_context_t{};
+        saved->mode    = static_cast<u64>(return_mode::signal);
+        saved->sepc    = frame.sepc;
+        saved->sstatus = frame.sstatus;
+        saved->sp      = frame.x[2];
+
+        for (usz index = 0; index < 6; ++index) {
+            saved->a[index] = frame.x[10 + index];
+        }
+
+        for (usz index = 0; index < 12; ++index) {
+            saved->callee[index] = frame.x[callee_slots[index]];
+        }
+
+        saved->ra         = frame.x[1];
+        saved->tp         = frame.x[4];
         saved->blocked    = blocked;
-        saved->flags      = alt_stack ? 1u : 0u;
+        saved->flags      = alt_stack ? flag_alt_stack : 0;
         saved->fault_sepc = frame.sepc;
     }
 
     signal_restore_state validate_signal_context(const void* storage) {
-        (void) storage;
+        signal_restore_state state{};
 
-        return {};
+        if (storage == nullptr)
+            return state;
+
+        const auto* saved = static_cast<const astia_riscv64_signal_context_t*>(storage);
+
+        const u64 mode = saved->mode;
+
+        if (mode != static_cast<u64>(return_mode::ordinary) &&
+            mode != static_cast<u64>(return_mode::signal) &&
+            mode != static_cast<u64>(return_mode::sigreturn))
+            return state;
+
+        if (!user_span_ok(saved->sepc, 1) || !user_span_ok(saved->sp, 1))
+            return state;
+
+        state.valid     = true;
+        state.blocked   = static_cast<u32>(saved->blocked);
+        state.alt_stack = (saved->flags & flag_alt_stack) != 0;
+
+        return state;
     }
 } // namespace astia::arch
