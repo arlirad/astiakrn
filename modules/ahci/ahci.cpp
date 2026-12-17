@@ -26,9 +26,10 @@ volatile astia::core::le<astia::u32>* ahci_controller::port_reg(astia::u8  port,
 
 bool ahci_controller::wait_command_clear(volatile astia::core::le<astia::u32>* command,
                                          astia::u32                            mask) {
-    for (astia::u32 spin = 0; spin < 1000000; ++spin)
+    for (astia::u32 spin = 0; spin < 1000000; ++spin) {
         if ((*command & mask) == 0)
             return true;
+    }
 
     return false;
 }
@@ -47,16 +48,19 @@ bool ahci_controller::enable_dma(astia::hw::pci_device& device) {
 
     _pci        = &device;
     _bus_master = true;
+
     return true;
 }
 
 bool ahci_controller::initialize_port(astia::u8 port) {
     auto* command = port_reg(port, astia::ahci::port_cmd);
+
     if (!stop_port(command))
         return false;
 
     const astia::u64 physical_limit =
         _dma_64 ? astia::mm::dma_buffer::no_physical_limit : UINT32_MAX;
+
     if (!_command_list.allocate(1, true, physical_limit) ||
         !_received_fis.allocate(1, true, physical_limit) ||
         !_command_table.allocate(1, true, physical_limit) ||
@@ -75,33 +79,38 @@ bool ahci_controller::initialize_port(astia::u8 port) {
     *port_reg(port, astia::ahci::port_serr) = ~astia::u32{};
     *port_reg(port, astia::ahci::port_ie)   = 0;
 
-    auto* header    = static_cast<astia::ahci::command_header*>(_command_list.data());
-    header[0]       = {};
-    header[0].flags = 5u | (1u << 16);
+    auto* header = static_cast<astia::ahci::command_header*>(_command_list.data());
+
+    header[0]               = {};
+    header[0].flags         = 5u | (1u << 16);
     header[0].command_table = static_cast<astia::u32>(_command_table.physical());
     header[0].command_table_upper =
         static_cast<astia::u32>(_command_table.physical() >> 32);
 
-    auto* table        = static_cast<astia::ahci::command_table*>(_command_table.data());
-    table[0]           = {};
-    table[0].data_base = static_cast<astia::u32>(_identify.physical());
+    auto* table = static_cast<astia::ahci::command_table*>(_command_table.data());
+
+    table[0]                      = {};
+    table[0].data_base            = static_cast<astia::u32>(_identify.physical());
     table[0].data_base_upper      = static_cast<astia::u32>(_identify.physical() >> 32);
     table[0].byte_count_interrupt = 511u | (1u << 31);
 
     auto* fis = table[0].command_fis;
-    fis[0]    = astia::ahci::fis_type_reg_h2d;
-    fis[1]    = 0x80;
-    fis[2]    = astia::ahci::ata_identify_device;
+
+    fis[0] = astia::ahci::fis_type_reg_h2d;
+    fis[1] = 0x80;
+    fis[2] = astia::ahci::ata_identify_device;
 
     *command = static_cast<astia::u32>(*command) | astia::ahci::port_cmd_fre |
                astia::ahci::port_cmd_st;
 
     _port = port;
+
     return identify_device(port);
 }
 
 bool ahci_controller::identify_device(astia::u8 port) {
-    auto* ci                              = port_reg(port, astia::ahci::port_ci);
+    auto* ci = port_reg(port, astia::ahci::port_ci);
+
     *port_reg(port, astia::ahci::port_is) = ~astia::u32{};
     *ci                                   = static_cast<astia::u32>(*ci) | 1u;
 
@@ -116,15 +125,19 @@ bool ahci_controller::identify_device(astia::u8 port) {
 
         if ((*ci & 1u) == 0) {
             astia::ahci::identify_geometry geometry{};
+
             if (!astia::ahci::identify_geometry_of(
                     static_cast<const astia::u16*>(_identify.data()), geometry))
                 return false;
 
             _sectors     = geometry.sectors;
             _sector_size = geometry.sector_size;
+
             astia::ahci::identify_serial_of(
                 static_cast<const astia::u16*>(_identify.data()), _serial);
+
             *port_reg(port, astia::ahci::port_is) = ~astia::u32{};
+
             return true;
         }
 
@@ -140,9 +153,11 @@ bool ahci_controller::probe(astia::hw::pci_device& device) {
         return false;
 
     const astia::u32 capabilities = *reg(astia::ahci::hba_cap);
-    _dma_64                       = (capabilities & (1u << 31)) != 0;
+
+    _dma_64 = (capabilities & (1u << 31)) != 0;
     *reg(astia::ahci::hba_ghc) =
         static_cast<astia::u32>(*reg(astia::ahci::hba_ghc)) | astia::ahci::ghc_ae;
+
     const astia::u32 implemented = *reg(astia::ahci::hba_pi);
 
     for (astia::u8 port = 0; port < 32; ++port) {
@@ -150,6 +165,7 @@ bool ahci_controller::probe(astia::hw::pci_device& device) {
             continue;
 
         const astia::u32 status = *port_reg(port, astia::ahci::port_ssts);
+
         if ((status & 0x0f) != 3 || ((status >> 8) & 0x0f) == 0)
             continue;
 
@@ -163,8 +179,10 @@ bool ahci_controller::probe(astia::hw::pci_device& device) {
 bool ahci_controller::detach() {
     if (_port != 0xff && _bar) {
         auto* command = port_reg(_port, astia::ahci::port_cmd);
+
         if (!stop_port(command))
             return false;
+
         *port_reg(_port, astia::ahci::port_ie) = 0;
     }
 
@@ -172,15 +190,18 @@ bool ahci_controller::detach() {
     _command_table.release();
     _received_fis.release();
     _command_list.release();
+
     _port = 0xff;
 
     if (!_bar.release())
         return false;
+
     if (_bus_master && _pci != nullptr && !astia::hw::pci_disable_bus_master(_pci))
         return false;
 
     _bus_master = false;
     _pci        = nullptr;
+
     return true;
 }
 
