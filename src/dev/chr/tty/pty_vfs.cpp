@@ -230,16 +230,23 @@ namespace astia::dev {
             mm::shptr<pty_slave_file> slave_file;
         };
 
-        pty_slot       slots[max_ptys];
+        using pty_slot_table = pty_slot[max_ptys];
+
+        pty_slot_table& pty_slots() {
+            static pty_slot_table value;
+
+            return value;
+        }
+
         core::spinlock slots_lock;
     }
 
     void pty_release_slot(u32 index, pty* instance) {
         core::spinlock_guard guard(slots_lock);
 
-        if (index < max_ptys && slots[index].instance.get() == instance) {
-            slots[index].slave_file = {};
-            slots[index].instance   = {};
+        if (index < max_ptys && pty_slots()[index].instance.get() == instance) {
+            pty_slots()[index].slave_file = {};
+            pty_slots()[index].instance   = {};
         }
     }
 
@@ -250,9 +257,9 @@ namespace astia::dev {
             core::spinlock_guard guard(slots_lock);
 
             for (u32 i = 0; i < max_ptys; ++i) {
-                if (!slots[i].reserved && !slots[i].instance) {
-                    slots[i].reserved = true;
-                    index             = i;
+                if (!pty_slots()[i].reserved && !pty_slots()[i].instance) {
+                    pty_slots()[i].reserved = true;
+                    index                   = i;
 
                     break;
                 }
@@ -269,7 +276,7 @@ namespace astia::dev {
         if (!instance || !slave_file) {
             core::spinlock_guard guard(slots_lock);
 
-            slots[index].reserved = false;
+            pty_slots()[index].reserved = false;
 
             return {};
         }
@@ -277,9 +284,9 @@ namespace astia::dev {
         {
             core::spinlock_guard guard(slots_lock);
 
-            slots[index].instance   = instance;
-            slots[index].slave_file = slave_file;
-            slots[index].reserved   = false;
+            pty_slots()[index].instance   = instance;
+            pty_slots()[index].slave_file = slave_file;
+            pty_slots()[index].reserved   = false;
         }
 
         instance->bind_slave(slave_file.get());
@@ -312,8 +319,8 @@ namespace astia::dev {
         {
             core::spinlock_guard guard(slots_lock);
 
-            instance   = slots[index].instance;
-            slave_file = slots[index].slave_file;
+            instance   = pty_slots()[index].instance;
+            slave_file = pty_slots()[index].slave_file;
         }
 
         if (!instance || !slave_file || !instance->open_slave())
@@ -338,7 +345,7 @@ namespace astia::dev {
 
         core::spinlock_guard guard(slots_lock);
 
-        return static_cast<bool>(slots[index].instance);
+        return static_cast<bool>(pty_slots()[index].instance);
     }
 
     bool pty_node_is_directory(const char* path) {
@@ -360,7 +367,7 @@ namespace astia::dev {
             core::spinlock_guard guard(slots_lock);
 
             for (u32 i = 0; i < max_ptys; ++i) {
-                if (!slots[i].instance)
+                if (!pty_slots()[i].instance)
                     continue;
 
                 if (ordinal++ != index)
