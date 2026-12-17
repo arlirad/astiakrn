@@ -866,14 +866,27 @@ namespace astia::elf::loader {
                             const u8* entry = entries + j * entry_size;
 
                             const u32 e_offset = read_u32_bytes(entry);
-                            const u32 e_info   = read_u32_bytes(entry + 4);
+                            const u64 e_info =
+                                sizeof(elf_rela) == sizeof(elf64_rela)
+                                    ? read_u64_bytes(entry +
+                                                     __builtin_offsetof(elf_rela, r_info))
+                                    : read_u32_bytes(
+                                          entry + __builtin_offsetof(elf_rela, r_info));
 
                             if (r_type(e_info) != r_riscv_pcrel_hi20 ||
                                 e_offset != label_offset)
                                 continue;
 
-                            const i32 e_addend =
-                                is_rela ? static_cast<i32>(read_u32_bytes(entry + 8)) : 0;
+                            i64 e_addend = 0;
+
+                            if (is_rela) {
+                                const u8* addend =
+                                    entry + __builtin_offsetof(elf_rela, r_addend);
+
+                                e_addend = sizeof(elf_rela) == sizeof(elf64_rela)
+                                               ? static_cast<i64>(read_u64_bytes(addend))
+                                               : static_cast<i32>(read_u32_bytes(addend));
+                            }
 
                             u64 hi_s = 0;
 
