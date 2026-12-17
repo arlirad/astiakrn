@@ -7,7 +7,6 @@
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/platform.hpp>
 #include <astia/atomic.hpp>
-#include <astia/log.hpp>
 #include <astia/mm/share.hpp>
 #include <astia/rcu/tree.hpp>
 
@@ -279,12 +278,6 @@ namespace astia::proc {
     core::task<mm::shptr<process>> spawnve(process* parent, mm::shptr<fs::open_file> file,
                                            usz length, char* const argv[],
                                            char* const envp[]) {
-        {
-            using dbg = astia::log::context<"spawndbg">;
-            dbg::error("spawnve enter parent=%d file=%d len=%lx", parent ? 1 : 0,
-                       file ? 1 : 0, static_cast<unsigned long>(length));
-        }
-
         if (parent == nullptr || !file || length == 0)
             co_return error_t::einval;
 
@@ -304,13 +297,6 @@ namespace astia::proc {
 
         auto loaded = co_await child->load_user_file_async(*parent, file, length, &entry);
 
-        {
-            using dbg = astia::log::context<"spawndbg">;
-            dbg::error("spawnve loaded=%d value=%d error=%x", loaded ? 1 : 0,
-                       (loaded && loaded.value) ? 1 : 0,
-                       static_cast<unsigned>(loaded.error));
-        }
-
         if (!loaded || !loaded.value)
             co_return loaded.error == error_t::enone ? error_t::einval : loaded.error;
 
@@ -322,11 +308,6 @@ namespace astia::proc {
             parent->wake_waiters();
 
             co_return error_t::eagain;
-        }
-
-        {
-            using dbg = astia::log::context<"spawndbg">;
-            dbg::error("spawnve child ready");
         }
 
         co_return static_cast<mm::shptr<process>&&>(child);

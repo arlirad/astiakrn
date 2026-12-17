@@ -183,4 +183,8 @@ namespace astia::arch {
 
         return true;
     }
+
+    bool repair_user_fault(u32 far, bool write) {
+        return user_fault_hook != nullptr && user_fault_hook(far, write);
+    }
 } // namespace astia::arch

@@ -3,7 +3,6 @@
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/spinlock_guard.hpp>
 #include <astia/core/spinlock.hpp>
-#include <astia/log.hpp>
 #include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 
@@ -201,20 +200,6 @@ namespace astia::proc {
                 available(user_mmap_top - want))
                 best = user_mmap_top - want;
 
-            {
-                using dbg      = astia::log::context<"mmapdbg">;
-                const u64 last = user_mmap_top - want;
-
-                dbg::error(
-                    "place: hint=%lx want=%lx ceiling=%lx best=%lx t0=%lx tlast=%lx",
-                    static_cast<unsigned long>(hint), static_cast<unsigned long>(want),
-                    static_cast<unsigned long>(ceiling), static_cast<unsigned long>(best),
-                    static_cast<unsigned long>(space == nullptr ? 0
-                                                                : space->translate(0)),
-                    static_cast<unsigned long>(
-                        space == nullptr ? 0 : space->translate(last)));
-            }
-
             return best;
         }
 
@@ -411,14 +396,6 @@ namespace astia::proc {
                                   u64 fixed_base, bool cow, bool beyond_eof) {
         const u64 page_bytes = mm::phys_region::frame_size;
 
-        {
-            using dbg = astia::log::context<"mmapdbg">;
-            dbg::error("install hint=%lx pages=%lx stack=%d fixed=%lx",
-                       static_cast<unsigned long>(hint),
-                       static_cast<unsigned long>(pages), stack ? 1 : 0,
-                       static_cast<unsigned long>(fixed_base));
-        }
-
         // A copy-on-write range is writable as a VMA but starts read-only in
         // the page tables, so the first store faults into a private copy.
         const auto pte_prot =
@@ -495,9 +472,6 @@ namespace astia::proc {
         }
 
         if (!reserved) {
-            using dbg = astia::log::context<"mmapdbg">;
-            dbg::error("install: not reserved base=%lx",
-                       static_cast<unsigned long>(base));
             free_region(entry);
 
             return false;
@@ -681,12 +655,6 @@ namespace astia::proc {
 
     u64 process::map_anonymous(vaddr_t addr, bytes_t len, map_protection prot,
                                map_flags flags) {
-        {
-            using dbg = astia::log::context<"mmapdbg">;
-            dbg::error("map_anonymous addr=%lx len=%lx attached=%d",
-                       static_cast<unsigned long>(addr), static_cast<unsigned long>(len),
-                       _address_space.attached() ? 1 : 0);
-        }
         // v1: private anonymous memory; shared mappings come with the
         // page cache and IPC.
         if (!has(flags, map_flags::priv))

@@ -1,9 +1,9 @@
 #include "generic_boot.hpp"
 
 #include <astia/arch/page_map.hpp>
+#include <astia/arch/user_layout.hpp>
 #include <astia/boot/armv7/fdt.hpp>
 #include <astia/common.hpp>
-#include <astia/log.hpp>
 #include <astia/memory.hpp>
 
 #include "../../arch/armv7/module_layout.hpp"
@@ -136,12 +136,6 @@ namespace astia::boot::armv7::virt {
 
         st.generic.cmdline = parsed.cmdline[0] == '\0' ? nullptr : parsed.cmdline;
 
-        astia::log::context<"armv7boot">::error(
-            "handoff: dtb=0x%x size=0x%x initrd=0x%x+0x%x cmdline=%s",
-            static_cast<unsigned>(dtb_base), static_cast<unsigned>(parsed.dtb_size),
-            static_cast<unsigned>(parsed.initrd.base),
-            static_cast<unsigned>(parsed.initrd.size), parsed.cmdline);
-
         if (parsed.initrd.size != 0) {
             (void) st.generic.memory.try_add(parsed.initrd.base, parsed.initrd.size,
                                              astia::mm::memory_type::reserved);
@@ -182,10 +176,16 @@ astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_id, astia::u32 en
 
     console.initialize(static_cast<astia::u32>(pl011_clock));
 
-    // Identity-map every device section below RAM and the RAM window above it.
-    if (!astia::arch::armv7::mmu::enable_identity(
-            static_cast<astia::u32>(ram_base),
-            static_cast<astia::u32>(ram_base + ram_window))) {
+    // Identity-map the device windows below RAM (GIC, PL011, PCIe) and the
+    // RAM window above it.  The user address range below the first device
+    // section stays unmapped and belongs to process address spaces.
+    if (!astia::arch::armv7::mmu::map_device_range(
+            static_cast<astia::u32>(astia::arch::user_layout_policy::kernel_window_base),
+            static_cast<astia::u32>(ram_base)) ||
+        !astia::arch::armv7::mmu::map_normal_range(static_cast<astia::u32>(ram_base),
+                                                  static_cast<astia::u32>(ram_base +
+                                                                          ram_window)) ||
+        !astia::arch::armv7::mmu::enable()) {
         while (true) {
             astia::arch::armv7::cpu::halt();
         }

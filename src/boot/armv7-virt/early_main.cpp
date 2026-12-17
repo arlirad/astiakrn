@@ -1,3 +1,4 @@
+#include <astia/arch/user_layout.hpp>
 #include <astia/boot/armv7/fdt.hpp>
 #include <astia/common.hpp>
 
@@ -95,11 +96,16 @@ extern "C" void astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_i
     console.write(" console=");
     console.write_line(info.console_path);
 
-    // Identity-map every device section below RAM and the RAM window above
-    // it.  The image, stack, and DTB all live in RAM.
-    if (!astia::arch::armv7::mmu::enable_identity(
-            static_cast<astia::u32>(ram_base),
-            static_cast<astia::u32>(ram_base + ram_window))) {
+    // Identity-map the device windows below RAM and the RAM window above
+    // it.  The user address range below the first device section stays
+    // unmapped; the image, stack, and DTB all live in RAM.
+    if (!astia::arch::armv7::mmu::map_device_range(
+            static_cast<astia::u32>(astia::arch::user_layout_policy::kernel_window_base),
+            static_cast<astia::u32>(ram_base)) ||
+        !astia::arch::armv7::mmu::map_normal_range(static_cast<astia::u32>(ram_base),
+                                                  static_cast<astia::u32>(ram_base +
+                                                                          ram_window)) ||
+        !astia::arch::armv7::mmu::enable()) {
         console.write_line("mmu: error");
         halt();
     }
