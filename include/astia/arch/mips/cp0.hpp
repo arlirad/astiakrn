@@ -233,17 +233,21 @@ namespace astia::arch::mips::cp0 {
 
     inline void tlb_write_indexed() {
         __asm__ volatile("tlbwi" ::: "memory");
+        __asm__ volatile("ehb");
     }
 
     inline void tlb_write_random() {
         __asm__ volatile("tlbwr" ::: "memory");
+        __asm__ volatile("ehb");
     }
 
     inline void tlb_read() {
         __asm__ volatile("tlbr" ::: "memory");
+        __asm__ volatile("ehb");
     }
 
     inline void tlb_probe() {
         __asm__ volatile("tlbp" ::: "memory");
+        __asm__ volatile("ehb");
     }
 } // namespace astia::arch::mips::cp0
