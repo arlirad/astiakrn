@@ -238,4 +238,41 @@ namespace astia::arch {
 
         return true;
     }
+
+    bool set_wall_clock(u64) {
+        return false;
+    }
+
+    u32 hardware_random(u64*, u32) {
+        // The UltraSPARC-IIi has no hardware random source.
+        return 0;
+    }
+
+    u32 timer_resolution_ns() {
+        return static_cast<u32>(1000000000ull / timer_hz());
+    }
+
+    bool register_timer_hook(timer_hook hook) {
+        static timer_hook installed = nullptr;
+
+        if (installed != nullptr && installed != hook)
+            return false;
+
+        installed = hook;
+
+        return true;
+    }
+
+    bool init_scheduler() {
+        per_cpu& self = local();
+
+        self.interrupt_depth = 0;
+
+        self.reschedule_pending.store(0, memory_order::release);
+
+        self.should_yield     = false;
+        self.kernel_stack_top = 0;
+
+        return true;
+    }
 } // namespace astia::arch

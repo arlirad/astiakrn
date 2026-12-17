@@ -3,6 +3,7 @@ if (ASTIA_SPARC64_GENERIC)
     # information the generic graph expects.
     add_library(boot_sparc64_sun4u STATIC
             generic_main.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/../init.cpp
     )
 
     target_include_directories(boot_sparc64_sun4u PUBLIC
