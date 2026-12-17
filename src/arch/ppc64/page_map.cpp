@@ -22,6 +22,12 @@ namespace astia::arch {
         // clear of the kernel's low indices.
         constexpr u32 user_slb_top   = 31;
         constexpr u32 user_slb_floor = 16;
+        // Kernel segments occupy slb_index_base + i and must stay below the
+        // user range (a POWER8/POWER9-class SLB has 32 entries).
+        constexpr u32 max_kernel_segments = user_slb_floor - slb_index_base;
+
+        static_assert(user_slb_top < 32, "user SLB range exceeds a 32-entry SLB");
+        static_assert(max_kernel_segments != 0, "kernel and user SLB ranges collide");
 
         constexpr u64 segment_size = 0x10000000;
         constexpr u64 segment_mask = ~(segment_size - 1);
@@ -106,6 +112,9 @@ namespace astia::arch {
                 return existing;
 
             if (root.count >= max_segments)
+                return nullptr;
+
+            if (root.kernel && root.count >= max_kernel_segments)
                 return nullptr;
 
             segment& value = root.segments[root.count];
