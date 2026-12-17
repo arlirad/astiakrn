@@ -20,22 +20,33 @@ def fail(message):
     raise SystemExit(message)
 
 
+def elf_prefix(data):
+    # Only the input ELF follows the target endianness; the emitted module
+    # symbol table stays little-endian because that is the loader format.
+    if data[5] == 1:
+        return "<"
+    if data[5] == 2:
+        return ">"
+    fail("unsupported ELF data encoding")
+
+
 def elf_layout(data):
-    if len(data) < 6 or data[:4] != b"\x7fELF" or data[5] != 1:
-        fail("not an ELF little-endian image")
+    if len(data) < 6 or data[:4] != b"\x7fELF":
+        fail("not an ELF image")
+    prefix = elf_prefix(data)
     if data[4] == 1:
         return {
             "word": 32,
-            "header": struct.Struct("<16sHHIIIIIHHHHHH"),
-            "section": struct.Struct("<IIIIIIIIII"),
-            "symbol": struct.Struct("<IIIBBH"),
+            "header": struct.Struct(prefix + "16sHHIIIIIHHHHHH"),
+            "section": struct.Struct(prefix + "IIIIIIIIII"),
+            "symbol": struct.Struct(prefix + "IIIBBH"),
         }
     if data[4] == 2:
         return {
             "word": 64,
-            "header": struct.Struct("<16sHHIQQQIHHHHHH"),
-            "section": struct.Struct("<IIQQQQIIQQ"),
-            "symbol": struct.Struct("<IBBHQQ"),
+            "header": struct.Struct(prefix + "16sHHIQQQIHHHHHH"),
+            "section": struct.Struct(prefix + "IIQQQQIIQQ"),
+            "symbol": struct.Struct(prefix + "IBBHQQ"),
         }
     fail("unknown ELF class")
 
