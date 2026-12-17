@@ -66,3 +66,26 @@ astia_riscv64_context_bootstrap:
     jalr a0
     call astia_riscv64_context_returned
 .size astia_riscv64_context_bootstrap, . - astia_riscv64_context_bootstrap
+
+/*
+ * First entry of a fresh user context.  context_prepare_user_start stores the
+ * user entry in s0, the user stack in s1, argument0/1 in s2/s3 and the thread
+ * pointer in s4; sp is the thread's kernel stack.  The kernel stack is
+ * published in sscratch for the trap entry and sret drops to U-mode.
+ */
+.balign 4
+.global astia_riscv64_user_start
+.type astia_riscv64_user_start, @function
+astia_riscv64_user_start:
+    csrw sscratch, sp
+    mv a0, s2
+    mv a1, s3
+    mv tp, s4
+    csrw sepc, s0
+    mv sp, s1
+    li t0, 0x102            /* SIE | SPP */
+    csrc sstatus, t0
+    li t0, 0x20             /* SPIE: interrupts open in U-mode */
+    csrs sstatus, t0
+    sret
+.size astia_riscv64_user_start, . - astia_riscv64_user_start
