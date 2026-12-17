@@ -9,18 +9,13 @@
 
 #include "ahci_protocol.hpp"
 
-class ahci_controller;
-
 class ahci_block final : public astia::dev::blk::blkdev {
     public:
-    ahci_block(ahci_controller& owner, astia::u64 sectors, astia::u32 sector_size);
+    ahci_block(astia::u64 sectors, astia::u32 sector_size);
 
     protected:
     long read_blocks(void*, astia::u32, astia::u64) override;
     long write_blocks(const void*, astia::u32, astia::u64) override;
-
-    private:
-    ahci_controller& _owner;
 };
 
 class ahci_controller final {
