@@ -367,12 +367,14 @@ extern "C" void riscv32_trap_dispatch(astia::u32 cause, astia::u32 epc, astia::u
     // a page fault carries stval as the address, the others report sepc so
     // an illegal instruction or breakpoint kills the process, not the
     // machine.
-    if ((cause & interrupt_bit) == 0 && cause != 8 && (frame[33] & 0x100) == 0) {
-        const astia::u32 address =
-            astia::arch::riscv32::fault_carries_address(cause) ? tval : epc;
+    const auto plan = astia::arch::riscv32::plan_user_trap(cause, frame[33]);
+
+    if (plan.deliver) {
+        const astia::u32 address = plan.address_is_stval ? tval : epc;
 
         if (astia::arch::riscv32::handle_user_fault(cause, address, frame)) {
-            terminate_if_killed();
+            if (plan.terminate_after)
+                terminate_if_killed();
 
             return;
         }

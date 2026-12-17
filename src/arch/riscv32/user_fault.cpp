@@ -1,5 +1,6 @@
 #include <astia/arch/interrupt_frame.hpp>
 #include <astia/arch/interrupts.hpp>
+#include <astia/signal.hpp>
 
 #include "fault.hpp"
 
@@ -21,6 +22,19 @@ namespace astia::arch {
         fault_signal_handler = handler;
 
         return true;
+    }
+
+    /// The U-mode exceptions that are not memory faults map to their POSIX
+    /// signals; page faults and everything else keep the generic mapping.
+    signal_number user_exception_signal(u64 error) {
+        switch (static_cast<u32>(error)) {
+        case 2: // illegal instruction
+            return signal_number::ill;
+        case 3: // breakpoint
+            return signal_number::trap;
+        default:
+            return signal_number{};
+        }
     }
 
     namespace riscv32 {

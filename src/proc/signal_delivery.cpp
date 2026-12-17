@@ -18,6 +18,14 @@
 #include "syscall.hpp"
 #include "user_mem.hpp"
 
+namespace astia::arch {
+    /// Port hook: the signal a non-memory U-mode exception should be
+    /// reported as (SIGILL for an illegal instruction, SIGTRAP for a
+    /// breakpoint), or an invalid signal to keep the generic SIGSEGV/SIGBUS.
+    /// Weak: ports without a classification link no implementation.
+    signal_number user_exception_signal(u64 error) __attribute__((weak));
+} // namespace astia::arch
+
 namespace astia::proc {
     void apply_signal_state_transition(process& target, signal_number signal,
                                        signal_action action) {
@@ -222,8 +230,19 @@ namespace astia::proc {
 
             // A fault in the range past the mapped object's end is a SIGBUS
             // (POSIX), not the SIGSEGV every other unresolvable fault gets.
-            const auto signal =
+            // A port may classify non-memory exceptions further (SIGILL,
+            // SIGTRAP).
+            signal_number signal =
                 owner->fault_is_bus(addr) ? signal_number::bus : signal_number::segv;
+
+            if (astia::arch::user_exception_signal != nullptr) {
+                const signal_number classified =
+                    astia::arch::user_exception_signal(error);
+
+                if (valid_signal(classified))
+                    signal = classified;
+            }
+
             const auto fatal_signal = [&]() -> bool {
                 owner->terminate_for_signal(signal, self);
                 self->request_kill();
