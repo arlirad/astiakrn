@@ -33,12 +33,13 @@ namespace astia::arch {
         return "powerpc";
     }
 
-    // ppc32 ELF TLS is not implemented in M1.  Returning 0 selects the
-    // variant-II reading (no positive offset from the thread pointer) so no
-    // caller adds a bogus displacement to its thread pointer; the loader
-    // still owns the real placement when user mode lands.
+    // ppc32 TLS variant I: r13 is the thread pointer and addresses the TCB
+    // header, so the static TLS image follows it.  The userspace ABI fixes the
+    // header at 16 bytes -- the self pointer the kernel writes at TP followed
+    // by the DTV slot, the same header armv7 and aarch64 use -- so the first
+    // TLS variable is at TP + 16.
     u64 tls_thread_pointer_offset() {
-        return 0;
+        return 16;
     }
 
     namespace platform {
