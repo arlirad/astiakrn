@@ -2,11 +2,24 @@
  * e500 exception entry stubs and the register frame shared with
  * exception.hpp.
  *
- * Book E enters an exception with SRR0/SRR1 holding the interrupted NIP and
- * MSR, and with MSR[EE] cleared.  Each IVOR points at a 16-byte stub that
- * records the exception number on the stack; the common path saves the
- * volatile register set, calls the C dispatcher, restores it and returns with
- * rfi.
+ * Book E enters an exception with the interrupted NIP and MSR in a
+ * save/restore pair that depends on the interrupt class (e500 manual,
+ * "Interrupt Types" and the per-interrupt register tables):
+ *
+ *   SRR0/SRR1      noncritical interrupts, returned with rfi
+ *   CSRR0/CSRR1    critical interrupts, returned with rfci: critical input
+ *                  (IVOR0), watchdog timer (IVOR12) and, on the e500, debug
+ *                  (IVOR15)
+ *   MCSRR0/MCSRR1  machine check (IVOR1); the image is copied back into
+ *                  SRR0/SRR1 and returned with rfi because QEMU's e500v2 has
+ *                  no rfmci (hardware does - see the restore path)
+ *
+ * DSRR0/DSRR1 with rfdi are the enhanced-debug pair of e500mc and later;
+ * the e500v2 this port targets does not implement them.
+ *
+ * Each IVOR points at a 16-byte stub that records the exception number on
+ * the stack; the common path saves the volatile register set, calls the C
+ * dispatcher, restores it and returns through the pair that saved it.
  */
 
 .section .vectors, "ax"
@@ -15,7 +28,9 @@
  *   0  back chain          4  callee LR save
  *   8  interrupted r1     12  r0       16  exception number
  *   20 CR                 24  LR       28  XER
- *   32 r2 ... 72 r12      76  SRR0     80  SRR1     84 CTR   88 r13   92 pad
+ *   32 r2 ... 72 r12      76  return address (from the vector's pair)
+ *   80 return MSR          84 CTR      88 r13
+ *   92 return kind (0 SRR/rfi, 1 CSRR/rfci, 2 MCSRR restored via SRR/rfi)
  *
  * The first two words are the ABI linkage area: the C dispatcher stores its
  * caller's LR at offset 4, so the frame keeps them free.
@@ -34,6 +49,22 @@
 .set FRAME_SRR1, 80
 .set FRAME_CTR,  84
 .set FRAME_R13,  88
+.set FRAME_RET,  92
+
+/* Save/restore register pairs, by SPR number. */
+.set SRR0,   26
+.set SRR1,   27
+.set CSRR0,  58
+.set CSRR1,  59
+.set MCSRR0, 570
+.set MCSRR1, 571
+
+/* FRAME_RET values: which pair holds the return image, so the restore path
+ * knows whether to return with rfci or with rfi (SRR, and the MCSRR image
+ * copied into SRR). */
+.set RETURN_SRR,   0
+.set RETURN_CSRR,  1
+.set RETURN_MCSRR, 2
 
 /* Scratch SPRs for the entry path: this port reserves SPRG0..SPRG3.
  * SPRG3 holds the current thread's kernel stack top (the scheduler writes it
@@ -46,20 +77,22 @@
 /* Close the interrupt gate before the interrupted image is restored.
  *
  * The vector frame is pushed onto r1, which is only a kernel stack while
- * MSR[PR] is clear, and it saves SRR0/SRR1, which drive the final rfi.  A
- * blocking syscall (waitpid, join) re-enables MSR[EE] before it returns, so
- * an interrupt can arrive while the return path is restoring that image.
- * The same recursion is behind #537 and #584.  Two failures follow:
- *   - after r1 is restored to the user stack, SRR1[PR] is 0 for the nested
+ * MSR[PR] is clear, and it saves the interrupt class's return pair, which
+ * drives the final rfi/rfci.  A blocking syscall (waitpid, join)
+ * re-enables MSR[EE] before it returns, so an interrupt can arrive while
+ * the return path is restoring that image.  The same recursion is behind
+ * #537 and #584.  Two failures follow:
+ *   - after r1 is restored to the user stack, MSR[PR] is 0 for the nested
  *     exception, so the vector pushes its frame onto the user stack.  If
  *     that page's TLB entry is gone (an address-space switch flushes TLB0),
  *     the push faults and IVOR13 re-enters with the same r1, never reaching
  *     the C dispatcher that could refill it;
- *   - after SRR0/SRR1 are restored, the nested handler's rfi jumps straight
- *     to the user entry with a kernel r1, skipping the rest of the restore.
+ *   - after the return pair is restored, the nested handler's return jumps
+ *     straight to the user entry with a kernel r1, skipping the rest of the
+ *     restore.
  *
- * rfi restores MSR[EE] from SRR1 anyway, so masking here loses nothing.
- * r0 is scratch at both call sites. */
+ * The return instruction restores MSR from the saved image anyway, so
+ * masking here loses nothing.  r0 is scratch at both call sites. */
 .macro ASTIA_MASK_INTERRUPTS
     mfmsr %r0
     rlwinm %r0, %r0, 0, 17, 15
@@ -68,16 +101,20 @@
 .endm
 
 /* Every vector switches to the thread's kernel stack when the interrupted
- * context was problem state (SRR1[PR]); the interrupted r1 travels in SPRG1
- * and is stored in the frame for the rfi back to user mode.  CR is stashed in
- * SPRG2 because testing PR needs a condition register.  SPRG3 holds the
- * current thread's kernel stack top: the scheduler writes it on every switch,
- * so no memory load and no thread lookup is needed in the trap path.
+ * context was problem state (SRR1[PR] of its own save/restore pair); the
+ * interrupted r1 travels in SPRG1 and is stored in the frame for the return
+ * to user mode.  CR is stashed in SPRG2 because testing PR needs a condition
+ * register.  SPRG3 holds the current thread's kernel stack top: the scheduler
+ * writes it on every switch, so no memory load and no thread lookup is needed
+ * in the trap path.
  *
  * Book E enters the handler with MSR[IS] (and possibly MSR[DS]) cleared, so
  * the handler runs in translation space 0; the boot map covers the kernel
- * there.  MSR[EE] stays clear - handlers never nest. */
-.macro ASTIA_VECTOR number
+ * there.  MSR[EE] stays clear - handlers never nest.
+ *
+ * srr0_spr/srr1_spr are the pair that this IVOR's interrupt class saves,
+ * and return_kind records it in the frame for the restore path. */
+.macro ASTIA_VECTOR number, srr0_spr, srr1_spr, return_kind
     .p2align 4
     .global ppc_vector_\number
 ppc_vector_\number:
@@ -85,7 +122,7 @@ ppc_vector_\number:
     mtspr SPRG1, %r1
     mfcr %r0
     mtspr SPRG2, %r0
-    mfsrr1 %r0
+    mfspr %r0, \srr1_spr
     andi. %r0, %r0, 0x4000
     beq 1f
     mfspr %r1, SPRG3
@@ -111,23 +148,25 @@ ppc_vector_\number:
 
     li %r0, \number
     stw %r0, FRAME_EXC(%r1)
-    mfsrr0 %r0
+    li %r0, \return_kind
+    stw %r0, FRAME_RET(%r1)
+    mfspr %r0, \srr0_spr
     stw %r0, FRAME_SRR0(%r1)
-    mfsrr1 %r0
+    mfspr %r0, \srr1_spr
     stw %r0, FRAME_SRR1(%r1)
     mfctr %r0
     stw %r0, FRAME_CTR(%r1)
     b ppc_exception_common
 .endm
 
-ASTIA_VECTOR 0
-ASTIA_VECTOR 1
-ASTIA_VECTOR 2
-ASTIA_VECTOR 3
-ASTIA_VECTOR 4
-ASTIA_VECTOR 5
-ASTIA_VECTOR 6
-ASTIA_VECTOR 7
+ASTIA_VECTOR 0, CSRR0, CSRR1, RETURN_CSRR
+ASTIA_VECTOR 1, MCSRR0, MCSRR1, RETURN_MCSRR
+ASTIA_VECTOR 2, SRR0, SRR1, RETURN_SRR
+ASTIA_VECTOR 3, SRR0, SRR1, RETURN_SRR
+ASTIA_VECTOR 4, SRR0, SRR1, RETURN_SRR
+ASTIA_VECTOR 5, SRR0, SRR1, RETURN_SRR
+ASTIA_VECTOR 6, SRR0, SRR1, RETURN_SRR
+ASTIA_VECTOR 7, SRR0, SRR1, RETURN_SRR
 
 #if defined(ASTIA_PPC_GENERIC)
 /* --------------------------------------------------------------------------
@@ -270,16 +309,16 @@ ppc_vector_8:
     rfi
 #else
 /* The bring-up image has no syscall layer; keep IVOR8 on the fault path. */
-ASTIA_VECTOR 8
+ASTIA_VECTOR 8, SRR0, SRR1, RETURN_SRR
 #endif
 
-ASTIA_VECTOR 9
-ASTIA_VECTOR 10
-ASTIA_VECTOR 11
-ASTIA_VECTOR 12
-ASTIA_VECTOR 13
-ASTIA_VECTOR 14
-ASTIA_VECTOR 15
+ASTIA_VECTOR 9, SRR0, SRR1, RETURN_SRR
+ASTIA_VECTOR 10, SRR0, SRR1, RETURN_SRR
+ASTIA_VECTOR 11, SRR0, SRR1, RETURN_SRR
+ASTIA_VECTOR 12, CSRR0, CSRR1, RETURN_CSRR
+ASTIA_VECTOR 13, SRR0, SRR1, RETURN_SRR
+ASTIA_VECTOR 14, SRR0, SRR1, RETURN_SRR
+ASTIA_VECTOR 15, CSRR0, CSRR1, RETURN_CSRR
 
 ppc_exception_common:
     mflr %r0
@@ -315,8 +354,6 @@ ppc_exception_common:
      * below is restored (ASTIA_MASK_INTERRUPTS). */
     ASTIA_MASK_INTERRUPTS
 
-    lwz %r0, FRAME_CR(%r1)
-    mtcrf 255, %r0
     lwz %r0, FRAME_LR(%r1)
     mtlr %r0
     lwz %r0, FRAME_XER(%r1)
@@ -335,15 +372,43 @@ ppc_exception_common:
     lwz %r10, FRAME_GPR3 + 28(%r1)
     lwz %r11, FRAME_GPR3 + 32(%r1)
     lwz %r12, FRAME_GPR3 + 36(%r1)
+
+    /* Leave through the same pair that saved the image.  A critical or
+     * debug interrupt can arrive while a normal handler is running, and
+     * returning through SRR0/SRR1 there would destroy the interrupted
+     * handler's own return image; critical-class vectors therefore return
+     * with rfci.  Machine check (MCSRR) is the exception: the real e500 has
+     * rfmci, but QEMU's e500v2 does not implement it (PPC_RFMCI is absent
+     * from the CPU's instruction flags), so its image is copied back into
+     * SRR0/SRR1 and returned with rfi.  That restores the same MSR image
+     * from SRR1, and a machine check nested on a live SRR image is already
+     * unrecoverable.  CR is restored in the tails because the compare below
+     * clobbers CR0. */
+    lwz %r0, FRAME_RET(%r1)
+    cmpwi %r0, RETURN_CSRR
+    beq .Lreturn_csrr
+
+    /* SRR, and the MCSRR image copied into it. */
+    lwz %r0, FRAME_CR(%r1)
+    mtcrf 255, %r0
     lwz %r0, FRAME_SRR0(%r1)
     mtsrr0 %r0
     lwz %r0, FRAME_SRR1(%r1)
     mtsrr1 %r0
-    lwz %r0, FRAME_CTR(%r1)
-    mtctr %r0
     lwz %r0, FRAME_R0(%r1)
     lwz %r1, FRAME_SP(%r1)
     rfi
+
+.Lreturn_csrr:
+    lwz %r0, FRAME_CR(%r1)
+    mtcrf 255, %r0
+    lwz %r0, FRAME_SRR0(%r1)
+    mtspr CSRR0, %r0
+    lwz %r0, FRAME_SRR1(%r1)
+    mtspr CSRR1, %r0
+    lwz %r0, FRAME_R0(%r1)
+    lwz %r1, FRAME_SP(%r1)
+    rfci
 
 .section .rodata.ppc_vectors, "a"
 .p2align 2

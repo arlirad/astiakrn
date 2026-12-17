@@ -406,6 +406,8 @@ astia_add_host_test(astia_aarch64_exception_frame_test
         aarch64_exception_frame_test.cpp)
 target_include_directories(astia_aarch64_exception_frame_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/aarch64)
+astia_add_host_test(astia_ppc_exception_frame_test ppc_exception_frame_test.cpp)
+astia_add_test_label(astia_ppc_exception_frame_test "ppc;host;deterministic")
 astia_add_host_test(astia_aarch64_gic_test aarch64_gic_test.cpp)
 target_include_directories(astia_aarch64_gic_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64)
