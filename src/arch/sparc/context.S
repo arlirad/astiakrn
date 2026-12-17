@@ -163,7 +163,42 @@ context_switch:
         ld      [%g2 + CTX_PSR], %g3
         ld      [%g2 + CTX_SP], %g5
         ld      [%g2 + CTX_O7], %g6
-        wr      %g3, %psr
+        /*
+         * The CWP in the prepared PSR was chosen from the WIM at prepare
+         * time, and the ring may have rotated since.  Derive it from the live
+         * WIM instead: the trampoline runs in window C and RETT enters C+1,
+         * which must be valid; C = invalid + 1 keeps the RETT target one
+         * window above the ring boundary.  WIM itself is deliberately not
+         * written: the ring's spill areas still describe the outgoing
+         * context, and marking a new window invalid would make the first
+         * overflow spill into an uninitialized window frame.
+         */
+        rd      %wim, %g4
+        cmp     %g4, 0
+        be      3f
+        nop
+        mov     0, %g7
+1:
+        andcc   %g4, 1, %g0
+        bnz     2f
+        nop
+        srl     %g4, 1, %g4
+        add     %g7, 1, %g7
+        ba      1b
+        nop
+2:
+        add     %g7, 1, %g7
+        and     %g7, 7, %g7
+        and     %g3, 0xffffffe0, %g3
+        or      %g3, %g7, %g3
+3:
+        /*
+         * Install a PSR with ET clear while the stack pointer still belongs
+         * to the outgoing context, load the prepared window, install %o6,
+         * then write the final PSR.
+         */
+        andn    %g3, 0x20, %g1
+        wr      %g1, %psr
         nop
         nop
         nop
@@ -185,6 +220,10 @@ context_switch:
         ld      [%g2 + CTX_L + 0x1c], %l7
         ld      [%g2 + CTX_TP], %g7
         mov     %g5, %o6
+        wr      %g3, %psr
+        nop
+        nop
+        nop
         jmp     %g6 + 8
         nop
         .size context_switch, . - context_switch
