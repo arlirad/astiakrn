@@ -22,6 +22,12 @@ namespace astia::arch::sparc {
         inline static constexpr u64 ring_slot_span     = 0x00010000ull;
         inline static constexpr u64 tls_tcb_headroom   = 256;
 
+        // A register-window overflow handler spills the interrupted window at
+        // its %sp with traps disabled, so it cannot take a page fault on a
+        // lazily absent stack page.  The user stack is the spill area and has
+        // to be resident before the thread runs.
+        inline static constexpr bool stack_must_be_resident = true;
+
         static constexpr bool is_canonical(u64 address) {
             return address < (u64{1} << virtual_address_bits);
         }

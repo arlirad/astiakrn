@@ -1926,32 +1926,33 @@ namespace astia::proc {
         }
 
         /*
-         * Back the whole stack eagerly.  A register-window overflow handler
-         * spills the interrupted window at its %sp with traps disabled: it
-         * cannot take a page fault, so a lazily absent stack page under a
-         * live user window is a fatal kernel fault (a first touch of a
-         * grown stack is exactly such a fault).  The stack VMA is small
-         * (RLIMIT_STACK) and short-lived compared to the kernel's window
-         * traffic, so paying for it up front keeps the ring protocol able to
-         * trust every spill address.
+         * Windowed ports ask for a resident stack.  A register-window
+         * overflow handler spills the interrupted window at its %sp with
+         * traps disabled: it cannot take a page fault, so a lazily absent
+         * stack page under a live user window is a fatal kernel fault (a
+         * first touch of a grown stack is exactly such a fault).  The stack
+         * VMA is bounded by RLIMIT_STACK, so backing it up front is cheap;
+         * every other port keeps demand-paged growth.
          */
-        for (mmap_region* region = _mmap_regions; region != nullptr;
-             region              = region->next) {
-            if (!region->stack || region->pending || !region->covers(stack_base))
-                continue;
+        if constexpr (arch::stack_must_be_resident<arch::user_layout_policy>()) {
+            for (mmap_region* region = _mmap_regions; region != nullptr;
+                 region              = region->next) {
+                if (!region->stack || region->pending || !region->covers(stack_base))
+                    continue;
 
-            if (!grow_stack(region, stack_base, true)) {
-                unmap(stack_base, stack_bytes);
+                if (!grow_stack(region, stack_base, true)) {
+                    unmap(stack_base, stack_bytes);
 
-                if (caller_map != nullptr)
-                    caller_map->activate();
-                else
-                    mm::address_space::kernel().activate();
+                    if (caller_map != nullptr)
+                        caller_map->activate();
+                    else
+                        mm::address_space::kernel().activate();
 
-                return false;
+                    return false;
+                }
+
+                break;
             }
-
-            break;
         }
 
         const char* argv_list[max_argv_entries]{};
