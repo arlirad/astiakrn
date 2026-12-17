@@ -7955,8 +7955,6 @@ int main(int argc, char** argv) {
 
         if (waitpid(child, &status, 0) != child || (status & 0x7f) != SIGUSR2)
             return 101;
-
-        mark("astia: fork signal done\n");
     }
 
     /* 39-43: writable tmpfs plus MAP_SHARED.  The mapping names the
