@@ -71,9 +71,12 @@ namespace astia::arch {
     }
 
     void cpu::interrupts() {
+        // Mask %g0: the written value is exactly %g1 (a nonzero mask makes
+        // the result %g1 ^ mask under the xor model QEMU and LLVM implement,
+        // which cleared PSTATE.PRIV and dropped the CPU to user mode).
         __asm__ volatile("rdpr %%pstate, %%g1\n\t"
                          "or %%g1, 0x2, %%g1\n\t"
-                         "wrpr %%g1, %%pstate"
+                         "wrpr %%g1, %%g0, %%pstate"
                          :
                          :
                          : "g1", "memory");
@@ -82,7 +85,7 @@ namespace astia::arch {
     void cpu::nointerrupts() {
         __asm__ volatile("rdpr %%pstate, %%g1\n\t"
                          "andn %%g1, 0x2, %%g1\n\t"
-                         "wrpr %%g1, %%pstate"
+                         "wrpr %%g1, %%g0, %%pstate"
                          :
                          :
                          : "g1", "memory");
