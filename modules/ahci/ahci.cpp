@@ -35,11 +35,14 @@ bool ahci_controller::wait_command_clear(volatile astia::core::le<astia::u32>* c
 }
 
 bool ahci_controller::stop_port(volatile astia::core::le<astia::u32>* command) {
-    *command = static_cast<astia::u32>(*command) &
-               ~(astia::ahci::port_cmd_st | astia::ahci::port_cmd_fre);
+    *command = static_cast<astia::u32>(*command) & ~astia::ahci::port_cmd_st;
 
-    return wait_command_clear(command,
-                              astia::ahci::port_cmd_cr | astia::ahci::port_cmd_fr);
+    if (!wait_command_clear(command, astia::ahci::port_cmd_cr))
+        return false;
+
+    *command = static_cast<astia::u32>(*command) & ~astia::ahci::port_cmd_fre;
+
+    return wait_command_clear(command, astia::ahci::port_cmd_fr);
 }
 
 bool ahci_controller::enable_dma(astia::hw::pci_device& device) {
@@ -109,14 +112,49 @@ bool ahci_controller::initialize_port(astia::u8 port) {
 
     _port = port;
 
-    return identify_device(port);
+    if (identify_device(port))
+        return true;
+
+    if (!stop_port(command))
+        return false;
+
+    *port_reg(port, astia::ahci::port_clb)  = 0;
+    *port_reg(port, astia::ahci::port_clbu) = 0;
+    *port_reg(port, astia::ahci::port_fb)   = 0;
+    *port_reg(port, astia::ahci::port_fbu)  = 0;
+
+    _identify.release();
+    _command_table.release();
+    _received_fis.release();
+    _command_list.release();
+
+    _port = 0xff;
+
+    return false;
 }
 
 bool ahci_controller::identify_device(astia::u8 port) {
     auto* ci = port_reg(port, astia::ahci::port_ci);
 
     *port_reg(port, astia::ahci::port_is) = ~astia::u32{};
-    *ci                                   = static_cast<astia::u32>(*ci) | 1u;
+
+    bool ready = false;
+
+    for (astia::u32 spin = 0; spin < 1000000; ++spin) {
+        if ((*port_reg(port, astia::ahci::port_tfd) &
+             (astia::ahci::port_tfd_bsy | astia::ahci::port_tfd_drq)) == 0) {
+            ready = true;
+
+            break;
+        }
+
+        asm volatile("pause");
+    }
+
+    if (!ready)
+        return false;
+
+    *ci = static_cast<astia::u32>(*ci) | 1u;
 
     for (astia::u32 spin = 0; spin < 1000000; ++spin) {
         const astia::u32 status    = *port_reg(port, astia::ahci::port_is);
@@ -187,32 +225,44 @@ bool ahci_controller::probe(astia::hw::pci_device& device) {
 }
 
 bool ahci_controller::detach() {
+    bool result = true;
+
     if (_port != 0xff && _bar) {
         auto* command = port_reg(_port, astia::ahci::port_cmd);
 
         if (!stop_port(command))
-            return false;
+            result = false;
 
-        *port_reg(_port, astia::ahci::port_ie) = 0;
+        *port_reg(_port, astia::ahci::port_ie)   = 0;
+        *port_reg(_port, astia::ahci::port_clb)  = 0;
+        *port_reg(_port, astia::ahci::port_clbu) = 0;
+        *port_reg(_port, astia::ahci::port_fb)   = 0;
+        *port_reg(_port, astia::ahci::port_fbu)  = 0;
     }
 
-    _identify.release();
-    _command_table.release();
-    _received_fis.release();
-    _command_list.release();
+    if (_bus_master && _pci != nullptr) {
+        if (!astia::hw::pci_disable_bus_master(_pci))
+            result = false;
+        else
+            _bus_master = false;
+    }
 
-    _port = 0xff;
+    if (!_bus_master) {
+        _identify.release();
+        _command_table.release();
+        _received_fis.release();
+        _command_list.release();
 
-    if (!_bar.release())
-        return false;
+        _port = 0xff;
+    }
 
-    if (_bus_master && _pci != nullptr && !astia::hw::pci_disable_bus_master(_pci))
-        return false;
+    if (_bar && !_bus_master && !_bar.release())
+        result = false;
 
-    _bus_master = false;
-    _pci        = nullptr;
+    if (!_bar && !_bus_master)
+        _pci = nullptr;
 
-    return true;
+    return result && !_bus_master && !_bar;
 }
 
 ahci_controller::~ahci_controller() {
