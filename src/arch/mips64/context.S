@@ -101,3 +101,32 @@ astia_mips64_context_bootstrap:
     b       1b
     nop
     .size astia_mips64_context_bootstrap, . - astia_mips64_context_bootstrap
+
+/*
+ * First entry of a fresh user context.  Staged in the callee-saved registers
+ * by context_prepare_user_start:
+ *   s0 = user entry   s1 = user stack   s2 = UserLocal (TLS)
+ *   s3 = argument0    s4 = argument1
+ * The bootstrap runs in kernel mode on the thread's kernel stack.  Status is
+ * written with EXL set and KSU=user, so the CPU stays in kernel mode until
+ * ERET clears EXL; SP is switched last, immediately before ERET.
+ */
+    .balign 16
+    .globl astia_mips64_user_bootstrap
+    .type astia_mips64_user_bootstrap, @function
+astia_mips64_user_bootstrap:
+    move    $4, $19                 /* a0 = argument0 */
+    move    $5, $20                 /* a1 = argument1 */
+    mtc0    $18, $4, 2              /* UserLocal = TLS base */
+    mfc0    $8, $7                 /* HWRena */
+    lui     $9, 0x2000             /* bit 29: UserLocal */
+    or      $8, $8, $9
+    mtc0    $8, $7
+    ehb
+    mtc0    $16, $14                /* EPC = user entry */
+    li      $8, 0x13              /* EXL | KSU=user | IE */
+    mtc0    $8, $12
+    ehb
+    move    $29, $17               /* user stack, last */
+    eret
+    .size astia_mips64_user_bootstrap, . - astia_mips64_user_bootstrap
