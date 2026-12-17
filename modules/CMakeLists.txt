@@ -68,6 +68,7 @@ if(ASTIA_BUILD_TESTS)
             intel8265_rx_unit_target
             intel8265_tx_unit_target
             intel8265_alive_unit_target
+            intel8265_mvm_unit_target
             virtio_blk_teardown_target
             virtio_blk_start_target
             virtio_blk_async_error_target
