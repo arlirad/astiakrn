@@ -128,6 +128,42 @@ namespace {
     };
 
     malta_console early_console;
+
+    void uart_hex(u64 value, u32 digits) {
+        auto* uart = reinterpret_cast<volatile u32*>(plat::malta::uart_base);
+
+        for (u32 index = 0; index < digits; ++index) {
+            const u32 shift = (digits - 1 - index) * 4;
+            const u32 digit = static_cast<u32>((value >> shift) & 0xfu);
+
+            uart[0] = digit < 10 ? '0' + digit : 'a' + (digit - 10);
+        }
+    }
+
+    /// Weak hook from the task frame guard: dump the frame words and halt.
+    void frame_guard_report(const void* frame) {
+        auto* uart = reinterpret_cast<volatile u32*>(plat::malta::uart_base);
+
+        for (const char* text = "frame guard: "; *text != '\0'; ++text) {
+            uart[0] = static_cast<u32>(*text);
+        }
+
+        uart_hex(reinterpret_cast<u64>(frame), 16);
+
+        const auto* words = static_cast<const u64*>(frame);
+
+        for (u32 index = 0; index < 16; ++index) {
+            uart[0] = ' ';
+
+            uart_hex(words[index], 16);
+        }
+
+        uart[0] = '\n';
+
+        while (true) {
+            __asm__ volatile("wait");
+        }
+    }
 } // namespace
 
 // The Malta bootloader enters with a0 argc, a1 prom pointer table, a2 a1+8 and
@@ -195,4 +231,8 @@ extern "C" [[noreturn]] void astia_mips64_early_main(astia::u64 argc, astia::u64
     kmain_entry(&info);
 
     halt();
+}
+
+extern "C" void astia_frame_guard_failed(const void* frame) {
+    frame_guard_report(frame);
 }

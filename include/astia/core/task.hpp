@@ -12,6 +12,64 @@
 #include <coroutine>
 #include <new>
 
+namespace astia::core::detail {
+#if defined(ASTIA_TASK_DEBUG)
+    // Canary ring around every coroutine frame: the frame is allocated with
+    // padding on both sides and a size-keyed tail canary, so a wild write into
+    // it is caught at the next suspend/resume instead of corrupting the resume
+    // pointer silently.  A weak hook lets the kernel port print the evidence.
+    inline constexpr u64 frame_guard_magic   = 0x4652414d45477564ull; // FRAMEud
+    inline constexpr usz frame_guard_padding = 32;
+
+    extern "C" void astia_frame_guard_failed(const void* frame) __attribute__((weak));
+
+    inline void check_frame_guard(void* frame) {
+        if (frame == nullptr)
+            return;
+
+        auto* const raw = static_cast<u8*>(frame) - frame_guard_padding;
+
+        const u64  size  = *reinterpret_cast<const u64*>(raw + 8);
+        const bool front = *reinterpret_cast<const u64*>(raw) == frame_guard_magic;
+        const bool back = *reinterpret_cast<const u64*>(static_cast<u8*>(frame) + size) ==
+                          (frame_guard_magic ^ size);
+
+        if (!front || !back) {
+            if (astia_frame_guard_failed != nullptr)
+                astia_frame_guard_failed(frame);
+
+            __builtin_trap();
+        }
+    }
+
+    inline void* guard_allocate(usz size) {
+        void* raw = ::operator new(size + 2 * frame_guard_padding);
+        if (raw == nullptr)
+            return nullptr;
+
+        auto* words = static_cast<u64*>(raw);
+
+        words[0] = frame_guard_magic;
+        words[1] = size;
+
+        auto* frame = static_cast<u8*>(raw) + frame_guard_padding;
+
+        *reinterpret_cast<u64*>(frame + size) = frame_guard_magic ^ size;
+
+        return frame;
+    }
+
+    inline void guard_release(void* frame) {
+        if (frame == nullptr)
+            return;
+
+        check_frame_guard(frame);
+
+        ::operator delete(static_cast<u8*>(frame) - frame_guard_padding);
+    }
+#endif
+} // namespace astia::core::detail
+
 namespace astia::core {
     namespace detail {
         struct resume_context;
@@ -145,11 +203,19 @@ namespace astia::core {
             error_t   result = error_t::enone;
 
             static void* operator new(usz size) noexcept {
+#if defined(ASTIA_TASK_DEBUG)
+                return detail::guard_allocate(size);
+#else
                 return ::operator new(size);
+#endif
             }
 
             static void operator delete(void* value) noexcept {
+#if defined(ASTIA_TASK_DEBUG)
+                detail::guard_release(value);
+#else
                 ::operator delete(value);
+#endif
             }
 
             static task get_return_object_on_allocation_failure() noexcept {
@@ -316,12 +382,20 @@ namespace astia::core {
                 coroutine.promise().link.parent       = parent_link;
                 coroutine.promise().link.continuation = caller;
 
+#if defined(ASTIA_TASK_DEBUG)
+                detail::check_frame_guard(coroutine.address());
+#endif
+
                 detail::resume_task(coroutine.promise().link, coroutine);
             }
 
             optional<T> await_resume() noexcept {
                 if (!coroutine)
                     return error_t::enomem;
+
+#if defined(ASTIA_TASK_DEBUG)
+                detail::check_frame_guard(coroutine.address());
+#endif
 
                 const error_t error  = coroutine.promise().result;
                 optional<T>   result = error == error_t::enone

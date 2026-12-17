@@ -99,6 +99,10 @@ if (NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Debug)
 endif ()
 
+if (ARCH STREQUAL "mips64" AND CMAKE_BUILD_TYPE STREQUAL "Debug")
+    add_compile_definitions(ASTIA_TASK_DEBUG=1)
+endif ()
+
 # Architecture selection
 set(ARCH "x86_64" CACHE STRING "Target architecture: x86_64, aarch64, armv7, i686, mips, mips64, ppc, ppc64, riscv64, sparc")
 set_property(CACHE ARCH PROPERTY STRINGS x86_64 aarch64 armv7 i686 mips mips64 ppc ppc64 riscv64 sparc)
