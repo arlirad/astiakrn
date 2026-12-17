@@ -14,6 +14,7 @@
 #include "plic.hpp"
 #include "sbi.hpp"
 #include "timer.hpp"
+#include "virt_layout.hpp"
 
 extern "C" void kmain_entry(void* start_info);
 extern "C" char __trap_vector[];
