@@ -6,7 +6,6 @@ add_library(arch_mips64 STATIC
         signal.cpp
         timer.cpp
         tlb.cpp
-        support.cpp
         layout.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/mips-common/page_table.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/mips-common/asid.cpp

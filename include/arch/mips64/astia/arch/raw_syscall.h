@@ -7,16 +7,21 @@
  * as in O32.
  *
  * The MIPS64 bring-up does not enter user mode yet; this is the userspace ABI
- * header the libc will use once user entry lands. */
+ * header the libc will use once user entry lands.
+ *
+ * The module build compiles kernel modules with the host compiler, so the
+ * trap is only emitted when the translation unit really targets MIPS; the
+ * host build gets a compiling stub. */
+#if defined(__mips__)
 static inline long astia_raw6(long nr, long a0, long a1, long a2, long a3, long a4,
                               long a5) {
-    register long v0 __asm__("$2") = nr;
-    register long r4 __asm__("$4") = a0;
-    register long r5 __asm__("$5") = a1;
-    register long r6 __asm__("$6") = a2;
-    register long r7 __asm__("$7") = a3;
-    register long r8 __asm__("$8") = a4;
-    register long r9 __asm__("$9") = a5;
+    register long v0 __asm__("v0") = nr;
+    register long r4 __asm__("a0") = a0;
+    register long r5 __asm__("a1") = a1;
+    register long r6 __asm__("a2") = a2;
+    register long r7 __asm__("a3") = a3;
+    register long r8 __asm__("a4") = a4;
+    register long r9 __asm__("a5") = a5;
 
     __asm__ volatile("syscall"
                      : "+r"(v0)
@@ -25,3 +30,17 @@ static inline long astia_raw6(long nr, long a0, long a1, long a2, long a3, long 
 
     return v0;
 }
+#else
+static inline long astia_raw6(long nr, long a0, long a1, long a2, long a3, long a4,
+                              long a5) {
+    (void) nr;
+    (void) a0;
+    (void) a1;
+    (void) a2;
+    (void) a3;
+    (void) a4;
+    (void) a5;
+
+    return -1;
+}
+#endif

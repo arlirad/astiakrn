@@ -62,6 +62,7 @@ endif ()
 
 if (ARCH STREQUAL "mips64")
     add_subdirectory(lib)
+    add_subdirectory(dbg)
     add_subdirectory(arch)
     add_subdirectory(plat/malta)
     add_subdirectory(boot/malta)
