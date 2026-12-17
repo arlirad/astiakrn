@@ -10,6 +10,12 @@ extern "C" void       astia_sparc64_initialize_page_map();
 extern "C" void       astia_sparc64_adopt_windows();
 extern "C" void       astia_sparc64_reset_window_state();
 extern "C" char       astia_sparc64_trap_table[];
+extern "C" char       astia_sparc64_miss_handlers_start[];
+extern "C" char       astia_sparc64_miss_handlers_end[];
+extern "C" char       trap_stack_bottom[];
+extern "C" char       trap_stack_top[];
+extern "C" char       trap_frame_storage[];
+extern "C" void       astia_sparc64_trap_dispatch();
 extern "C" astia::u64 firmware_tba;
 extern "C" char       __image_end[];
 
@@ -56,6 +62,31 @@ extern "C" [[noreturn]] void astia_sparc64_early_main() {
     astia_sparc64_adopt_windows();
     install_trap_table();
     astia_sparc64_reset_window_state();
+
+    // Lock the trap path in the TLB while the firmware MMU still translates:
+    // a fault path must never depend on a TSB lookup of its own code.
+    {
+        const mmu::address_range kernel_image = {
+            kernel_virtual_base, reinterpret_cast<astia::u64>(__image_end)};
+        const mmu::address_range locked[] = {
+            {reinterpret_cast<astia::u64>(astia_sparc64_trap_table),
+             reinterpret_cast<astia::u64>(astia_sparc64_trap_table) + 0x8000},
+            {reinterpret_cast<astia::u64>(astia_sparc64_miss_handlers_start),
+             reinterpret_cast<astia::u64>(astia_sparc64_miss_handlers_end)},
+            {reinterpret_cast<astia::u64>(trap_stack_bottom),
+             reinterpret_cast<astia::u64>(trap_stack_top)},
+            {reinterpret_cast<astia::u64>(trap_frame_storage),
+             reinterpret_cast<astia::u64>(trap_frame_storage) + 0x1000},
+            {reinterpret_cast<astia::u64>(&astia_sparc64_trap_dispatch),
+             reinterpret_cast<astia::u64>(&astia_sparc64_trap_dispatch) + 8},
+        };
+
+        for (const auto& range : locked) {
+            if (!mmu::lock_region(range.start, range.end, kernel_load_delta,
+                                  kernel_image))
+                fail("TLB locking failed");
+        }
+    }
 
     if (!mmu::initialize_tsb(kernel_virtual_base,
                              reinterpret_cast<astia::u64>(__image_end),
