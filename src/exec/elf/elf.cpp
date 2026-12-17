@@ -444,7 +444,6 @@ namespace astia::elf::loader {
                     case r_riscv_none:
                     case r_riscv_64:
                     case r_riscv_32:
-                    case r_riscv_64:
                     case r_riscv_relative:
                     case r_riscv_branch:
                     case r_riscv_jal:
