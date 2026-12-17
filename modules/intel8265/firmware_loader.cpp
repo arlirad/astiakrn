@@ -31,6 +31,10 @@ namespace astia::intel8265 {
         if (!access.held)
             return false;
 
+        // Drop any stale FH TX completion so wait_fh_tx cannot mistake it
+        // for the transfer just programmed.
+        _link.write(csr_fh_int_status, fh_int_tx_mask);
+
         _link.write_prph(prph_wfpm_gp2, 0x01010101);
         _link.write_prph(prph_release_cpu_reset, release_cpu_reset_bit);
 
