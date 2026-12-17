@@ -197,6 +197,12 @@ ASTIA_TEST(riscv32_signal_validate_rejects_bad_contexts) {
 
     ASTIA_CHECK(!validate_signal_context(&candidate).valid);
 
+    // A stack pointer at or above the user address limit is not user memory
+    // (the kernel is identity-mapped above it).
+    candidate.sp = static_cast<u32>(riscv32::user_layout_policy::address_limit);
+
+    ASTIA_CHECK(!validate_signal_context(&candidate).valid);
+
     candidate.sp      = 0x30000000u;
     candidate.sstatus = 1u << 8; // SPP set: would return to S-mode
 
