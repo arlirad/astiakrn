@@ -12,6 +12,10 @@
 #   ASTIA_TRIPLE              Target triple. Default: <arch>-unknown-elf.
 #   ASTIA_CPU_FLAGS           Machine/CPU flags for compiler and linker.
 #   ASTIA_ENDIAN              little (default) or big.
+#   ASTIA_PORT_ENDIAN_FLAGS   Optional compiler flags for selecting
+#                             endianness.  Leave unset when the compiler
+#                             or target triple already selects it (for
+#                             example GNU SPARC rejects -mbig-endian).
 #   ASTIA_PORT_ARCH           Port name. Default: first component of the triple.
 #   ASTIA_PORT_C_COMPILER     GNU cross compiler override (skips clang/lld).
 #   ASTIA_PORT_CXX_COMPILER   Matching C++ driver (derived from the C driver).
@@ -138,7 +142,11 @@ if (ASTIA_PORT_MACHINE_FLAGS)
             NATIVE_COMMAND "${ASTIA_PORT_MACHINE_FLAGS}")
     list(APPEND _astia_port_target_flags ${_astia_port_machine_flags})
 endif ()
-list(APPEND _astia_port_target_flags "-m${ASTIA_PORT_ENDIAN}-endian")
+if (ASTIA_PORT_ENDIAN_FLAGS)
+    separate_arguments(_astia_port_endian_flags
+            NATIVE_COMMAND "${ASTIA_PORT_ENDIAN_FLAGS}")
+    list(APPEND _astia_port_target_flags ${_astia_port_endian_flags})
+endif ()
 string(JOIN " " _astia_port_target ${_astia_port_target_flags})
 
 string(APPEND CMAKE_C_FLAGS_INIT

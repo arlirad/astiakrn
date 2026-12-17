@@ -1,5 +1,6 @@
 #pragma once
 
+#include <astia/arch/timer_source.hpp>
 #include <astia/common.hpp>
 
 // Bounded EL1 physical timer and fixed-capacity deadline contract for the
@@ -267,6 +268,12 @@ namespace astia::arch::aarch64::timer {
 
     /// One CNTPCT step in nanoseconds, rounded up.
     u32 resolution_ns();
+
+    /// The AArch64 reference timer_source: the 64-bit CNTPCT counter at
+    /// CNTFRQ, armed through the EL1 physical compare register's event slot
+    /// (the periodic tick keeps its own deadline).  The descriptor is filled
+    /// on every call, so a later CNTFRQ read is always current.
+    timers::timer_source timer_source_descriptor();
 
     inline deadline_error schedule_deadline(u64 now_ms, u32 delay_ms,
                                             deadline_handler handler, void* context,

@@ -2,6 +2,7 @@
 # the FDT -> astia::boot::boot_info translation and the arch init steps are the
 # next step.
 add_library(boot_aarch64_virt STATIC
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp
         generic_boot.cpp
         boot_handoff.cpp
         early_boot.cpp
@@ -22,7 +23,7 @@ target_include_directories(boot_aarch64_virt PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64
 )
 
-target_link_libraries(boot_aarch64_virt PUBLIC libcore)
+target_link_libraries(boot_aarch64_virt PUBLIC libcore hw_serial)
 
 # The generic kernel links the scheduler into this image; the bring-up
 # self-test image does not, so the secondary entry only enters the scheduler
@@ -33,8 +34,10 @@ endif()
 
 # Bring-up self-test image: exception/FDT/GIC/timer/SMP/virtio self-checks.
 add_executable(astia_aarch64_bringup
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp
         exception.cpp
         fdt.cpp
+        freestanding_new.cpp
         kmain.cpp
         scheduler.cpp
         smp.cpp
@@ -48,7 +51,7 @@ target_include_directories(astia_aarch64_bringup PRIVATE
 )
 
 target_link_libraries(astia_aarch64_bringup PRIVATE arch_aarch64 libcore dbg
-        plat_aarch64_virt)
+        plat_aarch64_virt hw_serial)
 
 target_compile_options(astia_aarch64_bringup PRIVATE
         $<$<COMPILE_LANGUAGE:CXX>:-ffunction-sections>

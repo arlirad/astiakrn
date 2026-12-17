@@ -7,6 +7,32 @@ if (ARCH STREQUAL "x86_64")
     set(_astia_mod_arch_flags -mno-red-zone -mcmodel=large)
 elseif (ARCH STREQUAL "aarch64")
     set(_astia_mod_arch_flags -mno-outline-atomics)
+elseif (ARCH STREQUAL "ppc64")
+    # The resident module is compiled by a custom command, so it does not
+    # inherit the kernel toolchain flags: repeat the ppc64 target identity.
+    separate_arguments(_astia_mod_cpu_flags NATIVE_COMMAND "${ASTIA_CPU_FLAGS}")
+    set(_astia_mod_arch_flags
+            --target=${ASTIA_TRIPLE} ${_astia_mod_cpu_flags}
+            -nostdinc++ -isystem /usr/include/c++/16
+            -isystem /usr/include/c++/16/x86_64-pc-linux-gnu)
+elseif (ARCH STREQUAL "ppc")
+    # The module compile below invokes the compiler driver directly (no CMake
+    # target plumbing), so the ppc target identity must be spelled out.
+    separate_arguments(_astia_mod_cpu_flags NATIVE_COMMAND "${ASTIA_CPU_FLAGS}")
+    set(_astia_mod_arch_flags --target=${ASTIA_TRIPLE} ${_astia_mod_cpu_flags}
+            -m${ASTIA_ENDIAN}-endian)
+elseif (CMAKE_CXX_COMPILER MATCHES "clang")
+    # clang selects the target per invocation; the module custom command below
+    # bypasses CMake's compiler launcher, so pass the triple explicitly.
+    set(_astia_mod_arch_flags --target=${ASTIA_TRIPLE})
+endif ()
+
+# A port may need extra driver flags (for example the target CPU flags) that
+# are normally carried by CMAKE_CXX_FLAGS.
+if (ASTIA_PORT_MODULE_FLAGS)
+    separate_arguments(_astia_port_module_flags NATIVE_COMMAND
+            "${ASTIA_PORT_MODULE_FLAGS}")
+    set(_astia_mod_arch_flags ${_astia_mod_arch_flags} ${_astia_port_module_flags})
 endif ()
 
 set(ASTIA_DEVFS_MODULE_BLOB ${CMAKE_CURRENT_BINARY_DIR}/devfs_resident_blob.cpp)
@@ -17,18 +43,16 @@ set(ASTIA_DEVFS_MODULE_BLOB ${CMAKE_CURRENT_BINARY_DIR}/devfs_resident_blob.cpp)
 if(EXISTS "${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp")
     set(ASTIA_DEVFS_MODULE_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/devfs_resident.o)
 
-    # The module is kernel code: compile it for the port's target, not the
-    # host (a bare-metal triple otherwise produces a host-arch object).
-    separate_arguments(_astia_mod_target_flags NATIVE_COMMAND "${CMAKE_CXX_FLAGS}")
+    # A custom command passes each variable as one argument: split the flag
+    # string so the compiler sees the individual options.
+    separate_arguments(_astia_mod_cxx_flags NATIVE_COMMAND "${CMAKE_CXX_FLAGS}")
+
     add_custom_command(
             OUTPUT ${ASTIA_DEVFS_MODULE_OBJECT}
             COMMAND ${CMAKE_CXX_COMPILER}
-                    ${_astia_mod_target_flags}
-                    -std=c++20 -ffreestanding -fno-builtin -fno-pic -fno-pie
-                    -fno-exceptions -fno-rtti -fno-threadsafe-statics
-                    -fno-stack-protector -fno-omit-frame-pointer
+                    -std=c++20
+                    ${_astia_mod_cxx_flags}
                     ${_astia_mod_arch_flags}
-                    -fno-asynchronous-unwind-tables -fno-use-cxa-atexit
                     -Wall -Wextra -Werror -pedantic
                     -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
                     

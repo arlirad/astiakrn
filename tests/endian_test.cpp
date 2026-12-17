@@ -20,3 +20,35 @@ ASTIA_TEST(endian_unaligned_wire_load) {
 
     ASTIA_CHECK(astia::core::le<astia::u32>::load(bytes + 1) == 0x12345678u);
 }
+
+ASTIA_TEST(native_wire_matches_the_host_byte_order) {
+    const astia::u32 value = 0x12345678u;
+
+    astia::u8 stored[4]{};
+
+    astia::core::native<astia::u32>{value}.store(stored);
+
+    const auto* raw = reinterpret_cast<const astia::u8*>(&value);
+
+    for (astia::usz index = 0; index < sizeof value; ++index) {
+        ASTIA_CHECK(stored[index] == raw[index]);
+    }
+
+    ASTIA_CHECK(astia::core::native<astia::u32>::load(stored) == value);
+}
+
+ASTIA_TEST(native_wire_volatile_access) {
+    alignas(4) astia::u8 memory[4]{};
+    auto* reg = reinterpret_cast<volatile astia::core::native<astia::u32>*>(memory);
+
+    *reg = 0x11223344u;
+
+    ASTIA_CHECK(*reg == 0x11223344u);
+
+    const astia::u32 expected = 0x11223344u;
+    const auto*      raw      = reinterpret_cast<const astia::u8*>(&expected);
+
+    for (astia::usz index = 0; index < sizeof expected; ++index) {
+        ASTIA_CHECK(memory[index] == raw[index]);
+    }
+}

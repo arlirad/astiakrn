@@ -12,6 +12,13 @@ else()
 endif()
 include("${ASTIA_CMAKE_DIR}/AstiaCTest.cmake")
 
+# The test allocation shim deliberately returns null to exercise the kernel's
+# out-of-memory paths.  That violates operator new's nonnull contract on
+# purpose, so keep UBSan's nonnull-attribute check out of the shim (clang-18
+# does not honour the function attribute there).
+set_source_files_properties(support/freestanding_new.cpp PROPERTIES
+        COMPILE_OPTIONS "-fno-sanitize=nonnull-attribute")
+
 # Fixture images and helper programs are built by add_custom_command rather
 # than a compiler target, so CMake cannot see their include graph.  Route
 # every compile through the shared wrapper: it appends
@@ -325,12 +332,28 @@ astia_add_host_test(astia_uki_kernel_image_test uki_kernel_image_test.cpp
 astia_add_test_label(astia_uki_kernel_image_test "efi;uki;host;deterministic")
 astia_add_host_test(astia_aarch64_fdt_test aarch64_fdt_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/aarch64-virt/fdt.cpp
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/aarch64-virt/boot_handoff.cpp)
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/aarch64-virt/boot_handoff.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp)
 target_include_directories(astia_aarch64_fdt_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/aarch64-virt)
+astia_add_host_test(astia_fdt_walker_test fdt_walker_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/boot/fdt.cpp)
+astia_add_test_label(astia_fdt_walker_test "boot;fdt;host;deterministic")
+astia_add_host_test(astia_pl011_test pl011_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/hw/serial/pl011.cpp)
+target_include_directories(astia_pl011_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/hw)
+astia_add_test_label(astia_pl011_test "hw;serial;pl011;host;deterministic")
+astia_add_host_test(astia_timer_source_test timer_source_test.cpp)
+astia_add_test_label(astia_timer_source_test "arch;timer;host;deterministic")
 astia_add_host_test(astia_aarch64_page_map_test
         aarch64_page_map_test.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64/page_map.cpp)
+astia_add_host_test(astia_sparc_timer_test
+        sparc_timer_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc-sun4m/timer.cpp)
+target_include_directories(astia_sparc_timer_test PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/sparc-sun4m)
 target_include_directories(astia_aarch64_page_map_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64)
 target_compile_definitions(astia_aarch64_page_map_test PRIVATE ASTIA_HOST_TEST=1)
@@ -1900,6 +1923,17 @@ astia_add_arena_test(astia_string_test
         support/interrupts_host.cpp
 )
 
+# path_index scopes names by parent id: equal names under different
+# prefixes are different keys and must never match each other.
+astia_add_arena_test(astia_path_index_test
+        path_index_test.cpp
+        ${ASTIA_HEAP_SOURCES}
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/placement_new.cpp
+        support/arena.cpp
+        support/interrupts_host.cpp
+)
+
 # Path resolution uses heap-backed scratch so its frame fits the kernel's
 # 16 KiB boot/thread stacks even at PATH_MAX=4096.
 astia_add_arena_test(astia_path_service_test
@@ -2682,80 +2716,27 @@ if (ARCH STREQUAL "x86_64")
         # Prefer the standalone Clang sysroot so this image cannot silently
         # depend on the host compiler's headers or libgcc.
         find_program(ASTIA_CLANG clang)
-        astia_add_compile_command(${_fix_dir}/crt0.o
-                COMMAND ${CMAKE_C_COMPILER} -c -ffreestanding -fPIE -fno-builtin
-                -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone
-                -o ${_fix_dir}/crt0.o ${CMAKE_CURRENT_SOURCE_DIR}/crt0.S
-                DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/crt0.S
-                COMMENT "Compiling userspace CRT0 fixture")
-        add_custom_target(astia_userspace_crt0
-                DEPENDS ${_fix_dir}/crt0.o)
         if (ASTIA_CROSS_USERSPACE AND ASTIA_CLANG)
             set(_cross_dir ${_fix_dir}/clang)
-            set(_cross_libc_sources ${_astia_libc_abs_sources})
-            file(GLOB _cross_abi_headers CONFIGURE_DEPENDS
-                    ${ASTIA_KERNEL_SOURCE_DIR}/include/astia/api/*.h)
-            file(GLOB_RECURSE _cross_libc_headers CONFIGURE_DEPENDS
-                    ${ASTIA_KERNEL_SOURCE_DIR}/../libc/include/*.h
-                    ${ASTIA_KERNEL_SOURCE_DIR}/../libc/src/*.h
-                    ${ASTIA_KERNEL_SOURCE_DIR}/../libc/src/*.inc)
-            add_custom_command(
-                    OUTPUT ${_cross_dir}/image/init_libc
-                    BYPRODUCTS ${_cross_dir}/image/libc.so
-                    COMMAND ${CMAKE_COMMAND} -E env
-                    ASTIA_CROSS_BUILD=${_cross_dir}
-                    ASTIA_SYSROOT=${_cross_dir}/sysroot
-                    CLANG=${ASTIA_CLANG}
-                    ${ASTIA_KERNEL_SOURCE_DIR}/../toolchain/build-init-libc.sh
-                    DEPENDS
-                    ${ASTIA_KERNEL_SOURCE_DIR}/../toolchain/build-init-libc.sh
-                    ${ASTIA_KERNEL_SOURCE_DIR}/../toolchain/astia-x86_64-clang.cmake
-                    ${CMAKE_CURRENT_SOURCE_DIR}/crt0.S
-                    ${CMAKE_CURRENT_SOURCE_DIR}/init_libc.c
-                    ${_cross_libc_sources}
-                    ${ASTIA_KERNEL_SOURCE_DIR}/../libc/CMakeLists.txt
-                    ${_cross_abi_headers}
-                    ${_cross_libc_headers}
-                    COMMENT "Cross-building libc-backed userspace image init_libc"
-            )
-            add_custom_target(astia_cross_libc_fixture
-                    DEPENDS ${_cross_dir}/image/init_libc)
             set(_libc_shared_target astia_cross_libc_fixture)
             set(_init_libc_image ${_cross_dir}/image/init_libc)
+            set(_init_libc_target astia_cross_libc_fixture)
             set(_libc_shared_so ${_cross_dir}/image/libc.so)
         else ()
-            astia_add_compile_command(${_fix_dir}/init_libc_main.o
-                    COMMAND ${CMAKE_C_COMPILER} -c -fPIE -ffreestanding
-                    -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone
-                    -fno-builtin -I${ASTIA_KERNEL_SOURCE_DIR}/include -I${ASTIA_KERNEL_SOURCE_DIR}/include/arch/${ARCH}
-                    -I${ASTIA_KERNEL_SOURCE_DIR}/../libc/include
-                    -o ${_fix_dir}/init_libc_main.o
-                    ${CMAKE_CURRENT_SOURCE_DIR}/init_libc.c
-                    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/init_libc.c
-                    COMMENT "Compiling libc-backed userspace image init_libc")
-            add_custom_command(
-                    OUTPUT ${_fix_dir}/init_libc
-                    COMMAND ${CMAKE_C_COMPILER} -nostdlib -pie -Wl,-e,_start
-                    -Wl,--dynamic-linker=/lib/ld.astia.so
-                    -Wl,-rpath-link,${_fix_dir} -lgcc
-                    -o ${_fix_dir}/init_libc ${_fix_dir}/crt0.o
-                    ${_fix_dir}/init_libc_main.o ${_libc_shared_so}
-                    DEPENDS ${_fix_dir}/crt0.o ${_fix_dir}/init_libc_main.o
-                    ${CMAKE_CURRENT_SOURCE_DIR}/crt0.S
-                    ${CMAKE_CURRENT_SOURCE_DIR}/init_libc.c
-                    astia_userspace_libc_shared
-                    COMMENT "Linking libc-backed userspace image init_libc"
-            )
-            add_custom_target(astia_init_libc
-                    DEPENDS ${_fix_dir}/init_libc)
             set(_libc_shared_target astia_userspace_libc_shared)
             set(_init_libc_image ${_fix_dir}/init_libc)
+            set(_init_libc_target astia_init_libc)
         endif ()
 
-    # The initrd recipes copy this artifact into their staging trees, so they
-    # must depend on the generated file: a custom target in DEPENDS is only an
-    # order-only dependency and leaves the archive stale after a rebuild.
-    set(_init_libc_dep ${_init_libc_image})
+        # The ring-3 fixture commands live in their own subdirectory.  A custom
+        # command OUTPUT is copied into every consumer target in the SAME
+        # directory, and the Unix Makefiles generator drives each target with
+        # its own recursive make, so parallel builds linked init_libc
+        # concurrently (astiakrn#397).  Consumers keep the file in DEPENDS for
+        # timestamp tracking and add the producing target for ordering.
+        add_subdirectory(crt)
+        add_subdirectory(userspace)
+        set(_init_libc_dep ${_init_libc_image} ${_init_libc_target})
 
     # The exec long-path test runs a fixture from an absolute path well past
     # the old 256-byte staging buffer.  Two 130-byte components keep the path
@@ -3184,7 +3165,7 @@ if (ARCH STREQUAL "x86_64")
                 FLAGS -nostdlib -pie -Wl,-e,_start
                 -Wl,--dynamic-linker=/lib/ld.astia.so
                 -Wl,-rpath-link,${_fix_dir} -lgcc
-                DEPENDS ${_init_libc_dep} ${_libc_shared_target}
+                DEPENDS ${_init_libc_dep} ${_libc_shared_target} astia_userspace_crt0
                 COMMENT "Linking dyn_libc")
 
         set(_boot_fixture_artifacts
@@ -3363,7 +3344,15 @@ if (ARCH STREQUAL "x86_64")
         )
         # Cpio images are test inputs, not sources of any target, so build them as
         # part of the default build to guarantee they exist before ctest runs.
-        add_custom_target(astia_boot_initrd ALL DEPENDS ${_fix_dir}/boot_initrd.cpio)
+        # One target owns all three archives: a custom command OUTPUT listed in
+        # several independent targets gets its rule copied into each
+        # build.make, and parallel recursive makes then pack or compress the
+        # same file concurrently (astiakrn#409).  The gzip/zstd names stay as
+        # aliases because the initrd rebuild guard builds them.
+        add_custom_target(astia_boot_initrd ALL
+                DEPENDS ${_fix_dir}/boot_initrd.cpio
+                ${_fix_dir}/boot_initrd.cpio.gz
+                ${_fix_dir}/boot_initrd.cpio.zst)
 
         add_custom_command(
                 OUTPUT ${_fix_dir}/boot_initrd.cpio.gz
@@ -3373,8 +3362,7 @@ if (ARCH STREQUAL "x86_64")
                 DEPENDS ${_fix_dir}/boot_initrd.cpio
                 ${CMAKE_CURRENT_SOURCE_DIR}/compress_initrd.sh
                 COMMENT "Compressing boot initrd with gzip")
-        add_custom_target(astia_boot_initrd_gzip ALL
-                DEPENDS ${_fix_dir}/boot_initrd.cpio.gz)
+        add_custom_target(astia_boot_initrd_gzip DEPENDS astia_boot_initrd)
 
         add_custom_command(
                 OUTPUT ${_fix_dir}/boot_initrd.cpio.zst
@@ -3384,8 +3372,7 @@ if (ARCH STREQUAL "x86_64")
                 DEPENDS ${_fix_dir}/boot_initrd.cpio
                 ${CMAKE_CURRENT_SOURCE_DIR}/compress_initrd.sh
                 COMMENT "Compressing boot initrd with zstd")
-        add_custom_target(astia_boot_initrd_zstd ALL
-                DEPENDS ${_fix_dir}/boot_initrd.cpio.zst)
+        add_custom_target(astia_boot_initrd_zstd DEPENDS astia_boot_initrd)
 
         add_custom_command(
                 OUTPUT ${_fix_dir}/module_missing_dependency.km
@@ -3707,7 +3694,7 @@ if (ARCH STREQUAL "x86_64")
                 lib/libc.so lib/ld.astia.so
                 DEPENDS ${_fix_dir}/native_init ${_fix_dir}/native_daemond
                 ${_fix_dir}/native_daemondctl ${_fix_dir}/native_ps
-                ${_init_libc_dep} ${_fix_dir}/boot_initrd.cpio
+                ${_init_libc_dep} astia_boot_initrd
                 ${_libc_shared_target} astia_userspace_libc_shared
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                 COMMENT "Packing native init/daemond initrd")
@@ -3754,7 +3741,7 @@ if (ARCH STREQUAL "x86_64")
                 lib/libc.so lib/ld.astia.so
                 DEPENDS ${_fix_dir}/native_init ${_fix_dir}/native_daemond
                 ${_fix_dir}/native_true
-                ${_init_libc_dep} ${_fix_dir}/boot_initrd.cpio
+                ${_init_libc_dep} astia_boot_initrd
                 ${_libc_shared_target} astia_userspace_libc_shared
                 ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/tests/units/service/true.yaml
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
@@ -3800,7 +3787,7 @@ if (ARCH STREQUAL "x86_64")
                 lib/libc.so lib/ld.astia.so
                 DEPENDS ${_fix_dir}/native_init ${_fix_dir}/native_daemond
                 ${_fix_dir}/native_daemondctl ${_fix_dir}/native_stop_client
-                ${_init_libc_dep} ${_fix_dir}/boot_initrd.cpio
+                ${_init_libc_dep} astia_boot_initrd
                 ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/tests/units/escalation/stop-client.yaml
                 ${_libc_shared_target} astia_userspace_libc_shared
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
@@ -3842,7 +3829,7 @@ if (ARCH STREQUAL "x86_64")
                 lib/libc.so lib/ld.astia.so
                 DEPENDS ${_fix_dir}/native_init ${_fix_dir}/native_daemond
                 ${_fix_dir}/native_daemondctl ${_fix_dir}/native_ps
-                ${_init_libc_dep} ${_fix_dir}/boot_initrd.cpio
+                ${_init_libc_dep} astia_boot_initrd
                 ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/tests/units/failure/malformed.yaml
                 ${_libc_shared_target} astia_userspace_libc_shared
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
@@ -3890,7 +3877,7 @@ if (ARCH STREQUAL "x86_64")
                 lib/libc.so lib/ld.astia.so
                 DEPENDS ${_fix_dir}/native_init ${_fix_dir}/native_daemond
                 ${_fix_dir}/native_daemondctl ${_fix_dir}/native_ps
-                ${_init_libc_dep} ${_fix_dir}/boot_initrd.cpio
+                ${_init_libc_dep} astia_boot_initrd
                 ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/tests/units/visibility/ps.yaml
                 ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/tests/units/visibility/daemonctl.yaml
                 ${_libc_shared_target} astia_userspace_libc_shared
@@ -3934,7 +3921,7 @@ if (ARCH STREQUAL "x86_64")
                 lib/libc.so lib/ld.astia.so
                 DEPENDS ${_fix_dir}/native_init ${_fix_dir}/native_daemond
                 ${_fix_dir}/native_daemondctl
-                ${_init_libc_dep} ${_fix_dir}/boot_initrd.cpio
+                ${_init_libc_dep} astia_boot_initrd
                 ${_libc_shared_target} astia_userspace_libc_shared
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                 COMMENT "Packing native daemond missing-rc initrd")
@@ -3969,7 +3956,7 @@ if (ARCH STREQUAL "x86_64")
                 sbin/init
                 lib/libc.so lib/ld.astia.so
                 DEPENDS ${_fix_dir}/native_init
-                ${_init_libc_dep} ${_fix_dir}/boot_initrd.cpio
+                ${_init_libc_dep} astia_boot_initrd
                 ${_libc_shared_target} astia_userspace_libc_shared
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                 COMMENT "Packing native init launch-failure initrd")

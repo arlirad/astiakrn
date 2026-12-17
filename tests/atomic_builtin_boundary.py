@@ -34,6 +34,10 @@ def configure(root):
             # The 32-bit x86 runtime implements the generic __atomic_* ABI
             # entry points the compiler lowers to.
             ("kernel/src/arch/i686/support.cpp", "kernel", ".cpp"),
+            # The RV32 64-bit atomic runtime is implemented on top of the
+            # compiler's __atomic builtins.
+            ("kernel/src/arch/riscv32/atomic64.cpp", "kernel", ".cpp"),
+            ("kernel/src/arch/ppc/runtime.cpp", "kernel", ".cpp"),
         )
         OUT_OF_SCOPE_ALLOWLIST = (
             ("kernel/include/astia/api/aio.h", "kernel", ".h"),
@@ -49,6 +53,10 @@ def configure(root):
             # The 32-bit x86 runtime implements the generic __atomic_* ABI
             # entry points the compiler lowers to.
             ("src/arch/i686/support.cpp", "src", ".cpp"),
+            # The RV32 64-bit atomic runtime is implemented on top of the
+            # compiler's __atomic builtins.
+            ("src/arch/riscv32/atomic64.cpp", "src", ".cpp"),
+            ("src/arch/ppc/runtime.cpp", "src", ".cpp"),
         )
         OUT_OF_SCOPE_ALLOWLIST = (
             ("include/astia/api/aio.h", "include", ".h"),
@@ -169,6 +177,8 @@ def self_test():
         write_fixture(root, "kernel/include/astia/api/aio.h")
         write_fixture(root, "kernel/src/arch/i686/support.cpp")
         write_fixture(root, "kernel/tests/init_libc.c")
+        write_fixture(root, "kernel/src/arch/riscv32/atomic64.cpp")
+        write_fixture(root, "kernel/src/arch/ppc/runtime.cpp")
         write_fixture(root, "libc/src/process/pthread.c")
         write_fixture(root, "libc/src/process/semaphore.c")
         (root / "user" / "gnulib").mkdir(parents=True)
