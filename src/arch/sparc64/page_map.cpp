@@ -20,7 +20,7 @@ namespace astia::arch {
     namespace mmu = astia::arch::sparc64::mmu;
 
     namespace {
-        constexpr u32 map_capacity   = 8;
+        constexpr u32 map_capacity = 8;
         // The heap maps 32 MiB (4096 8 KiB pages) plus the image and
         // device windows, so the software record needs thousands of entries.
         constexpr u32 entry_capacity = 8192;
@@ -79,7 +79,7 @@ namespace astia::arch {
 
             entry& added = state.entries[state.count++];
 
-            added        = entry{virt, 0, page_flags::none, 0};
+            added = entry{virt, 0, page_flags::none, 0};
 
             return &added;
         }
@@ -150,12 +150,17 @@ namespace astia::arch {
             if (states[index].used)
                 continue;
 
-            states[index]      = map_state{};
-            states[index].used = true;
+            // Clear field by field: assigning a map_state{} temporary would
+            // copy the whole entry array through the stack, which cannot hold
+            // it.  count = 0 makes the stale entries unreachable.
+            states[index].active = false;
+            states[index].count  = 0;
+            states[index].used   = true;
 
             if (parent != nullptr) {
                 if (const map_state* source = state_of(parent->_root)) {
-                    for (u32 entry_index = 0; entry_index < source->count; ++entry_index) {
+                    for (u32 entry_index = 0; entry_index < source->count;
+                         ++entry_index) {
                         states[index].entries[entry_index] = source->entries[entry_index];
                     }
 
