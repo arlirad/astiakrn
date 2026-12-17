@@ -40,6 +40,13 @@ namespace astia::arch {
             bool  active = false;
             u32   count  = 0;
             entry entries[entry_capacity]{};
+
+            // The entry array is far larger than the early stack: copying a
+            // map_state by value would underflow it.  Deleting the copies
+            // makes that a compile error instead of a runtime trap.
+            map_state()                            = default;
+            map_state(const map_state&)            = delete;
+            map_state& operator=(const map_state&) = delete;
         };
 
         map_state states[map_capacity];
