@@ -2,6 +2,18 @@
 
 #include <astia/elf.hpp>
 
+// Port selection for the ELF loader.  Normally the compiler's target macros
+// pick the port, but host tests build the shipping loader sources for a port
+// other than the one they run on: ASTIA_ELF_TEST_RISCV32 selects the RISC-V32
+// port on an x86_64 host so the shared RISC-V relocation code is testable.
+#if defined(ASTIA_ELF_TEST_RISCV32)
+#define ASTIA_ELF_RISCV 1
+#define ASTIA_ELF_RISCV_XLEN 32
+#elif defined(__riscv)
+#define ASTIA_ELF_RISCV 1
+#define ASTIA_ELF_RISCV_XLEN __riscv_xlen
+#endif
+
 namespace astia::elf::loader::detail {
     using u8  = astia::u8;
     using u16 = astia::u16;
@@ -39,9 +51,10 @@ namespace astia::elf::loader::detail {
     inline constexpr u8  elfclass_native   = elfclass64;
     inline constexpr u32 r_native_none     = 0;    // R_AARCH64_NONE
     inline constexpr u32 r_native_relative = 1027; // R_AARCH64_RELATIVE
-#elif defined(__riscv)
-    inline constexpr u16 em_native         = em_riscv;
-    inline constexpr u8  elfclass_native   = __riscv_xlen == 32 ? elfclass32 : elfclass64;
+#elif defined(ASTIA_ELF_RISCV)
+    inline constexpr u16 em_native = em_riscv;
+    inline constexpr u8  elfclass_native =
+        ASTIA_ELF_RISCV_XLEN == 32 ? elfclass32 : elfclass64;
     inline constexpr u32 r_native_none     = 0; // R_RISCV_NONE
     inline constexpr u32 r_native_relative = 3; // R_RISCV_RELATIVE
 #elif defined(__powerpc64__)
@@ -340,7 +353,7 @@ namespace astia::elf::loader::detail {
     using elf_rel  = elf32_rel;
     using elf_rela = elf32_rel;
     using elf_dyn  = elf32_dyn;
-#elif defined(__riscv) && __riscv_xlen == 32
+#elif defined(ASTIA_ELF_RISCV) && ASTIA_ELF_RISCV_XLEN == 32
     using elf_ehdr = elf32_ehdr;
     using elf_phdr = elf32_phdr;
     using elf_shdr = elf32_shdr;
@@ -378,7 +391,8 @@ namespace astia::elf::loader::detail {
         return other & 0x03;
     }
 
-#if defined(__arm__) || defined(__i386__) || (defined(__riscv) && __riscv_xlen == 32)
+#if defined(__arm__) || defined(__i386__) || \
+    (defined(ASTIA_ELF_RISCV) && ASTIA_ELF_RISCV_XLEN == 32)
     // ELF32 r_info packs the symbol in the high 24 bits and the type in the
     // low 8.  RISC-V 32-bit uses the same split as ARM even though its
     // relocation types are RELA-based.
@@ -533,7 +547,8 @@ namespace astia::elf::loader::detail {
         }
     }
 
-#if defined(__arm__) || defined(__i386__) || (defined(__riscv) && __riscv_xlen == 32)
+#if defined(__arm__) || defined(__i386__) || \
+    (defined(ASTIA_ELF_RISCV) && ASTIA_ELF_RISCV_XLEN == 32)
     inline u64 elf_pointer(const u8* source) {
         return read_u32_bytes(source);
     }
