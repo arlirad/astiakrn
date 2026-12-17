@@ -13,7 +13,20 @@ namespace astia::arch {
         /// context.  The kernel never uses it; it belongs to the user thread
         /// and must follow the context across a switch.
         u32 tpidr = 0;
+        /// The banked USR/SYS sp and lr while this thread is switched out.
+        /// The exception frame cannot carry them (they are banked, not part
+        /// of the shared register file), so an IRQ that preempts user mode
+        /// and reschedules must stash them here and install them again on
+        /// resume: every path back to user mode has to set the bank itself.
+        u32 user_sp = 0;
+        u32 user_lr = 0;
     };
+
+    /// Save/install the banked USR sp/lr around a context switch taken from
+    /// supervisor mode (the IRQ exit path).  The SVC path writes the bank
+    /// from its syscall image instead, so it does not use these.
+    void context_save_user_bank(context* value);
+    void context_restore_user_bank(context* value);
 } // namespace astia::arch
 
 namespace astia::arch::armv7 {
