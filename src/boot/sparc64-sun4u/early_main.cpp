@@ -5,29 +5,29 @@
 #include "serial.hpp"
 #include "timer.hpp"
 
-extern "C" astia::u64 handoff_regs[8];
-extern "C" char       astia_sparc64_trap_table[];
-extern "C" char       astia_sparc64_miss_handlers_start[];
-extern "C" char       astia_sparc64_miss_handlers_end[];
-extern "C" void       astia_sparc64_adopt_windows();
-extern "C" char       early_stack_bottom[];
-extern "C" char       early_stack_top[];
-extern "C" char       trap_stack_bottom[];
-extern "C" char       trap_stack_top[];
-extern "C" char       trap_frame_storage[];
-extern "C" void       astia_sparc64_trap_dispatch();
-extern "C" char       __image_end[];
-extern "C" char       __text_end[];
-extern "C" char       __rodata_start[];
-extern "C" char       __kernel_symbol_table_start[];
-extern "C" char       __data_start[];
-extern "C" char       __bss_start[];
-extern "C" astia::u64 timer_ticks;
-extern "C" astia::u64 timer_interval;
-extern "C" astia::u64 bad_trap_count;
-extern "C" astia::u64 window_spill_count;
-extern "C" astia::u64 window_fill_count;
-extern "C" astia::u64 firmware_tba;
+extern "C" astia::u64          handoff_regs[8];
+extern "C" char                astia_sparc64_trap_table[];
+extern "C" char                astia_sparc64_miss_handlers_start[];
+extern "C" char                astia_sparc64_miss_handlers_end[];
+extern "C" void                astia_sparc64_adopt_windows();
+extern "C" char                early_stack_bottom[];
+extern "C" char                early_stack_top[];
+extern "C" char                trap_stack_bottom[];
+extern "C" char                trap_stack_top[];
+extern "C" char                trap_frame_storage[];
+extern "C" void                astia_sparc64_trap_dispatch();
+extern "C" char                __image_end[];
+extern "C" char                __text_end[];
+extern "C" char                __rodata_start[];
+extern "C" char                __kernel_symbol_table_start[];
+extern "C" char                __data_start[];
+extern "C" char                __bss_start[];
+extern "C" volatile astia::u64 timer_ticks;
+extern "C" volatile astia::u64 timer_interval;
+extern "C" volatile astia::u64 bad_trap_count;
+extern "C" volatile astia::u64 window_spill_count;
+extern "C" volatile astia::u64 window_fill_count;
+extern "C" volatile astia::u64 firmware_tba;
 
 namespace {
     using namespace astia::plat::sparc64_sun4u;

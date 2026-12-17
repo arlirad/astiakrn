@@ -1,6 +1,7 @@
 #include "mmu.hpp"
 
 #include "board.hpp"
+#include "tsb_defs.h"
 
 namespace astia::arch::sparc64::mmu {
     namespace {
@@ -29,11 +30,11 @@ namespace astia::arch::sparc64::mmu {
         // direct-mapped TSB of `tsb_entries` 16-byte TTEs (tag at +0, data at
         // +8); way 1 lives one TSB-register-size above way 0 and the miss
         // handlers check it after a way-0 tag mismatch.
-        constexpr astia::u32 tsb_entries    = 2048;
-        constexpr astia::u32 tsb_ways       = 2;
-        constexpr astia::u64 tsb_way_bytes  = tsb_entries * 16;
+        constexpr astia::u32 tsb_entries    = TSB_ENTRIES;
+        constexpr astia::u32 tsb_ways       = TSB_WAYS;
+        constexpr astia::u64 tsb_way_bytes  = TSB_WAY_BYTES;
         constexpr astia::u64 tsb_bytes      = tsb_way_bytes * tsb_ways;
-        constexpr astia::u64 tsb_size_field = 2; // 512 << 2 == 2048 entries
+        constexpr astia::u64 tsb_size_field = TSB_SIZE_FIELD;
         constexpr astia::u64 context_shift  = 48;
         constexpr astia::u64 context_mask   = 0x1fff;
 
