@@ -146,6 +146,14 @@ namespace astia::arch {
             if (physical == 0 || !astia::mm::kernel_frames().initialized())
                 return;
 
+            // A released frame may be handed out again: clear its tracking
+            // bits or the next allocation reports a false double use.
+            for (u32 page = 0; page < pages; ++page) {
+                const u32 index = static_cast<u32>((physical + page * 4096) / 4096);
+                if (index < tracked_frames)
+                    tracked_bitmap[index / 64] &= ~(1ull << (index % 64));
+            }
+
             auto* entry = static_cast<map_entry*>(context);
 
             if (entry != nullptr && entry->root_frame == physical &&
@@ -248,8 +256,10 @@ namespace astia::arch {
         void invalidate_page(u64 address, u32 asid) {
             const u64 saved_hi = cp0::read_entry_hi();
 
-            cp0::write_entry_hi(static_cast<u32>(address & ~(mips::page_size - 1)) |
-                                (asid & cp0::entry_hi_asid_mask));
+            // Keep the full (sign-extended) VPN2: truncating to 32 bits makes
+            // tlbp miss every KSEG2 entry installed by the refill.
+            cp0::write_entry_hi((address & ~static_cast<u64>(mips::page_size - 1)) |
+                                static_cast<u64>(asid & cp0::entry_hi_asid_mask));
             cp0::tlb_probe();
             cp0::ehb();
 
