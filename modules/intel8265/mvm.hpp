@@ -121,10 +121,14 @@ namespace astia::intel8265 {
      * the sequence; the interface sequence beyond it is captured but not yet
      * replayed.
      *
+     * State: the runtime image boots cold and the FW answers TX_ANT,
+     * PHY_CONFIGURATION and MCC_UPDATE host commands.
+     *
      * Remaining hardware blockers:
-     *  - the SCD command queue stops after at most two fetched TFDs, even
-     *    though every comparable register matches a healthy iwlwifi run and a
-     *    full queue restart does not revive it;
+     *  - the SCD command queue stops after at most two fetched TFDs.  The
+     *    FW's last handled command is PHY_CONFIGURATION with no error
+     *    recorded, every comparable register matches a healthy iwlwifi run,
+     *    and a full queue restart does not revive it;
      *  - a warm restart of a running uCode never releases the CPU again, so
      *    init and runtime cannot be chained in one boot (parked);
      *  - PCIe FLR is not advertised, and iwlwifi register ground truth needs
