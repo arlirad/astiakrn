@@ -331,6 +331,88 @@ namespace astia::arch {
         cr   = image.raw_.cr;
     }
 
+    // ---- System call vector glue ----------------------------------------
+
+    /// Register image saved by ppc_vector_8 in vectors.S.  The offsets are
+    /// mirrored by the SYSCALL_* constants there.  `link` is the ABI linkage
+    /// area a callee writes into (back chain and its caller's LR save), so
+    /// the frame's own fields start after it.
+    struct ppc_syscall_frame {
+        u32 link[2]; ///< 0 back chain, 4 callee LR save.
+        u32 sp;
+        u32 nr;
+        u32 srr0;
+        u32 srr1;
+        u32 cr;
+        u32 lr;
+        u32 args[6];    ///< r3..r8.
+        u32 callee[10]; ///< r14..r23.
+    };
+
+    static_assert(sizeof(ppc_syscall_frame) == 96);
+    static_assert(__builtin_offsetof(ppc_syscall_frame, sp) == 8);
+    static_assert(__builtin_offsetof(ppc_syscall_frame, nr) == 12);
+    static_assert(__builtin_offsetof(ppc_syscall_frame, srr0) == 16);
+    static_assert(__builtin_offsetof(ppc_syscall_frame, srr1) == 20);
+    static_assert(__builtin_offsetof(ppc_syscall_frame, cr) == 24);
+    static_assert(__builtin_offsetof(ppc_syscall_frame, lr) == 28);
+    static_assert(__builtin_offsetof(ppc_syscall_frame, args) == 32);
+    static_assert(__builtin_offsetof(ppc_syscall_frame, callee) == 56);
+
+    extern "C" i64 astia_syscall_dispatch(u64 nr, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4,
+                                          u64 a5, syscall_return* image)
+        __attribute__((weak));
+    extern "C" void astia_reschedule_if_needed() __attribute__((weak));
+
+    extern "C" void ppc_syscall_entry(ppc_syscall_frame* frame) {
+        if (frame == nullptr)
+            return;
+
+        u64 args[6]    = {frame->args[0], frame->args[1], frame->args[2],
+                          frame->args[3], frame->args[4], frame->args[5]};
+        u64 callee[10] = {frame->callee[0], frame->callee[1], frame->callee[2],
+                          frame->callee[3], frame->callee[4], frame->callee[5],
+                          frame->callee[6], frame->callee[7], frame->callee[8],
+                          frame->callee[9]};
+
+        u64 srr0 = frame->srr0;
+        u64 srr1 = frame->srr1;
+        u64 sp   = frame->sp;
+        u64 lr   = frame->lr;
+        u64 cr   = frame->cr;
+
+        syscall_return image{};
+
+        syscall_entry_capture(image, args, srr0, srr1, sp, callee, lr, cr);
+
+        const i64 result =
+            astia_syscall_dispatch == nullptr
+                ? static_cast<i64>(-38) // -ENOSYS: no syscall layer in this image
+                : astia_syscall_dispatch(frame->nr, args[0], args[1], args[2], args[3],
+                                         args[4], args[5], &image);
+
+        // A blocking syscall may have asked for a reschedule while it ran.
+        // Switch only at this boundary, never inside interrupt dispatch.
+        if (astia_reschedule_if_needed != nullptr)
+            astia_reschedule_if_needed();
+
+        syscall_entry_return(image, args, srr0, srr1, sp, callee, lr, cr, result);
+
+        for (u32 index = 0; index < 6; ++index) {
+            frame->args[index] = static_cast<u32>(args[index]);
+        }
+
+        for (u32 index = 0; index < 10; ++index) {
+            frame->callee[index] = static_cast<u32>(callee[index]);
+        }
+
+        frame->srr0 = static_cast<u32>(srr0);
+        frame->srr1 = static_cast<u32>(srr1);
+        frame->sp   = static_cast<u32>(sp);
+        frame->lr   = static_cast<u32>(lr);
+        frame->cr   = static_cast<u32>(cr);
+    }
+
     // ---- Entropy ---------------------------------------------------------
 
     u32 hardware_random(u64*, u32) {
