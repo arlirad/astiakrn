@@ -6,12 +6,26 @@
 // pick the port, but host tests build the shipping loader sources for a port
 // other than the one they run on: ASTIA_ELF_TEST_RISCV32 selects the RISC-V32
 // port on an x86_64 host so the shared RISC-V relocation code is testable.
+// ASTIA_ELF_TEST_MIPS32 and ASTIA_ELF_TEST_SPARC32 do the same for the MIPS
+// O32 and SPARC V8 ports.
 #if defined(ASTIA_ELF_TEST_RISCV32)
 #define ASTIA_ELF_RISCV 1
 #define ASTIA_ELF_RISCV_XLEN 32
+#elif defined(ASTIA_ELF_TEST_MIPS32)
+#define ASTIA_ELF_MIPS 1
+#define ASTIA_ELF_MIPS_XLEN 32
+#elif defined(ASTIA_ELF_TEST_SPARC32)
+#define ASTIA_ELF_SPARC 1
+#define ASTIA_ELF_SPARC_XLEN 32
 #elif defined(__riscv)
 #define ASTIA_ELF_RISCV 1
 #define ASTIA_ELF_RISCV_XLEN __riscv_xlen
+#elif defined(__mips__) && !defined(__mips64)
+#define ASTIA_ELF_MIPS 1
+#define ASTIA_ELF_MIPS_XLEN 32
+#elif defined(__sparc__) && !defined(__sparc_v9__) && !defined(__arch64__)
+#define ASTIA_ELF_SPARC 1
+#define ASTIA_ELF_SPARC_XLEN 32
 #endif
 
 namespace astia::elf::loader::detail {
@@ -33,7 +47,9 @@ namespace astia::elf::loader::detail {
     inline constexpr u16 et_rel     = 1;
     inline constexpr u16 et_exec    = 2;
     inline constexpr u16 et_dyn     = 3;
+    inline constexpr u16 em_sparc   = 2;
     inline constexpr u16 em_i386    = 3;
+    inline constexpr u16 em_mips    = 8;
     inline constexpr u16 em_arm     = 40;
     inline constexpr u16 em_x86_64  = 62;
     inline constexpr u16 em_aarch64 = 183;
@@ -57,6 +73,18 @@ namespace astia::elf::loader::detail {
         ASTIA_ELF_RISCV_XLEN == 32 ? elfclass32 : elfclass64;
     inline constexpr u32 r_native_none     = 0; // R_RISCV_NONE
     inline constexpr u32 r_native_relative = 3; // R_RISCV_RELATIVE
+#elif defined(ASTIA_ELF_MIPS)
+    inline constexpr u16 em_native = em_mips;
+    inline constexpr u8  elfclass_native =
+        ASTIA_ELF_MIPS_XLEN == 32 ? elfclass32 : elfclass64;
+    inline constexpr u32 r_native_none     = 0; // R_MIPS_NONE
+    inline constexpr u32 r_native_relative = 3; // R_MIPS_REL32
+#elif defined(ASTIA_ELF_SPARC)
+    inline constexpr u16 em_native = em_sparc;
+    inline constexpr u8  elfclass_native =
+        ASTIA_ELF_SPARC_XLEN == 32 ? elfclass32 : elfclass64;
+    inline constexpr u32 r_native_none     = 0;  // R_SPARC_NONE
+    inline constexpr u32 r_native_relative = 22; // R_SPARC_RELATIVE
 #elif defined(__powerpc64__)
     inline constexpr u16 em_native         = em_ppc64;
     inline constexpr u8  elfclass_native   = elfclass64;
@@ -172,6 +200,23 @@ namespace astia::elf::loader::detail {
     inline constexpr u32 r_riscv_rvc_jump     = 45;
     inline constexpr u32 r_riscv_relax        = 51;
     inline constexpr u32 r_riscv_32_pcrel     = 57;
+
+    // MIPS O32 relocation types (ELF for the MIPS Architecture).
+    inline constexpr u32 r_mips_none    = 0;
+    inline constexpr u32 r_mips_16      = 1;
+    inline constexpr u32 r_mips_32      = 2;
+    inline constexpr u32 r_mips_rel32   = 3;
+    inline constexpr u32 r_mips_26      = 4;
+    inline constexpr u32 r_mips_hi16    = 5;
+    inline constexpr u32 r_mips_lo16    = 6;
+    inline constexpr u32 r_mips_gprel16 = 7;
+
+    // SPARC V8 relocation types (SPARC ELF ABI).
+    inline constexpr u32 r_sparc_none    = 0;
+    inline constexpr u32 r_sparc_32      = 3;
+    inline constexpr u32 r_sparc_wdisp30 = 7;
+    inline constexpr u32 r_sparc_hi22    = 9;
+    inline constexpr u32 r_sparc_lo10    = 12;
 
     // 32-bit PowerPC ELF relocation types (PowerPC ELF ABI, R_PPC_*).
     inline constexpr u32 r_ppc_none           = 0;
@@ -344,7 +389,8 @@ namespace astia::elf::loader::detail {
     // Native ELF view: 32-bit targets use the short structures above, the
     // 64-bit ones the long structures.  The field names match, so consumers
     // read offsets, sizes and values through u64 without caring.  ARM's 32-bit
-    // ABI is REL-only; RISC-V 32-bit modules use RELA.
+    // ABI is REL-only; RISC-V, MIPS O32 and SPARC V8 32-bit modules may use
+    // REL (MIPS, ARM) or RELA.
 #if defined(__arm__)
     using elf_ehdr = elf32_ehdr;
     using elf_phdr = elf32_phdr;
@@ -353,7 +399,9 @@ namespace astia::elf::loader::detail {
     using elf_rel  = elf32_rel;
     using elf_rela = elf32_rel;
     using elf_dyn  = elf32_dyn;
-#elif defined(ASTIA_ELF_RISCV) && ASTIA_ELF_RISCV_XLEN == 32
+#elif (defined(ASTIA_ELF_RISCV) && ASTIA_ELF_RISCV_XLEN == 32) || \
+    (defined(ASTIA_ELF_MIPS) && ASTIA_ELF_MIPS_XLEN == 32) ||     \
+    (defined(ASTIA_ELF_SPARC) && ASTIA_ELF_SPARC_XLEN == 32)
     using elf_ehdr = elf32_ehdr;
     using elf_phdr = elf32_phdr;
     using elf_shdr = elf32_shdr;
@@ -392,10 +440,12 @@ namespace astia::elf::loader::detail {
     }
 
 #if defined(__arm__) || defined(__i386__) || \
-    (defined(ASTIA_ELF_RISCV) && ASTIA_ELF_RISCV_XLEN == 32)
+    (defined(ASTIA_ELF_RISCV) && ASTIA_ELF_RISCV_XLEN == 32) ||                     \
+    (defined(ASTIA_ELF_MIPS) && ASTIA_ELF_MIPS_XLEN == 32) ||                       \
+    (defined(ASTIA_ELF_SPARC) && ASTIA_ELF_SPARC_XLEN == 32)
     // ELF32 r_info packs the symbol in the high 24 bits and the type in the
     // low 8.  RISC-V 32-bit uses the same split as ARM even though its
-    // relocation types are RELA-based.
+    // relocation types are RELA-based; MIPS O32 and SPARC V8 share the split.
     constexpr u32 r_sym(u32 info) {
         return info >> 8;
     }
@@ -548,7 +598,9 @@ namespace astia::elf::loader::detail {
     }
 
 #if defined(__arm__) || defined(__i386__) || \
-    (defined(ASTIA_ELF_RISCV) && ASTIA_ELF_RISCV_XLEN == 32)
+    (defined(ASTIA_ELF_RISCV) && ASTIA_ELF_RISCV_XLEN == 32) ||                     \
+    (defined(ASTIA_ELF_MIPS) && ASTIA_ELF_MIPS_XLEN == 32) ||                       \
+    (defined(ASTIA_ELF_SPARC) && ASTIA_ELF_SPARC_XLEN == 32)
     inline u64 elf_pointer(const u8* source) {
         return read_u32_bytes(source);
     }
@@ -617,9 +669,9 @@ namespace astia::elf::loader::detail {
         return true;
     }
 
-    /// Class- and byte-order-agnostic view of an ET_REL image.  All structure
+    /// Class- and byte-order-agnostic view of an ELF image.  All structure
     /// fields are read through the accessors below, so ELF32 and ELF64 share
-    /// one loader.
+    /// one loader for both the relocatable and the executable paths.
     struct view {
         const u8*   base        = nullptr;
         usz         len         = 0;
@@ -819,6 +871,157 @@ namespace astia::elf::loader::detail {
         out = read_u32_bytes(source, v.big);
 
         return true;
+    }
+
+    /// Write a relocated pointer of the image's class and byte order.
+    inline void write_pointer(const view& v, u8* destination, u64 value) {
+        if (v.is64)
+            write_u64(destination, value, v.big);
+        else
+            write_u32(destination, static_cast<u32>(value), v.big);
+    }
+
+    /// True when `value` fits the image's pointer width.
+    inline bool pointer_fits(const view& v, u64 value) {
+        return v.is64 || value <= 0xffffffffull;
+    }
+
+    /// Header identity used by the linked-executable path: any ELF class and
+    /// byte order the machine can actually run, native machine.
+    inline bool ident_executable(span<const u8> bytes, view& v) {
+        if (bytes.data() == nullptr || bytes.size() < 52)
+            return false;
+
+        const u8* ident = bytes.data();
+
+        if (ident[0] != elf_magic[0] || ident[1] != elf_magic[1] ||
+            ident[2] != elf_magic[2] || ident[3] != elf_magic[3])
+            return false;
+
+        const u8 elf_class = ident[ei_class];
+        const u8 elf_data  = ident[ei_data];
+
+        if ((elf_class != elfclass32 && elf_class != elfclass64) ||
+            (elf_data != elfdatal2lsb && elf_data != elfdatal2msb))
+            return false;
+
+        v      = view{};
+        v.base = bytes.data();
+        v.len  = bytes.size();
+        v.eh   = bytes.data();
+        v.is64 = elf_class == elfclass64;
+        v.big  = elf_data == elfdatal2msb;
+
+        // The header accessors read up to the native header size; the 52-byte
+        // floor above only covers ELF32.
+        if (bytes.size() < ehdr_size(v))
+            return false;
+
+        // A linked executable is entered directly, so its class must match
+        // the pointer width and its byte order must match the CPU.
+        if (v.is64 != (sizeof(void*) == 8))
+            return false;
+
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+        constexpr bool native_big = true;
+#else
+        constexpr bool native_big = false;
+#endif
+        if (v.big != native_big)
+            return false;
+
+        return eh_machine(v) == em_native;
+    }
+
+    inline usz ehdr_native_size(const view& v) {
+        return v.is64 ? sizeof(elf64_ehdr) : 52;
+    }
+
+    inline usz phdr_native_size(const view& v) {
+        return v.is64 ? sizeof(elf64_phdr) : 32;
+    }
+
+    inline u16 eh_type(const view& v) {
+        return read_u16_bytes(v.eh + 16, v.big);
+    }
+
+    inline u64 eh_entry(const view& v) {
+        return v.is64 ? read_u64_bytes(v.eh + 24, v.big)
+                      : read_u32_bytes(v.eh + 24, v.big);
+    }
+
+    inline u64 eh_phoff(const view& v) {
+        return v.is64 ? read_u64_bytes(v.eh + 32, v.big)
+                      : read_u32_bytes(v.eh + 28, v.big);
+    }
+
+    inline u16 eh_ehsize(const view& v) {
+        return read_u16_bytes(v.eh + (v.is64 ? 52 : 40), v.big);
+    }
+
+    inline u16 eh_phentsize(const view& v) {
+        return read_u16_bytes(v.eh + (v.is64 ? 54 : 42), v.big);
+    }
+
+    inline u32 eh_flags(const view& v) {
+        return read_u32_bytes(v.eh + (v.is64 ? 48 : 36), v.big);
+    }
+
+    /// Class- and byte-order-neutral program header, so the executable
+    /// loader reads ELF32 and ELF64 through one code path.
+    struct program_header {
+        u32 p_type   = 0;
+        u32 p_flags  = 0;
+        u64 p_offset = 0;
+        u64 p_vaddr  = 0;
+        u64 p_paddr  = 0;
+        u64 p_filesz = 0;
+        u64 p_memsz  = 0;
+        u64 p_align  = 0;
+    };
+
+    inline program_header read_phdr(const view& v, const u8* entry) {
+        program_header out{};
+
+        out.p_type = read_u32_bytes(entry, v.big);
+
+        if (v.is64) {
+            out.p_flags  = read_u32_bytes(entry + 4, v.big);
+            out.p_offset = read_u64_bytes(entry + 8, v.big);
+            out.p_vaddr  = read_u64_bytes(entry + 16, v.big);
+            out.p_paddr  = read_u64_bytes(entry + 24, v.big);
+            out.p_filesz = read_u64_bytes(entry + 32, v.big);
+            out.p_memsz  = read_u64_bytes(entry + 40, v.big);
+            out.p_align  = read_u64_bytes(entry + 48, v.big);
+        }
+        else {
+            out.p_offset = read_u32_bytes(entry + 4, v.big);
+            out.p_vaddr  = read_u32_bytes(entry + 8, v.big);
+            out.p_paddr  = read_u32_bytes(entry + 12, v.big);
+            out.p_filesz = read_u32_bytes(entry + 16, v.big);
+            out.p_memsz  = read_u32_bytes(entry + 20, v.big);
+            out.p_flags  = read_u32_bytes(entry + 24, v.big);
+            out.p_align  = read_u32_bytes(entry + 28, v.big);
+        }
+
+        return out;
+    }
+
+    /// Dynamic entry size and field accessors, shared by both ELF classes.
+    inline usz dyn_entsize(const view& v) {
+        return v.is64 ? sizeof(elf64_dyn) : 8;
+    }
+
+    inline i64 dyn_tag(const view& v, const u8* entry) {
+        if (v.is64)
+            return static_cast<i64>(read_u64_bytes(entry, v.big));
+
+        return static_cast<i64>(static_cast<i32>(read_u32_bytes(entry, v.big)));
+    }
+
+    inline u64 dyn_val(const view& v, const u8* entry) {
+        return v.is64 ? read_u64_bytes(entry + 8, v.big)
+                      : read_u32_bytes(entry + 4, v.big);
     }
 
     bool symbol_name(const view& v, usz index, const char*& out);

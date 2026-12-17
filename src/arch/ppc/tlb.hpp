@@ -11,7 +11,8 @@ namespace astia::arch::ppc::tlb {
 
     /// One TLB1 window.  `effective` is the 32-bit EA, `physical` the up to
     /// 36-bit PA.  `size` must be a power of four (4 KiB .. 1 GiB) and both
-    /// addresses must be aligned to it.
+    /// addresses must be aligned to it.  Permission bits are the MAS3 U/S
+    /// pairs; the default is supervisor-only.
     struct window {
         u64  effective = 0;
         u64  physical  = 0;
@@ -19,6 +20,9 @@ namespace astia::arch::ppc::tlb {
         bool device    = false;
         /// MAS1[TS]: true selects translation space 1 (MSR[IS|DS]=1).
         bool address_space_one = true;
+        bool user              = false;
+        bool user_write        = false;
+        bool user_exec         = false;
     };
 
     /// Install one window in the next free TLB1 entry.
@@ -40,6 +44,9 @@ namespace astia::arch::ppc::tlb {
         /// kernel runs in), false for the space-0 duplicates exception
         /// handlers fetch through.
         bool address_space_one = true;
+        bool user              = false;
+        bool user_write        = false;
+        bool user_exec         = false;
     };
 
     /// Find the installed TLB1 window covering `effective` in the requested
@@ -60,6 +67,12 @@ namespace astia::arch::ppc::tlb {
     /// entry cannot be split here; the caller gets false instead of a
     /// silently wrong translation.
     bool unmap(u64 effective, bool address_space_one = true);
+
+    /// Rewrite the MAS3 permission bits of the exact 4 KiB window at
+    /// `effective` (same translation).  Larger windows cannot be split, so
+    /// they are refused.
+    bool reprotect(u64 effective, bool user, bool user_write, bool user_exec,
+                   bool address_space_one = true);
 
     /// TLB1 entries installed so far.
     u32 used_entries();
