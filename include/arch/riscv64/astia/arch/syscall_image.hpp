@@ -91,9 +91,13 @@ namespace astia::arch {
                                          u64, u64, u64);
         friend void capture_signal_context(void* storage, const syscall_return& image,
                                            i64 result, u32 blocked, bool alt_stack);
+        friend void riscv64_syscall_return(syscall_return& image, u64* frame, i64 result);
     };
 
     static_assert(sizeof(syscall_return) == syscall_return::bytes);
+
+    /// Apply a return image to the trap frame (sepc/sstatus/sp/a0-a5/callee).
+    void riscv64_syscall_return(syscall_return& image, u64* frame, i64 result);
 
     template <typename Image>
     concept syscall_return_image = requires(Image image) {
