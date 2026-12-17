@@ -308,7 +308,7 @@ namespace astia::intel8265 {
         if (replay_with_engine) {
             mvm_init_engine engine(mvm_boot_sequence());
 
-            u8              mvm_command[32];
+            u8 mvm_command[32];
 
             engine.start();
 
