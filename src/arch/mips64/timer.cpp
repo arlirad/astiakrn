@@ -83,6 +83,10 @@ namespace astia::arch {
         return tick_count * (1000000000ull / tick_hz);
     }
 
+    u32 timer_resolution_ns() {
+        return 1000000000u / tick_hz;
+    }
+
     void arm_next_event(u64 deadline_ns) {
         if (deadline_ns == 0) {
             next_event_ns = 0;
