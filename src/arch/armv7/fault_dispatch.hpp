@@ -19,9 +19,9 @@ namespace astia::arch {
 
 namespace astia::arch::armv7 {
     /// The ARMv7 fault classes the signal path distinguishes.  ARMv7 has two
-    /// fault-status encodings: the short-descriptor format keeps a 5-bit
-    /// status in FSR[4:0] (FSR[10] clear), the long-descriptor (LPAE) format
-    /// sets FSR[10] and keeps a 6-bit status in FSR[5:0].
+    /// fault-status encodings: the short-descriptor format keeps the status in
+    /// FSR[10,3:0] (FSR[9] clear), the long-descriptor (LPAE) format sets
+    /// FSR[9] and keeps a 6-bit status in FSR[5:0].
     enum class fault_class : u32 {
         translation, ///< no translation covers the address.
         permission,  ///< a translation exists, the access is not allowed.
@@ -29,32 +29,40 @@ namespace astia::arch::armv7 {
     };
 
     [[nodiscard]] constexpr fault_class classify_fault(u32 fsr) noexcept {
-        // Long-descriptor (LPAE) format is indicated by DFSR[9]/IFSR[9];
-        // the fault status itself is FS[5:0] there and FS[4:0] otherwise.
+        // Long-descriptor (LPAE) format is indicated by DFSR[9]/IFSR[9].
         const bool long_descriptor = (fsr & (1u << 9)) != 0;
-        const u32  status          = fsr & (long_descriptor ? 0x3fu : 0x1fu);
-
         if (long_descriptor) {
-            switch (status) {
-            case 0x05: // Translation fault, level 1.
-            case 0x07: // Translation fault, level 2.
-            case 0x09: // Translation fault, level 3.
+            // ARM ARM Table 12.24: the class is the high bits and the level
+            // the low two - 0001LL translation, 0010LL access flag, 0011LL
+            // permission; aborts and parity errors stay "other".
+            switch (fsr & 0x3fu) {
+            case 0x4: // Translation fault, level 0.
+            case 0x5: // Translation fault, level 1.
+            case 0x6: // Translation fault, level 2.
+            case 0x7: // Translation fault, level 3.
                 return fault_class::translation;
-            case 0x0d: // Permission fault, level 1.
-            case 0x0f: // Permission fault, level 2.
-            case 0x11: // Permission fault, level 3.
+            case 0xc: // Permission fault, level 0.
+            case 0xd: // Permission fault, level 1.
+            case 0xe: // Permission fault, level 2.
+            case 0xf: // Permission fault, level 3.
                 return fault_class::permission;
             default:
+                // Access-flag faults (0x8-0xb) have a valid translation, and
+                // the abort/parity statuses are not missing mappings either.
                 return fault_class::other;
             }
         }
 
+        // Short-descriptor status is FSR[10,3:0]: FS[4] is bit 10, FS[3:0]
+        // bits 3-0.
+        const u32 status = (fsr & 0xfu) | ((fsr >> 6) & 0x10u);
+
         switch (status) {
-        case 0x05: // Translation fault, section.
-        case 0x07: // Translation fault, page.
+        case 0x5: // Translation fault, section.
+        case 0x7: // Translation fault, page.
             return fault_class::translation;
-        case 0x0d: // Permission fault, section.
-        case 0x0f: // Permission fault, page.
+        case 0xd: // Permission fault, section.
+        case 0xf: // Permission fault, page.
             return fault_class::permission;
         default:
             return fault_class::other;
