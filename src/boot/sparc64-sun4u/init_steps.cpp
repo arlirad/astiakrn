@@ -28,7 +28,7 @@ namespace astia::boot::sparc64::sun4u {
         // Recursion deeper than the window file: a wrong spill/fill corrupts
         // the per-frame marker kept in a local register.
         [[gnu::noinline]] astia::u64 walk_windows(astia::u64 depth) {
-            register astia::u64 marker asm("l3") = 0x1234 + depth;
+            register astia::u64 marker asm("i3") = 0x1234 + depth;
 
             if (depth == 0)
                 return marker;
