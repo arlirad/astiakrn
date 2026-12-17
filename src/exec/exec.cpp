@@ -2,6 +2,7 @@
 #include <astia/arch/tls.hpp>
 #include <astia/elf.hpp>
 #include <astia/fs.hpp>
+#include <astia/log.hpp>
 #include <astia/mapping.hpp>
 #include <astia/mm/frame/allocator.hpp>
 
@@ -865,6 +866,13 @@ namespace astia::proc {
     core::task<bool> process::load_user_file_async(const process&           caller,
                                                    mm::shptr<fs::open_file> file,
                                                    usz length, u64* entry_out) {
+        {
+            using dbg = astia::log::context<"execdbg">;
+            dbg::error("load: enter file=%d len=%lx entry=%d attached=%d", file ? 1 : 0,
+                       static_cast<unsigned long>(length), entry_out ? 1 : 0,
+                       _address_space.attached() ? 1 : 0);
+        }
+
         if (!file || length == 0 || entry_out == nullptr || _address_space.attached())
             co_return false;
 
@@ -872,6 +880,12 @@ namespace astia::proc {
 
         if (!map.valid())
             co_return false;
+
+        {
+            using dbg = astia::log::context<"execdbg">;
+            dbg::error("load: map valid, image_base=%lx",
+                       static_cast<unsigned long>(user_image_base));
+        }
 
         stream_context stream{{&map, user_image_base}, file, _cancellation_root.token()};
         elf::loader::async_env environment{&stream,    map_user_stream,
@@ -882,12 +896,23 @@ namespace astia::proc {
 
         auto loaded = co_await elf::loader::load_executable_stream(environment, length);
         if (!loaded) {
+            using dbg = astia::log::context<"execdbg">;
+            dbg::error("load: load_executable_stream failed");
             cleanup_pending(stream.map, map);
 
             co_return false;
         }
 
         elf::loader::image image = loaded.value;
+
+        {
+            using dbg = astia::log::context<"execdbg">;
+            dbg::error("load: image entry=%lx bias=%lx tls_memsz=%lx interp=%lx",
+                       static_cast<unsigned long>(reinterpret_cast<u64>(image.entry)),
+                       static_cast<unsigned long>(image.load_bias),
+                       static_cast<unsigned long>(image.tls_memsz),
+                       static_cast<unsigned long>(image.interp_size));
+        }
 
         _address_space = static_cast<mm::address_space&&>(map);
 
@@ -898,6 +923,8 @@ namespace astia::proc {
         }
 
         if (!validate_image_segments(image)) {
+            using dbg = astia::log::context<"execdbg">;
+            dbg::error("load: validate_image_segments failed");
             cleanup_pending(stream.map, _address_space);
 
             co_return false;
@@ -910,6 +937,10 @@ namespace astia::proc {
                 continue;
 
             if (!finalize_image_mapping(image, seg.virt, seg.frames, seg.pages)) {
+                using dbg = astia::log::context<"execdbg">;
+                dbg::error("load: finalize failed virt=%lx pages=%lx",
+                           static_cast<unsigned long>(seg.virt),
+                           static_cast<unsigned long>(seg.pages));
                 seg.mapped = false;
 
                 if (seg.pages == 0)
@@ -933,9 +964,18 @@ namespace astia::proc {
                 _address_space, file, _cancellation_root.token(), image, tp, tls_region);
 
             if (!tls || !tls.value) {
+                using dbg = astia::log::context<"execdbg">;
+                dbg::error("load: map_tls failed");
                 rollback_tls_failure(&stream.map, _address_space);
 
                 co_return false;
+            }
+
+            {
+                using dbg = astia::log::context<"execdbg">;
+                dbg::error("load: tls ok tp=%lx pages=%lx",
+                           static_cast<unsigned long>(tp),
+                           static_cast<unsigned long>(tls_region->pages()));
             }
 
             const u64 tls_pages = tls_region->pages();

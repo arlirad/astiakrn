@@ -3,6 +3,7 @@
 #include <astia/arch/page_map.hpp>
 #include <astia/boot/armv7/fdt.hpp>
 #include <astia/common.hpp>
+#include <astia/log.hpp>
 #include <astia/memory.hpp>
 
 #include "../../arch/armv7/module_layout.hpp"
@@ -134,6 +135,12 @@ namespace astia::boot::armv7::virt {
         }
 
         st.generic.cmdline = parsed.cmdline[0] == '\0' ? nullptr : parsed.cmdline;
+
+        astia::log::context<"armv7boot">::error(
+            "handoff: dtb=0x%x size=0x%x initrd=0x%x+0x%x cmdline=%s",
+            static_cast<unsigned>(dtb_base), static_cast<unsigned>(parsed.dtb_size),
+            static_cast<unsigned>(parsed.initrd.base),
+            static_cast<unsigned>(parsed.initrd.size), parsed.cmdline);
 
         if (parsed.initrd.size != 0) {
             (void) st.generic.memory.try_add(parsed.initrd.base, parsed.initrd.size,

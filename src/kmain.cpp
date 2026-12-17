@@ -70,14 +70,20 @@ namespace {
 
         auto opened = co_await astia::fs::open_path(path);
 
-        if (!opened || !opened.value)
+        if (!opened || !opened.value) {
+            logs::error("open failed path=%s", path);
             launch_failed(path);
+        }
 
         auto file = opened.value;
 
         const long size = file->size();
-        if (size <= 0)
+        if (size <= 0) {
+            logs::error("bad size path=%s size=%ld", path, size);
             launch_failed(path);
+        }
+
+        logs::error("launching path=%s size=%ld", path, size);
 
         char* argv[] = {const_cast<char*>(path), nullptr};
         char* envp[] = {const_cast<char*>("HOME=/"), nullptr};
