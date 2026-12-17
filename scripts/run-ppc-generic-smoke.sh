@@ -6,6 +6,10 @@
 #   - without one: a bad load from an unmapped stack is terminated by the
 #     default action (status 11), which also proves the kernel switched to its
 #     own stack first.
+# In both runs the init also exercises timer preemption, creates a second user
+# thread (context_prepare_user_start) and forks a child process
+# (context_prepare_fork): both run in problem state with the registers their
+# creator passed, and the parent joins/reaps them.
 # The kernel reaps pid 1 and panics with "init terminated" by design, so the
 # marker assertions are the verification.
 #
@@ -84,6 +88,7 @@ EOF
 cat >"$work/init.c" <<'EOF'
 #include <astia/api/aio.h>
 #include <astia/api/signal.h>
+#include <astia/api/syscalls.h>
 
 #define STDOUT_FD 1
 
@@ -180,6 +185,38 @@ static astia_sqe* claim_write(astia_rings* ring, uint64_t address, uint32_t leng
     return sqe;
 }
 
+/* One AIO write on a private ring: threads and forked children print through
+ * this instead of sharing the parent's ring. */
+static long say(const char* text, unsigned long length) {
+    astia_rings* ring = 0;
+
+    if (astia_io_setup(8, 0, &ring) < 0)
+        return -1;
+
+    if (claim_write(ring, (uint64_t) (uintptr_t) text, (uint32_t) length, 0x77) == 0) {
+        (void) astia_io_destroy(ring);
+        return -2;
+    }
+
+    astia_sq_publish(ring, 1);
+
+    if (astia_io_submit(ring, 1) < 0) {
+        (void) astia_io_destroy(ring);
+        return -3;
+    }
+
+    astia_cqe* cqe = 0;
+    while ((cqe = astia_cq_peek(ring)) == 0)
+        astia_yield();
+
+    const long result = cqe->result;
+
+    astia_cq_consume(ring, 1);
+    (void) astia_io_destroy(ring);
+
+    return result;
+}
+
 /* Pure user-mode work, long enough (tens of millions of instructions) that
  * the decrementer tick lands here and has to preempt and resume this thread. */
 static void busy_loop(void) {
@@ -239,6 +276,135 @@ __attribute__((noreturn)) static void crash_with_unmapped_stack(void) {
     __builtin_unreachable();
 }
 
+/* A second user thread in the same address space: context_prepare_user_start
+ * builds its first ring-3 entry, the argument is the ABI's first register and
+ * the thread must run on the stack the creator supplied. */
+static volatile long init_pid;
+static char          thread_stack[8192] __attribute__((aligned(16)));
+
+static void thread_main(void* argument) {
+    if ((unsigned long) argument != 0x5eedUL)
+        astia_exit(0x71);
+
+    if (astia_getpid() != init_pid)
+        astia_exit(0x72);
+
+    unsigned long sp;
+    __asm__ volatile("mr %0, 1" : "=r"(sp));
+
+    if (sp < (unsigned long) thread_stack ||
+        sp >= (unsigned long) (thread_stack + sizeof thread_stack))
+        astia_exit(0x74);
+
+    static const char line[] = "thread: ppc32 user thread running\n";
+
+    if (say(line, sizeof line - 1) < 0)
+        astia_exit(0x73);
+
+    astia_thread_exit((void*) 0xabcUL);
+}
+
+static void thread_check(void) {
+    init_pid = astia_getpid();
+
+    const long tid = astia_thread_create(
+        thread_main, thread_stack + sizeof thread_stack, (void*) 0x5eedUL);
+    if (tid <= 0)
+        astia_exit(0x10);
+
+    void* joined = 0;
+    if (astia_thread_join((uint32_t) tid, &joined) < 0)
+        astia_exit(0x11);
+
+    if ((unsigned long) joined != 0xabcUL)
+        astia_exit(0x12);
+}
+
+/* Fork: the child must resume inside the syscall with its own pid, the
+ * parent's callee-saved register image and a private address space.  The
+ * probe drives the trap from inline asm so r20/r30 are provably live across
+ * it (a register variable would only promise the register at asm operands). */
+static volatile unsigned long shared_marker;
+
+static long fork_child(void) {
+    shared_marker = 0x1111UL;
+
+    unsigned long observed20 = 0;
+    unsigned long observed30 = 0;
+
+    register long r0 __asm__("r0") = SYS_FORK;
+    register long r3 __asm__("r3") = 0;
+
+    /* r13 is the thread pointer: plant a value the child must inherit.
+     * r13 is reserved for it, so the compiler never allocates it and no
+     * clobber is needed (declaring one would itself be undefined). */
+    __asm__ volatile("mr 13, %0" : : "r"(0x1313UL));
+
+    __asm__ volatile(
+        "mr 20, %[magic]\n\t"
+        "mr 30, %[magic]\n\t"
+        "sc\n\t"
+        "mr %[o20], 20\n\t"
+        "mr %[o30], 30\n\t"
+        : [o20] "=r"(observed20), [o30] "=r"(observed30), "+r"(r3)
+        : [magic] "r"(0x1111UL), "r"(r0)
+        : "r9", "r10", "r11", "r12", "r20", "r30", "xer", "ctr", "memory", "cr0");
+
+    const long child = r3;
+
+    if (child == 0) {
+        if (observed20 != 0x1111UL || observed30 != 0x1111UL)
+            astia_exit(0x21);
+
+        unsigned long observed13;
+        __asm__ volatile("mr %0, 13" : "=r"(observed13));
+
+        if (observed13 != 0x1313UL)
+            astia_exit(0x25);
+
+        if (astia_getpid() == init_pid || astia_getppid() != init_pid)
+            astia_exit(0x22);
+
+        shared_marker = 0x2222UL;
+
+        if (shared_marker != 0x2222UL)
+            astia_exit(0x23);
+
+        static const char line[] = "fork: ppc32 child running\n";
+
+        if (say(line, sizeof line - 1) < 0)
+            astia_exit(0x24);
+
+        astia_exit(0x42);
+    }
+
+    return child;
+}
+
+static void fork_check(void) {
+    const long child = fork_child();
+
+    if (child <= 0)
+        astia_exit(0x13);
+
+    int status = 0;
+
+    const long reaped = astia_waitpid((int32_t) child, &status);
+
+    if (reaped != child || (status & 0x7f) != 0 || ((status >> 8) & 0xff) != 0x42)
+        astia_exit(0x14);
+
+    /* The child wrote the same virtual address; the parent still reads its
+     * own value, so the two address spaces are isolated. */
+    if (shared_marker != 0x1111UL)
+        astia_exit(0x15);
+
+    static const char line[] = "init: ppc32 fork child and thread ok\n";
+
+    if (say(line, sizeof line - 1) < 0)
+        astia_exit(0x16);
+}
+
 void init_main(unsigned long* initial_stack) {
     const unsigned long argc = initial_stack[0];
     static const char greeting[] = "hello from ppc32 init\n";
@@ -286,6 +452,9 @@ void init_main(unsigned long* initial_stack) {
 #endif
 
     busy_loop();
+
+    thread_check();
+    fork_check();
 
 #if WITH_SIGNAL_HANDLER
     crash_with_bad_access();
@@ -367,6 +536,14 @@ run_case() {
     port_require_pattern 'hello from ppc32 init'
     # The timer preempts the busy loop under the process PID.
     port_require_pattern 'sched: preempted user context tick=[0-9]+ pid=[1-9][0-9]*'
+    # context_prepare_user_start entered a second user thread with the argument
+    # the creator passed, on the creator's stack; it exited through thread_exit.
+    port_require_pattern 'thread: ppc32 user thread running'
+    # context_prepare_fork resumed a child process inside fork() with its own
+    # pid, the parent callee-saved register image and a private (copy-on-write)
+    # address space; the parent reaped it and read its unchanged marker.
+    port_require_pattern 'fork: ppc32 child running'
+    port_require_pattern 'init: ppc32 fork child and thread ok'
     port_require_pattern "$expected"
 
     if [[ -n "$extra" ]]; then
@@ -374,6 +551,7 @@ run_case() {
     fi
 
     port_reject_pattern 'fault: exception='
+    port_reject_pattern 'user context entry not implemented'
     port_reject_pattern 'unable to launch init'
 }
 

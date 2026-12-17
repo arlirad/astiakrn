@@ -171,6 +171,7 @@ namespace astia::arch {
 
     extern "C" void astia_ppc_context_bootstrap();
     extern "C" void astia_ppc_user_bootstrap();
+    extern "C" void astia_ppc_user_fork_bootstrap();
 
     context* context_create() {
         if (mm::heap::ready()) {
@@ -246,8 +247,73 @@ namespace astia::arch {
         return true;
     }
 
-    bool context_prepare_fork(context*, u64, const user_context*) {
-        return false;
+    bool context_prepare_fork(context* value, u64 kernel_stack_top,
+                              const user_context* image) {
+        // The rfi state and argument registers staged on the child kernel
+        // stack; consumed by astia_ppc_user_fork_bootstrap (context.S).
+        struct fork_frame {
+            u32 srr0;
+            u32 srr1;
+            u32 sp;
+            u32 lr;
+            u32 r4;
+            u32 r5;
+            u32 r6;
+            u32 r7;
+            u32 r8;
+            u32 pad[3];
+        };
+
+        static_assert(sizeof(fork_frame) == 48);
+
+        if (value == nullptr || image == nullptr || kernel_stack_top == 0 ||
+            kernel_stack_top < sizeof(fork_frame) || (kernel_stack_top & 15u) != 0)
+            return false;
+
+        const auto& in = *static_cast<const ppc::user_image*>(image->data());
+
+        auto* frame = reinterpret_cast<fork_frame*>(static_cast<usz>(kernel_stack_top) -
+                                                    sizeof(fork_frame));
+
+        frame->srr0 = in.srr0;
+        frame->srr1 = in.srr1;
+        frame->sp   = in.sp;
+        frame->lr   = in.lr;
+
+        // gpr[0] is the fork() return value: the child must read 0.  The
+        // remaining argument registers are the parent's entry values, which
+        // the parent's own return path restores as well.
+        frame->r4 = in.gpr[1];
+        frame->r5 = in.gpr[2];
+        frame->r6 = in.gpr[3];
+        frame->r7 = in.gpr[4];
+        frame->r8 = in.gpr[5];
+
+        *value = context{};
+
+        // context_switch restores r14..r31 from gpr[]; staging the parent's
+        // callee-saved image here leaves the bootstrap with only r0/r1/r3 to
+        // touch before rfi.
+        for (u32 index = 0; index < 18; ++index) {
+            value->gpr[index] = in.callee[index];
+        }
+
+        value->sp  = static_cast<u32>(reinterpret_cast<usz>(frame));
+        value->toc = 0;
+        value->lr  = reinterpret_cast<u32>(&astia_ppc_user_fork_bootstrap);
+        value->cr  = in.cr;
+        value->msr = ppc::read_msr() & ~ppc::msr_external_interrupt;
+
+        // r13 is the thread pointer and callee-saved: the C dispatcher has
+        // not touched the caller's, so read it live.  It names the exact
+        // thread that called fork, not just its process's main TLS.
+        u32 thread_pointer = 0;
+
+        asm volatile("mr %0, 13" : "=r"(thread_pointer));
+
+        value->tls = thread_pointer;
+
+        return true;
     }
 
     void context_destroy(context* value) {
@@ -301,7 +367,7 @@ namespace astia::arch {
         out.srr1   = image.raw_.srr1;
         out.sp     = image.raw_.sp;
 
-        for (u32 index = 0; index < 10; ++index) {
+        for (u32 index = 0; index < 18; ++index) {
             out.callee[index] = image.raw_.callee[index];
         }
 

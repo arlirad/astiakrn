@@ -124,3 +124,46 @@ astia_ppc_user_bootstrap:
     mr %r1, %r15
     rfi
 .size astia_ppc_user_bootstrap, . - astia_ppc_user_bootstrap
+
+/*
+ * Forked user context entry.  context_prepare_fork stages the rfi state and
+ * the caller-saved argument registers on the child's kernel stack at r1:
+ *
+ *   0 srr0   4 srr1   8 user sp   12 user lr
+ *   16 r4    20 r5    24 r6       28 r7       32 r8
+ *
+ * The rest already travelled in the context: context_switch restored
+ * r14..r31 (the parent's callee-saved image), r13 (thread pointer), CR and
+ * the kernel MSR before branching here.  The parent's syscall return path
+ * puts r4..r8 back from the same image, so the child matches it.  r3 is the
+ * child's fork() return value, 0.
+ */
+.equ FORK_SRR0, 0
+.equ FORK_SRR1, 4
+.equ FORK_SP,   8
+.equ FORK_LR,   12
+.equ FORK_R4,   16
+.equ FORK_R5,   20
+.equ FORK_R6,   24
+.equ FORK_R7,   28
+.equ FORK_R8,   32
+
+.p2align 2
+.global astia_ppc_user_fork_bootstrap
+.type astia_ppc_user_fork_bootstrap, @function
+astia_ppc_user_fork_bootstrap:
+    lwz %r0, FORK_SRR0(%r1)
+    mtsrr0 %r0
+    lwz %r0, FORK_SRR1(%r1)
+    mtsrr1 %r0
+    lwz %r4, FORK_R4(%r1)
+    lwz %r5, FORK_R5(%r1)
+    lwz %r6, FORK_R6(%r1)
+    lwz %r7, FORK_R7(%r1)
+    lwz %r8, FORK_R8(%r1)
+    lwz %r0, FORK_LR(%r1)
+    mtlr %r0
+    lwz %r1, FORK_SP(%r1)
+    li %r3, 0
+    rfi
+.size astia_ppc_user_fork_bootstrap, . - astia_ppc_user_fork_bootstrap
