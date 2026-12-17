@@ -706,6 +706,7 @@ c_trap:
      * frame cannot be %%sp-relative.  It goes to fixed storage instead; the
      * trap stack is only the C stack.
      */
+    SET_NESTED_SCRATCH
     sethi %hi(trap_frame_storage), %g2
     or    %g2, %lo(trap_frame_storage), %g2
     stx   %o0, [%g2 + TRAP_FRAME_O0]
