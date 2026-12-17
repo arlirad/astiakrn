@@ -1,14 +1,16 @@
 #include <astia/arch/page_map.hpp>
 
+#if defined(ASTIA_RISCV64_GENERIC)
+#include <astia/mm/frame/allocator.hpp>
+#endif
+
 #include "csr.hpp"
 
 // Sv39 implementation of the shared page_map API for the RISC-V port.
 //
-// Table frames come from one static, bounded arena during bring-up:
-// addresses are identity mapped and the generic frame allocator does not
-// exist yet when the kernel map is built.  The internals stay behind the
-// shared API so the arena can be replaced by the frame allocator for process
-// address spaces later.
+// Table frames come from the generic frame allocator once it is live; the
+// static bounded arena only serves the early kernel map built before frames
+// exist.  Both paths are behind the shared page_map API.
 //
 // Sv39 splits at slot 256: slots 0..255 are the kernel's identity-mapped low
 // half (RAM at 0x80000000, devices below it, the heap window) and are shared
@@ -18,7 +20,7 @@
 namespace astia::arch {
     namespace {
         constexpr usz table_entries  = 512;
-        constexpr usz table_capacity = 512;
+        constexpr usz table_capacity = 64;
         constexpr u64 table_bytes    = table_entries * sizeof(u64);
 
         constexpr usz level2_shift = 30;
@@ -54,6 +56,10 @@ namespace astia::arch {
         /// private user space.
         constexpr usz kernel_split_slot = 256;
 
+        /// Early-boot fallback only: the kernel map is built before the frame
+        /// allocator exists.  The build is single-threaded then, so the free
+        /// list is deliberately unlocked; exhausting the arena fails the
+        /// mapping (alloc_table returns 0).
         struct table_arena {
             alignas(4096) u64 entries[table_capacity][table_entries]{};
             usz free[table_capacity]{};
@@ -85,6 +91,15 @@ namespace astia::arch {
         }
 
         [[nodiscard]] paddr_t alloc_table() {
+#if defined(ASTIA_RISCV64_GENERIC)
+            if (mm::kernel_frames().initialized()) {
+                const paddr_t frame =
+                    mm::kernel_frames().alloc(1, mm::frame_flags::zeroed);
+
+                return frame == mm::allocator::invalid_frame ? 0 : frame;
+            }
+#endif
+
             usz index = 0;
 
             if (arena.free_count != 0)
@@ -105,9 +120,16 @@ namespace astia::arch {
 
         void release_table(paddr_t frame) {
             const usz index = table_index(frame);
+            if (index < table_capacity) {
+                if (arena.free_count < table_capacity)
+                    arena.free[arena.free_count++] = index;
 
-            if (index < table_capacity && arena.free_count < table_capacity)
-                arena.free[arena.free_count++] = index;
+                return;
+            }
+
+#if defined(ASTIA_RISCV64_GENERIC)
+            mm::kernel_frames().release(frame);
+#endif
         }
 
         [[nodiscard]] u64* table_pointer(paddr_t phys) {
