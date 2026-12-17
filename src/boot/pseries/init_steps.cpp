@@ -28,7 +28,7 @@ namespace astia::boot::pseries::early {
         /// Stage a tiny ppc64 user image (li r0,0; sc; b .) and switch to it.
         /// The user ABI marker is the syscall entry's own report; there is no
         /// synchronous write syscall in the Astia ABI yet.
-        void enter_staged_user() {
+        [[maybe_unused]] void enter_staged_user() {
             auto* code = reinterpret_cast<astia::u32*>(user_code_page);
 
             code[0] = 0x38000000; // li r0, 0
@@ -162,9 +162,6 @@ namespace astia::boot::pseries::early {
     core::task<void> step_smp(init::context&) {
         astia::plat::pseries::console{0}.write_line("ppc64-init: step smp");
         astia::plat::pseries::console{0}.write_line("ppc64-init: init steps complete");
-        astia::plat::pseries::console{0}.write_line("ppc64-init: entering user mode");
-        enter_staged_user();
-        astia::plat::pseries::console{0}.write_line("ppc64-init: user mode returned");
 
         co_return astia::error_t::enone;
     }
