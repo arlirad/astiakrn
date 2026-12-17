@@ -309,4 +309,64 @@ namespace astia::arch::sparc64::mmu {
 
         return tlb_entries;
     }
+
+    bool lock_region(astia::u64 start, astia::u64 end, astia::u64 load_delta,
+                     address_range protected_range) {
+        const astia::u64 page_mask = page_size_8k - 1;
+
+        for (astia::u64 address = start & ~page_mask; address < end;
+             address += page_size_8k) {
+            for (astia::u32 mmu_index = 0; mmu_index < 2; ++mmu_index) {
+                bool locked = false;
+
+                for (astia::u32 index = 0; index < tlb_entries; ++index) {
+                    const slot entry = mmu_index == 0 ? read_slot<0x5e, 0x5d>(index)
+                                                      : read_slot<0x56, 0x55>(index);
+
+                    if (!overlaps(entry, address, address + page_size_8k))
+                        continue;
+
+                    // Keep the original tag: an entry may cover a larger page.
+                    if (mmu_index == 0) {
+                        asi_store<dmmu>(tag_access_address, entry.tag);
+                        asi_store<0x5d>(static_cast<astia::u64>(index) << 3,
+                                        entry.tte | tte_lock);
+                    }
+                    else {
+                        asi_store<immu>(tag_access_address, entry.tag);
+                        asi_store<0x55>(static_cast<astia::u64>(index) << 3,
+                                        entry.tte | tte_lock);
+                    }
+
+                    locked = true;
+
+                    break;
+                }
+
+                if (locked)
+                    continue;
+
+                const astia::u32 index = find_replaceable_index(&protected_range, 1);
+                if (index >= tlb_entries)
+                    return false;
+
+                const astia::u64 tte =
+                    make_tte(address - load_delta, page_size_8k, page_kind::normal);
+
+                if (mmu_index == 0) {
+                    asi_store<dmmu>(tag_access_address, address);
+                    asi_store<0x5d>(static_cast<astia::u64>(index) << 3, tte);
+                }
+                else {
+                    asi_store<immu>(tag_access_address, address);
+                    asi_store<0x55>(static_cast<astia::u64>(index) << 3, tte);
+                }
+            }
+        }
+
+        __asm__ volatile("membar #Sync" : : : "memory");
+
+        return true;
+    }
+
 } // namespace astia::arch::sparc64::mmu

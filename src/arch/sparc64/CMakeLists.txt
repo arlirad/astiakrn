@@ -5,6 +5,7 @@ if (ARCH STREQUAL "sparc64")
             serial.cpp
             mmu.cpp
             timer.cpp
+            trap_dispatch.cpp
     )
 
     target_include_directories(arch_sparc64 PUBLIC
