@@ -457,16 +457,38 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
     uart.write_line("");
 
     // Only a fault taken from user mode may be handed to the user-fault
-    // resolver, and only when it actually redirected the frame (a signal
-    // handler).  A default-terminate signal leaves EPC unchanged; returning
-    // there would retry the same instruction forever.
+    // resolver.  A handler redirect (signal) changes EPC; a repaired page
+    // (stack growth / COW) leaves it alone and the faulting instruction is
+    // simply retried.  A repeated unresolved fault is bounded.
     const bool from_user = frame->epc < 0x80000000u && (frame->status & 0x18u) != 0;
 
     if (from_user) {
         const astia::u32 fault_epc = frame->epc;
+        const astia::u32 fault_va  = frame->badvaddr;
+        const bool       tlb_fault =
+            code == exception_code_tlb_load || code == exception_code_tlb_store;
 
-        if (astia::arch::offer_user_fault(frame) && frame->epc != fault_epc)
-            return;
+        static astia::u32 guard_va   = 0;
+        static astia::u32 guard_hits = 0;
+
+        if (astia::arch::offer_user_fault(frame)) {
+            if (frame->epc != fault_epc)
+                return;
+
+            if (tlb_fault && astia::arch::mips::handle_tlb_refill(fault_va))
+                return;
+
+            if (fault_va == guard_va) {
+                guard_hits = guard_hits + 1;
+            }
+            else {
+                guard_va   = fault_va;
+                guard_hits = 1;
+            }
+
+            if (guard_hits <= 8)
+                return;
+        }
     }
 
     logs::error("mips fault code=%u epc=%08x cause=%08x status=%08x badvaddr=%08x", code,
