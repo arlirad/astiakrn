@@ -568,6 +568,42 @@ int main() {
     check(paged_filled == paged.section_count && paged_index == paged.section_count,
           "the whole stash is replayed once");
 
+    mvm_calibration many;
+
+    many.phy_cfg = 0x1;
+
+    for (usz index = 0; index < nvm_section_max; ++index) {
+        (void) calibration_add_nvm(many, static_cast<astia::u16>(index),
+                                   span<const u8>(phy_data, sizeof phy_data));
+    }
+
+    for (usz index = 0; index < phy_db_section_max; ++index) {
+        (void) calibration_add_phy_db(many, static_cast<astia::u16>(index),
+                                      span<const u8>(phy_data, sizeof phy_data));
+    }
+
+    u8  many_stash[1024];
+    usz many_length = 0;
+
+    check(calibration_stash(many, many_stash, sizeof many_stash, many_length),
+          "a full calibration stashes");
+
+    mvm_calibration many_restored;
+
+    check(calibration_restore(span<const u8>(many_stash, many_length), many_restored),
+          "a full calibration restores");
+    check(many_restored.nvm_count == nvm_section_max &&
+              many_restored.section_count == phy_db_section_max,
+          "full calibration counts");
+    check(many_restored.nvm[7].type == 7 && many_restored.sections[5].type == 5,
+          "full calibration section order");
+
+    mvm_init_engine idle_engine(mvm_boot_sequence());
+
+    idle_engine.start();
+    idle_engine.skip();
+    check(idle_engine.index() == 0, "skip without an outstanding command is a no-op");
+
     if (failures != 0) {
         std::printf("%d failure(s)\n", failures);
 
