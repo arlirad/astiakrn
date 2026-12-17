@@ -1,0 +1,41 @@
+#include <astia/arch/interrupt_frame.hpp>
+#include <astia/arch/interrupts.hpp>
+
+#include "fault.hpp"
+
+// User page-fault plumbing, kept in its own translation unit so the host test
+// can compile it against the riscv32 headers without the rest of port.cpp.
+namespace astia::arch {
+    namespace {
+        user_fault_handler        fault_handler        = nullptr;
+        user_fault_signal_handler fault_signal_handler = nullptr;
+    } // namespace
+
+    bool register_user_fault_handler(user_fault_handler handler) {
+        fault_handler = handler;
+
+        return true;
+    }
+
+    bool register_user_fault_signal_handler(user_fault_signal_handler handler) {
+        fault_signal_handler = handler;
+
+        return true;
+    }
+
+    namespace riscv32 {
+        bool handle_user_fault(u32 cause, u32 address, u32* frame) {
+            if (fault_handler != nullptr && fault_handler(address, cause == 15))
+                return true;
+
+            if (fault_signal_handler != nullptr) {
+                auto* interrupt = reinterpret_cast<interrupt_frame*>(frame);
+
+                if (fault_signal_handler(interrupt, address, cause))
+                    return true;
+            }
+
+            return false;
+        }
+    } // namespace riscv32
+} // namespace astia::arch
