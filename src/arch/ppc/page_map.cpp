@@ -80,19 +80,24 @@ namespace astia::arch {
         }
 
         const bool device = has_flag(flags, page_flags::device);
+        const bool user   = has_flag(flags, page_flags::user);
+        const bool write  = has_flag(flags, page_flags::writable);
+        const bool exec   = !has_flag(flags, page_flags::no_execute);
 
         // Large-page promotion: a window that translates every address to
         // itself can never alias another owner, so over-mapping it is safe
         // and collapses a page-by-page direct map into a few TLB1 entries.
-        // A non-identity request only proves one page, so it never promotes.
-        if (virt == phys) {
+        // A non-identity request only proves one page, so it never promotes;
+        // a user mapping must keep its MAS3 permission bits, which promotion
+        // does not carry.
+        if (!user && virt == phys) {
             ppc::tlb::mapping promoted{};
 
             if (ppc::tlb::promote(virt, phys, device, true, promoted))
                 return true;
         }
 
-        return ppc::tlb::map({virt, phys, page_size, device, true});
+        return ppc::tlb::map({virt, phys, page_size, device, true, user, write, exec});
     }
 
     bool page_map::map_2m(vaddr_t virt, paddr_t phys, page_flags flags) {
@@ -108,10 +113,13 @@ namespace astia::arch {
             return existing.physical + (virt - existing.effective) == phys;
 
         const bool device = has_flag(flags, page_flags::device);
+        const bool user   = has_flag(flags, page_flags::user);
+        const bool write  = has_flag(flags, page_flags::writable);
+        const bool exec   = !has_flag(flags, page_flags::no_execute);
 
         // TLB1 sizes are powers of four, so a 2 MiB request can only be
         // honoured by a larger aligned window that covers it.
-        if (virt == phys) {
+        if (!user && virt == phys) {
             ppc::tlb::mapping promoted{};
 
             if (ppc::tlb::promote(virt, phys, device, true, promoted))
@@ -121,7 +129,7 @@ namespace astia::arch {
         if ((virt & (window_size - 1)) != 0 || (phys & (window_size - 1)) != 0)
             return false;
 
-        return ppc::tlb::map({virt, phys, window_size, device, true});
+        return ppc::tlb::map({virt, phys, window_size, device, true, user, write, exec});
     }
 
     bool page_map::unmap(vaddr_t virt) {
@@ -139,12 +147,22 @@ namespace astia::arch {
     }
 
     bool page_map::protect_4k(vaddr_t virt, page_flags flags) {
-        (void) virt;
-        (void) flags;
+        ppc::tlb::mapping existing{};
 
-        // TLB1 entries installed by this port carry supervisor RWX
-        // permissions only; per-page protection needs TLB0 entries.
-        return false;
+        if (!ppc::tlb::lookup(virt, existing))
+            return false;
+
+        const bool user  = has_flag(flags, page_flags::user);
+        const bool write = has_flag(flags, page_flags::writable);
+        const bool exec  = !has_flag(flags, page_flags::no_execute);
+
+        // Per-page protection is a MAS3 rewrite, which only an exact 4 KiB
+        // window can carry; a page inside a larger identity window keeps the
+        // window's permissions.
+        if (existing.effective == virt && existing.size == 4096)
+            return ppc::tlb::reprotect(virt, user, write, exec);
+
+        return !user || existing.user;
     }
 
     paddr_t page_map::translate(vaddr_t virt) const {
@@ -163,21 +181,25 @@ namespace astia::arch {
         ppc::tlb::mapping existing{};
 
         if (ppc::tlb::lookup(virt, existing))
-            return !existing.device;
+            return !existing.device && (!existing.user || existing.user_write);
 
         return _parent != nullptr && _parent->writable(virt);
     }
 
-    bool page_map::user_accessible(vaddr_t) const {
-        // Every TLB1 window this port installs is supervisor-only.
-        return false;
+    bool page_map::user_accessible(vaddr_t virt) const {
+        ppc::tlb::mapping existing{};
+
+        if (ppc::tlb::lookup(virt, existing))
+            return existing.user;
+
+        return _parent != nullptr && _parent->user_accessible(virt);
     }
 
     bool page_map::executable(vaddr_t virt) const {
         ppc::tlb::mapping existing{};
 
         if (ppc::tlb::lookup(virt, existing))
-            return !existing.device;
+            return !existing.device && (!existing.user || existing.user_exec);
 
         return _parent != nullptr && _parent->executable(virt);
     }

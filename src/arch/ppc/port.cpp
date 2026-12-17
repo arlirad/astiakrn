@@ -26,6 +26,8 @@
 #include "user_image.hpp"
 
 namespace astia::arch {
+    extern "C" u8 __stack_top[];
+
     const char* machine_name() {
         return "powerpc";
     }
@@ -83,18 +85,43 @@ namespace astia::arch {
         // periodic service re-arms on every interrupt.
         constexpr u32 tick_hz = 100;
 
-        volatile u64 tick_count  = 0;
-        u32          tick_reload = 0;
-        bool         timer_armed = false;
-        timer_hook   tick_hook   = nullptr;
+        // MSR[PR] is bit 14 in the LSB-numbered 32-bit MSR (bit 17 in the
+        // e500 manual's MSB-first numbering).
+        constexpr u32 msr_problem_state = 0x4000;
+        constexpr u32 msr_recoverable   = 0x2; // MSR[RI]
 
-        void decrementer_handler(ppc::exception_frame&) {
+        /// User MSR policy: problem state, translation space 1 for instruction
+        /// and data fetches (the space the user TLB1 windows are tagged with),
+        /// and external interrupts enabled so the decrementer can preempt a
+        /// user thread.  Exception entry clears MSR[EE], so kernel handlers
+        /// always run with interrupts off and never nest.
+        u32 user_msr() {
+            return ppc::read_msr() | msr_problem_state | ppc::msr_instruction_space |
+                   ppc::msr_data_space | ppc::msr_external_interrupt | msr_recoverable;
+        }
+
+        volatile u64 tick_count          = 0;
+        u32          tick_reload         = 0;
+        bool         timer_armed         = false;
+        bool         user_preempt_logged = false;
+        timer_hook   tick_hook           = nullptr;
+
+        void decrementer_handler(ppc::exception_frame& frame) {
             tick_count = tick_count + 1;
 
             ppc::timer::acknowledge(tick_reload);
 
+            const bool from_user = (frame.srr1 & msr_problem_state) != 0;
+
+            if (from_user && !user_preempt_logged) {
+                user_preempt_logged = true;
+
+                log::context<"sched">::info("preempted user context tick=%u",
+                                            static_cast<unsigned>(tick_count));
+            }
+
             if (tick_hook != nullptr)
-                tick_hook(false);
+                tick_hook(from_user);
         }
 
         /// Convert a timebase delta to nanoseconds without overflowing the
@@ -113,6 +140,10 @@ namespace astia::arch {
 
     bool init_scheduler() {
         per_cpu& self = local();
+
+        // Before the first thread switch a trap has no thread stack to
+        // switch to; the boot stack is the one this CPU already runs on.
+        ppc::write_spr<275>(reinterpret_cast<u32>(&__stack_top));
 
         self.interrupt_depth = 0;
 
@@ -136,6 +167,7 @@ namespace astia::arch {
     } // namespace
 
     extern "C" void astia_ppc_context_bootstrap();
+    extern "C" void astia_ppc_user_bootstrap();
 
     context* context_create() {
         if (mm::heap::ready()) {
@@ -180,13 +212,35 @@ namespace astia::arch {
             value->tls = static_cast<u32>(fs_base);
     }
 
-    bool context_prepare_user(context*, u64, u64, u64, u64) {
-        // User mode (MSR[PR], TLB PID isolation, rfi entry) is not part of M1.
-        return false;
+    bool context_prepare_user(context* value, u64 kernel_stack_top, u64 user_stack_top,
+                              u64 entry, u64 fs_base) {
+        return context_prepare_user_start(value, kernel_stack_top, user_stack_top, entry,
+                                          fs_base, 0, 0);
     }
 
-    bool context_prepare_user_start(context*, u64, u64, u64, u64, u64, u64) {
-        return false;
+    bool context_prepare_user_start(context* value, u64 kernel_stack_top,
+                                    u64 user_stack_top, u64 entry, u64 fs_base,
+                                    u64 argument0, u64 argument1) {
+        if (value == nullptr || kernel_stack_top == 0 || user_stack_top == 0 ||
+            entry == 0 || (kernel_stack_top & 15u) != 0 || (user_stack_top & 15u) != 0)
+            return false;
+
+        *value = context{};
+
+        // The bootstrap in context.S consumes these before rfi.
+        value->gpr[0] = static_cast<u32>(entry);
+        value->gpr[1] = static_cast<u32>(user_stack_top);
+        value->gpr[2] = static_cast<u32>(argument0);
+        value->gpr[3] = static_cast<u32>(argument1);
+        value->gpr[4] = user_msr();
+
+        value->sp  = static_cast<u32>(kernel_stack_top);
+        value->lr  = reinterpret_cast<u32>(&astia_ppc_user_bootstrap);
+        value->tls = static_cast<u32>(fs_base);
+        // The switch itself stays masked; the user image's EE bit is in SRR1.
+        value->msr = ppc::read_msr() & ~ppc::msr_external_interrupt;
+
+        return true;
     }
 
     bool context_prepare_fork(context*, u64, const user_context*) {
@@ -210,8 +264,6 @@ namespace astia::arch {
 
     namespace {
         static_assert(sizeof(ppc::user_image) <= max_user_context_bytes);
-
-        constexpr u32 msr_problem_state = 1u << 17;
     } // namespace
 
     usz user_context_bytes() {
@@ -223,8 +275,8 @@ namespace astia::arch {
     }
 
     u64 user_resume_flags() {
-        // rfi to user mode with interrupts open.
-        return msr_problem_state | ppc::msr_external_interrupt;
+        // rfi image for a user resume point: same MSR policy as first entry.
+        return user_msr();
     }
 
     user_context caller_image(const syscall_return& image, u64 r3, u64 r4, u64 r5, u64 r6,
@@ -414,6 +466,10 @@ namespace astia::arch {
 
     void cpu::set_kernel_stack(u64 stack_top) {
         local().kernel_stack_top = static_cast<u32>(stack_top);
+
+        // SPRG3 is the trap path's stack top: the scheduler is the only
+        // writer, and a hardware SPR avoids a memory round-trip in the vector.
+        ppc::write_spr<275>(static_cast<u32>(stack_top));
     }
 
     void cpu::interrupt_enter() {

@@ -295,8 +295,7 @@ namespace astia::elf::loader {
             const u32 type = sh_type(v, i);
 
             // REL sections keep the addend in the field being patched. That is
-            // the 32-bit ARM and MIPS O32 ABIs; the other supported machines
-            // use RELA.
+            // the 32-bit ARM ABI; the other supported machines use RELA.
             if (type == sht_rel) {
                 const u32 info = sh_info(v, i);
 
@@ -306,7 +305,8 @@ namespace astia::elf::loader {
                 if ((sh_flags(v, static_cast<u16>(info)) & shf_alloc) == 0)
                     continue;
 
-                if (machine != em_arm && machine != em_mips)
+                if (machine != em_arm && machine != em_i386 && machine != em_mips &&
+                    machine != em_sparc)
                     return detail::note(diagnostic,
                                         relocatable_problem::unsupported_relocation);
 
@@ -329,10 +329,46 @@ namespace astia::elf::loader {
                 const usz count = static_cast<usz>(rel_sec_size / rel_entry);
 
                 for (usz k = 0; k < count; ++k) {
-                    const u32 reloc = rel_type(v, rel + k * rel_entry);
+                    const u32 entry_type = rel_type(v, rel + k * rel_entry);
 
-                    if (machine == em_mips) {
-                        switch (reloc) {
+                    switch (machine) {
+                    case em_arm:
+                        switch (entry_type) {
+                        case r_arm_none:
+                        case r_arm_abs32:
+                        case r_arm_rel32:
+                        case r_arm_call:
+                        case r_arm_jump24:
+                        case r_arm_pc24:
+                        case r_arm_target1:
+                        case r_arm_v4bx:
+                        case r_arm_prel31:
+                        case r_arm_movw_abs_nc:
+                        case r_arm_movt_abs:
+                        case r_arm_movw_prel_nc:
+                        case r_arm_movt_prel:
+                            break;
+                        default:
+                            return detail::note(
+                                diagnostic, relocatable_problem::unsupported_relocation);
+                        }
+
+                        break;
+                    case em_i386:
+                        switch (entry_type) {
+                        case r_386_none:
+                        case r_386_32:
+                        case r_386_pc32:
+                        case r_386_plt32:
+                            break;
+                        default:
+                            return detail::note(
+                                diagnostic, relocatable_problem::unsupported_relocation);
+                        }
+
+                        break;
+                    case em_mips:
+                        switch (entry_type) {
                         case r_mips_none:
                         case r_mips_32:
                         case r_mips_26:
@@ -345,23 +381,6 @@ namespace astia::elf::loader {
                                 diagnostic, relocatable_problem::unsupported_relocation);
                         }
 
-                        continue;
-                    }
-
-                    switch (reloc) {
-                    case r_arm_none:
-                    case r_arm_abs32:
-                    case r_arm_rel32:
-                    case r_arm_call:
-                    case r_arm_jump24:
-                    case r_arm_pc24:
-                    case r_arm_target1:
-                    case r_arm_v4bx:
-                    case r_arm_prel31:
-                    case r_arm_movw_abs_nc:
-                    case r_arm_movt_abs:
-                    case r_arm_movw_prel_nc:
-                    case r_arm_movt_prel:
                         break;
                     default:
                         return detail::note(diagnostic,
@@ -462,8 +481,8 @@ namespace astia::elf::loader {
                 case em_riscv:
                     switch (reloc) {
                     case r_riscv_none:
-                    case r_riscv_32:
                     case r_riscv_64:
+                    case r_riscv_32:
                     case r_riscv_relative:
                     case r_riscv_branch:
                     case r_riscv_jal:
@@ -487,6 +506,48 @@ namespace astia::elf::loader {
                     }
 
                     break;
+                case em_i386:
+                    switch (reloc) {
+                    case r_386_none:
+                    case r_386_32:
+                    case r_386_pc32:
+                    case r_386_plt32:
+                        break;
+                    default:
+                        return detail::note(diagnostic,
+                                            relocatable_problem::unsupported_relocation);
+                    }
+
+                    break;
+                case em_mips:
+                    switch (reloc) {
+                    case r_mips_none:
+                    case r_mips_32:
+                    case r_mips_26:
+                    case r_mips_hi16:
+                    case r_mips_lo16:
+                    case r_mips_gprel16:
+                        break;
+                    default:
+                        return detail::note(diagnostic,
+                                            relocatable_problem::unsupported_relocation);
+                    }
+
+                    break;
+                case em_sparc:
+                    switch (reloc) {
+                    case r_sparc_none:
+                    case r_sparc_32:
+                    case r_sparc_wdisp30:
+                    case r_sparc_hi22:
+                    case r_sparc_lo10:
+                        break;
+                    default:
+                        return detail::note(diagnostic,
+                                            relocatable_problem::unsupported_relocation);
+                    }
+
+                    break;
                 case em_ppc:
                     switch (reloc) {
                     case r_ppc_none:
@@ -503,21 +564,6 @@ namespace astia::elf::loader {
                     case r_ppc_rel32:
                     case r_ppc_plt32:
                     case r_ppc_pltrel32:
-                        break;
-                    default:
-                        return detail::note(diagnostic,
-                                            relocatable_problem::unsupported_relocation);
-                    }
-
-                    break;
-                case em_mips:
-                    switch (reloc) {
-                    case r_mips_none:
-                    case r_mips_32:
-                    case r_mips_26:
-                    case r_mips_hi16:
-                    case r_mips_lo16:
-                    case r_mips_gprel16:
                         break;
                     default:
                         return detail::note(diagnostic,
@@ -626,16 +672,16 @@ namespace astia::elf::loader {
         u16 type = 0;
 
         // Module images may be ELF32 or ELF64, either byte order; linked
-        // executables still go through the ELF64 little-endian check.
-        if (!ident_relocatable(bytes, type))
-            return kind::none;
-
-        if (type != et_rel && !ident_type(bytes, type))
-            return kind::none;
-
-        switch (type) {
-        case et_rel:
+        // executables must match the running machine's class and byte order.
+        if (ident_relocatable(bytes, type) && type == et_rel)
             return kind::relocatable;
+
+        view v{};
+
+        if (!ident_executable(bytes, v))
+            return kind::none;
+
+        switch (eh_type(v)) {
         case et_exec:
             return kind::executable;
         case et_dyn:

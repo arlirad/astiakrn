@@ -196,9 +196,83 @@ if (ARCH STREQUAL "armv7")
 endif ()
 
 if (ARCH STREQUAL "i686")
+    option(ASTIA_I686_GENERIC
+            "Build the generic kernel graph for i686 (link work in progress)" OFF)
+
     add_subdirectory(arch)
     add_subdirectory(plat/i686-pc)
     add_subdirectory(boot/i686-pc)
+
+    if (NOT ASTIA_I686_GENERIC)
+        return()
+    endif ()
+
+    # Generic kernel graph for i686.  The arch contract (page map, context,
+    # interrupt routing, TSS/user path) lives in src/arch/i686; this list
+    # mirrors the x86_64 composition.
+    add_subdirectory(lib)
+    add_subdirectory(net)
+    add_subdirectory(io)
+    add_subdirectory(ipc)
+    add_subdirectory(dbg)
+    add_subdirectory(core)
+    add_subdirectory(crypto)
+    add_subdirectory(mm)
+    add_subdirectory(fs)
+    add_subdirectory(proc)
+    add_subdirectory(exec)
+    add_subdirectory(dl)
+    add_subdirectory(sys)
+    add_subdirectory(util)
+    add_subdirectory(hw)
+    add_subdirectory(gfx)
+    add_subdirectory(dev)
+    add_subdirectory(input)
+    add_subdirectory(log)
+    add_subdirectory(initrd)
+    add_subdirectory(mod)
+    add_subdirectory(init)
+    add_subdirectory(acpi)
+
+    set(_astia_kernel_libs
+            -Wl,--whole-archive
+            init
+            net
+            io
+            fs
+            core
+            crypto
+            proc
+            dl
+            sys
+            arch_${ARCH}
+            mm
+            hw
+            gfx
+            dev
+            input
+            log
+            elf
+            initrd
+            mod
+            boot_i686_pc
+            acpi_madt
+            acpi
+            plat_i686_pc
+            util
+            libcore
+            libcore_freestanding
+            dbg
+            -Wl,--no-whole-archive
+            # 32-bit x86 compiler runtime for 64-bit division; 8-byte atomics
+            # are provided by arch/i686/support.cpp (no libatomic).
+            gcc
+    )
+
+    add_executable(astiakrn kmain.cpp)
+    astia_configure_kernel(astiakrn)
+    astia_generate_module_symbols(astiakrn)
+
     return()
 endif ()
 
@@ -369,9 +443,77 @@ endif ()
 
 if (ARCH STREQUAL "riscv64")
     add_subdirectory(lib)
+    add_subdirectory(hw/serial)
     add_subdirectory(arch)
+    add_subdirectory(dbg)
     add_subdirectory(plat/riscv64-virt)
     add_subdirectory(boot/riscv64-virt)
+
+    option(ASTIA_RISCV64_GENERIC
+            "Build the generic kernel graph for RISC-V 64-bit (link work in progress)" OFF)
+    if (NOT ASTIA_RISCV64_GENERIC)
+        return()
+    endif ()
+
+    # Generic kernel graph.  The riscv64 port keeps the Sv39 kernel map and
+    # the S-mode trap frame; the remaining arch-contract gaps are filled by
+    # src/arch/riscv64.
+    add_subdirectory(net)
+    add_subdirectory(io)
+    add_subdirectory(ipc)
+    add_subdirectory(core)
+    add_subdirectory(crypto)
+    add_subdirectory(mm)
+    add_subdirectory(fs)
+    add_subdirectory(proc)
+    add_subdirectory(exec)
+    add_subdirectory(dl)
+    add_subdirectory(sys)
+    add_subdirectory(util)
+    add_subdirectory(hw)
+    add_subdirectory(gfx)
+    add_subdirectory(dev)
+    add_subdirectory(input)
+    add_subdirectory(log)
+    add_subdirectory(initrd)
+    add_subdirectory(mod)
+    add_subdirectory(init)
+    add_subdirectory(acpi)
+
+    set(_astia_kernel_libs
+            -Wl,--whole-archive
+            init
+            net
+            io
+            fs
+            core
+            crypto
+            proc
+            dl
+            sys
+            arch_${ARCH}
+            mm
+            hw
+            gfx
+            dev
+            input
+            log
+            elf
+            initrd
+            mod
+            boot_riscv64_virt
+            plat_riscv64_virt
+            util
+            libcore
+            libcore_freestanding
+            dbg
+            -Wl,--no-whole-archive
+    )
+
+    add_executable(astiakrn kmain.cpp)
+    astia_configure_kernel(astiakrn)
+    astia_generate_module_symbols(astiakrn)
+
     return()
 endif ()
 

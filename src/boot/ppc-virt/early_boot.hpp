@@ -10,8 +10,10 @@
 namespace astia::boot::ppc::virt::early {
     /// Heap window inside the identity-mapped RAM.  The early entry splits the
     /// memory map around it so the frame allocator never hands these frames
-    /// out twice.
-    inline constexpr u64 heap_base  = 0x04000000;
+    /// out twice.  It sits above the addresses QEMU uses for the ppce500
+    /// payload assets (the DTB near 46 MiB, `-initrd` at 64 MiB) so a ramdisk
+    /// can never be overwritten by heap pages.
+    inline constexpr u64 heap_base  = 0x06000000;
     inline constexpr u64 heap_bytes = 0x02000000;
 
     /// Typed, bootloader-agnostic handoff filled by the early entry.

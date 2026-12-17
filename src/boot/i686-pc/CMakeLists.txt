@@ -1,5 +1,5 @@
-# i686 PC bring-up stage.  The image is deliberately self-contained: it links
-# the arch and platform libraries only, not the generic kernel graph.
+# i686 PC compose.  The early-boot bring-up image is always available; the
+# generic kernel graph (ASTIA_I686_GENERIC) links boot_i686_pc instead.
 add_executable(astia_i686_bringup
         early_main.cpp
         irq.cpp
@@ -33,6 +33,27 @@ set_target_properties(astia_i686_bringup PROPERTIES
         LINK_DEPENDS "${ASTIA_LINKER_SCRIPT}"
 )
 
-# The `boot` interface target keeps the generic composition uniform.
-add_library(boot_i686_pc INTERFACE)
-target_link_libraries(boot_i686_pc INTERFACE astia_i686_bringup)
+# The generic kernel graph's boot library: Multiboot1 handoff, init steps and
+# the C++ entry that kmain.cpp provides.
+if (ASTIA_I686_GENERIC)
+    add_library(boot_i686_pc STATIC
+            generic_init.cpp
+            generic_irq.cpp
+            multiboot.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/../init.cpp
+    )
+
+    target_include_directories(boot_i686_pc PUBLIC
+            ${CMAKE_CURRENT_SOURCE_DIR}
+            ${ASTIA_KERNEL_SOURCE_DIR}/include
+    )
+
+    target_link_libraries(boot_i686_pc PUBLIC arch_i686 plat_i686_pc)
+
+    target_compile_options(boot_i686_pc PRIVATE
+            $<$<COMPILE_LANGUAGE:CXX>:-ffunction-sections>
+            $<$<COMPILE_LANGUAGE:CXX>:-fdata-sections>
+    )
+else ()
+    add_library(boot_i686_pc INTERFACE)
+endif ()

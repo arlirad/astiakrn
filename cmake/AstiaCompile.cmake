@@ -28,10 +28,23 @@ function(astia_add_module_object)
     # `movaps` spill assumes a 16-byte-aligned stack that not every kernel
     # entry path provides.  Apply the flags here so a module cannot forget
     # them; the per-module lists that already carry them stay harmless.
-    set(_astia_module_register_flags -mno-sse -mno-mmx -mgeneral-regs-only)
+    set(_astia_module_register_flags -mno-sse -mno-mmx)
+    # 32-bit x86 keeps x87 (libc++ headers instantiate long double).
+    if (NOT ARCH STREQUAL "i686")
+        list(APPEND _astia_module_register_flags -mgeneral-regs-only)
+    endif ()
+    # The per-module option lists carry x86_64-only tuning flags
+    # (-mcmodel=large, -mno-red-zone) that a 32-bit x86 target rejects.
+    if (ARCH STREQUAL "i686")
+        list(FILTER M_COMPILE_OPTIONS EXCLUDE REGEX "^-m(cmodel|no-red-zone)")
+    endif ()
+    # CMAKE_CXX_FLAGS carries the port identity (--target, CPU flags): a
+    # module is kernel code for the same target as the kernel.  Split it back
+    # into arguments - CMake keeps it as one space-separated string.
+    separate_arguments(_astia_module_target_flags NATIVE_COMMAND "${CMAKE_CXX_FLAGS}")
     _astia_add_compile_command(
             "${M_OUTPUT}"
-            COMMAND ${CMAKE_CXX_COMPILER} ${M_COMPILE_OPTIONS}
+            COMMAND ${CMAKE_CXX_COMPILER} ${_astia_module_target_flags} ${M_COMPILE_OPTIONS}
                     ${_astia_module_register_flags}
                     -c "${M_SOURCE}" -o "${M_OUTPUT}"
             DEPENDS "${M_SOURCE}" ${M_DEPENDS}

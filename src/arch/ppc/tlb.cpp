@@ -18,8 +18,29 @@ namespace astia::arch::ppc::tlb {
         // MAS2 WIMGE: I = cache inhibited, G = guarded.
         constexpr u32 mas2_device = 0x0a;
 
-        // MAS3 permissions: SR | SW | SX for supervisor read/write/execute.
-        constexpr u32 mas3_supervisor_rwx = 0x15;
+        // MAS3 permissions.  The e500 manual numbers them MSB-first
+        // (UX SX UW SW UR SR at bits 58..63), so in the 32-bit register the
+        // bits are SR=0x1, UR=0x2, SW=0x4, UW=0x8, SX=0x10, UX=0x20.
+        constexpr u32 mas3_supervisor_rwx = 0x15; // SR | SW | SX
+        constexpr u32 mas3_user_read      = 0x02; // UR
+        constexpr u32 mas3_user_write     = 0x08; // UW
+        constexpr u32 mas3_user_exec      = 0x20; // UX
+
+        u32 mas3_permissions(bool user, bool user_write, bool user_exec) {
+            u32 value = mas3_supervisor_rwx;
+
+            if (user) {
+                value |= mas3_user_read;
+
+                if (user_write)
+                    value |= mas3_user_write;
+
+                if (user_exec)
+                    value |= mas3_user_exec;
+            }
+
+            return value;
+        }
 
         constexpr u32 minimum_size_log2 = 12;
         constexpr u32 maximum_size_log2 = 30;
@@ -108,13 +129,15 @@ namespace astia::arch::ppc::tlb {
                        (tsize << mas1_tsize_shift));
         write_spr<626>(static_cast<u32>(value.effective) |
                        (value.device ? mas2_device : 0));
-        write_spr<627>(static_cast<u32>(value.physical) | mas3_supervisor_rwx);
+        write_spr<627>(static_cast<u32>(value.physical) |
+                       mas3_permissions(value.user, value.user_write, value.user_exec));
         write_spr<944>(static_cast<u32>(value.physical >> 32));
 
         asm volatile("tlbwe" : : : "memory");
 
-        installed[entry] = {value.effective, value.physical, value.size, value.device,
-                            value.address_space_one};
+        installed[entry]      = {value.effective,  value.physical,          value.size,
+                                 value.device,     value.address_space_one, value.user,
+                                 value.user_write, value.user_exec};
         installed_used[entry] = true;
 
         return true;
@@ -227,6 +250,40 @@ namespace astia::arch::ppc::tlb {
 
             installed[index]      = {};
             installed_used[index] = false;
+
+            return true;
+        }
+
+        return false;
+    }
+
+    bool reprotect(u64 effective, bool user, bool user_write, bool user_exec,
+                   bool address_space_one) {
+        for (u32 index = 0; index < entry_count; ++index) {
+            if (!installed_used[index] || installed[index].effective != effective ||
+                installed[index].address_space_one != address_space_one)
+                continue;
+
+            mapping& entry = installed[index];
+
+            if (entry.size != 4096)
+                return false;
+
+            write_spr<624>(mas0_tlbsel_tlb1 | (index << mas0_esel_shift));
+            write_spr<625>(
+                mas1_valid | mas1_translation_space |
+                ((log2_of(entry.size) - mas1_size_offset) << mas1_tsize_shift));
+            write_spr<626>(static_cast<u32>(entry.effective) |
+                           (entry.device ? mas2_device : 0));
+            write_spr<627>(static_cast<u32>(entry.physical) |
+                           mas3_permissions(user, user_write, user_exec));
+            write_spr<944>(static_cast<u32>(entry.physical >> 32));
+
+            asm volatile("tlbwe" : : : "memory");
+
+            entry.user       = user;
+            entry.user_write = user_write;
+            entry.user_exec  = user_exec;
 
             return true;
         }

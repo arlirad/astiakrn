@@ -2,6 +2,10 @@
 
 #include <astia/arch/page_map.hpp>
 
+#if defined(ASTIA_RISCV32_GENERIC)
+#include <astia/mm/frame/allocator.hpp>
+#endif
+
 #include "csr.hpp"
 
 // Sv32 implementation of the shared page_map API for the RISC-V 32-bit port.
@@ -10,11 +14,9 @@
 // level-0 entry covers 4 KiB.  A PTE stores a 22-bit PPN at [31:10], so the
 // physical address is (entry & mask) << 2 - never the raw physical address.
 //
-// Table frames come from one static, bounded arena during bring-up: addresses
-// are identity mapped and the generic frame allocator does not exist yet when
-// the kernel map is built.  The internals stay behind the shared API so the
-// arena can be replaced by the frame allocator for process address spaces
-// later.
+// Table frames come from the generic frame allocator once it is live; the
+// static bounded arena only serves the early kernel map built before frames
+// exist.  Both paths are behind the shared page_map API.
 //
 // The kernel occupies the upper half at 0x80000000, so level-1 slots 0..511
 // (below 2 GiB) are the private user half and slots 512..1023 are the shared
@@ -25,7 +27,7 @@
 namespace astia::arch {
     namespace {
         constexpr usz table_entries  = 1024;
-        constexpr usz table_capacity = 256;
+        constexpr usz table_capacity = 128;
         constexpr u64 table_bytes    = table_entries * sizeof(u32);
 
         constexpr usz level1_shift = 22;
@@ -83,6 +85,15 @@ namespace astia::arch {
         }
 
         [[nodiscard]] paddr_t alloc_table() {
+#if defined(ASTIA_RISCV32_GENERIC)
+            if (mm::kernel_frames().initialized()) {
+                const paddr_t frame =
+                    mm::kernel_frames().alloc(1, mm::frame_flags::zeroed);
+
+                return frame == mm::allocator::invalid_frame ? 0 : frame;
+            }
+#endif
+
             usz index = 0;
 
             if (arena.free_count != 0)
@@ -103,9 +114,16 @@ namespace astia::arch {
 
         void release_table(paddr_t frame) {
             const usz index = table_index(frame);
+            if (index < table_capacity) {
+                if (arena.free_count < table_capacity)
+                    arena.free[arena.free_count++] = index;
 
-            if (index < table_capacity && arena.free_count < table_capacity)
-                arena.free[arena.free_count++] = index;
+                return;
+            }
+
+#if defined(ASTIA_RISCV32_GENERIC)
+            mm::kernel_frames().release(frame);
+#endif
         }
 
         [[nodiscard]] u32* table_pointer(paddr_t phys) {

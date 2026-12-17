@@ -169,33 +169,6 @@ namespace astia::elf::loader {
         }
 #endif
 
-#if defined(__mips__)
-        /// MIPS O32 REL relocations keep their addend in the patched field.
-        /// HI16/LO16 pairs are resolved in the application switch, where the
-        /// pending HI16 list lives; here HI16 contributes no addend.
-        i64 mips_implicit_addend(u32 type, const u8* field, bool big) {
-            switch (type) {
-            case r_mips_32:
-                return static_cast<i64>(read_u32_bytes(field, big));
-            case r_mips_26: {
-                const u32 instr = read_u32_bytes(field, big);
-
-                return static_cast<i64>((instr & 0x03ffffffu) << 2);
-            }
-            case r_mips_hi16:
-                return 0;
-            case r_mips_lo16: {
-                const usz half = big ? 2 : 0;
-
-                return static_cast<i64>(
-                    static_cast<i16>(read_u16_bytes(field + half, big)));
-            }
-            default:
-                return 0;
-            }
-        }
-#endif
-
         void sort_array_sections(array_section* sections, usz count) {
             for (usz i = 1; i < count; ++i) {
                 const array_section current = sections[i];
@@ -215,6 +188,13 @@ namespace astia::elf::loader {
         }
 
 #if defined(ASTIA_ELF_RISCV)
+        /// Section index of a symbol in this image's symbol table.
+        [[nodiscard]] u16 symbol_section(const view& v, u32 index) {
+            const u8* entry = v.sym + static_cast<usz>(index) * v.sym_entsize;
+
+            return reinterpret_cast<const elf_sym*>(entry)->st_shndx;
+        }
+
         // RISC-V immediate field patchers.  Each keeps the instruction's
         // opcode, registers and function bits and rewrites only the immediate.
         u32 riscv_patch_u(u32 instr, i64 value) {
@@ -536,21 +516,21 @@ namespace astia::elf::loader {
 
             const u8* entries = v.base + sh_offset(v, i);
 
-#if defined(__mips__)
-            // MIPS HI16/LO16 pairs are resolved within one relocation section
-            // (the ABI's AHL computation); a HI16 left pending at the end is
-            // malformed.
-            struct mips_hi16_pending {
+#if defined(ASTIA_ELF_MIPS)
+            // R_MIPS_HI16/R_MIPS_LO16 pairs are accumulated per relocation
+            // section: each HI16 waits for the LO16 that supplies the low
+            // half of the addend (AHL).
+            constexpr usz max_pending_hi16 = 64;
+
+            struct hi16_pending {
                 u8* address;
                 u64 symbol;
                 u32 instruction;
             };
 
-            constexpr usz max_pending_hi16 = 64;
+            hi16_pending pending_hi16[max_pending_hi16];
 
-            mips_hi16_pending pending[max_pending_hi16];
-
-            usz pending_count = 0;
+            usz pending_hi16_count = 0;
 #endif
 
             for (usz k = 0; k < count; ++k) {
@@ -623,9 +603,12 @@ namespace astia::elf::loader {
 
                     break;
                 case em_arm:
+                case em_i386:
                     break;
                 case em_mips:
-                    // Every MIPS O32 relocation below patches a 32-bit word.
+                case em_sparc:
+                    // Every MIPS O32 / SPARC V8 relocation implemented here
+                    // patches one 32-bit instruction word or data word.
                     break;
                 default:
                     return false;
@@ -644,8 +627,15 @@ namespace astia::elf::loader {
                 if (!is_rela) {
 #if defined(__arm__)
                     a = implicit_addend(type, reinterpret_cast<const u8*>(p));
-#elif defined(__mips__)
-                    a = mips_implicit_addend(type, reinterpret_cast<const u8*>(p), v.big);
+#elif defined(__i386__)
+                    // R_386_* REL relocations carry the addend in the
+                    // patched 32-bit word (ELF psABI).
+                    a = static_cast<i64>(read_u32_bytes(reinterpret_cast<const u8*>(p)));
+#elif defined(ASTIA_ELF_MIPS)
+                    // MIPS O32 modules are REL: the addend lives in the
+                    // field, and each case below knows how to read it.
+                    if (eh_machine(v) != em_mips)
+                        return false;
 #else
                     // REL is not part of the 64-bit module ABI.
                     return false;
@@ -653,6 +643,31 @@ namespace astia::elf::loader {
                 }
 
                 switch (eh_machine(v)) {
+                case em_i386:
+                    switch (type) {
+                    case r_386_32: {
+                        const u64 value = s + static_cast<u64>(a);
+                        if (value > 0xffffffffull)
+                            return false;
+
+                        write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(value));
+                        break;
+                    }
+                    case r_386_pc32:
+                    case r_386_plt32: {
+                        // 32-bit x86 PC-relative arithmetic wraps modulo
+                        // 2^32: a call from the low direct map to a
+                        // kernel-half symbol is a valid negative
+                        // displacement, so no signed-range check.
+                        write_u32(reinterpret_cast<u8*>(p),
+                                  static_cast<u32>(s + static_cast<u64>(a) - p));
+                        break;
+                    }
+                    default:
+                        return false;
+                    }
+
+                    break;
                 case em_x86_64:
                     switch (type) {
                     case r_x86_64_64: {
@@ -955,128 +970,14 @@ namespace astia::elf::loader {
 
                     break;
 #endif
-#if defined(__mips__)
-                case em_mips:
-                    switch (type) {
-                    case r_mips_32: {
-                        const u32 addend =
-                            is_rela
-                                ? static_cast<u32>(a)
-                                : read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
-                        const u64 value = s + addend;
-
-                        if (value > 0xffffffffull)
-                            return false;
-
-                        write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(value),
-                                  v.big);
-                        break;
-                    }
-                    case r_mips_26: {
-                        u8* const location = reinterpret_cast<u8*>(p);
-
-                        u32 instr = read_u32_bytes(location, v.big);
-
-                        const u64 addend =
-                            is_rela ? static_cast<u32>(a)
-                                    : (static_cast<u64>(instr & 0x03ffffffu) << 2);
-
-                        const u64 value = s + addend;
-
-                        instr = (instr & ~0x03ffffffu) |
-                                (static_cast<u32>(value >> 2) & 0x03ffffffu);
-
-                        write_u32(location, instr, v.big);
-                        break;
-                    }
-                    case r_mips_hi16: {
-                        u8* const location = reinterpret_cast<u8*>(p);
-
-                        if (is_rela) {
-                            const u32 value = static_cast<u32>(s + static_cast<u32>(a));
-                            const u32 instr = read_u32_bytes(location, v.big);
-
-                            write_u32(location,
-                                      (instr & ~0xffffu) |
-                                          (((value + 0x8000u) >> 16) & 0xffffu),
-                                      v.big);
-                            break;
-                        }
-
-                        if (pending_count == max_pending_hi16)
-                            return false;
-
-                        pending[pending_count++] = {location, s,
-                                                    read_u32_bytes(location, v.big)};
-
-                        break;
-                    }
-                    case r_mips_lo16: {
-                        u8* const location = reinterpret_cast<u8*>(p);
-
-                        const u32 instr = read_u32_bytes(location, v.big);
-                        const i32 lo    = static_cast<i16>(instr & 0xffffu);
-
-                        if (!is_rela) {
-                            for (usz q = 0; q < pending_count; ++q) {
-                                const u32 hi_field = pending[q].instruction & 0xffffu;
-                                const u32 ahl = (hi_field << 16) | static_cast<u32>(lo);
-                                const u32 value =
-                                    ahl + static_cast<u32>(pending[q].symbol);
-
-                                const u32 patched = (pending[q].instruction & ~0xffffu) |
-                                                    (((value + 0x8000u) >> 16) & 0xffffu);
-
-                                write_u32(pending[q].address, patched, v.big);
-                            }
-
-                            pending_count = 0;
-                        }
-
-                        const u32 value = static_cast<u32>(s) + static_cast<u32>(lo);
-
-                        write_u32(location, (instr & ~0xffffu) | (value & 0xffffu),
-                                  v.big);
-                        break;
-                    }
-                    case r_mips_gprel16: {
-                        u64 gp = e.resolve != nullptr ? e.resolve(e.ctx, "_gp") : 0;
-
-                        if (gp == 0 && e.resolve != nullptr)
-                            gp = e.resolve(e.ctx, "__global_pointer");
-
-                        if (gp == 0)
-                            return false;
-
-                        u8* const location = reinterpret_cast<u8*>(p);
-
-                        const u32 instr  = read_u32_bytes(location, v.big);
-                        const i32 addend = is_rela ? static_cast<i32>(a)
-                                                   : static_cast<i16>(instr & 0xffffu);
-
-                        const i64 value =
-                            static_cast<i64>(s) + addend - static_cast<i64>(gp);
-
-                        if (value < -32768 || value > 32767)
-                            return false;
-
-                        write_u32(location,
-                                  (instr & ~0xffffu) |
-                                      (static_cast<u32>(value) & 0xffffu),
-                                  v.big);
-                        break;
-                    }
-                    default:
-                        return false;
-                    }
-
-                    break;
-#endif
                 case em_riscv:
                     switch (type) {
 #if defined(ASTIA_ELF_RISCV)
                     case r_riscv_relax:
                     case r_riscv_align:
+                        break;
+                    case r_riscv_64:
+                        write_u64(reinterpret_cast<u8*>(p), s + static_cast<u64>(a));
                         break;
                     case r_riscv_32: {
                         const u64 value = s + static_cast<u64>(a);
@@ -1086,7 +987,6 @@ namespace astia::elf::loader {
                         write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(value));
                         break;
                     }
-                    case r_riscv_64:
                         write_u64(reinterpret_cast<u8*>(p), s + static_cast<u64>(a));
                         break;
                     case r_riscv_32_pcrel: {
@@ -1155,27 +1055,56 @@ namespace astia::elf::loader {
                     case r_riscv_pcrel_lo12_i:
                     case r_riscv_pcrel_lo12_s: {
                         // The LO12 symbol names the matching HI20 site; recover
-                        // the value that HI20 encoded.
-                        const u64 target_address = reinterpret_cast<u64>(target);
-                        i64       hi_delta       = 0;
-                        bool      found_hi       = false;
+                        // the value that HI20 encoded.  The pair is matched on
+                        // the symbol's section plus the offset inside it, so
+                        // equal offsets in two sections cannot mispair.
+                        const u16 lo_section = symbol_section(v, sym_index);
 
-                        if (s >= target_address) {
-                            const u64 label_offset = s - target_address;
+                        if (lo_section >= v.shnum)
+                            return false;
+
+                        // A LO12 pairs with a HI20 in the same code sequence,
+                        // so its symbol must point into the section this
+                        // relocation table patches.  The HI20's own symbol is
+                        // often an undefined external, so it cannot be used
+                        // for the section match.
+                        if (lo_section != static_cast<u16>(info))
+                            return false;
+
+                        const u64 lo_section_base = reinterpret_cast<u64>(target);
+
+                        i64  hi_delta = 0;
+                        bool found_hi = false;
+
+                        if (s >= lo_section_base) {
+                            const u64 label_offset = s - lo_section_base;
 
                             for (usz j = 0; j < count; ++j) {
                                 const u8* entry = entries + j * entry_size;
 
                                 const u32 e_offset = read_u32_bytes(entry);
-                                const u32 e_info   = read_u32_bytes(entry + 4);
+                                const u64 e_info =
+                                    sizeof(elf_rela) == sizeof(elf64_rela)
+                                        ? read_u64_bytes(entry + __builtin_offsetof(
+                                                                     elf_rela, r_info))
+                                        : read_u32_bytes(entry + __builtin_offsetof(
+                                                                     elf_rela, r_info));
 
                                 if (r_type(e_info) != r_riscv_pcrel_hi20 ||
                                     e_offset != label_offset)
                                     continue;
 
-                                const i32 e_addend =
-                                    is_rela ? static_cast<i32>(read_u32_bytes(entry + 8))
-                                            : 0;
+                                i64 e_addend = 0;
+
+                                if (is_rela) {
+                                    const u8* addend =
+                                        entry + __builtin_offsetof(elf_rela, r_addend);
+
+                                    e_addend =
+                                        sizeof(elf_rela) == sizeof(elf64_rela)
+                                            ? static_cast<i64>(read_u64_bytes(addend))
+                                            : static_cast<i32>(read_u32_bytes(addend));
+                                }
 
                                 u64 hi_s = 0;
 
@@ -1183,7 +1112,7 @@ namespace astia::elf::loader {
                                     return false;
 
                                 hi_delta = static_cast<i64>(hi_s) + e_addend -
-                                           static_cast<i64>(target_address + e_offset);
+                                           static_cast<i64>(lo_section_base + e_offset);
                                 found_hi = true;
 
                                 break;
@@ -1249,15 +1178,195 @@ namespace astia::elf::loader {
                     }
 
                     break;
+                case em_mips:
+                    switch (type) {
+#if defined(ASTIA_ELF_MIPS)
+                    case r_mips_32: {
+                        // O32 is ILP32: a KSEG0 symbol may arrive
+                        // sign-extended on a 64-bit host, but the
+                        // relocation writes only the low 32 bits.
+                        const u32 addend =
+                            is_rela
+                                ? static_cast<u32>(a)
+                                : read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
+
+                        write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(s + addend),
+                                  v.big);
+                        break;
+                    }
+                    case r_mips_26: {
+                        u32 instruction =
+                            read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
+
+                        const u64 addend =
+                            is_rela ? static_cast<u32>(a)
+                                    : (static_cast<u64>(instruction & 0x03ffffffu) << 2);
+
+                        const u64 value = s + addend;
+
+                        // J/JAL keep the 256 MiB region of the delay-slot
+                        // address; the field carries the low 26 bits.
+                        if ((static_cast<u32>(value) & 0xf0000000u) !=
+                            (static_cast<u32>(p + 4) & 0xf0000000u))
+                            return false;
+
+                        instruction = (instruction & ~0x03ffffffu) |
+                                      (static_cast<u32>(value >> 2) & 0x03ffffffu);
+
+                        write_u32(reinterpret_cast<u8*>(p), instruction, v.big);
+                        break;
+                    }
+                    case r_mips_hi16: {
+                        if (pending_hi16_count == max_pending_hi16)
+                            return false;
+
+                        pending_hi16[pending_hi16_count++] = {
+                            reinterpret_cast<u8*>(p), s,
+                            read_u32_bytes(reinterpret_cast<const u8*>(p), v.big)};
+
+                        break;
+                    }
+                    case r_mips_lo16: {
+                        const u32 instruction =
+                            read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
+
+                        const i32 lo = is_rela ? static_cast<i32>(a)
+                                               : static_cast<i16>(instruction & 0xffffu);
+
+                        for (usz j = 0; j < pending_hi16_count; ++j) {
+                            u32 value = 0;
+
+                            if (is_rela) {
+                                // The pair shares the LO16 addend; the
+                                // HI16 entry's own addend is not used.
+                                value = static_cast<u32>(pending_hi16[j].symbol) +
+                                        static_cast<u32>(lo);
+                            }
+                            else {
+                                const u32 ahl =
+                                    ((pending_hi16[j].instruction & 0xffffu) << 16) +
+                                    static_cast<u32>(lo);
+
+                                value = static_cast<u32>(pending_hi16[j].symbol) + ahl;
+                            }
+
+                            const u32 patched = (pending_hi16[j].instruction & ~0xffffu) |
+                                                (((value + 0x8000u) >> 16) & 0xffffu);
+
+                            write_u32(pending_hi16[j].address, patched, v.big);
+                        }
+
+                        pending_hi16_count = 0;
+
+                        const u32 value = static_cast<u32>(s) + static_cast<u32>(lo);
+
+                        write_u32(reinterpret_cast<u8*>(p),
+                                  (instruction & ~0xffffu) | (value & 0xffffu), v.big);
+                        break;
+                    }
+                    case r_mips_gprel16: {
+                        u64 gp = e.resolve != nullptr ? e.resolve(e.ctx, "_gp") : 0;
+
+                        if (gp == 0 && e.resolve != nullptr)
+                            gp = e.resolve(e.ctx, "__global_pointer");
+
+                        if (gp == 0)
+                            return false;
+
+                        const u32 instruction =
+                            read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
+
+                        const i32 addend = is_rela
+                                               ? static_cast<i32>(a)
+                                               : static_cast<i16>(instruction & 0xffffu);
+
+                        const i64 value =
+                            static_cast<i64>(s) + addend - static_cast<i64>(gp);
+
+                        if (value < -32768 || value > 32767)
+                            return false;
+
+                        write_u32(reinterpret_cast<u8*>(p),
+                                  (instruction & ~0xffffu) |
+                                      (static_cast<u32>(value) & 0xffffu),
+                                  v.big);
+                        break;
+                    }
+#endif
+                    default:
+                        return false;
+                    }
+
+                    break;
+                case em_sparc:
+                    switch (type) {
+#if defined(ASTIA_ELF_SPARC)
+                    case r_sparc_32: {
+                        const u64 value = s + static_cast<u32>(a);
+                        if (value > 0xffffffffull)
+                            return false;
+
+                        write_u32(reinterpret_cast<u8*>(p), static_cast<u32>(value),
+                                  v.big);
+                        break;
+                    }
+                    case r_sparc_wdisp30: {
+                        const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
+
+                        if ((delta & 3) != 0 || delta < -2147483648LL ||
+                            delta > 2147483647LL)
+                            return false;
+
+                        const u32 instruction =
+                            read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
+
+                        // WDISP30 occupies bits [29:0]; bits [31:30] are
+                        // the call opcode and must survive.
+                        write_u32(reinterpret_cast<u8*>(p),
+                                  (instruction & 0xc0000000u) |
+                                      ((static_cast<u32>(delta) >> 2) & 0x3fffffffu),
+                                  v.big);
+                        break;
+                    }
+                    case r_sparc_hi22: {
+                        const u64 value = s + static_cast<u64>(static_cast<u32>(a));
+                        const u32 instruction =
+                            read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
+
+                        write_u32(reinterpret_cast<u8*>(p),
+                                  (instruction & ~0x3fffffu) |
+                                      (static_cast<u32>(value >> 10) & 0x3fffffu),
+                                  v.big);
+                        break;
+                    }
+                    case r_sparc_lo10: {
+                        const u64 value = s + static_cast<u64>(static_cast<u32>(a));
+                        const u32 instruction =
+                            read_u32_bytes(reinterpret_cast<const u8*>(p), v.big);
+
+                        // No carry from bit 9 into HI22: the pair encodes
+                        // disjoint fields.
+                        write_u32(reinterpret_cast<u8*>(p),
+                                  (instruction & ~0x3ffu) |
+                                      (static_cast<u32>(value) & 0x3ffu),
+                                  v.big);
+                        break;
+                    }
+#endif
+                    default:
+                        return false;
+                    }
+
+                    break;
                 default:
                     return false;
                 }
             }
 
-#if defined(__mips__)
-            // A HI16 with no matching LO16 in this relocation section is
-            // malformed (the ABI pairs them within one section).
-            if (pending_count != 0)
+#if defined(ASTIA_ELF_MIPS)
+            // A HI16 with no matching LO16 in the same relocation section
+            // is malformed (the ABI pairs them within one section).
+            if (pending_hi16_count != 0)
                 return false;
 #endif
         }

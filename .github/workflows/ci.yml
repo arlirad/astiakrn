@@ -67,6 +67,12 @@ jobs:
       - name: Check the image
         run: file build/src/astiakrn
 
+      - name: Check static constructor allowlist
+        run: |
+          python3 tools/check_init_array.py \
+            build/src/astiakrn \
+            tools/allowlists/init-array-x86_64.txt
+
       - name: Run the host test suite
         run: ctest --test-dir build --output-on-failure
 

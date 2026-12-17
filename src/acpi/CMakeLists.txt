@@ -43,7 +43,7 @@ target_include_directories(acpi PUBLIC
 )
 
 target_include_directories(acpi PRIVATE
-        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/platform
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/${ARCH}/platform
 )
 
 target_link_libraries(acpi PUBLIC libcore core log hw arch_${ARCH} mm acpi_madt)
