@@ -40,6 +40,28 @@ namespace astia::arch::ppc::tlb {
 
             return result;
         }
+
+        bool ranges_overlap(u64 a, u64 a_size, u64 b, u64 b_size) {
+            return a < b + b_size && b < a + a_size;
+        }
+
+        /// A window may be installed only when it does not overlap an entry in
+        /// the same translation space: TLB1 cannot hold two translations for
+        /// one effective address.
+        bool overlaps_installed(u64 effective, u64 size, bool address_space_one) {
+            for (u32 index = 0; index < entry_count; ++index) {
+                if (!installed_used[index])
+                    continue;
+
+                const mapping& entry = installed[index];
+
+                if (entry.address_space_one == address_space_one &&
+                    ranges_overlap(effective, size, entry.effective, entry.size))
+                    return true;
+            }
+
+            return false;
+        }
     } // namespace
 
     bool map(const window& value) {
@@ -60,6 +82,9 @@ namespace astia::arch::ppc::tlb {
 
         if ((value.effective & (value.size - 1)) != 0 ||
             (value.physical & (value.size - 1)) != 0)
+            return false;
+
+        if (overlaps_installed(value.effective, value.size, value.address_space_one))
             return false;
 
         u32 entry = entry_count;
@@ -88,7 +113,8 @@ namespace astia::arch::ppc::tlb {
 
         asm volatile("tlbwe" : : : "memory");
 
-        installed[entry] = {value.effective, value.physical, value.size, value.device};
+        installed[entry] = {value.effective, value.physical, value.size, value.device,
+                            value.address_space_one};
         installed_used[entry] = true;
 
         return true;
@@ -128,12 +154,15 @@ namespace astia::arch::ppc::tlb {
         return true;
     }
 
-    bool lookup(u64 effective, mapping& result) {
+    bool lookup(u64 effective, mapping& result, bool address_space_one) {
         for (u32 index = 0; index < entry_count; ++index) {
             if (!installed_used[index])
                 continue;
 
             const mapping& entry = installed[index];
+
+            if (entry.address_space_one != address_space_one)
+                continue;
 
             if (effective >= entry.effective &&
                 effective - entry.effective < entry.size) {
@@ -146,9 +175,48 @@ namespace astia::arch::ppc::tlb {
         return false;
     }
 
-    bool unmap(u64 effective) {
+    bool promote(u64 effective, u64 physical, bool device, bool address_space_one,
+                 mapping& result) {
+        if ((effective & 0xfffull) != 0 || (physical & 0xfffull) != 0)
+            return false;
+
+        // Only TLB1 windows up to the promotion cap: beyond it the speculative
+        // over-mapping is not worth one entry, and 16 MiB already collapses a
+        // 32 MiB heap into two windows.
+        constexpr u32 maximum_promotion_log2 = 24;
+
+        for (u32 exponent = maximum_promotion_log2; exponent > minimum_size_log2;
+             exponent -= 2) {
+            const u64 size = u64{1} << exponent;
+
+            // The window must agree with the requested page translation:
+            // effective and physical can only differ by a multiple of the
+            // window size, otherwise the aligned window would contradict it.
+            if (((physical - effective) & (size - 1)) != 0)
+                continue;
+
+            const u64 window_effective = effective & ~(size - 1);
+            const u64 window_physical  = physical - (effective - window_effective);
+
+            if (overlaps_installed(window_effective, size, address_space_one))
+                continue;
+
+            if (!map(
+                    {window_effective, window_physical, size, device, address_space_one}))
+                continue;
+
+            result = {window_effective, window_physical, size, device, address_space_one};
+
+            return true;
+        }
+
+        return false;
+    }
+
+    bool unmap(u64 effective, bool address_space_one) {
         for (u32 index = 0; index < entry_count; ++index) {
-            if (!installed_used[index] || installed[index].effective != effective)
+            if (!installed_used[index] || installed[index].effective != effective ||
+                installed[index].address_space_one != address_space_one)
                 continue;
 
             // MAS0 selects the entry, MAS1[V]=0 invalidates it.

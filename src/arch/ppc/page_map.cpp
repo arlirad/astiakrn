@@ -10,10 +10,16 @@
 // boot stage already installs the identity RAM window and the CCSR device
 // window, so this implementation treats TLB1 as the translation database:
 // map_4k/map_2m succeed when the requested translation is already covered by
-// an installed window with the same physical backing, and otherwise install a
-// new TLB1 entry (a 4 KiB entry is legal in TLB1).  A TLB0 allocator for
-// per-process address spaces is the next milestone; until then every map
-// shares the kernel's windows and there is no PID isolation.
+// an installed window with the same physical backing, promote a single page
+// into a large TLB1 window when the mapping permits it, and otherwise install
+// a new TLB1 entry (a 4 KiB entry is legal in TLB1).
+//
+// Dynamic 4 KiB mappings that no TLB1 window can hold are the TLB0 backend's
+// job: they will live in a software page table and be installed in TLB0
+// lazily from the IVOR13/14 miss path.  TLB1 and TLB0 bookkeeping stay
+// separate (tlb.hpp owns TLB1 only), so that backend can be added without
+// reworking the windows installed here.  Until then every map shares the
+// kernel's windows and there is no PID isolation.
 namespace astia::arch {
     namespace {
         page_map kernel_map_storage{};
@@ -69,17 +75,29 @@ namespace astia::arch {
 
         if (ppc::tlb::lookup(virt, existing)) {
             // Already covered: succeed only if the window translates this
-            // address to the requested frame.  Splitting a large window is
-            // what the TLB0 allocator will do; TLB1 cannot.
+            // address to the requested frame.
             return existing.physical + (virt - existing.effective) == phys;
         }
 
-        return ppc::tlb::map(
-            {virt, phys, page_size, has_flag(flags, page_flags::device), true});
+        const bool device = has_flag(flags, page_flags::device);
+
+        // Large-page promotion: a window that translates every address to
+        // itself can never alias another owner, so over-mapping it is safe
+        // and collapses a page-by-page direct map into a few TLB1 entries.
+        // A non-identity request only proves one page, so it never promotes.
+        if (virt == phys) {
+            ppc::tlb::mapping promoted{};
+
+            if (ppc::tlb::promote(virt, phys, device, true, promoted))
+                return true;
+        }
+
+        return ppc::tlb::map({virt, phys, page_size, device, true});
     }
 
     bool page_map::map_2m(vaddr_t virt, paddr_t phys, page_flags flags) {
-        constexpr u64 block_size = 2 * 1024 * 1024;
+        constexpr u64 block_size  = 2 * 1024 * 1024;
+        constexpr u64 window_size = 4 * 1024 * 1024;
 
         if ((virt & (block_size - 1)) != 0 || (phys & (block_size - 1)) != 0)
             return false;
@@ -89,8 +107,21 @@ namespace astia::arch {
         if (ppc::tlb::lookup(virt, existing))
             return existing.physical + (virt - existing.effective) == phys;
 
-        return ppc::tlb::map(
-            {virt, phys, block_size, has_flag(flags, page_flags::device), true});
+        const bool device = has_flag(flags, page_flags::device);
+
+        // TLB1 sizes are powers of four, so a 2 MiB request can only be
+        // honoured by a larger aligned window that covers it.
+        if (virt == phys) {
+            ppc::tlb::mapping promoted{};
+
+            if (ppc::tlb::promote(virt, phys, device, true, promoted))
+                return true;
+        }
+
+        if ((virt & (window_size - 1)) != 0 || (phys & (window_size - 1)) != 0)
+            return false;
+
+        return ppc::tlb::map({virt, phys, window_size, device, true});
     }
 
     bool page_map::unmap(vaddr_t virt) {

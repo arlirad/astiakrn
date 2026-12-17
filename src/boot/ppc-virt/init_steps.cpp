@@ -1,27 +1,35 @@
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/page_map.hpp>
 #include <astia/init.hpp>
+#include <astia/mm/frame/allocator.hpp>
 #include <astia/mm/heap.hpp>
 
 #include "early_boot.hpp"
 
 // ppce500 init steps for the generic kernel graph.
 //
-// M1 covers the boot-info handoff, the heap window and the decrementer tick
-// service.  The heap window lives in identity-mapped RAM: a page can only be
-// published at its own physical address until the TLB0 allocator (per-process
-// 4 KiB mappings) lands, so map_backing fails cleanly once the frame
-// allocator hands out a frame somewhere else.
+// These steps cover the boot-info handoff, the heap window and the
+// decrementer tick service.  The heap window lives in identity-mapped RAM and
+// its physical range is reserved in the boot memory map, so the heap is
+// backed by that window itself: the early direct map leaves it out and the
+// first mapping request promotes it to large TLB1 windows.
 namespace astia::boot::ppc::virt::early {
     namespace {
         bool heap_map(u64 virt, u64 phys) {
-            if (virt != phys)
-                return false;
-
             if (virt < heap_base || virt >= heap_base + heap_bytes)
                 return false;
 
-            // The early TLB1 RAM window already translates this page.
+            if (!astia::arch::kernel_page_map()->map_4k(
+                    virt, virt,
+                    astia::arch::page_flags::present | astia::arch::page_flags::writable |
+                        astia::arch::page_flags::no_execute))
+                return false;
+
+            // The heap owns its physical window, which the boot memory map
+            // already reserved; the generic heap still allocates a frame per
+            // page, so give each one back instead of leaking 32 MiB.
+            astia::mm::kernel_frames().release(phys, 1);
+
             return true;
         }
     } // namespace
