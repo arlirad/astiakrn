@@ -13,7 +13,6 @@ namespace astia::arch::sparc64::mmu {
 
         constexpr astia::u64 tag_access_address      = 0x30;
         constexpr astia::u64 tsb_register_address    = 0x28;
-        constexpr astia::u64 primary_context_address = 0x8;
 
         // TTE data fields (section 15.2).
         constexpr astia::u64 tte_valid          = 1ull << 63;
@@ -35,8 +34,6 @@ namespace astia::arch::sparc64::mmu {
         constexpr astia::u64 tsb_way_bytes  = TSB_WAY_BYTES;
         constexpr astia::u64 tsb_bytes      = tsb_way_bytes * tsb_ways;
         constexpr astia::u64 tsb_size_field = TSB_SIZE_FIELD;
-        constexpr astia::u64 context_shift  = 48;
-        constexpr astia::u64 context_mask   = 0x1fff;
 
         struct tsb_storage {
             alignas(tsb_bytes) astia::u64 words[tsb_entries * tsb_ways * 2];
@@ -220,8 +217,10 @@ namespace astia::arch::sparc64::mmu {
                          page_kind kind, astia::u64 load_delta) {
         // TTE tag: context<12:0> at 60:48, VA<63:22> at 41:0 (the Tag Target
         // register has the same shape, so the miss handler can XOR them).
-        const astia::u64 tag = ((primary_context() & context_mask) << context_shift) |
-                               (virtual_address >> 22);
+        // Kernel accesses run in the firmware's context, which Tag Access
+        // reports as 0 (the nucleus context); the primary-context register
+        // reads 0x1fff on this firmware and is not what the MMU compares.
+        const astia::u64 tag = virtual_address >> 22;
         const astia::u64 tte = make_tte(physical_address, page_size_8k, kind);
 
         for (astia::u32 way = 0; way < tsb_ways; ++way) {
@@ -254,10 +253,6 @@ namespace astia::arch::sparc64::mmu {
             asi_store<dmmu>(tsb_register_address, value);
 
         __asm__ volatile("membar #Sync" : : : "memory");
-    }
-
-    astia::u64 primary_context() {
-        return asi_load<dmmu>(primary_context_address) & context_mask;
     }
 
     void demap(astia::u64 virtual_address) {

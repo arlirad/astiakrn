@@ -46,9 +46,6 @@ namespace astia::arch::sparc64::mmu {
     [[nodiscard]] astia::u64 read_tsb_register(bool instruction);
     void                     write_tsb_register(bool instruction, astia::u64 value);
 
-    /// Primary context the TSB tags are built for (read from the MMU).
-    [[nodiscard]] astia::u64 primary_context();
-
     /// Address of the first TSB entry (it lives in .data).
     [[nodiscard]] astia::u64 tsb_address();
 

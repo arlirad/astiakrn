@@ -6,6 +6,7 @@
 
 #include "board.hpp"
 #include "mmu.hpp"
+#include "tsb_defs.h"
 #include "serial.hpp"
 
 extern "C" void kmain_entry(void* start_info);
@@ -128,6 +129,40 @@ extern "C" [[noreturn]] void astia_sparc64_early_main() {
         [](const void* address) -> astia::u64 {
             return reinterpret_cast<astia::u64>(address) - astia::arch::kernel_base;
         });
+
+    {
+        const astia::u64 va =
+            mmu::tsb_address() + ((0x100100000ull >> 13) & 0xffff) * 16;
+        astia::u64 tag = 0;
+        astia::u64 tte = 0;
+
+        __asm__ volatile("ldxa [%1] 0x15, %0" : "=r"(tag) : "r"(va - kernel_load_delta));
+        __asm__ volatile("ldxa [%1] 0x15, %0"
+                         : "=r"(tte)
+                         : "r"(va - kernel_load_delta + 8));
+
+        astia::u64 tag1 = 0;
+        astia::u64 tte1 = 0;
+
+        __asm__ volatile("ldxa [%1] 0x15, %0"
+                         : "=r"(tag1)
+                         : "r"(va + TSB_WAY_BYTES - kernel_load_delta));
+        __asm__ volatile("ldxa [%1] 0x15, %0"
+                         : "=r"(tte1)
+                         : "r"(va + TSB_WAY_BYTES - kernel_load_delta + 8));
+
+        serial::write("dbg slot=");
+        serial::write_hex(va, 16);
+        serial::write(" tag0=");
+        serial::write_hex(tag, 16);
+        serial::write(" tag1=");
+        serial::write_hex(tag1, 16);
+        serial::write(" tte0=");
+        serial::write_hex(tte, 16);
+        serial::write(" tte1=");
+        serial::write_hex(tte1, 16);
+        serial::write_line("");
+    }
 
     serial::write_line("ASTIA SPARC64 SUN4U GENERIC: page map ready");
 

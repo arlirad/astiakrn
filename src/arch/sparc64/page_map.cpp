@@ -21,7 +21,9 @@ namespace astia::arch {
 
     namespace {
         constexpr u32 map_capacity   = 8;
-        constexpr u32 entry_capacity = 256;
+        // The heap maps 32 MiB (4096 8 KiB pages) plus the image and
+        // device windows, so the software record needs thousands of entries.
+        constexpr u32 entry_capacity = 8192;
 
         constexpr u64 kernel_load_delta =
             astia::plat::sparc64_sun4u::kernel_virtual_base - 0x400000;

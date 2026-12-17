@@ -4,6 +4,8 @@
 #include "timer.hpp"
 #include "trap_frame_defs.h"
 
+extern "C" volatile astia::u64 miss_debug[4];
+
 namespace astia::arch::sparc64 {
     // Must match trap_frame_defs.h, which traps.S uses to build the frame.
     struct trap_frame {
@@ -50,6 +52,10 @@ namespace astia::arch::sparc64 {
         field("tt", frame->tt);
         field("tpc", frame->tpc);
         field("fva", fault_va);
+        field("miss_way0_pa", miss_debug[0]);
+        field("miss_target", miss_debug[1]);
+        field("miss_tag0", miss_debug[2]);
+        field("miss_tag1", miss_debug[3]);
         field("tnpc", frame->tnpc);
         field("tstate", frame->tstate);
         field("sp", frame->sp);
