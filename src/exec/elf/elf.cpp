@@ -379,6 +379,24 @@ namespace astia::elf::loader {
                 case r_aarch64_ldst64_abs_lo12_nc:
                 case r_aarch64_call26:
                 case r_aarch64_jump26:
+                case r_riscv_none:
+                case r_riscv_32:
+                case r_riscv_relative:
+                case r_riscv_branch:
+                case r_riscv_jal:
+                case r_riscv_call:
+                case r_riscv_call_plt:
+                case r_riscv_pcrel_hi20:
+                case r_riscv_pcrel_lo12_i:
+                case r_riscv_pcrel_lo12_s:
+                case r_riscv_hi20:
+                case r_riscv_lo12_i:
+                case r_riscv_lo12_s:
+                case r_riscv_32_pcrel:
+                case r_riscv_align:
+                case r_riscv_rvc_branch:
+                case r_riscv_rvc_jump:
+                case r_riscv_relax:
                     break;
                 case r_x86_64_32:
                 case r_x86_64_32s:

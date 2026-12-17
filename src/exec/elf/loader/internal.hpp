@@ -105,6 +105,27 @@ namespace astia::elf::loader::detail {
     inline constexpr u32 r_arm_movw_prel_nc = 45;
     inline constexpr u32 r_arm_movt_prel    = 46;
 
+    // RISC-V relocation types (RISC-V ELF psABI).
+    inline constexpr u32 r_riscv_none         = 0;
+    inline constexpr u32 r_riscv_32           = 1;
+    inline constexpr u32 r_riscv_64           = 2;
+    inline constexpr u32 r_riscv_relative     = 3;
+    inline constexpr u32 r_riscv_branch       = 16;
+    inline constexpr u32 r_riscv_jal          = 17;
+    inline constexpr u32 r_riscv_call         = 18;
+    inline constexpr u32 r_riscv_call_plt     = 19;
+    inline constexpr u32 r_riscv_pcrel_hi20   = 23;
+    inline constexpr u32 r_riscv_pcrel_lo12_i = 24;
+    inline constexpr u32 r_riscv_pcrel_lo12_s = 25;
+    inline constexpr u32 r_riscv_hi20         = 26;
+    inline constexpr u32 r_riscv_lo12_i       = 27;
+    inline constexpr u32 r_riscv_lo12_s       = 28;
+    inline constexpr u32 r_riscv_align        = 43;
+    inline constexpr u32 r_riscv_rvc_branch   = 44;
+    inline constexpr u32 r_riscv_rvc_jump     = 45;
+    inline constexpr u32 r_riscv_relax        = 51;
+    inline constexpr u32 r_riscv_32_pcrel     = 57;
+
     struct elf64_ehdr {
         u8  e_ident[ei_nident];
         u16 e_type;
