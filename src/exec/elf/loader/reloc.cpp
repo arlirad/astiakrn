@@ -1596,6 +1596,26 @@ namespace astia::elf::loader {
         }
 #endif
 
+#if defined(__mips__)
+        // MIPS modules execute relocated text too: write back the data lines,
+        // sync, invalidate the instruction lines, then ehb.
+        {
+            u8* const text = static_cast<u8*>(block);
+
+            for (u64 line = 0; line < exec_size; line += astia::cache_line_bytes) {
+                asm volatile("cache 0x15, 0(%0)" : : "r"(text + line) : "memory");
+            }
+
+            asm volatile("sync" : : : "memory");
+
+            for (u64 line = 0; line < exec_size; line += astia::cache_line_bytes) {
+                asm volatile("cache 0x10, 0(%0)" : : "r"(text + line) : "memory");
+            }
+
+            asm volatile("ehb" : : : "memory");
+        }
+#endif
+
         constexpr const char* module_entry_symbol = "_Z11module_mainv";
 
         u32 entry_index = ~u32{0};
