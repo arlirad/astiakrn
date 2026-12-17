@@ -15,6 +15,14 @@ STV_HIDDEN = 2
 SHT_SYMTAB = 2
 SHT_STRTAB = 3
 
+# Compiler runtime helpers the linker localizes in the final image.  Modules
+# call 64-bit arithmetic helpers (__umoddi3 on ILP32, ...) and must resolve
+# them against the kernel that already contains them.
+RUNTIME_HELPERS = {
+    b"__udivdi3", b"__umoddi3", b"__divdi3", b"__moddi3", b"__udivmoddi4",
+    b"__muldi3", b"__ashldi3", b"__ashrdi3", b"__lshrdi3",
+}
+
 
 def fail(message):
     raise SystemExit(message)
@@ -127,20 +135,23 @@ def symbols(data, sections, layout):
             end = raw.find(b"\0", name)
             if end < 0:
                 fail("unterminated symbol name")
+            symbol = raw[name:end]
             if shndx == 0 or end == name:
                 continue
-            symbol = raw[name:end]
             if binding == STB_LOCAL:
                 # libgcc marks the ARM EABI runtime helpers hidden, which the
                 # linker turns into local hidden symbols; modules still call
                 # them by name (32-bit ARM synthesises __aeabi_* calls for
                 # operations like 64-bit division).
-                if (visibility not in (STV_DEFAULT, STV_HIDDEN) or
-                        not symbol.startswith(b"__aeabi_")):
+                if visibility not in (STV_DEFAULT, STV_HIDDEN) or \
+                        not symbol.startswith(b"__aeabi_"):
                     continue
             elif (binding not in (STB_GLOBAL, STB_WEAK) or
                     visibility != STV_DEFAULT):
-                continue
+                # The linker localizes some libgcc helpers; modules still
+                # reference them, so export the known runtime set by name.
+                if symbol not in RUNTIME_HELPERS:
+                    continue
             select_symbol(found, symbol, binding, value)
         return sorted((symbol, value) for symbol, (_, value) in found.items())
     fail("kernel symtab is missing")

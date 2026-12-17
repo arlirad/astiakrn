@@ -22,6 +22,7 @@ namespace astia::elf::loader::detail {
     inline constexpr u16 em_arm     = 40;
     inline constexpr u16 em_x86_64  = 62;
     inline constexpr u16 em_aarch64 = 183;
+    inline constexpr u16 em_riscv   = 243;
 
 #if defined(__arm__)
     inline constexpr u16 em_native         = em_arm;
@@ -33,6 +34,11 @@ namespace astia::elf::loader::detail {
     inline constexpr u8  elfclass_native   = elfclass64;
     inline constexpr u32 r_native_none     = 0;    // R_AARCH64_NONE
     inline constexpr u32 r_native_relative = 1027; // R_AARCH64_RELATIVE
+#elif defined(__riscv)
+    inline constexpr u16 em_native         = em_riscv;
+    inline constexpr u8  elfclass_native   = __riscv_xlen == 32 ? elfclass32 : elfclass64;
+    inline constexpr u32 r_native_none     = 0; // R_RISCV_NONE
+    inline constexpr u32 r_native_relative = 3; // R_RISCV_RELATIVE
 #else
     inline constexpr u16 em_native         = em_x86_64;
     inline constexpr u8  elfclass_native   = elfclass64;
@@ -104,6 +110,27 @@ namespace astia::elf::loader::detail {
     inline constexpr u32 r_arm_movt_abs     = 44;
     inline constexpr u32 r_arm_movw_prel_nc = 45;
     inline constexpr u32 r_arm_movt_prel    = 46;
+
+    // RISC-V relocation types (RISC-V ELF psABI).
+    inline constexpr u32 r_riscv_none         = 0;
+    inline constexpr u32 r_riscv_32           = 1;
+    inline constexpr u32 r_riscv_64           = 2;
+    inline constexpr u32 r_riscv_relative     = 3;
+    inline constexpr u32 r_riscv_branch       = 16;
+    inline constexpr u32 r_riscv_jal          = 17;
+    inline constexpr u32 r_riscv_call         = 18;
+    inline constexpr u32 r_riscv_call_plt     = 19;
+    inline constexpr u32 r_riscv_pcrel_hi20   = 23;
+    inline constexpr u32 r_riscv_pcrel_lo12_i = 24;
+    inline constexpr u32 r_riscv_pcrel_lo12_s = 25;
+    inline constexpr u32 r_riscv_hi20         = 26;
+    inline constexpr u32 r_riscv_lo12_i       = 27;
+    inline constexpr u32 r_riscv_lo12_s       = 28;
+    inline constexpr u32 r_riscv_align        = 43;
+    inline constexpr u32 r_riscv_rvc_branch   = 44;
+    inline constexpr u32 r_riscv_rvc_jump     = 45;
+    inline constexpr u32 r_riscv_relax        = 51;
+    inline constexpr u32 r_riscv_32_pcrel     = 57;
 
     struct elf64_ehdr {
         u8  e_ident[ei_nident];
@@ -221,6 +248,12 @@ namespace astia::elf::loader::detail {
         u32 r_info;
     };
 
+    struct elf32_rela {
+        u32 r_offset;
+        u32 r_info;
+        i32 r_addend;
+    };
+
     struct elf32_dyn {
         i32 d_tag;
         u32 d_val;
@@ -237,11 +270,13 @@ namespace astia::elf::loader::detail {
     static_assert(sizeof(elf32_shdr) == 40, "Elf32_Shdr layout");
     static_assert(sizeof(elf32_sym) == 16, "Elf32_Sym layout");
     static_assert(sizeof(elf32_rel) == 8, "Elf32_Rel layout");
+    static_assert(sizeof(elf32_rela) == 12, "Elf32_Rela layout");
     static_assert(sizeof(elf32_dyn) == 8, "Elf32_Dyn layout");
 
-    // Native ELF view: 32-bit ARM uses the short structures above, every
-    // other supported target the 64-bit ones.  The field names match, so
-    // consumers read offsets, sizes and values through u64 without caring.
+    // Native ELF view: 32-bit targets use the short structures above, the
+    // 64-bit ones the long structures.  The field names match, so consumers
+    // read offsets, sizes and values through u64 without caring.  ARM's 32-bit
+    // ABI is REL-only; RISC-V 32-bit modules use RELA.
 #if defined(__arm__)
     using elf_ehdr = elf32_ehdr;
     using elf_phdr = elf32_phdr;
@@ -249,6 +284,14 @@ namespace astia::elf::loader::detail {
     using elf_sym  = elf32_sym;
     using elf_rel  = elf32_rel;
     using elf_rela = elf32_rel;
+    using elf_dyn  = elf32_dyn;
+#elif defined(__riscv) && __riscv_xlen == 32
+    using elf_ehdr = elf32_ehdr;
+    using elf_phdr = elf32_phdr;
+    using elf_shdr = elf32_shdr;
+    using elf_sym  = elf32_sym;
+    using elf_rel  = elf32_rel;
+    using elf_rela = elf32_rela;
     using elf_dyn  = elf32_dyn;
 #else
     using elf_ehdr = elf64_ehdr;
@@ -272,7 +315,10 @@ namespace astia::elf::loader::detail {
         return other & 0x03;
     }
 
-#if defined(__arm__)
+#if defined(__arm__) || (defined(__riscv) && __riscv_xlen == 32)
+    // ELF32 r_info packs the symbol in the high 24 bits and the type in the
+    // low 8.  RISC-V 32-bit uses the same split as ARM even though its
+    // relocation types are RELA-based.
     constexpr u32 r_sym(u32 info) {
         return info >> 8;
     }
@@ -398,7 +444,7 @@ namespace astia::elf::loader::detail {
         return value;
     }
 
-#if defined(__arm__)
+#if defined(__arm__) || (defined(__riscv) && __riscv_xlen == 32)
     inline u64 elf_pointer(const u8* source) {
         return read_u32_bytes(source);
     }
