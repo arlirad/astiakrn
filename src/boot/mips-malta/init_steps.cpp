@@ -15,23 +15,12 @@
 using logs = astia::log::context<"boot">::child<"mips">;
 
 namespace astia::boot::mips::malta {
-    // KSEG2 TLB window: unlike KSEG0, it can map frames from arbitrary
-    // physical addresses, which is what the heap allocator hands out.
-    constexpr astia::u64 heap_virtual = 0xc8000000ull;
-    constexpr astia::usz heap_bytes   = 32_mib;
-
-    bool heap_map(astia::u64 virt, astia::u64 phys) {
-        const bool mapped = astia::arch::kernel_page_map()->map_4k(
-            virt, phys,
-            astia::arch::page_flags::present | astia::arch::page_flags::writable |
-                astia::arch::page_flags::no_execute);
-
-        if (!mapped)
-            logs::error("heap map failed virt=%llx phys=%llx",
-                        static_cast<unsigned long long>(virt),
-                        static_cast<unsigned long long>(phys));
-
-        return mapped;
+    // The heap window is a reserved physical arena seen through the KSEG0
+    // direct map (heap_virtual = kernel_base + heap_physical).  It is already
+    // mapped, and keeping it TLB-free means exception context can touch
+    // kernel heap objects (locks, signal state) without a nested TLB fault.
+    bool heap_map(astia::u64 virt, astia::u64) {
+        return virt >= heap_virtual && virt < heap_virtual + heap_bytes;
     }
 
     /// Frames are reachable in KSEG0: physical p is at kernel_base + p.  The
