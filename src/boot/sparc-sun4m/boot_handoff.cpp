@@ -27,6 +27,13 @@ namespace astia::boot::sparc::sun4m {
 
         (void) out.memory.try_add(image_base, image_size, mm::memory_type::reserved);
 
+        if (parsed.initrd_base != 0 && parsed.initrd_size != 0) {
+            out.initrd.paddr = parsed.initrd_base;
+            out.initrd.size  = parsed.initrd_size;
+            (void) out.memory.try_add(parsed.initrd_base, parsed.initrd_size,
+                                      mm::memory_type::reserved);
+        }
+
         return true;
     }
 } // namespace astia::boot::sparc::sun4m

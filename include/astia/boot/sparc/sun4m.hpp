@@ -45,5 +45,8 @@ namespace astia::boot::sparc::sun4m {
         /// Slavio interrupt controller windows.
         u32 interrupt_cpu_base    = 0;
         u32 interrupt_master_base = 0;
+        /// QEMU fw_cfg initrd placement for a direct sun4m ELF boot.
+        u32 initrd_base = 0;
+        u32 initrd_size = 0;
     };
 } // namespace astia::boot::sparc::sun4m
