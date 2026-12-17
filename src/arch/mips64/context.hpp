@@ -25,9 +25,10 @@ namespace astia::arch {
         u64 hi;
         u64 lo;
         u64 userlocal; ///< CP0 UserLocal (the TLS thread pointer).
+        u64 epc;       ///< CP0 EPC of the suspended exception context.
     };
 
-    static_assert(sizeof(context) == 120);
+    static_assert(sizeof(context) == 128);
     static_assert(__builtin_offsetof(context, fp) == 64);
     static_assert(__builtin_offsetof(context, ra) == 72);
     static_assert(__builtin_offsetof(context, sp) == 80);
@@ -35,6 +36,7 @@ namespace astia::arch {
     static_assert(__builtin_offsetof(context, hi) == 96);
     static_assert(__builtin_offsetof(context, lo) == 104);
     static_assert(__builtin_offsetof(context, userlocal) == 112);
+    static_assert(__builtin_offsetof(context, epc) == 120);
 
     /// Switch from `old_context` to `next_context`.
     extern "C" void context_switch(context* old_context, const context* next_context);
