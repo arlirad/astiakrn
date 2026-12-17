@@ -952,7 +952,6 @@ namespace astia::proc {
                                            : fixed    ? addr
                                                       : 0,
                                            false);
-
             if (tail_base == 0) {
                 if (valid != 0)
                     (void) unmap(base, valid * page_bytes);

@@ -17,6 +17,7 @@ set(ASTIA_PORT_ENDIAN_FLAGS "-mbig-endian")
 # same big-endian ABI.
 set(ASTIA_PORT_MACHINE_FLAGS
         "-march=mips32r2 -mabi=32 -mbig-endian -msoft-float -mno-abicalls -G0")
+set(ASTIA_PORT_ENDIAN big)
 
 include(${CMAKE_CURRENT_LIST_DIR}/toolchain-port-common.cmake)
 

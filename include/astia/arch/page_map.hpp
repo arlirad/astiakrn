@@ -1,38 +1,10 @@
 #pragma once
 
+#include <astia/arch/page_flags.hpp>
 #include <astia/common.hpp>
 #include <astia/core/spinlock.hpp>
 
 namespace astia::arch {
-    /// Attributes for a mapping. The values are abstract (arch-neutral);
-    /// each arch translates them into its hardware page-table entry bits.
-    enum class page_flags : u64 {
-        none          = 0,
-        present       = 1ull << 0,
-        writable      = 1ull << 1,
-        user          = 1ull << 2,
-        write_through = 1ull << 3,
-        cache_disable = 1ull << 4,
-        global        = 1ull << 5,
-        no_execute    = 1ull << 6,
-        /// Selects the backend's Device memory policy for MMIO. The arch
-        /// backend decides the exact MAIR/descriptor encoding and forces
-        /// Device mappings non-executable; x86_64 treats this as a no-op.
-        device = 1ull << 7,
-        /// Selects write-combining normal memory where the backend supports
-        /// it. x86_64 encodes this as the PAT bit with PCD/PWT clear, which
-        /// requires IA32_PAT entry 4 to be programmed as WC.
-        write_combining = 1ull << 8,
-    };
-
-    constexpr page_flags operator|(page_flags a, page_flags b) {
-        return static_cast<page_flags>(static_cast<u64>(a) | static_cast<u64>(b));
-    }
-
-    constexpr bool has_flag(page_flags value, page_flags bit) {
-        return (static_cast<u64>(value) & static_cast<u64>(bit)) != 0;
-    }
-
     /// One address space: one root table, one arch "load this" value.
     ///
     /// The *declaration* is the arch abstraction: layout, flags and semantics

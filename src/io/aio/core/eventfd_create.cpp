@@ -191,9 +191,9 @@ namespace astia::io::aio::operations {
             }
 
             private:
-            astia::atomic<u64> _value;
-            bool               _nonblock;
-            core::wait_queue   _waiters;
+            alignas(8) astia::atomic<u64> _value;
+            bool             _nonblock;
+            core::wait_queue _waiters;
         };
     } // namespace
 

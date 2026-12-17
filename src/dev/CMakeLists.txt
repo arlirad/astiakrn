@@ -38,12 +38,38 @@ if (ARCH STREQUAL "mips")
             "_binary_aex2_font_psf_end:\n"
             "    .global _binary_aex2_font_psf_size\n"
             "    .set _binary_aex2_font_psf_size, _binary_aex2_font_psf_end - _binary_aex2_font_psf_start\n")
+    target_sources(dev PRIVATE ${ASTIA_TTV0_FONT_OBJECT})
+elseif (ARCH STREQUAL "riscv32")
+    # The font blob becomes an object through the target assembler.  objcopy's
+    # output carries no target e_flags, so a non-host target rejects it as an
+    # incompatible object; the assembler emits a matching object.
+    set(ASTIA_TTV0_FONT_SOURCE ${CMAKE_CURRENT_BINARY_DIR}/aex2_font.psf.S)
+    file(WRITE ${ASTIA_TTV0_FONT_SOURCE}
+            ".section .rodata.aex2_font, \"a\"
+.global _binary_aex2_font_psf_start
+_binary_aex2_font_psf_start:
+.incbin \"${CMAKE_CURRENT_SOURCE_DIR}/chr/tty/aex2_font.psf\"
+.global _binary_aex2_font_psf_end
+_binary_aex2_font_psf_end:
+")
+    target_sources(dev PRIVATE ${ASTIA_TTV0_FONT_SOURCE})
 else ()
     find_program(ASTIA_TTV0_OBJCOPY NAMES llvm-objcopy objcopy REQUIRED)
 
     if (ARCH STREQUAL "aarch64")
         set(ASTIA_TTV0_FONT_ARCH aarch64)
         set(ASTIA_TTV0_FONT_FORMAT elf64-littleaarch64)
+    elseif (ARCH STREQUAL "armv7")
+        set(ASTIA_TTV0_FONT_ARCH arm)
+        set(ASTIA_TTV0_FONT_FORMAT elf32-littlearm)
+    elseif (ARCH STREQUAL "ppc64")
+        set(ASTIA_TTV0_FONT_ARCH powerpc:common64)
+        set(ASTIA_TTV0_FONT_FORMAT elf64-powerpc)
+    elseif (ARCH STREQUAL "ppc")
+        # Raw font bytes: the object format only has to match the kernel's
+        # ELF class and endianness so the binary symbols link.
+        set(ASTIA_TTV0_FONT_ARCH powerpc)
+        set(ASTIA_TTV0_FONT_FORMAT elf32-powerpc)
     else ()
         set(ASTIA_TTV0_FONT_ARCH i386:x86-64)
         set(ASTIA_TTV0_FONT_FORMAT elf64-x86-64)
@@ -59,9 +85,8 @@ else ()
             DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/chr/tty/aex2_font.psf
             VERBATIM
     )
+    target_sources(dev PRIVATE ${ASTIA_TTV0_FONT_OBJECT})
 endif ()
-
-target_sources(dev PRIVATE ${ASTIA_TTV0_FONT_OBJECT})
 
 target_include_directories(dev PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}
