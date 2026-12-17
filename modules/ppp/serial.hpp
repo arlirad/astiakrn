@@ -17,11 +17,16 @@ namespace astia::ppp {
         using read_fn  = core::task<i64> (*)(void* context, span<u8> buffer,
                                             core::cltoken token);
         using write_fn = error_t (*)(void* context, span<const u8> data);
+        using flush_fn = core::task<i32> (*)(void* context, core::cltoken token);
 
         void set_port(read_fn read, write_fn write, void* context) {
             _read    = read;
             _write   = write;
             _context = context;
+        }
+
+        void set_flush(flush_fn value) {
+            _flush = value;
         }
 
         bool attached() const {
@@ -47,9 +52,20 @@ namespace astia::ppp {
             return _write(_context, data);
         }
 
+        /// Hand queued transmit bytes to the port.
+        core::task<i32> flush(core::cltoken token) {
+            if (_flush == nullptr)
+                co_return 0;
+
+            const auto result = co_await _flush(_context, token);
+
+            co_return result ? result.value : static_cast<i32>(error_errno(result.error));
+        }
+
         private:
         read_fn  _read    = nullptr;
         write_fn _write   = nullptr;
+        flush_fn _flush   = nullptr;
         void*    _context = nullptr;
     };
 } // namespace astia::ppp

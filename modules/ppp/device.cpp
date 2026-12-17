@@ -184,6 +184,8 @@ namespace astia::ppp {
 
             const progress state = step(timeout.expired());
 
+            (void) co_await port.flush(token);
+
             if (state == progress::opened)
                 break;
 
