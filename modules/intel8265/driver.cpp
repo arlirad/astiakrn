@@ -309,46 +309,30 @@ namespace astia::intel8265 {
 
         log_scd_state("after mvm");
 
-        // The engine can drive the same replay once the hardware path is
-        // unblocked; it is dormant until then.
+        // The engine can drive the captured interface sequence once the
+        // hardware path is unblocked; it is dormant until then.
         constexpr bool replay_with_engine = false;
         if (replay_with_engine) {
-            mvm_init_engine engine(mvm_boot_sequence());
+            mvm_init_engine engine(mvm_interface_sequence());
 
-            u8 mvm_command[32];
+            u8              mvm_command[160];
 
             engine.start();
 
             while (const mvm_command_desc* step = engine.next()) {
                 usz length = 0;
 
-                switch (step->cmd) {
-                case hcmd_tx_ant:
-                    build_tx_ant_cmd(3, mvm_command);
+                if (!mvm_step_payload(*step, mvm_command, sizeof mvm_command, length)) {
+                    logs::info("mvm step %s needs dynamic payload", step->name);
+                    engine.skip();
 
-                    length = tx_ant_cmd_bytes;
-
-                    break;
-                case hcmd_phy_cfg:
-                    build_phy_cfg_cmd(0x330018, 0x88e10db, 0xb02909b, mvm_command);
-
-                    length = phy_cfg_cmd_bytes;
-
-                    break;
-                case hcmd_mcc_update:
-                    build_mcc_update_cmd(0x5a5a, 0x10, 0, mvm_command);
-
-                    length = mcc_update_cmd_bytes;
-
-                    break;
-                default:
-                    break;
+                    continue;
                 }
 
-                if (length == 0 ||
-                    !send_mvm_command(step->cmd, step->group,
+                if (!send_mvm_command(step->cmd, step->group,
                                       span<const u8>(mvm_command, length))) {
                     engine.on_timeout();
+
                     break;
                 }
 

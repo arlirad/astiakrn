@@ -309,6 +309,9 @@ namespace astia::intel8265 {
         /// Feed one received packet.
         mvm_event_result on_notification(u8 cmd, u8 group);
 
+        /// Skip the outstanding command (payload not available yet).
+        void skip();
+
         /// The outstanding command timed out.
         void on_timeout();
 

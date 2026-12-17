@@ -695,6 +695,18 @@ namespace astia::intel8265 {
         return mvm_event_result::ignored;
     }
 
+    void mvm_init_engine::skip() {
+        if (_state != mvm_engine_state::running || !_awaiting)
+            return;
+
+        _awaiting = false;
+
+        ++_index;
+
+        _state = _index >= _sequence.size() ? mvm_engine_state::complete
+                                            : mvm_engine_state::running;
+    }
+
     void mvm_init_engine::on_timeout() {
         if (_state == mvm_engine_state::running && _awaiting) {
             _awaiting = false;

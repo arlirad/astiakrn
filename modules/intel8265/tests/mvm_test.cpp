@@ -444,6 +444,14 @@ int main() {
                             sizeof step_payload, step_length),
           "PHY DB step needs dynamic data");
 
+    mvm_init_engine skip_engine(mvm_boot_sequence());
+
+    skip_engine.start();
+    (void) skip_engine.next();
+    skip_engine.skip();
+    check(skip_engine.index() == 1 && skip_engine.completed() == 0,
+          "skip advances without completing");
+
     if (failures != 0) {
         std::printf("%d failure(s)\n", failures);
 
