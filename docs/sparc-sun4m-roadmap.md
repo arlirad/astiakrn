@@ -196,17 +196,26 @@ Open issues, in order:
    with REL relocations; the shared relocation-test design from the RISC-V
    port should include the WDISP30 opcode-preservation regression and the
    RELA/REL contrast.
-4. Routing ring-3 faults to the process/signal layer is not wired.  An
-   attempt that called the registered user-fault hooks from the trap
-   dispatcher and then the kill/exit path was deterministic but not green:
-   after the SIGSEGV offer the exit path faults in `thread::resume_pending`
-   (unaligned `ld [%i0 + 0x9c]`, `%i0 = 1`) after heavy window churn, so the
-   trap handler needs a safe trap-to-exit boundary first.  A deferred variant
-   (pending-exit check in trap.S after the dispatcher returns, outside the
-   fault dispatch) was also tried: same fault, now reported as
-   `EXCEPTION type=0x07` at `resume_pending+0x70` with `%i0 = 1` instead of a
-   QEMU abort.  Reverted; the illegal instruction in the current init still
-   ends in the fatal dump.
+4. Routing ring-3 faults to the process/signal layer is wired: the trap
+   dispatcher offers a ring-3 synchronous fault to the registered repair and
+   signal hooks, and a queued kill is consumed at the deferred boundary in
+   trap.S (`astia_sparc_pending_exit`) after the dispatcher returns.  The
+   earlier `resume_pending` fault (`ld [%i0 + 0x9c]` with `%i0 = 1`) was not a
+   fault-routing bug: `context_switch` saved and restored only the window it
+   ran in and never restored `WIM`, so the resumed thread's caller windows
+   still held the exiting thread's trap-path registers.  `%i6` was the
+   abandoned trap's stack pointer instead of the wait frame pointer, and
+   `[%fp - 20]` read a thread object's `_state` field (`1`) as the `shptr`
+   control, so `resume_pending` received `%i0 = 1`.  context.S now captures
+   and restores all eight windows plus `WIM` (see
+   docs/sparc-v8-window-protocol.md section 5).  Verified: the illegal
+   instruction in the current init is delivered as SIGSEGV and init exits
+   with status 11 into the deliberate `init terminated` panic, 30/30 boots,
+   no `EXCEPTION` report.  Remaining: the trap-stack depth counter is not
+   part of the thread context, so a thread abandoned in a trap keeps its
+   slice and two threads suspended in traps share slices; signal/sigreturn
+   write-back of the user window and a reschedule boundary for blocking
+   syscalls are still open.
 
 ## Coordination
 

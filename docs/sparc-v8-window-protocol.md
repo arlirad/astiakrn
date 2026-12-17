@@ -111,6 +111,22 @@ Running substantial C in the trap window additionally requires:
 - Multi-bit WIM / separate user-window masks: keeps user windows in the
   file across kernel entry; most complex to reason about (Linux `uwinmask`).
 
+## 5. Context switches
+A context switch cannot carry only the window it runs in: the ring is a
+CPU-wide resource, so once another thread (or a trap handler on top of it)
+has run, every caller window of the suspended thread holds someone else's
+registers, and `WIM` describes someone else's spill boundary.  The generic
+kernel's `context_switch` (`src/arch/sparc/context.S`) therefore captures
+all eight windows of the outgoing ring (`%l0-%l7`, `%i0-%i7` per window)
+plus `WIM`, and restores them for the incoming thread.  `CWP` is rotated
+with `WRPSR`, which does not consult `WIM`, and the loops keep all state in
+`%g` registers because the `%l/%i` names follow the rotation.  Since
+`%o6` of window `w` is `%i6` of window `w-1`, the per-window stack pointer
+is part of the saved image.  Freshly prepared contexts (first kernel entry,
+first user entry) have no captured ring and keep the single-window path.
+The counter of nested trap levels and the per-level trap stacks are not
+part of the context yet; a thread abandoned inside a trap keeps its slice.
+
 ## Sources
 
 - SPARC V8 manual: https://courses.grainger.illinois.edu/cs423/sp2011/lectures/sim_public/sparcv8.pdf

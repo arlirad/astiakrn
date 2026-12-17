@@ -1,5 +1,6 @@
 #include "exception.hpp"
 
+#include <astia/arch/interrupt_frame.hpp>
 #include <astia/arch/syscall_image.hpp>
 #include <astia/common.hpp>
 
@@ -17,7 +18,23 @@ namespace astia::arch {
     void syscall_entry_return(syscall_return& image, u64* args, u64& pc, u64& psr,
                               u64& sp, u64* callee, u64& fp, u64& lr, i64 result)
         __attribute__((weak));
+    bool offer_user_fault(u64 addr, bool write) __attribute__((weak));
+    bool offer_user_fault_signal(interrupt_frame* frame, u64 addr, u64 error)
+        __attribute__((weak));
 } // namespace astia::arch
+
+namespace astia::proc {
+    void terminate_current_if_killed() __attribute__((weak));
+}
+
+// Deferred-exit boundary, called from trap.S after the ring is re-adopted and
+// before the return state is reloaded: a ring-3 fault may have queued a kill,
+// and the process must be torn down here - outside the window machinery and
+// with a shallow C stack - never from inside the fault dispatch itself.
+extern "C" void astia_sparc_pending_exit() {
+    if (astia::proc::terminate_current_if_killed != nullptr)
+        astia::proc::terminate_current_if_killed();
+}
 
 namespace {
     astia::u32 software_traps     = 0;
@@ -184,6 +201,29 @@ extern "C" void astia_sparc_trap_dispatch(astia::u32 pc, astia::u32 npc, astia::
 
     const astia::u32 sfsr = read_mmu_register(0x300);
     const astia::u32 sfar = read_mmu_register(0x400);
+
+    // Ring-3 synchronous fault: give the process layer its repair and
+    // signal offers before declaring the fault fatal.  The saved PSR has
+    // S=1 and PS=old S, so PS clear means the interrupted context was user.
+    // A fatal signal only queues the kill; the exit runs at the boundary in
+    // trap.S (astia_sparc_pending_exit).
+    if (frame != nullptr && (psr & 0x40) == 0 &&
+        astia::arch::offer_user_fault != nullptr &&
+        astia::arch::offer_user_fault_signal != nullptr) {
+        auto* image = reinterpret_cast<astia::arch::interrupt_frame*>(frame);
+
+        const bool       is_data = type == 0x07 || type == 0x09 || type == 0x29;
+
+        const astia::u32 addr    = is_data ? sfar : pc;
+        const astia::u32 error   = is_data ? sfsr : tbr;
+
+        // SRMMU fault status: SFSR bit 2 is the write access mode.
+        if (is_data && astia::arch::offer_user_fault(addr, (sfsr & 0x4) != 0))
+            return;
+
+        if (astia::arch::offer_user_fault_signal(image, addr, error))
+            return;
+    }
 
     emergency::put_text("\nASTIA SPARC SUN4M BOOT: EXCEPTION type=0x");
     emergency::put_hex(type);
