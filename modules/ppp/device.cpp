@@ -1,5 +1,6 @@
 #include "device.hpp"
 
+#include <astia/core/timeout.hpp>
 #include <astia/net/protocol.hpp>
 
 namespace astia::ppp {
@@ -72,6 +73,54 @@ namespace astia::ppp {
         _waiters.wake(event_control);
     }
 
+    device::progress device::step(bool timeout) {
+        queued_packet event{};
+
+        while (pop(event)) {
+            const span<const u8> packet(event.data, event.length);
+
+            if (event.protocol == protocol_lcp)
+                _lcp.receive(packet);
+            else if (event.protocol == protocol_ipcp)
+                _ipcp.receive(packet);
+        }
+
+        if (_lcp.current() == negotiator::state::closed ||
+            (_ipcp_started && _ipcp.current() == negotiator::state::closed))
+            return progress::failed;
+
+        if (_lcp.opened() && _ipcp.opened())
+            return progress::opened;
+
+        if (_lcp.opened() && !_ipcp_started) {
+            _ipcp_started = true;
+
+            // The peer's options now shape what we send and accept.
+            _link.set_mru(_lcp.peer_mru());
+            _link.set_send_accm(_lcp.peer_accm());
+            _link.set_receive_accm(_lcp.local_accm());
+
+            _ipcp.start();
+        }
+
+        if (timeout)
+            tick();
+
+        return progress::waiting;
+    }
+
+    void device::publish_address() {
+        const u32 address = _ipcp.local_address();
+        if (address == 0)
+            return;
+
+        const u8 bytes[4] = {static_cast<u8>(address >> 24),
+                             static_cast<u8>(address >> 16),
+                             static_cast<u8>(address >> 8), static_cast<u8>(address)};
+
+        _link.assign_address(net::protocol_id::ipv4, span<const u8>(bytes, 4), 32);
+    }
+
     core::task<bool> device::bring_up(core::cltoken token) {
         if (token.canceled())
             co_return false;
@@ -79,34 +128,13 @@ namespace astia::ppp {
         _lcp.start();
 
         while (true) {
-            queued_packet event{};
+            const progress state = step(false);
 
-            while (pop(event)) {
-                const span<const u8> packet(event.data, event.length);
-
-                if (event.protocol == protocol_lcp)
-                    _lcp.receive(packet);
-                else if (event.protocol == protocol_ipcp)
-                    _ipcp.receive(packet);
-            }
-
-            if (_lcp.current() == negotiator::state::closed ||
-                (_ipcp_started && _ipcp.current() == negotiator::state::closed))
-                co_return false;
-
-            if (_lcp.opened() && _ipcp.opened())
+            if (state == progress::opened)
                 break;
 
-            if (_lcp.opened() && !_ipcp_started) {
-                _ipcp_started = true;
-
-                // The peer's options now shape what we send and accept.
-                _link.set_mru(_lcp.peer_mru());
-                _link.set_send_accm(_lcp.peer_accm());
-                _link.set_receive_accm(_lcp.local_accm());
-
-                _ipcp.start();
-            }
+            if (state == progress::failed)
+                co_return false;
 
             const u64 generation = _waiters.generation();
 
@@ -118,14 +146,55 @@ namespace astia::ppp {
                 co_return false;
         }
 
-        const u32 address = _ipcp.local_address();
-        if (address != 0) {
-            const u8 bytes[4] = {static_cast<u8>(address >> 24),
-                                 static_cast<u8>(address >> 16),
-                                 static_cast<u8>(address >> 8), static_cast<u8>(address)};
+        publish_address();
 
-            _link.assign_address(net::protocol_id::ipv4, span<const u8>(bytes, 4), 32);
+        co_return true;
+    }
+
+    core::task<bool> device::run(serial& port, core::cltoken token,
+                                 u64 tick_nanoseconds) {
+        if (token.canceled())
+            co_return false;
+
+        _lcp.start();
+
+        while (true) {
+            u8 buffer[128]{};
+
+            core::timeout_source timeout(token, tick_nanoseconds);
+
+            const auto received =
+                co_await port.read(span<u8>(buffer, sizeof buffer), timeout.token());
+
+            if (!received)
+                co_return false;
+
+            if (received.value > 0) {
+                net::packet_view view{};
+
+                view.first  = span<const u8>(buffer, static_cast<u32>(received.value));
+                view.length = static_cast<u32>(received.value);
+
+                _link.rx(view);
+            }
+            else if (received.value == 0 ||
+                     (received.value < 0 && received.value != -EAGAIN)) {
+                co_return false;
+            }
+
+            const progress state = step(timeout.expired());
+
+            if (state == progress::opened)
+                break;
+
+            if (state == progress::failed)
+                co_return false;
+
+            if (token.canceled())
+                co_return false;
         }
+
+        publish_address();
 
         co_return true;
     }
