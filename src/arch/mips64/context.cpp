@@ -1,5 +1,6 @@
 #include "context.hpp"
 
+#include <astia/arch/context.hpp>
 #include <astia/arch/mips/cp0.hpp>
 
 extern "C" void astia_mips64_context_bootstrap();
@@ -50,6 +51,14 @@ namespace astia::arch {
     u64 user_resume_flags() {
         // User mode (KSU=10), interrupts open, EXL clear.
         return 0x11;
+    }
+
+    u64 user_context::stack_pointer() const noexcept {
+        // Word 11 of the n64 image: mode, v0, v1, a0-a3, arg4, arg5, epc,
+        // status, sp, ...
+        const auto* words = reinterpret_cast<const u64*>(storage_);
+
+        return words[11];
     }
 
     bool context_prepare_kernel_entry(context* value, u64 stack_top, u64 entry,
