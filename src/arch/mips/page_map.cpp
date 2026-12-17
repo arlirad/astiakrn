@@ -492,7 +492,11 @@ namespace astia::arch::mips {
             const bool odd = entry->table.translate(pair_base + mips::page_size,
                                                     odd_physical, odd_flags);
 
-            if (even || odd) {
+            // Only the faulting half must be present: installing an entry
+            // with V=0 for the accessed half would retry the refill forever.
+            const bool fault_odd = ((fault_address >> mips::page_shift) & 1u) != 0;
+
+            if (fault_odd ? odd : even) {
                 const u32 lo0 = even ? to_entry_lo(even_physical, even_flags) : 0u;
                 const u32 lo1 = odd ? to_entry_lo(odd_physical, odd_flags) : 0u;
 
