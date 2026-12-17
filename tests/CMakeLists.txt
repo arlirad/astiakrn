@@ -387,6 +387,39 @@ astia_add_host_test(astia_aarch64_user_layout_test aarch64_user_layout_test.cpp)
 astia_add_test_label(astia_aarch64_user_layout_test "aarch64;host;deterministic")
 astia_add_host_test(astia_riscv32_user_layout_test riscv32_user_layout_test.cpp)
 astia_add_test_label(astia_riscv32_user_layout_test "riscv32;host;deterministic")
+
+# riscv32 signal: compile the shipping port sources against the riscv32 arch
+# headers.  The host build selects include/arch/x86_64 first, so this target
+# puts the riscv32 overlay in front of it.  It cannot reuse
+# astia_add_host_test: that also pulls in the fs sources, which include the
+# host raw_syscall.h, and the overlay would hand them the RISC-V asm one.
+add_executable(astia_riscv32_signal_test
+        riscv32_signal_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv32/signal.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv32/context.cpp
+        support/freestanding_new.cpp)
+set_target_properties(astia_riscv32_signal_test PROPERTIES LINK_OPTIONS "")
+target_link_libraries(astia_riscv32_signal_test PRIVATE c astia_test_support)
+target_include_directories(astia_riscv32_signal_test BEFORE PRIVATE
+        ${ASTIA_KERNEL_SOURCE_DIR}/include/arch/riscv32
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv32)
+target_include_directories(astia_riscv32_signal_test PRIVATE ${_astia_test_includes})
+target_compile_options(astia_riscv32_signal_test PRIVATE
+        -fno-threadsafe-statics -ffunction-sections -fdata-sections)
+target_link_options(astia_riscv32_signal_test PRIVATE -Wl,--gc-sections)
+# context.cpp's weak retirement fallback uses the RISC-V wfi instruction,
+# which the host assembler cannot encode.
+set_source_files_properties(
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/riscv32/context.cpp
+        PROPERTIES COMPILE_DEFINITIONS ASTIA_HOST_TEST=1)
+astia_apply_host_sanitizers(astia_riscv32_signal_test)
+if (ASTIA_HOST_TEST_LAUNCHER)
+    add_test(NAME astia_riscv32_signal_test
+            COMMAND ${ASTIA_HOST_TEST_LAUNCHER} $<TARGET_FILE:astia_riscv32_signal_test>)
+else ()
+    add_test(NAME astia_riscv32_signal_test COMMAND astia_riscv32_signal_test)
+endif ()
+astia_add_test_label(astia_riscv32_signal_test "riscv32;signal;host;deterministic")
 astia_add_host_test(astia_aarch64_irq_test aarch64_irq_test.cpp)
 target_include_directories(astia_aarch64_irq_test PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/aarch64)
