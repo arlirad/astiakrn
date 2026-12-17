@@ -39,4 +39,24 @@ namespace astia::intel8265 {
             out[index] = 0;
         }
     }
+
+    void build_dqa_enable_cmd(u32 command_queue, u8 out[dqa_enable_cmd_bytes]) {
+        put_le32(out, command_queue);
+    }
+
+    void build_scd_queue_cfg_cmd(u8 token, u8 sta_id, u8 tid, u8 scd_queue, u8 action,
+                                 u8 aggregate, u8 tx_fifo, u8 window, u16 ssn,
+                                 u8 out[scd_queue_cfg_cmd_bytes]) {
+        out[0] = token;
+        out[1] = sta_id;
+        out[2] = tid;
+        out[3] = scd_queue;
+        out[4] = action;
+        out[5] = aggregate;
+        out[6] = tx_fifo;
+        out[7] = window;
+
+        put_le16(out + 8, ssn);
+        put_le16(out + 10, 0);
+    }
 } // namespace astia::intel8265
