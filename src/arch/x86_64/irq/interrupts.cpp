@@ -21,6 +21,8 @@
 #include "pit.hpp"
 #include "smp.hpp"
 
+#include <new>
+
 // x86_64 interrupt delivery: the IDT and the dispatch loop; the device
 // drivers (pic.hpp, pit.hpp, lapic.hpp) live beside this file.
 //
@@ -95,12 +97,13 @@ namespace astia::arch {
 
         constexpr u32 tick_hz = 100;
 
-        alignas(16) idt_entry idt[256];
+        alignas(16) constinit idt_entry idt[256]{};
 
-        u64          tick_count       = 0;
-        u64          breakpoint_count = 0;
-        timer_hook   tick_hook        = nullptr;
-        timer_source current_source   = timer_source::pit; // flipped by init_interrupts()
+        constinit u64          tick_count       = 0;
+        constinit u64          breakpoint_count = 0;
+        constinit timer_hook   tick_hook        = nullptr;
+        constinit timer_source current_source =
+            timer_source::pit; // flipped by init_interrupts()
 
         // One binding per PIC line; null handler = line claimed by nobody,
         // in which case the dispatch only EOIs (a latched edge with no
@@ -116,8 +119,8 @@ namespace astia::arch {
             u32                in_flight = 0;
         };
 
-        irq_binding    irq_handlers[16]{};
-        core::spinlock irq_lock;
+        constinit irq_binding    irq_handlers[16]{};
+        constinit core::spinlock irq_lock;
 
         constexpr u32 first_device_vector = 51;
         constexpr u32 last_device_vector  = 254;
@@ -134,15 +137,15 @@ namespace astia::arch {
             u32                      in_flight   = 0;
         };
 
-        vector_slot    vector_slots[256]{};
-        core::spinlock vector_lock;
-        u32            next_vector_owner   = 1;
-        bool           vector_router_ready = false;
+        constinit vector_slot    vector_slots[256]{};
+        constinit core::spinlock vector_lock;
+        constinit u32            next_vector_owner   = 1;
+        constinit bool           vector_router_ready = false;
 
         // The process layer's copy-on-write resolver; null until proc
         // registers one (no user processes can fault before then).
-        user_fault_handler        page_fault_resolver       = nullptr;
-        user_fault_signal_handler page_fault_signal_handler = nullptr;
+        constinit user_fault_handler        page_fault_resolver       = nullptr;
+        constinit user_fault_signal_handler page_fault_signal_handler = nullptr;
 
         /// This module's log source.
         using logs = astia::log::context<"arch">::child<"irq">;
@@ -498,25 +501,39 @@ namespace astia::arch {
     }
 
     namespace {
-        astia::hw::mmio_mapping ioapic_mapping{};
-        volatile u8*            ioapic             = nullptr;
-        u32                     ioapic_entries     = 0;
-        u64                     ioapic_mapped_base = 0;
+        // The IOAPIC mapping lives until kernel shutdown, so keep its
+        // non-trivial owner in raw static storage and never destroy it.
+        alignas(astia::hw::mmio_mapping) constinit u8
+            ioapic_mapping_storage[sizeof(astia::hw::mmio_mapping)]{};
+        constinit astia::hw::mmio_mapping* ioapic_mapping     = nullptr;
+        constinit volatile u8*             ioapic             = nullptr;
+        constinit u32                      ioapic_entries     = 0;
+        constinit u64                      ioapic_mapped_base = 0;
+
+        astia::hw::mmio_mapping& ioapic_mapping_value() {
+            if (ioapic_mapping == nullptr)
+                ioapic_mapping = ::new (static_cast<void*>(ioapic_mapping_storage))
+                    astia::hw::mmio_mapping{};
+
+            return *ioapic_mapping;
+        }
 
         bool ioapic_ready(u64 physical) {
             if (ioapic != nullptr && ioapic_mapped_base == physical)
                 return true;
 
-            ioapic_mapping = {};
-            ioapic         = nullptr;
+            auto& owner = ioapic_mapping_value();
+
+            owner  = {};
+            ioapic = nullptr;
 
             auto mapping =
                 astia::hw::mmio_mapping::map(physical, x86::ioapic_window_bytes);
             if (!mapping)
                 return false;
 
-            ioapic_mapping     = static_cast<astia::hw::mmio_mapping&&>(mapping.value);
-            ioapic             = static_cast<volatile u8*>(ioapic_mapping.base());
+            owner              = static_cast<astia::hw::mmio_mapping&&>(mapping.value);
+            ioapic             = static_cast<volatile u8*>(owner.base());
             ioapic_mapped_base = physical;
 
             ioapic_entries = x86::ioapic_redirection_count(ioapic);
