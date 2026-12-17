@@ -633,7 +633,9 @@ namespace astia::core {
         // Tagged Treiber-stack head: [31:0] slot index, [63:32] generation.
         // The generation is bumped on every push so a pop that raced with a
         // push cannot succeed on a recycled index (ABA).
-        inline static u64 _frame_head        = 0;
+        // Accessed through atomic_ref<u64>: 8-byte alignment is required for
+        // the CAS to be atomic where alignof(u64) is 4 (i686).
+        alignas(8) inline static u64 _frame_head = 0;
         inline static u32 _frame_initialized = 0;
         inline static u32 _pool_allocations  = 0;
 
