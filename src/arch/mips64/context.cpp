@@ -48,6 +48,10 @@ namespace astia::arch {
         context_used[(slot - base) / sizeof(context)] = false;
     }
 
+    bool context_prepare_kernel(context* value, u64 stack_top, u64 entry) {
+        return context_prepare_kernel_entry(value, stack_top, entry, 0);
+    }
+
     u64 user_resume_flags() {
         // User mode (KSU=10), interrupts open, EXL clear.
         return 0x11;
