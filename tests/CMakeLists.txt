@@ -12,6 +12,13 @@ else()
 endif()
 include("${ASTIA_CMAKE_DIR}/AstiaCTest.cmake")
 
+# The test allocation shim deliberately returns null to exercise the kernel's
+# out-of-memory paths.  That violates operator new's nonnull contract on
+# purpose, so keep UBSan's nonnull-attribute check out of the shim (clang-18
+# does not honour the function attribute there).
+set_source_files_properties(support/freestanding_new.cpp PROPERTIES
+        COMPILE_OPTIONS "-fno-sanitize=nonnull-attribute")
+
 # Fixture images and helper programs are built by add_custom_command rather
 # than a compiler target, so CMake cannot see their include graph.  Route
 # every compile through the shared wrapper: it appends
