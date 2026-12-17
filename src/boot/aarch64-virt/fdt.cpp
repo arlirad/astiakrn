@@ -1080,10 +1080,10 @@ namespace astia::boot::aarch64::fdt {
                 }
 
                 for (u32 offset = 0; offset < total_cells; offset += entry_cells) {
-                    const u8* entry  = intx_map_ + offset * 4;
+                    const u8* entry = intx_map_ + offset * 4;
 
-                    u32       cursor = 0;
-                    u32       address[astia::arch::pci_intx_address_cells]{};
+                    u32 cursor = 0;
+                    u32 address[astia::arch::pci_intx_address_cells]{};
 
                     for (u32 cell = 0; cell < intx_child_address_cells; ++cell) {
                         address[cell] = core::be<u32>::load(entry + (cursor++) * 4);
