@@ -273,6 +273,20 @@ if (ARCH STREQUAL "i686")
     astia_configure_kernel(astiakrn)
     astia_generate_module_symbols(astiakrn)
 
+    # The kernel must export the 64-bit arithmetic helpers modules may need
+    # even when no kernel code pulls them from libgcc (otherwise the module
+    # symbol table lacks them and a module fails to load with error=7).
+    target_link_options(astiakrn PRIVATE
+            "-Wl,--undefined=__udivdi3"
+            "-Wl,--undefined=__umoddi3"
+            "-Wl,--undefined=__udivmoddi4"
+            "-Wl,--undefined=__divdi3"
+            "-Wl,--undefined=__moddi3"
+            "-Wl,--undefined=__muldi3"
+            "-Wl,--undefined=__ashldi3"
+            "-Wl,--undefined=__ashrdi3"
+            "-Wl,--undefined=__lshrdi3")
+
     return()
 endif ()
 
