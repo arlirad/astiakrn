@@ -452,6 +452,27 @@ int main() {
     check(skip_engine.index() == 1 && skip_engine.completed() == 0,
           "skip advances without completing");
 
+    add_sta_cmd_v10 station_v10;
+
+    station_v10.add_modify     = 1;
+    station_v10.mac_id_n_color = 0x04030201;
+    station_v10.sta_id         = 5;
+    station_v10.assoc_id       = 0x1234;
+    station_v10.tfd_queue_msk  = 0x80000001;
+    station_v10.rx_ba_window   = 0x40;
+    station_v10.sp_length      = 3;
+    station_v10.uapsd_acs      = 0x5;
+
+    build_add_sta_cmd_v10(station_v10, command);
+
+    check(command[0] == 1, "ADD_STA v10 add_modify");
+    check(command[4] == 0x01 && command[7] == 0x04, "ADD_STA v10 mac id");
+    check(command[16] == 5, "ADD_STA v10 sta id");
+    check(command[36] == 0x34 && command[37] == 0x12, "ADD_STA v10 assoc id");
+    check(command[40] == 0x01 && command[43] == 0x80, "ADD_STA v10 tfd queue mask");
+    check(command[44] == 0x40 && command[46] == 3 && command[47] == 5,
+          "ADD_STA v10 tail fields");
+
     if (failures != 0) {
         std::printf("%d failure(s)\n", failures);
 
