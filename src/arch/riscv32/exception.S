@@ -27,7 +27,16 @@
  *   132     sstatus
  *   136     scause
  *   140     stval
+ *
+ * Nesting guard: the entry increments the boot hart's nesting counter before
+ * the rest of the frame is written and decrements it before sret.  A fault
+ * inside a handler re-enters here, so past RISCV32_TRAP_NESTING_CAP the
+ * vector prints a diagnostic and halts rather than consuming the interrupted
+ * stack without bound.  The overflow path parks stvec first: a fault while
+ * reporting cannot recurse.
  */
+
+#include "trap_state.hpp"
 
 .section .text.trap, "ax"
 .align 4
@@ -48,6 +57,17 @@ __trap_vector:
     /* Save the scratch registers before using them. */
     sw x5, 20(sp)
     sw x6, 24(sp)
+
+    /* Bound trap nesting before writing the rest of the frame: a fault in a
+       handler lands here again, and an unbounded count means the interrupted
+       stack is being consumed without bound.  x5/x6 are saved above, so they
+       are free; x5 is reused for the cap after the counter store. */
+    la t0, riscv32_cpus
+    lw t1, RISCV32_TRAP_NESTING_OFFSET(t0)
+    addi t1, t1, 1
+    sw t1, RISCV32_TRAP_NESTING_OFFSET(t0)
+    li t0, RISCV32_TRAP_NESTING_CAP
+    bgtu t1, t0, .Ltrap_nesting_overflow
 
     /* x2 is the interrupted stack pointer: parked in sscratch for a
        first-level trap, just above this frame when nested.  sscratch can be
@@ -115,6 +135,15 @@ __trap_vector:
     mv a3, sp
     call riscv32_trap_dispatch
 
+    /* Leave this nesting level.  A context switch inside the dispatcher
+       re-bases the counter in context.S, so after a resumed trap the count
+       can already be zero; clamp instead of wrapping. */
+    la t0, riscv32_cpus
+    lw t1, RISCV32_TRAP_NESTING_OFFSET(t0)
+    beqz t1, 6f
+    addi t1, t1, -1
+    sw t1, RISCV32_TRAP_NESTING_OFFSET(t0)
+6:
     lw t0, 128(sp)
     csrw sepc, t0
 
@@ -170,7 +199,51 @@ __trap_vector:
     lw x31, 124(sp)
     lw sp, 8(sp)
     sret
+
+.Ltrap_nesting_overflow:
+    /* Park the vector first: if the diagnostic below faults, the halt loop
+       handles it instead of recursing through the vector again. */
+    la t0, .Ltrap_nesting_halt
+    csrw stvec, t0
+
+    /* Polled UART output without touching the stack.  The riscv32 port only
+       builds for the QEMU virt platform (see plat/riscv32-virt/board.hpp). */
+    li t0, 0x10000000
+    la t1, .Ltrap_nesting_text
+7:
+    lbu t2, 0(t1)
+    beqz t2, 8f
+9:
+    lbu t3, 5(t0)
+    andi t3, t3, 0x20
+    beqz t3, 9b
+    sb t2, 0(t0)
+    addi t1, t1, 1
+    j 7b
+8:
+    /* SRST shutdown, then the legacy shutdown extension. */
+    li a7, 0x53525354
+    li a6, 0
+    li a0, 0
+    li a1, 0
+    ecall
+    li a7, 8
+    li a6, 0
+    li a0, 0
+    ecall
+
+.align 2
+.Ltrap_nesting_halt:
+    csrw sie, zero
+    csrci sstatus, 2
+10:
+    wfi
+    j 10b
 .size __trap_vector, . - __trap_vector
+
+.section .rodata
+.Ltrap_nesting_text:
+    .asciz "riscv32: FATAL: trap nesting overflow, halting\n"
 
 .section .bss.trap_stack, "aw", @nobits
 .align 4
