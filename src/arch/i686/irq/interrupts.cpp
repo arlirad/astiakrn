@@ -341,14 +341,23 @@ namespace astia::arch::i686::interrupts {
         if (frame == nullptr)
             return false;
 
-        if (page_fault_signal_handler != nullptr &&
-            page_fault_signal_handler(frame, frame->eip, frame->error))
+        // CR2 holds the faulting linear address - what the process-layer
+        // resolver (stack growth, copy-on-write) needs, not the EIP.
+        u32 cr2 = 0;
+
+        asm volatile("movl %%cr2, %0" : "=r"(cr2));
+
+        // Repair first; only a fault that cannot be repaired becomes a
+        // signal (same order as the x86_64 reference).
+        if (page_fault_handler != nullptr &&
+            page_fault_handler(cr2, (frame->error & 0x2u) != 0))
             return true;
 
-        if (page_fault_handler == nullptr)
-            return false;
+        if (page_fault_signal_handler != nullptr &&
+            page_fault_signal_handler(frame, cr2, frame->error))
+            return true;
 
-        return page_fault_handler(frame->eip, (frame->error & 0x2u) != 0);
+        return false;
     }
 
     void service_irq(u32 vector) {
