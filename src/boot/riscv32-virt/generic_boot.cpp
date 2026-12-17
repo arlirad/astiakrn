@@ -184,9 +184,17 @@ namespace {
             carve(firmware_start, firmware_end);
             carve(dtb_base, dtb_end);
 
+            if (info.initrd_end > info.initrd_start)
+                carve(info.initrd_start, info.initrd_end);
+
             if (cursor < end)
                 storage.memory.try_add(cursor, end - cursor,
                                        astia::mm::memory_type::usable);
+        }
+
+        if (info.initrd_end > info.initrd_start) {
+            storage.initrd.paddr = info.initrd_start;
+            storage.initrd.size  = info.initrd_end - info.initrd_start;
         }
 
         boot_info_storage = &storage;
