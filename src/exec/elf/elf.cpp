@@ -342,12 +342,28 @@ namespace astia::elf::loader {
                 case r_aarch64_call26:
                 case r_aarch64_jump26:
                     break;
+#if defined(__riscv)
+                // R_RISCV_64 (2) shares the already-allowed x86_64 PC32 slot.
+                case r_riscv_branch:
+                case r_riscv_jal:
+                case r_riscv_call:
+                case r_riscv_call_plt:
+                case r_riscv_pcrel_hi20:
+                case r_riscv_pcrel_lo12_i:
+                case r_riscv_rvc_branch:
+                case r_riscv_rvc_jump:
+                case r_riscv_relax:
+                    break;
+#endif
                 case r_x86_64_32:
                 case r_x86_64_32s:
                 case r_aarch64_abs32:
                     return detail::note(diagnostic,
                                         relocatable_problem::incompatible_code_model);
                 default:
+                    if (diagnostic != nullptr)
+                        diagnostic->observed = r_type(rela[k].r_info);
+
                     return detail::note(diagnostic,
                                         relocatable_problem::unsupported_relocation);
                 }
