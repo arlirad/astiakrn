@@ -10,7 +10,6 @@ using logs = astia::log::context<"proc">;
 #include "shutdown_executor.hpp"
 
 namespace astia::proc {
-
     bool register_proc_hooks();
 
     static core::task<void> step_proc(init::context&) {
