@@ -128,6 +128,8 @@ if [[ -n "$initrd" ]]; then
 
     generic_build="${PORT_BUILD_DIR}/generic"
     generic_log="${PORT_BUILD_DIR}/qemu-init-smoke.log"
+    # Userspace boot is much slower than the bring-up stage under TCG.
+    init_timeout="${ASTIA_MIPS64_INIT_TIMEOUT:-120}"
 
     "${PORT_CMAKE:-cmake}" -S "$PORT_ROOT" -B "$generic_build" \
         -DCMAKE_TOOLCHAIN_FILE="$PORT_TOOLCHAIN" \
@@ -140,7 +142,7 @@ if [[ -n "$initrd" ]]; then
     [[ -f "$generic_image" ]] || port_die "generic build did not produce $generic_image"
 
     set +e
-    timeout "${PORT_TIMEOUT}" "$PORT_QEMU" -M malta -cpu Loongson-3A4000 \
+    timeout "${init_timeout}" "$PORT_QEMU" -M malta -cpu Loongson-3A4000 \
         -m 256M -display none -monitor none \
         -serial null -serial null -serial stdio \
         -no-reboot -nic none -initrd "$initrd" -kernel "$generic_image" >"$generic_log" 2>&1
@@ -154,7 +156,7 @@ if [[ -n "$initrd" ]]; then
     [[ "$generic_status" -eq 0 || "$generic_status" -eq 124 ]] ||
         port_die "generic QEMU exited with status $generic_status"
 
-    tr -d '.' <"$generic_log" >"${generic_log}.plain"
+    sed -E 's/\x1b\[[0-9;]*m//g' <"$generic_log" >"${generic_log}.plain"
     grep -Fq 'init launched pid=1' "${generic_log}.plain" ||
         port_die "init was not launched"
     grep -Fq 'daemond started' "${generic_log}.plain" ||
