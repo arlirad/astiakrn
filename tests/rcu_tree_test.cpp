@@ -211,3 +211,198 @@ ASTIA_TEST(rcu_tree_concurrent_readers_and_writers) {
 
     values.clear();
 }
+
+namespace {
+    // A heap-backed tree value with an intrusive refcount.  Every handle
+    // checks its payload's magic, so a use-after-free trips here even without
+    // a sanitizer, and the live counter proves no snapshot leaks a value.
+    struct tracked_payload {
+        static constexpr u32 magic_value = 0xC0FFEE42;
+
+        u32              magic = magic_value;
+        u32              key   = 0;
+        std::atomic<u32> refs{1};
+    };
+
+    std::atomic<long> tracked_live{0};
+
+    struct tracked_value {
+        tracked_payload* value = nullptr;
+
+        tracked_value() = default;
+
+        explicit tracked_value(u32 key)
+            : value(new tracked_payload{tracked_payload::magic_value, key, 1}) {
+            tracked_live.fetch_add(1, std::memory_order::relaxed);
+        }
+
+        tracked_value(const tracked_value& other) : value(other.value) {
+            retain();
+        }
+
+        tracked_value& operator=(const tracked_value& other) {
+            if (this != &other) {
+                release();
+
+                value = other.value;
+
+                retain();
+            }
+
+            return *this;
+        }
+
+        tracked_value(tracked_value&& other) noexcept : value(other.value) {
+            other.value = nullptr;
+        }
+
+        tracked_value& operator=(tracked_value&& other) noexcept {
+            if (this != &other) {
+                release();
+
+                value       = other.value;
+                other.value = nullptr;
+            }
+
+            return *this;
+        }
+
+        ~tracked_value() {
+            release();
+        }
+
+        u32 key() const {
+            return value->key;
+        }
+
+        bool alive() const {
+            return value != nullptr && value->magic == tracked_payload::magic_value;
+        }
+
+        private:
+        void retain() {
+            if (value != nullptr)
+                (void) value->refs.fetch_add(1, std::memory_order::relaxed);
+        }
+
+        void release() {
+            if (value == nullptr)
+                return;
+
+            tracked_payload* payload = value;
+
+            value = nullptr;
+
+            if (payload->refs.fetch_sub(1, std::memory_order::acq_rel) != 1)
+                return;
+
+            ASTIA_CHECK(payload->magic == tracked_payload::magic_value);
+
+            delete payload;
+
+            tracked_live.fetch_sub(1, std::memory_order::relaxed);
+        }
+    };
+} // namespace
+
+ASTIA_TEST(rcu_tree_walk_keeps_value_alive_across_removal) {
+    tree<u32, tracked_value> values;
+    std::atomic<bool>        in_walk{false};
+    std::atomic<bool>        removed{false};
+
+    ASTIA_CHECK(values.insert(7, 0, tracked_value(7)));
+
+    std::thread writer([&] {
+        while (!in_walk.load(std::memory_order::acquire)) {
+        }
+
+        tracked_value taken;
+
+        const bool ok = values.remove(7, taken);
+
+        ASTIA_CHECK(ok);
+        ASTIA_CHECK(taken.alive());
+
+        removed.store(true, std::memory_order::release);
+    });
+
+    values.for_each([&](u32 key, u32, const tracked_value& value) {
+        in_walk.store(true, std::memory_order::release);
+
+        while (!removed.load(std::memory_order::acquire)) {
+        }
+
+        // The read guard keeps this snapshot's reference even though the
+        // entry is already unlinked from the published tree.
+        ASTIA_CHECK(key == 7);
+        ASTIA_CHECK(value.alive());
+        ASTIA_CHECK(value.key() == 7);
+    });
+
+    writer.join();
+
+    ASTIA_CHECK(removed.load(std::memory_order::acquire));
+    ASTIA_CHECK(values.size() == 0);
+}
+
+ASTIA_TEST(rcu_tree_concurrent_value_lifetime) {
+    tree<u32, tracked_value> values;
+    std::atomic<bool>        stop{false};
+    std::atomic<u32>         errors{0};
+
+    ASTIA_CHECK(tracked_live.load(std::memory_order::acquire) == 0);
+
+    for (u32 key = 1; key <= 128; ++key) {
+        ASTIA_CHECK(values.insert(key, 0, tracked_value(key)));
+    }
+
+    std::thread readers[4];
+
+    for (auto& thread : readers) {
+        thread = std::thread([&] {
+            while (!stop.load(std::memory_order::relaxed)) {
+                values.for_each([&](u32 key, u32, const tracked_value& value) {
+                    if (!value.alive() || value.key() != key)
+                        (void) errors.fetch_add(1, std::memory_order::relaxed);
+                });
+
+                for (u32 key = 0; key <= 130; ++key) {
+                    auto found = values.retain(key);
+
+                    if (found && (!found.value.alive() || found.value.key() != key))
+                        (void) errors.fetch_add(1, std::memory_order::relaxed);
+                }
+            }
+        });
+    }
+
+    for (u32 round = 0; round < 64; ++round) {
+        for (u32 key = 1; key <= 128; ++key) {
+            ASTIA_CHECK(values.insert_or_assign(key, round + 1, tracked_value(key)));
+        }
+
+        for (u32 key = 1; key <= 128; ++key) {
+            tracked_value removed;
+
+            ASTIA_CHECK(values.remove(key, removed));
+            ASTIA_CHECK(removed.alive());
+            ASTIA_CHECK(removed.key() == key);
+        }
+
+        for (u32 key = 1; key <= 128; ++key) {
+            ASTIA_CHECK(values.insert(key, round + 100, tracked_value(key)));
+        }
+    }
+
+    stop.store(true, std::memory_order::release);
+
+    for (auto& thread : readers) {
+        thread.join();
+    }
+
+    ASTIA_CHECK(errors.load(std::memory_order::acquire) == 0);
+
+    values.clear();
+
+    ASTIA_CHECK(tracked_live.load(std::memory_order::acquire) == 0);
+}
