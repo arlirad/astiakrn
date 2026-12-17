@@ -73,7 +73,7 @@ __attribute__((weak)) void operator delete(void* pointer) noexcept {
     (void) pointer;
 }
 
-__attribute__((weak)) void operator delete(void* pointer, unsigned long size) noexcept {
+__attribute__((weak)) void operator delete(void* pointer, astia::usz size) noexcept {
     (void) pointer;
     (void) size;
 }
@@ -82,18 +82,16 @@ __attribute__((weak)) void operator delete[](void* pointer) noexcept {
     (void) pointer;
 }
 
-__attribute__((weak)) void operator delete[](void* pointer, unsigned long size) noexcept {
+__attribute__((weak)) void operator delete[](void* pointer, astia::usz size) noexcept {
     (void) pointer;
     (void) size;
 }
 
-// The generic graph links libcore_freestanding, which owns the C++ ABI
-// runtime (including __cxa_pure_virtual); the bring-up image does not.
-#if !defined(ASTIA_PPC_GENERIC)
-extern "C" [[noreturn]] void __cxa_pure_virtual() {
+// Both images link this runtime; the generic graph also links the C++ ABI
+// runtime, whose strong definition replaces this weak fallback.
+extern "C" [[noreturn]] __attribute__((weak)) void __cxa_pure_virtual() {
     astia::arch::ppc::halt();
 }
-#endif
 
 // <assert.h> in the ppc overlay: the vendored zstd headers include it.  A
 // failed assertion is unrecoverable; park so the debugger can read SRR0.
@@ -190,6 +188,11 @@ namespace {
                    0) {
                 asm volatile("nop");
             }
+
+            // The exchange expands to lwsync (load-load ordering); isync
+            // additionally stops later loads from being speculated before
+            // the lock is observed as held.
+            asm volatile("isync" : : : "memory");
         }
 
         ~atomic_guard() {
