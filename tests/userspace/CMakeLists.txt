@@ -7,15 +7,6 @@
 # (astiakrn#397).  Consumers in the parent directory keep the file in DEPENDS
 # (timestamp tracking) and add the producing target for ordering.
 
-astia_add_compile_command(${_fix_dir}/crt0.o
-        COMMAND ${CMAKE_C_COMPILER} -c -ffreestanding -fPIE -fno-builtin
-        -fno-stack-protector -fno-asynchronous-unwind-tables -mno-red-zone
-        -o ${_fix_dir}/crt0.o ${ASTIA_KERNEL_SOURCE_DIR}/tests/crt0.S
-        DEPENDS ${ASTIA_KERNEL_SOURCE_DIR}/tests/crt0.S
-        COMMENT "Compiling userspace CRT0 fixture")
-add_custom_target(astia_userspace_crt0
-        DEPENDS ${_fix_dir}/crt0.o)
-
 if (ASTIA_CROSS_USERSPACE AND ASTIA_CLANG)
     set(_cross_dir ${_fix_dir}/clang)
     set(_cross_libc_sources ${_astia_libc_abs_sources})
@@ -66,6 +57,7 @@ else ()
             DEPENDS ${_fix_dir}/crt0.o ${_fix_dir}/init_libc_main.o
             ${ASTIA_KERNEL_SOURCE_DIR}/tests/crt0.S
             ${ASTIA_KERNEL_SOURCE_DIR}/tests/init_libc.c
+            astia_userspace_crt0
             astia_userspace_libc_shared
             COMMENT "Linking libc-backed userspace image init_libc"
     )
