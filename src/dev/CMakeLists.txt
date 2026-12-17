@@ -22,7 +22,7 @@ add_library(dev STATIC
         pci_irq.cpp
 )
 
-if (ARCH MATCHES "^riscv")
+if (ARCH MATCHES "^riscv" OR ARCH STREQUAL "armv7")
     # The font blob becomes an object through the target assembler.  objcopy's
     # output carries no target e_flags, so a non-host target rejects it as an
     # incompatible object; the assembler emits a matching object.
