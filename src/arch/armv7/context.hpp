@@ -2,12 +2,17 @@
 
 #include <astia/common.hpp>
 
-// ARMv7-A kernel context switching.  A context is just the saved stack
-// pointer: the callee-saved registers and the return address live in the
-// frame it points at, saved by the switch routine.
+// ARMv7-A kernel context switching.  A context is the saved stack pointer
+// plus the user thread pointer: the callee-saved registers and the return
+// address live in the frame the stack pointer points at, saved by the switch
+// routine, while TPIDRURO is a coprocessor register that no frame carries.
 namespace astia::arch {
     struct context {
         u32 sp = 0;
+        /// TPIDRURO (user TLS thread pointer) at the last switch out of this
+        /// context.  The kernel never uses it; it belongs to the user thread
+        /// and must follow the context across a switch.
+        u32 tpidr = 0;
     };
 } // namespace astia::arch
 
@@ -22,6 +27,7 @@ namespace astia::arch::armv7 {
     extern "C" void armv7_context_bootstrap();
     extern "C" void armv7_context_kernel_bootstrap();
     extern "C" void armv7_context_user_bootstrap();
+    extern "C" void armv7_context_user_fork_bootstrap();
 
     /// Stage helper: enter `entry(argument)` on the stack ending at
     /// `stack_top` (8-byte aligned).
