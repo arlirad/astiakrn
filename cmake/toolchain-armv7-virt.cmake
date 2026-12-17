@@ -68,3 +68,7 @@ if (_astia_armv7_sysroot)
                 "${CMAKE_CXX_FLAGS_INIT} -nostdinc++ -isystem ${_astia_armv7_cxx_include} -isystem ${_astia_armv7_cxx_target}")
     endif ()
 endif ()
+
+# The bare-metal driver does not consume every flag Compilers.cmake passes to
+# the link step; -Werror turns that warning into a failure.
+string(APPEND CMAKE_EXE_LINKER_FLAGS_INIT " -Wno-unused-command-line-argument")

@@ -23,29 +23,6 @@ include(${CMAKE_CURRENT_LIST_DIR}/toolchain-port-common.cmake)
 # (<new>, <type_traits>, <concepts>, <coroutine>).  Use the newest installed
 # host libstdc++ headers header-only: nothing from the library is linked
 # (-nostdlib), and the templates are compiled for the MIPS target.
-file(GLOB _astia_cxx_versions "/usr/include/c++/[0-9]*")
-if (NOT _astia_cxx_versions)
-    message(FATAL_ERROR
-            "toolchain-mips64-malta: no libstdc++ headers under /usr/include/c++")
-endif ()
-list(SORT _astia_cxx_versions COMPARE NATURAL ORDER DESCENDING)
-list(GET _astia_cxx_versions 0 _astia_cxx_base)
-
-find_path(ASTIA_PORT_CXX_HEADERS type_traits
-        PATHS "${_astia_cxx_base}" NO_DEFAULT_PATH)
-
-set(_astia_cxx_target_headers "")
-file(GLOB _astia_cxx_target_dirs "${_astia_cxx_base}/*")
-foreach (_astia_cxx_target_dir IN LISTS _astia_cxx_target_dirs)
-    if (EXISTS "${_astia_cxx_target_dir}/bits/c++config.h")
-        set(_astia_cxx_target_headers "${_astia_cxx_target_dir}")
-        break()
-    endif ()
-endforeach ()
-
-if (NOT ASTIA_PORT_CXX_HEADERS OR NOT _astia_cxx_target_headers)
-    message(FATAL_ERROR
-            "toolchain-mips64-malta: host libstdc++ headers are incomplete")
-endif ()
-string(APPEND CMAKE_CXX_FLAGS_INIT
-        " -isystem ${ASTIA_PORT_CXX_HEADERS} -isystem ${_astia_cxx_target_headers}")
+astia_port_find_host_cxx_includes()
+string(APPEND CMAKE_CXX_FLAGS_INIT " ${ASTIA_PORT_HOST_CXX_INCLUDES}")
+string(APPEND CMAKE_EXE_LINKER_FLAGS_INIT " -Wno-unused-command-line-argument")
