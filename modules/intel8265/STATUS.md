@@ -56,3 +56,15 @@
   context, calibration hand-off) once the command queue can drain it.
 - Then validate the control plane against the prepared AR9271 hotspot
   (WPA2-PSK `astia-secure` / `secret123`, configs in `~/hw-run/hotspot`).
+
+## Evaluated and dropped
+
+- Checkpoint/restore of uCode DRAM across cold boots: the driver's DMA
+  allocations are not deterministic across boots (TFD ring and byte-count
+  bases differ per run), so a restored snapshot would keep stale pointers
+  into a previous boot's rings.
+- Exact same-progress SCD SRAM diff against iwlwifi: GT cannot be frozen at
+  the 2-command point, and device-internal SCD SRAM is not readable from
+  userspace (debugfs, sysfs BAR0 or host vfio).
+- uCode revision sweep: only 8265-34 and -36 are still published, and both
+  stall identically.
