@@ -99,6 +99,19 @@ namespace astia::arch {
         context context_pool[context_pool_size]{};
         bool    context_pool_used[context_pool_size]{};
 
+        /// Zero a context in place.  Never assign a `context{}` temporary:
+        /// the context carries a whole register ring plus the spill area, and
+        /// a temporary of that size overflows the boot stack (it is only
+        /// 32 KiB in the sun4m linker layout) into the .bss objects placed
+        /// below it.
+        void clear_context(context* value) {
+            auto* bytes = reinterpret_cast<u8*>(value);
+
+            for (usz offset = 0; offset < sizeof(context); ++offset) {
+                bytes[offset] = 0;
+            }
+        }
+
         /// Per-CPU scheduler state.  SPARC V8 has no per-CPU register the
         /// kernel owns yet (SMP is out of scope), so the boot CPU is index 0.
         struct per_cpu {
@@ -164,18 +177,18 @@ namespace astia::arch {
     context* context_create() {
         // The static pool serves early boot, before the heap exists.
         if (mm::heap::ready()) {
-            if (context* value = new context{})
+            if (context* value = new context) {
+                clear_context(value);
+
                 return value;
+            }
         }
 
         for (u32 index = 0; index < context_pool_size; ++index) {
             if (!context_pool_used[index]) {
                 context_pool_used[index] = true;
 
-                auto* bytes = reinterpret_cast<u8*>(&context_pool[index]);
-
-                for (usz offset = 0; offset < sizeof(context); ++offset)
-                    bytes[offset] = 0;
+                clear_context(&context_pool[index]);
 
                 return &context_pool[index];
             }
@@ -189,7 +202,7 @@ namespace astia::arch {
         if (value == nullptr || stack_top == 0 || entry == 0 || (stack_top & 7u) != 0)
             return false;
 
-        *value = context{};
+        clear_context(value);
 
         const u32 trampoline = reinterpret_cast<u32>(&astia_sparc_context_entry);
 
@@ -221,7 +234,7 @@ namespace astia::arch {
             entry == 0 || (user_stack_top & 7u) != 0)
             return false;
 
-        *value = context{};
+        clear_context(value);
 
         // The user window is two above the invalid one, so RETT into it is
         // always a valid restore.
@@ -275,10 +288,7 @@ namespace astia::arch {
             if (&context_pool[index] == value) {
                 context_pool_used[index] = false;
 
-                auto* bytes = reinterpret_cast<u8*>(&context_pool[index]);
-
-                for (usz offset = 0; offset < sizeof(context); ++offset)
-                    bytes[offset] = 0;
+                clear_context(&context_pool[index]);
 
                 return;
             }
