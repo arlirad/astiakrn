@@ -657,8 +657,8 @@ namespace astia::core {
         // Accessed through atomic_ref: 8-byte alignment is required for the
         // 64-bit CAS to be atomic where alignof(u64) is 4 (i686).
         alignas(8) inline static frame_head_type _frame_head = 0;
-        inline static u32 _frame_initialized = 0;
-        inline static u32 _pool_allocations  = 0;
+        inline static u32 _frame_initialized                 = 0;
+        inline static u32 _pool_allocations                  = 0;
 
         static void initialize_pool() {
             u32 state = astia::atomic_ref<u32>(_frame_initialized)
@@ -703,8 +703,7 @@ namespace astia::core {
                 const u32 next  = _frame_pool[index].next;
 
                 const frame_head_type desired =
-                    static_cast<frame_head_type>((head & ~frame_head_index_mask) |
-                                                 next);
+                    static_cast<frame_head_type>((head & ~frame_head_index_mask) | next);
 
                 if (astia::atomic_ref<frame_head_type>(_frame_head)
                         .compare_exchange_weak(head, desired,
