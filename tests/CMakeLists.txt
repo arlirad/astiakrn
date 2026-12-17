@@ -3344,7 +3344,15 @@ if (ARCH STREQUAL "x86_64")
         )
         # Cpio images are test inputs, not sources of any target, so build them as
         # part of the default build to guarantee they exist before ctest runs.
-        add_custom_target(astia_boot_initrd ALL DEPENDS ${_fix_dir}/boot_initrd.cpio)
+        # One target owns all three archives: a custom command OUTPUT listed in
+        # several independent targets gets its rule copied into each
+        # build.make, and parallel recursive makes then pack or compress the
+        # same file concurrently (astiakrn#409).  The gzip/zstd names stay as
+        # aliases because the initrd rebuild guard builds them.
+        add_custom_target(astia_boot_initrd ALL
+                DEPENDS ${_fix_dir}/boot_initrd.cpio
+                ${_fix_dir}/boot_initrd.cpio.gz
+                ${_fix_dir}/boot_initrd.cpio.zst)
 
         add_custom_command(
                 OUTPUT ${_fix_dir}/boot_initrd.cpio.gz
@@ -3354,8 +3362,7 @@ if (ARCH STREQUAL "x86_64")
                 DEPENDS ${_fix_dir}/boot_initrd.cpio
                 ${CMAKE_CURRENT_SOURCE_DIR}/compress_initrd.sh
                 COMMENT "Compressing boot initrd with gzip")
-        add_custom_target(astia_boot_initrd_gzip ALL
-                DEPENDS ${_fix_dir}/boot_initrd.cpio.gz)
+        add_custom_target(astia_boot_initrd_gzip DEPENDS astia_boot_initrd)
 
         add_custom_command(
                 OUTPUT ${_fix_dir}/boot_initrd.cpio.zst
@@ -3365,8 +3372,7 @@ if (ARCH STREQUAL "x86_64")
                 DEPENDS ${_fix_dir}/boot_initrd.cpio
                 ${CMAKE_CURRENT_SOURCE_DIR}/compress_initrd.sh
                 COMMENT "Compressing boot initrd with zstd")
-        add_custom_target(astia_boot_initrd_zstd ALL
-                DEPENDS ${_fix_dir}/boot_initrd.cpio.zst)
+        add_custom_target(astia_boot_initrd_zstd DEPENDS astia_boot_initrd)
 
         add_custom_command(
                 OUTPUT ${_fix_dir}/module_missing_dependency.km
@@ -3688,7 +3694,7 @@ if (ARCH STREQUAL "x86_64")
                 lib/libc.so lib/ld.astia.so
                 DEPENDS ${_fix_dir}/native_init ${_fix_dir}/native_daemond
                 ${_fix_dir}/native_daemondctl ${_fix_dir}/native_ps
-                ${_init_libc_dep} ${_fix_dir}/boot_initrd.cpio
+                ${_init_libc_dep} astia_boot_initrd
                 ${_libc_shared_target} astia_userspace_libc_shared
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                 COMMENT "Packing native init/daemond initrd")
@@ -3735,7 +3741,7 @@ if (ARCH STREQUAL "x86_64")
                 lib/libc.so lib/ld.astia.so
                 DEPENDS ${_fix_dir}/native_init ${_fix_dir}/native_daemond
                 ${_fix_dir}/native_true
-                ${_init_libc_dep} ${_fix_dir}/boot_initrd.cpio
+                ${_init_libc_dep} astia_boot_initrd
                 ${_libc_shared_target} astia_userspace_libc_shared
                 ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/tests/units/service/true.yaml
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
@@ -3781,7 +3787,7 @@ if (ARCH STREQUAL "x86_64")
                 lib/libc.so lib/ld.astia.so
                 DEPENDS ${_fix_dir}/native_init ${_fix_dir}/native_daemond
                 ${_fix_dir}/native_daemondctl ${_fix_dir}/native_stop_client
-                ${_init_libc_dep} ${_fix_dir}/boot_initrd.cpio
+                ${_init_libc_dep} astia_boot_initrd
                 ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/tests/units/escalation/stop-client.yaml
                 ${_libc_shared_target} astia_userspace_libc_shared
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
@@ -3823,7 +3829,7 @@ if (ARCH STREQUAL "x86_64")
                 lib/libc.so lib/ld.astia.so
                 DEPENDS ${_fix_dir}/native_init ${_fix_dir}/native_daemond
                 ${_fix_dir}/native_daemondctl ${_fix_dir}/native_ps
-                ${_init_libc_dep} ${_fix_dir}/boot_initrd.cpio
+                ${_init_libc_dep} astia_boot_initrd
                 ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/tests/units/failure/malformed.yaml
                 ${_libc_shared_target} astia_userspace_libc_shared
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
@@ -3871,7 +3877,7 @@ if (ARCH STREQUAL "x86_64")
                 lib/libc.so lib/ld.astia.so
                 DEPENDS ${_fix_dir}/native_init ${_fix_dir}/native_daemond
                 ${_fix_dir}/native_daemondctl ${_fix_dir}/native_ps
-                ${_init_libc_dep} ${_fix_dir}/boot_initrd.cpio
+                ${_init_libc_dep} astia_boot_initrd
                 ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/tests/units/visibility/ps.yaml
                 ${ASTIA_KERNEL_SOURCE_DIR}/../daemond/tests/units/visibility/daemonctl.yaml
                 ${_libc_shared_target} astia_userspace_libc_shared
@@ -3915,7 +3921,7 @@ if (ARCH STREQUAL "x86_64")
                 lib/libc.so lib/ld.astia.so
                 DEPENDS ${_fix_dir}/native_init ${_fix_dir}/native_daemond
                 ${_fix_dir}/native_daemondctl
-                ${_init_libc_dep} ${_fix_dir}/boot_initrd.cpio
+                ${_init_libc_dep} astia_boot_initrd
                 ${_libc_shared_target} astia_userspace_libc_shared
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                 COMMENT "Packing native daemond missing-rc initrd")
@@ -3950,7 +3956,7 @@ if (ARCH STREQUAL "x86_64")
                 sbin/init
                 lib/libc.so lib/ld.astia.so
                 DEPENDS ${_fix_dir}/native_init
-                ${_init_libc_dep} ${_fix_dir}/boot_initrd.cpio
+                ${_init_libc_dep} astia_boot_initrd
                 ${_libc_shared_target} astia_userspace_libc_shared
                 ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_archive.sh
                 COMMENT "Packing native init launch-failure initrd")
