@@ -419,10 +419,13 @@ namespace astia::arch {
         page_map map(frame, parent);
 
         if (parent != nullptr && parent->valid()) {
-            // Share the kernel half's top-level entries: these are the
-            // kernel map's own tables, so later kernel mappings propagate to
-            // every child without a publish step.  The user half stays
-            // private and a child never maps into the kernel half.
+            // Copy and link in one critical section: a concurrent kernel-half
+            // publication is then either copied here or delivered to the
+            // already-linked child, never missed.  The kernel half is shared
+            // by value - the child root points at the kernel's own tables -
+            // while the user half stays private.
+            core::spinlock_guard guard(kernel_slot_lock);
+
             u64* source      = table_pointer(parent->root());
             u64* destination = table_pointer(frame);
 
@@ -451,6 +454,8 @@ namespace astia::arch {
         if (_parent == nullptr)
             return;
 
+        core::spinlock_guard guard(kernel_slot_lock);
+
         page_map** link = &const_cast<page_map*>(_parent)->_first_child;
 
         while (*link != nullptr) {
@@ -468,6 +473,8 @@ namespace astia::arch {
     }
 
     void page_map::migrate_registry(page_map& source) {
+        core::spinlock_guard guard(kernel_slot_lock);
+
         _first_child  = source._first_child;
         _next_sibling = source._next_sibling;
 
@@ -495,7 +502,25 @@ namespace astia::arch {
     }
 
     bool page_map::slot_is_shared(usz slot) const {
-        return slot < kernel_split_slot && _parent != nullptr;
+        if (slot >= kernel_split_slot || !valid())
+            return false;
+
+        const u64 entry = table_pointer(_root)[slot];
+
+        if (entry == 0)
+            return false;
+
+        if (_parent != nullptr && _parent->valid() &&
+            table_pointer(_parent->_root)[slot] == entry)
+            return true;
+
+        for (const page_map* child = _first_child; child != nullptr;
+             child                 = child->_next_sibling) {
+            if (child->valid() && table_pointer(child->_root)[slot] == entry)
+                return true;
+        }
+
+        return false;
     }
 
     core::spinlock& page_map::table_lock(usz slot) {
@@ -526,14 +551,20 @@ namespace astia::arch {
         if (!valid() || !canonical(virt) || phys > pte_address_mask)
             return false;
 
+        const usz slot = level2_index(virt);
+
+        core::spinlock_guard guard(table_lock(slot));
+
         u64* level2 = table_pointer(_root);
 
-        if (is_leaf(level2[level2_index(virt)])) {
-            if (!split_1g(level2[level2_index(virt)]))
+        const u64 previous = level2[slot];
+
+        if (is_leaf(level2[slot])) {
+            if (!split_1g(level2[slot]))
                 return false;
         }
 
-        u64* level1 = ensure_table(level2[level2_index(virt)]);
+        u64* level1 = ensure_table(level2[slot]);
         if (level1 == nullptr)
             return false;
 
@@ -548,6 +579,11 @@ namespace astia::arch {
 
         level0[level0_index(virt)] = pte_address(phys) | leaf_attributes(flags);
 
+        // A new top-level table (or a split gigapage) changed the shared
+        // entry itself; leaf updates inside a shared table need no publish.
+        if (slot < kernel_split_slot && level2[slot] != previous)
+            publish_kernel_entry_locked(slot, level2[slot]);
+
         invalidate(virt);
 
         return true;
@@ -559,16 +595,25 @@ namespace astia::arch {
             (phys & (block_2m_mask ^ ~u64{0})) != 0)
             return false;
 
+        const usz slot = level2_index(virt);
+
+        core::spinlock_guard guard(table_lock(slot));
+
         u64* level2 = table_pointer(_root);
 
-        if (is_leaf(level2[level2_index(virt)])) {
-            if (!split_1g(level2[level2_index(virt)]))
+        const u64 previous = level2[slot];
+
+        if (is_leaf(level2[slot])) {
+            if (!split_1g(level2[slot]))
                 return false;
         }
 
-        u64* level1 = ensure_table(level2[level2_index(virt)]);
+        u64* level1 = ensure_table(level2[slot]);
         if (level1 == nullptr)
             return false;
+
+        if (slot < kernel_split_slot && level2[slot] != previous)
+            publish_kernel_entry_locked(slot, level2[slot]);
 
         u64& entry = level1[level1_index(virt)];
 
@@ -586,6 +631,10 @@ namespace astia::arch {
         if (!valid() || !canonical(virt))
             return false;
 
+        const usz slot = level2_index(virt);
+
+        core::spinlock_guard guard(table_lock(slot));
+
         u64 leaf = 0;
 
         leaf_level level = leaf_level::none;
@@ -597,20 +646,21 @@ namespace astia::arch {
 
         u64* level2 = table_pointer(_root);
 
-        const usz index2 = level2_index(virt);
-
         if (level == leaf_level::level2_block) {
             if (block_offset(virt, level) != 0)
                 return false;
 
-            level2[index2] = 0;
+            level2[slot] = 0;
+
+            if (slot < kernel_split_slot)
+                publish_kernel_entry_locked(slot, 0);
 
             invalidate(virt);
 
             return true;
         }
 
-        u64* level1 = table_pointer(entry_physical(level2[index2]));
+        u64* level1 = table_pointer(entry_physical(level2[slot]));
 
         const usz index1 = level1_index(virt);
 
@@ -622,15 +672,21 @@ namespace astia::arch {
             else {
                 level1[index1] = 0;
 
-                const bool release1 = table_empty(level1);
+                if (table_empty(level1) &&
+                    !(slot < kernel_split_slot && slot_is_shared(slot))) {
+                    level2[slot] = 0;
 
-                if (release1)
-                    level2[index2] = 0;
+                    if (slot < kernel_split_slot)
+                        publish_kernel_entry_locked(slot, 0);
+
+                    invalidate(virt);
+
+                    release_table(reinterpret_cast<paddr_t>(level1));
+
+                    return true;
+                }
 
                 invalidate(virt);
-
-                if (release1)
-                    release_table(reinterpret_cast<paddr_t>(level1));
 
                 return true;
             }
@@ -646,16 +702,25 @@ namespace astia::arch {
             level1[index1] = 0;
 
         const bool release1 = release0 && table_empty(level1);
-        if (release1)
-            level2[index2] = 0;
+        const bool shared   = slot < kernel_split_slot && slot_is_shared(slot);
+
+        // A shared kernel entry is collectively owned: leave it (and the
+        // now-empty tables) in place, another map may still walk it.
+        if (release1 && !shared) {
+            level2[slot] = 0;
+
+            if (slot < kernel_split_slot)
+                publish_kernel_entry_locked(slot, 0);
+        }
 
         invalidate(virt);
 
-        if (release0)
+        if (release0 && !shared) {
             release_table(reinterpret_cast<paddr_t>(level0));
 
-        if (release1)
-            release_table(reinterpret_cast<paddr_t>(level1));
+            if (release1)
+                release_table(reinterpret_cast<paddr_t>(level1));
+        }
 
         return true;
     }
@@ -663,6 +728,8 @@ namespace astia::arch {
     bool page_map::protect_4k(vaddr_t virt, page_flags flags) {
         if (!valid() || !canonical(virt) || (virt & (mm::page_size - 1)) != 0)
             return false;
+
+        core::spinlock_guard guard(table_lock(level2_index(virt)));
 
         u64 leaf = 0;
 
