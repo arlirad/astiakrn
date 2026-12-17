@@ -302,6 +302,58 @@ namespace astia::intel8265 {
 
         log_scd_state("after mvm");
 
+        // The engine can drive the same replay once the hardware path is
+        // unblocked; it is dormant until then.
+        constexpr bool replay_with_engine = false;
+        if (replay_with_engine) {
+            mvm_init_engine engine(mvm_boot_sequence());
+
+            u8              mvm_command[32];
+
+            engine.start();
+
+            while (const mvm_command_desc* step = engine.next()) {
+                usz length = 0;
+
+                switch (step->cmd) {
+                case hcmd_tx_ant:
+                    build_tx_ant_cmd(3, mvm_command);
+
+                    length = tx_ant_cmd_bytes;
+
+                    break;
+                case hcmd_phy_cfg:
+                    build_phy_cfg_cmd(0x330018, 0x88e10db, 0xb02909b, mvm_command);
+
+                    length = phy_cfg_cmd_bytes;
+
+                    break;
+                case hcmd_mcc_update:
+                    build_mcc_update_cmd(0x5a5a, 0x10, 0, mvm_command);
+
+                    length = mcc_update_cmd_bytes;
+
+                    break;
+                default:
+                    break;
+                }
+
+                if (length == 0 ||
+                    !send_mvm_command(step->cmd, step->group,
+                                      span<const u8>(mvm_command, length))) {
+                    engine.on_timeout();
+                    break;
+                }
+
+                (void) engine.on_notification(step->cmd, step->group);
+            }
+
+            logs::info("mvm engine state=%u completed=%u",
+                       static_cast<unsigned>(engine.state()),
+                       static_cast<unsigned>(engine.completed()));
+            astia::log::flush();
+        }
+
         if (_link.grab_nic_access()) {
             const astia::u32 mac0 = _link.read_prph(prph_wfmp_mac_addr_0);
             const astia::u32 mac1 = _link.read_prph(prph_wfmp_mac_addr_1);
