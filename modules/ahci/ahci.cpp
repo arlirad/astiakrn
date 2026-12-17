@@ -58,6 +58,10 @@ bool ahci_controller::initialize_port(astia::u8 port) {
     if (!stop_port(command))
         return false;
 
+    if ((*port_reg(port, astia::ahci::port_tfd) &
+         (astia::ahci::port_tfd_bsy | astia::ahci::port_tfd_drq)) != 0)
+        return false;
+
     const astia::u64 physical_limit =
         _dma_64 ? astia::mm::dma_buffer::no_physical_limit : UINT32_MAX;
 
@@ -156,7 +160,8 @@ bool ahci_controller::probe(astia::hw::pci_device& device) {
 
     _dma_64 = (capabilities & (1u << 31)) != 0;
     *reg(astia::ahci::hba_ghc) =
-        static_cast<astia::u32>(*reg(astia::ahci::hba_ghc)) | astia::ahci::ghc_ae;
+        (static_cast<astia::u32>(*reg(astia::ahci::hba_ghc)) | astia::ahci::ghc_ae) &
+        ~astia::ahci::ghc_ie;
 
     const astia::u32 implemented = *reg(astia::ahci::hba_pi);
 
@@ -164,13 +169,18 @@ bool ahci_controller::probe(astia::hw::pci_device& device) {
         if ((implemented & (1u << port)) == 0)
             continue;
 
+        *port_reg(port, astia::ahci::port_ie) = 0;
+        *port_reg(port, astia::ahci::port_is) = ~astia::u32{};
+
         const astia::u32 status = *port_reg(port, astia::ahci::port_ssts);
 
         if ((status & 0x0f) != 3 || ((status >> 8) & 0x0f) == 0)
             continue;
 
-        if (initialize_port(port))
-            return true;
+        if (*port_reg(port, astia::ahci::port_sig) != astia::ahci::sata_device_signature)
+            continue;
+
+        return initialize_port(port);
     }
 
     return false;

@@ -82,7 +82,7 @@ namespace {
             controller->set_node(handle);
             pci_info->set_driver_data(controller);
 
-            ahci_logs::info("%s=%u", "port", controller->sector_size());
+            ahci_logs::info("%s=%u", "port", controller->port());
             ahci_logs::info("%s=%s", "serial", controller->serial());
             ahci_logs::info("%s=%llu", "sectors",
                             static_cast<unsigned long long>(controller->sectors()));
