@@ -33,6 +33,16 @@ namespace astia::arch {
             return raw_.sp;
         }
 
+        /// Caller-saved argument slot (0-5 = %o0-%o5).
+        u64 argument(u32 index) const noexcept {
+            return index < 6 ? raw_.o[index] : 0;
+        }
+
+        /// Store the syscall result where the entry restores %o0 from.
+        void set_result(i64 value) noexcept {
+            raw_.o[0] = static_cast<u64>(value);
+        }
+
         void set_resume_point(u64 tpc, u64 sp, u64 tstate) noexcept {
             raw_.tpc    = tpc;
             raw_.tnpc   = tpc + 4;

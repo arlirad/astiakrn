@@ -9,6 +9,10 @@ if (ARCH STREQUAL "sparc64")
     )
 
     if (ASTIA_SPARC64_GENERIC)
+        # traps.S installs the ta syscall entry only where its C door exists
+        # (context.cpp below); the bring-up image never enters user mode.
+        target_compile_definitions(arch_sparc64 PRIVATE ASTIA_SPARC64_GENERIC=1)
+
         target_sources(arch_sparc64 PRIVATE
                 context.S
                 context.cpp

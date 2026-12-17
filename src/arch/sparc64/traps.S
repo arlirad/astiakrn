@@ -149,6 +149,20 @@ astia_sparc64_trap_table:
     .set  trap_index, trap_index + 1
     .endm
 
+    /* Syscall entry: unlike TRAP_ENTRY it must not write %g1, which carries
+       the call number across the ta. */
+    .macro SYSCALL_TRAP_ENTRY
+    ba    syscall_entry
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    .set  trap_index, trap_index + 1
+    .endm
+
     /* Window spill/fill entries: the handler needs no %g1 trap index. */
     .macro WINDOW_ENTRY handler
     ba    \handler
@@ -215,8 +229,17 @@ astia_sparc64_trap_table:
     TRAP_ENTRY c_trap
     .endr
     /* TT 0x100-0x1ff: software traps (ta) and reserved.  They complete the
-       first 16 KiB so the TL>1 half starts exactly at TBA + 0x4000. */
-    .rept 0x200 - 0x100
+       first 16 KiB so the TL>1 half starts exactly at TBA + 0x4000.
+       TT 0x16d (`ta 0x6d`, the Astia syscall vector) is the port's entry. */
+    .rept 0x6d
+    TRAP_ENTRY delegate_trap
+    .endr
+#ifdef ASTIA_SPARC64_GENERIC
+    SYSCALL_TRAP_ENTRY
+#else
+    TRAP_ENTRY delegate_trap
+#endif
+    .rept 0x200 - 0x16e
     TRAP_ENTRY delegate_trap
     .endr
 
@@ -882,6 +905,84 @@ c_trap:
     ba    1b
     nop
 
+#ifdef ASTIA_SPARC64_GENERIC
+/*
+ * Software-trap syscall entry (TT 0x16d, `ta 0x6d`).
+ *
+ * Entered at TL=1 in the caller's window.  %g1 carries the call number and
+ * %o0-%o5 the arguments; the alternate globals are scratch here, the window
+ * registers are not.  The window's caller-saved half is copied into a static
+ * return image, the C door runs on the trap stack, and `done` restores the
+ * hardware-saved TSTATE (ring 3 state) at TNPC with the result in %o0.  One
+ * image suffices: syscalls do not nest.
+ */
+syscall_entry:
+    SET_NESTED_SCRATCH
+    sethi %hi(syscall_image_storage), %g2
+    or    %g2, %lo(syscall_image_storage), %g2
+    stx   %g0, [%g2 + SYSCALL_IMAGE_MODE]
+    stx   %o0, [%g2 + SYSCALL_IMAGE_O + 0x00]
+    stx   %o1, [%g2 + SYSCALL_IMAGE_O + 0x08]
+    stx   %o2, [%g2 + SYSCALL_IMAGE_O + 0x10]
+    stx   %o3, [%g2 + SYSCALL_IMAGE_O + 0x18]
+    stx   %o4, [%g2 + SYSCALL_IMAGE_O + 0x20]
+    stx   %o5, [%g2 + SYSCALL_IMAGE_O + 0x28]
+    stx   %o6, [%g2 + SYSCALL_IMAGE_SP]
+    stx   %o7, [%g2 + SYSCALL_IMAGE_O7]
+    stx   %l0, [%g2 + SYSCALL_IMAGE_CALLEE + 0x00]
+    stx   %l1, [%g2 + SYSCALL_IMAGE_CALLEE + 0x08]
+    stx   %l2, [%g2 + SYSCALL_IMAGE_CALLEE + 0x10]
+    stx   %l3, [%g2 + SYSCALL_IMAGE_CALLEE + 0x18]
+    stx   %l4, [%g2 + SYSCALL_IMAGE_CALLEE + 0x20]
+    stx   %l5, [%g2 + SYSCALL_IMAGE_CALLEE + 0x28]
+    stx   %l6, [%g2 + SYSCALL_IMAGE_CALLEE + 0x30]
+    stx   %l7, [%g2 + SYSCALL_IMAGE_CALLEE + 0x38]
+    stx   %i6, [%g2 + SYSCALL_IMAGE_I6]
+    stx   %i7, [%g2 + SYSCALL_IMAGE_I7]
+    rdpr  %tpc, %g3
+    stx   %g3, [%g2 + SYSCALL_IMAGE_TPC]
+    rdpr  %tnpc, %g3
+    stx   %g3, [%g2 + SYSCALL_IMAGE_TNPC]
+    rdpr  %tstate, %g3
+    stx   %g3, [%g2 + SYSCALL_IMAGE_TSTATE]
+
+    /* The call number travels in the caller's %g1, which lives in the other
+       global bank (AG0); at TL=1 %g1-%g7 are the alternate globals.  Flip
+       PSTATE.AG around the read and park the number in %o7 (already saved).
+       PSTATE itself is bank-independent, so each side re-reads it. */
+    rdpr  %pstate, %g4
+    xor   %g4, 1, %g4
+    wrpr  %g4, %g0, %pstate
+    mov   %g1, %o7
+    rdpr  %pstate, %g4
+    xor   %g4, 1, %g4
+    wrpr  %g4, %g0, %pstate
+
+    sethi %hi(trap_stack_top), %g3
+    or    %g3, %lo(trap_stack_top), %g3
+    sub   %g3, 0x87f, %g3
+    mov   %g3, %sp
+    mov   %o7, %o0
+    mov   %g2, %o1
+    call  astia_sparc64_syscall_dispatch
+    nop
+
+    /* Reload the window's caller-saved half; the C door wrote the result
+       into the image's %o0 slot.  TPC/TNPC/TSTATE still hold the values the
+       hardware saved at the ta, so `done` returns exactly to the caller. */
+    sethi %hi(syscall_image_storage), %g2
+    or    %g2, %lo(syscall_image_storage), %g2
+    ldx   [%g2 + SYSCALL_IMAGE_O + 0x00], %o0
+    ldx   [%g2 + SYSCALL_IMAGE_O + 0x08], %o1
+    ldx   [%g2 + SYSCALL_IMAGE_O + 0x10], %o2
+    ldx   [%g2 + SYSCALL_IMAGE_O + 0x18], %o3
+    ldx   [%g2 + SYSCALL_IMAGE_O + 0x20], %o4
+    ldx   [%g2 + SYSCALL_IMAGE_O + 0x28], %o5
+    ldx   [%g2 + SYSCALL_IMAGE_SP], %o6
+    ldx   [%g2 + SYSCALL_IMAGE_O7], %o7
+    done
+#endif
+
 /*
  * Level-14 interrupt (%tick compare or another softint source): clear the
  * TICK_INT and softint-14 pending bits, count the tick, and re-arm the
@@ -949,6 +1050,13 @@ tsb_ready:
     .globl nested_scratch
 nested_scratch:
     .xword 0, 0, 0, 0, 0, 0, 0, 0
+    /* Return image of the ta syscall entry: one per CPU would be needed
+       once syscalls can nest; today a single static image is enough. */
+    .balign 8
+    .globl syscall_image_storage
+syscall_image_storage:
+    .space SYSCALL_IMAGE_SIZE
+
     .globl miss_debug
 miss_debug:
     .xword 0, 0, 0, 0, 0, 0, 0, 0

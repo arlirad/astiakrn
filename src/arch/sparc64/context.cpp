@@ -1,6 +1,7 @@
 #include "context.hpp"
 
 #include <astia/arch/context.hpp>
+#include <astia/arch/syscall_image.hpp>
 
 namespace astia::arch {
     namespace {
@@ -99,6 +100,29 @@ namespace astia::arch {
 
     u64 user_resume_flags() {
         return 0;
+    }
+
+    // The generic syscall door (src/sys/arch_syscall.cpp).  Declared here with
+    // the C ABI the entry uses; the arch layer does not include sys internals.
+    extern "C" i64 astia_syscall_dispatch(u64 nr, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4,
+                                          u64 a5, syscall_return* image);
+
+    // C half of the ta entry in traps.S: the assembly saved the caller's
+    // window in the image and passes the call number and the image pointer.
+    // The result is written back into the image's %o0 slot, which the
+    // assembly restores before `done`.
+    extern "C" i64 astia_sparc64_syscall_dispatch(u64 nr, syscall_return* image) {
+        if (image == nullptr)
+            return -14; // -EFAULT
+
+        const i64 result =
+            astia_syscall_dispatch(nr, image->argument(0), image->argument(1),
+                                   image->argument(2), image->argument(3),
+                                   image->argument(4), image->argument(5), image);
+
+        image->set_result(result);
+
+        return result;
     }
 
     user_context caller_image(const syscall_return& image, u64, u64, u64, u64, u64, u64,
