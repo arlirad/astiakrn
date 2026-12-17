@@ -1125,7 +1125,7 @@ function(astia_embed_blob out_cpp obj_path blob_name)
                     XXD=${ASTIA_XXD}
                     sh ${CMAKE_CURRENT_SOURCE_DIR}/embed_blob.sh
                     ${obj_path} ${blob_name} ${_cpp}
-            DEPENDS ${_obj_dep} ${CMAKE_CURRENT_SOURCE_DIR}/embed_blob.sh
+            DEPENDS ${_obj_dep} ${obj_path} ${CMAKE_CURRENT_SOURCE_DIR}/embed_blob.sh
             COMMENT "Embedding ${blob_name}"
             VERBATIM
     )
@@ -1369,16 +1369,7 @@ astia_add_host_test(astia_elf_test
         ${_lifecycle_reloc32_fixture_cpp}
 )
 
-add_custom_command(
-        OUTPUT ${_fix_dir}/initrd_newc.cpio
-        COMMAND ${CMAKE_COMMAND} -E make_directory ${_fix_dir}
-        COMMAND ${CMAKE_COMMAND} -E env ASTIA_CPIO=${ASTIA_CPIO}
-                sh ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_initrd.sh newc
-                ${_fix_dir}/initrd_newc.cpio
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/make_cpio_initrd.sh
-        COMMENT "Building newc initrd fixture"
-)
-astia_add_fixture_producer(astia_fixture_initrd_newc ${_fix_dir}/initrd_newc.cpio)
+add_subdirectory(initrd)
 astia_embed_blob(_initrd_newc_cpp ${_fix_dir}/initrd_newc.cpio initrd_newc_blob)
 
 add_custom_command(
@@ -1399,6 +1390,7 @@ add_custom_command(
                 ${ASTIA_GZIP} ${_fix_dir}/initrd_newc.cpio
                 ${_fix_dir}/initrd_newc.cpio.gz
         DEPENDS ${_fix_dir}/initrd_newc.cpio
+                astia_fixture_initrd_newc
                 ${CMAKE_CURRENT_SOURCE_DIR}/compress_initrd.sh
         COMMENT "Building gzip initrd fixture"
 )
@@ -1411,6 +1403,7 @@ add_custom_command(
                 ${ASTIA_ZSTD} ${_fix_dir}/initrd_newc.cpio
                 ${_fix_dir}/initrd_newc.cpio.zst
         DEPENDS ${_fix_dir}/initrd_newc.cpio
+                astia_fixture_initrd_newc
                 ${CMAKE_CURRENT_SOURCE_DIR}/compress_initrd.sh
         COMMENT "Building zstd initrd fixture"
 )
@@ -1423,6 +1416,7 @@ add_custom_command(
                 ${ASTIA_ZSTD} ${_fix_dir}/initrd_newc.cpio
                 ${_fix_dir}/initrd_newc_nosize.cpio.zst
         DEPENDS ${_fix_dir}/initrd_newc.cpio
+                astia_fixture_initrd_newc
                 ${CMAKE_CURRENT_SOURCE_DIR}/compress_initrd.sh
         COMMENT "Building zstd initrd fixture without a content size"
 )
