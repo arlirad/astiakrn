@@ -1,43 +1,36 @@
 // 64-bit atomic runtime for RV32.
 //
 // RV32IMAC has no 64-bit atomics: clang lowers astia::atomic<u64> operations to
-// calls of the __atomic_*_8 family.  The port provides them with one global
-// lock that also masks interrupts, so a handler on the same hart cannot
-// observe (or deadlock on) a half-updated value.  The lock itself is a native
-// 32-bit atomic.
+// calls of the __atomic_*_8 family.  The port provides them by masking
+// interrupts around a plain two-word load/store: that is atomic against
+// interrupt handlers, which is the only concurrency the kernel has before
+// SMP.  A global lock held across a trap would deadlock as soon as a handler
+// touched a 64-bit atomic; SMP will replace this with a per-value lr.w/sc.w
+// pair loop.
 
 #include <astia/arch/cpu.hpp>
-#include <astia/atomic.hpp>
 
 #include "csr.hpp"
 
 namespace {
-    astia::atomic<astia::u32> lock{0};
-
-    struct lock_guard {
+    struct interrupt_guard {
         astia::u32 saved = 0;
 
-        lock_guard() {
+        interrupt_guard() {
             using namespace astia::arch::riscv32;
 
             saved = csr::read_sstatus() & (astia::u32{1} << 1);
 
             csr::disable_interrupts();
-
-            while (lock.exchange(1, astia::memory_order::acquire) != 0) {
-                astia::arch::cpu::relax();
-            }
         }
 
-        ~lock_guard() {
-            lock.store(0, astia::memory_order::release);
-
+        ~interrupt_guard() {
             if (saved != 0)
                 astia::arch::riscv32::csr::enable_interrupts();
         }
 
-        lock_guard(const lock_guard&)            = delete;
-        lock_guard& operator=(const lock_guard&) = delete;
+        interrupt_guard(const interrupt_guard&)            = delete;
+        interrupt_guard& operator=(const interrupt_guard&) = delete;
     };
 
     astia::u64 load(const volatile void* pointer) {
@@ -50,19 +43,19 @@ namespace {
 } // namespace
 
 extern "C" astia::u64 __atomic_load_8(const volatile void* pointer, int) {
-    lock_guard guard;
+    interrupt_guard guard;
 
     return load(pointer);
 }
 
 extern "C" void __atomic_store_8(volatile void* pointer, astia::u64 value, int) {
-    lock_guard guard;
+    interrupt_guard guard;
 
     store(pointer, value);
 }
 
 extern "C" astia::u64 __atomic_exchange_8(volatile void* pointer, astia::u64 value, int) {
-    lock_guard guard;
+    interrupt_guard guard;
 
     const astia::u64 previous = load(pointer);
 
@@ -73,7 +66,7 @@ extern "C" astia::u64 __atomic_exchange_8(volatile void* pointer, astia::u64 val
 
 extern "C" bool __atomic_compare_exchange_8(volatile void* pointer, void* expected,
                                             astia::u64 desired, bool, int, int) {
-    lock_guard guard;
+    interrupt_guard guard;
 
     const astia::u64 current = load(pointer);
     auto*            saved   = static_cast<astia::u64*>(expected);
@@ -91,7 +84,7 @@ extern "C" bool __atomic_compare_exchange_8(volatile void* pointer, void* expect
 
 extern "C" astia::u64 __atomic_fetch_add_8(volatile void* pointer, astia::u64 value,
                                            int) {
-    lock_guard guard;
+    interrupt_guard guard;
 
     const astia::u64 previous = load(pointer);
 
@@ -102,7 +95,7 @@ extern "C" astia::u64 __atomic_fetch_add_8(volatile void* pointer, astia::u64 va
 
 extern "C" astia::u64 __atomic_fetch_sub_8(volatile void* pointer, astia::u64 value,
                                            int) {
-    lock_guard guard;
+    interrupt_guard guard;
 
     const astia::u64 previous = load(pointer);
 
@@ -113,7 +106,7 @@ extern "C" astia::u64 __atomic_fetch_sub_8(volatile void* pointer, astia::u64 va
 
 extern "C" astia::u64 __atomic_fetch_and_8(volatile void* pointer, astia::u64 value,
                                            int) {
-    lock_guard guard;
+    interrupt_guard guard;
 
     const astia::u64 previous = load(pointer);
 
@@ -123,7 +116,7 @@ extern "C" astia::u64 __atomic_fetch_and_8(volatile void* pointer, astia::u64 va
 }
 
 extern "C" astia::u64 __atomic_fetch_or_8(volatile void* pointer, astia::u64 value, int) {
-    lock_guard guard;
+    interrupt_guard guard;
 
     const astia::u64 previous = load(pointer);
 
@@ -134,7 +127,7 @@ extern "C" astia::u64 __atomic_fetch_or_8(volatile void* pointer, astia::u64 val
 
 extern "C" astia::u64 __atomic_fetch_xor_8(volatile void* pointer, astia::u64 value,
                                            int) {
-    lock_guard guard;
+    interrupt_guard guard;
 
     const astia::u64 previous = load(pointer);
 
@@ -145,7 +138,7 @@ extern "C" astia::u64 __atomic_fetch_xor_8(volatile void* pointer, astia::u64 va
 
 extern "C" astia::u64 __atomic_fetch_nand_8(volatile void* pointer, astia::u64 value,
                                             int) {
-    lock_guard guard;
+    interrupt_guard guard;
 
     const astia::u64 previous = load(pointer);
 
@@ -156,7 +149,7 @@ extern "C" astia::u64 __atomic_fetch_nand_8(volatile void* pointer, astia::u64 v
 
 extern "C" astia::u64 __atomic_add_fetch_8(volatile void* pointer, astia::u64 value,
                                            int) {
-    lock_guard guard;
+    interrupt_guard guard;
 
     const astia::u64 updated = load(pointer) + value;
 
@@ -167,7 +160,7 @@ extern "C" astia::u64 __atomic_add_fetch_8(volatile void* pointer, astia::u64 va
 
 extern "C" astia::u64 __atomic_sub_fetch_8(volatile void* pointer, astia::u64 value,
                                            int) {
-    lock_guard guard;
+    interrupt_guard guard;
 
     const astia::u64 updated = load(pointer) - value;
 
@@ -178,7 +171,7 @@ extern "C" astia::u64 __atomic_sub_fetch_8(volatile void* pointer, astia::u64 va
 
 extern "C" astia::u64 __atomic_and_fetch_8(volatile void* pointer, astia::u64 value,
                                            int) {
-    lock_guard guard;
+    interrupt_guard guard;
 
     const astia::u64 updated = load(pointer) & value;
 
@@ -188,7 +181,7 @@ extern "C" astia::u64 __atomic_and_fetch_8(volatile void* pointer, astia::u64 va
 }
 
 extern "C" astia::u64 __atomic_or_fetch_8(volatile void* pointer, astia::u64 value, int) {
-    lock_guard guard;
+    interrupt_guard guard;
 
     const astia::u64 updated = load(pointer) | value;
 
@@ -199,7 +192,7 @@ extern "C" astia::u64 __atomic_or_fetch_8(volatile void* pointer, astia::u64 val
 
 extern "C" astia::u64 __atomic_xor_fetch_8(volatile void* pointer, astia::u64 value,
                                            int) {
-    lock_guard guard;
+    interrupt_guard guard;
 
     const astia::u64 updated = load(pointer) ^ value;
 
