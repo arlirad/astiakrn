@@ -535,10 +535,6 @@ namespace astia::arch {
         ppc::timer::disable_external_interrupt();
     }
 
-    void cpu::relax() noexcept {
-        asm volatile("nop");
-    }
-
     void cpu::flush_write_combining() noexcept {
         asm volatile("msync" : : : "memory");
     }
