@@ -38,6 +38,12 @@ namespace astia::arch::riscv32 {
 
     /// Classify a trap: interrupts, the U-mode ecall door and S-mode traps
     /// are not user exceptions; everything else from U-mode is delivered.
+    ///
+    /// Breakpoints are termination-oriented on purpose: sepc is not advanced
+    /// past the ebreak, so a SIGTRAP handler that returns re-executes it and
+    /// is re-entered.  The encoding length is not knowable from the trap
+    /// frame alone (c.ebreak is 16-bit and an execute-only page cannot be
+    /// read back), so the port does not guess an offset.
     constexpr user_trap_plan plan_user_trap(u32 cause, u32 sstatus) {
         user_trap_plan plan{};
 
