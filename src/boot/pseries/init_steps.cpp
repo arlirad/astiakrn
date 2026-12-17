@@ -40,7 +40,13 @@ namespace astia::boot::pseries::early {
 
             const astia::u64 stack_top = __ppc64_syscall_stack_top = kernel_stack;
 
-            auto* map = astia::arch::kernel_page_map();
+            astia::arch::page_map user_map =
+                astia::arch::page_map::create(astia::arch::kernel_page_map());
+
+            if (!user_map.valid())
+                return;
+
+            auto* map = &user_map;
 
             using astia::arch::page_flags;
 
@@ -52,6 +58,8 @@ namespace astia::boot::pseries::early {
                              page_flags::present | page_flags::user |
                                  page_flags::writable | page_flags::no_execute))
                 return;
+
+            user_map.activate();
 
             astia::arch::context* next = astia::arch::context_create();
             if (next == nullptr)

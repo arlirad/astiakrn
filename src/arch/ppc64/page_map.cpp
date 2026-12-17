@@ -281,7 +281,7 @@ namespace astia::arch {
             if (parent != nullptr && parent->root() != 0) {
                 const root_table& source = *root_of(*parent);
 
-                root.kernel = source.kernel;
+                root.kernel = false;
 
                 for (u32 entry = 0; entry < source.count; ++entry) {
                     root.segments[entry] = source.segments[entry];

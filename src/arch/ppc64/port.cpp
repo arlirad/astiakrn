@@ -370,7 +370,7 @@ namespace astia::arch {
         };
 
         // MSR for ELFv2 user mode: SF, EE, PR, FP, IR and DR.
-        constexpr u64 user_msr = 0x800000000000f030ULL;
+        constexpr u64 user_msr = 0x800000000000d030ULL;
     } // namespace
 
     bool context_prepare_user(context* value, u64 kernel_stack_top, u64 user_stack_top,
