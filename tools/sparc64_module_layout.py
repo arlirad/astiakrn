@@ -259,7 +259,24 @@ def main():
                       f"composed 0x{composed:x}")
                 failures += 1
 
-    # Check 2: words that are not relocated must match a same-run dump.
+    # Check 2: 64-bit relocated data words must equal S + A in a same-run dump.
+    if ram is not None:
+        for target, offset, rtype, symbol_index, addend in elf.relocations():
+            if rtype != R_SPARC_64:
+                continue
+            address, name = symbol_address(symbol_index)
+            if address is None:
+                continue
+            actual = ram.get(args.base - 0x3FC04000 + layout.base[target] + offset)
+            if actual is None:
+                continue
+            expected = (address + addend) & 0xFFFFFFFFFFFFFFFF
+            if actual != expected:
+                print(f"FAIL data   {name}: expected 0x{expected:x} "
+                      f"got 0x{actual:x}")
+                failures += 1
+
+    # Check 3: words that are not relocated must match a same-run dump.
     if ram is not None:
         for index, base in sorted(layout.base.items()):
             section = elf.sections[index]
