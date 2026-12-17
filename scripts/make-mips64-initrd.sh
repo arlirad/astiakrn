@@ -41,23 +41,34 @@ trap 'rm -rf -- "$work"' EXIT
 
 cat >"$work/init.ld" <<EOF
 ENTRY(_start)
+/* FILEHDR PHDRS keeps the ELF header and program headers inside the first
+   PT_LOAD, so the kernel can publish a valid AT_PHDR. */
+PHDRS
+{
+    text PT_LOAD FILEHDR PHDRS FLAGS(5);
+    rodata PT_LOAD FLAGS(4);
+    data PT_LOAD FLAGS(6);
+}
 SECTIONS
 {
-    . = ${base};
-    .text : { *(.text .text.*) }
+    /* Leave the ELF header and program headers at the image base, inside the
+       first PT_LOAD, so AT_PHDR is valid. */
+    . = ${base} + SIZEOF_HEADERS;
+    .text : { *(.text .text.*) } :text
     . = ALIGN(4096);
-    .rodata : { *(.rodata .rodata.*) }
+    .rodata : { *(.rodata .rodata.*) } :rodata
     . = ALIGN(4096);
-    .data : { *(.data .data.*) }
+    .data : { *(.data .data.*) } :data
     . = ALIGN(4096);
-    .bss : { *(.bss .bss.*) *(COMMON) }
+    .bss : { *(.bss .bss.*) *(COMMON) } :data
 }
 EOF
 
 "$cc" --target=mips64-linux-gnuabi64 \
     "-march=${march}" "-mabi=${mabi}" \
     -mbig-endian -mno-abicalls -mno-gpopt -msoft-float \
-    -nostdlib -static -Wl,--no-dynamic-linker -fuse-ld=lld -T "$work/init.ld" \
+    -nostdlib -static -Wl,--no-dynamic-linker -Wl,-z,max-page-size=4096 \
+    -fuse-ld=lld -T "$work/init.ld" \
     "$stub" -o "$work/init.elf"
 
 python3 - "$work/init.elf" "$output" <<'PY'
