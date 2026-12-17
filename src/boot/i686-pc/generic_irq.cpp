@@ -151,9 +151,22 @@ extern "C" void astia_i686_interrupt_dispatch(astia::arch::i686::interrupt_frame
 
     if (frame->vector == 0x80) {
         astia::arch::syscall_return image{};
-        const astia::i64            result =
+
+        // The return image starts as the interrupted caller: fork copies it
+        // into the child, and execve redirects it to the new image.
+        image.capture(frame->eip, frame->esp, frame->eflags);
+
+        const astia::i64 result =
             astia_syscall_dispatch(frame->eax, frame->ebx, frame->ecx, frame->edx,
                                    frame->esi, frame->edi, frame->ebp, &image);
+
+        // Ordinary returns may have been redirected (execve's resume point).
+        // The signal and sigreturn frames are the M5 signal work (#407).
+        if (image.mode() == astia::arch::return_mode::ordinary) {
+            frame->eip    = static_cast<astia::u32>(image.instruction_pointer());
+            frame->esp    = static_cast<astia::u32>(image.stack_pointer());
+            frame->eflags = static_cast<astia::u32>(image.flags());
+        }
 
         frame->eax = static_cast<astia::u32>(result);
 
