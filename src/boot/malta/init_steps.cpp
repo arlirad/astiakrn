@@ -19,7 +19,7 @@ namespace astia::boot::malta::early {
         // sign-extended: MIPS64 requires bits 63:32 to equal bit 31 of a
         // KSEG address, and 0x00000000c8000000 is an address error.
         constexpr u64 heap_base  = 0xffffffffc8000000ull;
-        constexpr usz heap_bytes = 256_kib;
+        constexpr usz heap_bytes = 16_mib;
 
         u64 allocate_frame(void*, u32 pages) {
             const auto frame = mm::kernel_frames().alloc(pages, mm::frame_flags::zeroed);
