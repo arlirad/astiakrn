@@ -7,16 +7,16 @@
  * window (SPARC V8 manual, section 4.4), which is why the common entry treats
  * those two locals as the return state.
  *
- * A trap handler runs with traps disabled, and this platform's emulation
- * refuses a nested window overflow from that state.  The common entry
- * therefore spills the whole register ring to a static area, runs the C
- * dispatcher with every window valid, then reloads the ring and returns.
- * Window overflow/underflow slots keep their own handlers and never reach
- * the common entry.
+ * A trap handler normally runs with traps disabled, and this platform's
+ * emulation refuses a nested window overflow from that state.  The common
+ * entry therefore re-enables synchronous traps at PIL 15 (external
+ * interrupts stay masked) around the C dispatcher: window spill/fill are
+ * then serviced normally by the handlers in window.S, which is the only way
+ * a deep call chain fits in eight windows.  Traps are disabled again before
+ * the return state is restored and RETT executes.
  *
- * Ring protocol: exactly one WIM bit is invalid.  The frame base is kept in
- * %l5 of the trap window, which is never reloaded, so it survives the whole
- * spill/restore excursion.  The C dispatcher may use at most seven windows.
+ * Ring protocol: exactly one WIM bit is invalid.  The frame base lives in
+ * %l5 of the trap window and the saved state is addressed from it.
  */
 
         .section .trap_table, "ax"
@@ -50,33 +50,6 @@ __trap_table:
         .align 4
 
 /* Store the current window to [%g1] and advance. */
-        .macro spill_window
-        save
-        std     %l0, [%g1 + 0x00]
-        std     %l2, [%g1 + 0x08]
-        std     %l4, [%g1 + 0x10]
-        std     %l6, [%g1 + 0x18]
-        std     %i0, [%g1 + 0x20]
-        std     %i2, [%g1 + 0x28]
-        std     %i4, [%g1 + 0x30]
-        std     %i6, [%g1 + 0x38]
-        add     %g1, 64, %g1
-        .endm
-
-/* Reload the current window from [%g1] and advance. */
-        .macro fill_window
-        save
-        ldd     [%g1 + 0x00], %l0
-        ldd     [%g1 + 0x08], %l2
-        ldd     [%g1 + 0x10], %l4
-        ldd     [%g1 + 0x18], %l6
-        ldd     [%g1 + 0x20], %i0
-        ldd     [%g1 + 0x28], %i2
-        ldd     [%g1 + 0x30], %i4
-        ldd     [%g1 + 0x38], %i6
-        add     %g1, 64, %g1
-        .endm
-
         .global trap_common
 trap_common:
         rd      %psr, %l0
@@ -113,49 +86,17 @@ trap_common:
         st      %l4, [%l5 + 0x34]
 
         /*
-         * Move the invalid marker onto the trap window itself.  Rotating the
-         * mask right only ever marks already-spilled (dead) windows invalid,
-         * so no live window is lost, and the seven spills below then never
-         * target the invalid window.
+         * Run the C dispatcher with synchronous traps enabled: window
+         * spill/fill are handled normally, which is the only way a deep
+         * call chain fits in eight windows.  External interrupts stay
+         * masked at PIL 15.
          */
-        rd      %wim, %l4
-        and     %l0, 0x1f, %l6
-        mov     1, %l7
-        sll     %l7, %l6, %l7
-1:
-        andcc   %l4, %l7, %g0
-        bnz     2f
-        nop
-        srl     %l4, 1, %l6
-        sll     %l4, 7, %l4
-        or      %l4, %l6, %l4
-        ba      1b
-        nop
-2:
-        wr      %l4, %wim
+        or      %l0, 0x20, %l4
+        or      %l4, 0xf00, %l4
+        wr      %l4, %psr
         nop
         nop
         nop
-        /* Spill the ring: seven saves visit every other window. */
-        set     trap_spill_area, %g1
-        spill_window
-        spill_window
-        spill_window
-        spill_window
-        spill_window
-        spill_window
-        spill_window
-        wr      %g0, %wim
-        nop
-        nop
-        nop
-        restore %g0, %g0, %g0
-        restore %g0, %g0, %g0
-        restore %g0, %g0, %g0
-        restore %g0, %g0, %g0
-        restore %g0, %g0, %g0
-        restore %g0, %g0, %g0
-        restore %g0, %g0, %g0
 
         mov     %l5, %sp
         ld      [%l5 + 0x24], %o0
@@ -166,22 +107,13 @@ trap_common:
         call    astia_sparc_trap_dispatch
         nop
 
-        /* Reload the ring in the same order it was spilled. */
-        set     trap_spill_area, %g1
-        fill_window
-        fill_window
-        fill_window
-        fill_window
-        fill_window
-        fill_window
-        fill_window
-        restore %g0, %g0, %g0
-        restore %g0, %g0, %g0
-        restore %g0, %g0, %g0
-        restore %g0, %g0, %g0
-        restore %g0, %g0, %g0
-        restore %g0, %g0, %g0
-        restore %g0, %g0, %g0
+        /* Traps off again before restoring the trap state. */
+        rd      %psr, %l4
+        andn    %l4, 0x20, %l4
+        wr      %l4, %psr
+        nop
+        nop
+        nop
 
         /* %l5 still holds the frame base in the trap window. */
         ld      [%l5 + 0x04], %g2
