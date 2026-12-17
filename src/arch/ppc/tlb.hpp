@@ -77,6 +77,26 @@ namespace astia::arch::ppc::tlb {
     /// TLB1 entries installed so far.
     u32 used_entries();
 
+    // ---- TLB0: 4 KiB, PID-tagged, set associative ----------------------
+
+    /// Entry count and associativity from TLB0CFG (e500v2: 512 entries,
+    /// 4-way -> 128 sets).
+    u32 tlb0_entry_count();
+    u32 tlb0_ways();
+
+    /// Program the current address-space ID (PID0).  TID 0 in a TLB entry
+    /// means global; address spaces use nonzero IDs.
+    void set_pid(u32 value);
+    u32  current_pid();
+
+    /// Install one 4 KiB TLB0 entry for `pid` (0 = global).  The victim is
+    /// round-robin per set.
+    bool map_page(u64 effective, u64 physical, u32 pid, bool user, bool write, bool exec,
+                  bool device);
+
+    /// Flash-invalidate every TLB0 entry (MMUCSR0[TLB0FI]) and synchronize.
+    void flush_tlb0();
+
     /// Make the TLB updates visible before the next instruction fetch.
     void synchronize();
 
