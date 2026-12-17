@@ -1836,6 +1836,35 @@ namespace astia::proc {
             return false;
         }
 
+        /*
+         * Back the whole stack eagerly.  A register-window overflow handler
+         * spills the interrupted window at its %sp with traps disabled: it
+         * cannot take a page fault, so a lazily absent stack page under a
+         * live user window is a fatal kernel fault (a first touch of a
+         * grown stack is exactly such a fault).  The stack VMA is small
+         * (RLIMIT_STACK) and short-lived compared to the kernel's window
+         * traffic, so paying for it up front keeps the ring protocol able to
+         * trust every spill address.
+         */
+        for (mmap_region* region = _mmap_regions; region != nullptr;
+             region              = region->next) {
+            if (!region->stack || region->pending || !region->covers(stack_base))
+                continue;
+
+            if (!grow_stack(region, stack_base, true)) {
+                unmap(stack_base, stack_bytes);
+
+                if (caller_map != nullptr)
+                    caller_map->activate();
+                else
+                    mm::address_space::kernel().activate();
+
+                return false;
+            }
+
+            break;
+        }
+
         const char* argv_list[max_argv_entries]{};
         const char* envp_list[max_env_entries]{};
 
