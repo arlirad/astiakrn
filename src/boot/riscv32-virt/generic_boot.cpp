@@ -341,9 +341,17 @@ extern "C" void riscv32_trap_dispatch(astia::u32 cause, astia::u32 epc, astia::u
 
         astia::arch::riscv32_syscall_capture(image, frame);
 
-        const astia::i64 result =
-            astia_syscall_dispatch(frame[17], frame[10], frame[11], frame[12], frame[13],
-                                   frame[14], frame[15], &image);
+        // Registers are 32 bits wide; sign-extend so negative arguments
+        // (offsets, statuses, -1 pids) reach 64-bit handlers intact.
+        const astia::i64 result = astia_syscall_dispatch(
+            frame[17],
+            static_cast<astia::u64>(astia::arch::sign_extend_argument(frame[10])),
+            static_cast<astia::u64>(astia::arch::sign_extend_argument(frame[11])),
+            static_cast<astia::u64>(astia::arch::sign_extend_argument(frame[12])),
+            static_cast<astia::u64>(astia::arch::sign_extend_argument(frame[13])),
+            static_cast<astia::u64>(astia::arch::sign_extend_argument(frame[14])),
+            static_cast<astia::u64>(astia::arch::sign_extend_argument(frame[15])),
+            &image);
 
         astia::arch::riscv32_syscall_return(image, frame, result);
 

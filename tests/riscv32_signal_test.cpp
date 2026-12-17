@@ -120,6 +120,19 @@ ASTIA_TEST(riscv32_signal_syscall_round_trip) {
     }
 }
 
+ASTIA_TEST(riscv32_syscall_arguments_sign_extend) {
+    using astia::arch::sign_extend_argument;
+
+    // Negative 32-bit values must reach 64-bit handlers intact; pointers in
+    // the user half (bit 31 clear) are unchanged.
+    ASTIA_CHECK(sign_extend_argument(0xffffffffu) == -1);
+    ASTIA_CHECK(sign_extend_argument(0x80000000u) == -2147483648ll);
+    ASTIA_CHECK(sign_extend_argument(0xfffffffeu) == -2);
+    ASTIA_CHECK(sign_extend_argument(0x7fffffffu) == 0x7fffffffl);
+    ASTIA_CHECK(sign_extend_argument(0x00400000u) == 0x00400000l);
+    ASTIA_CHECK(sign_extend_argument(0u) == 0);
+}
+
 ASTIA_TEST(riscv32_signal_fault_capture) {
     interrupt_frame frame{};
 
