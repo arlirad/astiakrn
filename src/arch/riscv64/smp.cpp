@@ -1,5 +1,6 @@
 #include "smp.hpp"
 
+#include <astia/arch/cpu.hpp>
 #include <astia/atomic.hpp>
 
 #include "csr.hpp"
@@ -18,6 +19,7 @@ namespace astia::arch::riscv64::smp {
         alignas(16) u8 stacks[max_harts][stack_bytes]{};
 
         astia::atomic<u32> online{1};
+        astia::atomic<u32> identity_mismatch{0};
         u32                configured = 1;
 
         void put_text(const char* text) {
@@ -81,7 +83,21 @@ namespace astia::arch::riscv64::smp {
         while (online.load() < configured && timer::read_time() < deadline) {
         }
 
-        return online.load() >= configured;
+        const bool all_online  = online.load() >= configured;
+        const bool identity_ok = identity_mismatch.load(memory_order::acquire) == 0;
+
+        put_text("smp: ");
+        put_decimal(online.load());
+        put_text("/");
+        put_decimal(configured);
+        put_text(" harts online");
+
+        if (!identity_ok)
+            put_text(" (per-CPU identity mismatch)");
+
+        put_text("\n");
+
+        return all_online && identity_ok;
     }
 
     u32 online_harts() {
@@ -89,11 +105,13 @@ namespace astia::arch::riscv64::smp {
     }
 
     extern "C" void astia_riscv64_secondary_main(u64 hart_id) {
-        online.fetch_add(1, memory_order::acq_rel);
+        // The entry installed tp = hart id; verify the per-CPU identity C
+        // code sees matches before publishing the hart online.  The boot
+        // hart reports the result, so harts never interleave on the UART.
+        if (astia::arch::cpu::current_index() != static_cast<u32>(hart_id))
+            identity_mismatch.fetch_or(1u << (hart_id & 31), memory_order::acq_rel);
 
-        put_text("smp: hart ");
-        put_decimal(static_cast<u32>(hart_id));
-        put_text(" online\n");
+        online.fetch_add(1, memory_order::acq_rel);
 
         while (true) {
             csr::wait_for_interrupt();

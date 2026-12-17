@@ -14,6 +14,9 @@
 .type _start, @function
 _start:
     csrw sscratch, zero
+    /* Per-CPU identity: in S-mode tp holds this hart's index (the hart id
+       on this platform), read back by arch::cpu::current_index(). */
+    mv tp, a0
 
     .option push
     .option norelax

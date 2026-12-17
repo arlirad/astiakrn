@@ -3,9 +3,9 @@
 
 #include "csr.hpp"
 
-// RISC-V CPU primitives for the boot hart.  SMP identity (per-hart state
-// through tp/sscratch) comes with the scheduler bring-up; until then the
-// single boot CPU is index 0.
+// RISC-V CPU primitives.  In S-mode tp carries this hart's per-CPU index
+// (set at hart entry); the trap entry in exception.S preserves that
+// invariant across U-mode, where tp is the user thread pointer.
 namespace astia::arch {
     namespace {
         constexpr u32 max_cpus    = 8;
@@ -20,11 +20,19 @@ namespace astia::arch {
 
         per_cpu_state cpus[max_cpus]{};
 
-        // Single-hart bring-up: hart 0 is the only online CPU.
+        // Hart 0 is online from boot; note_online() adds the rest.
         volatile u32 online_mask = 1;
 
+        u32 cpu_index() {
+            u64 value;
+
+            __asm__ volatile("mv %0, tp" : "=r"(value));
+
+            return value < max_cpus ? static_cast<u32>(value) : 0;
+        }
+
         per_cpu_state& local() {
-            return cpus[0];
+            return cpus[cpu_index()];
         }
     } // namespace
 
@@ -136,6 +144,6 @@ namespace astia::arch {
     }
 
     u32 cpu::current_index() {
-        return 0;
+        return cpu_index();
     }
 } // namespace astia::arch
