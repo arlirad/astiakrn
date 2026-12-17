@@ -88,13 +88,13 @@ namespace astia::arch {
 
         const auto& in = *static_cast<const mips_signal_context*>(storage);
 
-        state.valid     = in.epc != 0 && in.sp != 0 &&
-                          in.epc < user_layout_policy::address_limit &&
-                          in.sp < user_layout_policy::address_limit &&
-                          user_layout_policy::is_canonical(in.epc) &&
-                          user_layout_policy::is_canonical(in.sp);
-        state.faults    = state.valid && (in.flags & signal_context_fault) != 0 &&
-                          in.epc == in.fault_epc;
+        state.valid = in.epc != 0 && in.sp != 0 &&
+                      in.epc < user_layout_policy::address_limit &&
+                      in.sp < user_layout_policy::address_limit &&
+                      user_layout_policy::is_canonical(in.epc) &&
+                      user_layout_policy::is_canonical(in.sp);
+        state.faults = state.valid && (in.flags & signal_context_fault) != 0 &&
+                       in.epc == in.fault_epc;
         state.blocked   = static_cast<u32>(in.blocked);
         state.alt_stack = (in.flags & signal_context_alt_stack) != 0;
 

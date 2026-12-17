@@ -44,15 +44,15 @@ namespace astia::arch {
 
         void enter_signal(u64 handler, u64 stack, u64 signo, u64 info, u64 context,
                           u64 restorer) noexcept {
-            raw_.mode = static_cast<u64>(return_mode::signal);
-            raw_.a0   = signo;
-            raw_.a1   = info;
-            raw_.a2   = context;
-            raw_.a3   = 0;
-            raw_.arg4 = 0;
-            raw_.arg5 = 0;
-            raw_.epc  = handler;
-            raw_.sp   = stack;
+            raw_.mode   = static_cast<u64>(return_mode::signal);
+            raw_.a0     = signo;
+            raw_.a1     = info;
+            raw_.a2     = context;
+            raw_.a3     = 0;
+            raw_.arg4   = 0;
+            raw_.arg5   = 0;
+            raw_.epc    = handler;
+            raw_.sp     = stack;
             raw_.status = 0; // interrupts open.
 
             for (u64& value : raw_.callee) {
