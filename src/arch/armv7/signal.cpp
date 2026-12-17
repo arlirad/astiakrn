@@ -1,9 +1,12 @@
+#include <astia/arch/exception_frame.hpp>
 #include <astia/arch/interrupt_frame.hpp>
 #include <astia/arch/interrupts.hpp>
 #include <astia/arch/signal.hpp>
 #include <astia/arch/signal_context.h>
 #include <astia/arch/syscall_image.hpp>
 #include <astia/common.hpp>
+
+#include "fault_dispatch.hpp"
 
 namespace astia::arch {
     namespace {
@@ -54,6 +57,15 @@ namespace astia::arch {
 
     static_assert(sizeof(astia_armv7_signal_context_t) <= max_signal_context_bytes);
     static_assert(sizeof(astia_armv7_syscall_image_t) == syscall_return::bytes);
+
+    // The fault dispatchers hand the stub's exception frame to the generic
+    // signal boundary through interrupt_frame, so both images must stay
+    // interchangeable register for register.
+    static_assert(sizeof(interrupt_frame) == armv7::exception_frame_size);
+    static_assert(__builtin_offsetof(interrupt_frame, pc) ==
+                  armv7::exception_frame_pc_offset);
+    static_assert(__builtin_offsetof(interrupt_frame, cpsr) ==
+                  armv7::exception_frame_cpsr_offset);
 
     usz signal_context_bytes() {
         return sizeof(astia_armv7_signal_context_t);
@@ -186,5 +198,38 @@ namespace astia::arch {
 
     bool repair_user_fault(u32 far, bool write) {
         return user_fault_hook != nullptr && user_fault_hook(far, write);
+    }
+
+    bool deliver_user_fault(armv7::exception_frame& frame, u32 address, u32 status) {
+        if (user_fault_signal_hook == nullptr)
+            return false;
+
+        // The vector stub and the generic signal boundary share one register
+        // image: bridge the arch frame into interrupt_frame, then publish any
+        // rewrite (handler entry) back into the frame the stub restores.
+        constexpr u32 gpr_count = armv7::exception_frame_gpr_count;
+
+        interrupt_frame image{};
+
+        for (u32 index = 0; index < gpr_count; ++index) {
+            image.r[index] = frame.r[index];
+        }
+
+        image.lr   = frame.lr;
+        image.pc   = frame.pc;
+        image.cpsr = frame.cpsr;
+
+        if (!user_fault_signal_hook(&image, address, status))
+            return false;
+
+        for (u32 index = 0; index < gpr_count; ++index) {
+            frame.r[index] = image.r[index];
+        }
+
+        frame.lr   = image.lr;
+        frame.pc   = image.pc;
+        frame.cpsr = image.cpsr;
+
+        return true;
     }
 } // namespace astia::arch
