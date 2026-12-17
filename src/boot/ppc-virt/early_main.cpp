@@ -1,3 +1,4 @@
+#include <astia/arch/page_map.hpp>
 #include <astia/boot/ppc/virt.hpp>
 #include <astia/common.hpp>
 #include <astia/core/endian.hpp>
@@ -99,6 +100,78 @@ namespace {
         }
 
         uart.write_line("ASTIA PPC BOOT: TLB0 PID ISOLATION OK");
+    }
+
+    /// Kernel-half propagation proof (#530).  The child address space is
+    /// created from the kernel map *before* the parent installs a new kernel
+    /// window, which is the exact ordering the issue describes.  On ppc32 a
+    /// kernel mapping is a supervisor TLB1 window with no PID/TID, so the
+    /// child resolves it through the hardware TLB.  An orphan map that never
+    /// had a parent link resolves it too, which shows the result comes from
+    /// global TLB1 state and not from publish_kernel_entry() walking a
+    /// parent/child chain.
+    void page_map_kernel_half_check(astia::hw::uart16550& uart) {
+        using astia::arch::page_flags;
+        using astia::arch::page_map;
+
+        // Backing page for the new kernel window.  It lives in the kernel
+        // image, which the boot TLB1 window identity-maps, so its physical
+        // address is its own address.
+        alignas(4096) static astia::u32 backing[1024]{};
+
+        constexpr astia::vaddr_t window = 0x31000000;
+        constexpr astia::u32     marker = 0x53005300;
+
+        page_map* parent = astia::arch::kernel_page_map();
+
+        uart.write_line("ASTIA PPC BOOT: PAGE MAP KERNEL-HALF");
+
+        // Both maps exist before the window does: there is nothing to copy.
+        page_map child  = page_map::create(parent);
+        page_map orphan = page_map::create(nullptr);
+
+        const auto backing_phys = reinterpret_cast<astia::paddr_t>(backing);
+
+        // New kernel-half top-level mapping in the parent only.
+        bool ok = parent->map_4k(window, backing_phys,
+                                 page_flags::present | page_flags::writable);
+
+        // Run the hardware access as the child, not as the kernel map.
+        child.activate();
+
+        auto* const probe = reinterpret_cast<volatile astia::u32*>(window);
+
+        if (ok) {
+            *probe = marker;
+            ok     = *probe == marker;
+        }
+
+        const astia::paddr_t parent_sees = parent->translate(window);
+        const astia::paddr_t child_sees  = child.translate(window);
+        const astia::paddr_t orphan_sees = orphan.translate(window);
+
+        astia::arch::kernel_page_map()->activate();
+
+        const bool unmapped = parent->unmap(window);
+
+        uart.write("page-map: child=0x");
+        uart.write_hex(child.address_space_id(), 2);
+        uart.write(" parent-translate=0x");
+        uart.write_hex(parent_sees, 8);
+        uart.write(" child-translate=0x");
+        uart.write_hex(child_sees, 8);
+        uart.write(" orphan-translate=0x");
+        uart.write_hex(orphan_sees, 8);
+        uart.write_line("");
+
+        if (!ok || child.address_space_id() == 0 || parent_sees != backing_phys ||
+            child_sees != backing_phys || orphan_sees != backing_phys || !unmapped) {
+            uart.write_line("ASTIA PPC BOOT: PAGE MAP KERNEL-HALF FAILED");
+
+            astia::arch::ppc::halt();
+        }
+
+        uart.write_line("ASTIA PPC BOOT: PAGE MAP KERNEL-HALF OK");
     }
 #endif
 
@@ -433,6 +506,7 @@ extern "C" void astia_ppc_early_main(astia::u32 dtb_hint) {
     ppc_timer::disable_external_interrupt();
 
     tlb0_isolation_check(uart);
+    page_map_kernel_half_check(uart);
 
     astia::arch::ppc::halt();
 #endif
