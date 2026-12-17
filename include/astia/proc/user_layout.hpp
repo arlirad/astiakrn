@@ -29,9 +29,12 @@ namespace astia::proc {
     inline constexpr u64 thread_stack_alignment_bytes = 16;
     inline constexpr u64 thread_stack_alignment_mask  = thread_stack_alignment_bytes - 1;
 
-    inline constexpr u64 user_ring_base        = user_layout_policy::ring_base;
-    inline constexpr u64 user_ring_slot_span   = user_layout_policy::ring_slot_span;
-    inline constexpr u64 user_tls_tcb_headroom = user_layout_policy::tls_tcb_headroom;
+    inline constexpr u64 user_dynamic_image_first =
+        user_layout_policy::dynamic_image_first;
+    inline constexpr u64 user_dynamic_image_last = user_layout_policy::dynamic_image_last;
+    inline constexpr u64 user_ring_base          = user_layout_policy::ring_base;
+    inline constexpr u64 user_ring_slot_span     = user_layout_policy::ring_slot_span;
+    inline constexpr u64 user_tls_tcb_headroom   = user_layout_policy::tls_tcb_headroom;
 
     /// Space reserved below the payload's static TLS block for the static TLS
     /// blocks of interpreted shared objects.  The interpreter lays them out
