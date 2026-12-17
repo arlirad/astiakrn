@@ -126,6 +126,7 @@ namespace astia::boot::i686::pc {
         if ((flags & flag_mmap) != 0 && mmap_addr != 0) {
             if (mmap_addr < owned_begin)
                 owned_begin = mmap_addr;
+
             if (mmap_addr + mmap_length > owned_end)
                 owned_end = mmap_addr + mmap_length;
         }
@@ -135,7 +136,6 @@ namespace astia::boot::i686::pc {
                 owned_begin = cmdline;
 
             const u32 end = cmdline + bounded_length(cmdline, 4096) + 1;
-
             if (end > owned_end)
                 owned_end = end;
         }
@@ -145,6 +145,7 @@ namespace astia::boot::i686::pc {
 
             if (mods_addr < owned_begin)
                 owned_begin = mods_addr;
+
             if (mods_end > owned_end)
                 owned_end = mods_end;
 
