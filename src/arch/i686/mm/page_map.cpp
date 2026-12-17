@@ -481,9 +481,10 @@ namespace astia::arch {
             table(_root)[slot] = static_cast<u32>(entry);
         }
 
-        // Every child that still inherits this slot sees the new entry.  A
-        // child with a private table there (a user mapping cloned it) keeps
-        // its own mapping.
+        // Every child that still inherits this slot sees the new entry, and
+        // its own inheriting descendants do too.  A child with a private
+        // table there (a user mapping cloned it) keeps its own mapping and
+        // stops the walk - its subtree inherits from it, not from us.
         for (page_map* child = _first_child; child != nullptr;
              child           = child->_next_sibling) {
             if (child->_root == 0)
@@ -492,7 +493,7 @@ namespace astia::arch {
             auto* child_root = table(child->_root);
 
             if (child_root[slot] == 0 || child_root[slot] == previous)
-                child_root[slot] = static_cast<u32>(entry);
+                child->publish_kernel_entry_locked(slot, entry);
         }
     }
 

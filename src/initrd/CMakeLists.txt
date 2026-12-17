@@ -35,6 +35,10 @@ target_compile_definitions(initrd PRIVATE
         MINIZ_NO_TIME
 )
 
+# decompress.cpp includes miniz, which uses <assert.h>: the freestanding
+# compat headers must win over the host libc's.
+target_include_directories(initrd PRIVATE ${_astia_third_party}/compat)
+
 target_include_directories(initrd PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${ASTIA_KERNEL_SOURCE_DIR}/include

@@ -117,4 +117,50 @@ port_require_ordered \
     'ASTIA MIPS64 MALTA BOOT: TIMER ARMED' \
     'ASTIA MIPS64 MALTA BOOT: TIMER TICK OK'
 
+# Optional generic-kernel userspace stage: set ASTIA_MIPS64_INITRD to an
+# initrd image (for example /vid/vm/astia.mips64/initrd.cpio) and the script
+# also builds astiakrn with ASTIA_MIPS64_GENERIC=ON and checks that init and
+# daemond reach userspace.  Loongson-3A4000 is required: it exposes
+# Config3.ULRI, without which user entry is refused.
+initrd="${ASTIA_MIPS64_INITRD:-}"
+if [[ -n "$initrd" ]]; then
+    [[ -f "$initrd" ]] || port_die "initrd not found: $initrd"
+
+    generic_build="${PORT_BUILD_DIR}/generic"
+    generic_log="${PORT_BUILD_DIR}/qemu-init-smoke.log"
+    # Userspace boot is much slower than the bring-up stage under TCG.
+    init_timeout="${ASTIA_MIPS64_INIT_TIMEOUT:-120}"
+
+    "${PORT_CMAKE:-cmake}" -S "$PORT_ROOT" -B "$generic_build" \
+        -DCMAKE_TOOLCHAIN_FILE="$PORT_TOOLCHAIN" \
+        -DARCH=mips64 -DPLATFORM=malta -DBOOT=malta \
+        -DASTIA_MIPS64_GENERIC=ON -DASTIA_BUILD_TESTS=OFF \
+        -DCMAKE_BUILD_TYPE=RelWithDebInfo
+    "${PORT_CMAKE:-cmake}" --build "$generic_build" --target astiakrn --parallel
+
+    generic_image="${generic_build}/src/astiakrn"
+    [[ -f "$generic_image" ]] || port_die "generic build did not produce $generic_image"
+
+    set +e
+    timeout "${init_timeout}" "$PORT_QEMU" -M malta -cpu Loongson-3A4000 \
+        -m 256M -display none -monitor none \
+        -serial null -serial null -serial stdio \
+        -no-reboot -nic none -initrd "$initrd" -kernel "$generic_image" >"$generic_log" 2>&1
+    generic_status=$?
+    set -e
+
+    printf '%s\n' '--- generic init serial output ---'
+    cat "$generic_log"
+    printf '%s\n' '--- end generic init serial output ---'
+
+    [[ "$generic_status" -eq 0 || "$generic_status" -eq 124 ]] ||
+        port_die "generic QEMU exited with status $generic_status"
+
+    sed -E 's/\x1b\[[0-9;]*m//g' <"$generic_log" >"${generic_log}.plain"
+    grep -Fq 'init launched pid=1' "${generic_log}.plain" ||
+        port_die "init was not launched"
+    grep -Fq 'daemond started' "${generic_log}.plain" ||
+        port_die "daemond did not start"
+fi
+
 port_pass
