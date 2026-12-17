@@ -1,10 +1,12 @@
 #include "context.hpp"
 
 #include <astia/arch/context.hpp>
+#include <astia/arch/syscall_image.hpp>
 
 extern "C" void astia_riscv64_context_bootstrap();
 extern "C" void astia_riscv64_context_returned();
 extern "C" void astia_riscv64_user_start();
+extern "C" void astia_riscv64_user_fork_bootstrap();
 
 namespace astia::arch {
     namespace {
@@ -81,11 +83,25 @@ namespace astia::arch {
 
     bool context_prepare_fork(context* value, u64 kernel_stack_top,
                               const user_context* image) {
-        (void) value;
-        (void) kernel_stack_top;
-        (void) image;
+        if (value == nullptr || kernel_stack_top == 0 || image == nullptr)
+            return false;
 
-        return false;
+        const u64 image_bytes = sizeof(user_image);
+        const u64 image_base  = (kernel_stack_top - image_bytes) & ~u64{15};
+
+        if (image_base == 0 || image_base >= kernel_stack_top)
+            return false;
+
+        auto* copy = reinterpret_cast<user_image*>(image_base);
+
+        *copy = *reinterpret_cast<const user_image*>(image->data());
+
+        *value    = context{};
+        value->sp = kernel_stack_top;
+        value->ra = reinterpret_cast<u64>(&astia_riscv64_user_fork_bootstrap);
+        value->s0 = image_base;
+
+        return true;
     }
 
     void context_set_fs_base(context* value, u64 fs_base) {
@@ -99,25 +115,48 @@ namespace astia::arch {
     }
 
     usz user_context_bytes() {
-        return 0;
+        return sizeof(user_image);
     }
 
     u64 user_context::stack_pointer() const noexcept {
-        return 0;
+        return reinterpret_cast<const user_image*>(storage_)->sp;
     }
 
     user_context caller_image(const syscall_return& image, u64 rdi, u64 rsi, u64 rdx,
                               u64 r10, u64 r8, u64 r9, u64 fs_base) {
-        (void) image;
         (void) rdi;
         (void) rsi;
         (void) rdx;
         (void) r10;
         (void) r8;
         (void) r9;
-        (void) fs_base;
 
-        return {};
+        user_context result;
+        user_image   packed{};
+
+        packed.mode = image.raw_.mode;
+
+        for (usz index = 0; index < 6; ++index) {
+            packed.a[index] = image.raw_.a[index];
+        }
+
+        packed.sepc    = image.raw_.sepc;
+        packed.sstatus = image.raw_.sstatus;
+        packed.sp      = image.raw_.sp;
+
+        for (usz index = 0; index < 12; ++index) {
+            packed.callee[index] = image.raw_.callee[index];
+        }
+
+        packed.ra = image.raw_.ra;
+        packed.tp = fs_base;
+
+        for (usz index = 0; index < sizeof(user_image); ++index) {
+            static_cast<u8*>(result.data())[index] =
+                reinterpret_cast<const u8*>(&packed)[index];
+        }
+
+        return result;
     }
 } // namespace astia::arch
 
