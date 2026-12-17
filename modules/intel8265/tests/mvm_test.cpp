@@ -230,11 +230,25 @@ int main() {
     handoff.calib_flow  = 0x88e10db;
     handoff.calib_event = 0xb02909b;
 
-    (void) calibration_add_phy_db(handoff, 0x2,
-                                  span<const u8>(phy_data, sizeof phy_data));
+    const u8 e2e_notification[] = {0x02, 0x00, 0x03, 0x00, 0xaa, 0xbb, 0xcc};
+
+    check(calibration_collect_phy_db(
+              handoff, span<const u8>(e2e_notification, sizeof e2e_notification)),
+          "the boot collects a PHY DB section");
     check(calibration_complete(handoff), "calibration is ready after the boot");
 
-    build_phy_config_from_calibration(handoff, command);
+    u8  e2e_stash[512];
+    usz e2e_length = 0;
+
+    check(calibration_stash(handoff, e2e_stash, sizeof e2e_stash, e2e_length),
+          "the calibration survives the reboot");
+
+    mvm_calibration rebooted;
+
+    check(calibration_restore(span<const u8>(e2e_stash, e2e_length), rebooted),
+          "the calibration is restored after the reboot");
+
+    build_phy_config_from_calibration(rebooted, command);
     check(equals(command, expected_phy, sizeof expected_phy),
           "the hand-off drives PHY configuration");
 
@@ -292,7 +306,7 @@ int main() {
 
     check(!calibration_stash(handoff, stash, 8, stash_length), "stash respects capacity");
 
-    const u8            phy_notification[] = {0x03, 0x00, 0x02, 0x00, 0xaa, 0xbb};
+    const u8 phy_notification[] = {0x03, 0x00, 0x02, 0x00, 0xaa, 0xbb};
 
     phy_db_notification parsed_notification;
 
@@ -316,6 +330,26 @@ int main() {
     check(notification_calibration.section_count == 1 &&
               notification_calibration.sections[0].type == 0x3,
           "collected PHY DB section");
+
+    const u8 nvm_reply[] = {0x10, 0x00, 0x02, 0x00, 0xe4, 0x01, 0x00, 0x00, 0xaa, 0xbb};
+
+    nvm_access_response parsed_nvm;
+
+    check(parse_nvm_access_response(span<const u8>(nvm_reply, sizeof nvm_reply),
+                                    parsed_nvm),
+          "NVM reply parses");
+    check(parsed_nvm.offset == 0x10 && parsed_nvm.returned == 2 &&
+              parsed_nvm.section_size == 0x1e4 && parsed_nvm.status == 0,
+          "NVM reply fields");
+    check(parsed_nvm.data.size() == 2 && parsed_nvm.data[0] == 0xaa, "NVM reply data");
+    check(!parse_nvm_access_response(span<const u8>(nvm_reply, 7), parsed_nvm),
+          "short NVM reply is rejected");
+
+    const u8 bad_nvm_reply[] = {0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0xaa};
+
+    check(!parse_nvm_access_response(span<const u8>(bad_nvm_reply, sizeof bad_nvm_reply),
+                                     parsed_nvm),
+          "NVM reply longer than its payload is rejected");
 
     if (failures != 0) {
         std::printf("%d failure(s)\n", failures);

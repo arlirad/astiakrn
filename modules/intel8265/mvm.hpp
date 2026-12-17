@@ -179,6 +179,18 @@ namespace astia::intel8265 {
     /// Decode and append one PHY DB calibration notification.
     bool calibration_collect_phy_db(mvm_calibration& calibration, span<const u8> payload);
 
+    /// One NVM_ACCESS reply.
+    struct nvm_access_response {
+        u16            offset       = 0;
+        u16            returned     = 0;
+        u16            section_size = 0;
+        u16            status       = 0;
+        span<const u8> data;
+    };
+
+    /// Decode an NVM_ACCESS reply payload with bounds checks.
+    bool parse_nvm_access_response(span<const u8> payload, nvm_access_response& out);
+
     /// Build a PHY_CONFIGURATION payload from the calibration data.
     void build_phy_config_from_calibration(const mvm_calibration& calibration,
                                            u8                     out[phy_cfg_cmd_bytes]);

@@ -314,6 +314,21 @@ namespace astia::intel8265 {
         return calibration_add_phy_db(calibration, notification.type, notification.data);
     }
 
+    bool parse_nvm_access_response(span<const u8> payload, nvm_access_response& out) {
+        out = {};
+
+        if (payload.size() < 8)
+            return false;
+
+        out.offset       = get_le16(payload.data());
+        out.returned     = get_le16(payload.data() + 2);
+        out.section_size = get_le16(payload.data() + 4);
+        out.status       = get_le16(payload.data() + 6);
+        out.data         = span<const u8>(payload.data() + 8, payload.size() - 8);
+
+        return out.returned <= out.data.size();
+    }
+
     void build_phy_config_from_calibration(const mvm_calibration& calibration,
                                            u8 out[phy_cfg_cmd_bytes]) {
         build_phy_cfg_cmd(calibration.phy_cfg, calibration.calib_flow,
