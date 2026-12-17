@@ -78,7 +78,8 @@ namespace astia::arch::i686 {
             mm::kernel_frames().reserve(heap_base, mm::heap::region_bytes);
 
             mm::heap::configure(reinterpret_cast<void*>(heap_base),
-                                mm::heap::region_bytes, map_heap_page);
+                                mm::heap::region_bytes, map_heap_page,
+                                mm::heap::unmap_kernel_page);
 
             kernel_map = static_cast<page_map&&>(map);
 

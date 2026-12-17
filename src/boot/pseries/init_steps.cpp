@@ -118,7 +118,7 @@ namespace astia::boot::pseries::early {
     core::task<void> step_paging(init::context&) {
         astia::plat::pseries::console{0}.write_line("ppc64-init: step paging");
         astia::mm::heap::configure(reinterpret_cast<void*>(heap_base), heap_bytes,
-                                   heap_map);
+                                   heap_map, astia::mm::heap::unmap_kernel_page);
 
         // Regression for the kernel-half gap: a child address space created
         // before a kernel segment exists must still reach it after activation.
