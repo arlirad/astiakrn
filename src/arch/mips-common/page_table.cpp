@@ -71,6 +71,11 @@ namespace astia::arch::mips {
         if ((virtual_address & page_mask) != 0 || (physical_address & page_mask) != 0)
             return false;
 
+        // Never truncate a physical address into the PTE field: that would
+        // silently alias two frames.
+        if ((physical_address >> pte_physical_bits) != 0)
+            return false;
+
         u64* l2 = level2(virtual_address, true);
         if (l2 == nullptr)
             return false;
@@ -91,6 +96,10 @@ namespace astia::arch::mips {
         constexpr u64 range = 2ull * 1024ull * 1024ull;
 
         if ((virtual_address & (range - 1)) != 0 || (physical_address & (range - 1)) != 0)
+            return false;
+
+        if ((physical_address >> pte_physical_bits) != 0 ||
+            ((physical_address + range - 1) >> pte_physical_bits) != 0)
             return false;
 
         u64* l2 = level2(virtual_address, true);
