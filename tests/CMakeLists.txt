@@ -2734,6 +2734,7 @@ if (ARCH STREQUAL "x86_64")
         # its own recursive make, so parallel builds linked init_libc
         # concurrently (astiakrn#397).  Consumers keep the file in DEPENDS for
         # timestamp tracking and add the producing target for ordering.
+        add_subdirectory(crt)
         add_subdirectory(userspace)
         set(_init_libc_dep ${_init_libc_image} ${_init_libc_target})
 
@@ -3164,7 +3165,7 @@ if (ARCH STREQUAL "x86_64")
                 FLAGS -nostdlib -pie -Wl,-e,_start
                 -Wl,--dynamic-linker=/lib/ld.astia.so
                 -Wl,-rpath-link,${_fix_dir} -lgcc
-                DEPENDS ${_init_libc_dep} ${_libc_shared_target}
+                DEPENDS ${_init_libc_dep} ${_libc_shared_target} astia_userspace_crt0
                 COMMENT "Linking dyn_libc")
 
         set(_boot_fixture_artifacts
