@@ -13,17 +13,31 @@ namespace astia::arch::i686 {
 
         inline static constexpr u64 image_base    = 0x08048000ull;
         inline static constexpr u64 address_limit = 0xC0000000ull;
-        // Ordering mirrors x86_64: stack_top < mmap_top < tls_base.  The
-        // stack placement hint is checked against mmap_top, so it must not
-        // exceed it.
-        inline static constexpr u64 stack_top          = 0xBFE00000ull;
-        inline static constexpr u64 mmap_top           = 0xBFF00000ull;
-        inline static constexpr u64 tls_base           = 0xBFF80000ull;
-        inline static constexpr u64 process_tls_first  = 0xBF400000ull;
+        // Ascending: main stack < per-thread TLS arena < mmap < dynamic
+        // images < TLS payload < address limit.  The stack placement hint is
+        // checked against mmap_top, so it must not exceed it, and the
+        // per-thread TLS slots allocate downwards from process_tls_first,
+        // which must stay below mmap_top so they never enter the dynamic
+        // image range [mmap_top, tls_base).  That range must hold whole
+        // dynamic images aligned to 2 MiB (dl's allocator), so it is tens of
+        // MiB, not the few hundred KiB the original numbers left.
+        inline static constexpr u64 stack_top          = 0xBBE00000ull;
+        inline static constexpr u64 process_tls_first  = 0xBB500000ull;
         inline static constexpr u64 process_tls_stride = 0x00100000ull;
+        inline static constexpr u64 mmap_top           = 0xBBF80000ull;
+        inline static constexpr u64 tls_base           = 0xBFF80000ull;
         inline static constexpr u64 ring_base          = 0xB0000000ull;
         inline static constexpr u64 ring_slot_span     = 0x00010000ull;
         inline static constexpr u64 tls_tcb_headroom   = 256;
+
+        // The ascending order the windows rely on: the main stack hint and
+        // the per-thread TLS arena stay below the anonymous ceiling, and the
+        // dynamic image range above it must hold several 2 MiB-aligned
+        // images.
+        static_assert(stack_top <= mmap_top);
+        static_assert(process_tls_first <= mmap_top);
+        static_assert(mmap_top < tls_base);
+        static_assert(tls_base - mmap_top >= 8 * 1024 * 1024);
 
         static constexpr bool is_canonical(u64 address) {
             return address <= 0xFFFFFFFFull;
