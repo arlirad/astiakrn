@@ -274,6 +274,10 @@ namespace astia::mm {
 
         _free_count.store(0, memory_order::relaxed);
 
+        for (unsigned order = 0; order < max_orders; ++order) {
+            _order_free[order].store(0, memory_order::relaxed);
+        }
+
         occupied.add(metadata_base, metadata_bytes);
 
         // Everything usable is initially free ...
@@ -372,6 +376,7 @@ namespace astia::mm {
 
         _free_count.fetch_sub(static_cast<word_t>(word_t{1} << order),
                               memory_order::relaxed);
+        _order_free[order].fetch_sub(1, memory_order::relaxed);
 
         return true;
     }
@@ -381,9 +386,15 @@ namespace astia::mm {
             .fetch_or(bit_mask(block), memory_order::release);
         _free_count.fetch_add(static_cast<word_t>(word_t{1} << order),
                               memory_order::relaxed);
+        _order_free[order].fetch_add(1, memory_order::relaxed);
     }
 
     u64 allocator::scan_claim(unsigned order, usz zone, u64 frame_limit) {
+        // Nothing free at this order: a scan would walk the whole bitmap
+        // before alloc_order falls through to a split.
+        if (_order_free[order].load(memory_order::relaxed) == 0)
+            return invalid_frame;
+
         const u64 blocks = block_count(order);
         const u64 span   = u64{1} << (zone_order - order);
         const u64 first  = static_cast<u64>(zone) * span;

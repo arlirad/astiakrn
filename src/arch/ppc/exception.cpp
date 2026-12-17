@@ -1,0 +1,198 @@
+#include "exception.hpp"
+
+#include <astia/arch/interrupt_frame.hpp>
+#include <astia/arch/interrupts.hpp>
+
+#include "cpu.hpp"
+
+namespace {
+    // The process layer's fault hooks, consulted by the data/instruction
+    // storage and program exception paths when the fault came from user mode
+    // (MSR[PR] set).  Null until proc registers them.
+    astia::arch::user_fault_handler        user_fault_resolver = nullptr;
+    astia::arch::user_fault_signal_handler user_fault_signaler = nullptr;
+
+    constexpr astia::u32 msr_problem_state = 0x4000; // MSR[PR]
+    constexpr astia::u32 dsisr_store       = 0x02000000;
+    constexpr astia::u32 spr_dsisr         = 18;
+    constexpr astia::u32 spr_dar           = 19;
+    constexpr astia::u32 spr_srr0          = 26;
+    constexpr astia::u32 spr_srr1          = 27;
+} // namespace
+
+namespace astia::arch::ppc {
+    extern "C" const u32 ppc_vector_table[16];
+
+    namespace {
+        // IVPR is SPR 0x03F; IVOR0..15 are SPR 400..415.
+        constexpr u32 spr_ivpr   = 63;
+        constexpr u32 ivor_base  = 400;
+        constexpr u32 ivor_count = 16;
+
+        exception_handler handlers[ivor_count]{};
+        fault_reporter    reporter = nullptr;
+
+        template <u32 Number>
+        void install_ivor() {
+            // IVPR supplies the upper 16 bits of the vector address; IVORn
+            // only carries the offset inside that 64 KiB window.
+            write_spr<ivor_base + Number>(ppc_vector_table[Number] & 0xffff);
+        }
+
+        /// The generic interrupt image for the interrupted context.  SRR0/1
+        /// are read from the SPRs because the assembly frame does not spill
+        /// them; r3..r10 live in the frame slots the vector stub saved.
+        astia::arch::interrupt_frame capture_frame(const exception_frame& frame) {
+            astia::arch::interrupt_frame out{};
+
+            out.interrupted_stack = frame.interrupted_stack;
+            out.srr0              = read_spr<spr_srr0>();
+            out.srr1              = read_spr<spr_srr1>();
+            out.gpr[0]            = frame.gpr3;
+            out.gpr[1]            = frame.gpr4;
+            out.gpr[2]            = frame.gpr5;
+            out.gpr[3]            = frame.gpr6;
+            out.gpr[4]            = frame.gpr7;
+            out.gpr[5]            = frame.gpr8;
+            out.gpr[6]            = frame.gpr9;
+            out.gpr[7]            = frame.gpr10;
+            out.lr                = frame.lr;
+            out.cr                = frame.cr;
+
+            return out;
+        }
+
+        /// Publish a signal redirect back into the register image the vector
+        /// stub restores.  SRR0 is the resume NIP; rfi takes SRR1 (and thus
+        /// the user-mode MSR) from the SPR the exception entry saved.
+        void apply_frame(const astia::arch::interrupt_frame& image,
+                         exception_frame&                    frame) {
+            write_spr<spr_srr0>(image.srr0);
+
+            frame.interrupted_stack = image.interrupted_stack;
+            frame.gpr3              = image.gpr[0];
+            frame.gpr4              = image.gpr[1];
+            frame.gpr5              = image.gpr[2];
+            frame.gpr6              = image.gpr[3];
+            frame.gpr7              = image.gpr[4];
+            frame.gpr8              = image.gpr[5];
+            frame.gpr9              = image.gpr[6];
+            frame.gpr10             = image.gpr[7];
+            frame.lr                = image.lr;
+            frame.cr                = image.cr;
+        }
+
+        /// Offer a user-mode fault to the process layer.  Returns true when
+        /// the fault was repaired or a signal frame was installed.
+        bool dispatch_user_fault(exception_frame& frame, u32 number) {
+            if ((read_spr<spr_srr1>() & msr_problem_state) == 0)
+                return false;
+
+            u64 address = 0;
+            u64 error   = 0;
+
+            switch (number) {
+            case static_cast<u32>(exception_number::data_storage):
+                address = read_spr<spr_dar>();
+                error   = read_spr<spr_dsisr>();
+
+                break;
+            case static_cast<u32>(exception_number::instruction_storage):
+            case static_cast<u32>(exception_number::program):
+                address = read_spr<spr_srr0>();
+
+                break;
+            default:
+                return false;
+            }
+
+            if (number == static_cast<u32>(exception_number::data_storage) &&
+                user_fault_resolver != nullptr &&
+                user_fault_resolver(address, (error & dsisr_store) != 0))
+                return true;
+
+            if (user_fault_signaler == nullptr)
+                return false;
+
+            astia::arch::interrupt_frame image = capture_frame(frame);
+
+            if (!user_fault_signaler(&image, address, error))
+                return false;
+
+            apply_frame(image, frame);
+
+            return true;
+        }
+    } // namespace
+
+    void install_vectors() {
+        write_spr<spr_ivpr>(ppc_vector_table[0] & 0xffff0000);
+
+        install_ivor<0>();
+        install_ivor<1>();
+        install_ivor<2>();
+        install_ivor<3>();
+        install_ivor<4>();
+        install_ivor<5>();
+        install_ivor<6>();
+        install_ivor<7>();
+        install_ivor<8>();
+        install_ivor<9>();
+        install_ivor<10>();
+        install_ivor<11>();
+        install_ivor<12>();
+        install_ivor<13>();
+        install_ivor<14>();
+        install_ivor<15>();
+
+        memory_sync();
+        instruction_sync();
+    }
+
+    void set_handler(u32 exception, exception_handler handler) {
+        if (exception < ivor_count)
+            handlers[exception] = handler;
+    }
+
+    void set_fault_reporter(fault_reporter value) {
+        reporter = value;
+    }
+
+    extern "C" void ppc_exception_dispatch(exception_frame* frame) {
+        const u32 number = frame->exception;
+
+        if (number < ivor_count && handlers[number] != nullptr) {
+            handlers[number](*frame);
+
+            return;
+        }
+
+        if (dispatch_user_fault(*frame, number))
+            return;
+
+        if (reporter != nullptr)
+            reporter(*frame);
+
+        halt();
+    }
+} // namespace astia::arch::ppc
+
+namespace astia::arch {
+    bool register_user_fault_handler(user_fault_handler handler) {
+        if (handler == nullptr || user_fault_resolver != nullptr)
+            return false;
+
+        user_fault_resolver = handler;
+
+        return true;
+    }
+
+    bool register_user_fault_signal_handler(user_fault_signal_handler handler) {
+        if (handler == nullptr || user_fault_signaler != nullptr)
+            return false;
+
+        user_fault_signaler = handler;
+
+        return true;
+    }
+} // namespace astia::arch

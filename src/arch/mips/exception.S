@@ -1,0 +1,139 @@
+/*
+ * MIPS32 general exception vector placed at EBase + 0x180.
+ *
+ * On entry the interrupted context is saved into an exception_frame on a
+ * dedicated 16 KiB exception stack, and the C dispatcher runs with that frame
+ * pointer.  The dispatcher may update the saved EPC (the syscall probe
+ * advances it by four); EPC and Status are reloaded from the frame before
+ * eret returns to the interrupted context.
+ */
+
+#include "exception.hpp"
+
+.set push
+.set noreorder
+.set noat
+.set mips32r2
+
+.section .vectors, "ax", @progbits
+.align 2
+.global __mips_exception_vector
+.type __mips_exception_vector, @function
+__mips_exception_vector:
+    /* The architectural vector area only has 0x80 bytes before the cache
+       error slot at +0x200.  Keep the entry to a jump and run the frame
+       code from .text so the fixed slots stay free for later handlers. */
+    j __mips_exception_handler
+    nop
+.size __mips_exception_vector, . - __mips_exception_vector
+
+.section .text.handler, "ax", @progbits
+.global __mips_exception_handler
+.type __mips_exception_handler, @function
+__mips_exception_handler:
+    move $k1, $sp
+    lui $sp, %hi(__exception_stack_top)
+    addiu $sp, $sp, %lo(__exception_stack_top)
+    addiu $sp, $sp, -EXC_FRAME_SIZE
+
+    sw $k1, EXC_FRAME_SP($sp)
+    sw $at, EXC_FRAME_AT($sp)
+    sw $v0, EXC_FRAME_V0($sp)
+    sw $v1, EXC_FRAME_V1($sp)
+    sw $a0, EXC_FRAME_A0($sp)
+    sw $a1, EXC_FRAME_A1($sp)
+    sw $a2, EXC_FRAME_A2($sp)
+    sw $a3, EXC_FRAME_A3($sp)
+    sw $t0, EXC_FRAME_T0($sp)
+    sw $t1, EXC_FRAME_T1($sp)
+    sw $t2, EXC_FRAME_T2($sp)
+    sw $t3, EXC_FRAME_T3($sp)
+    sw $t4, EXC_FRAME_T4($sp)
+    sw $t5, EXC_FRAME_T5($sp)
+    sw $t6, EXC_FRAME_T6($sp)
+    sw $t7, EXC_FRAME_T7($sp)
+    sw $s0, EXC_FRAME_S0($sp)
+    sw $s1, EXC_FRAME_S1($sp)
+    sw $s2, EXC_FRAME_S2($sp)
+    sw $s3, EXC_FRAME_S3($sp)
+    sw $s4, EXC_FRAME_S4($sp)
+    sw $s5, EXC_FRAME_S5($sp)
+    sw $s6, EXC_FRAME_S6($sp)
+    sw $s7, EXC_FRAME_S7($sp)
+    sw $t8, EXC_FRAME_T8($sp)
+    sw $t9, EXC_FRAME_T9($sp)
+    sw $ra, EXC_FRAME_RA($sp)
+    sw $fp, EXC_FRAME_FP($sp)
+
+    mfhi $k0
+    sw $k0, EXC_FRAME_HI($sp)
+    mflo $k0
+    sw $k0, EXC_FRAME_LO($sp)
+
+    mfc0 $k0, $14, 0
+    sw $k0, EXC_FRAME_EPC($sp)
+    mfc0 $k0, $13, 0
+    sw $k0, EXC_FRAME_CAUSE($sp)
+    mfc0 $k0, $12, 0
+    sw $k0, EXC_FRAME_STATUS($sp)
+    mfc0 $k0, $8, 0
+    sw $k0, EXC_FRAME_BADVADDR($sp)
+
+    move $a0, $sp
+    jal astia_mips_exception_dispatch
+    nop
+
+    lw $k0, EXC_FRAME_EPC($sp)
+    mtc0 $k0, $14, 0
+    lw $k0, EXC_FRAME_STATUS($sp)
+    mtc0 $k0, $12, 0
+    lw $k1, EXC_FRAME_SP($sp)
+
+    lw $k0, EXC_FRAME_LO($sp)
+    mtlo $k0
+    lw $k0, EXC_FRAME_HI($sp)
+    mthi $k0
+
+    lw $at, EXC_FRAME_AT($sp)
+    lw $v0, EXC_FRAME_V0($sp)
+    lw $v1, EXC_FRAME_V1($sp)
+    lw $a0, EXC_FRAME_A0($sp)
+    lw $a1, EXC_FRAME_A1($sp)
+    lw $a2, EXC_FRAME_A2($sp)
+    lw $a3, EXC_FRAME_A3($sp)
+    lw $t0, EXC_FRAME_T0($sp)
+    lw $t1, EXC_FRAME_T1($sp)
+    lw $t2, EXC_FRAME_T2($sp)
+    lw $t3, EXC_FRAME_T3($sp)
+    lw $t4, EXC_FRAME_T4($sp)
+    lw $t5, EXC_FRAME_T5($sp)
+    lw $t6, EXC_FRAME_T6($sp)
+    lw $t7, EXC_FRAME_T7($sp)
+    lw $s0, EXC_FRAME_S0($sp)
+    lw $s1, EXC_FRAME_S1($sp)
+    lw $s2, EXC_FRAME_S2($sp)
+    lw $s3, EXC_FRAME_S3($sp)
+    lw $s4, EXC_FRAME_S4($sp)
+    lw $s5, EXC_FRAME_S5($sp)
+    lw $s6, EXC_FRAME_S6($sp)
+    lw $s7, EXC_FRAME_S7($sp)
+    lw $t8, EXC_FRAME_T8($sp)
+    lw $t9, EXC_FRAME_T9($sp)
+    lw $ra, EXC_FRAME_RA($sp)
+    lw $fp, EXC_FRAME_FP($sp)
+
+    move $sp, $k1
+    eret
+    nop
+.size __mips_exception_handler, . - __mips_exception_handler
+
+.section .bss, "aw", @nobits
+.align 4
+.global __exception_stack
+.type __exception_stack, @object
+__exception_stack:
+    .space 0x4000
+.global __exception_stack_top
+__exception_stack_top:
+
+.set pop

@@ -1,8 +1,6 @@
 #pragma once
 
-#include <astia/core/endian.hpp>
 #include <astia/elf.hpp>
-#include <astia/strings.hpp>
 
 namespace astia::elf::loader::detail {
     using u8  = astia::u8;
@@ -20,84 +18,47 @@ namespace astia::elf::loader::detail {
     inline constexpr u8  elfdatal2lsb = 1;
     inline constexpr u8  elfdatal2msb = 2;
 
-    /// ELF structures are consumed through native struct overlays, so a file's
-    /// byte order must match the host.  Expressing the expected ident in terms
-    /// of the shared endian helper (instead of a fixed ELFDATA2LSB) is what lets
-    /// big-endian ports such as MIPS Malta accept their own images.
-    inline constexpr core::byte_order elf_byte_order =
-        core::host_little_endian ? core::byte_order::little : core::byte_order::big;
-
-    inline constexpr u8 elf_data_native =
-        core::host_little_endian ? elfdatal2lsb : elfdatal2msb;
-
-    inline constexpr u16 et_rel  = 1;
-    inline constexpr u16 et_exec = 2;
-    inline constexpr u16 et_dyn  = 3;
-
-    inline constexpr u16 em_i386    = 3;
-    inline constexpr u16 em_mips    = 8;
+    inline constexpr u16 et_rel     = 1;
+    inline constexpr u16 et_exec    = 2;
+    inline constexpr u16 et_dyn     = 3;
+    inline constexpr u16 em_arm     = 40;
     inline constexpr u16 em_x86_64  = 62;
     inline constexpr u16 em_aarch64 = 183;
+    inline constexpr u16 em_riscv   = 243;
+    inline constexpr u16 em_ppc     = 20;
+    inline constexpr u16 em_ppc64   = 21;
 
-#if defined(__aarch64__)
+#if defined(__arm__)
+    inline constexpr u16 em_native         = em_arm;
+    inline constexpr u8  elfclass_native   = elfclass32;
+    inline constexpr u32 r_native_none     = 0;  // R_ARM_NONE
+    inline constexpr u32 r_native_relative = 23; // R_ARM_RELATIVE
+#elif defined(__aarch64__)
     inline constexpr u16 em_native         = em_aarch64;
+    inline constexpr u8  elfclass_native   = elfclass64;
     inline constexpr u32 r_native_none     = 0;    // R_AARCH64_NONE
     inline constexpr u32 r_native_relative = 1027; // R_AARCH64_RELATIVE
+#elif defined(__riscv)
+    inline constexpr u16 em_native         = em_riscv;
+    inline constexpr u8  elfclass_native   = __riscv_xlen == 32 ? elfclass32 : elfclass64;
+    inline constexpr u32 r_native_none     = 0; // R_RISCV_NONE
+    inline constexpr u32 r_native_relative = 3; // R_RISCV_RELATIVE
+#elif defined(__powerpc64__)
+    inline constexpr u16 em_native         = em_ppc64;
+    inline constexpr u8  elfclass_native   = elfclass64;
+    inline constexpr u32 r_native_none     = 0;
+    inline constexpr u32 r_native_relative = 22; // R_PPC64_RELATIVE
+#elif defined(__powerpc__)
+    inline constexpr u16 em_native         = em_ppc;
+    inline constexpr u8  elfclass_native   = elfclass64;
+    inline constexpr u32 r_native_none     = 0;
+    inline constexpr u32 r_native_relative = 22; // R_PPC_RELATIVE
 #else
     inline constexpr u16 em_native         = em_x86_64;
+    inline constexpr u8  elfclass_native   = elfclass64;
     inline constexpr u32 r_native_none     = 0;
     inline constexpr u32 r_native_relative = 8;
 #endif
-
-    // Machine accepted for 32-bit images.  Each 32-bit port keeps its own
-    // native machine so the loader stays architecture-neutral; the MIPS port
-    // must accept EM_MIPS (8).
-#if defined(__mips__)
-    inline constexpr u16 em_native32 = em_mips;
-#elif defined(__i386__)
-    inline constexpr u16 em_native32 = 3; // EM_386
-#elif defined(__arm__)
-    inline constexpr u16 em_native32 = 40; // EM_ARM
-#elif defined(__powerpc__) || defined(__ppc__)
-    inline constexpr u16 em_native32 = 20; // EM_PPC
-#elif defined(__sparc__)
-    inline constexpr u16 em_native32 = 2; // EM_SPARC
-#elif defined(__riscv)
-    inline constexpr u16 em_native32 = 243; // EM_RISCV
-#else
-    // Host build (e.g. the x86_64 ELF tests): keep the native machine so a
-    // class-32 fixture can still be exercised on the host.
-    inline constexpr u16 em_native32 = em_native;
-#endif
-
-    // Relative relocation used by 32-bit dynamic images (implicit addend).
-#if defined(__mips__)
-    inline constexpr u32 r_native32_none     = 0; // R_MIPS_NONE
-    inline constexpr u32 r_native32_relative = 3; // R_MIPS_REL32
-#elif defined(__arm__)
-    inline constexpr u32 r_native32_none     = 0;  // R_ARM_NONE
-    inline constexpr u32 r_native32_relative = 23; // R_ARM_RELATIVE
-#elif defined(__i386__)
-    inline constexpr u32 r_native32_none     = 0; // R_386_NONE
-    inline constexpr u32 r_native32_relative = 8; // R_386_RELATIVE
-#elif defined(__powerpc__) || defined(__ppc__)
-    inline constexpr u32 r_native32_none     = 0;  // R_PPC_NONE
-    inline constexpr u32 r_native32_relative = 22; // R_PPC_RELATIVE
-#elif defined(__sparc__)
-    inline constexpr u32 r_native32_none     = 0;  // R_SPARC_NONE
-    inline constexpr u32 r_native32_relative = 22; // R_SPARC_RELATIVE
-#else
-    inline constexpr u32 r_native32_none     = 0;
-    inline constexpr u32 r_native32_relative = ~u32{0};
-#endif
-
-    // 32-bit x86 relocation types (ELF psABI, R_386_*).
-    inline constexpr u32 r_386_none     = 0;
-    inline constexpr u32 r_386_32       = 1;
-    inline constexpr u32 r_386_pc32     = 2;
-    inline constexpr u32 r_386_got32    = 3;
-    inline constexpr u32 r_386_plt32    = 4;
-    inline constexpr u32 r_386_relative = 8;
 
     inline constexpr u32 sht_symtab     = 2;
     inline constexpr u32 sht_strtab     = 3;
@@ -124,9 +85,6 @@ namespace astia::elf::loader::detail {
     inline constexpr i64 dt_rela    = 7;
     inline constexpr i64 dt_relasz  = 8;
     inline constexpr i64 dt_relaent = 9;
-    inline constexpr i64 dt_rel     = 17;
-    inline constexpr i64 dt_relsz   = 18;
-    inline constexpr i64 dt_relent  = 19;
 
     inline constexpr u32 r_x86_64_none     = 0;
     inline constexpr u32 r_x86_64_64       = 1;
@@ -151,15 +109,130 @@ namespace astia::elf::loader::detail {
     inline constexpr u32 r_aarch64_ldst32_abs_lo12_nc = 285;
     inline constexpr u32 r_aarch64_ldst64_abs_lo12_nc = 286;
 
-    // MIPS O32 relocation types (ELF for the MIPS Architecture).
-    inline constexpr u32 r_mips_none    = 0;
-    inline constexpr u32 r_mips_16      = 1;
-    inline constexpr u32 r_mips_32      = 2;
-    inline constexpr u32 r_mips_rel32   = 3;
-    inline constexpr u32 r_mips_26      = 4;
-    inline constexpr u32 r_mips_hi16    = 5;
-    inline constexpr u32 r_mips_lo16    = 6;
-    inline constexpr u32 r_mips_gprel16 = 7;
+    // 32-bit ARM ELF relocation types (ELF for the Arm Architecture, REL
+    // form: the addend is read from the field being patched).
+    inline constexpr u32 r_arm_none         = 0;
+    inline constexpr u32 r_arm_pc24         = 1;
+    inline constexpr u32 r_arm_abs32        = 2;
+    inline constexpr u32 r_arm_rel32        = 3;
+    inline constexpr u32 r_arm_call         = 28;
+    inline constexpr u32 r_arm_jump24       = 29;
+    inline constexpr u32 r_arm_target1      = 38;
+    inline constexpr u32 r_arm_v4bx         = 40;
+    inline constexpr u32 r_arm_prel31       = 42;
+    inline constexpr u32 r_arm_movw_abs_nc  = 43;
+    inline constexpr u32 r_arm_movt_abs     = 44;
+    inline constexpr u32 r_arm_movw_prel_nc = 45;
+    inline constexpr u32 r_arm_movt_prel    = 46;
+
+    // RISC-V relocation types (RISC-V ELF psABI).
+    inline constexpr u32 r_riscv_none         = 0;
+    inline constexpr u32 r_riscv_32           = 1;
+    inline constexpr u32 r_riscv_64           = 2;
+    inline constexpr u32 r_riscv_relative     = 3;
+    inline constexpr u32 r_riscv_branch       = 16;
+    inline constexpr u32 r_riscv_jal          = 17;
+    inline constexpr u32 r_riscv_call         = 18;
+    inline constexpr u32 r_riscv_call_plt     = 19;
+    inline constexpr u32 r_riscv_pcrel_hi20   = 23;
+    inline constexpr u32 r_riscv_pcrel_lo12_i = 24;
+    inline constexpr u32 r_riscv_pcrel_lo12_s = 25;
+    inline constexpr u32 r_riscv_hi20         = 26;
+    inline constexpr u32 r_riscv_lo12_i       = 27;
+    inline constexpr u32 r_riscv_lo12_s       = 28;
+    inline constexpr u32 r_riscv_align        = 43;
+    inline constexpr u32 r_riscv_rvc_branch   = 44;
+    inline constexpr u32 r_riscv_rvc_jump     = 45;
+    inline constexpr u32 r_riscv_relax        = 51;
+    inline constexpr u32 r_riscv_32_pcrel     = 57;
+
+    // 32-bit PowerPC ELF relocation types (PowerPC ELF ABI, R_PPC_*).
+    inline constexpr u32 r_ppc_none           = 0;
+    inline constexpr u32 r_ppc_addr32         = 1;
+    inline constexpr u32 r_ppc_addr24         = 2;
+    inline constexpr u32 r_ppc_addr16         = 3;
+    inline constexpr u32 r_ppc_addr16_lo      = 4;
+    inline constexpr u32 r_ppc_addr16_hi      = 5;
+    inline constexpr u32 r_ppc_addr16_ha      = 6;
+    inline constexpr u32 r_ppc_addr14         = 7;
+    inline constexpr u32 r_ppc_rel24          = 10;
+    inline constexpr u32 r_ppc_rel14          = 11;
+    inline constexpr u32 r_ppc_rel14_brtaken  = 12;
+    inline constexpr u32 r_ppc_rel14_brntaken = 13;
+    inline constexpr u32 r_ppc_got16          = 14;
+    inline constexpr u32 r_ppc_got16_lo       = 15;
+    inline constexpr u32 r_ppc_got16_hi       = 16;
+    inline constexpr u32 r_ppc_got16_ha       = 17;
+    inline constexpr u32 r_ppc_pltrel24       = 18;
+    inline constexpr u32 r_ppc_uaddr32        = 24;
+    inline constexpr u32 r_ppc_uaddr16        = 25;
+    inline constexpr u32 r_ppc_rel32          = 26;
+    inline constexpr u32 r_ppc_plt32          = 27;
+    inline constexpr u32 r_ppc_pltrel32       = 28;
+    inline constexpr u32 r_ppc_relative       = 22;
+    inline constexpr u32 r_ppc_emb_sda21      = 109;
+    inline constexpr u32 r_ppc_emb_sda16_sda1 = 110;
+
+    struct elf64_ehdr {
+        u8  e_ident[ei_nident];
+        u16 e_type;
+        u16 e_machine;
+        u32 e_version;
+        u64 e_entry;
+        u64 e_phoff;
+        u64 e_shoff;
+        u32 e_flags;
+        u16 e_ehsize;
+        u16 e_phentsize;
+        u16 e_phnum;
+        u16 e_shentsize;
+        u16 e_shnum;
+        u16 e_shstrndx;
+    };
+
+    struct elf64_phdr {
+        u32 p_type;
+        u32 p_flags;
+        u64 p_offset;
+        u64 p_vaddr;
+        u64 p_paddr;
+        u64 p_filesz;
+        u64 p_memsz;
+        u64 p_align;
+    };
+
+    struct elf64_shdr {
+        u32 sh_name;
+        u32 sh_type;
+        u64 sh_flags;
+        u64 sh_addr;
+        u64 sh_offset;
+        u64 sh_size;
+        u32 sh_link;
+        u32 sh_info;
+        u64 sh_addralign;
+        u64 sh_entsize;
+    };
+
+    struct elf64_sym {
+        u32 st_name;
+        u8  st_info;
+        u8  st_other;
+        u16 st_shndx;
+        u64 st_value;
+        u64 st_size;
+    };
+
+    struct elf64_rela {
+        u64 r_offset;
+        u64 r_info;
+        i64 r_addend;
+    };
+
+    struct elf64_dyn {
+        i64 d_tag;
+        u64 d_val;
+    };
 
     struct elf32_ehdr {
         u8  e_ident[ei_nident];
@@ -227,6 +300,12 @@ namespace astia::elf::loader::detail {
         u32 d_val;
     };
 
+    static_assert(sizeof(elf64_ehdr) == 64, "Elf64_Ehdr layout");
+    static_assert(sizeof(elf64_phdr) == 56, "Elf64_Phdr layout");
+    static_assert(sizeof(elf64_shdr) == 64, "Elf64_Shdr layout");
+    static_assert(sizeof(elf64_sym) == 24, "Elf64_Sym layout");
+    static_assert(sizeof(elf64_rela) == 24, "Elf64_Rela layout");
+    static_assert(sizeof(elf64_dyn) == 16, "Elf64_Dyn layout");
     static_assert(sizeof(elf32_ehdr) == 52, "Elf32_Ehdr layout");
     static_assert(sizeof(elf32_phdr) == 32, "Elf32_Phdr layout");
     static_assert(sizeof(elf32_shdr) == 40, "Elf32_Shdr layout");
@@ -235,73 +314,35 @@ namespace astia::elf::loader::detail {
     static_assert(sizeof(elf32_rela) == 12, "Elf32_Rela layout");
     static_assert(sizeof(elf32_dyn) == 8, "Elf32_Dyn layout");
 
-    struct elf64_ehdr {
-        u8  e_ident[ei_nident];
-        u16 e_type;
-        u16 e_machine;
-        u32 e_version;
-        u64 e_entry;
-        u64 e_phoff;
-        u64 e_shoff;
-        u32 e_flags;
-        u16 e_ehsize;
-        u16 e_phentsize;
-        u16 e_phnum;
-        u16 e_shentsize;
-        u16 e_shnum;
-        u16 e_shstrndx;
-    };
-
-    struct elf64_phdr {
-        u32 p_type;
-        u32 p_flags;
-        u64 p_offset;
-        u64 p_vaddr;
-        u64 p_paddr;
-        u64 p_filesz;
-        u64 p_memsz;
-        u64 p_align;
-    };
-
-    struct elf64_shdr {
-        u32 sh_name;
-        u32 sh_type;
-        u64 sh_flags;
-        u64 sh_addr;
-        u64 sh_offset;
-        u64 sh_size;
-        u32 sh_link;
-        u32 sh_info;
-        u64 sh_addralign;
-        u64 sh_entsize;
-    };
-
-    struct elf64_sym {
-        u32 st_name;
-        u8  st_info;
-        u8  st_other;
-        u16 st_shndx;
-        u64 st_value;
-        u64 st_size;
-    };
-
-    struct elf64_rela {
-        u64 r_offset;
-        u64 r_info;
-        i64 r_addend;
-    };
-
-    struct elf64_dyn {
-        i64 d_tag;
-        u64 d_val;
-    };
-
-    static_assert(sizeof(elf64_ehdr) == 64, "Elf64_Ehdr layout");
-    static_assert(sizeof(elf64_phdr) == 56, "Elf64_Phdr layout");
-    static_assert(sizeof(elf64_shdr) == 64, "Elf64_Shdr layout");
-    static_assert(sizeof(elf64_sym) == 24, "Elf64_Sym layout");
-    static_assert(sizeof(elf64_rela) == 24, "Elf64_Rela layout");
-    static_assert(sizeof(elf64_dyn) == 16, "Elf64_Dyn layout");
+    // Native ELF view: 32-bit targets use the short structures above, the
+    // 64-bit ones the long structures.  The field names match, so consumers
+    // read offsets, sizes and values through u64 without caring.  ARM's 32-bit
+    // ABI is REL-only; RISC-V 32-bit modules use RELA.
+#if defined(__arm__)
+    using elf_ehdr = elf32_ehdr;
+    using elf_phdr = elf32_phdr;
+    using elf_shdr = elf32_shdr;
+    using elf_sym  = elf32_sym;
+    using elf_rel  = elf32_rel;
+    using elf_rela = elf32_rel;
+    using elf_dyn  = elf32_dyn;
+#elif defined(__riscv) && __riscv_xlen == 32
+    using elf_ehdr = elf32_ehdr;
+    using elf_phdr = elf32_phdr;
+    using elf_shdr = elf32_shdr;
+    using elf_sym  = elf32_sym;
+    using elf_rel  = elf32_rel;
+    using elf_rela = elf32_rela;
+    using elf_dyn  = elf32_dyn;
+#else
+    using elf_ehdr = elf64_ehdr;
+    using elf_phdr = elf64_phdr;
+    using elf_shdr = elf64_shdr;
+    using elf_sym  = elf64_sym;
+    using elf_rel  = elf64_rela;
+    using elf_rela = elf64_rela;
+    using elf_dyn  = elf64_dyn;
+#endif
 
     constexpr u8 st_bind(u8 info) {
         return info >> 4;
@@ -315,17 +356,10 @@ namespace astia::elf::loader::detail {
         return other & 0x03;
     }
 
-    // ELF64 packs r_info as (symbol << 32) | type.
-    constexpr u32 r_sym(u64 info) {
-        return static_cast<u32>(info >> 32);
-    }
-
-    constexpr u32 r_type(u64 info) {
-        return static_cast<u32>(info & 0xffffffffu);
-    }
-
-    // ELF32 packs r_info as (symbol << 8) | type.  This is the generic ELF32
-    // layout, shared by every 32-bit machine (MIPS, ARM, x86, PPC, SPARC).
+#if defined(__arm__) || (defined(__riscv) && __riscv_xlen == 32)
+    // ELF32 r_info packs the symbol in the high 24 bits and the type in the
+    // low 8.  RISC-V 32-bit uses the same split as ARM even though its
+    // relocation types are RELA-based.
     constexpr u32 r_sym(u32 info) {
         return info >> 8;
     }
@@ -333,6 +367,15 @@ namespace astia::elf::loader::detail {
     constexpr u32 r_type(u32 info) {
         return info & 0xffu;
     }
+#else
+    constexpr u32 r_sym(u64 info) {
+        return static_cast<u32>(info >> 32);
+    }
+
+    constexpr u32 r_type(u64 info) {
+        return static_cast<u32>(info & 0xffffffffu);
+    }
+#endif
 
     inline constexpr u8 stb_local  = 0;
     inline constexpr u8 stb_global = 1;
@@ -341,13 +384,6 @@ namespace astia::elf::loader::detail {
 
     inline bool is_power_of_two(u64 value) {
         return value != 0 && (value & (value - 1)) == 0;
-    }
-
-    /// True when `value` fits the kernel's pointer width.  On ILP32 a 64-bit
-    /// intermediate address must be range-checked before it is narrowed into
-    /// a pointer.
-    inline bool fits_pointer(u64 value) {
-        return sizeof(void*) == sizeof(u64) || value <= 0xffffffffull;
     }
 
     inline bool checked_add(u64 left, u64 right, u64& result) {
@@ -417,32 +453,73 @@ namespace astia::elf::loader::detail {
         return off <= len && size <= len - off;
     }
 
-    // Field accessors go through the shared endian helper so a big-endian
-    // image is read and patched in its own byte order.  The loader only
-    // accepts images whose order matches the host, so this is native order.
-    inline u16 read_u16_bytes(const u8* source) {
-        return core::detail::load<u16>(source, elf_byte_order);
+    /// Byte-order aware integer access.  ELF images carry their own endianness
+    /// in e_ident[EI_DATA]; the host running the loader need not match it (the
+    /// kernel is big-endian on ppc32, the host unit tests little-endian).
+    inline u16 read_u16_bytes(const u8* source, bool big_endian) {
+        if (big_endian)
+            return static_cast<u16>((static_cast<u16>(source[0]) << 8) | source[1]);
+
+        return static_cast<u16>(source[0] | (static_cast<u16>(source[1]) << 8));
     }
 
-    inline u32 read_u32_bytes(const u8* source) {
-        return core::detail::load<u32>(source, elf_byte_order);
+    inline u32 read_u32_bytes(const u8* source, bool big_endian = false) {
+        u32 value = 0;
+
+        for (usz i = 0; i < 4; ++i) {
+            const usz shift = big_endian ? 3 - i : i;
+
+            value |= static_cast<u32>(source[i]) << (shift * 8);
+        }
+
+        return value;
     }
 
-    inline u64 read_u64_bytes(const u8* source) {
-        return core::detail::load<u64>(source, elf_byte_order);
+    inline u64 read_u64_bytes(const u8* source, bool big_endian = false) {
+        u64 value = 0;
+
+        for (usz i = 0; i < 8; ++i) {
+            const usz shift = big_endian ? 7 - i : i;
+
+            value |= static_cast<u64>(source[i]) << (shift * 8);
+        }
+
+        return value;
     }
 
-    inline void write_u16(u8* destination, u16 value) {
-        core::detail::store<u16>(destination, value, elf_byte_order);
+    inline void write_u16(u8* destination, u16 value, bool big_endian) {
+        for (usz i = 0; i < 2; ++i) {
+            const usz shift = big_endian ? 1 - i : i;
+
+            destination[i] = static_cast<u8>(value >> (shift * 8));
+        }
     }
 
-    inline void write_u32(u8* destination, u32 value) {
-        core::detail::store<u32>(destination, value, elf_byte_order);
+    inline void write_u32(u8* destination, u32 value, bool big_endian = false) {
+        for (usz i = 0; i < 4; ++i) {
+            const usz shift = big_endian ? 3 - i : i;
+
+            destination[i] = static_cast<u8>(value >> (shift * 8));
+        }
     }
 
-    inline void write_u64(u8* destination, u64 value) {
-        core::detail::store<u64>(destination, value, elf_byte_order);
+    inline void write_u64(u8* destination, u64 value, bool big_endian = false) {
+        for (usz i = 0; i < 8; ++i) {
+            const usz shift = big_endian ? 7 - i : i;
+
+            destination[i] = static_cast<u8>(value >> (shift * 8));
+        }
     }
+
+#if defined(__arm__) || (defined(__riscv) && __riscv_xlen == 32)
+    inline u64 elf_pointer(const u8* source) {
+        return read_u32_bytes(source);
+    }
+#else
+    inline u64 elf_pointer(const u8* source) {
+        return read_u64_bytes(source);
+    }
+#endif
 
     constexpr u64 align_down(u64 value) {
         return value & ~(page_size - 1);
@@ -452,48 +529,32 @@ namespace astia::elf::loader::detail {
         return (value + page_size - 1) & ~(page_size - 1);
     }
 
-    /// Descriptor for the two ELF classes the loader understands.  Every
-    /// layout-dependent field is reached through the nested types so the
-    /// loading logic is written once and instantiated per class.
-    template <u8 Class>
-    struct elf_traits;
+    /// Header identity used by the linked-executable path: ELF64, little
+    /// endian, native machine.
+    inline bool ident_type(span<const u8> bytes, u16& type_out) {
+        if (bytes.data() == nullptr || bytes.size() < sizeof(elf_ehdr))
+            return false;
 
-    template <>
-    struct elf_traits<elfclass64> {
-        using ehdr = elf64_ehdr;
-        using phdr = elf64_phdr;
-        using shdr = elf64_shdr;
-        using sym  = elf64_sym;
-        using dyn  = elf64_dyn;
-        using rel  = elf64_rela;
-        using rela = elf64_rela;
+        const auto* eh = reinterpret_cast<const elf_ehdr*>(bytes.data());
 
-        static constexpr u8   elf_class = elfclass64;
-        static constexpr u16  machine   = em_native;
-        static constexpr bool is_64     = true;
-        static constexpr usz  addr_size = sizeof(u64);
-    };
+        if (eh->e_ident[0] != elf_magic[0] || eh->e_ident[1] != elf_magic[1] ||
+            eh->e_ident[2] != elf_magic[2] || eh->e_ident[3] != elf_magic[3])
+            return false;
 
-    template <>
-    struct elf_traits<elfclass32> {
-        using ehdr = elf32_ehdr;
-        using phdr = elf32_phdr;
-        using shdr = elf32_shdr;
-        using sym  = elf32_sym;
-        using dyn  = elf32_dyn;
-        using rel  = elf32_rel;
-        using rela = elf32_rela;
+        if (eh->e_ident[ei_class] != elfclass_native ||
+            eh->e_ident[ei_data] != elfdatal2lsb || eh->e_machine != em_native)
+            return false;
 
-        static constexpr u8   elf_class = elfclass32;
-        static constexpr u16  machine   = em_native32;
-        static constexpr bool is_64     = false;
-        static constexpr usz  addr_size = sizeof(u32);
-    };
+        type_out = eh->e_type;
 
-    /// Validate the magic and class, and require the file byte order to match
-    /// the host (the loader overlays native structs).
-    inline bool ident_class(span<const u8> bytes, u8& class_out) {
-        if (bytes.data() == nullptr || bytes.size() < ei_nident)
+        return true;
+    }
+
+    /// Header identity used by the relocatable (module) path.  ET_REL images
+    /// may be ELF32 or ELF64 and either byte order; the machine must still be
+    /// the one this kernel runs on.
+    inline bool ident_relocatable(span<const u8> bytes, u16& type_out) {
+        if (bytes.data() == nullptr || bytes.size() < 52)
             return false;
 
         const u8* ident = bytes.data();
@@ -502,293 +563,231 @@ namespace astia::elf::loader::detail {
             ident[2] != elf_magic[2] || ident[3] != elf_magic[3])
             return false;
 
-        if (ident[ei_class] != elfclass32 && ident[ei_class] != elfclass64)
+        const u8 elf_class = ident[ei_class];
+        const u8 elf_data  = ident[ei_data];
+
+        if ((elf_class != elfclass32 && elf_class != elfclass64) ||
+            (elf_data != elfdatal2lsb && elf_data != elfdatal2msb))
             return false;
 
-        if (ident[ei_data] != elf_data_native)
+        const bool big = elf_data == elfdatal2msb;
+
+        if (read_u16_bytes(bytes.data() + 18, big) != em_native)
             return false;
 
-        class_out = ident[ei_class];
+        type_out = read_u16_bytes(bytes.data() + 16, big);
 
         return true;
     }
 
-    template <u8 Class>
-    bool ident_type(span<const u8> bytes, u16& type_out) {
-        using traits = elf_traits<Class>;
-        using ehdr   = typename traits::ehdr;
-
-        if (bytes.data() == nullptr || bytes.size() < sizeof(ehdr))
-            return false;
-
-        const auto* eh = reinterpret_cast<const ehdr*>(bytes.data());
-
-        if (eh->e_ident[0] != elf_magic[0] || eh->e_ident[1] != elf_magic[1] ||
-            eh->e_ident[2] != elf_magic[2] || eh->e_ident[3] != elf_magic[3])
-            return false;
-
-        if (eh->e_ident[ei_class] != traits::elf_class ||
-            eh->e_ident[ei_data] != elf_data_native || eh->e_machine != traits::machine)
-            return false;
-
-        type_out = eh->e_type;
-
-        return true;
-    }
-
-    template <u8 Class>
-    struct basic_view {
-        using traits    = elf_traits<Class>;
-        using ehdr_type = typename traits::ehdr;
-        using shdr_type = typename traits::shdr;
-        using sym_type  = typename traits::sym;
-
-        const u8*        base      = nullptr;
-        usz              len       = 0;
-        const ehdr_type* eh        = nullptr;
-        const shdr_type* sh        = nullptr;
-        u16              shnum     = 0;
-        u16              sym_index = 0;
-        const sym_type*  sym       = nullptr;
-        usz              symcount  = 0;
-        const char*      str       = nullptr;
-        usz              strsize   = 0;
-        const char*      shstr     = nullptr;
-        usz              shstrsize = 0;
+    /// Class- and byte-order-agnostic view of an ET_REL image.  All structure
+    /// fields are read through the accessors below, so ELF32 and ELF64 share
+    /// one loader.
+    struct view {
+        const u8*   base        = nullptr;
+        usz         len         = 0;
+        bool        is64        = false;
+        bool        big         = false;
+        const u8*   eh          = nullptr;
+        const u8*   sh          = nullptr;
+        u16         shentsize   = 0;
+        u16         shnum       = 0;
+        u16         sym_index   = 0;
+        const u8*   sym         = nullptr;
+        usz         sym_entsize = 0;
+        usz         symcount    = 0;
+        const char* str         = nullptr;
+        usz         strsize     = 0;
+        const char* shstr       = nullptr;
+        usz         shstrsize   = 0;
     };
 
-    inline relocatable_problem note(relocatable_diagnostic* diagnostic,
-                                    relocatable_problem problem, usz observed = 0,
-                                    usz limit = 0) {
-        if (diagnostic != nullptr) {
-            diagnostic->problem  = problem;
-            diagnostic->observed = observed;
-            diagnostic->limit    = limit;
-        }
-
-        return problem;
+    inline usz ehdr_size(const view& v) {
+        return v.is64 ? sizeof(elf64_ehdr) : 52;
     }
 
-    inline bool reject(relocatable_diagnostic* diagnostic, relocatable_problem problem,
-                       usz observed = 0, usz limit = 0) {
-        (void) note(diagnostic, problem, observed, limit);
-
-        return false;
+    inline u16 eh_shnum(const view& v) {
+        return read_u16_bytes(v.eh + (v.is64 ? 60 : 48), v.big);
     }
 
-    template <u8 Class>
-    bool symbol_name(const basic_view<Class>&               v,
-                     const typename elf_traits<Class>::sym& sym, const char*& out) {
-        if (sym.st_name >= v.strsize)
-            return false;
-
-        const char* name = v.str + sym.st_name;
-        string_view name_view;
-
-        if (!string_view{name, v.strsize - sym.st_name}.find_nul(name_view))
-            return false;
-
-        out = name_view.data;
-
-        return true;
+    inline u16 eh_phnum(const view& v) {
+        return read_u16_bytes(v.eh + (v.is64 ? 56 : 44), v.big);
     }
 
-    template <u8 Class>
-    bool section_name(const basic_view<Class>& v, u16 index, const char*& out,
-                      usz& out_size) {
-        if (index >= v.shnum || v.shstr == nullptr)
-            return false;
-
-        const u32 offset = v.sh[index].sh_name;
-
-        if (offset >= v.shstrsize)
-            return false;
-
-        const char* name = v.shstr + offset;
-        string_view name_view;
-
-        if (!string_view{name, v.shstrsize - offset}.find_nul(name_view))
-            return false;
-
-        out      = name_view.data;
-        out_size = name_view.size;
-
-        return true;
+    inline u16 eh_shentsize(const view& v) {
+        return read_u16_bytes(v.eh + (v.is64 ? 58 : 46), v.big);
     }
 
-    /// Validate the section table, then locate the symbol table and its
-    /// linked string table. Returns false on anything malformed or truncated.
-    template <u8 Class>
-    bool parse_relocatable(span<const u8> bytes, basic_view<Class>& v,
-                           relocatable_diagnostic* diagnostic = nullptr) {
-        using traits = elf_traits<Class>;
-        using shdr   = typename traits::shdr;
-        using sym    = typename traits::sym;
+    inline u16 eh_shstrndx(const view& v) {
+        return read_u16_bytes(v.eh + (v.is64 ? 62 : 50), v.big);
+    }
 
-        const usz len  = bytes.size();
-        u16       type = 0;
+    inline u64 eh_shoff(const view& v) {
+        return v.is64 ? read_u64_bytes(v.eh + 40, v.big)
+                      : read_u32_bytes(v.eh + 32, v.big);
+    }
 
-        if (!ident_type<Class>(bytes, type) || type != et_rel)
-            return reject(diagnostic, relocatable_problem::not_relocatable);
+    inline u16 eh_machine(const view& v) {
+        return read_u16_bytes(v.eh + 18, v.big);
+    }
 
-        v.base = bytes.data();
-        v.len  = bytes.size();
-        v.eh   = reinterpret_cast<const typename traits::ehdr*>(v.base);
+    inline u32 sh_name(const view& v, u16 index) {
+        return read_u32_bytes(v.sh + static_cast<usz>(index) * v.shentsize, v.big);
+    }
 
-        const auto& eh = *v.eh;
+    inline u32 sh_type(const view& v, u16 index) {
+        return read_u32_bytes(v.sh + static_cast<usz>(index) * v.shentsize + 4, v.big);
+    }
 
-        if (eh.e_shnum == 0)
-            return reject(diagnostic, relocatable_problem::not_relocatable);
+    inline u64 sh_flags(const view& v, u16 index) {
+        const u8* p = v.sh + static_cast<usz>(index) * v.shentsize;
 
-        // e_shnum is 16-bit while max_sections is a usz policy value;
-        // the cast keeps the check generic if the cap is ever lowered.
-        if (static_cast<usz>(eh.e_shnum) > max_sections)
-            return reject(diagnostic, relocatable_problem::section_limit, eh.e_shnum,
-                          max_sections);
+        return v.is64 ? read_u64_bytes(p + 8, v.big) : read_u32_bytes(p + 8, v.big);
+    }
 
-        if (eh.e_phnum > max_program_headers)
-            return reject(diagnostic, relocatable_problem::program_header_limit,
-                          eh.e_phnum, max_program_headers);
+    inline u64 sh_offset(const view& v, u16 index) {
+        const u8* p = v.sh + static_cast<usz>(index) * v.shentsize;
 
-        if (eh.e_shentsize != sizeof(shdr))
-            return reject(diagnostic, relocatable_problem::not_relocatable);
+        return v.is64 ? read_u64_bytes(p + 24, v.big) : read_u32_bytes(p + 16, v.big);
+    }
 
-        if (!in_bounds(eh.e_shoff, static_cast<u64>(eh.e_shnum) * sizeof(shdr), len))
-            return reject(diagnostic, relocatable_problem::not_relocatable);
+    inline u64 sh_size(const view& v, u16 index) {
+        const u8* p = v.sh + static_cast<usz>(index) * v.shentsize;
 
-        v.sh    = reinterpret_cast<const shdr*>(v.base + eh.e_shoff);
-        v.shnum = eh.e_shnum;
+        return v.is64 ? read_u64_bytes(p + 32, v.big) : read_u32_bytes(p + 20, v.big);
+    }
 
-        if (eh.e_shstrndx >= v.shnum)
-            return reject(diagnostic, relocatable_problem::not_relocatable);
+    inline u32 sh_link(const view& v, u16 index) {
+        const u8* p = v.sh + static_cast<usz>(index) * v.shentsize;
 
-        const shdr& shstr = v.sh[eh.e_shstrndx];
+        return read_u32_bytes(p + (v.is64 ? 40 : 24), v.big);
+    }
 
-        if (shstr.sh_type != sht_strtab)
-            return reject(diagnostic, relocatable_problem::not_relocatable);
+    inline u32 sh_info(const view& v, u16 index) {
+        const u8* p = v.sh + static_cast<usz>(index) * v.shentsize;
 
-        if (!in_bounds(shstr.sh_offset, shstr.sh_size, len))
-            return reject(diagnostic, relocatable_problem::string_table_limit,
-                          static_cast<usz>(shstr.sh_size),
-                          shstr.sh_offset <= len ? len - shstr.sh_offset : 0);
+        return read_u32_bytes(p + (v.is64 ? 44 : 28), v.big);
+    }
 
-        v.shstr     = reinterpret_cast<const char*>(v.base + shstr.sh_offset);
-        v.shstrsize = static_cast<usz>(shstr.sh_size);
+    inline u64 sh_addralign(const view& v, u16 index) {
+        const u8* p = v.sh + static_cast<usz>(index) * v.shentsize;
 
-        // Locate SHT_SYMTAB and follow sh_link to its SHT_STRTAB.
-        for (u16 i = 0; i < v.shnum; ++i) {
-            const shdr& sh = v.sh[i];
+        return v.is64 ? read_u64_bytes(p + 48, v.big) : read_u32_bytes(p + 32, v.big);
+    }
 
-            if (i != 0 && sh.sh_addralign != 0 && !is_power_of_two(sh.sh_addralign))
-                return reject(diagnostic, relocatable_problem::not_relocatable);
+    inline u64 sh_entsize(const view& v, u16 index) {
+        const u8* p = v.sh + static_cast<usz>(index) * v.shentsize;
 
-            if (sh.sh_type != sht_symtab)
-                continue;
+        return v.is64 ? read_u64_bytes(p + 56, v.big) : read_u32_bytes(p + 36, v.big);
+    }
 
-            if (sh.sh_entsize != sizeof(sym))
-                return reject(diagnostic, relocatable_problem::not_relocatable);
+    inline u32 sym_name(const view& v, usz index) {
+        return read_u32_bytes(v.sym + index * v.sym_entsize, v.big);
+    }
 
-            if (sh.sh_size % sizeof(sym) != 0)
-                return reject(diagnostic, relocatable_problem::not_relocatable);
+    inline u8 sym_info(const view& v, usz index) {
+        const u8* p = v.sym + index * v.sym_entsize;
 
-            if (!in_bounds(sh.sh_offset, sh.sh_size, len))
-                return reject(diagnostic, relocatable_problem::not_relocatable);
+        return v.is64 ? p[4] : p[12];
+    }
 
-            if (sh.sh_link >= v.shnum)
-                return reject(diagnostic, relocatable_problem::not_relocatable);
+    inline u8 sym_other(const view& v, usz index) {
+        const u8* p = v.sym + index * v.sym_entsize;
 
-            const shdr& str = v.sh[sh.sh_link];
+        return v.is64 ? p[5] : p[13];
+    }
 
-            if (str.sh_type != sht_strtab)
-                return reject(diagnostic, relocatable_problem::not_relocatable);
+    inline u16 sym_shndx(const view& v, usz index) {
+        const u8* p = v.sym + index * v.sym_entsize;
 
-            if (!in_bounds(str.sh_offset, str.sh_size, len))
-                return reject(diagnostic, relocatable_problem::string_table_limit,
-                              static_cast<usz>(str.sh_size),
-                              str.sh_offset <= len ? len - str.sh_offset : 0);
+        return read_u16_bytes(p + (v.is64 ? 6 : 14), v.big);
+    }
 
-            v.sym       = reinterpret_cast<const sym*>(v.base + sh.sh_offset);
-            v.symcount  = sh.sh_size / sizeof(sym);
-            v.str       = reinterpret_cast<const char*>(v.base + str.sh_offset);
-            v.strsize   = static_cast<usz>(str.sh_size);
-            v.sym_index = i;
+    inline u64 sym_value(const view& v, usz index) {
+        const u8* p = v.sym + index * v.sym_entsize;
 
-            for (usz j = 0; j < v.symcount; ++j) {
-                const char* name = nullptr;
+        return v.is64 ? read_u64_bytes(p + 8, v.big) : read_u32_bytes(p + 4, v.big);
+    }
 
-                if (!symbol_name(v, v.sym[j], name))
-                    return reject(diagnostic, relocatable_problem::not_relocatable);
-            }
+    inline u64 sym_size(const view& v, usz index) {
+        const u8* p = v.sym + index * v.sym_entsize;
+
+        return v.is64 ? read_u64_bytes(p + 16, v.big) : read_u32_bytes(p + 8, v.big);
+    }
+
+    inline usz rela_entsize(const view& v) {
+        return v.is64 ? sizeof(elf64_rela) : 12;
+    }
+
+    inline u64 rela_offset(const view& v, const u8* entry) {
+        return v.is64 ? read_u64_bytes(entry, v.big) : read_u32_bytes(entry, v.big);
+    }
+
+    inline u32 rela_type(const view& v, const u8* entry) {
+        if (v.is64)
+            return static_cast<u32>(read_u64_bytes(entry + 8, v.big));
+
+        return read_u32_bytes(entry + 4, v.big) & 0xffu;
+    }
+
+    inline u32 rela_symbol(const view& v, const u8* entry) {
+        if (v.is64)
+            return static_cast<u32>(read_u64_bytes(entry + 8, v.big) >> 32);
+
+        return read_u32_bytes(entry + 4, v.big) >> 8;
+    }
+
+    inline i64 rela_addend(const view& v, const u8* entry) {
+        if (v.is64)
+            return static_cast<i64>(read_u64_bytes(entry + 16, v.big));
+
+        return static_cast<i64>(static_cast<i32>(read_u32_bytes(entry + 8, v.big)));
+    }
+
+    /// SHT_REL entries (32-bit ARM, ELF32 in general) carry no explicit
+    /// addend: it lives in the field being patched.
+    inline usz rel_entsize(const view& v) {
+        return v.is64 ? 16 : 8;
+    }
+
+    inline u64 rel_offset(const view& v, const u8* entry) {
+        return v.is64 ? read_u64_bytes(entry, v.big) : read_u32_bytes(entry, v.big);
+    }
+
+    inline u32 rel_type(const view& v, const u8* entry) {
+        if (v.is64)
+            return static_cast<u32>(read_u64_bytes(entry + 8, v.big));
+
+        return read_u32_bytes(entry + 4, v.big) & 0xffu;
+    }
+
+    inline u32 rel_symbol(const view& v, const u8* entry) {
+        if (v.is64)
+            return static_cast<u32>(read_u64_bytes(entry + 8, v.big) >> 32);
+
+        return read_u32_bytes(entry + 4, v.big) >> 8;
+    }
+
+    inline usz pointer_size(const view& v) {
+        return v.is64 ? 8 : 4;
+    }
+
+    inline bool read_pointer(const view& v, const u8* source, u64& out) {
+        if (v.is64) {
+            out = read_u64_bytes(source, v.big);
 
             return true;
         }
 
-        // No symbol table: nothing to relocate or enter.
-        return reject(diagnostic, relocatable_problem::not_relocatable);
-    }
-
-    /// Resolve a symbol to its runtime address. `sec_base` holds the load
-    /// address of each allocated section (null for non-allocated ones).
-    /// Defined symbols fold in their section base; undefined globals go
-    /// through the caller's resolver.
-    template <u8 Class>
-    bool sym_addr(const basic_view<Class>& v, const env& e, const void* const* sec_base,
-                  u32 index, u64& out) {
-        using traits = elf_traits<Class>;
-        using shdr   = typename traits::shdr;
-        using sym    = typename traits::sym;
-
-        if (index >= v.symcount)
-            return false;
-
-        const sym& symbol = v.sym[index];
-
-        if (symbol.st_shndx == shn_undef) {
-            const char* name = nullptr;
-
-            if (!symbol_name(v, symbol, name))
-                return false;
-
-            u64 resolved = e.resolve != nullptr ? e.resolve(e.ctx, name) : 0;
-            if (resolved == 0) {
-                // A weak undefined symbol is allowed to be null; anything
-                // else must resolve or the image is unusable.
-                if (st_bind(symbol.st_info) == stb_weak) {
-                    out = 0;
-
-                    return true;
-                }
-
-                return false;
-            }
-
-            out = resolved;
-
-            return true;
-        }
-
-        if (symbol.st_shndx == shn_abs) {
-            out = symbol.st_value;
-
-            return true;
-        }
-
-        if (symbol.st_shndx == shn_common) {
-            return false; // COMMON not supported in this first cut
-        }
-
-        if (symbol.st_shndx >= v.shnum || sec_base[symbol.st_shndx] == nullptr) {
-            return false; // symbol lives in a non-allocated section
-        }
-
-        const shdr& section = v.sh[symbol.st_shndx];
-
-        if (symbol.st_value >= section.sh_size ||
-            symbol.st_value > ~u64{0} - reinterpret_cast<u64>(sec_base[symbol.st_shndx]))
-            return false;
-
-        out = reinterpret_cast<u64>(sec_base[symbol.st_shndx]) + symbol.st_value;
+        out = read_u32_bytes(source, v.big);
 
         return true;
     }
+
+    bool symbol_name(const view& v, usz index, const char*& out);
+    bool section_name(const view& v, u16 index, const char*& out, usz& out_size);
+    bool parse_relocatable(span<const u8> bytes, view& v,
+                           relocatable_diagnostic* diagnostic = nullptr);
+    bool sym_addr(const view& v, const env& e, const void* const* sec_base, u32 index,
+                  u64& out);
 } // namespace astia::elf::loader::detail
