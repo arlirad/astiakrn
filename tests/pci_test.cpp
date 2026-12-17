@@ -159,6 +159,143 @@ namespace {
     unsigned mmio_maps   = 0;
     unsigned mmio_unmaps = 0;
 
+    // A configurable multi-function host bridge: real BAR sizing semantics
+    // (write all ones, read the mask, restore the value) so the assignment
+    // path is exercised through the same probe code as hardware.
+    constexpr astia::u32 fake_function_limit = 8;
+    constexpr astia::u32 fake_slot_limit     = 6;
+
+    struct fake_bar_slot {
+        astia::u32 value   = 0;
+        astia::u32 mask    = 0;
+        bool       probing = false;
+    };
+
+    struct fake_function {
+        astia::arch::pci_bdf bdf{};
+        astia::u16           vendor_id = 0x1234;
+        astia::u16           device_id = 0x5678;
+        astia::u8            header    = 0;
+        astia::u16           command   = 0;
+        fake_bar_slot        bars[fake_slot_limit];
+    };
+
+    struct fake_host_bridge {
+        fake_function functions[fake_function_limit]{};
+        astia::u32    count = 0;
+
+        fake_function& add(astia::u8 device, astia::u8 function) {
+            fake_function& value = functions[count++];
+
+            value.bdf = {0, device, function};
+
+            return value;
+        }
+
+        fake_function* find(astia::arch::pci_bdf address) {
+            for (astia::u32 index = 0; index < count; ++index) {
+                if (functions[index].bdf.bus == address.bus &&
+                    functions[index].bdf.device == address.device &&
+                    functions[index].bdf.function == address.function)
+                    return &functions[index];
+            }
+
+            return nullptr;
+        }
+    };
+
+    fake_host_bridge host_bridge;
+
+    void reset_host_bridge() {
+        host_bridge = {};
+
+        astia::hw::pci_devices().clear();
+        astia::hw::pci_reset_bar_windows();
+        astia::hw::pci_reset_config_backend();
+    }
+
+    void add_memory_bar(fake_function& function, astia::u8 index, astia::u32 size,
+                        bool is_64bit = false, bool prefetchable = false) {
+        function.bars[index].mask  = ~(size - 1u) & 0xfffffff0u;
+        function.bars[index].value = (is_64bit ? 0x4u : 0u) | (prefetchable ? 0x8u : 0u);
+
+        if (is_64bit)
+            function.bars[index + 1].mask = 0xffffffffu;
+    }
+
+    void add_io_bar(fake_function& function, astia::u8 index, astia::u32 size) {
+        function.bars[index].mask  = (~(size - 1u) & 0xfffffffcu) | 1u;
+        function.bars[index].value = 1u;
+    }
+
+    astia::u32 host_bridge_read(astia::arch::pci_bdf address, astia::u16 offset) {
+        fake_function* function = host_bridge.find(address);
+
+        if (function == nullptr || offset > 0xffcu || (offset & 3u) != 0)
+            return ~astia::u32{0};
+
+        switch (offset) {
+        case 0x00:
+            return static_cast<astia::u32>(function->vendor_id) |
+                   (static_cast<astia::u32>(function->device_id) << 16);
+        case 0x04:
+            return function->command;
+        case 0x08:
+            return 0x01060201u;
+        case 0x0c:
+            return static_cast<astia::u32>(function->header) << 16;
+        case 0x3c:
+            return 0xffu;
+        default:
+            break;
+        }
+
+        if (offset >= 0x10 && offset < 0x10 + fake_slot_limit * 4) {
+            const fake_bar_slot& bar = function->bars[(offset - 0x10) / 4];
+
+            return bar.probing ? bar.mask : bar.value;
+        }
+
+        return 0;
+    }
+
+    void host_bridge_write(astia::arch::pci_bdf address, astia::u16 offset,
+                           astia::u32 value) {
+        fake_function* function = host_bridge.find(address);
+
+        if (function == nullptr || offset > 0xffcu || (offset & 3u) != 0)
+            return;
+
+        if (offset == 0x04) {
+            function->command = static_cast<astia::u16>(value & 0xffffu);
+
+            return;
+        }
+
+        if (offset < 0x10 || offset >= 0x10 + fake_slot_limit * 4)
+            return;
+
+        fake_bar_slot& bar = function->bars[(offset - 0x10) / 4];
+
+        if (value == ~astia::u32{0}) {
+            bar.probing = true;
+        }
+        else {
+            bar.probing = false;
+            bar.value   = value;
+        }
+    }
+
+    bool enumerate_host_bridge(astia::u32 expected) {
+        if (!astia::hw::pci_set_config_backend({host_bridge_read, host_bridge_write}))
+            return false;
+
+        astia::u32 count = 0;
+
+        return astia_test::run_task(astia::hw::pci_enumerate(), count) &&
+               count == expected;
+    }
+
     class capture_driver final : public astia::hw::driver {
         public:
         const char* name() const override {
@@ -1027,6 +1164,143 @@ ASTIA_TEST(pci_resource_rollback_supports_reprobe) {
     ASTIA_CHECK((device.command & 4u) == 0);
     ASTIA_CHECK(mmio_maps == 2);
     ASTIA_CHECK(mmio_unmaps == 2);
+}
+
+ASTIA_TEST(pci_assigns_memory_bar_from_window) {
+    reset_host_bridge();
+
+    fake_function& function = host_bridge.add(1, 0);
+
+    add_memory_bar(function, 0, 0x1000);
+    add_io_bar(function, 1, 0x20);
+
+    ASTIA_CHECK(astia::hw::pci_add_bar_window({0x10000000, 0x10010000, false}));
+    ASTIA_CHECK(enumerate_host_bridge(1));
+
+    const astia::hw::pci_device* device = astia::hw::pci_devices().at(0);
+
+    ASTIA_CHECK(device != nullptr);
+
+    if (device != nullptr) {
+        ASTIA_CHECK(device->bars[0].address == 0x10000000);
+        ASTIA_CHECK(device->bars[0].present);
+        ASTIA_CHECK(device->memory_enabled);
+    }
+
+    ASTIA_CHECK(function.bars[0].value == 0x10000000);
+    ASTIA_CHECK((function.command & 0x2u) != 0);
+    // No I/O window is advertised, so the I/O BAR stays untouched.
+    ASTIA_CHECK(function.bars[1].value == 1u);
+
+    reset_host_bridge();
+}
+
+ASTIA_TEST(pci_bar_allocations_are_disjoint) {
+    reset_host_bridge();
+
+    fake_function& first  = host_bridge.add(1, 0);
+    fake_function& second = host_bridge.add(2, 0);
+
+    add_memory_bar(first, 0, 0x1000);
+    add_memory_bar(second, 0, 0x2000);
+
+    ASTIA_CHECK(astia::hw::pci_add_bar_window({0x10000000, 0x10010000, false}));
+    ASTIA_CHECK(enumerate_host_bridge(2));
+
+    ASTIA_CHECK(first.bars[0].value == 0x10000000);
+    ASTIA_CHECK(second.bars[0].value == 0x10002000);
+    ASTIA_CHECK(first.bars[0].value + 0x1000 <= second.bars[0].value);
+
+    reset_host_bridge();
+}
+
+ASTIA_TEST(pci_assigns_64bit_bar_pair_and_skips_upper_slot) {
+    reset_host_bridge();
+
+    fake_function& function = host_bridge.add(1, 0);
+
+    add_memory_bar(function, 0, 0x2000, true, true);
+    add_memory_bar(function, 2, 0x1000);
+
+    ASTIA_CHECK(astia::hw::pci_add_bar_window({0x10000000, 0x10010000, false}));
+    ASTIA_CHECK(astia::hw::pci_add_bar_window({0x200000000ull, 0x200010000ull, true}));
+    ASTIA_CHECK(enumerate_host_bridge(1));
+
+    const astia::hw::pci_device* device = astia::hw::pci_devices().at(0);
+
+    ASTIA_CHECK(device != nullptr);
+
+    if (device != nullptr) {
+        ASTIA_CHECK(device->bars[0].address == 0x200000000ull);
+        ASTIA_CHECK(device->bars[0].is_64bit);
+        // The upper dword is part of the pair, not a BAR slot.
+        ASTIA_CHECK(!device->bars[1].present);
+        ASTIA_CHECK(device->bars[2].address == 0x10000000);
+        ASTIA_CHECK(device->memory_enabled);
+    }
+
+    // The low dword keeps the 64-bit and prefetchable flag bits.
+    ASTIA_CHECK(function.bars[0].value == 0xcu);
+    ASTIA_CHECK(function.bars[1].value == 0x2u);
+    ASTIA_CHECK(function.bars[2].value == 0x10000000);
+
+    reset_host_bridge();
+}
+
+ASTIA_TEST(pci_without_window_leaves_bars_unassigned) {
+    reset_host_bridge();
+
+    // An empty base and an inverted range are not windows.
+    ASTIA_CHECK(!astia::hw::pci_add_bar_window({0, 0x1000, false}));
+    ASTIA_CHECK(!astia::hw::pci_add_bar_window({0x1000, 0x1000, false}));
+
+    fake_function& function = host_bridge.add(1, 0);
+
+    add_memory_bar(function, 0, 0x1000);
+
+    ASTIA_CHECK(enumerate_host_bridge(1));
+
+    const astia::hw::pci_device* device = astia::hw::pci_devices().at(0);
+
+    ASTIA_CHECK(device != nullptr);
+
+    if (device != nullptr) {
+        ASTIA_CHECK(device->bars[0].address == 0);
+        ASTIA_CHECK(device->bars[0].present);
+        ASTIA_CHECK(!device->memory_enabled);
+    }
+
+    ASTIA_CHECK(function.bars[0].value == 0);
+    ASTIA_CHECK((function.command & 0x2u) == 0);
+
+    reset_host_bridge();
+}
+
+ASTIA_TEST(pci_window_too_small_leaves_device_clean) {
+    reset_host_bridge();
+
+    fake_function& function = host_bridge.add(1, 0);
+
+    add_memory_bar(function, 0, 0x2000);
+
+    ASTIA_CHECK(astia::hw::pci_add_bar_window({0x10000000, 0x10001000, false}));
+    ASTIA_CHECK(enumerate_host_bridge(1));
+
+    const astia::hw::pci_device* device = astia::hw::pci_devices().at(0);
+
+    ASTIA_CHECK(device != nullptr);
+
+    if (device != nullptr) {
+        ASTIA_CHECK(device->bars[0].address == 0);
+        ASTIA_CHECK(!device->bars[0].present);
+        ASTIA_CHECK(device->bars[0].probe_failed);
+        ASTIA_CHECK(!device->memory_enabled);
+    }
+
+    ASTIA_CHECK(function.bars[0].value == 0);
+    ASTIA_CHECK((function.command & 0x2u) == 0);
+
+    reset_host_bridge();
 }
 
 ASTIA_TEST(pci_ecam_reads_and_writes_checked_widths) {
