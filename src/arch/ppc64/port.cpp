@@ -356,12 +356,61 @@ namespace astia::arch {
         return true;
     }
 
-    bool context_prepare_user(context*, u64, u64, u64, u64) {
-        return false;
+    namespace {
+        // User resume image built on the kernel stack for the bootstrap in
+        // context.S: r0..r31, cr, lr, ctr, xer, srr0, srr1.
+        struct user_image {
+            u64 gpr[32];
+            u64 cr;
+            u64 lr;
+            u64 ctr;
+            u64 xer;
+            u64 srr0;
+            u64 srr1;
+        };
+
+        // MSR for ELFv2 user mode: SF, EE, PR, FP, IR and DR.
+        constexpr u64 user_msr = 0x800000000000f030ULL;
+    } // namespace
+
+    bool context_prepare_user(context* value, u64 kernel_stack_top, u64 user_stack_top,
+                              u64 entry, u64 fs_base) {
+        return context_prepare_user_start(value, kernel_stack_top, user_stack_top, entry,
+                                          fs_base, 0, 0);
     }
 
-    bool context_prepare_user_start(context*, u64, u64, u64, u64, u64, u64) {
-        return false;
+    bool context_prepare_user_start(context* value, u64 kernel_stack_top,
+                                    u64 user_stack_top, u64 entry, u64 fs_base,
+                                    u64 argument0, u64 argument1) {
+        if (value == nullptr || kernel_stack_top == 0 || user_stack_top == 0 ||
+            entry == 0 || (kernel_stack_top & 15u) != 0 || (user_stack_top & 15u) != 0)
+            return false;
+
+        constexpr usz image_bytes = sizeof(user_image);
+        const u64     slot = (kernel_stack_top - image_bytes) & ~static_cast<u64>(15);
+
+        auto* image = reinterpret_cast<user_image*>(slot);
+
+        *image = user_image{};
+
+        image->gpr[1]  = user_stack_top;
+        image->gpr[3]  = argument0;
+        image->gpr[4]  = argument1;
+        image->gpr[13] = fs_base;
+        image->srr0    = entry;
+        image->srr1    = user_msr;
+
+        *value      = context{};
+        value->used = true;
+
+        value->registers[0] = kernel_stack_top;
+
+        asm volatile("mr %0, 2" : "=r"(value->registers[1]));
+
+        value->registers[3]  = slot; // r14: image pointer for the bootstrap
+        value->registers[21] = reinterpret_cast<u64>(astia_ppc64_user_bootstrap);
+
+        return true;
     }
 
     void context_destroy(context* value) {
