@@ -368,5 +368,4 @@ namespace astia::arch::sparc64::mmu {
 
         return true;
     }
-
 } // namespace astia::arch::sparc64::mmu
