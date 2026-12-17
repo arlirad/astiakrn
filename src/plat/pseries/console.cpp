@@ -46,6 +46,20 @@ namespace astia::plat::pseries {
         }
     }
 
+    void console::write_byte(u8 value) const {
+        if (uart_) {
+            char text[2] = {static_cast<char>(value), '\0'};
+
+            uart_driver().write(text);
+
+            return;
+        }
+
+        const char text[1] = {static_cast<char>(value)};
+
+        (void) put_term_char(termno_, text, 1);
+    }
+
     void console::write_line(const char* text) const {
         write(text);
         write("\n");

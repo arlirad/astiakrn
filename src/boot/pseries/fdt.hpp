@@ -35,6 +35,7 @@ namespace astia::boot::pseries {
         u32       dtb_size = 0;
 
         char stdout_path[console_path_capacity]{};
+        char cmdline[console_path_capacity]{};
 
         memory_range memory[max_memory_ranges]{};
         u32          memory_count = 0;
@@ -49,6 +50,10 @@ namespace astia::boot::pseries {
         bool rtas_present = false;
         u64  rtas_base    = 0;
         u32  rtas_size    = 0;
+
+        // SLOF hands the initrd over in r3/r4; generic boot fills these.
+        u64 initrd_start = 0;
+        u64 initrd_end   = 0;
     };
 
     enum class error : u8 {

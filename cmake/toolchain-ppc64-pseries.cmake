@@ -20,3 +20,11 @@ set(ASTIA_CPU_FLAGS "-mcpu=power8 -mabi=elfv2 -DASTIA_PAGE_SIZE_OVERRIDE=4096")
 set(ASTIA_PORT_ENDIAN big)
 
 include(${CMAKE_CURRENT_LIST_DIR}/toolchain-port-common.cmake)
+
+# The generic kernel graph uses header-only C++ standard library pieces
+# (<type_traits>, <concepts>, <coroutine>, <new>).  There is no ppc64 sysroot
+# on the host, so point at the host libstdc++ headers and its target config
+# directory.  The ppc64 C library overlays under include/arch/ppc64 keep host
+# glibc headers out of the way.
+set(CMAKE_CXX_FLAGS_INIT
+        "${CMAKE_CXX_FLAGS_INIT} -nostdinc++ -isystem /usr/include/c++/16 -isystem /usr/include/c++/16/x86_64-pc-linux-gnu")

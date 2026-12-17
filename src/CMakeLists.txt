@@ -43,9 +43,77 @@ endif ()
 
 if (ARCH STREQUAL "ppc64")
     add_subdirectory(lib)
+    add_subdirectory(hw/serial)
     add_subdirectory(arch)
+    add_subdirectory(dbg)
     add_subdirectory(plat/pseries)
     add_subdirectory(boot/pseries)
+
+    option(ASTIA_PPC64_GENERIC
+            "Build the generic kernel graph for ppc64 (link work in progress)" OFF)
+    if (NOT ASTIA_PPC64_GENERIC)
+        return()
+    endif ()
+
+    # Generic kernel graph.  The sources compile for ppc64; the remaining
+    # arch-contract gaps are filled incrementally behind the ppc64 port.
+    add_subdirectory(net)
+    add_subdirectory(io)
+    add_subdirectory(ipc)
+    add_subdirectory(core)
+    add_subdirectory(crypto)
+    add_subdirectory(mm)
+    add_subdirectory(fs)
+    add_subdirectory(proc)
+    add_subdirectory(exec)
+    add_subdirectory(dl)
+    add_subdirectory(sys)
+    add_subdirectory(util)
+    add_subdirectory(hw)
+    add_subdirectory(gfx)
+    add_subdirectory(dev)
+    add_subdirectory(input)
+    add_subdirectory(log)
+    add_subdirectory(initrd)
+    add_subdirectory(mod)
+    add_subdirectory(init)
+    add_subdirectory(acpi)
+
+    set(_astia_kernel_libs
+            -Wl,--whole-archive
+            init
+            net
+            io
+            fs
+            core
+            crypto
+            proc
+            dl
+            sys
+            arch_${ARCH}
+            mm
+            hw
+            gfx
+            dev
+            input
+            log
+            elf
+            initrd
+            mod
+            boot_pseries
+            acpi
+            plat_pseries
+            util
+            libcore
+            libcore_freestanding
+            dbg
+            -Wl,--no-whole-archive
+    )
+
+    add_executable(astiakrn kmain.cpp)
+    astia_configure_kernel(astiakrn)
+    astia_generate_module_symbols(astiakrn)
+
     return()
 endif ()
 
