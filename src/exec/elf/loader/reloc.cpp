@@ -337,10 +337,53 @@ namespace astia::elf::loader {
             sec_base_storage[i] = nullptr;
         }
 
-        u64  offset    = 0;
-        u64  max_align = 1;
-        bool any_alloc = false;
-        u64  exec_size = 0;
+#if defined(__powerpc64__)
+        // Each external REL24 call needs a cross-TOC stub in executable
+        // memory: the callee's ELFv2 global entry derives r2 from r12, and a
+        // direct branch leaves r12 stale.
+        u64 external_rel24_count = 0;
+
+        for (u16 i = 0; i < v.shnum; ++i) {
+            const elf64_shdr& sh = v.sh[i];
+
+            if (sh.sh_type != sht_rela || sh.sh_info >= v.shnum ||
+                (v.sh[sh.sh_info].sh_flags & shf_alloc) == 0 ||
+                sh.sh_size % sizeof(elf64_rela) != 0 ||
+                !in_bounds(sh.sh_offset, sh.sh_size, len))
+                continue;
+
+            const elf64_rela* rela =
+                reinterpret_cast<const elf64_rela*>(v.base + sh.sh_offset);
+
+            const usz count = sh.sh_size / sizeof(elf64_rela);
+
+            for (usz k = 0; k < count; ++k) {
+                if (r_type(rela[k].r_info) != r_ppc64_rel24)
+                    continue;
+
+                const u32 symbol_index = r_sym(rela[k].r_info);
+
+                if (symbol_index >= v.symcount ||
+                    v.sym[symbol_index].st_shndx != shn_undef)
+                    continue;
+
+                const char* name = nullptr;
+
+                if (symbol_name(v, v.sym[symbol_index], name) && str_eq(name, ".TOC."))
+                    continue;
+
+                ++external_rel24_count;
+            }
+        }
+#else
+        constexpr u64 external_rel24_count = 0;
+#endif
+
+        u64  offset      = 0;
+        u64  stub_offset = 0;
+        u64  max_align   = 1;
+        bool any_alloc   = false;
+        u64  exec_size   = 0;
 
         for (u32 group = 0; group < 2; ++group) {
             const bool executable = group == 0;
@@ -376,6 +419,18 @@ namespace astia::elf::loader {
             }
 
             if (executable) {
+                if (!checked_align_up(offset, 16, offset))
+                    return false;
+
+#if defined(__powerpc64__)
+                stub_offset = offset;
+
+                if (!checked_add(offset, external_rel24_count * 16, offset))
+                    return false;
+#else
+                (void) external_rel24_count;
+#endif
+
                 if (!checked_align_up(offset, permission_page, offset))
                     return false;
 
@@ -502,6 +557,7 @@ namespace astia::elf::loader {
         // section it patches (sh_info) and the symbol table it uses
         // (sh_link).  RELA carries the addend explicitly; REL - the only form
         // 32-bit ARM emits - stores it in the field being patched.
+        u64 next_stub = 0;
         for (u16 i = 0; i < v.shnum; ++i) {
             const u32 section_type = sh_type(v, i);
 
@@ -932,7 +988,36 @@ namespace astia::elf::loader {
                         write_u64(reinterpret_cast<u8*>(p), s + static_cast<u64>(a));
                         break;
                     case r_ppc64_rel24: {
-                        const i64 delta = static_cast<i64>(s) + a - static_cast<i64>(p);
+                        const bool cross_toc =
+                            symbol.st_shndx == shn_undef &&
+                            !(symbol_text != nullptr && str_eq(symbol_text, ".TOC."));
+
+                        u64 branch_target = s;
+
+                        if (cross_toc) {
+                            if (s > 0xffffffffull)
+                                return false;
+
+                            u8* stub =
+                                static_cast<u8*>(block) + stub_offset + next_stub * 16;
+
+                            ++next_stub;
+
+                            write_u32(stub + 0,
+                                      0x3d800000u |
+                                          (static_cast<u32>(s >> 16) & 0xffffu),
+                                      v.big);
+                            write_u32(stub + 4,
+                                      0x618c0000u | (static_cast<u32>(s) & 0xffffu),
+                                      v.big);
+                            write_u32(stub + 8, 0x7d8903a6u, v.big);  // mtctr r12
+                            write_u32(stub + 12, 0x4e800420u, v.big); // bctr
+
+                            branch_target = reinterpret_cast<u64>(stub);
+                        }
+
+                        const i64 delta =
+                            static_cast<i64>(branch_target) + a - static_cast<i64>(p);
 
                         if ((delta & 3) != 0)
                             return false;
