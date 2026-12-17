@@ -49,3 +49,7 @@ if (NOT ASTIA_RISCV32_LOCAL_FLAGS_APPLIED)
     set(ASTIA_PORT_MODULE_FLAGS
             "${ASTIA_CPU_FLAGS} ${_astia_riscv32_cxx_flag_text} -isystem ${CMAKE_CURRENT_LIST_DIR}/freestanding-libc-shim")
 endif ()
+
+# The bare-metal driver does not consume every flag Compilers.cmake passes to
+# the link step; -Werror turns that warning into a failure.
+string(APPEND CMAKE_EXE_LINKER_FLAGS_INIT " -Wno-unused-command-line-argument")

@@ -57,4 +57,8 @@ else ()
 
     set(ASTIA_PORT_MODULE_FLAGS
             "${ASTIA_CPU_FLAGS} -isystem ${CMAKE_CURRENT_LIST_DIR}/freestanding-libc-shim")
+
+    # The bare-metal driver does not consume every link flag; -Werror turns
+    # that warning into a failure.
+    string(APPEND CMAKE_EXE_LINKER_FLAGS_INIT " -Wno-unused-command-line-argument")
 endif ()
