@@ -21,6 +21,7 @@ namespace astia::elf::loader::detail {
     inline constexpr u16 et_rel     = 1;
     inline constexpr u16 et_exec    = 2;
     inline constexpr u16 et_dyn     = 3;
+    inline constexpr u16 em_i386    = 3;
     inline constexpr u16 em_arm     = 40;
     inline constexpr u16 em_x86_64  = 62;
     inline constexpr u16 em_aarch64 = 183;
@@ -53,6 +54,11 @@ namespace astia::elf::loader::detail {
     inline constexpr u8  elfclass_native   = elfclass64;
     inline constexpr u32 r_native_none     = 0;
     inline constexpr u32 r_native_relative = 22; // R_PPC_RELATIVE
+#elif defined(__i386__)
+    inline constexpr u16 em_native         = em_i386;
+    inline constexpr u8  elfclass_native   = elfclass32;
+    inline constexpr u32 r_native_none     = 0; // R_386_NONE
+    inline constexpr u32 r_native_relative = 8; // R_386_RELATIVE
 #else
     inline constexpr u16 em_native         = em_x86_64;
     inline constexpr u8  elfclass_native   = elfclass64;
@@ -93,6 +99,14 @@ namespace astia::elf::loader::detail {
     inline constexpr u32 r_x86_64_relative = 8;
     inline constexpr u32 r_x86_64_32       = 10;
     inline constexpr u32 r_x86_64_32s      = 11;
+
+    // 32-bit x86 relocation types (ELF psABI, R_386_*).
+    inline constexpr u32 r_386_none     = 0;
+    inline constexpr u32 r_386_32       = 1;
+    inline constexpr u32 r_386_pc32     = 2;
+    inline constexpr u32 r_386_got32    = 3;
+    inline constexpr u32 r_386_plt32    = 4;
+    inline constexpr u32 r_386_relative = 8;
 
     // AArch64 ELF relocation types (ELF for the Arm 64-bit Architecture).
     inline constexpr u32 r_aarch64_none               = 256;
@@ -334,6 +348,14 @@ namespace astia::elf::loader::detail {
     using elf_rel  = elf32_rel;
     using elf_rela = elf32_rela;
     using elf_dyn  = elf32_dyn;
+#elif defined(__i386__)
+    using elf_ehdr = elf32_ehdr;
+    using elf_phdr = elf32_phdr;
+    using elf_shdr = elf32_shdr;
+    using elf_sym  = elf32_sym;
+    using elf_rel  = elf32_rel;
+    using elf_rela = elf32_rela;
+    using elf_dyn  = elf32_dyn;
 #else
     using elf_ehdr = elf64_ehdr;
     using elf_phdr = elf64_phdr;
@@ -356,7 +378,7 @@ namespace astia::elf::loader::detail {
         return other & 0x03;
     }
 
-#if defined(__arm__) || (defined(__riscv) && __riscv_xlen == 32)
+#if defined(__arm__) || defined(__i386__) || (defined(__riscv) && __riscv_xlen == 32)
     // ELF32 r_info packs the symbol in the high 24 bits and the type in the
     // low 8.  RISC-V 32-bit uses the same split as ARM even though its
     // relocation types are RELA-based.
@@ -511,7 +533,7 @@ namespace astia::elf::loader::detail {
         }
     }
 
-#if defined(__arm__) || (defined(__riscv) && __riscv_xlen == 32)
+#if defined(__arm__) || defined(__i386__) || (defined(__riscv) && __riscv_xlen == 32)
     inline u64 elf_pointer(const u8* source) {
         return read_u32_bytes(source);
     }
