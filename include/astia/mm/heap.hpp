@@ -30,7 +30,8 @@ namespace astia::mm::heap {
     void configure(void* base, usz bytes, map_fn map);
 
     /// Back the region with frames and build the free list. Registered as a
-    /// DAG step (needs "paging"); also callable directly in tests.
+    /// DAG step (needs "paging"); also callable directly in tests.  Idempotent
+    /// after success; configure() resets it.
     bool init();
 
     bool ready();
