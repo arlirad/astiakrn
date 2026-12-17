@@ -164,8 +164,9 @@ namespace astia::arch::riscv64::smp {
 
         // The boot CPU publishes this hart's scheduler state during its
         // scheduler init step; then this hart owns its idle thread.
-        while (!scheduler_ready())
+        while (!scheduler_ready()) {
             astia::arch::cpu::relax();
+        }
 
         if (astia::proc::scheduler::start_cpu(index)) {
             // The idle thread is current now; this hart's timer is its
