@@ -153,7 +153,9 @@ namespace astia::arch {
                    (vsid_value >> 12) == vsid;
         }
 
-        void install_slb_entry(root_table& root, segment& value) {
+        /// Install `value`'s SLB entry; false when no valid index is left, so
+        /// callers that need the mapping now can fail instead of pretending.
+        bool install_slb_entry(root_table& root, segment& value) {
             u32 index = 0;
 
             if (root.kernel) {
@@ -162,7 +164,7 @@ namespace astia::arch {
             else {
                 if (value.slb_index == 0) {
                     if (root.next_user_slb < user_slb_floor)
-                        return;
+                        return false;
 
                     value.slb_index = root.next_user_slb--;
                 }
@@ -171,10 +173,10 @@ namespace astia::arch {
             }
 
             if (index >= 64)
-                return;
+                return false;
 
             if (value.slb_installed && slb_entry_matches(index, value.esid, value.vsid))
-                return;
+                return true;
 
             // Kernel segments are supervisor-only (Kp is the key the kernel
             // runs with); user segments must also be reachable while the
@@ -186,6 +188,8 @@ namespace astia::arch {
             asm volatile("isync" : : : "memory");
 
             value.slb_installed = true;
+
+            return true;
         }
 
         /// Drop every user-range SLB entry.  Address spaces reuse the high
@@ -231,6 +235,9 @@ namespace astia::arch {
             return ((vpn >> 11) << 7) | hpte_v_valid;
         }
 
+        /// HPTE R protection encoding, checked against PowerISA's key/PP
+        /// matrix: supervisor (Ks) entries are PP=0 writable / PP=3
+        /// read+exec, problem (Kp) entries PP=2 writable / PP=1 read+exec.
         u64 hpte_r_for(u64 phys, page_flags flags) {
             u64 value = (phys & hpte_r_rpn_mask) | hpte_r_m | hpte_r_r;
 
@@ -459,6 +466,9 @@ namespace astia::arch {
         _parent = nullptr;
     }
 
+    // ppc64 has no hierarchical top level: the kernel half is the kernel
+    // root's segment table, installed by activate() on every switch.  The
+    // generic publication/registry hooks are therefore intentional no-ops.
     void page_map::migrate_registry(page_map& source) {
         (void) source;
     }
@@ -510,7 +520,11 @@ namespace astia::arch {
             return false;
         }
 
-        install_slb_entry(root, *value);
+        if (!install_slb_entry(root, *value)) {
+            last_hash_status = 0xffff0004;
+
+            return false;
+        }
 
         return enter_hpte(*value, virt, phys, flags);
     }
@@ -701,7 +715,7 @@ namespace astia::arch {
                 find_segment(*kernel_root, value.esid) != nullptr)
                 continue;
 
-            install_slb_entry(root, value);
+            (void) install_slb_entry(root, value);
         }
 
         asm volatile("isync" : : : "memory");
