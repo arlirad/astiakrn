@@ -836,4 +836,14 @@ namespace astia::core {
     inline yield_awaitable yield() noexcept {
         return {};
     }
+
+#if __SIZEOF_POINTER__ == 8
+    // ODR/layout pins: every TU that includes this header must agree on these,
+    // or a coroutine handle and a neighbouring field can overlap.
+    static_assert(sizeof(task<void>::promise_type) == 56);
+    static_assert(__builtin_offsetof(task<void>::promise_type, link) == 0);
+    static_assert(__builtin_offsetof(task<void>::promise_type, result) == 48);
+    static_assert(sizeof(task<void>::awaiter) == 24);
+    static_assert(__builtin_offsetof(task<void>::awaiter, coroutine) == 0);
+#endif
 } // namespace astia::core
