@@ -275,6 +275,37 @@ Deferred, in order of need:
   the kernel-owned spill area or an exception-table style recovery around
   the refill loads; the range check cannot prove the page is mapped.
 
+### Second review round (branch sparc-review-fixes-2)
+
+Status: no fix from the second review round is verified yet, so this branch
+carries no functional change.  The remaining findings are the five blockers
+(kernel spill area, in-trap exit depth, fault-delivered handler window,
+timer source, fill-side checks) plus the signal-ABI supplement (fault-window
+install, stale callee snapshot, sigreturn TA re-execution, context lower
+bound, restored PIL, FPU enable, `%y`/nPC/restorer).
+
+What was learned while attempting them:
+
+- The kernel-owned spill area with incarnation tracking was prototyped as a
+  per-thread LIFO in `context` (spill pushes the 16 registers of one window,
+  fill pops; depth is the incarnation counter), with `start.S` seeding the
+  boot stack from the ring flush and `context_switch` carrying the state.
+  It cannot land before a separate problem is understood: a context of that
+  size reproducibly hangs the boot at `init: proc`.  Verified on the
+  unmodified branch by adding 32 KiB of padding to the 600-byte context -
+  two of two boots hang - while the 600-byte context boots; the same
+  sensitivity explains the range of intermittent hangs seen with larger
+  contexts.  A smaller spill area is not a workaround, since the needed
+  depth is set by the call chain.
+- A per-thread trap state that removes the shared three-slice trap stack
+  (trap C dispatch on the thread's own kernel stack, depth in `context`) was
+  also prototyped.  With a periodic timer, threads suspended inside traps
+  can still exhaust a shared slice pool; the kernel-stack shape has no
+  shared pool.  It is unverified for the same context-size reason.
+- With the periodic timer running, timer traps arrive while kernel code is
+  already inside a trap dispatch, so nested trap levels are real even when
+  generic code does not deliberately unmask interrupts.
+
 ## Coordination
 
 - 32-bit group: user VA layout policy, TLS variant/offset, syscall image
