@@ -80,6 +80,17 @@ port_require_marker 'ASTIA PPC BOOT: PAGE MAP KERNEL-HALF'
 port_require_pattern '^page-map: child=0x[0-9a-f]{2} parent-translate=0x[0-9a-f]{8} child-translate=0x[0-9a-f]{8} orphan-translate=0x[0-9a-f]{8}$'
 port_require_marker 'ASTIA PPC BOOT: PAGE MAP KERNEL-HALF OK'
 
+# The nesting guard stops a fault taken inside a handler.  The bring-up
+# injects an unmapped load whose IVOR2/IVOR13 handler then executes a trap
+# (IVOR6); both faults must be reported and the CPU must halt instead of
+# recursing until the stack is exhausted.
+port_require_marker 'ASTIA PPC BOOT: NESTED EXCEPTION GUARD'
+port_require_marker 'ASTIA PPC PANIC: NESTED EXCEPTION'
+port_require_pattern '^nested-outer: exception=0x0[2d] srr0=0x[0-9a-f]{8} srr1=0x[0-9a-f]{8}$'
+port_require_pattern '^nested-inner: exception=0x06 srr0=0x[0-9a-f]{8} srr1=0x[0-9a-f]{8} esr=0x[0-9a-f]{8} dear=0x[0-9a-f]{8}$'
+port_require_marker 'ASTIA PPC PANIC: NESTED EXCEPTION HALT'
+port_reject_marker 'ASTIA PPC BOOT: NESTED EXCEPTION GUARD FAILED'
+
 port_require_ordered \
     'ASTIA PPC BOOT: TIMER TICK 1' \
     'ASTIA PPC BOOT: TIMER TICK 2' \

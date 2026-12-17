@@ -173,11 +173,47 @@ namespace {
 
         uart.write_line("ASTIA PPC BOOT: PAGE MAP KERNEL-HALF OK");
     }
+
+    /// Fault-injection proof for the nesting guard.  The handler below traps,
+    /// and IVOR6 is registered to the same handler, so without the guard the
+    /// trap would re-enter the handler forever.  The guard must report the
+    /// outer fault (the unmapped load that entered the handler) and the inner
+    /// one (the trap) and stop.
+    void fault_inside_handler(astia::arch::ppc::exception_frame&) {
+        asm volatile("trap");
+    }
+
+    void nested_exception_check(astia::hw::uart16550& uart) {
+        namespace ppc = astia::arch::ppc;
+
+        uart.write_line("ASTIA PPC BOOT: NESTED EXCEPTION GUARD");
+
+        const auto number = [](ppc::exception_number value) {
+            return static_cast<astia::u32>(value);
+        };
+
+        ppc::set_handler(number(ppc::exception_number::data_storage),
+                         fault_inside_handler);
+        ppc::set_handler(number(ppc::exception_number::program), fault_inside_handler);
+        ppc::set_handler(number(ppc::exception_number::data_tlb), fault_inside_handler);
+
+        // An unmapped kernel load enters IVOR2/IVOR13; the handler then traps
+        // into IVOR6, a second guarded exception.
+        volatile astia::u32* const unmapped =
+            reinterpret_cast<volatile astia::u32*>(0xdead0000u);
+
+        (void) *unmapped;
+
+        uart.write_line("ASTIA PPC BOOT: NESTED EXCEPTION GUARD FAILED");
+
+        ppc::halt();
+    }
 #endif
 
     /// Pre-console fault record: the UART is not reachable until the TLB is
     /// programmed, so an early fault leaves its cause in RAM for the monitor.
-    void dump_fault(const astia::arch::ppc::exception_frame& frame) {
+    void dump_fault(astia::arch::ppc::fault_kind             kind,
+                    const astia::arch::ppc::exception_frame& frame) {
         fault_dump[0] = frame.exception;
         fault_dump[1] = frame.srr0;
         fault_dump[2] = frame.srr1;
@@ -185,6 +221,7 @@ namespace {
         fault_dump[4] = astia::arch::ppc::read_spr<61>();
         fault_dump[5] = astia::arch::ppc::read_msr();
         fault_dump[6] = frame.interrupted_stack;
+        fault_dump[7] = static_cast<astia::u32>(kind);
 
         astia::arch::ppc::halt();
     }
@@ -639,21 +676,48 @@ namespace {
     }
 #endif
 
-    void fault_reporter(const astia::arch::ppc::exception_frame& frame) {
-        if (console == nullptr)
-            return;
-
-        console->write("fault: exception=0x");
+    void print_fault_frame(const char*                              label,
+                           const astia::arch::ppc::exception_frame& frame,
+                           bool                                     live_registers) {
+        console->write(label);
+        console->write(": exception=0x");
         console->write_hex(frame.exception, 2);
         console->write(" srr0=0x");
         console->write_hex(frame.srr0, 8);
         console->write(" srr1=0x");
         console->write_hex(frame.srr1, 8);
-        console->write(" esr=0x");
-        console->write_hex(astia::arch::ppc::read_spr<62>(), 8);
-        console->write(" dear=0x");
-        console->write_hex(astia::arch::ppc::read_spr<61>(), 8);
+
+        // DEAR/ESR describe the fault the CPU last took: they belong to the
+        // inner frame only, the outer one was overwritten.
+        if (live_registers) {
+            console->write(" esr=0x");
+            console->write_hex(astia::arch::ppc::read_spr<62>(), 8);
+            console->write(" dear=0x");
+            console->write_hex(astia::arch::ppc::read_spr<61>(), 8);
+        }
+
         console->write_line("");
+    }
+
+    void fault_reporter(astia::arch::ppc::fault_kind             kind,
+                        const astia::arch::ppc::exception_frame& frame) {
+        using astia::arch::ppc::fault_kind;
+
+        if (console == nullptr)
+            return;
+
+        if (kind == fault_kind::nested_outer) {
+            console->write_line("ASTIA PPC PANIC: NESTED EXCEPTION");
+            print_fault_frame("nested-outer", frame, false);
+
+            return;
+        }
+
+        print_fault_frame(kind == fault_kind::nested_inner ? "nested-inner" : "fault",
+                          frame, true);
+
+        if (kind == fault_kind::nested_inner)
+            console->write_line("ASTIA PPC PANIC: NESTED EXCEPTION HALT");
     }
 
     void print_range(astia::hw::uart16550& uart, const char* label,
@@ -933,6 +997,7 @@ extern "C" void astia_ppc_early_main(astia::u32 dtb_hint) {
 
     tlb0_isolation_check(uart);
     page_map_kernel_half_check(uart);
+    nested_exception_check(uart);
 
     astia::arch::ppc::halt();
 #endif
