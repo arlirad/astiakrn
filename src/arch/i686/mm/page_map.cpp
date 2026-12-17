@@ -27,8 +27,6 @@ namespace astia::arch {
         constexpr u32 entry_write_through = 1u << 3;
         constexpr u32 entry_cache_disable = 1u << 4;
         constexpr u32 entry_huge          = 1u << 7;
-        constexpr u32 entry_accessed      = 1u << 5;
-        constexpr u32 entry_dirty         = 1u << 6;
         constexpr u32 entry_global        = 1u << 8;
 
         constexpr u32 address_mask = 0xFFFFF000u;
@@ -45,28 +43,77 @@ namespace astia::arch {
             return reinterpret_cast<u32*>(static_cast<usz>(kernel_base + physical));
         }
 
-        /// True when `slot` of `map` still points at the parent's page table:
-        /// the child inherited the entry at create() (or a later kernel
-        /// publish) and does not own the table frame.
-        ///
-        /// The comparison masks the CPU-managed Accessed/Dirty bits: they are
-        /// set by the MMU on whichever root was walked last, so two roots
-        /// pointing at the same table can differ by A alone.  Comparing raw
-        /// entries made a shared table look privately owned and the destructor
-        /// freed it (the kernel identity table was the victim).
-        bool inherited(const page_map& map, usz slot) {
-            constexpr u32 cpu_managed = entry_accessed | entry_dirty;
+        // ---- table ownership ------------------------------------------
+        //
+        // Which page tables a map owns is tracked explicitly instead of
+        // being inferred from page-directory entry equality: the MMU sets
+        // Accessed/Dirty bits on whichever root it walked, so equal tables
+        // can look different (a shared table was once freed as private), and
+        // a parent can change its entry after a child was created.  A slot a
+        // map does not own points at its parent's table and is never
+        // modified or released by it.
+        //
+        // The shared page_map declaration has no room for a per-map bitmap,
+        // so the records live here, keyed by the root frame (stable across
+        // page_map moves).
 
-            const page_map* parent = map.parent();
+        constexpr usz ownership_words       = entries_per_table / 32; // one bit per slot
+        constexpr usz max_ownership_records = 64;
 
-            if (parent == nullptr || map.root() == 0 || parent->root() == 0)
-                return false;
+        struct ownership_record {
+            u32 root = 0; // 0 = free record
+            u32 words[ownership_words]{};
+        };
 
-            const u32 entry = table(static_cast<u32>(map.root()))[slot] & ~cpu_managed;
+        ownership_record ownership_records[max_ownership_records];
+        core::spinlock   ownership_lock;
 
-            return (entry & entry_present) != 0 &&
-                   entry ==
-                       (table(static_cast<u32>(parent->root()))[slot] & ~cpu_managed);
+        ownership_record* find_record_locked(u32 root) {
+            for (auto& record : ownership_records) {
+                if (record.root == root && root != 0)
+                    return &record;
+            }
+
+            return nullptr;
+        }
+
+        bool slot_owned(u32 root, usz slot) {
+            core::spinlock_guard    guard(ownership_lock);
+            const ownership_record* record = find_record_locked(root);
+
+            return record != nullptr &&
+                   (record->words[slot / 32] & (1u << (slot % 32))) != 0;
+        }
+
+        void mark_owned(u32 root, usz slot) {
+            core::spinlock_guard guard(ownership_lock);
+            ownership_record*    record = find_record_locked(root);
+
+            if (record == nullptr) {
+                for (auto& candidate : ownership_records) {
+                    if (candidate.root == 0) {
+                        candidate.root = root;
+                        record         = &candidate;
+                        break;
+                    }
+                }
+            }
+
+            if (record != nullptr)
+                record->words[slot / 32] |= 1u << (slot % 32);
+        }
+
+        void drop_record(u32 root) {
+            core::spinlock_guard guard(ownership_lock);
+
+            for (auto& record : ownership_records) {
+                if (record.root == root) {
+                    record.root = 0;
+                    for (auto& word : record.words)
+                        word = 0;
+                    return;
+                }
+            }
         }
 
         u32 entry_flags(page_flags flags) {
@@ -110,7 +157,7 @@ namespace astia::arch {
             if ((entry & entry_present) == 0 || (entry & entry_huge) != 0)
                 return nullptr;
 
-            if (!inherited(map, slot))
+            if (slot_owned(static_cast<u32>(map.root()), slot))
                 return table(entry & address_mask);
 
             const u64 frame = mm::kernel_frames().alloc(1);
@@ -127,6 +174,8 @@ namespace astia::arch {
             root[slot] =
                 (static_cast<u32>(frame) & address_mask) | (entry & ~address_mask);
 
+            mark_owned(static_cast<u32>(map.root()), slot);
+
             return fresh;
         }
 
@@ -137,13 +186,19 @@ namespace astia::arch {
         /// Serialises the shared kernel-half slots across address spaces.
         core::spinlock kernel_slot_lock;
 
-        /// This CPU's CR3, as a physical root.
+        /// This CPU's CR3, as a physical root.  The host test runs in user
+        /// mode, where CR3 cannot be read: an active root of 0 never matches
+        /// a real map.
         u32 active_root() {
+#ifdef ASTIA_HOST_TEST
+            return 0;
+#else
             u32 value = 0;
 
             asm volatile("movl %%cr3, %0" : "=r"(value));
 
             return value & address_mask;
+#endif
         }
     } // namespace
 
@@ -161,28 +216,55 @@ namespace astia::arch {
     }
 
     page_map::~page_map() {
-        if (_root == 0 || _root == active_root())
+        const u32 root_frame = static_cast<u32>(_root);
+
+        if (root_frame == 0)
             return;
 
-        auto* root = table(_root);
+        // Children keep inheriting this map's tables, so they are reparented
+        // (their _parent chain must stay valid) and the tables are not
+        // released below - leaking them is safer than handing live page
+        // tables to the frame allocator.
+        const bool has_children = _first_child != nullptr;
 
-        for (usz slot = 0; slot < entries_per_table; ++slot) {
+        for (page_map* child = _first_child; child != nullptr;
+             child           = child->_next_sibling)
+            child->_parent = _parent;
+
+        // Always leave the parent's child list, even when the map is still
+        // loaded: a dangling registry entry would outlive the object.
+        unlink_from_parent();
+
+        if (root_frame == active_root()) {
+            // Destroying the installed map is a caller bug: its tables are in
+            // use by the CPU right now and cannot be returned.  Drop the
+            // ownership record so a later root at this frame starts clean.
+            drop_record(root_frame);
+
+            _root = 0;
+
+            return;
+        }
+
+        auto* root = table(root_frame);
+
+        for (usz slot = 0; !has_children && slot < entries_per_table; ++slot) {
             const u32 entry = root[slot];
 
             if ((entry & entry_present) == 0 || (entry & entry_huge) != 0)
                 continue;
 
-            // An inherited entry's table belongs to the parent: releasing it
-            // would hand the kernel's page tables to the frame allocator.
-            if (inherited(*this, slot))
+            // Only tables this map created are its to release; inherited
+            // entries belong to an ancestor.
+            if (!slot_owned(root_frame, slot))
                 continue;
 
             mm::kernel_frames().release(entry & address_mask);
         }
 
-        unlink_from_parent();
+        drop_record(root_frame);
 
-        mm::kernel_frames().release(_root);
+        mm::kernel_frames().release(root_frame);
 
         _root = 0;
     }
@@ -194,6 +276,40 @@ namespace astia::arch {
             return page_map{};
 
         page_map result{frame, parent};
+
+        // Nothing is owned yet: every slot is inherited from the parent
+        // until a write clones it.
+        {
+            core::spinlock_guard record_guard(ownership_lock);
+
+            ownership_record* record = find_record_locked(static_cast<u32>(frame));
+
+            if (record == nullptr) {
+                for (auto& candidate : ownership_records) {
+                    if (candidate.root == 0) {
+                        candidate.root = static_cast<u32>(frame);
+                        record         = &candidate;
+                        break;
+                    }
+                }
+            }
+
+            if (record != nullptr) {
+                for (auto& word : record->words)
+                    word = 0;
+            }
+        }
+
+        // Register in the parent's child list here: with copy elision the
+        // returned object IS `result`, and without it the move constructor
+        // re-points the entry (migrate_registry).  Either way every live child
+        // is reachable from its parent.
+        if (parent != nullptr) {
+            auto* parent_map = const_cast<page_map*>(parent);
+
+            result._next_sibling     = parent_map->_first_child;
+            parent_map->_first_child = &result;
+        }
 
         // A child starts out seeing the parent's whole address space.  Under
         // the high-half layout that is the kernel half; under the M1 identity
@@ -336,6 +452,8 @@ namespace astia::arch {
 
             root[slot] =
                 (static_cast<u32>(frame) & address_mask) | entry_present | entry_writable;
+
+            mark_owned(static_cast<u32>(_root), slot);
         }
         else {
             if ((entry & entry_huge) != 0)
@@ -404,9 +522,28 @@ namespace astia::arch {
         invalidate(virt);
 
         if (table_empty(page_table)) {
-            root[slot] = 0;
+            // A child that inherited this slot still walks the table through
+            // its own root entry: keep the frame (and the parent entry) alive
+            // until no child references it.  The table is then released by
+            // whoever unmaps it last, or leaks with the parent - safer than
+            // handing live page tables back to the frame allocator.
+            bool inherited_by_child = false;
 
-            mm::kernel_frames().release(private_entry & address_mask);
+            for (const page_map* child = _first_child; child != nullptr;
+                 child                 = child->_next_sibling) {
+                if (child->_root != 0 &&
+                    !slot_owned(static_cast<u32>(child->_root), slot)) {
+                    inherited_by_child = true;
+
+                    break;
+                }
+            }
+
+            if (!inherited_by_child) {
+                root[slot] = 0;
+
+                mm::kernel_frames().release(private_entry & address_mask);
+            }
         }
 
         return true;
@@ -485,6 +622,10 @@ namespace astia::arch {
             if ((entry & entry_huge) != 0)
                 return (entry & entry_writable) != 0;
 
+            // Hardware requires write permission at both levels.
+            if ((entry & entry_writable) == 0)
+                return false;
+
             const u32 leaf = table(
                 entry &
                 address_mask)[static_cast<usz>(virt >> 12) & (entries_per_table - 1)];
@@ -537,12 +678,18 @@ namespace astia::arch {
         if (_root == 0)
             return;
 
+#ifndef ASTIA_HOST_TEST
         asm volatile("movl %0, %%cr3" : : "r"(_root) : "memory");
+#endif
 
         installed_kernel_map = const_cast<page_map*>(this);
     }
 
     void page_map::invalidate(vaddr_t virt) {
+#ifndef ASTIA_HOST_TEST
         asm volatile("invlpg (%0)" : : "r"(static_cast<usz>(virt)) : "memory");
+#else
+        (void) virt;
+#endif
     }
 } // namespace astia::arch
