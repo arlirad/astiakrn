@@ -80,3 +80,13 @@ target_include_directories(mod PUBLIC
 )
 
 target_link_libraries(mod PUBLIC elf initrd libcore mm dev net log proc fs io sys)
+
+# MIPS has no big-endian ELF64 module loader yet: link the resident devfs
+# into the kernel and mount /dev directly (ASTIA_DEVFS_BUILTIN in init.cpp).
+if (ARCH STREQUAL "mips" OR ARCH STREQUAL "mips64")
+    target_sources(mod PRIVATE
+            ${ASTIA_KERNEL_SOURCE_DIR}/modules/devfs/devfs.cpp
+    )
+    target_compile_definitions(mod PRIVATE ASTIA_DEVFS_BUILTIN=1)
+endif ()
+
