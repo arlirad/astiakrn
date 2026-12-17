@@ -56,6 +56,36 @@ ASTIA_TEST(i686_page_map_child_sees_parent) {
     ASTIA_CHECK(child.translate(0x00100000) == 0x00200000);
 }
 
+ASTIA_TEST(i686_page_map_late_kernel_slot_reaches_existing_children) {
+    page_map parent = make_map();
+    page_map child  = make_map(&parent);
+
+    ASTIA_CHECK(parent.valid());
+    ASTIA_CHECK(child.valid());
+
+    // A kernel-half address (slot >= 0x300) whose top-level entry is still
+    // empty when the child copies the parent's half.
+    constexpr astia::u64 virt = 0xD9000000;
+    constexpr astia::usz slot = virt >> 22;
+    const astia::u64     phys = astia_test::arena_base + 0x500000;
+
+    const auto* child_root =
+        reinterpret_cast<const astia::u32*>(static_cast<astia::usz>(child.root()));
+
+    ASTIA_CHECK(child_root[slot] == 0);
+
+    ASTIA_CHECK(parent.map_4k(virt, phys, rw));
+
+    const auto* parent_root =
+        reinterpret_cast<const astia::u32*>(static_cast<astia::usz>(parent.root()));
+
+    // The child's own root points at the new table: the hardware walk, not
+    // just translate()'s parent fallback, resolves the mapping.
+    ASTIA_CHECK(parent_root[slot] != 0);
+    ASTIA_CHECK(child_root[slot] == parent_root[slot]);
+    ASTIA_CHECK(child.translate(virt) == phys);
+}
+
 ASTIA_TEST(i686_page_map_write_clones) {
     page_map parent = make_map();
 
