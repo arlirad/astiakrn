@@ -276,6 +276,26 @@ namespace astia::arch {
     }
 
     namespace riscv64 {
+        bool dispatch_irq(u32 irq) {
+            if (irq >= max_irq_lines)
+                return false;
+
+            irq_slot& slot = irq_lines[irq];
+
+            if (!slot.claimed || slot.handler == nullptr)
+                return false;
+
+            if (slot.enter != nullptr && !slot.enter(slot.context))
+                return false;
+
+            slot.handler();
+
+            if (slot.leave != nullptr)
+                slot.leave(slot.context);
+
+            return true;
+        }
+
         bool handle_user_fault(u64 cause, u64 address, u64* frame) {
             if (fault_handler != nullptr && fault_handler(address, cause == 15))
                 return true;

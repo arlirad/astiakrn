@@ -12,6 +12,7 @@
 #include "boot_state.hpp"
 #include "csr.hpp"
 #include "fault.hpp"
+#include "irq_dispatch.hpp"
 #include "page_map.hpp"
 #include "plic.hpp"
 #include "sbi.hpp"
@@ -316,9 +317,11 @@ extern "C" void riscv64_trap_dispatch(astia::u64 cause, astia::u64 epc, astia::u
 
             const astia::u32 irq = astia::arch::riscv64::plic::claim(
                 astia::plat::riscv64_virt::plic_base, plic_context);
-            if (irq != 0)
+            if (irq != 0) {
+                astia::arch::riscv64::dispatch_irq(irq);
                 astia::arch::riscv64::plic::complete(astia::plat::riscv64_virt::plic_base,
                                                      plic_context, irq);
+            }
 
             astia::arch::cpu::interrupt_exit();
 
