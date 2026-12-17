@@ -26,6 +26,8 @@ namespace astia::arch {
 
     /// The U-mode exceptions that are not memory faults map to their POSIX
     /// signals; page faults and everything else keep the generic mapping.
+    /// SIGTRAP is termination-oriented: sepc stays at the ebreak, so a
+    /// returning handler is re-entered (see fault.hpp).
     signal_number user_exception_signal(u64 error) {
         switch (static_cast<u32>(error)) {
         case 2: // illegal instruction
