@@ -9,9 +9,13 @@ namespace astia::arch {
         using policy = riscv64::user_layout_policy;
 
         constexpr u64 flag_alt_stack = 1;
+        constexpr u64 flag_fault     = 2;
+
+        constexpr u64 sstatus_spp = u64{1} << 8;
 
         [[nodiscard]] bool user_span_ok(u64 address, u64 bytes) {
-            if (bytes == 0 || address >= policy::address_limit ||
+            if (bytes == 0 || address < policy::image_base ||
+                address >= policy::address_limit ||
                 bytes > policy::address_limit - address)
                 return false;
 
@@ -51,6 +55,7 @@ namespace astia::arch {
 
         saved->ra         = image.raw_.ra;
         saved->tp         = image.raw_.tp;
+        saved->gp         = image.raw_.gp;
         saved->blocked    = blocked;
         saved->flags      = alt_stack ? flag_alt_stack : 0;
         saved->fault_sepc = image.raw_.sepc;
@@ -79,8 +84,9 @@ namespace astia::arch {
 
         saved->ra         = frame.x[1];
         saved->tp         = frame.x[4];
+        saved->gp         = frame.x[3];
         saved->blocked    = blocked;
-        saved->flags      = alt_stack ? flag_alt_stack : 0;
+        saved->flags      = (alt_stack ? flag_alt_stack : 0) | flag_fault;
         saved->fault_sepc = frame.sepc;
     }
 
@@ -99,10 +105,17 @@ namespace astia::arch {
             mode != static_cast<u64>(return_mode::sigreturn))
             return state;
 
+        // A resumed image returns to U-mode (SPP=0) at a user address.  The
+        // context comes from the user stack, so every field is untrusted.
+        if ((saved->sstatus & sstatus_spp) != 0)
+            return state;
+
         if (!user_span_ok(saved->sepc, 1) || !user_span_ok(saved->sp, 1))
             return state;
 
-        state.valid     = true;
+        state.valid = true;
+        state.faults =
+            (saved->flags & flag_fault) != 0 && saved->sepc == saved->fault_sepc;
         state.blocked   = static_cast<u32>(saved->blocked);
         state.alt_stack = (saved->flags & flag_alt_stack) != 0;
 
