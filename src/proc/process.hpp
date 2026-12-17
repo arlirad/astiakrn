@@ -800,7 +800,7 @@ namespace astia::proc {
                              const mm::shptr<fs::open_file>& file, u64 file_offset,
                              u64& base_out, usz region_page = 0, bool shared = false,
                              bool stack = false, u64 fixed_base = 0, bool cow = false,
-                             bool beyond_eof = false);
+                             bool beyond_eof = false, u64 floor = 0);
 
         bool grow_stack(mmap_region* vma, u64 addr, bool write);
         bool materialize_lazy_page(mmap_region* vma, u64 virt, usz backing_page,

@@ -173,6 +173,10 @@ namespace astia::wifi {
                     if (!add_station(sta, aid))
                         return false;
 
+                    for (usz byte = 0; byte < bssid_bytes; ++byte) {
+                        _current_station[byte] = sta[byte];
+                    }
+
                     connected_ = true;
 
                     if (_relay) {
@@ -253,7 +257,22 @@ namespace astia::wifi {
 
             bool eapol(const u8* frame, usz length) override {
                 if (_relay && frame != nullptr) {
-                    emit_eapol(frame, length, ASTIA_NL_WIFI_AP_EAPOL);
+                    astia_wifi_ap_eapol message{};
+
+                    message.index  = 0;
+                    message.length = static_cast<u16>(length);
+
+                    for (usz byte = 0; byte < bssid_bytes; ++byte) {
+                        message.address[byte] = _current_station[byte];
+                    }
+
+                    for (usz byte = 0; byte < length && byte < ASTIA_WIFI_EAPOL_MAX;
+                         ++byte) {
+                        message.frame[byte] = frame[byte];
+                    }
+
+                    (void) astia::net::broadcast_netlink_event(ASTIA_NL_WIFI_AP_EAPOL,
+                                                               &message);
 
                     return true;
                 }
@@ -364,8 +383,16 @@ namespace astia::wifi {
                 return true;
             }
 
-            bool ap_eapol(const u8* frame, usz length) override {
-                if (!_relay || frame == nullptr)
+            bool ap_eapol(const u8* address, const u8* frame, usz length) override {
+                if (!_relay || address == nullptr || frame == nullptr)
+                    return false;
+
+                bool known = false;
+
+                for (usz index = 0; index < _station_count; ++index)
+                    known = known || same_address(_stations[index], address);
+
+                if (!known)
                     return false;
 
                 emit_eapol(frame, length);
@@ -521,6 +548,7 @@ namespace astia::wifi {
             u16  _ap_channel = 0;
             bool _ap_active  = false;
             bool _relay      = false;
+            u8   _current_station[bssid_bytes]{};
             u8   _stations[station_max][bssid_bytes]{};
             usz  _station_count = 0;
         };

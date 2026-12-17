@@ -1380,6 +1380,42 @@ namespace {
         builder.property_string("device_type", "pci");
         builder.property_string("compatible", "pci-host-ecam-generic");
         builder.property_cells("reg", 2, 2, 0x4010000000ULL, 0x10000000ULL);
+        builder.property_u32("#address-cells", 3);
+        builder.property_u32("#size-cells", 2);
+
+        // Three ranges: 32-bit memory, 64-bit prefetchable memory and I/O.
+        // Each entry is <child address (3), parent address (2), size (2)>.
+        u8 ranges[3 * 7 * 4]{};
+
+        const auto put_range_cell = [](u8* where, u32 value) {
+            store_be32(where, value);
+        };
+
+        put_range_cell(ranges + 0, 0x02000000u); // 32-bit memory
+        put_range_cell(ranges + 4, 0);
+        put_range_cell(ranges + 8, 0x10000000u);
+        put_range_cell(ranges + 12, 0);
+        put_range_cell(ranges + 16, 0x10000000u);
+        put_range_cell(ranges + 20, 0);
+        put_range_cell(ranges + 24, 0x2eff0000u);
+
+        put_range_cell(ranges + 28, 0x43000000u); // 64-bit prefetchable memory
+        put_range_cell(ranges + 32, 0);
+        put_range_cell(ranges + 36, 0x40000000u);
+        put_range_cell(ranges + 40, 0);
+        put_range_cell(ranges + 44, 0x40000000u);
+        put_range_cell(ranges + 48, 1);
+        put_range_cell(ranges + 52, 0);
+
+        put_range_cell(ranges + 56, 0x01000000u); // I/O space
+        put_range_cell(ranges + 60, 0);
+        put_range_cell(ranges + 64, 0);
+        put_range_cell(ranges + 68, 0);
+        put_range_cell(ranges + 72, 0x3eff0000u);
+        put_range_cell(ranges + 76, 0);
+        put_range_cell(ranges + 80, 0x10000u);
+
+        builder.property("ranges", ranges, sizeof(ranges));
 
         u8 bus_range[8]{};
 
@@ -1401,6 +1437,15 @@ namespace {
         ASTIA_CHECK(info.pci.size == 0x10000000ULL);
         ASTIA_CHECK(info.pci.bus_start == 0);
         ASTIA_CHECK(info.pci.bus_end == 0xff);
+        ASTIA_CHECK(info.pci.range_count == 2);
+        ASTIA_CHECK(info.pci.ranges[0].base == 0x10000000ULL);
+        ASTIA_CHECK(info.pci.ranges[0].size == 0x2eff0000ULL);
+        ASTIA_CHECK(!info.pci.ranges[0].is_64bit);
+        ASTIA_CHECK(!info.pci.ranges[0].prefetchable);
+        ASTIA_CHECK(info.pci.ranges[1].base == 0x40000000ULL);
+        ASTIA_CHECK(info.pci.ranges[1].size == 0x100000000ULL);
+        ASTIA_CHECK(info.pci.ranges[1].is_64bit);
+        ASTIA_CHECK(info.pci.ranges[1].prefetchable);
     }
 
     ASTIA_TEST(aarch64_fdt_counts_only_psci_cpus) {

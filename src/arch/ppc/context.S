@@ -79,6 +79,13 @@ context_switch:
     lwz %r0, CONTEXT_CR(%r4)
     mtcrf 255, %r0
     lwz %r13, CONTEXT_TLS(%r4)
+    /* A thread switch suspends the outgoing thread's exception chain; the
+     * nesting record is per-CPU, so retire it here - before mtmsr, because
+     * an interrupt after the MSR restore must never see a stale nesting.
+     * The resumed thread's own record was retired when it switched out. */
+    lis %r5, ppc_trap_record@ha
+    li %r0, 0
+    stw %r0, ppc_trap_record@l(%r5)
     lwz %r0, CONTEXT_MSR(%r4)
     mtmsr %r0
     isync

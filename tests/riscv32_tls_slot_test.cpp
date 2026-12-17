@@ -1,3 +1,4 @@
+#include <astia/proc/user_layout_constants.hpp>
 #include <astia/resource_limits.hpp>
 
 #include "../include/arch/riscv32/astia/arch/user_layout.hpp"
@@ -20,10 +21,11 @@ namespace {
 
     constexpr u64 mib = 0x100000;
 
-    // Mirrors include/astia/proc/user_layout.hpp: that header binds the host
-    // arch policy and cannot be included next to the riscv32 one.
-    constexpr u64 tls_reserve = 64 * 1024; // user_dso_tls_reserve
-    constexpr u64 stack_bytes = 8 * mib;   // user_stack_bytes
+    // <astia/proc/user_layout.hpp> binds the host arch policy and cannot be
+    // included next to the riscv32 one - but the arch-independent constants
+    // come from the same shipping header the kernel uses.
+    constexpr u64 tls_reserve = proc::user_dso_tls_reserve;
+    constexpr u64 stack_bytes = proc::user_stack_limit(policy::stack_top);
 
     constexpr u32 slots  = resource_limits::policy::threads_per_process;
     constexpr u64 first  = policy::process_tls_first;

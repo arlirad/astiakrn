@@ -58,8 +58,11 @@ symbol_address() {
 }
 
 vector_address="$(symbol_address __mips_exception_vector)"
-(( 0x${vector_address} == 0x80100180 )) ||
-    port_die "exception vector is at 0x${vector_address}, expected 0x80100180"
+(( 0x${vector_address} == 0x80101180 )) ||
+    port_die "exception vector is at 0x${vector_address}, expected 0x80101180"
+refill_address="$(symbol_address __mips_tlb_refill_vector)"
+(( 0x${refill_address} == 0x80101000 )) ||
+    port_die "TLB refill vector is at 0x${refill_address}, expected 0x80101000"
 
 # The fixed architectural slot after the general vector is 0x80 bytes; the
 # frame body must live outside it so cache-error/IV slots stay intact.
@@ -70,14 +73,14 @@ vector_size="$("$PORT_READELF" -sW "$PORT_IMAGE" |
 (( 0x${vector_size} <= 0x80 )) ||
     port_die "exception vector is 0x${vector_size} bytes, expected <= 0x80"
 handler_address="$(symbol_address __mips_exception_handler)"
-(( 0x${handler_address} >= 0x80100300 )) ||
+(( 0x${handler_address} >= 0x80101300 )) ||
     port_die "exception handler 0x${handler_address} overlaps the fixed vector area"
 
 port_run_qemu
 
 port_require_marker 'ASTIA MIPS MALTA BOOT: EARLY STAGE'
 port_require_pattern '^uart: base=0x[0-9a-f]{8} verified=1$'
-port_require_pattern '^cp0: bev-cleared status=0x[0-9a-f]{8} cause=0x[0-9a-f]{8} ebase=0x80100000$'
+port_require_pattern '^cp0: bev-cleared status=0x[0-9a-f]{8} cause=0x[0-9a-f]{8} ebase=0x80101000$'
 port_require_marker 'ASTIA MIPS MALTA BOOT: TIMER ARMED'
 port_require_marker 'ASTIA MIPS MALTA BOOT: TIMER TICK OK'
 

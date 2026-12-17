@@ -132,6 +132,12 @@ if (ARCH STREQUAL "armv7")
     option(ASTIA_SUN4I_GENERIC
             "Build the generic kernel graph for the Allwinner A10 (link work in progress)"
             OFF)
+    option(ASTIA_SUN4I_LCD
+            "Bring up the A10 LCD scanout on hardware (QEMU's cubieboard has no display)"
+            OFF)
+    option(ASTIA_SUN4I_LCD_RAM
+            "With ASTIA_SUN4I_LCD: skip the DE/TCON registers and render into the reserved RAM buffer, so QEMU can test the console path"
+            OFF)
 
     # The shared arch contract (real page map from the allocator instead of
     # the boot arena) is keyed off ASTIA_ARMV7_GENERIC; the sun4i graph opts
@@ -324,9 +330,80 @@ if (ARCH STREQUAL "i686")
 endif ()
 
 if (ARCH STREQUAL "mips")
+    option(ASTIA_MIPS_GENERIC
+            "Build the generic kernel graph for MIPS (link work in progress)" OFF)
+
     add_subdirectory(arch)
     add_subdirectory(plat/mips-malta)
     add_subdirectory(boot/mips-malta)
+
+    if (NOT ASTIA_MIPS_GENERIC)
+        return()
+    endif ()
+
+    # Generic kernel graph for MIPS32 Malta.  The port keeps the KSEG0
+    # identity map and O32 context; the remaining arch-contract gaps are
+    # filled by src/arch/mips.
+    add_subdirectory(lib)
+    add_subdirectory(hw/serial)
+    add_subdirectory(dbg)
+    add_subdirectory(net)
+    add_subdirectory(io)
+    add_subdirectory(ipc)
+    add_subdirectory(core)
+    add_subdirectory(crypto)
+    add_subdirectory(mm)
+    add_subdirectory(fs)
+    add_subdirectory(proc)
+    add_subdirectory(exec)
+    add_subdirectory(dl)
+    add_subdirectory(sys)
+    add_subdirectory(util)
+    add_subdirectory(hw)
+    add_subdirectory(gfx)
+    add_subdirectory(dev)
+    add_subdirectory(input)
+    add_subdirectory(log)
+    add_subdirectory(initrd)
+    add_subdirectory(mod)
+    add_subdirectory(init)
+    add_subdirectory(acpi)
+
+    set(_astia_kernel_libs
+            -Wl,--whole-archive
+            init
+            net
+            io
+            fs
+            core
+            crypto
+            proc
+            dl
+            sys
+            arch_${ARCH}
+            mm
+            hw
+            gfx
+            dev
+            input
+            log
+            elf
+            initrd
+            mod
+            boot_mips_malta
+            acpi
+            plat_mips_malta
+            util
+            libcore
+            libcore_freestanding
+            dbg
+            -Wl,--no-whole-archive
+    )
+
+    add_executable(astiakrn kmain.cpp)
+    astia_configure_kernel(astiakrn)
+    astia_generate_module_symbols(astiakrn)
+
     return()
 endif ()
 

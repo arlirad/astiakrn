@@ -87,8 +87,9 @@ namespace astia::wifi {
             return false;
         }
 
-        /// Send an EAPOL frame from the AP to a station.
-        virtual bool ap_eapol(const u8* frame, usz length) {
+        /// Send an EAPOL frame from the AP to `address` (a station).
+        virtual bool ap_eapol(const u8* address, const u8* frame, usz length) {
+            (void) address;
             (void) frame;
             (void) length;
 
