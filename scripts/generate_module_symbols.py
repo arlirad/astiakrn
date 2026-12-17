@@ -11,6 +11,7 @@ STB_LOCAL = 0
 STB_GLOBAL = 1
 STB_WEAK = 2
 STV_DEFAULT = 0
+STV_HIDDEN = 2
 SHT_SYMTAB = 2
 SHT_STRTAB = 3
 
@@ -27,10 +28,10 @@ def fail(message):
     raise SystemExit(message)
 
 
-def section_headers(data, header, elf_class):
+def section_headers(data, header, elf_class, order):
     _, _, _, _, _, _, shoff, _, _, _, _, shentsize, shnum, shstrndx = header
     expected = 40 if elf_class == 32 else 64
-    fmt = "<IIIIIIIIII" if elf_class == 32 else "<IIQQQQIIQQ"
+    fmt = order + ("IIIIIIIIII" if elf_class == 32 else "IIQQQQIIQQ")
     if shentsize != expected or shnum == 0 or shstrndx >= shnum:
         fail("invalid section header table")
     end = shoff + shentsize * shnum
@@ -71,7 +72,7 @@ def select_symbol(found, symbol, binding, value):
         fail("conflicting addresses for symbol " + repr(symbol))
 
 
-def symbols(data, sections, elf_class):
+def symbols(data, sections, elf_class, order):
     for index, section in enumerate(sections):
         if section[1] != SHT_SYMTAB:
             continue
@@ -90,10 +91,10 @@ def symbols(data, sections, elf_class):
         for cursor in range(off, off + size, entsize):
             if elf_class == 32:
                 name, value, _, info, other, shndx = struct.unpack_from(
-                    "<IIIBBH", data, cursor)
+                    order + "IIIBBH", data, cursor)
             else:
                 name, info, other, shndx, value, _ = struct.unpack_from(
-                    "<IBBHQQ", data, cursor)
+                    order + "IBBHQQ", data, cursor)
             binding = info >> 4
             visibility = other & 0x3
             if name >= len(raw):
@@ -104,7 +105,14 @@ def symbols(data, sections, elf_class):
             symbol = raw[name:end]
             if shndx == 0 or end == name:
                 continue
-            if binding not in (STB_GLOBAL, STB_WEAK) or visibility != STV_DEFAULT:
+            if binding == STB_LOCAL:
+                # libgcc marks the ARM EABI runtime helpers hidden, which the
+                # linker turns into local hidden symbols; modules still call
+                # them by name (32-bit ARM synthesises __aeabi_* calls).
+                if visibility not in (STV_DEFAULT, STV_HIDDEN) or \
+                        not symbol.startswith(b"__aeabi_"):
+                    continue
+            elif binding not in (STB_GLOBAL, STB_WEAK) or visibility != STV_DEFAULT:
                 if symbol not in RUNTIME_HELPERS:
                     continue
             select_symbol(found, symbol, binding, value)
@@ -118,19 +126,21 @@ def main():
     path = sys.argv[1]
     with open(path, "rb") as stream:
         data = bytearray(stream.read())
-    if len(data) < 52 or data[:4] != b"\x7fELF" or data[5] != 1:
-        fail("not a little-endian ELF image")
+    if len(data) < 52 or data[:4] != b"\x7fELF" or data[5] not in (1, 2):
+        fail("not an ELF image")
+    # The kernel may be big-endian (ppc); the ELF structures follow EI_DATA.
+    order = ">" if data[5] == 2 else "<"
     if data[4] == 1:
         elf_class = 32
-        header = struct.unpack_from("<16sHHIIIIIHHHHHH", data, 0)
+        header = struct.unpack_from(order + "16sHHIIIIIHHHHHH", data, 0)
     elif data[4] == 2:
         elf_class = 64
         if len(data) < 64:
             fail("truncated ELF header")
-        header = struct.unpack_from("<16sHHIQQQIHHHHHH", data, 0)
+        header = struct.unpack_from(order + "16sHHIQQQIHHHHHH", data, 0)
     else:
         fail("unsupported ELF class")
-    sections, shstrndx = section_headers(data, header, elf_class)
+    sections, shstrndx = section_headers(data, header, elf_class, order)
     table_index = next((i for i in range(len(sections))
                         if section_name(data, sections, shstrndx, i) == ".kernel_symbols"),
                        None)
@@ -141,13 +151,16 @@ def main():
     if section_offset + section_size > len(data):
         fail("truncated .kernel_symbols section")
 
-    entries = symbols(data, sections, elf_class)
+    entries = symbols(data, sections, elf_class, order)
     names = bytearray()
     encoded_entries = bytearray()
     for name, address in entries:
         name_offset = len(names)
         names.extend(name)
         names.append(0)
+        # The module ABI table is little-endian by definition: the kernel
+        # reader (src/mod/exports.cpp) assembles each field LE regardless of
+        # the kernel's own byte order.
         encoded_entries.extend(struct.pack("<QI", address, name_offset))
         encoded_entries.extend(b"\0\0\0\0")
     strings_offset = HEADER_SIZE + len(encoded_entries)

@@ -61,6 +61,7 @@ UNSUPPORTED_FILES = {
     "src/gfx/aarch64_stub.cpp",
     "src/gfx/armv7_stub.cpp",
     "src/gfx/i686_stub.cpp",
+    "src/gfx/ppc_stub.cpp",
     "src/gfx/ppc64_stub.cpp",
     "tests/frame_allocator_32_test.cpp",
     "src/test/selftest_aarch64.cpp",
