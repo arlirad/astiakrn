@@ -1,6 +1,7 @@
 #include "context.hpp"
 
 #include <astia/arch/context.hpp>
+#include <astia/arch/exception_frame.hpp>
 #include <astia/arch/syscall_image.hpp>
 
 namespace astia::arch {
@@ -11,10 +12,24 @@ namespace astia::arch {
 
         constexpr u32 entry_index     = 0; // r4
         constexpr u32 argument_index  = 1; // r5
-        constexpr u32 fs_base_index   = 2; // r6
         constexpr u32 argument0_index = 3; // r7
         constexpr u32 argument1_index = 4; // r8
         constexpr u32 link_index      = 9; // restored into pc
+
+        // Forked user context, from the restored stack pointer: the switch
+        // frame, the banked user sp/lr, then the exception frame the fork
+        // trampoline pops on its way back to user mode.
+        constexpr u32 fork_user_sp_index     = frame_words;
+        constexpr u32 fork_user_lr_index     = frame_words + 1;
+        constexpr u32 fork_frame_word_offset = frame_words + 2;
+        constexpr u32 fork_frame_words =
+            fork_frame_word_offset + armv7::exception_frame_size / sizeof(u32);
+
+        static_assert(sizeof(context) == 2 * sizeof(u32));
+        static_assert(__builtin_offsetof(context, sp) == 0);
+        static_assert(__builtin_offsetof(context, tpidr) == sizeof(u32));
+        static_assert(fork_frame_words * sizeof(u32) ==
+                      (frame_words + 2) * sizeof(u32) + armv7::exception_frame_size);
 
         constexpr u32 context_pool_size = 8;
 
@@ -120,9 +135,10 @@ namespace astia::arch {
                            entry, user_stack_top))
             return false;
 
+        value->tpidr = static_cast<u32>(fs_base);
+
         u32* frame = frame_of(value);
 
-        frame[fs_base_index]   = static_cast<u32>(fs_base);
         frame[argument0_index] = static_cast<u32>(argument0);
         frame[argument1_index] = static_cast<u32>(argument1);
 
@@ -130,17 +146,61 @@ namespace astia::arch {
     }
 
     void context_set_fs_base(context* value, u64 fs_base) {
-        u32* frame = frame_of(value);
-        if (frame == nullptr)
-            return;
+        const u32 tpidr = static_cast<u32>(fs_base);
 
-        frame[fs_base_index] = static_cast<u32>(fs_base);
+        if (value != nullptr)
+            value->tpidr = tpidr;
+
+        // The syscall return path (execve) resumes the caller's saved
+        // exception frame directly, so the live register must change too.
+        __asm__ volatile("mcr p15, 0, %0, c13, c0, 3" : : "r"(tpidr) : "memory");
     }
 
-    bool context_prepare_fork(context*, u64, const user_context*) {
-        // The fork trampoline (restore the image, RFEIA to user) is the next
-        // step; fork reports failure until it exists.
-        return false;
+    bool context_prepare_fork(context* value, u64 kernel_stack_top,
+                              const user_context* image) {
+        if (value == nullptr || image == nullptr ||
+            kernel_stack_top < fork_frame_words * sizeof(u32) ||
+            (kernel_stack_top & 7u) != 0)
+            return false;
+
+        const auto& in = *static_cast<const user_image*>(image->data());
+
+        auto* words =
+            reinterpret_cast<u32*>(static_cast<usz>(kernel_stack_top)) - fork_frame_words;
+
+        for (u32 index = 0; index < fork_frame_words; ++index) {
+            words[index] = 0;
+        }
+
+        words[link_index] = static_cast<u32>(
+            reinterpret_cast<usz>(&armv7::armv7_context_user_fork_bootstrap));
+
+        words[fork_user_sp_index] = in.sp;
+        words[fork_user_lr_index] = in.lr;
+
+        auto& frame =
+            *reinterpret_cast<armv7::exception_frame*>(words + fork_frame_word_offset);
+
+        frame.r[0] = 0; // the child's fork() returns 0
+
+        for (u32 index = 1; index < 7; ++index) {
+            frame.r[index] = in.r[index];
+        }
+
+        for (u32 index = 0; index < 7; ++index) {
+            frame.r[4 + index] = in.callee[index];
+        }
+
+        frame.r[11] = in.fp;
+        frame.r[12] = 0;
+        frame.lr    = in.lr;
+        frame.pc    = in.pc;
+        frame.cpsr  = in.cpsr;
+
+        value->sp    = static_cast<u32>(reinterpret_cast<usz>(words));
+        value->tpidr = in.tpidr;
+
+        return true;
     }
 
     extern "C" void context_switch(context* old_context, const context* next_context) {
