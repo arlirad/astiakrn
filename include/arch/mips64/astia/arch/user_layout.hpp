@@ -22,9 +22,15 @@ namespace astia::arch::mips64 {
         inline static constexpr u64 tls_base           = 0x77000000ull;
         inline static constexpr u64 process_tls_first  = 0x76000000ull;
         inline static constexpr u64 process_tls_stride = 0x00100000ull;
-        inline static constexpr u64 ring_base          = 0x60000000ull;
-        inline static constexpr u64 ring_slot_span     = 0x00010000ull;
-        inline static constexpr u64 tls_tcb_headroom   = 256;
+        /// Stable window for the dynamic loader and its shared objects:
+        /// above the TLS arena and below the mmap area.  Values are a first
+        /// proposal for the astiadl N64 lane and can be tightened once its
+        /// requirements are final.
+        inline static constexpr u64 dynamic_image_first = 0x78000000ull;
+        inline static constexpr u64 dynamic_image_last  = 0x7f000000ull;
+        inline static constexpr u64 ring_base           = 0x60000000ull;
+        inline static constexpr u64 ring_slot_span      = 0x00010000ull;
+        inline static constexpr u64 tls_tcb_headroom    = 256;
 
         /// USEG has no sign extension: every address below the 2 GiB limit is
         /// canonical.
@@ -32,6 +38,11 @@ namespace astia::arch::mips64 {
             return address < address_limit;
         }
     };
+
+    static_assert(user_layout_policy::tls_base < user_layout_policy::dynamic_image_first);
+    static_assert(user_layout_policy::dynamic_image_first <
+                  user_layout_policy::dynamic_image_last);
+    static_assert(user_layout_policy::dynamic_image_last <= user_layout_policy::mmap_top);
 } // namespace astia::arch::mips64
 
 namespace astia::arch {
