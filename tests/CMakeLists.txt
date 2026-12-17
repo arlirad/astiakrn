@@ -1778,6 +1778,13 @@ astia_add_arena_test(astia_page_map_test
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/x86_64/mm/layout.cpp
         ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
 )
+# The 32-bit x86 page_map, compiled for the host with ASTIA_HOST_TEST.
+astia_add_arena_test(astia_i686_page_map_test
+        page_map_i686_test.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/i686/mm/page_map.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/i686/mm/layout.cpp
+        ${ASTIA_KERNEL_SOURCE_DIR}/src/mm/frame/allocator.cpp
+)
 # Manual page-map benchmark; disabled in CTest, run directly with setarch -R.
 astia_add_arena_test(astia_page_map_bench
         page_map_bench.cpp
