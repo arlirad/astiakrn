@@ -85,10 +85,11 @@ astia_riscv64_user_start:
     mv sp, s1
     li t0, 0x102            /* SIE | SPP */
     csrc sstatus, t0
-    li t0, 0x6000           /* FS = Initial: U-mode may use FP */
+    /* FP is scoped out of this PR: U-mode runs with FS=Off, so an FP
+       instruction traps instead of observing another thread's state.
+       The FP-ownership follow-up re-enables it per thread. */
+    li t0, 0x6000
     csrc sstatus, t0
-    li t0, 0x2000
-    csrs sstatus, t0
     li t0, 0x20             /* SPIE: interrupts open in U-mode */
     csrs sstatus, t0
     sret
@@ -113,6 +114,10 @@ astia_riscv64_user_fork_bootstrap:
 
     ld t1, 64(t0)
     li t2, ~0x2
+    and t1, t1, t2
+    /* FP is scoped out: never let the parent image enable it in the child. */
+    li t2, 0x6000
+    not t2, t2
     and t1, t1, t2
     csrw sstatus, t1
 
