@@ -155,9 +155,12 @@ at PIL 15 so the normal WIM spill/fill service the C call chain, and it has a
 Open issues, in order:
 
 1. The trap entry stores its frame on the kernel stack from a user trap, and
-   the active process address space faults on that kernel `.bss` page; kernel
-   mappings in user address spaces need to be audited (shared with MIPS and
-   AArch64 address-space work).
+   the active process address space faults on that kernel `.bss` page.  The
+   fix the other ports converged on: kernel stacks must live in the shared
+   kernel half of every address space (the part `page_map::create(parent)`
+   clones), not in a per-process page, so any user trap entry can store its
+   frame.  Shared with MIPS and AArch64 address-space work - no SPARC
+   workaround.
 2. The return state must be reconstructed from a static frame right before
    RETT after re-adopting the ring, with the user PSR (S=1, PS=0) written
    back; do not reserve the trap window in WIM.
