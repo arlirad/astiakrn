@@ -1,7 +1,9 @@
+#include <astia/arch/exception_frame.hpp>
 #include <astia/common.hpp>
 
 #include "board.hpp"
 #include "pl011.hpp"
+#include "syscall_entry.hpp"
 
 namespace {
     using namespace astia::plat::armv7_virt;
@@ -76,16 +78,15 @@ extern "C" void armv7_exception_report(astia::u32 kind, astia::u32 address) {
 }
 
 // Runs on the supervisor stack with the interrupted context saved at `frame`:
-// r0-r12, lr, the captured user sp/lr, then the SRSDB pair (the interrupted pc
-// and cpsr).  The vector stub returns through RFEIA after this function
-// returns.
-extern "C" void armv7_svc_dispatch(astia::u32* frame) {
+// r0-r12, the banked lr, then the SRSDB pair (the interrupted pc and cpsr).
+// The vector stub returns through RFEIA after this function returns.
+extern "C" void armv7_svc_dispatch(astia::arch::armv7::exception_frame* frame) {
     // The console is already initialized by the boot entry; re-initializing
     // here disables the UART mid-stream and drops pending output.
     astia::plat::armv7_virt::pl011_uart console{astia::plat::armv7_virt::pl011_base};
 
-    const astia::u32 return_address = frame[14];
-    const astia::u32 saved_spsr     = frame[15];
+    const astia::u32 return_address = frame->pc;
+    const astia::u32 saved_spsr     = frame->cpsr;
 
     // The SVC immediate lives in the low 24 bits of the calling instruction.
     const auto* instruction    = reinterpret_cast<const astia::u32*>(return_address - 4);
@@ -93,7 +94,12 @@ extern "C" void armv7_svc_dispatch(astia::u32* frame) {
 
     // USR mode CPSR: an unprivileged caller.  Its SVCs are syscalls and the
     // stub returns to it through RFEIA unless the handler stops the stage.
+    // The generic kernel dispatches them through the astia::sys path; the
+    // bring-up image has no sys graph and keeps the proof below.
     if ((saved_spsr & 0x1fu) == 0x10u) {
+        if (astia::arch::armv7::handle_user_svc(*frame))
+            return;
+
         if (immediate == 4) {
             console.write_line("user: exit");
             console.write_line("ASTIA ARMV7 VIRT BOOT: USER MODE OK");
