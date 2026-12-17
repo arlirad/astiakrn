@@ -9,7 +9,14 @@ if (ARCH STREQUAL "sparc64")
     )
 
     if (ASTIA_SPARC64_GENERIC)
-        target_sources(arch_sparc64 PRIVATE port.cpp page_map.cpp platform_support.cpp interrupts.cpp)
+        target_sources(arch_sparc64 PRIVATE
+                context.S
+                context.cpp
+                interrupts.cpp
+                page_map.cpp
+                platform_support.cpp
+                port.cpp
+                signal.cpp)
     endif ()
 
     target_include_directories(arch_sparc64 PUBLIC

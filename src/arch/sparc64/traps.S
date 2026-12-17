@@ -252,6 +252,11 @@ fill_handler:
     .globl astia_sparc64_adopt_windows
 astia_sparc64_adopt_windows:
     flushw
+    retl
+    nop
+
+    .globl astia_sparc64_reset_window_state
+astia_sparc64_reset_window_state:
     wrpr  %g0, 0, %otherwin
     wrpr  %g0, 0, %wstate
     retl

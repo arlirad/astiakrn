@@ -11,6 +11,7 @@ extern "C" char       astia_sparc64_trap_table[];
 extern "C" char       astia_sparc64_miss_handlers_start[];
 extern "C" char       astia_sparc64_miss_handlers_end[];
 extern "C" void       astia_sparc64_adopt_windows();
+extern "C" void       astia_sparc64_reset_window_state();
 extern "C" char       early_stack_bottom[];
 extern "C" char       early_stack_top[];
 extern "C" char       trap_stack_bottom[];
@@ -184,16 +185,18 @@ extern "C" void astia_sparc64_early_main() {
 
     firmware_tba = read_tba();
 
+    // Spill the firmware's windows while its own handlers are still active:
+    // during adoption every window is written to its own stack, and only the
+    // firmware can translate its stack pages.
+    astia_sparc64_adopt_windows();
+
     install_trap_table();
+    astia_sparc64_reset_window_state();
 
     serial::write("traps: tba=");
     serial::write_hex(read_tba(), 16);
     serial::write_line("");
     serial::write_line("ASTIA SPARC64 SUN4U BRINGUP: TRAP TABLE");
-
-    // The port's window handlers are active now: spill every firmware window
-    // to its own stack and leave the canonical window state.
-    astia_sparc64_adopt_windows();
 
     // Lock the trap path (table, handlers, trap stack, frame and dispatcher)
     // in the TLB while the firmware MMU still translates: a fault path must
