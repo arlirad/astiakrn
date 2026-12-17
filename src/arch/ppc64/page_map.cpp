@@ -156,36 +156,49 @@ namespace astia::arch {
         /// Install `value`'s SLB entry; false when no valid index is left, so
         /// callers that need the mapping now can fail instead of pretending.
         bool install_slb_entry(root_table& root, segment& value) {
-            u32 index = 0;
+            bool fresh = false;
+            u32  index = 0;
 
             if (root.kernel) {
                 index = slb_index_base + segment_index(root, value);
             }
-            else {
-                if (value.slb_index == 0) {
-                    if (root.next_user_slb < user_slb_floor)
-                        return false;
-
-                    value.slb_index = root.next_user_slb--;
-                }
-
+            else if (value.slb_index != 0) {
                 index = value.slb_index;
             }
+            else {
+                if (root.next_user_slb < user_slb_floor)
+                    return false;
 
+                index = root.next_user_slb;
+                fresh = true;
+            }
+
+            // Check the candidate before committing it: a rejected index must
+            // not consume a user slot.
             if (index >= 64)
                 return false;
 
-            if (value.slb_installed && slb_entry_matches(index, value.esid, value.vsid))
-                return true;
+            if (!(value.slb_installed &&
+                  slb_entry_matches(index, value.esid, value.vsid))) {
+                // Kernel segments are supervisor-only (Kp is the key the
+                // kernel runs with); user segments must also be reachable
+                // while the kernel copies to/from user memory, so they carry
+                // Ks and Kp.
+                const u64 vsid_data = (value.vsid << 12) | (root.kernel ? 0x400 : 0xC00);
+                const u64 esid_data = (value.esid & segment_mask) | 0x08000000 | index;
 
-            // Kernel segments are supervisor-only (Kp is the key the kernel
-            // runs with); user segments must also be reachable while the
-            // kernel copies to/from user memory, so they carry Ks and Kp.
-            const u64 vsid_data = (value.vsid << 12) | (root.kernel ? 0x400 : 0xC00);
-            const u64 esid_data = (value.esid & segment_mask) | 0x08000000 | index;
+                asm volatile("slbmte %0, %1"
+                             :
+                             : "r"(vsid_data), "r"(esid_data)
+                             : "memory");
+                asm volatile("isync" : : : "memory");
+            }
 
-            asm volatile("slbmte %0, %1" : : "r"(vsid_data), "r"(esid_data) : "memory");
-            asm volatile("isync" : : : "memory");
+            if (fresh) {
+                value.slb_index = index;
+
+                --root.next_user_slb;
+            }
 
             value.slb_installed = true;
 
@@ -715,7 +728,11 @@ namespace astia::arch {
                 find_segment(*kernel_root, value.esid) != nullptr)
                 continue;
 
-            (void) install_slb_entry(root, value);
+            if (!install_slb_entry(root, value)) {
+                // The segment stays unreachable in this address space; record
+                // it while the failure is still attributable.
+                last_hash_status = 0xffff0005;
+            }
         }
 
         asm volatile("isync" : : : "memory");
