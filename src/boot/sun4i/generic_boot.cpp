@@ -11,6 +11,7 @@
 #include "board.hpp"
 #include "cpu.hpp"
 #include "sun4i_ccu.hpp"
+#include "sun4i_display.hpp"
 #include "sun4i_intc.hpp"
 #include "sun4i_timer.hpp"
 #include "sun4i_uart.hpp"
@@ -66,6 +67,9 @@ namespace astia::boot::armv7::sun4i {
         struct boot_state {
             boot_info              parsed{};
             astia::boot::boot_info generic{};
+#if ASTIA_SUN4I_LCD
+            astia::u64 framebuffer = 0;
+#endif
         };
 
         boot_state& state() {
@@ -88,7 +92,7 @@ namespace astia::boot::armv7::sun4i {
     }
 
     void publish_handoff(const boot_info& parsed, astia::u64 dtb_base) {
-        boot_state& st = state();
+        auto& st = astia::boot::armv7::sun4i::state();
 
         st.parsed  = parsed;
         st.generic = {};
@@ -139,6 +143,57 @@ namespace astia::boot::armv7::sun4i {
             st.generic.initrd.paddr = parsed.initrd.base;
             st.generic.initrd.size  = parsed.initrd.size;
         }
+
+#if ASTIA_SUN4I_LCD
+        // Reserve the LCD scanout inside the last DRAM region.  The display
+        // engine reads it in place, and the frame allocator reserves the
+        // published framebuffer extent (pitch * height), which is exactly
+        // framebuffer_bytes, so the two must stay the same number.
+        constexpr astia::u64 scanout_bytes =
+            astia::plat::sun4i::display::framebuffer_bytes;
+        constexpr astia::u64 scanout_alignment =
+            astia::plat::sun4i::display::framebuffer_alignment;
+
+        const address_range last =
+            parsed.memory_count != 0
+                ? parsed.memory[parsed.memory_count - 1]
+                : address_range{astia::plat::sun4i::ram_base,
+                                astia::plat::sun4i::qemu_default_ram};
+
+        if (last.size >= scanout_bytes) {
+            astia::u64 candidate = astia::align_down(
+                last.base + last.size - scanout_bytes, scanout_alignment);
+
+            // Never place the scanout over the initrd or the device tree.
+            for (u32 guard = 0; guard < 8; ++guard) {
+                const bool initrd_clash =
+                    parsed.initrd.size != 0 &&
+                    candidate < parsed.initrd.base + parsed.initrd.size &&
+                    parsed.initrd.base < candidate + scanout_bytes;
+                const bool dtb_clash = parsed.dtb_size != 0 &&
+                                       candidate < dtb_base + parsed.dtb_size &&
+                                       dtb_base < candidate + scanout_bytes;
+
+                if (!initrd_clash && !dtb_clash)
+                    break;
+
+                if (candidate < last.base + scanout_bytes) {
+                    candidate = 0;
+
+                    break;
+                }
+
+                candidate -= scanout_bytes;
+            }
+
+            if (candidate != 0) {
+                st.framebuffer = candidate;
+
+                (void) st.generic.memory.try_add(candidate, scanout_bytes,
+                                                 astia::mm::memory_type::reserved);
+            }
+        }
+#endif
     }
 } // namespace astia::boot::armv7::sun4i
 
@@ -201,6 +256,38 @@ astia_armv7_early_main(astia::u32 dtb_hint, astia::u32 machine_id, astia::u32 en
     console.write(" uart-lsr=0x");
     console.write_hex(console.read_flags(), 8);
     console.write_line("");
+
+#if ASTIA_SUN4I_LCD
+    // Bring up the panel scanout now that the device window is mapped.
+    {
+        auto& st = astia::boot::armv7::sun4i::state();
+
+        bool scanout = st.framebuffer != 0;
+
+#if !ASTIA_SUN4I_LCD_RAM
+        if (scanout)
+            scanout = astia::plat::sun4i::display::initialize(
+                st.framebuffer, astia::plat::sun4i::display::framebuffer_bytes);
+#endif
+
+        if (scanout) {
+            st.generic.framebuffer.physical_address = st.framebuffer;
+            st.generic.framebuffer.width  = astia::plat::sun4i::display::panel.width;
+            st.generic.framebuffer.height = astia::plat::sun4i::display::panel.height;
+            st.generic.framebuffer.pitch  = astia::plat::sun4i::display::pitch_bytes;
+            st.generic.framebuffer.pixel_format =
+                astia::boot::framebuffer_pixel_format::bgrx8888;
+
+            console.write("lcd: fb=0x");
+            console.write_hex(static_cast<astia::u32>(st.framebuffer), 8);
+            console.write(" mode=");
+            console.write_hex(astia::plat::sun4i::display::panel.width, 4);
+            console.write("x");
+            console.write_hex(astia::plat::sun4i::display::panel.height, 4);
+            console.write_line("");
+        }
+    }
+#endif
 
     astia::arch::armv7::cpu::install_vector_base(__vector_table);
 

@@ -3,6 +3,7 @@ add_library(arch_armv7 STATIC
         vector.S
         usermode.S
         context.S
+        cache.cpp
         context.cpp
         freestanding.cpp
         generic_support.cpp
