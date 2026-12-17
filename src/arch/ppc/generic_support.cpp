@@ -230,7 +230,7 @@ namespace astia::arch {
         out.image.srr1   = image.raw_.srr1;
         out.image.sp     = image.raw_.sp;
 
-        for (u32 index = 0; index < 10; ++index) {
+        for (u32 index = 0; index < 18; ++index) {
             out.image.callee[index] = image.raw_.callee[index];
         }
 
@@ -299,7 +299,7 @@ namespace astia::arch {
         out.srr1 = static_cast<u32>(srr1);
         out.sp   = static_cast<u32>(sp);
 
-        for (u32 index = 0; index < 10; ++index) {
+        for (u32 index = 0; index < 18; ++index) {
             out.callee[index] = static_cast<u32>(callee[index]);
         }
 
@@ -327,7 +327,7 @@ namespace astia::arch {
                                                   : static_cast<u64>(result);
         }
 
-        for (u32 index = 0; index < 10; ++index) {
+        for (u32 index = 0; index < 18; ++index) {
             callee[index] = image.raw_.callee[index];
         }
 
@@ -353,12 +353,13 @@ namespace astia::arch {
         u32 cr;
         u32 lr;
         u32 args[6];    ///< r3..r8.
-        u32 callee[10]; ///< r14..r23.
+        u32 callee[18]; ///< r14..r31.
         u32 ctr;
-        u32 gpr13; ///< ppc32 thread pointer (TLS).
+        u32 gpr13;  ///< ppc32 thread pointer (TLS).
+        u32 pad[2]; ///< Keeps the frame 16-byte aligned.
     };
 
-    static_assert(sizeof(ppc_syscall_frame) == 104);
+    static_assert(sizeof(ppc_syscall_frame) == 144);
     static_assert(__builtin_offsetof(ppc_syscall_frame, sp) == 8);
     static_assert(__builtin_offsetof(ppc_syscall_frame, nr) == 12);
     static_assert(__builtin_offsetof(ppc_syscall_frame, srr0) == 16);
@@ -367,8 +368,8 @@ namespace astia::arch {
     static_assert(__builtin_offsetof(ppc_syscall_frame, lr) == 28);
     static_assert(__builtin_offsetof(ppc_syscall_frame, args) == 32);
     static_assert(__builtin_offsetof(ppc_syscall_frame, callee) == 56);
-    static_assert(__builtin_offsetof(ppc_syscall_frame, ctr) == 96);
-    static_assert(__builtin_offsetof(ppc_syscall_frame, gpr13) == 100);
+    static_assert(__builtin_offsetof(ppc_syscall_frame, ctr) == 128);
+    static_assert(__builtin_offsetof(ppc_syscall_frame, gpr13) == 132);
 
     extern "C" i64 astia_syscall_dispatch(u64 nr, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4,
                                           u64 a5, syscall_return* image)
@@ -381,10 +382,12 @@ namespace astia::arch {
 
         u64 args[6]    = {frame->args[0], frame->args[1], frame->args[2],
                           frame->args[3], frame->args[4], frame->args[5]};
-        u64 callee[10] = {frame->callee[0], frame->callee[1], frame->callee[2],
-                          frame->callee[3], frame->callee[4], frame->callee[5],
-                          frame->callee[6], frame->callee[7], frame->callee[8],
-                          frame->callee[9]};
+        u64 callee[18] = {frame->callee[0],  frame->callee[1],  frame->callee[2],
+                          frame->callee[3],  frame->callee[4],  frame->callee[5],
+                          frame->callee[6],  frame->callee[7],  frame->callee[8],
+                          frame->callee[9],  frame->callee[10], frame->callee[11],
+                          frame->callee[12], frame->callee[13], frame->callee[14],
+                          frame->callee[15], frame->callee[16], frame->callee[17]};
 
         u64 srr0 = frame->srr0;
         u64 srr1 = frame->srr1;
@@ -413,7 +416,7 @@ namespace astia::arch {
             frame->args[index] = static_cast<u32>(args[index]);
         }
 
-        for (u32 index = 0; index < 10; ++index) {
+        for (u32 index = 0; index < 18; ++index) {
             frame->callee[index] = static_cast<u32>(callee[index]);
         }
 
