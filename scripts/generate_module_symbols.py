@@ -18,14 +18,14 @@ def fail(message):
     raise SystemExit(message)
 
 
-def section_headers(data, header):
+def section_headers(data, header, endian):
     _, _, _, _, _, _, shoff, _, _, _, _, shentsize, shnum, shstrndx = header
     if shentsize != 64 or shnum == 0 or shstrndx >= shnum:
         fail("invalid section header table")
     end = shoff + shentsize * shnum
     if end > len(data):
         fail("truncated section header table")
-    return [struct.unpack_from("<IIQQQQIIQQ", data, shoff + i * shentsize)
+    return [struct.unpack_from(endian + "IIQQQQIIQQ", data, shoff + i * shentsize)
             for i in range(shnum)], shstrndx
 
 
@@ -60,7 +60,7 @@ def select_symbol(found, symbol, binding, value):
         fail("conflicting addresses for symbol " + repr(symbol))
 
 
-def symbols(data, sections):
+def symbols(data, sections, endian):
     for index, section in enumerate(sections):
         if section[1] != SHT_SYMTAB:
             continue
@@ -77,7 +77,7 @@ def symbols(data, sections):
         found = {}
         for cursor in range(off, off + size, entsize):
             name, info, other, shndx, value, _ = struct.unpack_from(
-                "<IBBHQQ", data, cursor)
+                endian + "IBBHQQ", data, cursor)
             binding = info >> 4
             visibility = other & 0x3
             if name >= len(raw):
@@ -102,10 +102,12 @@ def main():
     path = sys.argv[1]
     with open(path, "rb") as stream:
         data = bytearray(stream.read())
-    if len(data) < 64 or data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
-        fail("not an ELF64 little-endian image")
-    header = struct.unpack_from("<16sHHIQQQIHHHHHH", data, 0)
-    sections, shstrndx = section_headers(data, header)
+    # EI_DATA: 1 = little, 2 = big.  The MIPS ports produce big-endian ELF64.
+    if len(data) < 64 or data[:4] != b"\x7fELF" or data[4] != 2 or data[5] not in (1, 2):
+        fail("not an ELF64 image")
+    endian = "<" if data[5] == 1 else ">"
+    header = struct.unpack_from(endian + "16sHHIQQQIHHHHHH", data, 0)
+    sections, shstrndx = section_headers(data, header, endian)
     table_index = next((i for i in range(len(sections))
                         if section_name(data, sections, shstrndx, i) == ".kernel_symbols"),
                        None)
@@ -116,7 +118,9 @@ def main():
     if section_offset + section_size > len(data):
         fail("truncated .kernel_symbols section")
 
-    entries = symbols(data, sections)
+    entries = symbols(data, sections, endian)
+    # The table read by astia::mod::resolve is deliberately little-endian on
+    # every port, so the payload stays "<" regardless of the ELF byte order.
     names = bytearray()
     encoded_entries = bytearray()
     for name, address in entries:

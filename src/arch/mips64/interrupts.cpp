@@ -26,6 +26,16 @@ namespace astia::arch {
         void*              line_guard_contexts[irq_lines]{};
     } // namespace
 
+    bool register_irq_handler(u8 irq, irq_handler handler) {
+        if (irq >= irq_lines || handler == nullptr || line_handlers[irq] != nullptr)
+            return false;
+
+        line_handlers[irq] = handler;
+        lines[irq].claimed = true;
+
+        return true;
+    }
+
     bool register_irq_handler(u8 irq, irq_handler handler, irq_callback_enter enter,
                               irq_callback_leave leave, void* context) {
         if (irq >= irq_lines || handler == nullptr || enter == nullptr ||

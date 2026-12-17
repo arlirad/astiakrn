@@ -72,7 +72,9 @@ __vector_table:
     b       mips64_exception_general
     nop
 
-    .text
+    /* The entry code stays in .vectors: the branches above are PC-relative
+       with a 128 KiB range, and the generic kernel image grows well past
+       that.  The page has room after the table. */
     .type   mips64_exception_general, @function
 mips64_exception_general:
     dla     $26, mips64_exception_frame          /* k0 */
