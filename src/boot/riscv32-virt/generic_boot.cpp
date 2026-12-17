@@ -339,6 +339,8 @@ extern "C" void riscv32_trap_dispatch(astia::u32 cause, astia::u32 epc, astia::u
     if (cause == 8) {
         astia::arch::syscall_return image{};
 
+        astia::arch::riscv32_syscall_capture(image, frame);
+
         const astia::i64 result =
             astia_syscall_dispatch(frame[17], frame[10], frame[11], frame[12], frame[13],
                                    frame[14], frame[15], &image);
