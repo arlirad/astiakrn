@@ -56,6 +56,20 @@ int main() {
         check(command[index] == 0, "MCC reserved tail is zero");
     }
 
+    build_dqa_enable_cmd(0, command);
+    check(command[0] == 0 && command[1] == 0 && command[2] == 0 && command[3] == 0,
+          "DQA enable names the command queue");
+
+    build_scd_queue_cfg_cmd(0x7, 0x2, 0x3, 0x9, 0x1, 0x0, 0x7, 0x40, 0x1234, command);
+    check(command[0] == 0x7 && command[1] == 0x2 && command[2] == 0x3 &&
+              command[3] == 0x9,
+          "SCD queue cfg ids");
+    check(command[4] == 0x1 && command[5] == 0x0 && command[6] == 0x7 &&
+              command[7] == 0x40,
+          "SCD queue cfg action and fifo");
+    check(command[8] == 0x34 && command[9] == 0x12, "SCD queue cfg ssn is little endian");
+    check(command[10] == 0 && command[11] == 0, "SCD queue cfg reserved is zero");
+
     if (failures != 0) {
         std::printf("%d failure(s)\n", failures);
 
