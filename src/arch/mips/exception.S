@@ -53,20 +53,22 @@ __mips_exception_vector:
 .type __mips_exception_handler, @function
 __mips_exception_handler:
     /* Reentrancy: a nested exception (kernel code already running with EXL
-       or on a kernel stack) must keep the interrupted $sp, or it overwrites
-       the outer frame.  Only a user-mode exception whose $sp is still in USEG
-       switches stacks.  KSU can still name the user context during a nested
-       exception, so also check the stack address.  User exceptions run on
-       the current thread's 64 KiB kernel stack; early boot (no thread yet)
-       falls back to the dedicated exception stack. */
+       set) must keep the interrupted $sp, or it overwrites the outer frame.
+       Only a first-level exception taken from user code switches stacks, and
+       the origin is decided by EPC: user code runs below 0x80000000, kernel
+       code above it.  KSU can still name the user context during a nested
+       exception, so it is combined with the EPC check.  $sp itself is
+       user-controlled until the switch and is never trusted to decide.
+       User exceptions run on the current thread's 64 KiB kernel stack; early
+       boot (no thread yet) falls back to the dedicated exception stack. */
     move $k1, $sp
     mfc0 $k0, $12, 0
     andi $k0, $k0, 0x18
     beqz $k0, 8f
     nop
-    lui $k0, 0x8000
-    sltu $k0, $k1, $k0
-    beqz $k0, 8f
+    mfc0 $k0, $14, 0
+    srl $k0, $k0, 31
+    bnez $k0, 8f
     nop
     lui $k0, %hi(astia_mips_kernel_stack_top)
     lw $k0, %lo(astia_mips_kernel_stack_top)($k0)

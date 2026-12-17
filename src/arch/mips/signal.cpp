@@ -28,16 +28,34 @@ namespace astia::arch {
 
         auto& out = *static_cast<mips_signal_context*>(storage);
 
+        const auto& in = image.raw_;
+
         out           = mips_signal_context{};
         out.mode      = static_cast<u64>(return_mode::ordinary);
         out.v0        = static_cast<u64>(result);
         out.v1        = image.mode() == return_mode::ordinary ? 0 : 1;
-        out.a0        = 0;
-        out.a1        = 0;
-        out.a2        = 0;
-        out.a3        = 0;
-        out.arg4      = 0;
-        out.arg5      = 0;
+        out.a0        = in.a0;
+        out.a1        = in.a1;
+        out.a2        = in.a2;
+        out.a3        = in.a3;
+        out.arg4      = in.arg4;
+        out.arg5      = in.arg5;
+        out.epc       = in.epc;
+        out.status    = in.status;
+        out.sp        = in.sp;
+        out.callee[0] = in.callee[0];
+        out.callee[1] = in.callee[1];
+        out.callee[2] = in.callee[2];
+        out.callee[3] = in.callee[3];
+        out.callee[4] = in.callee[4];
+        out.callee[5] = in.callee[5];
+        out.callee[6] = in.callee[6];
+        out.callee[7] = in.callee[7];
+        out.fp        = in.fp;
+        out.ra        = in.ra;
+        out.gp        = in.gp;
+        out.hi        = in.hi;
+        out.lo        = in.lo;
         out.blocked   = blocked;
         out.flags     = alt_stack ? signal_context_alt_stack : 0;
         out.fault_epc = 0;

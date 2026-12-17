@@ -697,6 +697,10 @@ namespace astia::arch {
         auto& in = *reinterpret_cast<user_image*>(&image);
 
         args[0] = static_cast<u64>(result);
+        args[1] = in.a0;
+        args[2] = in.a1;
+        args[3] = in.a2;
+        args[4] = in.a3;
         epc     = in.epc;
         status  = in.status;
         sp      = in.sp;

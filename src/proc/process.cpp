@@ -536,8 +536,14 @@ namespace astia::proc {
             u64 at = cursor;
 
             auto write_word = [&](u64 address, u64 value) {
-                if constexpr (word_bytes == sizeof(u32))
-                    return write_user(owner, base, top, address, &value, sizeof(u32));
+                if constexpr (word_bytes == sizeof(u32)) {
+                    // Narrow first: on a big-endian ILP32 target the low
+                    // half of a u64 lives at &value + 4, so passing the u64
+                    // would write the high (always-zero) half.
+                    const auto narrow = static_cast<u32>(value);
+
+                    return write_user(owner, base, top, address, &narrow, sizeof(narrow));
+                }
                 else
                     return write_user(owner, base, top, address, &value, sizeof(value));
             };
