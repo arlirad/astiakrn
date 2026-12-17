@@ -1,19 +1,21 @@
 # Boot glue for the generic MIPS64 kernel graph.  The handoff/init steps are
 # filled in milestone by milestone; the bring-up image below stays
 # self-contained and does not use this library.
-add_library(boot_malta INTERFACE)
-target_include_directories(boot_malta INTERFACE
+add_library(boot_malta STATIC
+        exception.cpp
+        irq.cpp
+)
+target_include_directories(boot_malta PUBLIC
         ${ASTIA_KERNEL_SOURCE_DIR}/include
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/mips64
         ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/malta
 )
+target_link_libraries(boot_malta PUBLIC arch_mips64 plat_malta)
 
 # Malta MIPS64 bring-up stage.  The image is deliberately self-contained: it
 # links the arch and platform libraries only, not the generic kernel graph.
 add_executable(astia_mips64_bringup
         early_main.cpp
-        exception.cpp
-        irq.cpp
         # The generic graph gets these from libcore; the self-contained
         # bring-up image links only this minimal copy.
         ${ASTIA_KERNEL_SOURCE_DIR}/src/arch/mips64/support.cpp
@@ -25,7 +27,7 @@ target_include_directories(astia_mips64_bringup PRIVATE
         ${ASTIA_KERNEL_SOURCE_DIR}/src/plat/malta
 )
 
-target_link_libraries(astia_mips64_bringup PRIVATE arch_mips64 plat_malta)
+target_link_libraries(astia_mips64_bringup PRIVATE boot_malta)
 
 target_compile_options(astia_mips64_bringup PRIVATE
         $<$<COMPILE_LANGUAGE:CXX>:-ffunction-sections>
