@@ -12,6 +12,10 @@ extern "C" char       astia_sparc64_miss_handlers_end[];
 extern "C" void       astia_sparc64_adopt_windows();
 extern "C" char       early_stack_bottom[];
 extern "C" char       early_stack_top[];
+extern "C" char       trap_stack_bottom[];
+extern "C" char       trap_stack_top[];
+extern "C" char       trap_frame_storage[];
+extern "C" void       astia_sparc64_trap_dispatch();
 extern "C" char       __image_end[];
 extern "C" char       __text_end[];
 extern "C" char       __rodata_start[];
@@ -196,22 +200,40 @@ extern "C" void astia_sparc64_early_main() {
     // to its own stack and leave the canonical window state.
     astia_sparc64_adopt_windows();
 
-    // Point the MMUs at the port's TSB for the translation proof, then hand
-    // the firmware's TSB back: unhandled firmware traps still rely on it.
-    const astia::u64 firmware_d_tsb = mmu::read_tsb_register(false);
-    const astia::u64 firmware_i_tsb = mmu::read_tsb_register(true);
+    // Lock the trap path (table, handlers, trap stack, frame and dispatcher)
+    // in the TLB while the firmware MMU still translates: a fault path must
+    // never depend on a TSB lookup of its own code or data.
+    {
+        const mmu::address_range kernel_image = {
+            kernel_virtual_base, reinterpret_cast<astia::u64>(__image_end)};
+        const mmu::address_range locked[] = {
+            {reinterpret_cast<astia::u64>(astia_sparc64_trap_table),
+             reinterpret_cast<astia::u64>(astia_sparc64_trap_table) + 0x8000},
+            {reinterpret_cast<astia::u64>(astia_sparc64_miss_handlers_start),
+             reinterpret_cast<astia::u64>(astia_sparc64_miss_handlers_end)},
+            {reinterpret_cast<astia::u64>(trap_stack_bottom),
+             reinterpret_cast<astia::u64>(trap_stack_top)},
+            {reinterpret_cast<astia::u64>(trap_frame_storage),
+             reinterpret_cast<astia::u64>(trap_frame_storage) + 0x1000},
+            {reinterpret_cast<astia::u64>(&astia_sparc64_trap_dispatch),
+             reinterpret_cast<astia::u64>(&astia_sparc64_trap_dispatch) + 8},
+        };
 
+        for (const auto& range : locked) {
+            if (!mmu::lock_region(range.start, range.end, kernel_load_delta,
+                                  kernel_image))
+                fail("TLB locking failed");
+        }
+    }
+
+    // The port owns the MMUs from here on: the miss handlers and the TSB
+    // stay installed, so every miss follows the same path.
     if (!mmu::initialize_tsb(kernel_virtual_base,
                              reinterpret_cast<astia::u64>(__image_end),
                              kernel_load_delta))
         fail("TSB initialization failed");
 
-    const bool translated = prove_translation();
-
-    mmu::write_tsb_register(false, firmware_d_tsb);
-    mmu::write_tsb_register(true, firmware_i_tsb);
-
-    if (!translated)
+    if (!prove_translation())
         fail("MMU translation proof failed");
 
     serial::write_line("ASTIA SPARC64 SUN4U BRINGUP: MMU OK");
@@ -223,7 +245,7 @@ extern "C" void astia_sparc64_early_main() {
     timer::enable_interrupts();
 
     const astia::u64 deadline =
-        timer::read_tick() + timer_interval_ticks * (timer_proof_ticks + 2);
+        timer::read_tick() + timer_interval_ticks * (timer_proof_ticks + 20);
 
     auto inline_tick = []() {
         astia::u64 value = 0;

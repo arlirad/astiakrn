@@ -51,4 +51,11 @@ namespace astia::arch::sparc64::mmu {
     /// `ranges`.  Returns tlb_entries when every slot is in use.
     [[nodiscard]] astia::u32 find_replaceable_index(const address_range* ranges,
                                                     astia::u32           count);
+
+    /// Lock [start, end) in both MMUs: an existing entry covering a page keeps
+    /// its tag and TTE and gains the lock bit, otherwise a locked 8 KiB
+    /// mapping is inserted with physical = virtual - load_delta.  `protected`
+    /// is the range whose entries must not be replaced (the kernel image).
+    bool lock_region(astia::u64 start, astia::u64 end, astia::u64 load_delta,
+                     address_range protected_range);
 } // namespace astia::arch::sparc64::mmu
