@@ -231,7 +231,17 @@ astia_sparc64_trap_table:
     /* TT 0x100-0x1ff: software traps (ta) and reserved.  They complete the
        first 16 KiB so the TL>1 half starts exactly at TBA + 0x4000.
        TT 0x16d (`ta 0x6d`, the Astia syscall vector) is the port's entry. */
-    .rept 0x6d
+    /* Both the port's historical vector (ta 0x6d, TT 0x16d) and the
+       userspace ABI's ta 0x10 (TT 0x110) reach the syscall entry. */
+    .rept 0x10
+    TRAP_ENTRY delegate_trap
+    .endr
+#ifdef ASTIA_SPARC64_GENERIC
+    SYSCALL_TRAP_ENTRY
+#else
+    TRAP_ENTRY delegate_trap
+#endif
+    .rept 0x6d - 0x11
     TRAP_ENTRY delegate_trap
     .endr
 #ifdef ASTIA_SPARC64_GENERIC
