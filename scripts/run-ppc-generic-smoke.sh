@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Boot the generic ppc32 kernel on QEMU ppce500 into a freestanding /sbin/init
-# and stop at the stage-1 boundary: the ELF32 big-endian executable is accepted,
-# the user stack is built, and context_prepare_user reports that ring-3 entry
-# is not implemented yet.  User-mode entry itself belongs to a later stage, so
-# the boundary line is the assertion, not a launched init.
+# running in user mode: the ELF32 big-endian executable is accepted, the user
+# stack is built, ring-3 entry runs, the init submits an AIO write to stdout
+# and exits cleanly.  The kernel then reaps pid 1 and panics with "init
+# terminated" by design, so the marker assertions are the verification.
 #
 # QEMU's ppce500 machine publishes -initrd through /chosen/linux,initrd-start
 # and linux,initrd-end, which is exactly the handoff the FDT parser consumes;
@@ -35,7 +35,7 @@ PORT_QEMU_ARGS=(
     -no-reboot
     -nic none
 )
-PORT_PASS_MESSAGE='ppc generic stage-1 smoke: ok'
+PORT_PASS_MESSAGE='ppc generic userspace smoke: ok'
 PORT_QEMU_STRICT_EXIT=0
 
 # shellcheck source=port-smoke-common.sh
@@ -177,9 +177,13 @@ port_run_qemu
 port_require_pattern '^initrd: base=0x[0-9a-f]+ size=0x[0-9a-f]+$'
 port_require_pattern 'fs::initrd: raw container,'
 # The kernel opened /sbin/init, accepted the ELF32 executable, built the user
-# stack, and stopped at the arch user-context hook (stage-1 boundary).
-port_require_pattern 'arch: ppc: user context entry not implemented'
-port_require_pattern 'core: unable to launch init path=/sbin/init'
-port_reject_pattern 'init launched pid='
+# stack and ran it in problem state: the fixture's AIO write reaches the console
+# and its exit is reaped with status 0.
+port_require_pattern 'init launched pid=1'
+port_require_pattern 'hello from ppc32 init'
+port_require_pattern 'user thread exit pid=1 tid=[0-9]+ status=0'
+port_require_pattern 'init exited pid=1 status=0'
+port_reject_pattern 'user context entry not implemented'
+port_reject_pattern 'unable to launch init'
 
 port_pass
