@@ -17,7 +17,7 @@ namespace astia::arch::armv7 {
         inline static constexpr u64 tls_base           = 0x30000000ull;
         inline static constexpr u64 process_tls_first  = 0x2e000000ull;
         inline static constexpr u64 process_tls_stride = 0x00100000ull;
-        inline static constexpr u64 ring_base          = 0x30000000ull;
+        inline static constexpr u64 ring_base          = 0x34000000ull;
         inline static constexpr u64 ring_slot_span     = 0x00010000ull;
         inline static constexpr u64 tls_tcb_headroom   = 256;
 
