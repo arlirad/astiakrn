@@ -139,3 +139,35 @@ ASTIA_TEST(riscv32_page_map_never_publishes_low_half) {
     // low-half snapshot (the documented trade-off of the low-half strategy).
     ASTIA_CHECK(child.translate(kernel_virt) == page_map::invalid);
 }
+
+ASTIA_TEST(riscv32_page_map_child_cannot_unmap_a_shared_kernel_block) {
+    auto parent = make_map();
+
+    ASTIA_CHECK(parent.valid());
+
+    // Install a level-1 block (4 MiB megapage leaf) in the shared kernel
+    // slot before creating the child, so the child shares it by value.
+    const astia::vaddr_t window = 0x80000000ull;
+    const astia::u32     block =
+        ((astia_test::arena_base >> 12) << 10) | 0xcfu; // V|R|W|X|A|D
+
+    auto* parent_root = const_cast<astia::u32*>(root_entries(parent));
+
+    parent_root[kernel_slot] = block;
+
+    auto child = page_map::create(&parent);
+
+    ASTIA_CHECK(child.valid());
+    ASTIA_CHECK(root_entries(child)[kernel_slot] == block);
+
+    // The child must refuse: clearing its copy would desynchronise the
+    // registry.
+    ASTIA_CHECK(!child.unmap(window));
+    ASTIA_CHECK(root_entries(child)[kernel_slot] == block);
+    ASTIA_CHECK(root_entries(parent)[kernel_slot] == block);
+
+    // The root unmaps it and publishes the clear to every child.
+    ASTIA_CHECK(parent.unmap(window));
+    ASTIA_CHECK(root_entries(parent)[kernel_slot] == 0);
+    ASTIA_CHECK(root_entries(child)[kernel_slot] == 0);
+}
