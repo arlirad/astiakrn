@@ -104,7 +104,7 @@ namespace astia::dev {
     bool pci_irq::claim_source() {
         const bool legacy = astia::acpi::rsdp() != 0 && claim_legacy();
 
-        if (legacy || claim_msix()) {
+        if (legacy || (!_prefer_polled && claim_msix())) {
             _active = true;
 
             return true;
