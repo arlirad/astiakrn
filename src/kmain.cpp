@@ -72,7 +72,7 @@ namespace {
 
         long open_error = 0;
 
-        auto opened     = co_await astia::fs::open_path(path, 0, &open_error);
+        auto opened = co_await astia::fs::open_path(path, 0, &open_error);
 
         if (!opened || !opened.value) {
             if (astia_init_trace != nullptr)
