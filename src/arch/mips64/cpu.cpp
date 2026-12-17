@@ -6,11 +6,14 @@
 // the same interface.
 
 namespace astia::arch {
+    // Read by the exception entry in vectors.S: the kernel stack top of the
+    // running thread, published by the scheduler on every switch.
+    extern "C" u64 astia_mips64_kernel_stack_top = 0;
+
     namespace {
         volatile u32         interrupt_depth  = 0;
         volatile bool        local_reschedule = false;
         volatile bool        yielded          = false;
-        [[maybe_unused]] u64 kernel_stack_top = 0;
     } // namespace
 
     void cpu::halt() {
@@ -48,7 +51,7 @@ namespace astia::arch {
     }
 
     void cpu::set_kernel_stack(u64 stack_top) {
-        kernel_stack_top = stack_top;
+        astia_mips64_kernel_stack_top = stack_top;
     }
 
     void cpu::interrupt_enter() {
