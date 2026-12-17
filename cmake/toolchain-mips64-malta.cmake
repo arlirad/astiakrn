@@ -24,5 +24,9 @@ include(${CMAKE_CURRENT_LIST_DIR}/toolchain-port-common.cmake)
 # host libstdc++ headers header-only: nothing from the library is linked
 # (-nostdlib), and the templates are compiled for the MIPS target.
 astia_port_find_host_cxx_includes()
-string(APPEND CMAKE_CXX_FLAGS_INIT " ${ASTIA_PORT_HOST_CXX_INCLUDES}")
+# The host libstdc++ headers still include glibc <features.h>; with no MIPS C
+# library installed on the runner that breaks.  The shim answers libstdc++'s
+# C-library probes without pulling in host glibc headers.
+string(APPEND CMAKE_CXX_FLAGS_INIT
+        " -nostdinc++ ${ASTIA_PORT_HOST_CXX_INCLUDES} -isystem ${CMAKE_CURRENT_LIST_DIR}/freestanding-libc-shim")
 string(APPEND CMAKE_EXE_LINKER_FLAGS_INIT " -Wno-unused-command-line-argument")
