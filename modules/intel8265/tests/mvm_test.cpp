@@ -387,6 +387,23 @@ int main() {
     check(command[116] == 0x64, "STA beacon interval");
     check(command[mac_ctx_cmd_bytes - 1] == 0, "STA union is padded");
 
+    add_sta_cmd station;
+
+    station.add_modify     = 1;
+    station.mac_id_n_color = 0x04030201;
+    station.sta_id         = 5;
+    station.assoc_id       = 0x1234;
+    station.tfd_queue_msk  = 0x80000001;
+
+    build_add_sta_cmd(station, command);
+
+    check(command[0] == 1, "ADD_STA add_modify");
+    check(command[4] == 0x01 && command[5] == 0x02 && command[7] == 0x04,
+          "ADD_STA mac id is little endian");
+    check(command[16] == 5, "ADD_STA sta id");
+    check(command[36] == 0x34 && command[37] == 0x12, "ADD_STA assoc id");
+    check(command[40] == 0x01 && command[43] == 0x80, "ADD_STA tfd queue mask");
+
     if (failures != 0) {
         std::printf("%d failure(s)\n", failures);
 
