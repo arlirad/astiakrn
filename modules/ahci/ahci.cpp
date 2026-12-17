@@ -57,12 +57,16 @@ bool ahci_controller::enable_dma(astia::hw::pci_device& device) {
 
 bool ahci_controller::initialize_port(astia::u8 port) {
     auto* command = port_reg(port, astia::ahci::port_cmd);
+    auto* ci      = port_reg(port, astia::ahci::port_ci);
 
     if (!stop_port(command))
         return false;
 
     if ((*port_reg(port, astia::ahci::port_tfd) &
          (astia::ahci::port_tfd_bsy | astia::ahci::port_tfd_drq)) != 0)
+        return false;
+
+    if (*ci != 0)
         return false;
 
     const astia::u64 physical_limit =
@@ -106,6 +110,11 @@ bool ahci_controller::initialize_port(astia::u8 port) {
     fis[0] = astia::ahci::fis_type_reg_h2d;
     fis[1] = 0x80;
     fis[2] = astia::ahci::ata_identify_device;
+
+    if ((*port_reg(port, astia::ahci::port_tfd) &
+         (astia::ahci::port_tfd_bsy | astia::ahci::port_tfd_drq)) != 0 ||
+        *ci != 0)
+        return false;
 
     *command = static_cast<astia::u32>(*command) | astia::ahci::port_cmd_fre |
                astia::ahci::port_cmd_st;
@@ -202,6 +211,8 @@ bool ahci_controller::probe(astia::hw::pci_device& device) {
         ~astia::ahci::ghc_ie;
 
     const astia::u32 implemented = *reg(astia::ahci::hba_pi);
+
+    *reg(astia::ahci::hba_is) = ~astia::u32{};
 
     for (astia::u8 port = 0; port < 32; ++port) {
         if ((implemented & (1u << port)) == 0)

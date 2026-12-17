@@ -105,6 +105,8 @@ namespace astia::ahci {
         if (words == nullptr)
             return false;
 
+        geometry = {};
+
         const u16 words_per_sector = words[106];
 
         if ((words_per_sector & (1u << 14)) != 0 &&
@@ -116,9 +118,14 @@ namespace astia::ahci {
                 geometry.sector_size = logical_words * 2u;
         }
 
-        geometry.sectors =
-            static_cast<u64>(words[100]) | (static_cast<u64>(words[101]) << 16) |
-            (static_cast<u64>(words[102]) << 32) | (static_cast<u64>(words[103]) << 48);
+        const bool lba48_valid     = (words[83] & 0xc000u) == 0x4000u;
+        const bool lba48_supported = (words[83] & (1u << 10)) != 0;
+
+        if (lba48_valid && lba48_supported)
+            geometry.sectors = static_cast<u64>(words[100]) |
+                               (static_cast<u64>(words[101]) << 16) |
+                               (static_cast<u64>(words[102]) << 32) |
+                               (static_cast<u64>(words[103]) << 48);
 
         if (geometry.sectors == 0)
             geometry.sectors =
