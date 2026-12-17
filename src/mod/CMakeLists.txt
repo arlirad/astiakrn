@@ -7,6 +7,14 @@ if (ARCH STREQUAL "x86_64")
     set(_astia_mod_arch_flags -mno-red-zone -mcmodel=large)
 elseif (ARCH STREQUAL "aarch64")
     set(_astia_mod_arch_flags -mno-outline-atomics)
+elseif (ARCH STREQUAL "ppc64")
+    # The resident module is compiled by a custom command, so it does not
+    # inherit the kernel toolchain flags: repeat the ppc64 target identity.
+    separate_arguments(_astia_mod_cpu_flags NATIVE_COMMAND "${ASTIA_CPU_FLAGS}")
+    set(_astia_mod_arch_flags
+            --target=${ASTIA_TRIPLE} ${_astia_mod_cpu_flags}
+            -nostdinc++ -isystem /usr/include/c++/16
+            -isystem /usr/include/c++/16/x86_64-pc-linux-gnu)
 endif ()
 
 set(ASTIA_DEVFS_MODULE_BLOB ${CMAKE_CURRENT_BINARY_DIR}/devfs_resident_blob.cpp)
