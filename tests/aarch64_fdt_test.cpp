@@ -1161,7 +1161,8 @@ namespace {
         builder.begin_node("pcie@10000000");
 
         // QEMU emits the map before compatible; property order must not matter.
-        if (fixture.mask_present) builder.property_cell_list("interrupt-map-mask", fixture.mask,
+        if (fixture.mask_present)
+            builder.property_cell_list("interrupt-map-mask", fixture.mask,
                                        fixture.mask_cells);
 
         if (fixture.map != nullptr)
