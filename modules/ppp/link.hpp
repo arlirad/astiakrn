@@ -60,6 +60,18 @@ namespace astia::ppp {
             return net::mtu{static_cast<u16>(_mru)};
         }
 
+        void set_receive_accm(u32 value) {
+            _decoder.set_receive_accm(value);
+        }
+
+        void set_send_accm(u32 value) {
+            _decoder.set_send_accm(value);
+        }
+
+        /// Frame and write one packet synchronously.  The control protocols
+        /// run inside the negotiation coroutine and cannot await the link.
+        error_t transmit(u16 protocol, span<const u8> payload);
+
         core::task<void> send(const net::address& dst, net::protocol_id protocol,
                               span<const u8> payload, core::cltoken token) override;
 
