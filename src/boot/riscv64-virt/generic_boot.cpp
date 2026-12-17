@@ -43,18 +43,6 @@ namespace {
 
     astia::boot::boot_info* boot_info_storage = nullptr;
 
-    astia::u32 trap_depth = 0;
-
-    struct trap_guard {
-        trap_guard() {
-            ++trap_depth;
-        }
-
-        ~trap_guard() {
-            --trap_depth;
-        }
-    };
-
     void ensure_console() {
         if (console_ready)
             return;
@@ -345,14 +333,6 @@ extern "C" void astia_init_trace(const char* name, int status) {
 extern "C" void riscv64_trap_dispatch(astia::u64 cause, astia::u64 epc, astia::u64 tval,
                                       astia::u64* frame) {
     (void) frame;
-
-    if (trap_depth != 0) {
-        ensure_console();
-        console.write_line("trap: nested trap");
-        halt();
-    }
-
-    const trap_guard guard;
 
     if ((cause & interrupt_bit) != 0) {
         const astia::u64 code = cause & ~interrupt_bit;

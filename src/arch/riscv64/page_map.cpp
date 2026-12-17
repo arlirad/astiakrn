@@ -157,15 +157,21 @@ namespace astia::arch {
             return true;
         }
 
-        void release_table_tree(paddr_t frame, usz level) {
+        /// Release the tables of one map.  `first_slot` protects the kernel
+        /// half of a child map: those top-level tables belong to the kernel
+        /// map and are only released by the map that owns them (the root).
+        void release_table_tree(paddr_t frame, usz level, usz first_slot) {
             if (level < 2) {
                 const u64* table = table_pointer(frame);
 
                 for (usz index = 0; index < table_entries; ++index) {
+                    if (level == 0 && index < first_slot)
+                        continue;
+
                     const u64 entry = table[index];
 
                     if (is_table(entry))
-                        release_table_tree(entry_physical(entry), level + 1);
+                        release_table_tree(entry_physical(entry), level + 1, 0);
                 }
             }
 
@@ -173,8 +179,8 @@ namespace astia::arch {
                 release_table(frame);
         }
 
-        void release_map(paddr_t root) {
-            release_table_tree(root, 0);
+        void release_map(paddr_t root, usz first_slot) {
+            release_table_tree(root, 0, first_slot);
             release_table(root);
         }
 
@@ -358,7 +364,7 @@ namespace astia::arch {
     page_map& page_map::operator=(page_map&& other) noexcept {
         if (this != &other) {
             if (valid())
-                release_map(_root);
+                release_map(_root, _parent != nullptr ? kernel_split_slot : 0);
 
             unlink_from_parent();
 
@@ -375,10 +381,12 @@ namespace astia::arch {
     }
 
     page_map::~page_map() {
+        const usz first_slot = _parent != nullptr ? kernel_split_slot : 0;
+
         unlink_from_parent();
 
         if (valid())
-            release_map(_root);
+            release_map(_root, first_slot);
     }
 
     page_map page_map::create(const page_map* parent) {
