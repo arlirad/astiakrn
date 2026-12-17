@@ -25,9 +25,14 @@ namespace astia::arch {
                               i64);
 }
 
-extern "C" astia::i64 astia_syscall_dispatch(astia::u64, astia::u64, astia::u64,
-                                             astia::u64, astia::u64, astia::u64,
-                                             astia::u64, astia::arch::syscall_return*);
+extern "C" astia::i64          astia_syscall_dispatch(astia::u64, astia::u64, astia::u64,
+                                                      astia::u64, astia::u64, astia::u64,
+                                                      astia::u64, astia::arch::syscall_return*);
+extern "C" volatile astia::u32 astia_mips_prepare_snapshot[4];
+extern "C" volatile astia::u32 astia_mips_eret_snapshot[6];
+extern "C" volatile astia::u32 astia_mips_thread_prepare_snapshot[5];
+extern "C" volatile astia::u32 astia_mips_bootstrap_entered;
+extern "C" volatile astia::u32 astia_mips_switch_target[3];
 
 #include <astia/arch/mips/cp0.hpp>
 
@@ -308,6 +313,50 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
     }
 
     if (code == exception_code_tlb_load || code == exception_code_tlb_store) {
+        static bool snapshot_reported = false;
+        if (!snapshot_reported) {
+            snapshot_reported = true;
+            astia::plat::mips_malta::malta_console uart =
+                astia::plat::mips_malta::malta_console::probe();
+            uart.initialize();
+            uart.write("MIPS ERet SNAP prep_entry=0x");
+            uart.write_hex(astia_mips_prepare_snapshot[0], 8);
+            uart.write(" prep_sp=0x");
+            uart.write_hex(astia_mips_prepare_snapshot[1], 8);
+            uart.write(" prep_a0=0x");
+            uart.write_hex(astia_mips_prepare_snapshot[2], 8);
+            uart.write(" prep_a1=0x");
+            uart.write_hex(astia_mips_prepare_snapshot[3], 8);
+            uart.write(" s0=0x");
+            uart.write_hex(astia_mips_eret_snapshot[1], 8);
+            uart.write(" s1=0x");
+            uart.write_hex(astia_mips_eret_snapshot[2], 8);
+            uart.write(" s2=0x");
+            uart.write_hex(astia_mips_eret_snapshot[3], 8);
+            uart.write(" s3=0x");
+            uart.write_hex(astia_mips_eret_snapshot[4], 8);
+            uart.write(" status=0x");
+            uart.write_hex(astia_mips_eret_snapshot[5], 8);
+            uart.write(" thread_kind=0x");
+            uart.write_hex(astia_mips_thread_prepare_snapshot[0], 8);
+            uart.write(" thread_entry=0x");
+            uart.write_hex(astia_mips_thread_prepare_snapshot[1], 8);
+            uart.write(" thread_context=0x");
+            uart.write_hex(astia_mips_thread_prepare_snapshot[2], 8);
+            uart.write(" thread_ksp=0x");
+            uart.write_hex(astia_mips_thread_prepare_snapshot[3], 8);
+            uart.write(" thread_usp=0x");
+            uart.write_hex(astia_mips_thread_prepare_snapshot[4], 8);
+            uart.write(" boot=0x");
+            uart.write_hex(astia_mips_bootstrap_entered, 8);
+            uart.write(" switch_magic=0x");
+            uart.write_hex(astia_mips_switch_target[0], 8);
+            uart.write(" switch_context=0x");
+            uart.write_hex(astia_mips_switch_target[1], 8);
+            uart.write(" switch_ra=0x");
+            uart.write_hex(astia_mips_switch_target[2], 8);
+            uart.write_line("");
+        }
         // A software refill installs the missing entry; eret then retries
         // the faulting instruction.
         if (handle_tlb_refill(frame->badvaddr)) {
@@ -344,15 +393,26 @@ extern "C" void astia_mips_exception_dispatch(astia::arch::interrupt_frame* fram
         uart.initialize();
         uart.write("MIPS SYSCALL v0=0x");
         uart.write_hex(frame->v0, 8);
+        uart.write(" epc=0x");
+        uart.write_hex(frame->epc, 8);
+        uart.write(" status=0x");
+        uart.write_hex(frame->status, 8);
+        uart.write(" ra=0x");
+        uart.write_hex(frame->ra, 8);
+        uart.write(" sp=0x");
+        uart.write_hex(frame->sp, 8);
         uart.write_line("");
+        uart.write("D");
         const i64 result = astia_syscall_dispatch(frame->v0, args[0], args[1], args[2],
                                                   args[3], args[4], args[5], &image);
-        u64       out_callee[8]{};
-        u64       out_args[6]{};
+        uart.write("X");
+        u64 out_callee[8]{};
+        u64 out_args[6]{};
         u64 epc = frame->epc, status = frame->status, sp = frame->sp, fp = frame->fp,
             ra = frame->ra;
         astia::arch::syscall_entry_return(image, out_args, epc, status, sp, out_callee,
                                           fp, ra, result);
+        uart.write("Y");
         frame->v0     = static_cast<u32>(out_args[0]);
         frame->v1     = 0;
         frame->epc    = static_cast<u32>(epc + (cause_has_branch_delay(cause) ? 8u : 4u));

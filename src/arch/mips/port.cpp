@@ -24,6 +24,11 @@
 #include "cpu.hpp"
 #include "timer.hpp"
 
+extern "C" volatile astia::u32 astia_mips_prepare_snapshot[4]{};
+extern "C" volatile astia::u32 astia_mips_eret_snapshot[6]{};
+extern "C" volatile astia::u32 astia_mips_bootstrap_entered = 0;
+extern "C" volatile astia::u32 astia_mips_switch_target[3]{};
+
 namespace astia::arch {
     namespace {
         constexpr u32 max_cpus = platform::max_cpu_count;
@@ -559,9 +564,23 @@ namespace astia::arch {
         value->sp = reinterpret_cast<u64>(&__exception_stack_top) - 32;
 
         static_assert(__builtin_offsetof(context, s0) == 0);
-        static_assert(__builtin_offsetof(context, s1) == 8);
-        static_assert(__builtin_offsetof(context, s4) == 32);
-        static_assert(__builtin_offsetof(context, s5) == 40);
+        static_assert(__builtin_offsetof(context, s1) == 4);
+        static_assert(__builtin_offsetof(context, s4) == 16);
+        static_assert(__builtin_offsetof(context, s5) == 20);
+        astia_mips_prepare_snapshot[0] = static_cast<u32>(entry);
+        astia_mips_prepare_snapshot[1] = static_cast<u32>(user_stack_top);
+        astia_mips_prepare_snapshot[2] = static_cast<u32>(argument0);
+        astia_mips_prepare_snapshot[3] = static_cast<u32>(argument1);
+        astia::plat::mips_malta::malta_console uart =
+            astia::plat::mips_malta::malta_console::probe();
+        uart.initialize();
+        uart.write("MIPS PREP USER entry=0x");
+        uart.write_hex(entry, 8);
+        uart.write(" user_sp=0x");
+        uart.write_hex(user_stack_top, 8);
+        uart.write(" kernel_sp=0x");
+        uart.write_hex(kernel_stack_top, 8);
+        uart.write_line("");
         return true;
     }
 
@@ -675,9 +694,6 @@ extern "C" void astia_mips_user_entry_prepare(const astia::u32* frame) {
     astia::arch::cpu::set_kernel_stack(kernel_stack_top);
     astia::arch::mips::cpu::enable_user_local();
     astia::arch::mips::cpu::write_user_local(user_local);
-    astia::u32 status = astia::arch::mips::cpu::read_status();
-    status &= ~0x0040001eu;
-    status |= 0x11u;
 
     astia::plat::mips_malta::malta_console uart =
         astia::plat::mips_malta::malta_console::probe();
@@ -697,9 +713,8 @@ extern "C" void astia_mips_user_entry_prepare(const astia::u32* frame) {
     uart.write("MIPS USER ENTRY OK epc=0x");
     uart.write_hex(entry, 8);
     uart.write(" status=0x");
-    uart.write_hex(status, 8);
+    uart.write_hex(astia::arch::mips::cpu::read_status(), 8);
     uart.write_line("");
-    astia::arch::mips::cpu::write_status(status);
 }
 
 extern "C" void astia_mips_context_start(void (*function)(void*), void* argument) {

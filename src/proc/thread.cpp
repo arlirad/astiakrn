@@ -1,5 +1,7 @@
 #include "thread.hpp"
 
+extern "C" volatile astia::u32 astia_mips_thread_prepare_snapshot[5]{};
+
 #include <astia/api/errno.h>
 #include <astia/arch/cpu.hpp>
 #include <astia/arch/spinlock_guard.hpp>
@@ -158,12 +160,18 @@ namespace astia::proc {
         _user_stack_top = user_stack_top;
 
         if (!arch::context_prepare_user(_context, _kernel_stack_top, _user_stack_top,
-                                        entry, fs_base)) {
+                                         entry, fs_base)) {
             release_kernel_stack();
 
             return false;
         }
 
+        astia_mips_thread_prepare_snapshot[0] = 1;
+        astia_mips_thread_prepare_snapshot[1] = static_cast<u32>(entry);
+        astia_mips_thread_prepare_snapshot[2] =
+            static_cast<u32>(reinterpret_cast<usz>(_context));
+        astia_mips_thread_prepare_snapshot[3] = static_cast<u32>(_kernel_stack_top);
+        astia_mips_thread_prepare_snapshot[4] = static_cast<u32>(_user_stack_top);
         return true;
     }
 
@@ -182,6 +190,12 @@ namespace astia::proc {
             return false;
         }
 
+        astia_mips_thread_prepare_snapshot[0] = 2;
+        astia_mips_thread_prepare_snapshot[1] = static_cast<u32>(entry);
+        astia_mips_thread_prepare_snapshot[2] =
+            static_cast<u32>(reinterpret_cast<usz>(_context));
+        astia_mips_thread_prepare_snapshot[3] = static_cast<u32>(_kernel_stack_top);
+        astia_mips_thread_prepare_snapshot[4] = static_cast<u32>(_user_stack_top);
         return true;
     }
 

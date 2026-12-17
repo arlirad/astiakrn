@@ -9,39 +9,43 @@
 // in the middle of a 64-bit division must preserve.  Caller-saved registers
 // (t0-t9, a0-a3, v0/v1, at) do not survive a normal call and are therefore
 // not part of a cooperative switch.
+//
+// Every field is 32-bit: O32 GPRs are 32 bits wide, and on this big-endian
+// target a 32-bit store into a u64 field would land in the low half at
+// offset+4, which the assembly restore would read as the high half.
 namespace astia::arch {
     struct context {
-        u64 s0;
-        u64 s1;
-        u64 s2;
-        u64 s3;
-        u64 s4;
-        u64 s5;
-        u64 s6;
-        u64 s7;
-        u64 fp;
-        u64 sp;
-        u64 ra;
-        u64 gp;
-        u64 hi;
-        u64 lo;
+        u32 s0;
+        u32 s1;
+        u32 s2;
+        u32 s3;
+        u32 s4;
+        u32 s5;
+        u32 s6;
+        u32 s7;
+        u32 fp;
+        u32 sp;
+        u32 ra;
+        u32 gp;
+        u32 hi;
+        u32 lo;
     };
 
-    static_assert(sizeof(context) == 112);
-    static_assert(__builtin_offsetof(context, s0) == 0);
-    static_assert(__builtin_offsetof(context, s1) == 8);
-    static_assert(__builtin_offsetof(context, s2) == 16);
-    static_assert(__builtin_offsetof(context, s3) == 24);
-    static_assert(__builtin_offsetof(context, s4) == 32);
-    static_assert(__builtin_offsetof(context, s5) == 40);
-    static_assert(__builtin_offsetof(context, s6) == 48);
-    static_assert(__builtin_offsetof(context, s7) == 56);
-    static_assert(__builtin_offsetof(context, fp) == 64);
-    static_assert(__builtin_offsetof(context, sp) == 72);
-    static_assert(__builtin_offsetof(context, ra) == 80);
-    static_assert(__builtin_offsetof(context, gp) == 88);
-    static_assert(__builtin_offsetof(context, hi) == 96);
-    static_assert(__builtin_offsetof(context, lo) == 104);
+    static_assert(sizeof(context) == 56);
+    static_assert(__builtin_offsetof(context, s0) == 0x00);
+    static_assert(__builtin_offsetof(context, s1) == 0x04);
+    static_assert(__builtin_offsetof(context, s2) == 0x08);
+    static_assert(__builtin_offsetof(context, s3) == 0x0c);
+    static_assert(__builtin_offsetof(context, s4) == 0x10);
+    static_assert(__builtin_offsetof(context, s5) == 0x14);
+    static_assert(__builtin_offsetof(context, s6) == 0x18);
+    static_assert(__builtin_offsetof(context, s7) == 0x1c);
+    static_assert(__builtin_offsetof(context, fp) == 0x20);
+    static_assert(__builtin_offsetof(context, sp) == 0x24);
+    static_assert(__builtin_offsetof(context, ra) == 0x28);
+    static_assert(__builtin_offsetof(context, gp) == 0x2c);
+    static_assert(__builtin_offsetof(context, hi) == 0x30);
+    static_assert(__builtin_offsetof(context, lo) == 0x34);
 
     /// Switch from `old_context` to `next_context`.  Declared here instead of
     /// pulling in <astia/arch/context.hpp>: the generic header adds the
