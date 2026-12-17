@@ -149,6 +149,22 @@ ASTIA_TEST(riscv32_tls_slot_walk_floor_stays_between_the_stack_and_mmap) {
     ASTIA_CHECK(lowest_probe == first - (2 * slots - 2) * stride);
     ASTIA_CHECK(lowest_probe >= walk_floor);
 
+    // The first candidate of the last slot must never be address zero (the
+    // "no room" sentinel): with `first` one stride below the slot-0 offset,
+    // id slots-1 starts exactly at 0 and has to be rejected up front.
+    u64 base = 0;
+
+    ASTIA_CHECK(!place_tls_slot(
+        {(slots - 1) * stride, stride, slots}, slots - 1, image_bytes,
+        [](u64, u64) { return true; }, base));
+
+    // The walk must not step onto zero either: first == stride, slot 0 is
+    // rejected, and the next candidate would be 0 - which the probe would
+    // happily accept.
+    ASTIA_CHECK(!place_tls_slot(
+        {stride, stride, 2}, 0, image_bytes,
+        [](u64 candidate, u64) { return candidate == 0; }, base));
+
     // The band the walk can touch, [walk_floor, first], sits strictly inside
     // both the stack window below and the mmap ceiling above.
     ASTIA_CHECK(walk_floor == 0x40100000);
